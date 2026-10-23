@@ -252,6 +252,7 @@ cp -f "$REPO_ROOT/$CLIENTS_DIR/package.json" "$REPO_ROOT/$CLIENTS_DIR/package-lo
 (cd "$STAGE/clients" && npm ci --omit=dev --no-audit --no-fund --loglevel=error) || fail "npm ci of the Crew clients failed"
 "$STAGE/clients/node_modules/.bin/claude" --version
 "$STAGE/clients/node_modules/.bin/claude-agent-acp" --version
+"$STAGE/clients/node_modules/.bin/codex" --version
 # The adapter is a "#!/usr/bin/env node" script and the guest has no system Node: expose the
 # bundle's own interpreter next to it so any PATH that reaches this bin dir resolves `node`
 # (dev 2026-10-20, #8223 cause 31: every Crew turn died with "env: 'node': No such file").

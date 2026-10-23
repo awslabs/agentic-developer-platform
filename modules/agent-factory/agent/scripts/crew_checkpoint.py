@@ -35,7 +35,7 @@ CREW_VERSION = "0.8.0"
 #   .kiro/agents/ (rendered by crew-kirocrew.ts each generation) .kiro/settings/      EXCLUDE (managed)
 #   config.json crons.json snapshots/ backup/ backups/                                 EXCLUDE (managed / derived)
 #   .adp-host/ .adp/ .kiro_cli_setup_complete .migrations/ .settings_seeds.lock       EXCLUDE (box-bound markers)
-#   .claude/ .codex/ (Claude Code / Codex state: transcripts, settings, sessions)      PRESERVE (TREES; #8558)
+#   .claude/ .codex/ (Claude Code / Codex state except rollout payloads)             PRESERVE (TREES; #8558)
 #   .claude.json .claude/.credentials.json .codex/auth.json .local_secret token_signing.key EXCLUDE (re-rendered / secret)
 #   admission_policy.json agent_model_state.json cloud.json cloud_launch_state.json    EXCLUDE (host / machine state)
 #   live_target.json *-staging/ auth-store-staging/ aws-control-staging/               EXCLUDE (machine / staging)
@@ -61,11 +61,28 @@ EXCLUDED_ROOTS = frozenset({"config.json", "crons.json", "snapshots", "backup", 
 # Claude Code and Codex state is owner continuity and is archived (#8558); only their credential files are not:
 # .claude/.credentials.json (Claude Code OAuth), .codex/auth.json (Codex), plus shell credential stores.
 EXCLUDED_NAMES = frozenset({"sel_hmac.key", ".env", ".aws", ".ssh", "credentials", "credentials.json", ".credentials.json",
-                            "tokens", "agents", ".adp", ".git-credentials", "hosts.yml", "auth.json"})
+                            "tokens", "agents", ".adp", ".git-credentials", "hosts.yml", "auth.json", "model.env", "adp-dev-box-shell"})
 EXCLUDED_SUFFIXES = ("-wal", "-shm", ".pid", ".lock", ".sock", ".tmp", ".bak", ".prev", "-staging")
 EXCLUDED_PREFIXES = ("gateway.log", "kiro_pids", "kiro_session_pids", "dashboard-")
 # Reasons recorded in the manifest's ``excluded_reasons`` so an operator can read why a path is absent.
 REASON_MANAGED, REASON_SECRET, REASON_RUNTIME, REASON_UNCLASSIFIED = "managed", "secret", "runtime", "unclassified"
+
+
+OWNER_CODEX_PREFIX = ".codex/owner-shell"
+OWNER_CODEX_CONFIG = b'''model = "adp-unavailable"
+model_provider = "adp-shell"
+[model_providers.adp-shell]
+name = "ADP Dev Box"
+base_url = "http://127.0.0.1:1/v1"
+wire_api = "responses"
+env_key = "OPENAI_API_KEY"
+requires_openai_auth = false
+[mcp_servers.adp-tools]
+command = "/opt/adp/crew/current/venv/bin/python3"
+args = ["/opt/adp/crew/current/host/adp/adp-mcp.py"]
+'''
+OWNER_CODEX_METADATA_LIMIT = 1024 * 1024
+OWNER_CODEX_SESSION_META_LIMIT = 16 * 1024
 
 
 class InvalidCheckpoint(ValueError):
@@ -84,6 +101,8 @@ def safe_name(name):
         raise InvalidCheckpoint("unclassified archive path")
     if parts[0] == ".kiro" and not _kiro_owned(parts):
         raise InvalidCheckpoint("unclassified Kiro CLI path")
+    if _codex_rollout(parts):
+        raise InvalidCheckpoint("excluded Codex rollout")
     if any(part in EXCLUDED_NAMES or part.endswith(EXCLUDED_SUFFIXES) or part.startswith(EXCLUDED_PREFIXES) for part in parts):
         raise InvalidCheckpoint("excluded archive path")
     return parts
@@ -95,6 +114,10 @@ def _kiro_owned(parts):
     return not tail or any(tail[: len(tree)] == tree[: len(tail)] for tree in KIRO_TREES)
 
 
+def _codex_rollout(parts):
+    return parts[-1].startswith("rollout-") and parts[-1].endswith(".jsonl")
+
+
 def classify(relative):
     """``(keep, reason)`` for one relative path of the home; ``keep`` means it enters the archive."""
     parts = PurePosixPath(relative).parts
@@ -102,6 +125,8 @@ def classify(relative):
     root = parts[0]
     if root == ".kiro" and len(parts) > 1 and parts[1] in KIRO_MANAGED:
         return False, REASON_MANAGED
+    if _codex_rollout(parts):
+        return False, REASON_RUNTIME
     if relative == "token_signing.key" or name in EXCLUDED_NAMES:
         return False, REASON_SECRET
     if root in EXCLUDED_ROOTS:
@@ -128,15 +153,100 @@ def read_file(path):
         return destination.read_bytes()
 
 
-def capture(home, archive_path, manifest_path, *, quiesced=False, quiescence=None):
+def _owner_file(path, uid, limit, *, first_line=False):
+    descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    with os.fdopen(descriptor, "rb") as source:
+        info = os.fstat(source.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != uid or info.st_nlink != 1:
+            raise InvalidCheckpoint("unsafe owner Codex file")
+        data = source.readline(limit + 1) if first_line else source.read(limit + 1)
+        return data if len(data) <= limit else None
+
+
+def _owner_codex_snapshot(owner_home, contents, excluded, reasons):
+    owner_home = Path(owner_home)
+    if not owner_home.exists() and not owner_home.is_symlink():
+        return
+    home_info = owner_home.lstat()
+    codex = owner_home / ".codex"
+    if not stat.S_ISDIR(home_info.st_mode) or home_info.st_mode & 0o022:
+        raise InvalidCheckpoint("unsafe owner home")
+    if not codex.exists() and not codex.is_symlink():
+        return
+    codex_info = codex.lstat()
+    if not stat.S_ISDIR(codex_info.st_mode) or codex_info.st_uid != home_info.st_uid or codex_info.st_mode & 0o022:
+        raise InvalidCheckpoint("unsafe owner Codex directory")
+
+    for name in ("history.jsonl", "session_index.jsonl", "config.toml"):
+        source = codex / name
+        if not source.exists() and not source.is_symlink():
+            continue
+        target = f"{OWNER_CODEX_PREFIX}/{name}"
+        if source.is_symlink():
+            excluded.append(target)
+            reasons[target] = REASON_SECRET
+            continue
+        data = _owner_file(source, home_info.st_uid, OWNER_CODEX_METADATA_LIMIT)
+        if data is None or name == "config.toml" and data != OWNER_CODEX_CONFIG:
+            excluded.append(target)
+            reasons[target] = REASON_SECRET if name == "config.toml" else REASON_RUNTIME
+            continue
+        safe_name(target)
+        contents[target] = data
+
+    sessions = codex / "sessions"
+    if not sessions.exists() and not sessions.is_symlink():
+        return
+    session_info = sessions.lstat()
+    if not stat.S_ISDIR(session_info.st_mode) or session_info.st_uid != home_info.st_uid:
+        raise InvalidCheckpoint("unsafe owner Codex sessions")
+    for root, directories, names in os.walk(sessions, followlinks=False):
+        for name in list(directories):
+            child = Path(root) / name
+            info = child.lstat()
+            if not stat.S_ISDIR(info.st_mode) or info.st_uid != home_info.st_uid:
+                directories.remove(name)
+        for name in sorted(names):
+            if not name.startswith("rollout-") or not name.endswith(".jsonl"):
+                continue
+            source = Path(root) / name
+            relative = source.relative_to(sessions).as_posix()
+            rollout = f"{OWNER_CODEX_PREFIX}/sessions/{relative}"
+            excluded.append(rollout)
+            reasons[rollout] = REASON_RUNTIME
+            if source.is_symlink():
+                continue
+            header = _owner_file(source, home_info.st_uid, OWNER_CODEX_SESSION_META_LIMIT, first_line=True)
+            if header is None:
+                continue
+            try:
+                event = json.loads(header)
+            except (ValueError, UnicodeDecodeError):
+                continue
+            if not isinstance(event, dict) or event.get("type") != "session_meta" or not isinstance(event.get("payload"), dict):
+                continue
+            payload = event["payload"]
+            fields = {key: payload[key] for key in ("id", "timestamp", "cwd", "originator", "cli_version")
+                      if isinstance(payload.get(key), str) and len(payload[key]) <= 1024}
+            if "id" not in fields:
+                continue
+            data = json.dumps(fields, sort_keys=True).encode()
+            if len(data) > 4096:
+                continue
+            target = f"{OWNER_CODEX_PREFIX}/sessions/{relative[:-len('.jsonl')].replace('rollout-', 'metadata-', 1)}.json"
+            safe_name(target)
+            contents[target] = data
+
+
+def capture(home, archive_path, manifest_path, *, quiesced=False, quiescence=None, owner_home=None):
     """Use a caller-held writer pause for handoff; background files are only individually consistent."""
     if quiesced and quiescence is None:
         raise InvalidCheckpoint("final capture requires writer quiescence")
     with quiescence if quiesced else nullcontext():
-        return _capture(home, archive_path, manifest_path, quiesced=quiesced)
+        return _capture(home, archive_path, manifest_path, quiesced=quiesced, owner_home=owner_home)
 
 
-def _capture(home, archive_path, manifest_path, *, quiesced):
+def _capture(home, archive_path, manifest_path, *, quiesced, owner_home):
     home = Path(home)
     if home.is_symlink() or not home.is_dir():
         raise InvalidCheckpoint("Crew home unavailable")
@@ -145,6 +255,12 @@ def _capture(home, archive_path, manifest_path, *, quiesced):
         for name in sorted(directories + names):
             path = Path(root) / name
             relative = path.relative_to(home).as_posix()
+            if owner_home is not None and relative == OWNER_CODEX_PREFIX:
+                excluded.append(relative)
+                reasons[relative] = REASON_MANAGED
+                if name in directories:
+                    directories.remove(name)
+                continue
             keep, reason = classify(relative)
             if relative == "token_signing.key":
                 # Never lstat-follow or read the dashboard signing key link; skip it unseen.
@@ -169,6 +285,8 @@ def _capture(home, archive_path, manifest_path, *, quiesced):
                 if info.st_nlink != 1:
                     raise InvalidCheckpoint("hard link in Crew home")
                 contents[relative] = read_file(path)
+    if owner_home is not None:
+        _owner_codex_snapshot(owner_home, contents, excluded, reasons)
     if not contents:
         raise InvalidCheckpoint("no approved Crew state")
     manifest = {"format": 1, "crew_version": CREW_VERSION, "quiesced": quiesced,

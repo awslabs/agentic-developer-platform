@@ -51,6 +51,121 @@ function buildSdkRequestSchema(limits: ModelRequestLimits) {
   });
 }
 
+function buildResponsesRequest(body: unknown, modelId: string, limits: ModelRequestLimits) {
+  const textPart = z.object({ type: z.enum(['input_text', 'output_text']), text: z.string().max(limits.contentChars) }).passthrough();
+  const inputItem = z.discriminatedUnion('type', [
+    z.object({ type: z.literal('message'), role: z.enum(['system', 'developer', 'user', 'assistant']),
+      content: z.union([z.string().max(limits.contentChars), z.array(textPart).max(limits.blocks)]) }).passthrough(),
+    z.object({ type: z.literal('function_call'), call_id: z.string().min(1).max(200),
+      name: z.string().min(1).max(128), arguments: z.string().max(limits.contentChars) }).passthrough(),
+    z.object({ type: z.literal('custom_tool_call'), call_id: z.string().min(1).max(200),
+      name: z.string().min(1).max(128), input: z.string().max(limits.contentChars) }).passthrough(),
+    z.object({ type: z.literal('function_call_output'), call_id: z.string().min(1).max(200),
+      output: z.string().max(limits.contentChars) }).passthrough(),
+    z.object({ type: z.literal('custom_tool_call_output'), call_id: z.string().min(1).max(200),
+      output: z.string().max(limits.contentChars) }).passthrough(),
+    z.object({ type: z.literal('reasoning') }).passthrough(),
+  ]);
+  const parsed = z.object({
+    model: z.literal(modelId), instructions: z.string().max(limits.systemChars).optional(),
+    input: z.union([z.string().min(1).max(limits.contentChars), z.array(inputItem).min(1).max(limits.messages)]),
+    tools: z.array(z.discriminatedUnion('type', [
+      z.object({ type: z.literal('function'), name: z.string().min(1).max(128),
+        description: z.string().max(limits.toolDescriptionChars).default(''),
+        parameters: z.record(z.string(), z.json()) }).passthrough(),
+      z.object({ type: z.literal('custom'), name: z.string().min(1).max(128),
+        description: z.string().max(limits.toolDescriptionChars).default('') }).passthrough(),
+      z.object({ type: z.enum(['tool_search', 'web_search']) }).passthrough(),
+    ])).max(limits.tools).optional(),
+    stream: z.boolean().optional(),
+  }).passthrough().parse(body);
+  const identityKeys = ['user_id', 'root_human_id', 'agent_run_id', 'run_id', 'org_id'];
+  for (const candidate of [parsed, parsed.metadata, parsed.client_metadata]) {
+    if (typeof candidate === 'object' && candidate !== null &&
+        identityKeys.some(key => Object.prototype.hasOwnProperty.call(candidate, key))) {
+      throw new Error('Responses run identity cannot be supplied by the client');
+    }
+  }
+  const messages: ChatModelRequest['messages'] = [];
+  const system: string[] = parsed.instructions ? [parsed.instructions] : [];
+  if (typeof parsed.input === 'string') messages.push({ role: 'user', content: parsed.input });
+  else for (const item of parsed.input) {
+    if (item.type === 'reasoning') continue;
+    if (item.type === 'message') {
+      const text = typeof item.content === 'string' ? item.content : item.content.map(part => part.text).join('\n');
+      if (item.role === 'system' || item.role === 'developer') system.push(text);
+      else if (text) messages.push({ role: item.role, content: text });
+    } else if (item.type === 'function_call') {
+      const input = z.record(z.string(), z.json()).parse(JSON.parse(item.arguments));
+      messages.push({ role: 'assistant', content: [{ type: 'tool_use', id: item.call_id, name: item.name, input }] });
+    } else if (item.type === 'custom_tool_call') {
+      messages.push({ role: 'assistant', content: [{ type: 'tool_use', id: item.call_id, name: item.name, input: { input: item.input } }] });
+    } else if (item.type === 'function_call_output' || item.type === 'custom_tool_call_output') {
+      messages.push({ role: 'user', content: [{ type: 'tool_result', tool_use_id: item.call_id, content: item.output }] });
+    }
+  }
+  const modelRequest: ChatModelRequest = { messages, ...(system.length ? { system: system.join('\n') } : {}),
+    max_tokens: limits.maxTokens,
+    ...(parsed.tools ? { tools: parsed.tools.flatMap(tool => tool.type === 'function'
+      ? [{ name: tool.name, description: tool.description, input_schema: tool.parameters }]
+      : tool.type === 'custom' ? [{ name: tool.name, description: tool.description,
+        input_schema: { type: 'object', properties: { input: { type: 'string' } }, required: ['input'] } }] : []) } : {}) };
+  return { modelRequest, customTools: new Set(parsed.tools?.filter(tool => tool.type === 'custom').map(tool => tool.name) ?? []) };
+}
+
+type ResponsesOutputItem = { id: string; type: 'message'; role: 'assistant'; status: 'completed';
+  content: { type: 'output_text'; text: string; annotations: never[] }[] }
+  | { id: string; type: 'function_call'; status: 'completed'; call_id: string; name: string; arguments: string }
+  | { id: string; type: 'custom_tool_call'; status: 'completed'; call_id: string; name: string; input: string };
+
+function writeResponses(response: ServerResponse, modelId: string, result: Awaited<ReturnType<ChatDataClient['invokeModel']>>,
+  stream: boolean, customTools: Set<string>): void {
+  const id = `resp_${randomBytes(12).toString('hex')}`;
+  const output = result.content.flatMap<ResponsesOutputItem>((block, index) => block.type === 'text'
+    ? [{ id: `msg_${index}`, type: 'message', role: 'assistant', status: 'completed',
+      content: [{ type: 'output_text', text: block.text, annotations: [] }] }]
+    : block.type === 'tool_use'
+      ? [customTools.has(block.name)
+        ? { id: `call_${index}`, type: 'custom_tool_call', status: 'completed', call_id: block.id,
+          name: block.name, input: typeof block.input.input === 'string' ? block.input.input : '' }
+        : { id: `call_${index}`, type: 'function_call', status: 'completed', call_id: block.id,
+          name: block.name, arguments: JSON.stringify(block.input) }]
+      : []);
+  const usage = { input_tokens: result.usage.input_tokens, output_tokens: result.usage.output_tokens,
+    total_tokens: result.usage.input_tokens + result.usage.output_tokens };
+  const completed = { id, object: 'response', created_at: Math.floor(Date.now() / 1000), model: modelId,
+    status: 'completed', output, usage, error: null, incomplete_details: null };
+  if (!stream) {
+    response.writeHead(200, { 'content-type': 'application/json' });
+    response.end(JSON.stringify(completed));
+    return;
+  }
+  response.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
+  const event = (type: string, fields: object) => response.write(`data: ${JSON.stringify({ type, ...fields })}\n\n`);
+  event('response.created', { response: { ...completed, status: 'in_progress', output: [], usage: null } });
+  for (const [output_index, item] of output.entries()) {
+    event('response.output_item.added', { response_id: id, output_index, item: { ...item, status: 'in_progress',
+      ...(item.type === 'message' ? { content: [] } : { arguments: '' }) } });
+    if (item.type === 'message') {
+      const part = item.content[0];
+      event('response.content_part.added', { response_id: id, output_index, content_index: 0,
+        part: { ...part, text: '' } });
+      event('response.output_text.delta', { response_id: id, output_index, content_index: 0, delta: part.text });
+      event('response.output_text.done', { response_id: id, output_index, content_index: 0, text: part.text });
+      event('response.content_part.done', { response_id: id, output_index, content_index: 0, part });
+    } else if (item.type === 'function_call') {
+      event('response.function_call_arguments.delta', { response_id: id, output_index, delta: item.arguments });
+      event('response.function_call_arguments.done', { response_id: id, output_index, arguments: item.arguments });
+    } else {
+      event('response.custom_tool_call_input.delta', { response_id: id, output_index, delta: item.input });
+      event('response.custom_tool_call_input.done', { response_id: id, output_index, input: item.input });
+    }
+    event('response.output_item.done', { response_id: id, output_index, item });
+  }
+  event('response.completed', { response: completed });
+  response.end('data: [DONE]\n\n');
+}
+
 function respond(response: ServerResponse, status: number, message: string, type = 'invalid_request_error',
   headers: Record<string, string> = {}): void {
   response.writeHead(status, { 'content-type': 'application/json', ...headers });
@@ -74,6 +189,7 @@ function sdkFailure(error: unknown, phase: 'request' | 'invoke'): SdkFailure {
     if (error.code === 'unavailable') return { status: 503, type: 'api_error', message: 'Gateway unavailable', headers: { 'retry-after': '2' } };
     if (error.code === 'rate_limited') return { status: 429, type: 'rate_limited_error', message: 'Gateway rate_limited',
       headers: { 'retry-after': String(Math.max(1, Math.ceil((error.retryAfterMs ?? 2000) / 1000))) } };
+    if (error.code === 'scope_mismatch') return { status: 400, type: 'invalid_request_error', message: 'Gateway run fenced', headers: {} };
     return { status: 400, type: 'invalid_request_error', message: `Gateway ${error.code}`, headers: {} };
   }
   if (phase === 'invoke') return { status: 503, type: 'api_error', message: 'Gateway unavailable', headers: { 'retry-after': '2' } };
@@ -81,7 +197,7 @@ function sdkFailure(error: unknown, phase: 'request' | 'invoke'): SdkFailure {
 }
 
 /** One structured stderr line per failed gateway call (the adp-crew journal); never a body or a secret. */
-function logFailure(route: 'messages' | 'tools', error: unknown, failure: SdkFailure, startedAt: number, report = defaultReport): void {
+function logFailure(route: 'messages' | 'tools' | 'responses', error: unknown, failure: SdkFailure, startedAt: number, report = defaultReport): void {
   report(JSON.stringify({
     event: 'crew_model_adapter_failure', route, status: failure.status,
     error_class: error instanceof Error ? error.name : typeof error,
@@ -207,6 +323,34 @@ export async function startCrewModelAdapter(client: ChatDataClient, modelId: str
         logFailure('tools', error, failure, startedAt, report);
         respond(response, failure.status, failure.message === 'Gateway unavailable' ? 'Crew tools unavailable' : failure.message,
           failure.type, failure.headers);
+      }
+      return;
+    }
+    if (limits.cacheMarkers && request.method === 'POST' && request.url === '/v1/responses' &&
+      request.headers['content-type']?.startsWith('application/json')) {
+      const current = scope;
+      const startedAt = Date.now();
+      let phase: 'request' | 'invoke' = 'request';
+      try {
+        current.signal?.throwIfAborted();
+        const body = await readBody(request, limits.bodyBytes);
+        const { modelRequest, customTools } = buildResponsesRequest(body, current.modelId, limits);
+        if (!outgoingSchema.safeParse(modelRequest).success) throw new Error('Unsupported Responses content');
+        current.signal?.throwIfAborted();
+        if (current !== scope || scopeCancellation.signal.aborted) throw new ChatDataError('scope_mismatch');
+        phase = 'invoke';
+        const result = await current.client.invokeModel(`sdk_${randomBytes(12).toString('hex')}`, modelRequest,
+          undefined, current.deliverResponse);
+        if (result.modelId !== current.modelId) throw new ChatDataError('scope_mismatch');
+        current.signal?.throwIfAborted();
+        if (current !== scope || scopeCancellation.signal.aborted) throw new ChatDataError('scope_mismatch');
+        writeResponses(response, current.modelId, result, (body as { stream?: boolean }).stream === true, customTools);
+      } catch (error) {
+        if (current === scope && error instanceof ChatDataError) gatewayError = error;
+        const failure = sdkFailure(error, phase);
+        logFailure('responses', error, failure, startedAt, report);
+        if (response.headersSent) response.destroy(error as Error);
+        else respond(response, failure.status, failure.message, failure.type, failure.headers);
       }
       return;
     }

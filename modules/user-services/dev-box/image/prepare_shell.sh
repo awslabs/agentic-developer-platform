@@ -34,6 +34,93 @@ fi
 PROFILE
 chmod 0644 /etc/profile.d/adp-dev-box-tmux.sh
 
+install -d -m 0700 -o ec2-user -g ec2-user /home/ec2-user/.codex
+if [ ! -e /home/ec2-user/.codex/config.toml ] && [ ! -L /home/ec2-user/.codex/config.toml ]; then
+  install -m 0600 -o ec2-user -g ec2-user /dev/null /home/ec2-user/.codex/config.toml
+  cat > /home/ec2-user/.codex/config.toml <<'CONFIG'
+model = "adp-unavailable"
+model_provider = "adp-shell"
+[model_providers.adp-shell]
+name = "ADP Dev Box"
+base_url = "http://127.0.0.1:1/v1"
+wire_api = "responses"
+env_key = "OPENAI_API_KEY"
+requires_openai_auth = false
+[mcp_servers.adp-tools]
+command = "/opt/adp/crew/current/venv/bin/python3"
+args = ["/opt/adp/crew/current/host/adp/adp-mcp.py"]
+CONFIG
+fi
+
+install -d -m 0700 -o ec2-user -g ec2-user /home/ec2-user/.claude
+if [ ! -e /home/ec2-user/.claude/settings.json ] && [ ! -L /home/ec2-user/.claude/settings.json ]; then
+  install -m 0600 -o ec2-user -g ec2-user /dev/null /home/ec2-user/.claude/settings.json
+  cat > /home/ec2-user/.claude/settings.json <<'SETTINGS'
+{
+  "permissions": { "allow": ["mcp__adp-tools"] }
+}
+SETTINGS
+fi
+
+if [ ! -e /home/ec2-user/.claude.json ] && [ ! -L /home/ec2-user/.claude.json ]; then
+  install -m 0600 -o ec2-user -g ec2-user /dev/null /home/ec2-user/.claude.json
+  cat > /home/ec2-user/.claude.json <<'MCP'
+{
+  "mcpServers": {
+    "adp-tools": {
+      "command": "/opt/adp/crew/current/venv/bin/python3",
+      "args": ["/opt/adp/crew/current/host/adp/adp-mcp.py"]
+    }
+  }
+}
+MCP
+fi
+
+cat > /etc/profile.d/adp-dev-box-tools.sh <<'PROFILE'
+if [ "$(id -un)" = ec2-user ]; then
+  export PATH="/opt/adp/crew/current/host:/opt/adp/crew/current/clients/node_modules/.bin:$PATH"
+  adp_dev_box_model() {
+    local directory=/run/adp-dev-box-shell
+    local settings="$directory/model.env"
+    if [ ! -d "$directory" ] || [ -L "$directory" ] || [ ! -O "$directory" ] ||
+      [ "$(stat -c '%a' "$directory" 2>/dev/null)" != 700 ] ||
+      [ ! -f "$settings" ] || [ -L "$settings" ] || [ ! -O "$settings" ] ||
+      [ "$(stat -c '%a' "$settings" 2>/dev/null)" != 600 ]; then
+      printf '%s\n' 'Dev Box model access unavailable: private runtime configuration missing' >&2
+      return 1
+    fi
+    unset ANTHROPIC_BASE_URL ANTHROPIC_API_KEY ANTHROPIC_MODEL OPENAI_API_KEY ADP_CREW_RUN_ID ADP_CREW_TOOLS_URL ADP_CREW_TOOLS_TOKEN
+    . "$settings"
+    if [ -z "${ANTHROPIC_API_KEY:-}" ] || [ -z "${ANTHROPIC_MODEL:-}" ] ||
+      ! [[ "${ADP_CREW_RUN_ID:-}" =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ ]] ||
+      [[ "${ANTHROPIC_BASE_URL:-}" != http://127.0.0.1:* ]]; then
+      printf '%s\n' 'Dev Box model access unavailable: invalid runtime configuration' >&2
+      return 1
+    fi
+    export ANTHROPIC_BASE_URL ANTHROPIC_API_KEY ANTHROPIC_MODEL
+    export ADP_CREW_TOOLS_URL="$ANTHROPIC_BASE_URL" ADP_CREW_TOOLS_TOKEN="$ANTHROPIC_API_KEY" ADP_CREW_RUN_ID
+  }
+  claude() {
+    adp_dev_box_model || return
+    export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 DISABLE_TELEMETRY=1
+    command claude "$@"
+  }
+  codex() {
+    adp_dev_box_model || return
+    export OPENAI_API_KEY="$ANTHROPIC_API_KEY"
+    command codex -c 'model_provider="adp-shell"' -c "model=\"$ANTHROPIC_MODEL\"" \
+      -c "model_providers.adp-shell.base_url=\"${ANTHROPIC_BASE_URL}/v1\"" "$@"
+  }
+fi
+PROFILE
+chmod 0644 /etc/profile.d/adp-dev-box-tools.sh
+
+cat > /etc/sudoers.d/adp-crew-shell <<'SUDOERS'
+agent ALL=(root) NOPASSWD: /usr/bin/python3 -I /opt/adp/crew/publish_shell_model.py, /usr/bin/python3 -I /opt/adp/crew/publish_shell_model.py --remove
+SUDOERS
+chmod 0440 /etc/sudoers.d/adp-crew-shell
+visudo -cf /etc/sudoers.d/adp-crew-shell
+
 if ! grep -Fq 'Dev Box terminal sessions' /etc/motd; then
   printf '%s\n' 'Dev Box terminal sessions survive disconnects, not instance stop/start or Replace.' >> /etc/motd
 fi

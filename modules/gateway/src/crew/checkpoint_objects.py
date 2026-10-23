@@ -57,6 +57,8 @@ EXCLUDED_NAMES = frozenset(
         ".git-credentials",
         "hosts.yml",
         "auth.json",
+        "model.env",
+        "adp-dev-box-shell",
     }
 )
 EXCLUDED_SUFFIXES = ("-wal", "-shm", ".pid", ".lock", ".sock", ".tmp")
@@ -97,6 +99,8 @@ def valid_path(name):
         and len(parts) != 1
         or parts[0] == ".kiro"
         and parts[:3] != (".kiro", "sessions", "cli")
+        or parts[-1].startswith("rollout-")
+        and parts[-1].endswith(".jsonl")
         or any(part in EXCLUDED_NAMES or part.endswith(EXCLUDED_SUFFIXES) for part in parts)
     ):
         raise InvalidCheckpointObjectsError("unsafe archive inventory")

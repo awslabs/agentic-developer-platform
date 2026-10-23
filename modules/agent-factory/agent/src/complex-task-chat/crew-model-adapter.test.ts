@@ -10,6 +10,112 @@ const request = {
   tools: [{ name: 'Write', description: 'Write a file', input_schema: { type: 'object', properties: {} } }],
 };
 
+describe('loopback Responses translation', () => {
+  const invokeModel = jest.fn();
+  let adapter: Awaited<ReturnType<typeof startCrewModelAdapter>>;
+  beforeEach(async () => {
+    invokeModel.mockReset().mockResolvedValue({ modelId: model, stopReason: 'end_turn',
+      content: [{ type: 'text', text: 'pong' }], usage: { input_tokens: 3, output_tokens: 1 } });
+    adapter = await startCrewModelAdapter({ invokeModel } as unknown as ChatDataClient, model, undefined, true,
+      HOST_MODEL_REQUEST_LIMITS);
+  });
+  afterEach(async () => adapter.close());
+  const body = { model, instructions: 'Answer briefly', input: [{ type: 'message', role: 'user',
+    content: [{ type: 'input_text', text: 'Reply pong' }] }], stream: true };
+
+  function post(payload: unknown, secret = adapter.secret) {
+    return fetch(`${adapter.baseUrl}/v1/responses`, { method: 'POST', headers: {
+      'content-type': 'application/json', authorization: `Bearer ${secret}` }, body: JSON.stringify(payload) });
+  }
+
+  it('streams a Responses answer with usage through the existing model client', async () => {
+    const response = await post(body);
+    expect(response.status).toBe(200);
+    const frames = (await response.text()).split('\n\n').filter(frame => frame.startsWith('data: {'))
+      .map(frame => JSON.parse(frame.slice(6)));
+    expect(frames.map(frame => frame.type)).toEqual([
+      'response.created', 'response.output_item.added', 'response.content_part.added',
+      'response.output_text.delta', 'response.output_text.done', 'response.content_part.done',
+      'response.output_item.done', 'response.completed',
+    ]);
+    expect(frames[3].delta).toBe('pong');
+    expect(frames.at(-1).response).toMatchObject({ model, status: 'completed',
+      usage: { input_tokens: 3, output_tokens: 1, total_tokens: 4 } });
+    expect(invokeModel).toHaveBeenCalledWith(expect.stringMatching(/^sdk_/), {
+      messages: [{ role: 'user', content: 'Reply pong' }], system: 'Answer briefly', max_tokens: 32_000,
+    }, undefined, true);
+  });
+
+  it('preserves function call and result history when invoking the bound client', async () => {
+    invokeModel.mockResolvedValueOnce({ modelId: model, stopReason: 'tool_use',
+      content: [{ type: 'tool_use', id: 'call_1', name: 'write', input: { text: 'ok' } }],
+      usage: { input_tokens: 10, output_tokens: 3 } });
+    const payload = { ...body, stream: false, tools: [{ type: 'function', name: 'write',
+      description: 'Write text', parameters: { type: 'object', properties: { text: { type: 'string' } } } }],
+      input: [{ type: 'function_call', call_id: 'call_0', name: 'write', arguments: '{"text":"hi"}' },
+        { type: 'function_call_output', call_id: 'call_0', output: 'done' }, ...body.input] };
+    const response = await post(payload);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ output: [{ type: 'function_call', call_id: 'call_1',
+      name: 'write', arguments: '{"text":"ok"}' }] });
+    expect(invokeModel.mock.calls[0][1]).toMatchObject({
+      messages: [{ role: 'assistant', content: [{ type: 'tool_use', id: 'call_0', name: 'write', input: { text: 'hi' } }] },
+        { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'call_0', content: 'done' }] },
+        { role: 'user', content: 'Reply pong' }],
+      tools: [{ name: 'write', description: 'Write text', input_schema: payload.tools[0].parameters }],
+    });
+  });
+
+  it('accepts the real CLI tool families and returns a custom call in Responses format', async () => {
+    invokeModel.mockResolvedValueOnce({ modelId: model, stopReason: 'tool_use',
+      content: [{ type: 'tool_use', id: 'call_1', name: 'apply_patch', input: { input: 'patch text' } }],
+      usage: { input_tokens: 10, output_tokens: 3 } });
+    const response = await post({ ...body, input: [
+      { type: 'message', role: 'developer', content: [{ type: 'input_text', text: 'Be concise' }] },
+      ...body.input], tools: [
+      { type: 'custom', name: 'apply_patch', description: 'Apply a patch', format: { type: 'grammar' } },
+      { type: 'function', name: 'exec_command', description: 'Run command', parameters: { type: 'object' } },
+      { type: 'tool_search' }, { type: 'web_search' },
+    ] });
+    expect(response.status).toBe(200);
+    const frames = (await response.text()).split('\n\n').filter(frame => frame.startsWith('data: {'))
+      .map(frame => JSON.parse(frame.slice(6)));
+    expect(frames.map(frame => frame.type)).toContain('response.custom_tool_call_input.done');
+    expect(frames.at(-1).response.output).toMatchObject([{ type: 'custom_tool_call',
+      call_id: 'call_1', name: 'apply_patch', input: 'patch text' }]);
+    expect(invokeModel.mock.calls[0][1]).toMatchObject({ system: 'Answer briefly\nBe concise', tools: [
+      { name: 'apply_patch', input_schema: { type: 'object', properties: { input: { type: 'string' } } } },
+      { name: 'exec_command', input_schema: { type: 'object' } },
+    ] });
+  });
+
+  it('rejects the wrong secret, switched model and unsupported tool before invocation', async () => {
+    expect((await post(body, 'wrong')).status).toBe(401);
+    expect((await post({ ...body, model: 'unapproved' })).status).toBe(400);
+    expect((await post({ ...body, tools: [{ type: 'remote_mcp' }] })).status).toBe(400);
+    expect(invokeModel).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { root_human_id: 'another-owner' },
+    { metadata: { root_human_id: 'another-owner' } },
+    { client_metadata: { user_id: 'platform-agent', run_id: 'another-run' } },
+  ])('refuses client-asserted attribution rather than billing a supplied identity: %j', async fields => {
+    const response = await post({ ...body, ...fields });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ error: {
+      message: 'Responses run identity cannot be supplied by the client' } });
+    expect(invokeModel).not.toHaveBeenCalled();
+  });
+
+  it('refuses a fenced result instead of returning another identity or a sign-in error', async () => {
+    invokeModel.mockRejectedValueOnce(new ChatDataError('scope_mismatch'));
+    const response = await post(body);
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ error: { message: 'Gateway run fenced' } });
+  });
+});
+
 describe('loopback Messages adapter', () => {
   const invokeModel = jest.fn();
   let adapter: Awaited<ReturnType<typeof startCrewModelAdapter>>;
@@ -545,7 +651,7 @@ describe('SDK-facing failure statuses (#8223 cause 48)', () => {
     ['unexpected local error', new TypeError('fetch failed'), 503, 'api_error', 'Gateway unavailable', '2'],
     ['rate limit', new ChatDataError('rate_limited', 429, 5000), 429, 'rate_limited_error', 'Gateway rate_limited', '5'],
     ['gateway refusal', new ChatDataError('denied', 403), 400, 'invalid_request_error', 'Gateway denied', null],
-    ['fenced run', new ChatDataError('scope_mismatch'), 400, 'invalid_request_error', 'Gateway scope_mismatch', null],
+    ['fenced run', new ChatDataError('scope_mismatch'), 400, 'invalid_request_error', 'Gateway run fenced', null],
   ])('%s is never a 401/403 to the SDK', async (_name, error, status, type, message, retryAfter) => {
     invokeModel.mockRejectedValue(error);
     const response = await post(request);

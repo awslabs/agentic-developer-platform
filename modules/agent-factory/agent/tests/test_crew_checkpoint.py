@@ -265,7 +265,7 @@ class CrewCheckpointTest(unittest.TestCase):
     def test_excludes_shell_credentials_inside_allowed_trees(self):
         names = ("workspace/.config/gh/hosts.yml", "sessions/.codex/auth.json",
                  "artifacts/.git-credentials", ".kiro/sessions/cli/.adp/token",
-                 ".claude/.credentials.json", ".codex/auth.json")
+                 ".claude/.credentials.json", ".codex/auth.json", ".claude/model.env", ".codex/model.env")
         for index, name in enumerate(names):
             destination = self.home / name
             destination.parent.mkdir(parents=True, exist_ok=True)
@@ -274,6 +274,21 @@ class CrewCheckpointTest(unittest.TestCase):
         for index, name in enumerate(names):
             self.assertNotIn(name, manifest["files"])
             self.assertNotIn(f"shell-credential-fixture-{index}".encode(), archive)
+
+    def test_shell_credentials_excluded(self):
+        copied = (".claude/adp-dev-box-shell/key", ".codex/adp-dev-box-shell/config.json",
+                  "workspace/adp-dev-box-shell/other-name.json")
+        for name in copied:
+            path = self.home / name
+            path.parent.mkdir(parents=True)
+            path.write_text("synthetic-runtime-secret")
+        manifest, archive, _, _ = self.captured()
+        for name in copied:
+            parent = name.rsplit("/", 1)[0]
+            self.assertEqual(manifest["excluded_reasons"][parent], "secret")
+            self.assertNotIn(name, manifest["files"])
+            self.assertFalse(gateway_valid_path(name))
+        self.assertNotIn(b"synthetic-runtime-secret", archive)
 
     def test_claude_code_and_codex_state_is_archived_without_their_credentials(self):
         # #8558: the owner asked for Claude Code and Codex state in the backups; only credential files stay out.
@@ -284,13 +299,17 @@ class CrewCheckpointTest(unittest.TestCase):
         (self.home / ".claude" / ".credentials.json").write_text("oauth-secret-fixture")
         (self.home / ".codex" / "auth.json").write_text("codex-secret-fixture")
         (self.home / ".claude.json").write_text("rendered-shim-fixture")
+        (self.home / ".claude" / "model.env").write_text("ANTHROPIC_API_KEY=synthetic-secret")
+        (self.home / ".codex" / "model.env").write_text("OPENAI_API_KEY=synthetic-secret")
         manifest, archive, _, _ = self.captured()
         for kept in (".claude/settings.json", ".claude/projects/-mnt-crew-workspace/turn.jsonl", ".codex/config.toml",
                      ".codex/sessions/s1.jsonl"):
             self.assertIn(kept, manifest["files"], kept)
-        for never in (".claude/.credentials.json", ".codex/auth.json", ".claude.json"):
+        for never in (".claude/.credentials.json", ".codex/auth.json", ".claude.json",
+                      ".claude/model.env", ".codex/model.env"):
             self.assertNotIn(never, manifest["files"], never)
-        for secret in (b"oauth-secret-fixture", b"codex-secret-fixture", b"rendered-shim-fixture"):
+        for secret in (b"oauth-secret-fixture", b"codex-secret-fixture", b"rendered-shim-fixture",
+                       b"ANTHROPIC_API_KEY=synthetic-secret", b"OPENAI_API_KEY=synthetic-secret"):
             self.assertNotIn(secret, archive)
         self.assertEqual(manifest["excluded_reasons"][".claude/.credentials.json"], "secret")
 
@@ -453,6 +472,67 @@ class CrewCheckpointTest(unittest.TestCase):
                     archive_sha256=hashlib.sha256(malicious).hexdigest(),
                     manifest_sha256=hashlib.sha256(manifest_bytes).hexdigest())
         self.assertFalse((self.root / "restore").exists())
+
+
+    def test_owner_codex_snapshot_keeps_small_metadata_without_rollout_payloads(self):
+        owner = self.root / "owner"
+        codex = owner / ".codex"
+        codex.mkdir(parents=True, mode=0o700)
+        codex.chmod(0o700)
+        (codex / "history.jsonl").write_text('{"session_id":"session-one","text":"hello"}\n')
+        (codex / "session_index.jsonl").write_text('{"id":"session-one","title":"hello"}\n')
+        (codex / "config.toml").write_bytes(crew_checkpoint.OWNER_CODEX_CONFIG)
+        shell = (Path(__file__).resolve().parents[3] / "user-services" / "dev-box" / "image" / "prepare_shell.sh").read_text()
+        image_config = shell.split("cat > /home/ec2-user/.codex/config.toml <<'CONFIG'\n", 1)[1].split("\nCONFIG\n", 1)[0]
+        self.assertEqual(crew_checkpoint.OWNER_CODEX_CONFIG, (image_config + "\n").encode())
+        stale = self.home / ".codex" / "owner-shell"
+        stale.mkdir(parents=True)
+        (stale / "old.jsonl").write_text("prior generation")
+        sessions = codex / "sessions" / "2026" / "10" / "23"
+        sessions.mkdir(parents=True)
+        rollout = sessions / "rollout-2026-10-23T00-00-00-11111111-2222-3333-4444-555555555555.jsonl"
+        header = {"type": "session_meta", "payload": {"id": "11111111-2222-3333-4444-555555555555",
+                  "timestamp": "2026-10-23T00:00:00Z", "cwd": "/home/ec2-user", "instructions": "private-fixture"}}
+        with rollout.open("wb") as writer:
+            writer.write(json.dumps(header).encode() + b"\n")
+            writer.truncate(101 * 1024 * 1024)
+        (codex / "auth.json").write_text("private-auth-fixture")
+        (codex / "model.env").write_text("private-model-fixture")
+        manifest = capture(self.home, self.archive, self.manifest, owner_home=owner)
+        prefix = crew_checkpoint.OWNER_CODEX_PREFIX
+        files = manifest["files"]
+        for name in ("config.toml", "history.jsonl", "session_index.jsonl"):
+            self.assertIn(f"{prefix}/{name}", files)
+        session_meta = f"{prefix}/sessions/2026/10/23/metadata-2026-10-23T00-00-00-11111111-2222-3333-4444-555555555555.json"
+        self.assertIn(session_meta, files)
+        self.assertNotIn(f"{prefix}/old.jsonl", files)
+        self.assertEqual(manifest["excluded_reasons"][prefix], "managed")
+        self.assertEqual(files[session_meta]["size"], len(json.dumps({"cwd": "/home/ec2-user", "id": header["payload"]["id"],
+                                                                      "timestamp": "2026-10-23T00:00:00Z"}, sort_keys=True).encode()))
+        self.assertNotIn(f"{prefix}/sessions/2026/10/23/{rollout.name}", files)
+        self.assertEqual(manifest["excluded_reasons"][f"{prefix}/sessions/2026/10/23/{rollout.name}"], "runtime")
+        for path in files:
+            self.assertTrue(gateway_valid_path(path), path)
+        self.assertLess(self.archive.stat().st_size, 512 * 1024 * 1024)
+        archive = self.archive.read_bytes()
+        self.assertNotIn(b"private-fixture", archive)
+        self.assertNotIn(b"private-auth-fixture", archive)
+        self.assertNotIn(b"private-model-fixture", archive)
+        with self.assertRaisesRegex(InvalidCheckpoint, "excluded Codex rollout"):
+            crew_checkpoint.safe_name(f"{prefix}/sessions/2026/10/23/{rollout.name}")
+
+    def test_owner_codex_snapshot_ignores_secret_config_and_symlinked_history(self):
+        owner = self.root / "owner"
+        codex = owner / ".codex"
+        codex.mkdir(parents=True, mode=0o700)
+        codex.chmod(0o700)
+        (codex / "config.toml").write_text('api_key = "private-config-fixture"\n')
+        (codex / "history.jsonl").symlink_to(codex / "config.toml")
+        manifest = capture(self.home, self.archive, self.manifest, owner_home=owner)
+        prefix = crew_checkpoint.OWNER_CODEX_PREFIX
+        self.assertEqual(manifest["excluded_reasons"][f"{prefix}/config.toml"], "secret")
+        self.assertEqual(manifest["excluded_reasons"][f"{prefix}/history.jsonl"], "secret")
+        self.assertNotIn(b"private-config-fixture", self.archive.read_bytes())
 
 
 if __name__ == "__main__":

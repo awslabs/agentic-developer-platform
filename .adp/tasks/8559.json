@@ -1,0 +1,992 @@
+{
+  "version": 2,
+  "issue": 8559,
+  "updated_at": "2026-10-23T19:25:15.364Z",
+  "node_address": "dev-box-ready-8558-v4/epic-8558/v-shell/claude-codex-ssh",
+  "flow_id": "9314eb87-3961-499d-bc54-24cc3099a15c",
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Make ready-to-use clients available in the owner’s shell",
+      "status": "blocked",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-t1",
+        "AC-01-t2",
+        "AC-02-c1"
+      ],
+      "completed": 3,
+      "total": 4
+    },
+    {
+      "id": "P2",
+      "title": "Route both clients through the owner’s run-bound model access",
+      "status": "blocked",
+      "taskIds": [
+        "AC-02-c2",
+        "AC-02-c-wire",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-04-c1",
+        "AC-04-t1",
+        "AC-04-t2",
+        "AC-04-t3",
+        "AC-02-t3",
+        "AC-02-t4"
+      ],
+      "completed": 8,
+      "total": 10
+    },
+    {
+      "id": "P3",
+      "title": "Give the owner’s clients safe, run-bound tools access",
+      "status": "blocked",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-c-wire",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3"
+      ],
+      "completed": 4,
+      "total": 5
+    },
+    {
+      "id": "P4",
+      "title": "Keep credentials and oversized transcripts out of checkpoints",
+      "status": "blocked",
+      "taskIds": [
+        "AC-05-c1",
+        "AC-05-t1",
+        "AC-05-t2",
+        "AC-05-t3",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "AC-07-c1",
+        "AC-07-c-wire",
+        "AC-07-t1",
+        "AC-07-t2",
+        "AC-07-t3"
+      ],
+      "completed": 9,
+      "total": 11
+    },
+    {
+      "id": "P5",
+      "title": "Fail closed when the box stops or changes generation",
+      "status": "blocked",
+      "taskIds": [
+        "AC-06-c1",
+        "AC-06-t1",
+        "AC-06-t2",
+        "AC-06-t3",
+        "SCN-03-c1",
+        "SCN-03-t1"
+      ],
+      "completed": 5,
+      "total": 6
+    },
+    {
+      "id": "P6",
+      "title": "Make live acceptance reproducible for the delivery owner",
+      "status": "done",
+      "taskIds": [
+        "SCN-01-c1",
+        "SCN-01-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "P7",
+      "title": "Pass the required gateway lint check without changing behavior",
+      "status": "done",
+      "taskIds": [
+        "CI-LINT-c1",
+        "CI-LINT-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Configure Claude Code in the owner's fresh SSH shell",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation and verification retained; unchanged in this batch.",
+      "planStep": {
+        "id": "P1",
+        "title": "Make ready-to-use clients available in the owner’s shell"
+      },
+      "commits": [
+        "7bd3d54"
+      ],
+      "started_at": "2026-10-23T14:04:33.553Z",
+      "finished_at": "2026-10-23T14:07:13.032Z",
+      "run_id": "orch:3e917ca2-72df-5fcb-8c19-4d5206fb4a64",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation and verification retained; unchanged in this batch."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Test fresh-shell Claude configuration with a host fixture",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [],
+      "note": "Prior owner-shell fixture result retained; not rerun in this formatting-only batch.",
+      "planStep": {
+        "id": "P1",
+        "title": "Make ready-to-use clients available in the owner’s shell"
+      },
+      "started_at": "2026-10-23T14:07:13.032Z",
+      "finished_at": "2026-10-23T14:07:13.032Z",
+      "run_id": "orch:3e917ca2-72df-5fcb-8c19-4d5206fb4a64",
+      "attempt": 1,
+      "checkpoint_note": "Prior owner-shell fixture result retained; not rerun in this formatting-only batch."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Verify Claude response and usage over live SSH/SSM",
+      "status": "blocked",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: Dev Box delivery owner needs a staged generation and real session; not run here.",
+      "planStep": {
+        "id": "P1",
+        "title": "Make ready-to-use clients available in the owner’s shell"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: Dev Box delivery owner needs a staged generation and real session; not run here."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Include Codex in the reproducible Crew bundle",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation and verification retained; unchanged in this batch.",
+      "planStep": {
+        "id": "P1",
+        "title": "Make ready-to-use clients available in the owner’s shell"
+      },
+      "commits": [
+        "f5f3830"
+      ],
+      "started_at": "2026-10-23T14:07:13.032Z",
+      "finished_at": "2026-10-23T14:09:27.703Z",
+      "run_id": "orch:3e917ca2-72df-5fcb-8c19-4d5206fb4a64",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation and verification retained; unchanged in this batch."
+    },
+    {
+      "id": "AC-02-c2",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Translate Codex Responses requests through the authenticated adapter",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation and verification retained; unchanged in this batch.",
+      "planStep": {
+        "id": "P2",
+        "title": "Route both clients through the owner’s run-bound model access"
+      },
+      "commits": [
+        "073bf01"
+      ],
+      "started_at": "2026-10-23T14:09:27.703Z",
+      "finished_at": "2026-10-23T14:21:11.041Z",
+      "run_id": "orch:3e917ca2-72df-5fcb-8c19-4d5206fb4a64",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation and verification retained; unchanged in this batch."
+    },
+    {
+      "id": "AC-02-c-wire",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Connect Codex shell configuration to the Responses adapter",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation and verification retained; unchanged in this batch.",
+      "planStep": {
+        "id": "P2",
+        "title": "Route both clients through the owner’s run-bound model access"
+      },
+      "commits": [
+        "3d04eac"
+      ],
+      "started_at": "2026-10-23T14:21:11.041Z",
+      "finished_at": "2026-10-23T14:23:14.561Z",
+      "run_id": "orch:3e917ca2-72df-5fcb-8c19-4d5206fb4a64",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation and verification retained; unchanged in this batch."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Test pinned Codex bundle and executable with an offline fixture and locked install",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Prior bundle fixture and executable smoke results retained; not rerun in this batch.",
+      "planStep": {
+        "id": "P2",
+        "title": "Route both clients through the owner’s run-bound model access"
+      },
+      "started_at": "2026-10-23T14:09:27.703Z",
+      "finished_at": "2026-10-23T14:09:27.703Z",
+      "run_id": "orch:3e917ca2-72df-5fcb-8c19-4d5206fb4a64",
+      "attempt": 1,
+      "checkpoint_note": "Prior bundle fixture and executable smoke results retained; not rerun in this batch."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Verify Codex response and usage over live SSH/SSM",
+      "status": "blocked",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c2",
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "Unchanged: Dev Box delivery owner needs a staged generation and real session; not run here.",
+      "planStep": {
+        "id": "P2",
+        "title": "Route both clients through the owner’s run-bound model access"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: Dev Box delivery owner needs a staged generation and real session; not run here."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Preapprove the ADP tools server for owner-shell Claude Code",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation and verification retained; unchanged in this batch.",
+      "planStep": {
+        "id": "P3",
+        "title": "Give the owner’s clients safe, run-bound tools access"
+      },
+      "commits": [
+        "f9e6d38"
+      ],
+      "started_at": "2026-10-23T14:23:14.561Z",
+      "finished_at": "2026-10-23T14:24:12.849Z",
+      "run_id": "orch:3e917ca2-72df-5fcb-8c19-4d5206fb4a64",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation and verification retained; unchanged in this batch."
+    },
+    {
+      "id": "AC-03-c-wire",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Connect the owner shell to the existing tools relay",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation and verification retained; unchanged in this batch.",
+      "planStep": {
+        "id": "P3",
+        "title": "Give the owner’s clients safe, run-bound tools access"
+      },
+      "commits": [
+        "f09c937"
+      ],
+      "started_at": "2026-10-23T14:24:12.849Z",
+      "finished_at": "2026-10-23T14:25:56.424Z",
+      "run_id": "orch:3e917ca2-72df-5fcb-8c19-4d5206fb4a64",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation and verification retained; unchanged in this batch."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Test owner Claude tool-consent settings with an image fixture",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Prior consent-settings fixture results retained; not rerun in this batch.",
+      "planStep": {
+        "id": "P3",
+        "title": "Give the owner’s clients safe, run-bound tools access"
+      },
+      "started_at": "2026-10-23T14:24:12.849Z",
+      "finished_at": "2026-10-23T14:24:12.849Z",
+      "run_id": "orch:3e917ca2-72df-5fcb-8c19-4d5206fb4a64",
+      "attempt": 1,
+      "checkpoint_note": "Prior consent-settings fixture results retained; not rerun in this batch."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Verify unprompted code-interpreter result and receipt over live SSH",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [],
+      "note": "Unchanged: Dev Box delivery owner needs a real tool call and receipt; not run here.",
+      "planStep": {
+        "id": "P3",
+        "title": "Give the owner’s clients safe, run-bound tools access"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: Dev Box delivery owner needs a real tool call and receipt; not run here."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Preserve owner and run binding for shell-originated model calls",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation and verification retained; unchanged in this batch.",
+      "planStep": {
+        "id": "P2",
+        "title": "Route both clients through the owner’s run-bound model access"
+      },
+      "commits": [
+        "e03c19b"
+      ],
+      "started_at": "2026-10-23T14:25:56.424Z",
+      "finished_at": "2026-10-23T14:29:38.546Z",
+      "run_id": "orch:3e917ca2-72df-5fcb-8c19-4d5206fb4a64",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation and verification retained; unchanged in this batch."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Test owner and run attribution on adapter-backed fixture calls",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [],
+      "note": "Prior attribution fixture results retained; not rerun in this batch.",
+      "planStep": {
+        "id": "P2",
+        "title": "Route both clients through the owner’s run-bound model access"
+      },
+      "started_at": "2026-10-23T14:29:38.546Z",
+      "finished_at": "2026-10-23T14:29:38.546Z",
+      "run_id": "orch:3e917ca2-72df-5fcb-8c19-4d5206fb4a64",
+      "attempt": 1,
+      "checkpoint_note": "Prior attribution fixture results retained; not rerun in this batch."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Reject misattributed usage in an owner-mismatch fixture",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [],
+      "note": "Prior identity-rejection fixture results retained; not rerun in this batch.",
+      "planStep": {
+        "id": "P2",
+        "title": "Route both clients through the owner’s run-bound model access"
+      },
+      "started_at": "2026-10-23T14:29:38.546Z",
+      "finished_at": "2026-10-23T14:29:38.546Z",
+      "run_id": "orch:3e917ca2-72df-5fcb-8c19-4d5206fb4a64",
+      "attempt": 1,
+      "checkpoint_note": "Prior identity-rejection fixture results retained; not rerun in this batch."
+    },
+    {
+      "id": "AC-04-t3",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Verify owner and run IDs in live usage rows",
+      "status": "blocked",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: Dev Box delivery owner needs an authorized live usage query; not run here.",
+      "planStep": {
+        "id": "P2",
+        "title": "Route both clients through the owner’s run-bound model access"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: Dev Box delivery owner needs an authorized live usage query; not run here."
+    },
+    {
+      "id": "AC-05-c1",
+      "kind": "code",
+      "criterion": "AC-05",
+      "title": "Keep shell credentials ephemeral and inaccessible to other users",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation and verification retained; unchanged in this batch.",
+      "planStep": {
+        "id": "P4",
+        "title": "Keep credentials and oversized transcripts out of checkpoints"
+      },
+      "commits": [
+        "7d1729e"
+      ],
+      "started_at": "2026-10-23T14:29:38.546Z",
+      "finished_at": "2026-10-23T14:37:16.943Z",
+      "run_id": "orch:3e917ca2-72df-5fcb-8c19-4d5206fb4a64",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation and verification retained; unchanged in this batch."
+    },
+    {
+      "id": "AC-05-t1",
+      "kind": "test",
+      "criterion": "AC-05",
+      "title": "Test owner-only permissions and credential absence with a host fixture",
+      "status": "done",
+      "covers": [
+        "AC-05-c1"
+      ],
+      "files": [],
+      "note": "Prior publisher permission and cleanup results retained; not rerun in this batch.",
+      "planStep": {
+        "id": "P4",
+        "title": "Keep credentials and oversized transcripts out of checkpoints"
+      },
+      "started_at": "2026-10-23T14:37:16.943Z",
+      "finished_at": "2026-10-23T14:37:16.943Z",
+      "run_id": "orch:3e917ca2-72df-5fcb-8c19-4d5206fb4a64",
+      "attempt": 1,
+      "checkpoint_note": "Prior publisher permission and cleanup results retained; not rerun in this batch."
+    },
+    {
+      "id": "AC-05-t2",
+      "kind": "test",
+      "criterion": "AC-05",
+      "title": "Reject checkpointed shell credentials in capture and verifier fixtures",
+      "status": "done",
+      "covers": [
+        "AC-05-c1"
+      ],
+      "files": [],
+      "note": "Capture and gateway verifier tests passed again after the formatting repair.",
+      "planStep": {
+        "id": "P4",
+        "title": "Keep credentials and oversized transcripts out of checkpoints"
+      },
+      "started_at": "2026-10-23T14:37:16.943Z",
+      "finished_at": "2026-10-23T14:37:16.943Z",
+      "run_id": "orch:3e917ca2-72df-5fcb-8c19-4d5206fb4a64",
+      "attempt": 1,
+      "checkpoint_note": "Capture and gateway verifier tests passed again after the formatting repair."
+    },
+    {
+      "id": "AC-05-t3",
+      "kind": "test",
+      "criterion": "AC-05",
+      "title": "Inspect live disk permissions and checkpoint manifest",
+      "status": "blocked",
+      "covers": [
+        "AC-05-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: Dev Box delivery owner needs a staged generation and live archive; not run here.",
+      "planStep": {
+        "id": "P4",
+        "title": "Keep credentials and oversized transcripts out of checkpoints"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: Dev Box delivery owner needs a staged generation and live archive; not run here."
+    },
+    {
+      "id": "AC-06-c1",
+      "kind": "code",
+      "criterion": "AC-06",
+      "title": "Refuse in-flight and later requests when the box run is fenced",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation and verification retained; unchanged in this batch.",
+      "planStep": {
+        "id": "P5",
+        "title": "Fail closed when the box stops or changes generation"
+      },
+      "commits": [
+        "74e9970"
+      ],
+      "started_at": "2026-10-23T14:37:16.943Z",
+      "finished_at": "2026-10-23T14:42:45.785Z",
+      "run_id": "orch:3e917ca2-72df-5fcb-8c19-4d5206fb4a64",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation and verification retained; unchanged in this batch."
+    },
+    {
+      "id": "AC-06-t1",
+      "kind": "test",
+      "criterion": "AC-06",
+      "title": "Test fenced adapter requests with a fake gateway",
+      "status": "done",
+      "covers": [
+        "AC-06-c1"
+      ],
+      "files": [],
+      "note": "Prior fencing fixture results retained; not rerun in this batch.",
+      "planStep": {
+        "id": "P5",
+        "title": "Fail closed when the box stops or changes generation"
+      },
+      "started_at": "2026-10-23T14:42:45.785Z",
+      "finished_at": "2026-10-23T14:42:45.785Z",
+      "run_id": "orch:3e917ca2-72df-5fcb-8c19-4d5206fb4a64",
+      "attempt": 1,
+      "checkpoint_note": "Prior fencing fixture results retained; not rerun in this batch."
+    },
+    {
+      "id": "AC-06-t2",
+      "kind": "test",
+      "criterion": "AC-06",
+      "title": "Test readable refusal without an identity fallback or login prompt",
+      "status": "done",
+      "covers": [
+        "AC-06-c1"
+      ],
+      "files": [],
+      "note": "Prior refusal fixture results retained; not rerun in this batch.",
+      "planStep": {
+        "id": "P5",
+        "title": "Fail closed when the box stops or changes generation"
+      },
+      "started_at": "2026-10-23T14:42:45.785Z",
+      "finished_at": "2026-10-23T14:42:45.785Z",
+      "run_id": "orch:3e917ca2-72df-5fcb-8c19-4d5206fb4a64",
+      "attempt": 1,
+      "checkpoint_note": "Prior refusal fixture results retained; not rerun in this batch."
+    },
+    {
+      "id": "AC-06-t3",
+      "kind": "test",
+      "criterion": "AC-06",
+      "title": "Verify stop-during-call and restart over live SSH/SSM",
+      "status": "blocked",
+      "covers": [
+        "AC-06-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: Dev Box delivery owner needs authorized stop/start, a real session, and journal evidence; not run here.",
+      "planStep": {
+        "id": "P5",
+        "title": "Fail closed when the box stops or changes generation"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: Dev Box delivery owner needs authorized stop/start, a real session, and journal evidence; not run here."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Document a repeatable owner-session and attribution check",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation retained; documentation unchanged.",
+      "planStep": {
+        "id": "P6",
+        "title": "Make live acceptance reproducible for the delivery owner"
+      },
+      "commits": [
+        "1c8c0c8"
+      ],
+      "started_at": "2026-10-23T14:42:45.785Z",
+      "finished_at": "2026-10-23T14:45:33.533Z",
+      "run_id": "orch:3e917ca2-72df-5fcb-8c19-4d5206fb4a64",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation retained; documentation unchanged."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Check the documented session procedure against CLI and usage contracts",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [],
+      "note": "Prior documentation contract and public-docs check results retained; documentation unchanged in this batch.",
+      "planStep": {
+        "id": "P6",
+        "title": "Make live acceptance reproducible for the delivery owner"
+      },
+      "started_at": "2026-10-23T14:45:33.533Z",
+      "finished_at": "2026-10-23T14:45:33.533Z",
+      "run_id": "orch:3e917ca2-72df-5fcb-8c19-4d5206fb4a64",
+      "attempt": 1,
+      "checkpoint_note": "Prior documentation contract and public-docs check results retained; documentation unchanged in this batch."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Exclude owner-shell credentials from checkpoint classification",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing exclusions retained; gateway formatting repair leaves the Python syntax tree unchanged.",
+      "planStep": {
+        "id": "P4",
+        "title": "Keep credentials and oversized transcripts out of checkpoints"
+      },
+      "commits": [
+        "d0f52d2"
+      ],
+      "started_at": "2026-10-23T14:45:33.533Z",
+      "finished_at": "2026-10-23T14:47:39.632Z",
+      "run_id": "orch:3e917ca2-72df-5fcb-8c19-4d5206fb4a64",
+      "attempt": 1,
+      "checkpoint_note": "Existing exclusions retained; gateway formatting repair leaves the Python syntax tree unchanged."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Test credential exclusion using a fixture home",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [],
+      "note": "Host capture and gateway rejection fixtures passed again after the repair.",
+      "planStep": {
+        "id": "P4",
+        "title": "Keep credentials and oversized transcripts out of checkpoints"
+      },
+      "started_at": "2026-10-23T14:47:39.632Z",
+      "finished_at": "2026-10-23T14:47:39.632Z",
+      "run_id": "orch:3e917ca2-72df-5fcb-8c19-4d5206fb4a64",
+      "attempt": 1,
+      "checkpoint_note": "Host capture and gateway rejection fixtures passed again after the repair."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Map fenced-run gateway failures to adapter refusal",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-factory/agent/src/complex-task-chat/crew-host-model-client.ts",
+        "modules/agent-factory/agent/src/complex-task-chat/crew-model-adapter.ts"
+      ],
+      "note": "Prior implementation and verification retained; unchanged in this batch.",
+      "planStep": {
+        "id": "P5",
+        "title": "Fail closed when the box stops or changes generation"
+      },
+      "commits": [
+        "f32b28b"
+      ],
+      "started_at": "2026-10-23T14:47:39.632Z",
+      "finished_at": "2026-10-23T14:51:47.767Z",
+      "run_id": "orch:3e917ca2-72df-5fcb-8c19-4d5206fb4a64",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation and verification retained; unchanged in this batch."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Test failure mapping against a fake gateway",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "modules/agent-factory/agent/src/complex-task-chat/crew-host-model-client.test.ts",
+        "modules/agent-factory/agent/src/complex-task-chat/crew-model-adapter.test.ts"
+      ],
+      "note": "Prior failure-mapping and TypeScript build results retained; not rerun in this batch.",
+      "planStep": {
+        "id": "P5",
+        "title": "Fail closed when the box stops or changes generation"
+      },
+      "started_at": "2026-10-23T14:51:47.767Z",
+      "finished_at": "2026-10-23T14:51:47.767Z",
+      "run_id": "orch:3e917ca2-72df-5fcb-8c19-4d5206fb4a64",
+      "attempt": 1,
+      "checkpoint_note": "Prior failure-mapping and TypeScript build results retained; not rerun in this batch."
+    },
+    {
+      "id": "AC-07-c1",
+      "kind": "code",
+      "criterion": "AC-07",
+      "title": "Exclude Codex rollout payloads while preserving small session metadata",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-factory/agent/scripts/crew_checkpoint.py",
+        "modules/user-services/dev-box/image/checkpoint_crew_host.py"
+      ],
+      "note": "Prior implementation retained; unchanged in this batch.",
+      "planStep": {
+        "id": "P4",
+        "title": "Keep credentials and oversized transcripts out of checkpoints"
+      },
+      "commits": [
+        "42e9d85"
+      ],
+      "started_at": "2026-10-23T14:51:47.767Z",
+      "finished_at": "2026-10-23T14:56:54.424Z",
+      "run_id": "orch:3e917ca2-72df-5fcb-8c19-4d5206fb4a64",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation retained; unchanged in this batch."
+    },
+    {
+      "id": "AC-07-c-wire",
+      "kind": "code",
+      "criterion": "AC-07",
+      "title": "Reject excluded Codex rollouts in the gateway verifier",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/crew/checkpoint_objects.py"
+      ],
+      "note": "Rollout condition reformatted for required CI; identical Python syntax tree confirms unchanged logic.",
+      "planStep": {
+        "id": "P4",
+        "title": "Keep credentials and oversized transcripts out of checkpoints"
+      },
+      "commits": [
+        "15fa39d"
+      ],
+      "started_at": "2026-10-23T14:56:54.424Z",
+      "finished_at": "2026-10-23T14:58:47.882Z",
+      "run_id": "orch:3e917ca2-72df-5fcb-8c19-4d5206fb4a64",
+      "attempt": 1,
+      "checkpoint_note": "Rollout condition reformatted for required CI; identical Python syntax tree confirms unchanged logic."
+    },
+    {
+      "id": "AC-07-t1",
+      "kind": "test",
+      "criterion": "AC-07",
+      "title": "Test gateway verifier refusal of rollout payloads with an archive fixture",
+      "status": "done",
+      "covers": [
+        "AC-07-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/crew/test_checkpoint_objects.py"
+      ],
+      "note": "All 37 gateway checkpoint tests passed after reformatting the parameter lists.",
+      "planStep": {
+        "id": "P4",
+        "title": "Keep credentials and oversized transcripts out of checkpoints"
+      },
+      "started_at": "2026-10-23T14:58:47.882Z",
+      "finished_at": "2026-10-23T14:58:47.882Z",
+      "run_id": "orch:3e917ca2-72df-5fcb-8c19-4d5206fb4a64",
+      "attempt": 1,
+      "checkpoint_note": "All 37 gateway checkpoint tests passed after reformatting the parameter lists."
+    },
+    {
+      "id": "AC-07-t2",
+      "kind": "test",
+      "criterion": "AC-07",
+      "title": "Verify latest live checkpoint manifest and size",
+      "status": "blocked",
+      "covers": [
+        "AC-07-c1",
+        "AC-07-c-wire"
+      ],
+      "files": [],
+      "note": "Unchanged: Dev Box delivery owner needs a staged generation and live archive; not run here.",
+      "planStep": {
+        "id": "P4",
+        "title": "Keep credentials and oversized transcripts out of checkpoints"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: Dev Box delivery owner needs a staged generation and live archive; not run here."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Test host Responses translation with fixture requests and a synthetic Codex CLI call",
+      "status": "done",
+      "covers": [
+        "AC-02-c2"
+      ],
+      "files": [],
+      "note": "Prior Responses fixtures, build, and synthetic CLI results retained; not rerun in this batch.",
+      "planStep": {
+        "id": "P2",
+        "title": "Route both clients through the owner’s run-bound model access"
+      },
+      "started_at": "2026-10-23T14:21:11.041Z",
+      "finished_at": "2026-10-23T14:21:11.041Z",
+      "run_id": "orch:3e917ca2-72df-5fcb-8c19-4d5206fb4a64",
+      "attempt": 1,
+      "checkpoint_note": "Prior Responses fixtures, build, and synthetic CLI results retained; not rerun in this batch."
+    },
+    {
+      "id": "AC-02-t4",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Test owner-shell Codex configuration against an adapter fixture",
+      "status": "done",
+      "covers": [
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "Prior shell and adapter fixture results retained; not rerun in this batch.",
+      "planStep": {
+        "id": "P2",
+        "title": "Route both clients through the owner’s run-bound model access"
+      },
+      "started_at": "2026-10-23T14:23:14.561Z",
+      "finished_at": "2026-10-23T14:23:14.561Z",
+      "run_id": "orch:3e917ca2-72df-5fcb-8c19-4d5206fb4a64",
+      "attempt": 1,
+      "checkpoint_note": "Prior shell and adapter fixture results retained; not rerun in this batch."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Test owner-shell ADP tools relay with a fixture",
+      "status": "done",
+      "covers": [
+        "AC-03-c-wire"
+      ],
+      "files": [],
+      "note": "Prior tools-relay fixture results retained; not rerun in this batch.",
+      "planStep": {
+        "id": "P3",
+        "title": "Give the owner’s clients safe, run-bound tools access"
+      },
+      "started_at": "2026-10-23T14:25:56.424Z",
+      "finished_at": "2026-10-23T14:25:56.424Z",
+      "run_id": "orch:3e917ca2-72df-5fcb-8c19-4d5206fb4a64",
+      "attempt": 1,
+      "checkpoint_note": "Prior tools-relay fixture results retained; not rerun in this batch."
+    },
+    {
+      "id": "AC-07-t3",
+      "kind": "test",
+      "criterion": "AC-07",
+      "title": "Test owner-home metadata capture and oversized-rollout exclusion with host fixtures",
+      "status": "done",
+      "covers": [
+        "AC-07-c1"
+      ],
+      "files": [
+        "modules/agent-factory/agent/tests/test_crew_checkpoint.py",
+        "modules/user-services/dev-box/tests/test_checkpoint_crew_host.py"
+      ],
+      "note": "All 19 host checkpoint helper tests passed again. Prior Dev Box host-integration results retained.",
+      "planStep": {
+        "id": "P4",
+        "title": "Keep credentials and oversized transcripts out of checkpoints"
+      },
+      "started_at": "2026-10-23T14:56:54.424Z",
+      "finished_at": "2026-10-23T14:56:54.424Z",
+      "run_id": "orch:3e917ca2-72df-5fcb-8c19-4d5206fb4a64",
+      "attempt": 1,
+      "checkpoint_note": "All 19 host checkpoint helper tests passed again. Prior Dev Box host-integration results retained."
+    },
+    {
+      "id": "CI-LINT-c1",
+      "kind": "code",
+      "criterion": "required-checks",
+      "title": "Correct checkpoint formatting rejected by the required gateway check",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/crew/checkpoint_objects.py",
+        "modules/gateway/tests/crew/test_checkpoint_objects.py"
+      ],
+      "note": "Mechanical formatting repair for the reproduced failure at ebaa437fdb861c73ea93be4a7595147929090f77. Both Python syntax trees remain identical.",
+      "planStep": {
+        "id": "P7",
+        "title": "Pass the required gateway lint check without changing behavior"
+      },
+      "started_at": "2026-10-23T19:25:15.364Z",
+      "finished_at": "2026-10-23T19:25:15.364Z",
+      "run_id": "8146b9b1-82fd-569a-b91e-9a7f14e66c26",
+      "attempt": 1,
+      "checkpoint_note": "Mechanical formatting repair for the reproduced failure at ebaa437fdb861c73ea93be4a7595147929090f77. Both Python syntax trees remain identical."
+    },
+    {
+      "id": "CI-LINT-t1",
+      "kind": "test",
+      "criterion": "required-checks",
+      "title": "Verify the exact lint commands and affected checkpoint behavior",
+      "status": "done",
+      "covers": [
+        "CI-LINT-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/crew/test_checkpoint_objects.py",
+        "modules/agent-factory/agent/tests/test_crew_checkpoint.py"
+      ],
+      "note": "Pinned Ruff 0.9.6 check and format check pass across all 2,434 files; 37 gateway and 19 host checkpoint tests pass; git diff --check passes. Remote CI remains controller-owned.",
+      "planStep": {
+        "id": "P7",
+        "title": "Pass the required gateway lint check without changing behavior"
+      },
+      "started_at": "2026-10-23T19:25:15.364Z",
+      "finished_at": "2026-10-23T19:25:15.364Z",
+      "run_id": "8146b9b1-82fd-569a-b91e-9a7f14e66c26",
+      "attempt": 1,
+      "checkpoint_note": "Pinned Ruff 0.9.6 check and format check pass across all 2,434 files; 37 gateway and 19 host checkpoint tests pass; git diff --check passes. Remote CI remains controller-owned."
+    }
+  ]
+}

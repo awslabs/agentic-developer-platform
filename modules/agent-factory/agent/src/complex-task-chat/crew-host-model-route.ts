@@ -62,7 +62,8 @@ const toolsReplySchema = z.object({ status: z.number().int().min(200).max(599), 
  * façade's status and body; a refusal of the host itself is a thrown route error.
  */
 export async function invokeCrewHostTools(options: CrewHostRouteOptions, method: 'GET' | 'POST', path: string,
-  body?: unknown): Promise<{ status: number; body: unknown }> {
+  body?: unknown, signal?: AbortSignal): Promise<{ status: number; body: unknown }> {
+  signal?.throwIfAborted();
   const url = approvedHostRoute(options);
   if (!/^\/tools(?:[/?]|$)/.test(path) || path.length > 2048 || (method === 'GET' && body !== undefined)) {
     throw new Error('Crew tools route unavailable');
@@ -99,7 +100,7 @@ export async function invokeCrewHostTools(options: CrewHostRouteOptions, method:
     headers: { host: url.hostname, 'content-type': 'application/json', 'x-agent-runid': options.runId, 'x-adp-crew-model-token': token } });
   if (options.currentRun() !== options.runId) throw new Error('Crew host run was fenced');
   const response = await (options.send ?? fetch)(`${url.origin}${toolsPath}`, {
-    method: 'POST', redirect: 'error', signal: AbortSignal.timeout(30_000), headers: signed.headers, body: payload,
+    method: 'POST', redirect: 'error', signal: AbortSignal.any([AbortSignal.timeout(30_000), ...(signal ? [signal] : [])]), headers: signed.headers, body: payload,
   });
   if (!response.ok) {
     await response.body?.cancel();
@@ -109,7 +110,10 @@ export async function invokeCrewHostTools(options: CrewHostRouteOptions, method:
     await response.body?.cancel();
     throw new Error('Crew host run was fenced');
   }
-  return toolsReplySchema.parse(await response.json());
+  const reply = toolsReplySchema.parse(await response.json());
+  signal?.throwIfAborted();
+  if (options.currentRun() !== options.runId) throw new Error('Crew host run was fenced');
+  return reply;
 }
 
 
@@ -252,12 +256,14 @@ async function beginHostModelCall(options: CrewHostRouteOptions, body: unknown, 
   };
 }
 
-export async function invokeCrewHostModel(options: CrewHostRouteOptions, body: unknown): Promise<unknown> {
+export async function invokeCrewHostModel(options: CrewHostRouteOptions, body: unknown, signal?: AbortSignal): Promise<unknown> {
+  signal?.throwIfAborted();
   const call = await beginHostModelCall(options, body, 'invoke');
   let completed = false;
   try {
+    signal?.throwIfAborted();
     const response = await (options.send ?? fetch)(`${call.url.origin}${call.path}`, {
-      method: 'POST', redirect: 'error', signal: AbortSignal.any([AbortSignal.timeout(3_660_000), call.stopped.signal]),
+      method: 'POST', redirect: 'error', signal: AbortSignal.any([AbortSignal.timeout(3_660_000), call.stopped.signal, ...(signal ? [signal] : [])]),
       headers: call.headers, body: call.payload,
     });
     if (call.failure()) {
@@ -273,6 +279,8 @@ export async function invokeCrewHostModel(options: CrewHostRouteOptions, body: u
       throw new Error('Crew host run was fenced');
     }
     const reply = await response.json();
+    signal?.throwIfAborted();
+    if (options.currentRun() !== options.runId) throw new Error('Crew host run was fenced');
     completed = true;
     return reply;
   } catch (error) {
@@ -333,9 +341,11 @@ export async function* parseServerSentEvents(body: AsyncIterable<Uint8Array>): A
  */
 export async function* invokeCrewHostModelStream(options: CrewHostRouteOptions, body: unknown,
   signal?: AbortSignal): AsyncGenerator<HostModelStreamEvent> {
+  signal?.throwIfAborted();
   const call = await beginHostModelCall(options, body, 'invoke-with-response-stream', { accept: 'text/event-stream' });
   let completed = false;
   try {
+    signal?.throwIfAborted();
     const response = await (options.send ?? fetch)(`${call.url.origin}${call.path}`, {
       method: 'POST', redirect: 'error', headers: call.headers, body: call.payload,
       signal: AbortSignal.any([AbortSignal.timeout(3_660_000), call.stopped.signal, ...(signal ? [signal] : [])]),
@@ -357,6 +367,8 @@ export async function* invokeCrewHostModelStream(options: CrewHostRouteOptions, 
       if (options.currentRun() !== options.runId) throw new Error('Crew host run was fenced');
       yield event;
     }
+    signal?.throwIfAborted();
+    if (options.currentRun() !== options.runId) throw new Error('Crew host run was fenced');
     completed = true;
   } catch (error) {
     throw call.failure() ?? error;

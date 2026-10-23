@@ -55,9 +55,14 @@ def make_stage(root: Path) -> Path:
     acp.parent.mkdir(parents=True)
     acp.write_bytes(b"#!/usr/bin/env node\n")
     acp.chmod(0o755)
+    codex = stage / "clients/node_modules/@openai/codex/bin/codex.js"
+    codex.parent.mkdir(parents=True)
+    codex.write_bytes(b"#!/usr/bin/env node\n")
+    codex.chmod(0o755)
     (stage / "clients/node_modules/.bin").mkdir(parents=True, exist_ok=True)
     (stage / "clients/node_modules/.bin/claude").symlink_to("../@anthropic-ai/claude-code/cli.js")
     (stage / "clients/node_modules/.bin/claude-agent-acp").symlink_to("../@agentclientprotocol/claude-agent-acp/dist/index.js")
+    (stage / "clients/node_modules/.bin/codex").symlink_to("../@openai/codex/bin/codex.js")
     # build-crew-bundle.sh exposes the bundle's Node beside the adapter for its "#!/usr/bin/env node" shebang (#8223 cause 31).
     (stage / "clients/node_modules/.bin/node").symlink_to("../../../host/node")
     # Relocatable interpreter and a venv created against it (absolute links, as venv makes them).
@@ -123,6 +128,8 @@ def test_pack_writes_an_installable_bundle_and_exact_manifest(stage, tmp_path):
     assert set(BUNDLE.required_members()) <= set(members)
     assert members["clients/node_modules/.bin/claude"].issym()
     assert members["clients/node_modules/.bin/claude"].linkname == "../@anthropic-ai/claude-code/cli.js"
+    assert members["clients/node_modules/.bin/codex"].issym()
+    assert members["clients/node_modules/.bin/codex"].linkname == "../@openai/codex/bin/codex.js"
     assert members["clients/node_modules/.bin/node"].issym()
     assert members["clients/node_modules/.bin/node"].linkname == "../../../host/node"
     assert members["venv/bin/python"].linkname == "../../python/bin/python3.12"
@@ -215,6 +222,14 @@ def test_pins_are_shared_with_the_sandbox_image_and_the_installer():
     assert pins["EMBEDDING_MODEL_FILE"] == "qwen3-embedding-0.6b-q8_0.gguf"
     assert (REPO_ROOT / pins["CLIENTS_DIR"] / "package-lock.json").is_file()
     assert (REPO_ROOT / pins["AGENT_DIR"] / "package.json").is_file()
+    clients = json.loads((REPO_ROOT / pins["CLIENTS_DIR"] / "package.json").read_text())
+    lock = json.loads((REPO_ROOT / pins["CLIENTS_DIR"] / "package-lock.json").read_text())
+    version = clients["dependencies"]["@openai/codex"]
+    assert re.fullmatch(r"\d+\.\d+\.\d+", version)
+    assert lock["packages"][""]["dependencies"]["@openai/codex"] == version
+    assert lock["packages"]["node_modules/@openai/codex"]["version"] == version
+    assert lock["packages"]["node_modules/@openai/codex"]["bin"] == {"codex": "bin/codex.js"}
+    assert '"$STAGE/clients/node_modules/.bin/codex" --version' in BUILD_SCRIPT.read_text()
     assert pins["INSTALL_PREFIX"] == INSTALL_PREFIX
     scripts = json.loads((REPO_ROOT / pins["AGENT_DIR"] / "package.json").read_text())["scripts"]
     assert {"build:host-model", "build:host-dashboard", "build:host-bootstrap"} <= set(scripts)

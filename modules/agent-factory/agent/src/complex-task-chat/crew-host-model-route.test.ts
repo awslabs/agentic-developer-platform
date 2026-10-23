@@ -104,6 +104,29 @@ describe('signed Crew host model forwarding', () => {
     } finally { jest.useRealTimers(); }
   });
 
+  it('never sends a model call after the host service has stopped', async () => {
+    const stopped = new AbortController();
+    stopped.abort();
+    await expect(invokeCrewHostModel(options(), body, stopped.signal)).rejects.toThrow();
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('refuses a model reply whose body finishes after its host run is fenced', async () => {
+    let current = runId;
+    let stream!: ReadableStreamDefaultController<Uint8Array>;
+    send.mockImplementation(async url => String(url).includes('/model-token/refresh')
+      ? new Response(null, { status: 204 })
+      : new Response(new ReadableStream<Uint8Array>({ start(controller) { stream = controller; } }), { status: 200 }));
+    const ongoing = invokeCrewHostModel(options(() => current), body);
+    const refused = expect(ongoing).rejects.toThrow('fenced');
+    expect(await sentCalls(send, 3)).toBe(3);
+    current = 'replaced';
+    stream.enqueue(new TextEncoder().encode('{"content":[]}'));
+    stream.close();
+    await refused;
+    expect(send).toHaveBeenCalledTimes(3);
+  });
+
   it('aborts the model call when a renewal is refused without reporting idle', async () => {
     jest.useFakeTimers();
     try {
@@ -289,6 +312,24 @@ describe('signed Crew host model streaming', () => {
     expect((await iterator.next()).done).toBe(true);
     expect(await sentCalls(send, 4)).toBe(4);
     expect(send.mock.calls[3][1]?.body).toBe(JSON.stringify({ busy: false, consolidation_complete: false }));
+  });
+
+  it('refuses a stream whose run is fenced after its last event but before completion', async () => {
+    let current = runId;
+    let controller!: ReadableStreamDefaultController<Uint8Array>;
+    send.mockImplementation(async url => String(url).includes('/model-token/refresh')
+      ? new Response(null, { status: 204 })
+      : new Response(new ReadableStream<Uint8Array>({ start(stream) { controller = stream; } }), { status: 200 }));
+    const iterator = invokeCrewHostModelStream(options(() => current), body);
+    const first = iterator.next();
+    expect(await sentCalls(send, 3)).toBe(3);
+    controller.enqueue(new TextEncoder().encode(frames[3]));
+    expect((await first).value.event).toBe('message_stop');
+    const last = iterator.next();
+    current = 'replaced';
+    controller.close();
+    await expect(last).rejects.toThrow('fenced');
+    expect(send).toHaveBeenCalledTimes(3);
   });
 
   it('throws the route refusal before any event and never marks idle', async () => {

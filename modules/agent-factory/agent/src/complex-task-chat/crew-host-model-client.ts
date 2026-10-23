@@ -16,6 +16,11 @@ function unavailable(cause: unknown): ChatDataError {
   return Object.assign(new ChatDataError('unavailable'), { cause });
 }
 
+function routeFailure(error: CrewHostModelRouteError): ChatDataError {
+  return new ChatDataError(error.status === 409 ? 'scope_mismatch' : error.status === 429 ? 'rate_limited'
+    : error.status >= 500 ? 'unavailable' : 'denied', error.status);
+}
+
 export function crewHostModelClient(route: Route, signal?: AbortSignal): ChatDataClient {
   const client = {
     withSignal: (next: AbortSignal) => crewHostModelClient(route, next),
@@ -25,13 +30,12 @@ export function crewHostModelClient(route: Route, signal?: AbortSignal): ChatDat
       signal?.throwIfAborted();
       if (!/^\/tools(?:[/?]|$)/.test(path)) throw new ChatDataError('invalid_request');
       try {
-        const reply = await invokeCrewHostTools(route, method, path, body);
+        const reply = await invokeCrewHostTools(route, method, path, body, signal);
         signal?.throwIfAborted();
         return reply;
       } catch (error) {
         if (error instanceof ChatDataError) throw error;
-        if (error instanceof CrewHostModelRouteError) throw new ChatDataError(
-          error.status === 429 ? 'rate_limited' : error.status >= 500 ? 'unavailable' : 'denied', error.status);
+        if (error instanceof CrewHostModelRouteError) throw routeFailure(error);
         throw unavailable(error);
       }
     },
@@ -40,7 +44,7 @@ export function crewHostModelClient(route: Route, signal?: AbortSignal): ChatDat
       try {
         const reply = replySchema.parse(await invokeCrewHostModel(route, {
           anthropic_version: 'bedrock-2023-05-31', ...request,
-        }));
+        }, signal));
         signal?.throwIfAborted();
         if ((reply.stop_reason === 'tool_use') !== reply.content.some(block => block.type === 'tool_use') ||
             reply.usage.output_tokens > request.max_tokens) throw new ChatDataError('invalid_response');
@@ -48,8 +52,7 @@ export function crewHostModelClient(route: Route, signal?: AbortSignal): ChatDat
           usage: { input_tokens: reply.usage.input_tokens, output_tokens: reply.usage.output_tokens } };
       } catch (error) {
         if (error instanceof ChatDataError) throw error;
-        if (error instanceof CrewHostModelRouteError) throw new ChatDataError(
-          error.status === 429 ? 'rate_limited' : error.status >= 500 ? 'unavailable' : 'denied', error.status);
+        if (error instanceof CrewHostModelRouteError) throw routeFailure(error);
         throw unavailable(error);
       }
     },
@@ -65,8 +68,7 @@ export function crewHostModelClient(route: Route, signal?: AbortSignal): ChatDat
         }
       } catch (error) {
         if (error instanceof ChatDataError) throw error;
-        if (error instanceof CrewHostModelRouteError) throw new ChatDataError(
-          error.status === 429 ? 'rate_limited' : error.status >= 500 ? 'unavailable' : 'denied', error.status);
+        if (error instanceof CrewHostModelRouteError) throw routeFailure(error);
         throw unavailable(error);
       }
     },

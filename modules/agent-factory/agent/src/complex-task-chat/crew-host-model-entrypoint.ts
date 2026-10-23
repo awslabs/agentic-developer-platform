@@ -91,6 +91,8 @@ export async function startCrewHostModel(options: {
   send?: typeof fetch;
   verifyProfile?: (home: string, modelId: string) => string;
   renderTools?: (home: string, shim: CrewToolsServer) => Promise<void>;
+  publishShell?: (payload: { run_id: string; model_id: string; base_url: string; secret: string }) => Promise<void>;
+  removeShell?: () => Promise<void>;
   probeBackend?: typeof probeClaudeBackend;
   report?: (line: string) => void;
 } = {}) {
@@ -120,14 +122,20 @@ export async function startCrewHostModel(options: {
   const modelTokenExpiresAt = async () => currentCrewModelTokenExpiry(currentRun(), currentCrewHostAuthority().generation);
   // Claude Code's requests (system prompt + tool schemas + a long conversation) need the host envelope,
   // not the chat sandbox's 64 KiB one (#8223 cause 36).
+  const hostCancellation = new AbortController();
   const adapter = await startCrewModelAdapter(crewHostModelClient({ ...initial, currentRun, credentials,
     modelToken: options.modelToken ?? modelToken, modelTokenExpiresAt: options.modelToken ? undefined : modelTokenExpiresAt,
-    send: options.send }), initial.modelId, undefined, true, HOST_MODEL_REQUEST_LIMITS);
+    send: options.send }, hostCancellation.signal), initial.modelId, hostCancellation.signal, true, HOST_MODEL_REQUEST_LIMITS);
+  let shellPublished = false;
   try {
     currentRun();
     // #8380: Kiro Crew and Claude Code reach ADP tools through this adapter; register the shim
     // now that the adapter's address and secret exist for this boot and this run.
     await (options.renderTools ?? renderCrewToolsServer)('/mnt/crew', crewHostToolsServer(adapter, initial.runId));
+    currentRun();
+    shellPublished = true;
+    await (options.publishShell ?? publishOwnerShellModel)({ run_id: initial.runId, model_id: initial.modelId,
+      base_url: adapter.baseUrl, secret: adapter.secret });
     currentRun();
     const environment: NodeJS.ProcessEnv = {
       HOME: '/mnt/crew', KIROCREW_HOME: '/mnt/crew',
@@ -154,13 +162,40 @@ export async function startCrewHostModel(options: {
     return { child, adapter, close: async () => {
       if (closed) return;
       closed = true;
+      hostCancellation.abort();
+      adapter.suspend();
       child.kill('SIGTERM');
-      await adapter.close();
+      try { await (options.removeShell ?? removeOwnerShellModel)(); }
+      finally { await adapter.close(); }
     } };
   } catch (error) {
-    await adapter.close();
+    hostCancellation.abort();
+    adapter.suspend();
+    try { if (shellPublished) await (options.removeShell ?? removeOwnerShellModel)(); }
+    finally { await adapter.close(); }
     throw error;
   }
+}
+
+const shellPublisher = '/opt/adp/crew/publish_shell_model.py';
+
+function runShellPublisher(input?: object): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const child = spawn('/usr/bin/sudo', ['-n', '/usr/bin/python3', '-I', shellPublisher,
+      ...(input ? [] : ['--remove'])], { stdio: ['pipe', 'ignore', 'ignore'] });
+    child.stdin.on('error', () => undefined);
+    child.stdin.end(input ? JSON.stringify(input) : '');
+    child.on('error', () => reject(new Error('Dev Box shell model publisher unavailable')));
+    child.on('close', code => code === 0 ? resolve() : reject(new Error('Dev Box shell model publication refused')));
+  });
+}
+
+function publishOwnerShellModel(payload: { run_id: string; model_id: string; base_url: string; secret: string }): Promise<void> {
+  return runShellPublisher(payload);
+}
+
+function removeOwnerShellModel(): Promise<void> {
+  return runShellPublisher();
 }
 
 const execFile = promisify(runFile);

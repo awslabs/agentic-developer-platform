@@ -161,6 +161,29 @@ def test_periodic_capture_uploads_the_allowlisted_home_and_records_the_verified_
             assert "Authorization" not in headers and "X-amz-security-token" not in headers
 
 
+
+def test_capture_from_owner_home_includes_codex_metadata_but_not_rollout(host, tmp_path):
+    owner = tmp_path / "ec2-user"
+    codex = owner / ".codex"
+    codex.mkdir(parents=True, mode=0o700)
+    codex.chmod(0o700)
+    (codex / "history.jsonl").write_text('{"session_id":"example","text":"hello"}\n')
+    sessions = codex / "sessions" / "2026"
+    sessions.mkdir(parents=True)
+    rollout = sessions / "rollout-2026-10-23T00-00-00-11111111-2222-3333-4444-555555555555.jsonl"
+    with rollout.open("wb") as writer:
+        writer.write(b'{"type":"session_meta","payload":{"id":"11111111-2222-3333-4444-555555555555"}}\n')
+        writer.truncate(101 * 1024 * 1024)
+    result, world, _ = run(host, "periodic", owner_home=owner)
+    assert result["status"] == "verified"
+    manifest = json.loads(world.uploads["manifest"])
+    prefix = ".codex/owner-shell"
+    assert f"{prefix}/history.jsonl" in manifest["files"]
+    assert f"{prefix}/sessions/2026/metadata-2026-10-23T00-00-00-11111111-2222-3333-4444-555555555555.json" in manifest["files"]
+    assert f"{prefix}/sessions/2026/{rollout.name}" not in manifest["files"]
+    assert len(world.uploads["archive"]) < 512 * 1024 * 1024
+
+
 def test_unchanged_home_uploads_nothing_and_a_change_uploads_again(host):
     root, home = host
     first, world, _ = run(host, "periodic")

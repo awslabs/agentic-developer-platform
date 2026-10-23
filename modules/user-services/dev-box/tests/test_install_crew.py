@@ -17,7 +17,7 @@ SPEC = importlib.util.spec_from_file_location("dev_box_install_crew", MODULE_PAT
 INSTALLER = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(INSTALLER)
 
-REQUIRED = ("venv/bin/kirocrew", "clients/node_modules/.bin/claude",
+REQUIRED = ("venv/bin/kirocrew", "clients/node_modules/.bin/claude", "clients/node_modules/.bin/codex",
             "clients/node_modules/.bin/claude-agent-acp", "clients/node_modules/.bin/node", "default-agent.json", "host/crew-host-bootstrap.js",
             "models/qwen3-embedding-0.6b-q8_0.gguf", "host/node",
             "host/crew-host-dashboard.js", "host/crew-host-model.js", "host/adp/adp-mcp.py")
@@ -70,7 +70,8 @@ def test_installs_owner_service_once_and_reruns_without_touching_workspace(tmp_p
     # a peer in its own user AND mount namespace, and the custody lives in the host service (#8223).
     for directive in ("PrivateTmp=", "ProtectSystem=", "ReadWritePaths=", "ReadOnlyPaths="):
         assert directive not in unit, directive
-    assert "NoNewPrivileges=true" in unit
+    assert "NoNewPrivileges=false" in unit
+    assert "ExecStopPost=+/usr/bin/python3 -I /opt/adp/crew/publish_shell_model.py --remove" in unit
     assert "ExecStart=/opt/adp/crew/current/host/node /opt/adp/crew/current/host/crew-host-model.js" in unit
     # #8223 cause 31: the Claude agent adapter is a "#!/usr/bin/env node" script; the guest has no
     # system Node, so the bundle's interpreter directory must lead PATH for Kiro Crew and its children.

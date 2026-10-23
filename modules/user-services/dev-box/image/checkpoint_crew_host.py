@@ -291,7 +291,7 @@ class StoppedCrewUnits:
 
 # --- capture + publish -----------------------------------------------------------
 
-def run_checkpoint(mode: str, *, home: Path = HOME, root: Path = RUN_ROOT, uid: int = 0, opener=None,
+def run_checkpoint(mode: str, *, home: Path = HOME, root: Path = RUN_ROOT, owner_home: Path = Path("/home/ec2-user"), uid: int = 0, opener=None,
                    run=subprocess.run, credentials=None, now=None, agent_uid=None) -> dict:
     if mode not in ("periodic", "final"):
         raise CheckpointRefused("unknown checkpoint mode")
@@ -304,7 +304,7 @@ def run_checkpoint(mode: str, *, home: Path = HOME, root: Path = RUN_ROOT, uid: 
         archive_path, manifest_path = Path(scratch) / "archive.tar", Path(scratch) / "manifest.json"
         quiesced = mode == "final"
         manifest = capture(home, archive_path, manifest_path, quiesced=quiesced,
-                           quiescence=StoppedCrewUnits(run) if quiesced else None)
+                           quiescence=StoppedCrewUnits(run) if quiesced else None, owner_home=owner_home)
         digest = files_digest(manifest)
         if previous and previous.get("files_sha256") == digest and previous.get("checkpoint_id"):
             return {"status": "unchanged", "mode": mode, "checkpoint_id": previous["checkpoint_id"],

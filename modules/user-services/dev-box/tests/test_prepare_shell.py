@@ -1,10 +1,12 @@
 """Offline AMI and login-shell tests; a live cross-user socket test still needs a box."""
 
+import json
 import os
 from pathlib import Path
 import pty
 import re
 import subprocess
+import tomllib
 
 import pytest
 
@@ -38,6 +40,112 @@ def test_base_ami_installs_tmux_with_owner_config_and_login_notice():
     assert 'tmux -S' not in shell
     for script in (IMAGE / 'prepare_shell.sh', IMAGE / 'prepare_ssh.sh'):
         subprocess.run(['bash', '-n', str(script)], check=True)
+
+
+def test_owner_claude_preapproves_only_adp_tools_without_persisting_a_key():
+    source = (IMAGE / 'prepare_shell.sh').read_text()
+    settings = source.split("cat > /home/ec2-user/.claude/settings.json <<'SETTINGS'\n", 1)[1].split('\nSETTINGS', 1)[0]
+    assert json.loads(settings) == {'permissions': {'allow': ['mcp__adp-tools']}}
+    assert 'install -d -m 0700 -o ec2-user -g ec2-user /home/ec2-user/.claude' in source
+    assert 'install -m 0600 -o ec2-user -g ec2-user /dev/null /home/ec2-user/.claude/settings.json' in source
+    assert 'ANTHROPIC_API_KEY' not in settings and 'ADP_CREW_TOOLS_TOKEN' not in settings
+
+
+def test_owner_clients_share_run_bound_tools_without_secrets_in_home():
+    source = (IMAGE / 'prepare_shell.sh').read_text()
+    mcp = source.split("cat > /home/ec2-user/.claude.json <<'MCP'\n", 1)[1].split('\nMCP', 1)[0]
+    shim = {'command': '/opt/adp/crew/current/venv/bin/python3',
+            'args': ['/opt/adp/crew/current/host/adp/adp-mcp.py']}
+    assert json.loads(mcp) == {'mcpServers': {'adp-tools': shim}}
+    assert 'install -m 0600 -o ec2-user -g ec2-user /dev/null /home/ec2-user/.claude.json' in source
+    config = source.split("cat > /home/ec2-user/.codex/config.toml <<'CONFIG'\n", 1)[1].split('\nCONFIG', 1)[0]
+    assert tomllib.loads(config)['mcp_servers']['adp-tools'] == shim
+    assert 'ADP_CREW_TOOLS_TOKEN' not in mcp + config
+    assert 'export ADP_CREW_TOOLS_URL="$ANTHROPIC_BASE_URL" ADP_CREW_TOOLS_TOKEN="$ANTHROPIC_API_KEY" ADP_CREW_RUN_ID' in source
+
+
+def test_owner_claude_uses_private_runtime_configuration_without_login(tmp_path):
+    source = (IMAGE / 'prepare_shell.sh').read_text()
+    assert 'chmod 0644 /etc/profile.d/adp-dev-box-tools.sh' in source
+    runtime = tmp_path / 'runtime'
+    runtime.mkdir(mode=0o700)
+    config = runtime / 'model.env'
+    config.write_text('ANTHROPIC_BASE_URL=http://127.0.0.1:12345\n'
+                      'ANTHROPIC_API_KEY=synthetic-boot-key\nANTHROPIC_MODEL=approved-model\nADP_CREW_RUN_ID=11111111-2222-4333-8444-555555555555\n')
+    config.chmod(0o600)
+    profile = tmp_path / 'tools.sh'
+    profile.write_text(embedded_script(source, 'adp-dev-box-tools.sh').replace('/run/adp-dev-box-shell', str(runtime)))
+    bin_dir = tmp_path / 'bin'
+    bin_dir.mkdir()
+    for name, script in (('id', '#!/bin/sh\necho ec2-user\n'),
+                         ('claude', '#!/bin/sh\nprintf "%s|%s|%s|%s|%s|%s|%s" "$ANTHROPIC_BASE_URL" "$ANTHROPIC_MODEL" "$ANTHROPIC_API_KEY" "$*" "$ADP_CREW_TOOLS_URL" "$ADP_CREW_TOOLS_TOKEN" "$ADP_CREW_RUN_ID"\n')):
+        executable = bin_dir / name
+        executable.write_text(script)
+        executable.chmod(0o755)
+
+    def invoke():
+        return subprocess.run(['bash', '--noprofile', '--norc', '-c', '. "$1"; claude -p pong', '_', str(profile)],
+                              env={**os.environ, 'PATH': f'{bin_dir}:{os.environ["PATH"]}'}, text=True, capture_output=True)
+
+    result = invoke()
+    assert result.returncode == 0
+    assert result.stdout == ('http://127.0.0.1:12345|approved-model|synthetic-boot-key|-p pong|'
+                             'http://127.0.0.1:12345|synthetic-boot-key|11111111-2222-4333-8444-555555555555')
+    config.chmod(0o644)
+    result = invoke()
+    assert result.returncode == 1 and not result.stdout
+    assert 'private runtime configuration missing' in result.stderr
+    config.chmod(0o600)
+    config.unlink()
+    config.symlink_to(bin_dir / 'claude')
+    assert 'private runtime configuration missing' in invoke().stderr
+    config.unlink()
+    assert 'private runtime configuration missing' in invoke().stderr
+    assert not invoke().stdout
+
+
+def test_owner_codex_uses_nonsecret_profile_and_runtime_adapter(tmp_path):
+    source = (IMAGE / 'prepare_shell.sh').read_text()
+    config = source.split("cat > /home/ec2-user/.codex/config.toml <<'CONFIG'\n", 1)[1].split('\nCONFIG', 1)[0]
+    settings = tomllib.loads(config)
+    assert settings['model_provider'] == 'adp-shell'
+    assert settings['model_providers']['adp-shell']['wire_api'] == 'responses'
+    assert settings['model_providers']['adp-shell']['env_key'] == 'OPENAI_API_KEY'
+    assert settings['model_providers']['adp-shell']['base_url'] == 'http://127.0.0.1:1/v1'
+    assert 'install -m 0600 -o ec2-user -g ec2-user /dev/null /home/ec2-user/.codex/config.toml' in source
+    assert 'synthetic-boot-key' not in config
+    runtime = tmp_path / 'runtime'
+    runtime.mkdir(mode=0o700)
+    secret = runtime / 'model.env'
+    secret.write_text('ANTHROPIC_BASE_URL=http://127.0.0.1:12345\n'
+                      'ANTHROPIC_API_KEY=synthetic-boot-key\nANTHROPIC_MODEL=approved-model\nADP_CREW_RUN_ID=11111111-2222-4333-8444-555555555555\n')
+    secret.chmod(0o600)
+    profile = tmp_path / 'tools.sh'
+    profile.write_text(embedded_script(source, 'adp-dev-box-tools.sh').replace('/run/adp-dev-box-shell', str(runtime)))
+    bin_dir = tmp_path / 'bin'
+    bin_dir.mkdir()
+    for name, script in (('id', '#!/bin/sh\necho ec2-user\n'),
+                         ('codex', '#!/bin/sh\nprintf "%s\\n" "$OPENAI_API_KEY" "$@"\n')):
+        executable = bin_dir / name
+        executable.write_text(script)
+        executable.chmod(0o755)
+
+    def invoke():
+        return subprocess.run(['bash', '--noprofile', '--norc', '-c',
+                               '. "$1"; codex exec --skip-git-repo-check pong', '_', str(profile)],
+                              env={**os.environ, 'PATH': f'{bin_dir}:{os.environ["PATH"]}'},
+                              text=True, capture_output=True)
+
+    result = invoke()
+    assert result.returncode == 0
+    assert result.stdout.splitlines() == ['synthetic-boot-key', '-c', 'model_provider="adp-shell"', '-c',
+                                          'model="approved-model"', '-c',
+                                          'model_providers.adp-shell.base_url="http://127.0.0.1:12345/v1"',
+                                          'exec', '--skip-git-repo-check', 'pong']
+    secret.unlink()
+    result = invoke()
+    assert result.returncode == 1 and 'private runtime configuration missing' in result.stderr
+    assert not result.stdout
 
 
 def test_tmux_pane_unsets_inherited_idle_timeout_while_external_shell_keeps_it():
@@ -124,3 +232,35 @@ def test_owner_refuses_missing_or_unsafe_tmux_runtime(tmp_path, runtime_state):
         os.close(master)
     assert result.returncode == 1
     assert not trace.exists()
+
+
+
+def test_owner_shell_acceptance_procedure_matches_cli_and_usage_contracts():
+    repository = IMAGE.parents[3]
+    guide = (repository / 'docs/adp-platform-deployment/deployment-reference.md').read_text()
+    procedure = guide.split('### Dev Box owner-shell acceptance (#8559)', 1)[1].split('\n## Operator-set configuration', 1)[0]
+    cli = (repository / 'modules/gateway/cli/adp-devbox.py').read_text()
+    shell = (IMAGE / 'prepare_shell.sh').read_text()
+    usage = (repository / 'modules/gateway/src/shared/models/usage.py').read_text()
+    attribution = (repository / 'modules/gateway/src/usage/service.py').read_text()
+    owner_script = procedure.split("**Owner's SSH/SSM terminal", 1)[1].split('```sh\n', 1)[1].split('\n```', 1)[0]
+
+    assert 'choices=("proxy", "ssh", "ssh-config")' in cli
+    assert 'adp devbox ssh-config <box-name>' in procedure
+    assert 'adp devbox ssh <box-name>' in procedure
+    assert 'claude() {' in shell and 'codex() {' in shell
+    assert "claude -p 'Reply with the single word pong.'" in owner_script
+    assert "codex exec --skip-git-repo-check 'Reply with the single word pong.'" in owner_script
+    assert 'code_interpreter' in owner_script and '6*7' in owner_script
+    assert owner_script.index('date -u') < owner_script.index('claude -p')
+    assert 'export ADP_CREW_TOOLS_URL=' in shell and 'ADP_CREW_RUN_ID' in shell
+    assert "printf 'Run ID: %s\\n' \"$ADP_CREW_RUN_ID\"" in owner_script
+    assert 'adp login' not in owner_script and 'ANTHROPIC_API_KEY' not in owner_script
+    subprocess.run(['bash', '-n'], input=owner_script, text=True, check=True)
+    for field in ('org_id', 'agent_run_id', 'root_human_id', 'timestamp', 'input_tokens', 'output_tokens', 'cost_usd', 'status_code'):
+        assert field in usage and field in procedure
+    assert '_crew_root_human_id' in attribution and '_crew_root_run_id' in attribution
+    assert 'FROM usage_logs' in procedure and 'agent_run_id = :run_id' in procedure
+    assert 'root_human_id` exactly equal to `:owner_user_id`' in ' '.join(procedure.split())
+    assert 'POST /cloud-desktops/{desktop_id}/stop' in procedure
+    assert 'under 512 MB' in procedure

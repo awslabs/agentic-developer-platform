@@ -42,7 +42,8 @@ Environment=KIROCREW_HOME=/mnt/crew
 Environment=PATH=/opt/adp/crew/current/host:/opt/adp/crew/current/clients/node_modules/.bin:/opt/adp/crew/current/venv/bin:/usr/local/bin:/usr/bin:/bin
 ExecStart=/opt/adp/crew/current/host/node /opt/adp/crew/current/host/crew-host-model.js
 Restart=on-failure
-NoNewPrivileges=true
+ExecStopPost=+/usr/bin/python3 -I /opt/adp/crew/publish_shell_model.py --remove
+NoNewPrivileges=false
 
 [Install]
 WantedBy=multi-user.target
@@ -181,7 +182,7 @@ def _unpack(bundle: Path, destination: Path) -> None:
         except tarfile.FilterError as error:
             raise ValueError("Crew bundle contains unsafe paths") from error
     _expose(destination)
-    required = ("venv/bin/kirocrew", "clients/node_modules/.bin/claude",
+    required = ("venv/bin/kirocrew", "clients/node_modules/.bin/claude", "clients/node_modules/.bin/codex",
                 "clients/node_modules/.bin/claude-agent-acp", "clients/node_modules/.bin/node", "default-agent.json",
                 "models/qwen3-embedding-0.6b-q8_0.gguf", "host/node",
                 "host/crew-host-dashboard.js", "host/crew-host-model.js", "host/crew-host-bootstrap.js",

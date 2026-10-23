@@ -1028,6 +1028,84 @@ shows object paths, digests and revisions only (AC-04); on a box, `cat
 /run/adp/crew-bootstrap.json` records `"status": "ok"` and `/var/log/adp-crew-bootstrap.log`
 the timings (AC-03); `GET /cloud-desktops/{id}` reports `"crew_bootstrap": "user-data"`.
 
+### Dev Box owner-shell acceptance (#8559)
+
+This is a **post-deployment** procedure for the Dev Box delivery owner, not evidence that
+these clients already work on a live box. First stage the approved Codex-capable Crew bundle,
+rebuild the base/Crew image with the owner-shell publisher, stage the release and Replace one
+box. Record the image, bundle, gateway and controller revisions and the box generation in a
+private acceptance record. Use the box owner's own account, an authorized usage-log reader
+and a quiet test window so unrelated turns cannot be mistaken for the two CLI calls. Do not
+run `adp login` inside the box, copy the model key, print the environment or enable shell
+tracing. Store sanitized transcripts and usage evidence privately, not in public docs.
+
+**Operator terminal (outside the box):** Sign in to the ADP CLI on the operator machine
+using its documented login flow. `<box-name>` is the name of a box owned by that account;
+verify the SSH host-key fingerprint before accepting it. The CLI uses Session Manager for
+SSH; these commands do not require inbound public SSH access.
+
+```sh
+adp devbox ssh-config <box-name>
+adp devbox ssh <box-name>
+```
+
+**Owner's SSH/SSM terminal (inside the box):** Confirm this is a fresh `ec2-user` login
+shell. Record the printed UTC time and run ID for the authorized usage query; neither is
+a credential. The CLIs should answer `pong` within 30 seconds each, without a login or
+permissions prompt. A failed call, a different answer, or a missing run ID fails the check.
+
+```sh
+whoami
+type claude codex
+date -u +'%Y-%m-%dT%H:%M:%SZ'
+claude -p 'Reply with the single word pong.'
+codex exec --skip-git-repo-check 'Reply with the single word pong.'
+printf 'Run ID: %s\n' "$ADP_CREW_RUN_ID"
+claude -p 'Call the adp-tools code_interpreter tool to evaluate 6*7. Reply only with the result.'
+```
+
+The final call should return `42` through `adp-tools` without a permission prompt; retain
+the corresponding tools receipt privately. The tools check is separate from the two model
+answers. The shell wrapper gets its per-boot model credential from an owner-only `/run`
+file. Never display or archive that file, and do not mistake a successful local CLI exit
+for proof of correct billing.
+
+**Authorized usage-reader terminal (outside the box):** With read-only access to the
+owner's usage rows, run the following *parameterized* query using the approved internal DB
+client. Bind `:org_id` and `:owner_user_id` from the authenticated owner record,
+`:run_id` from the run ID printed by the owner shell, and `:started_at` from the UTC time
+printed before the calls. These are bind parameters, not literal values to paste into
+public documentation; do not print connection strings or credentials.
+
+```sql
+SELECT timestamp, request_id, root_human_id, agent_run_id, model,
+       input_tokens, output_tokens, cost_usd, status_code
+FROM usage_logs
+WHERE org_id = :org_id
+  AND agent_run_id = :run_id
+  AND timestamp >= :started_at
+ORDER BY timestamp;
+```
+
+Find distinct successful rows for **both** the Claude and Codex calls (`status_code` 200,
+nonzero tokens) in that time window. Every matched row must have `root_human_id` exactly
+equal to `:owner_user_id` and `agent_run_id` exactly equal to `:run_id`, with cost charged
+to that owner's budget. A row with a different owner, a null run/owner, or only a dashboard
+turn is a failure even if a CLI printed `pong`; do not infer attribution from shell output.
+If the authorized reader or live generation is unavailable, record these checks as
+**not run**, not passed.
+
+For the other live checks on this same generation, inspect `/run/adp-dev-box-shell`
+permissions (`0700` directory, `0600` `model.env`, owned by `ec2-user`) without printing
+the credential; confirm the latest checkpoint manifest has no shell credentials or Codex
+rollout payload and its archive is under 512 MB. With authorized stop/start access, start
+a slow model call over SSH, stop the box through the owner's
+`POST /cloud-desktops/{desktop_id}/stop` API, and confirm the call fails (503 retry or
+400 denied, never a sign-in prompt); correlate the private `adp-crew.service` journal's
+`crew_model_adapter_failure` line. After starting a new generation, reconnect and confirm
+a fresh call succeeds under its **new** run ID. These live actions require the delivery
+owner's permissions and evidence; do not perform a stop solely to run local tests.
+
 ## Operator-set configuration a new environment must not miss
 
 Everything below is declared in code and applied by the self-managed path

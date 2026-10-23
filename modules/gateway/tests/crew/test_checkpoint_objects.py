@@ -84,6 +84,10 @@ def fixture(archive_name="lessons.jsonl"):
         ".kiro/sessions/cli/.adp/token",
         ".claude/.credentials.json",
         ".codex/auth.json",
+        ".claude/model.env",
+        ".codex/model.env",
+        ".claude/adp-dev-box-shell/model.env",
+        ".codex/adp-dev-box-shell/key",
     ],
 )
 def test_checkpoint_rejects_nested_shell_credentials(path):
@@ -132,6 +136,52 @@ def test_partial_upload_corruption_and_wrong_reference_never_verify():
         adapter.verify(checkpoint, objects)
     objects["archive"]["key"] = "crew-checkpoints/another-owner/candidate/archive"
     with pytest.raises(InvalidCheckpointObjectsError, match="unrecorded"):
+        adapter.verify(checkpoint, objects)
+
+
+@pytest.mark.parametrize("member", [".claude/model.env", ".codex/model.env"])
+def test_matching_shell_credential_archive_is_refused(member):
+    adapter, _, checkpoint, objects, _ = prepared(member)
+    with pytest.raises(InvalidCheckpointObjectsError, match="unsafe"):
+        adapter.verify(checkpoint, objects)
+
+
+@pytest.mark.parametrize(
+    "member",
+    [
+        ".codex/sessions/2026/10/23/rollout-2026-10-23T00-00-00-11111111-2222-3333-4444-555555555555.jsonl",
+        ".codex/owner-shell/sessions/2026/10/23/rollout-2026-10-23T00-00-00-11111111-2222-3333-4444-555555555555.jsonl",
+        "workspace/archive/rollout-2026-10-23T00-00-00-11111111-2222-3333-4444-555555555555.jsonl",
+    ],
+)
+def test_named_codex_rollout_archive_is_refused_even_with_matching_hashes(member):
+    with pytest.raises(InvalidCheckpointObjectsError, match="unsafe archive inventory"):
+        valid_path(member)
+    adapter, _, checkpoint, objects, _ = prepared(member)
+    with pytest.raises(InvalidCheckpointObjectsError, match="unsafe archive inventory"):
+        adapter.verify(checkpoint, objects)
+
+
+@pytest.mark.parametrize(
+    "member",
+    [
+        ".codex/owner-shell/history.jsonl",
+        ".codex/owner-shell/session_index.jsonl",
+        ".codex/owner-shell/config.toml",
+        ".codex/owner-shell/sessions/2026/10/23/metadata-2026-10-23T00-00-00-11111111-2222-3333-4444-555555555555.json",
+        ".codex/sessions/s1.jsonl",
+    ],
+)
+def test_owner_codex_metadata_archive_is_accepted(member):
+    valid_path(member)
+    adapter, _, checkpoint, objects, _ = prepared(member)
+    adapter.verify(checkpoint, objects)
+
+
+@pytest.mark.parametrize("member", [".claude/adp-dev-box-shell/key", ".codex/adp-dev-box-shell/config.json"])
+def test_matching_copied_runtime_directory_archive_is_refused(member):
+    adapter, _, checkpoint, objects, _ = prepared(member)
+    with pytest.raises(InvalidCheckpointObjectsError, match="unsafe"):
         adapter.verify(checkpoint, objects)
 
 

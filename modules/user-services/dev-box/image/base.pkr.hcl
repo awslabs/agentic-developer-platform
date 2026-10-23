@@ -73,11 +73,17 @@ build {
     source      = "${path.root}/prepare_shell.sh"
     destination = "/tmp/adp-prepare-shell.sh"
   }
+  provisioner "file" {
+    source      = "${path.root}/publish_shell_model.py"
+    destination = "/tmp/adp-publish-shell-model.py"
+  }
   provisioner "shell" {
     inline = [
       "sudo bash /tmp/adp-prepare-ssh.sh",
+      "sudo install -d -m 0755 -o root -g root /opt/adp/crew",
+      "sudo install -m 0700 -o root -g root /tmp/adp-publish-shell-model.py /opt/adp/crew/publish_shell_model.py",
       "sudo bash /tmp/adp-prepare-shell.sh",
-      "rm -f /tmp/adp-prepare-ssh.sh /tmp/adp-prepare-shell.sh",
+      "rm -f /tmp/adp-prepare-ssh.sh /tmp/adp-prepare-shell.sh /tmp/adp-publish-shell-model.py",
     ]
   }
   post-processor "manifest" {

@@ -1,4 +1,5 @@
 import { startCrewModelAdapter } from './crew-model-adapter';
+import { HOST_MODEL_REQUEST_LIMITS } from './gateway/chat-model-contract';
 import { crewHostModelClient } from './crew-host-model-client';
 
 const runId = '11111111-2222-3333-4444-555555555555';
@@ -26,6 +27,38 @@ it('relays a local Crew Messages request through the signed host model route', a
     expect(await response.json()).toMatchObject({ model: modelId, content: [{ type: 'text', text: 'world' }],
       usage: { input_tokens: 4, output_tokens: 1 } });
     expect(send).toHaveBeenCalledTimes(4);
+  } finally { await adapter.close(); }
+});
+
+it('routes owner-shell Responses through the same signed host run as Claude Messages', async () => {
+  const invoke = jest.fn();
+  const send = jest.fn(async (url: string | URL | Request, init?: RequestInit) => {
+    if (String(url).endsWith('/model-token/refresh')) return new Response(null, { status: 204 });
+    if (String(url).includes('/model/')) {
+      invoke();
+      expect(init?.headers).toMatchObject({ 'x-agent-runid': runId,
+        'x-adp-crew-model-token': 'eyJ0ZXN0IjoidG9rZW4ifQ.signature' });
+      expect((init?.headers as Record<string, string>).authorization).toMatch(/^AWS4-HMAC-SHA256 /);
+      const payload = JSON.parse(String(init?.body));
+      expect(payload).toMatchObject({ anthropic_version: 'bedrock-2023-05-31',
+        messages: [{ role: 'user', content: 'pong' }] });
+      expect(payload).not.toHaveProperty('root_human_id');
+      expect(payload).not.toHaveProperty('user_id');
+      return new Response(JSON.stringify({ content: [{ type: 'text', text: 'pong' }], stop_reason: 'end_turn',
+        usage: { input_tokens: 4, output_tokens: 1 } }), { status: 200 });
+    }
+    return new Response('{}', { status: 204 });
+  });
+  const adapter = await startCrewModelAdapter(crewHostModelClient({ gatewayUrl, region: 'us-east-1', modelId,
+    runId, credentials, modelToken, currentRun: () => runId, send }), modelId, undefined, true, HOST_MODEL_REQUEST_LIMITS);
+  try {
+    const response = await fetch(`${adapter.baseUrl}/v1/responses`, { method: 'POST', headers: {
+      'content-type': 'application/json', authorization: `Bearer ${adapter.secret}` },
+      body: JSON.stringify({ model: modelId, input: 'pong', client_metadata: { session_id: 'local' } }) });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ model: modelId,
+      usage: { input_tokens: 4, output_tokens: 1 }, output: [{ content: [{ text: 'pong' }] }] });
+    expect(invoke).toHaveBeenCalledTimes(1);
   } finally { await adapter.close(); }
 });
 
@@ -132,4 +165,31 @@ it('refuses tools once the host run is fenced and maps a gateway refusal to a de
     expect(refused.status).toBe(503);
     expect(send).not.toHaveBeenCalled();
   } finally { await fenced.close(); }
+});
+
+it.each([
+  ['token refresh', '/model-token/refresh', '/v1/messages', false],
+  ['model invoke', '/invoke', '/v1/messages', false],
+  ['streamed invoke', '/invoke-with-response-stream', '/v1/messages', true],
+  ['Codex Responses invoke', '/invoke', '/v1/responses', true],
+  ['tools relay', '/crew/tools', '/tools', false],
+])('maps a gateway lease fence at %s to a final SDK refusal', async (_name, fencedPath, clientPath, stream) => {
+  const send = jest.fn(async (url: string | URL | Request) => String(url).endsWith(fencedPath)
+    ? new Response('{"detail":{"error":"lease_fenced"}}', { status: 409 })
+    : new Response(null, { status: 204 }));
+  const adapter = await startCrewModelAdapter(crewHostModelClient({ gatewayUrl, region: 'us-east-1', modelId,
+    runId, credentials, modelToken, currentRun: () => runId, send }), modelId, undefined, true, HOST_MODEL_REQUEST_LIMITS);
+  try {
+    const request = clientPath === '/tools' ? undefined : clientPath === '/v1/responses'
+      ? { model: modelId, stream: true, input: [{ type: 'message', role: 'user', content: [{ type: 'input_text', text: 'hello' }] }] }
+      : { model: modelId, stream, messages: [{ role: 'user', content: 'hello' }], max_tokens: 20 };
+    const response = await fetch(`${adapter.baseUrl}${clientPath}`, { method: request ? 'POST' : 'GET',
+      headers: { 'content-type': 'application/json', 'x-api-key': adapter.secret },
+      ...(request ? { body: JSON.stringify(request) } : {}) });
+    expect(response.status).toBe(400);
+    expect(response.headers.get('retry-after')).toBeNull();
+    expect(await response.json()).toEqual({ type: 'error', error: { type: 'invalid_request_error', message: 'Gateway run fenced' } });
+    expect(send.mock.calls.filter(([url]) => String(url).endsWith(fencedPath))).toHaveLength(1);
+    if (fencedPath === '/model-token/refresh') expect(send).toHaveBeenCalledTimes(1);
+  } finally { await adapter.close(); }
 });

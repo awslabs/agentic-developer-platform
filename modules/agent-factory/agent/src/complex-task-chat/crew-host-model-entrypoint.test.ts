@@ -43,10 +43,14 @@ it('boots Crew with only an ephemeral loopback key and refuses model calls after
   const probeBackend = jest.fn(async (env: NodeJS.ProcessEnv) => [
     `probe saw ${env.CLAUDE_CODE_EXECUTABLE}`, 'Crew host model: claude-agent-acp --version failed (ENOENT)']);
   const child = Object.assign(new EventEmitter(), { kill: jest.fn(() => true) }) as unknown as ChildProcess;
+  const publishShell = jest.fn(async (payload: object) => {
+    expect(payload).toEqual({ run_id: runId, model_id: modelId, base_url: expect.stringMatching(/^http:\/\/127\.0\.0\.1:/), secret: expect.stringMatching(/^[0-9a-f]{64}$/) });
+  });
+  const removeShell = jest.fn(async () => undefined);
   const supervisor = await startCrewHostModel({ probeBackend, report: line => reported.push(line), config: () => {
     if (!active) throw new Error('rotated');
     return { runId, modelId, region: 'us-east-1', gatewayUrl };
-  }, credentials: async () => ({ accessKeyId: 'TESTACCESSKEY', secretAccessKey: 'synthetic', sessionToken: 'temporary' }),
+  }, publishShell, removeShell, credentials: async () => ({ accessKeyId: 'TESTACCESSKEY', secretAccessKey: 'synthetic', sessionToken: 'temporary' }),
   send, modelToken: async () => 'eyJ0ZXN0IjoidG9rZW4ifQ.signature', verifyProfile: () => modelId, renderTools,
   launch: (env, args) => { environment = env; command = args; return child; } });
   try {
@@ -73,10 +77,19 @@ it('boots Crew with only an ephemeral loopback key and refuses model calls after
     expect((await invoke()).status).toBe(200);
     expect(send).toHaveBeenCalledTimes(4);
     active = false;
-    expect((await invoke()).status).toBe(503);
+    const fencedClaude = await invoke();
+    expect(fencedClaude.status).toBe(503);
+    expect(await fencedClaude.json()).toMatchObject({ error: { type: 'api_error', message: 'Gateway unavailable' } });
+    const fencedCodex = await fetch(`${supervisor.adapter.baseUrl}/v1/responses`, { method: 'POST', headers: {
+      'content-type': 'application/json', authorization: `Bearer ${supervisor.adapter.secret}` },
+    body: JSON.stringify({ model: modelId, input: 'hello' }) });
+    expect(fencedCodex.status).toBe(503);
+    expect(await fencedCodex.json()).toMatchObject({ error: { type: 'api_error', message: 'Gateway unavailable' } });
     expect(send).toHaveBeenCalledTimes(4);
   } finally { await supervisor.close(); }
   expect(child.kill).toHaveBeenCalledWith('SIGTERM');
+  expect(publishShell).toHaveBeenCalledTimes(1);
+  expect(removeShell).toHaveBeenCalledTimes(1);
 });
 
 it('refuses an unverified profile or a switched model instead of invoking a fallback backend', () => {
@@ -158,6 +171,48 @@ test('a start-up refusal is named on stderr and a stale authority receipt is the
     expect(describeHostModelFailure(new Error('x\ny'))).toBe('Crew host model refused: Error: x y');
     expect(describeHostModelFailure('not an error')).toBe('Crew host model refused: Error');
   } finally { rmSync(directory, { recursive: true, force: true }); }
+});
+
+test('stopping the host cancels an in-flight owner shell call without an auth prompt or identity fallback', async () => {
+  let started!: () => void;
+  const modelStarted = new Promise<void>(resolve => { started = resolve; });
+  const send = jest.fn(async (url: string | URL | Request, init?: RequestInit): Promise<Response> => {
+    if (String(url).includes('/model-token/refresh')) return new Response(null, { status: 204 });
+    started();
+    return new Promise<Response>((_resolve, reject) => {
+      init?.signal?.addEventListener('abort', () => reject(new Error('synthetic model transport cancelled')), { once: true });
+    });
+  });
+  const child = Object.assign(new EventEmitter(), { kill: jest.fn(() => true) }) as unknown as ChildProcess;
+  const supervisor = await startCrewHostModel({ config: () => ({ runId, modelId, region: 'us-east-1', gatewayUrl }),
+    credentials: async () => ({ accessKeyId: 'TESTACCESSKEY', secretAccessKey: 'synthetic', sessionToken: 'temporary' }),
+    send, modelToken: async () => 'eyJ0ZXN0IjoidG9rZW4ifQ.signature', verifyProfile: () => modelId,
+    renderTools: async () => undefined, publishShell: async () => undefined, removeShell: async () => undefined,
+    probeBackend: async () => [], launch: () => child });
+  const ongoing = fetch(`${supervisor.adapter.baseUrl}/v1/messages`, { method: 'POST', headers: {
+    'content-type': 'application/json', 'x-api-key': supervisor.adapter.secret },
+  body: JSON.stringify({ model: modelId, messages: [{ role: 'user', content: 'hello' }], max_tokens: 20 }) });
+  await modelStarted;
+  const closing = supervisor.close();
+  const response = await ongoing;
+  expect(response.status).toBe(503);
+  const refusal = await response.json() as { error: { type: string; message: string } };
+  expect(refusal.error).toMatchObject({ type: 'api_error', message: 'Gateway unavailable' });
+  expect(JSON.stringify(refusal)).not.toMatch(/login|sign.in|expired/i);
+  await closing;
+  expect(child.kill).toHaveBeenCalledWith('SIGTERM');
+  expect(send.mock.calls.filter(([url]) => String(url).includes('/agent/model/'))).toHaveLength(1);
+});
+
+test('failed owner credential publication closes the adapter without starting Crew', async () => {
+  const removeShell = jest.fn(async () => undefined);
+  const launch = jest.fn();
+  await expect(startCrewHostModel({ config: () => ({ runId, modelId, region: 'us-east-1', gatewayUrl }),
+    verifyProfile: () => modelId, renderTools: async () => undefined,
+    publishShell: async () => { throw new Error('synthetic publisher refused'); }, removeShell, launch,
+  })).rejects.toThrow('synthetic publisher refused');
+  expect(removeShell).toHaveBeenCalledTimes(1);
+  expect(launch).not.toHaveBeenCalled();
 });
 
 test('the Claude backend probe names each component, bounds its output and never leaks the adapter secret', async () => {
