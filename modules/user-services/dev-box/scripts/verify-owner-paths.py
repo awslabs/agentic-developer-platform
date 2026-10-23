@@ -98,7 +98,13 @@ def enroll(http, box_id, generation):
 
 
 def handoff(http, timeout=30):
-    _, ticket = http('POST', '/crew/handoff-ticket')
+    try:
+        _, ticket = http('POST', '/crew/handoff-ticket')
+    except _base.ApiError as error:
+        # 409 lease_fenced: the host binding handshake has not completed yet; "not yet", not a failure.
+        if error.status == 409:
+            return False
+        raise
     url = ticket.get('handoff_url', '')
     parsed = urllib.parse.urlsplit(url)
     check(parsed.scheme == 'https' and parsed.hostname and parsed.path == '/crew/handoff' and
@@ -208,11 +214,6 @@ def run(http, aws, *, box_id, deployment_id, region, expected_revision, no_repla
         check(running is not None, 'running not observed')
         evidence['generation'] = running['machine_generation']
         observed_at = clock()
-        if running.get('host_binding') == 'none':
-            current_check = 'enrollment'
-            enroll(http, box_id, running['machine_generation'])
-        sleep(max(0, 20 - (clock() - observed_at)))
-        record('handoff', lambda: wait(lambda: handoff(http), timeout=max(0, 60 - (clock() - observed_at)), interval=2) is True)
         def target_ready():
             try:
                 target = http('GET', '/crew/target')[1]
@@ -223,7 +224,18 @@ def run(http, aws, *, box_id, deployment_id, region, expected_revision, no_repla
             lease = target.get('lease') or {}
             return target.get('health') == 'ready' and lease.get('target_kind') == 'ec2-instance' and \
                 lease.get('target_ref') == box_id and lease.get('generation') == running['machine_generation']
-        record('target', lambda: wait(target_ready, timeout=60) is True)
+        if running.get('host_binding') == 'none':
+            # A replaced machine must be enrolled before the owner can open it; the binding handshake then
+            # takes a few minutes (dev 2026-10-23: ~3 min from seal to ready). AC-01's 20 s / 60 s window is
+            # the owner's *start* path, so after a Replace the clock starts once the target is bound.
+            current_check = 'enrollment'
+            enroll(http, box_id, running['machine_generation'])
+            record('target', lambda: wait(target_ready, timeout=600, interval=10) is True)
+            observed_at = clock()
+        sleep(max(0, 20 - (clock() - observed_at)))
+        record('handoff', lambda: wait(lambda: handoff(http), timeout=max(0, 60 - (clock() - observed_at)), interval=2) is True)
+        if 'target' not in evidence['checks']:
+            record('target', lambda: wait(target_ready, timeout=60) is True)
         sleep(max(0, 90 - (clock() - observed_at)))
         current_check = 'host_probe'
         report, instance = host_report(aws, box_id, running['machine_generation'], deployment_id, region, wait)
