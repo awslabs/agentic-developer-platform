@@ -741,6 +741,9 @@ async def text_only_model_turn(monkeypatch):
 
 @pytest.mark.parametrize("client_content", ["Hello", [{"type": "text", "text": "Hello"}]])
 async def test_ephemeral_assistant_reads_same_owner_memory_through_mounted_gateway(text_only_model_turn, model, monkeypatch, client_content):
+    # This verifies ownership and prompt assembly through emulator-backed reads.
+    # Recall deadline and outage behavior are exercised in test_agentcore_model_route.
+    monkeypatch.setattr(chat_model, "RECALL_TIMEOUT_SECONDS", 5)
     table = model.runtime[2]
     key = {"PK": "session#session-a", "SK": "header"}
     header = table.get_item(Key=key, ConsistentRead=True)["Item"]
