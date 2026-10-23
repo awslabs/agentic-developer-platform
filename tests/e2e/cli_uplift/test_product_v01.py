@@ -990,3 +990,84 @@ def test_protected_dispatch_retains_only_its_own_held_product(
     config["hold_for_rollback"] = False
     with pytest.raises(ports.PortError, match="Product driver dispatch"):
         runner("i-owned", "product_v01", config, manifest=manifest)
+
+
+def _install_auth_recording(tmp_path, resources):
+    """Drive the real install/auth stage over a reported resource list.
+
+    That stage is the producer of the bootstrap login's ownership records and
+    the protected Product dispatch above is their only consumer, so the two
+    have to agree on what such a record carries. The fixture above records the
+    bootstrap row by hand, which cannot show that the producer does.
+    """
+    from tests.e2e.cli_uplift import cases, cleanup, stages
+
+    cfg = {
+        "platform_account": "000000000000",
+        "region": "us-east-1",
+        "cognito_user_pool_id": "pool",
+    }
+    manifest = cleanup.Manifest(
+        tmp_path / "run.json",
+        "adp-e2e-20260101-000000-abcdef",
+        on_change=lambda *_args, **_kwargs: None,
+    )
+    ctx = {
+        "document": {"instance_id": "i-owned"},
+        "expected_hashes": {"install.sh": "a" * 64},
+        "matrix": {"C01": {"status": cases.NOT_RUN}},
+        "manifest": manifest,
+        "transcript": [],
+        "preflight": {},
+        "record": lambda *_args, **_kwargs: None,
+    }
+    evidence = {
+        "success": True,
+        "session": {"org_id": "bootstrap-tenant", "user_id": "bootstrap-subject"},
+        "resources": resources,
+        "install": {"success": True, "hashes_match": True, "executable": True},
+        "login": {"authenticated": True, "user_id": "bootstrap-subject"},
+    }
+    stage = stages.install_auth_stage(
+        cfg,
+        {
+            "worker_config": lambda *_args: {},
+            "run_worker": lambda *_args, **_kwargs: evidence,
+        },
+    )
+    return cfg, manifest, stage, ctx
+
+
+def test_bootstrap_adp_account_is_recorded_where_the_run_owns_it(tmp_path):
+    """The run's own ADP row is ownership, so it must say where it lives.
+
+    The protected Product driver dispatch counts a separate tenant only from
+    ownership recorded in the account and region under evaluation. Recorded
+    with no location at all, the row the bootstrap login registered for itself
+    was attributable to nothing, and deploy run 39957554663 refused the run for
+    having no verified second tenant after the probe had already proved every
+    serving pod.
+    """
+    identity = "bootstrap-tenant/bootstrap-row"
+    cfg, manifest, stage, ctx = _install_auth_recording(
+        tmp_path, [["adp_user", identity]]
+    )
+    stage(ctx)
+    assert ("adp_user", identity) in {
+        (entry["kind"], entry["id"])
+        for entry in manifest.outstanding()
+        if entry.get("account") == cfg["platform_account"]
+        and entry.get("region") == cfg["region"]
+    }
+
+
+def test_install_auth_never_attributes_a_two_account_kind_by_default(tmp_path):
+    """A kind that can live in either account is refused, never defaulted."""
+    from tests.e2e.cli_uplift import stages
+
+    _cfg, manifest, stage, ctx = _install_auth_recording(
+        tmp_path, [["iam_role", "adp-eval-bootstrap-role"]]
+    )
+    with pytest.raises(stages.StageError, match="either account"):
+        stage(ctx)
+    assert manifest.outstanding() == []
