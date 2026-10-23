@@ -777,8 +777,27 @@ def _run_worker(ssm, cfg, install):
         } and (
             not isinstance(invocation, dict) or invocation.get("Status") != "Success"
         ):
+            # `common.run_script` ALWAYS emits one redacted JSON document, so a
+            # refusing journey has already named the purpose, the stage it
+            # reached and its own error before exiting non-zero. Dropping that
+            # document here left "did not complete successfully" as the only
+            # observable evidence of a remote failure, which makes the next
+            # repair a guess rather than a fix. Only the harness's own fields
+            # are quoted -- never provider output, which can carry a token, and
+            # never the invocation's raw stdout or stderr.
+            reported = document if isinstance(document, dict) else {}
+            detail = ", ".join(
+                f"{field}={reported[field]}"
+                for field in ("purpose", "stage", "error_type", "error")
+                if isinstance(reported.get(field), str) and reported[field]
+            )
+            status = (
+                invocation.get("Status") if isinstance(invocation, dict) else "missing"
+            )
             raise ports_module.PortError(
-                "Protected Product dispatch did not complete successfully on the instance"
+                "Protected Product dispatch did not complete successfully on the"
+                f" instance: {purpose} status={status}"
+                + (f" ({detail})" if detail else " (the instance reported nothing)")
             )
         if purpose == "product_actor":
             session = document.get("session") if isinstance(document, dict) else None
