@@ -260,7 +260,11 @@ async def verify_host_run(claims: dict) -> None:
         or target.lease.expires_at != claims["run_expires_at"]
         or target.lease.generation != row.get("lease_generation")
         or target.lease.generation != claims["host_generation"]
-        or target.lease.target_ref != row.get("target_ref")
+        # The run row names the box in ``session_id`` and the machine in ``target_ref`` (handoff);
+        # the lease names the box in ``target_ref``. Dev 2026-10-23: comparing lease.target_ref with
+        # row.target_ref refused every real host run as "fenced" while the unit fixture used one id for both.
+        or target.lease.target_ref != row.get("session_id")
+        or target.host_instance_ref != row.get("target_ref")
         or target.host_run_id != claims["run_id"]
         or target.host_instance_ref != claims["workload_id"]
     ):

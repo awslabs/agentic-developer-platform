@@ -181,7 +181,8 @@ def host_run(monkeypatch):
         "root_human_id": PRINCIPAL["user_id"],
         "lease_expires_at": expires_at,
         "lease_generation": 3,
-        "target_ref": "fixture-box",
+        "session_id": "fixture-box",
+        "target_ref": instance,
     }
     lease = SimpleNamespace(
         target_kind="ec2-instance",
