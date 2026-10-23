@@ -88,8 +88,18 @@ def prepare(config, owner_token, tenant_id, owner_user_id):
         == 1,
         "Product denial member is absent from the canonical identity inventory",
     )
+    # The hierarchy surface is mounted by the `/admin` router, not under
+    # `/api/admin`: `app.py` includes `src.admin.routes` with no prefix of its
+    # own, that router declares `prefix="/admin"` and includes
+    # `src.admin.hierarchy`, whose own prefix is
+    # `/organizations/{org_id}/hierarchy`. Only the canonical identity read
+    # above lives under `/api/admin/identity`, because that is a second router
+    # with its own prefix. `/api/admin/organizations/...` is not a route at all,
+    # so deploy run 39969181872 failed with `/api/admin/organizations/
+    # <workspace>/hierarchy/member/<member> returned HTTP 404, expected
+    # (200,)` — the same wrong prefix #8242 observed live in run 39767400131.
     path = (
-        "/api/admin/organizations/"
+        "/admin/organizations/"
         + quote(tenant_id, safe="")
         + "/hierarchy/member/"
         + quote(actor["user_id"], safe="")
