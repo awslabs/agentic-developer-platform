@@ -173,10 +173,18 @@ def _iam(manifest: dict, outputs: dict, iam) -> None:
     gateway_arn = manifest.get("gateway_execute_arn")
     run_table_arn = manifest.get("run_table_arn")
     require(not gateway_arn or bool(run_table_arn), "guest gateway requires run registry")
-    expected_guest_policies = ["approved-model-route-only"] if gateway_arn else []
+    # deny-guest-ec2-actions (#8565): the box's own role may never read, create or delete snapshots —
+    # or any EC2 resource — the controller and DLM own that plane. #8670 added the policy in Terraform
+    # without teaching this verifier, so the first stage after it refused "guest inline grants mismatch".
+    expected_guest_policies = (["approved-model-route-only"] if gateway_arn else []) + ["deny-guest-ec2-actions"]
     if manifest.get("crew_bootstrap") == "user-data":
         expected_guest_policies.append("crew-bootstrap-inputs-read")
     require(not guest_inline.get("IsTruncated") and sorted(guest_inline.get("PolicyNames") or []) == sorted(expected_guest_policies), "guest inline grants mismatch")
+    deny = iam.get_role_policy(RoleName=guest, PolicyName="deny-guest-ec2-actions")["PolicyDocument"]["Statement"]
+    require(
+        any(statement.get("Effect") == "Deny" and statement.get("Action") in ("ec2:*", ["ec2:*"]) and statement.get("Resource") in ("*", ["*"]) for statement in deny),
+        "guest EC2 deny missing",
+    )
     if manifest.get("crew_bootstrap") == "user-data":
         bootstrap_policy = iam.get_role_policy(RoleName=guest, PolicyName="crew-bootstrap-inputs-read")["PolicyDocument"]
         require(

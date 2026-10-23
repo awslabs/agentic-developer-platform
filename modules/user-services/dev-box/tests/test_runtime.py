@@ -163,6 +163,7 @@ class IamFixture:
             ("PassOnlyGuest", ["iam:PassRole"], GUEST, {"StringEquals": {"iam:PassedToService": "ec2.amazonaws.com"}}),
         ]
         service = {"StringEquals": {"kms:ViaService": "ec2.us-east-1.amazonaws.com", "kms:CallerAccount": ACCOUNT}}
+        self.dropped_guest_policies = set()
         self.policies = {
             "owned-host-lifecycle": {
                 "Statement": [
@@ -220,14 +221,16 @@ class IamFixture:
     def list_role_policies(self, **kwargs):
         self.calls.append("list_role_policies")
         if kwargs["RoleName"] == "example-guest":
-            names = ["approved-model-route-only"] if self.manifest.get("gateway_execute_arn") else []
+            names = (["approved-model-route-only"] if self.manifest.get("gateway_execute_arn") else []) + ["deny-guest-ec2-actions"]
             if self.manifest.get("crew_bootstrap") == "user-data":
                 names.append("crew-bootstrap-inputs-read")
-            return {"PolicyNames": names}
+            return {"PolicyNames": [name for name in names if name not in self.dropped_guest_policies]}
         return {"PolicyNames": [name for name in self.policies if name not in ("approved-model-route-only", "crew-bootstrap-inputs-read")]}
 
     def get_role_policy(self, **kwargs):
         self.calls.append("get_role_policy")
+        if kwargs["PolicyName"] == "deny-guest-ec2-actions" and kwargs["PolicyName"] not in self.policies:
+            return {"PolicyDocument": {"Statement": [{"Effect": "Deny", "Action": "ec2:*", "Resource": "*"}]}}
         if kwargs["PolicyName"] == "crew-bootstrap-inputs-read" and kwargs["PolicyName"] not in self.policies:
             bucket = self.manifest["crew_bundle_s3_uri"][len("s3://"):].split("/", 1)[0]
             return {"PolicyDocument": {"Statement": [
@@ -900,3 +903,10 @@ def test_iam_that_admits_less_or_more_than_the_plan_is_refused(provider, tamper,
     tamper(planned.iam)
     with pytest.raises(RUNTIME.VerificationError, match=expected):
         RUNTIME.verify_release(planned.manifest, planned.outputs, planned.ec2, planned.iam)
+
+
+def test_dashboard_release_requires_the_guest_ec2_deny_policy(provider):
+    # #8565/#8670: the guest role must carry deny-guest-ec2-actions; a stage without it is refused.
+    provider.iam.dropped_guest_policies.add("deny-guest-ec2-actions")
+    with pytest.raises(RUNTIME.VerificationError, match="guest inline grants mismatch"):
+        RUNTIME.verify_release(provider.manifest, provider.outputs, provider.ec2, provider.iam)
