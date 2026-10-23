@@ -277,7 +277,16 @@ async def test_native_job_requires_signed_run_and_held_release(job):
     assert job.targets.resolve.await_count == 1
     assert job.provider.request.await_count == 3
     assert job.action.detail["release_job"] == {"run_id": "42", "run_attempt": "1"}
-    assert job.lock_order == ["flow_claim_plan", "OrchestrationExecution", "OrchestrationNode", "OrchestrationAction"]
+    # The node anchor is taken FOR UPDATE before the authority read so the guard
+    # follows the result observer's canonical node -> flow/claim/plan -> execution
+    # -> action order instead of inverting against it.
+    assert job.lock_order == [
+        "OrchestrationNode",
+        "flow_claim_plan",
+        "OrchestrationExecution",
+        "OrchestrationNode",
+        "OrchestrationAction",
+    ]
 
 
 async def test_native_job_accepts_selected_descendant_of_manifest_baselines(job):

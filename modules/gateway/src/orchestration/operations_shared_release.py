@@ -147,7 +147,7 @@ async def reserve_native_release(
     # observer; every binding below is still revalidated under the same locks.
     anchor = await session.get(OrchestrationNode, state.node.id, with_for_update=True, populate_existing=True)
     require(
-        anchor is not None and anchor.org_id == state.node.org_id and anchor.flow_id == flow.id,
+        anchor is not None and anchor.org_id == identity.org_id and anchor.flow_id == flow.id,
         "operations_shared_release_owner_changed",
     )
     require(

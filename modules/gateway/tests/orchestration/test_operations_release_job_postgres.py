@@ -9,6 +9,8 @@ from types import SimpleNamespace
 import pytest
 from fastapi import HTTPException
 from sqlalchemy import select
+from sqlalchemy.exc import DBAPIError
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.orchestration import execution_store
 from src.orchestration import operations_release_job as jobs
@@ -22,6 +24,7 @@ from src.orchestration.models import (
     OrchestrationEnvironmentLease,
     OrchestrationExecution,
     OrchestrationFlow,
+    OrchestrationNode,
     OrchestrationWorkClaim,
 )
 from src.orchestration.review_cycle import CycleBlockedError
@@ -679,3 +682,94 @@ async def test_admitted_external_wait_reserves_first_native_dispatch_once(native
                 resolver=resolver,
                 manifest_loader=lambda: SimpleNamespace(entry=lambda key: prepared.entry),
             )
+
+
+@pytest.mark.parametrize("cycle", [{"delivery": True, "missing_handoff": True}], indirect=True)
+@pytest.mark.parametrize("native", ["guard", "reservation"])
+async def test_native_paths_wait_behind_observer_node_lock_without_deadlock(native_reservation, monkeypatch, native):
+    """Neither native path may invert the result observer's node -> execution order.
+
+    The observer in `results.py` takes the node row FOR UPDATE and only then
+    advances the execution, so a native guard or reservation that locks the
+    execution first deadlocks against it on PostgreSQL. Session A holds the node
+    exactly as that observer does; the named native task is observed as soon as it
+    asks for the same node FOR UPDATE, A then runs the real `advance_execution`
+    with an unchanged phase/status and the current revision, and both sessions must
+    settle on their own. The earlier store-only concurrency tests paused inside the
+    authority read and so never exercised this outer node lock.
+    """
+    ctx, prepared, body, context, state, resolver = native_reservation
+    requesting = asyncio.Event()
+    original_get = AsyncSession.get
+
+    async def instrumented_get(self, entity, ident=None, *args, **kwargs):
+        task = asyncio.current_task()
+        named = task is not None and task.get_name() == "native-under-test"
+        if named and entity is OrchestrationNode and kwargs.get("with_for_update"):
+            requesting.set()
+        return await original_get(self, entity, ident, *args, **kwargs)
+
+    monkeypatch.setattr(AsyncSession, "get", instrumented_get)
+
+    async def run_guard():
+        guard = jobs.NativeReleaseJob(
+            ctx.factory,
+            provider=prepared.provider,
+            manifest_loader=lambda: SimpleNamespace(entry=lambda key: prepared.entry),
+            authority=ctx.service,
+            targets=prepared.targets,
+        )
+        return await guard.authorize(body, prepared.claims)
+
+    async def run_reservation():
+        async with ctx.factory() as session:
+            outcome = await releases.reserve_native_release(
+                session,
+                context=context,
+                state=state,
+                workflow=body.workflow,
+                environment="dev",
+                initial=True,
+                dispatch_revision=body.dispatch_revision,
+                resolver=resolver,
+                manifest_loader=lambda: SimpleNamespace(entry=lambda key: prepared.entry),
+            )
+            await session.commit()
+            return outcome
+
+    async with ctx.factory() as observer:
+        anchored = await observer.get(OrchestrationNode, ctx.node.id, with_for_update=True, populate_existing=True)
+        row = await observer.get(OrchestrationExecution, ctx.execution.id)
+        assert anchored is not None and row is not None
+        native_task = asyncio.create_task((run_guard if native == "guard" else run_reservation)(), name="native-under-test")
+        try:
+            await asyncio.wait_for(requesting.wait(), timeout=10)
+            advanced = await advance_execution(
+                observer,
+                identity=ctx.identity,
+                advance=PhaseAdvance(
+                    phase=ExecutionPhase(row.phase),
+                    status=ExecutionStatus(row.status),
+                    expected_revision=row.revision,
+                    next_check_at=datetime.now(UTC),
+                ),
+                pending_action_key=row.pending_action_key,
+            )
+            await observer.commit()
+        except BaseException:
+            native_task.cancel()
+            raise
+    (outcome,) = await asyncio.wait_for(asyncio.gather(native_task, return_exceptions=True), timeout=30)
+    assert not isinstance(outcome, DBAPIError), f"native {native} inverted the observer node lock: {outcome!r}"
+    assert advanced.kind is OutcomeKind.APPLIED
+    if native == "guard":
+        assert outcome is None
+        async with ctx.factory() as session:
+            action = await session.get(OrchestrationAction, "native-release-job")
+            assert action.detail["release_job"] == {"run_id": "42", "run_attempt": "1"}
+    else:
+        assert isinstance(outcome, CycleBlockedError)
+        assert "operations_shared_release_owner_changed" in str(outcome)
+        async with ctx.factory() as session:
+            intents = (await session.scalars(select(OrchestrationAction).where(OrchestrationAction.operation_key.like("native-release:%")))).all()
+            assert not intents
