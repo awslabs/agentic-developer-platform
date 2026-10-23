@@ -35,7 +35,8 @@ class Gateway:
     def __call__(self, method, path, body=None, headers=None):
         self.calls.append((method, path))
         if path == '/cloud-desktops/policy':
-            return 200, {'admission_allowed': True}
+            # An owner who already has a box is refused *new* admission; the runner must not gate on it.
+            return 200, {'admission_allowed': False, 'reason': 'A desktop is already reserved for this owner'}
         if path == '/cloud-desktops':
             return 200, {'items': [{'desktop_id': 'box-1', 'status': 'running'}]}
         if path == '/cloud-desktops/box-1' and method == 'GET':
@@ -176,3 +177,12 @@ def test_enrollment_seals_challenge_without_plaintext_on_disk(tmp_path):
                                 '-pkeyopt', 'rsa_mgf1_md:sha256'], input=ciphertext[0],
                                capture_output=True, check=True)
     assert decrypted.stdout == b'c' * 32
+
+
+def test_failed_check_names_the_refused_check_not_only_the_exception_class(monkeypatch):
+    import importlib.util, pathlib
+    spec = importlib.util.spec_from_file_location('owner_paths', pathlib.Path(__file__).resolve().parents[1] / 'scripts' / 'verify-owner-paths.py')
+    module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
+    assert module.failure_reason(ValueError('expected one owned box')) == 'expected one owned box'
+    assert module.failure_reason(KeyError('operation_id')) == 'KeyError'
+    assert module.failure_reason(ValueError('x' * 81)) == 'ValueError'

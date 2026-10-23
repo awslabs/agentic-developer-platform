@@ -31,6 +31,13 @@ def check(condition, name):
         raise ValueError(name)
 
 
+def failure_reason(error):
+    """The check name for a refused check, else the exception class; never an API body or a secret."""
+    if isinstance(error, ValueError) and str(error) and len(str(error)) <= 80 and '\n' not in str(error):
+        return str(error)
+    return type(error).__name__
+
+
 def operation(http, box_id, action, wait):
     _, accepted = http('POST', f'/cloud-desktops/{box_id}/{action}', {}, {'Idempotency-Key': str(uuid.uuid4())})
     def result():
@@ -136,12 +143,15 @@ def run(http, aws, *, box_id, deployment_id, region, expected_revision, no_repla
             check(value is not False, name + ' failed')
             evidence['checks'][name] = {'status': 'passed', 'value': value}
         except (ValueError, KeyError, _base.ApiError, OSError, RuntimeError) as error:
-            evidence['checks'][name] = {'status': 'failed', 'reason': type(error).__name__}
+            evidence['checks'][name] = {'status': 'failed', 'reason': failure_reason(error)}
             raise
 
     try:
+        # The policy's admission flag answers "may this owner reserve a NEW box"; for an owner who
+        # already has one it is false with reason "A desktop is already reserved for this owner"
+        # (dev 2026-10-23), which is exactly the state this runner needs. Record it, never gate on it.
         _, policy = http('GET', '/cloud-desktops/policy')
-        check(policy.get('admission_allowed') is True, 'box admission unavailable')
+        evidence['policy'] = {'admission_allowed': policy.get('admission_allowed'), 'reason': policy.get('reason')}
         _, listing = http('GET', '/cloud-desktops')
         boxes = [box for box in listing['items'] if box['status'] != 'released']
         check(len(boxes) == 1 and (box_id is None or boxes[0]['desktop_id'] == box_id), 'expected one owned box')
@@ -198,8 +208,8 @@ def run(http, aws, *, box_id, deployment_id, region, expected_revision, no_repla
                     aws, box_id, box['machine_generation'], deployment_id, region)), timeout=60) is True)
         evidence['measurements'] = {key: report[key] for key in ('token_ttl_before', 'token_ttl_after', 'model', 'tools', 'adapter_failures')}
     except (ValueError, KeyError, _base.ApiError, OSError, RuntimeError) as error:
-        evidence['failure'] = type(error).__name__
-        evidence['checks'].setdefault(current_check, {'status': 'failed', 'reason': type(error).__name__})
+        evidence['failure'] = failure_reason(error)
+        evidence['checks'].setdefault(current_check, {'status': 'failed', 'reason': failure_reason(error)})
         return 1, evidence
     return 0, evidence
 
@@ -229,7 +239,7 @@ def main(argv=None):
         result, evidence = run(gateway, _base.run_aws, box_id=args.box_id, region=args.region,
                                deployment_id=deployment, expected_revision=staged, no_replace=args.no_replace)
     except (ValueError, KeyError, OSError, RuntimeError, _base.ApiError) as error:
-        result, evidence = 1, {'checks': {}, 'failure': type(error).__name__}
+        result, evidence = 1, {'checks': {}, 'failure': failure_reason(error)}
     path = Path(args.evidence)
     if path.exists():
         parser.error('evidence path already exists')
