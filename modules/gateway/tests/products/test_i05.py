@@ -508,3 +508,21 @@ async def test_new_scope_create_and_unlink_keep_configuration(test_client, db_se
     assert saved is not None and saved.configuration == {"governance": {"criticality": "low"}}
     binding = await db_session.scalar(select(ProductProjectBinding).where(ProductProjectBinding.project_id == second_id))
     assert binding.valid_to is not None
+
+
+@pytest.mark.asyncio
+async def test_archived_owned_project_is_not_discoverable_after_fixture_retirement(test_client, db_session, owner):
+    created = await test_client.post("/v1/products", json=REQUEST, headers={"Idempotency-Key": "archive_owned_scope_12345"})
+    assert created.status_code == 201, created.text
+    project_id = created.json()["project_id"]
+    orphan = Project(id="retired-owned-second", tenant_id=owner.org_id, name="Owned second", owner_user_id=owner.user_id)
+    db_session.add(orphan)
+    await db_session.commit()
+    assert {item["id"] for item in (await test_client.get("/v1/projects")).json()["items"]} == {project_id, orphan.id}
+    first = await db_session.get(Project, (owner.org_id, project_id))
+    for project in (first, orphan):
+        project.archived_at = datetime.now(UTC)
+        project.state = "archived"
+    await db_session.commit()
+    response = await test_client.get("/v1/projects")
+    assert response.status_code == 200 and response.json()["items"] == []

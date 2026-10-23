@@ -31,6 +31,7 @@ class OwnedProductManifest(BaseModel):
     idempotency_key: str
     product_id: str | None = None
     project_id: str | None = None
+    scope: dict | None = None
 
 
 @router.post("/retire")

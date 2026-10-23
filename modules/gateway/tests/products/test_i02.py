@@ -412,6 +412,7 @@ async def test_product_reassignment_requires_current_admin(test_client, db_sessi
     assert foreign_team.status_code == 404
     changed_team = await test_client.patch(url, json={"team_id": "new-team-test"}, headers=headers)
     assert changed_team.status_code == 200, changed_team.text
+    assert changed_team.json()["product"]["team_id"] == "new-team-test"
     assert changed_team.json()["revision"] == 2
     cleared = await test_client.patch(
         url,

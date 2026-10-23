@@ -126,6 +126,10 @@ async def retire_run_product(db: AsyncSession, manifest: dict) -> dict:
         and project.name == body["name"],
         "Product fixture owner or default Project differs",
     )
+    if manifest.get("scope") is not None:
+        from src.products.evaluation_scope_cleanup import retire_scope_product
+
+        return await retire_scope_product(db, manifest, create, product, project, actor_id, source_revision, require)
     bindings = (
         await db.scalars(
             select(ProductProjectBinding)

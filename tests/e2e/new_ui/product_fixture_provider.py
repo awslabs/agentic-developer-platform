@@ -33,6 +33,7 @@ class BrowserFixtureProvider:
         self.binding = state.binding
         self.run_id = self.binding["run_id"]
         self.frontend, self.evidence_context = frontend, evidence_context
+        self.scope_inputs = None
         self.membership = Membership(request, base_url, control, self.binding)
         admin = checked_json(request.get(base_url + "/api/auth/cli/admin-session",
                                         headers=self.headers(control), timeout=30_000))
@@ -45,34 +46,54 @@ class BrowserFixtureProvider:
         ))
         if tenant.get("id") != self.binding["tenant_id"] or not tenant.get("name", "").startswith("eval-regression-"):
             raise ValueError("browser fixture is not an isolated evaluation workspace")
-        for label, actor, subject, tenant_id in (
+        peers = [
             ("owner", self.binding["actor_id"], self.binding["owner_subject"], self.binding["tenant_id"]),
             ("nonmember", self.binding["nonmember_id"], self.binding["nonmember_subject"], self.binding["nonmember_tenant_id"]),
-        ):
+        ]
+        if "editor_id" in self.binding:
+            peers.append(("editor", self.binding["editor_id"], self.binding["editor_subject"], self.binding["tenant_id"]))
+        for label, actor, subject, tenant_id in peers:
             listing = checked_json(request.get(
                 base_url + "/api/api/admin/identity/organizations/" + quote(tenant_id, safe="") + "/users",
                 headers=self.headers(control), timeout=30_000,
             ))
             users = listing.get("users")
-            if not isinstance(users, list) or len(users) > 100 or (label == "owner" and len(users) != 1):
+            if not isinstance(users, list) or len(users) > 100 or (tenant_id == self.binding["tenant_id"] and len(users) != (2 if "editor_id" in self.binding else 1)):
                 raise ValueError("fixture identity inventory is not bounded and isolated")
             matching = [user for user in users if user.get("id") == actor and user.get("org_id") == tenant_id
                         and user.get("cognito_sub") == subject and user.get("cognito_username") == credentials[label]["username"]
                         and user.get("role") == "member"]
             if len(matching) != 1:
                 raise ValueError("fixture login does not map to its ordinary canonical actor")
+        self.editor_membership = None
+        if "editor_id" in self.binding:
+            self.editor_membership = Membership(
+                request, base_url, control, {**self.binding, "actor_id": self.binding["editor_id"]},
+                baseline_key="scope_editor_membership", restore_key="scope_editor_restore_required",
+                expected_team_id=self.binding["editor_team_id"],
+            )
         if recover:
             state.claim(recover=True)
+            if self.editor_membership is not None:
+                from .product_scope_actors import restore_scope_owner_role
+
+                restore_scope_owner_role(self)
+                self.editor_membership.restore(state)
             self.membership.restore(state)
         baseline = self.membership.baseline()
+        editor_baseline = self.editor_membership.baseline() if self.editor_membership is not None else None
         self.owner = PrivateSession(authenticate(TestCredentials(**credentials["owner"])))
         self.observer = PrivateSession(authenticate(TestCredentials(**credentials["owner"])))
         self.nonmember = PrivateSession(authenticate(TestCredentials(**credentials["nonmember"])))
-        for tokens, actor, subject, tenant_id in (
+        self.editor = PrivateSession(authenticate(TestCredentials(**credentials["editor"]))) if editor_baseline else None
+        sessions = [
             (self.owner, self.binding["actor_id"], self.binding["owner_subject"], self.binding["tenant_id"]),
             (self.observer, self.binding["actor_id"], self.binding["owner_subject"], self.binding["tenant_id"]),
             (self.nonmember, self.binding["nonmember_id"], self.binding["nonmember_subject"], self.binding["nonmember_tenant_id"]),
-        ):
+        ]
+        if self.editor is not None:
+            sessions.append((self.editor, self.binding["editor_id"], self.binding["editor_subject"], self.binding["tenant_id"]))
+        for tokens, actor, subject, tenant_id in sessions:
             identity = checked_json(request.get(base_url + "/api/auth/me", headers=self.headers(tokens), timeout=30_000))
             if (identity.get("account_type") != "human" or identity.get("is_admin") is not False
                     or identity.get("user_id") not in {actor, subject} or identity.get("org_id") != tenant_id):
@@ -84,6 +105,12 @@ class BrowserFixtureProvider:
             state.save({**state.document, "membership": baseline})
         elif Membership.shape(baseline) != Membership.shape(state.document["membership"]):
             raise ValueError("recovery fixture membership differs from the original baseline")
+        if editor_baseline is not None:
+            if "scope_editor_membership" not in state.document and not state.document["cases"]:
+                state.save({**state.document, "scope_editor_membership": editor_baseline,
+                            "scope_editor_restore_required": False})
+            elif Membership.shape(editor_baseline) != Membership.shape(state.document["scope_editor_membership"]):
+                raise ValueError("scope editor membership differs from its original baseline")
 
     @staticmethod
     def headers(tokens):
@@ -125,16 +152,33 @@ class BrowserFixtureProvider:
             source_revision=self.binding["source_revision"], owner_token=self.owner["access_token"], request_body=document["request"],
             name_suffix="-" + case if case in ("resume_ui", "resume_cli", "progress", "recovery",
                                                "guidance_idea", "guidance_existing_assets", "guidance_running_product",
-                                               "v11_idea", "v11_existing_assets", "v11_running_product", "v11_resume", "v11_release") else "",
+                                               "v11_idea", "v11_existing_assets", "v11_running_product", "v11_resume", "v11_release", "scope") else "",
         )
 
     def cleanup(self, case, request):
         if any(self.state.document.get(key, {}).get("cleanup_pending") for key in ("catalog", "catalog_history", "catalog_recovery")):
             raise ValueError("catalog links must close before Product retirement")
+        scope = self.state.document.get("scope", {})
+        if scope.get("cleanup_pending"):
+            from tests.e2e.product_onboarding.product_v04_history import restore_history
+            from .product_scope_cleanup import prepare_scope_retirement
+
+            restore_history(self)
+            prepare_scope_retirement(self, case)
+        if self.editor_membership is not None:
+            from .product_scope_actors import restore_scope_owner_role
+
+            restore_scope_owner_role(self)
+            self.editor_membership.restore(self.state)
         self.membership.restore(self.state)
         document, _ = FixtureStore(self.state, case).load(self.run_id)
         if document is not None:
             cleanup = self.run(case, document).retire(request, self.base_url, self.observer)
+            if scope.get("cleanup_pending"):
+                from .product_scope_cleanup import confirm_scope_retirement
+
+                confirm_scope_retirement(self, cleanup)
+
         else:
             if self.snapshot() != self.state.document["cases"][case]["before"]:
                 raise RuntimeError("fixture discovery changed without a persisted intent")
@@ -150,7 +194,7 @@ class BrowserFixtureProvider:
                           "guidance_running_product": "running_product",
                           "v11_idea": "idea", "v11_existing_assets": "existing_assets",
                           "v11_running_product": "running_product"}
-        if case not in ("create", "conflict", "evidence", "resume_ui", "resume_cli", "progress", "recovery", "v11_resume", "v11_release", *guidance_cases) or case in self.state.document["cases"]:
+        if case not in ("create", "conflict", "evidence", "resume_ui", "resume_cli", "progress", "recovery", "v11_resume", "v11_release", "scope", *guidance_cases) or case in self.state.document["cases"]:
             raise ValueError("recover the original case instead of creating another browser intent")
         value = deepcopy(self.state.document)
         value["cases"][case] = {"before": self.snapshot(), "document": None, "manifest": None}
@@ -164,7 +208,7 @@ class BrowserFixtureProvider:
         }
         try:
             if case != "create":
-                name = "eval-product-" + self.run_id + ("-" + case if case in ("resume_ui", "resume_cli", "progress", "recovery", "v11_resume", "v11_release", *guidance_cases) else "")
+                name = "eval-product-" + self.run_id + ("-" + case if case in ("resume_ui", "resume_cli", "progress", "recovery", "v11_resume", "v11_release", "scope", *guidance_cases) else "")
                 body = {"name": name, "purpose": "Verify saved Product workspace information",
                         "intended_users": ["Maintainers"], "starting_point": "idea", "project": {"mode": "create"}}
                 run = self.run(case, {"request": body})
@@ -192,6 +236,11 @@ class BrowserFixtureProvider:
             record.cleanup.append(receipt)
 
     def recover(self):
+        if self.editor_membership is not None:
+            from .product_scope_actors import restore_scope_owner_role
+
+            restore_scope_owner_role(self)
+            self.editor_membership.restore(self.state)
         self.membership.restore(self.state)
         receipts = {case: self.cleanup(case, self.request) for case in self.state.document["cases"]}
         self.state.release()
@@ -250,7 +299,7 @@ def deployment_context(selection, frontend, config, session, request, base_url, 
                     "cli_checksum": observed.cli_manifest_sha256, "artifact_ref": reference}}
 
 
-def build_provider(environment, base_url, request, control, *, recovery_run_id=None, onboarding_enabled=False):
+def build_provider(environment, base_url, request, control, *, recovery_run_id=None, onboarding_enabled=False, scope_editor_enabled=False):
     import boto3
 
     selection = selection_from_environment(environment)
@@ -271,6 +320,20 @@ def build_provider(environment, base_url, request, control, *, recovery_run_id=N
         raise ValueError("protected browser peers must be distinct ordinary identities")
     binding.update(run_id=run_id, source_revision=selection["source_revision"], base_url=base_url,
                    retirement_role=config["retirement_role"], internal_invoke_url=config["internal_invoke_url"])
+    if scope_editor_enabled:
+        from tests.e2e.new_ui.product_scope_fixture import _inputs_valid
+
+        scope_inputs = config.get("scope_inputs")
+        _inputs_valid(scope_inputs)
+        editor = config.get("scope_editor")
+        if (not isinstance(editor, dict) or set(editor) != {"actor_id", "subject", "team_id"}
+                or any(not isinstance(value, str) or not value for value in editor.values())
+                or editor["actor_id"] in {binding["actor_id"], binding["nonmember_id"]}
+                or editor["subject"] in {binding["owner_subject"], binding["nonmember_subject"]}
+                or not isinstance(config.get("credentials", {}).get("editor"), dict)):
+            raise ValueError("B03 requires a distinct protected ordinary editor and team")
+        binding.update(editor_id=editor["actor_id"], editor_subject=editor["subject"],
+                       editor_team_id=editor["team_id"])
     state = BrowserRunState(session.client("s3"), config["state_bucket"], config["state_kms_key_id"], binding)
     account = frontend["release"]["account_id"]
     role = config["retirement_role"]
@@ -284,10 +347,12 @@ def build_provider(environment, base_url, request, control, *, recovery_run_id=N
     retire = ProtectedRetirement(request, retirement_session, account=account, region=selection["region"], role_arn=role,
                                 checks_role=selection["checks_role"], origin=config["internal_invoke_url"])
     context = {} if recovery_run_id else deployment_context(selection, frontend, config, session, request, base_url, Path("test-results").resolve(), onboarding_enabled=onboarding_enabled)
-    return BrowserFixtureProvider(
+    provider = BrowserFixtureProvider(
         request, base_url, control, state=state, retire=retire, frontend=frontend, evidence_context=context,
         credentials=config["credentials"], recover=bool(recovery_run_id),
     )
+    provider.scope_inputs = scope_inputs if scope_editor_enabled else None
+    return provider
 
 
 def main():
@@ -299,7 +364,8 @@ def main():
     with sync_playwright() as playwright:
         request = playwright.request.new_context()
         try:
-            provider = build_provider(os.environ, CLOUDFRONT_URL.rstrip("/"), request, control, recovery_run_id=run_id)
+            provider = build_provider(os.environ, CLOUDFRONT_URL.rstrip("/"), request, control, recovery_run_id=run_id,
+                                      scope_editor_enabled=os.environ.get("PRODUCT_B03_MODE") == "true")
             receipt = provider.recover()
             path = Path("test-results").resolve()
             path.mkdir(parents=True, exist_ok=True, mode=0o700)

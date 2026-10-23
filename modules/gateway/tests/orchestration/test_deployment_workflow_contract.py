@@ -345,7 +345,14 @@ def test_product_workflow_gate_requires_reviewed_successful_deployment(variant):
     assert (result.returncode == 0) == (variant == "selected"), result.stderr
 
 
-@pytest.mark.parametrize("selection", ["none", "live_browser_create,live_browser_conflict_denial,live_browser_evidence"])
+@pytest.mark.parametrize(
+    "selection",
+    [
+        "none",
+        "live_browser_create,live_browser_conflict_denial,live_browser_evidence",
+        "live_scope_isolation,live_scope_denials,live_scope_history_cleanup",
+    ],
+)
 def test_frontend_context_reaches_the_signed_store_and_workflow_receipt(evidence, selection):
     from typing import Annotated
 
@@ -380,7 +387,11 @@ def test_frontend_deployment_requires_browser_success_for_selected_product_cases
     document = workflow("gateway-frontend-deploy.yml")
     selection = document[True]["workflow_dispatch"]["inputs"]["product_cases"]
     assert selection["default"] == "none"
-    assert selection["options"] == ["none", "live_browser_create,live_browser_conflict_denial,live_browser_evidence"]
+    assert selection["options"] == [
+        "none",
+        "live_browser_create,live_browser_conflict_denial,live_browser_evidence",
+        "live_scope_isolation,live_scope_denials,live_scope_history_cleanup",
+    ]
     job = document["jobs"]["product-browser"]
     assert job["needs"] == ["publish"]
     assert job["if"] == "inputs.product_cases != '' && inputs.product_cases != 'none'"
@@ -391,6 +402,7 @@ def test_frontend_deployment_requires_browser_success_for_selected_product_cases
         "environment": "dev",
         "expected_flag": "on",
         "product_v11": False,
+        "product_scope": "${{ inputs.product_cases == 'live_scope_isolation,live_scope_denials,live_scope_history_cleanup' }}",
         "product_source_revision": "${{ inputs.adp_source_revision }}",
         "product_release_run_id": "${{ github.run_id }}",
         "product_release_attempt": "${{ github.run_attempt }}",
@@ -398,21 +410,28 @@ def test_frontend_deployment_requires_browser_success_for_selected_product_cases
     }
 
 
+@pytest.mark.parametrize(
+    "selection",
+    [
+        "live_browser_create,live_browser_conflict_denial,live_browser_evidence",
+        "live_scope_isolation,live_scope_denials,live_scope_history_cleanup",
+    ],
+)
 @pytest.mark.parametrize("variant", ["selected", "none", "partial", "wrong_cases", "non_dev", "uncorrelated"])
-def test_frontend_product_selection_is_checked_before_publication(variant):
+def test_frontend_product_selection_is_checked_before_publication(variant, selection):
     env = {
         "ADP_SOURCE": "b" * 40,
         "ADP_DEFINITION": "a" * 40,
         "ACTUAL_DEFINITION": "a" * 40,
         "ADP_CORRELATION": "c" * 64,
         "INPUT_ENVIRONMENT": "dev",
-        "INPUT_PRODUCT_CASES": "live_browser_create,live_browser_conflict_denial,live_browser_evidence",
+        "INPUT_PRODUCT_CASES": selection,
     }
     if variant == "none":
         env["INPUT_PRODUCT_CASES"] = "none"
         env.update(ADP_SOURCE="", ADP_DEFINITION="", ADP_CORRELATION="")
     elif variant == "partial":
-        env["INPUT_PRODUCT_CASES"] = "live_browser_create"
+        env["INPUT_PRODUCT_CASES"] = selection.split(",")[0]
     elif variant == "wrong_cases":
         env["INPUT_PRODUCT_CASES"] = "api_product_lifecycle,api_denial_oracle,api_recovery_cleanup"
     elif variant == "non_dev":

@@ -36,10 +36,10 @@ on:
         type: string
         default: dev
       product_cases:
-        description: 'Accepted B02 browser inventory; none preserves ordinary publication.'
+        description: 'Fixed B02 or B03 browser inventory; none preserves ordinary publication.'
         required: false
         type: choice
-        options: [none, 'live_browser_create,live_browser_conflict_denial,live_browser_evidence']
+        options: [none, 'live_browser_create,live_browser_conflict_denial,live_browser_evidence', 'live_scope_isolation,live_scope_denials,live_scope_history_cleanup']
         default: none
       adp_approved_revision:
         description: 'Assistant rollout approval for non-dev targets only (dev needs none): full 40-hex commit whose frontend files this candidate must match (see docs/architecture/assistant-deploy-boundary.md).'
@@ -80,7 +80,10 @@ jobs:
             test "$ACTUAL_DEFINITION" = "$ADP_DEFINITION"
           fi
           if [ "${INPUT_PRODUCT_CASES:-none}" != none ]; then
-            test "$INPUT_PRODUCT_CASES" = 'live_browser_create,live_browser_conflict_denial,live_browser_evidence'
+            case "$INPUT_PRODUCT_CASES" in
+              'live_browser_create,live_browser_conflict_denial,live_browser_evidence'|'live_scope_isolation,live_scope_denials,live_scope_history_cleanup') ;;
+              *) exit 1 ;;
+            esac
             test "$INPUT_ENVIRONMENT" = dev
             test -n "$ADP_CORRELATION"
           fi
@@ -260,6 +263,7 @@ jobs:
       environment: dev
       expected_flag: 'on'
       product_v11: false
+      product_scope: ${{ inputs.product_cases == 'live_scope_isolation,live_scope_denials,live_scope_history_cleanup' }}
       product_source_revision: ${{ inputs.adp_source_revision }}
       product_release_run_id: ${{ github.run_id }}
       product_release_attempt: ${{ github.run_attempt }}

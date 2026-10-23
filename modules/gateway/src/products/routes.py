@@ -173,6 +173,7 @@ def profile(product: Product, project: Project) -> dict:
             "owner_ref": {"kind": "user", "id": product.owner_user_id},
             "starting_point": product.starting_point,
             "lifecycle_status": product.lifecycle_status,
+            **({"team_id": product.team_id} if product.team_id is not None else {}),
             **({"domain": product.domain} if product.domain is not None else {}),
             "goals": product.goals,
         },

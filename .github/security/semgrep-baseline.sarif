@@ -2933,13 +2933,14 @@
           ],
           "properties": {
             "review": {
-              "justification": "Revalidated 2026-10-21: both native entry points are unchanged from the prior reviewed sources. The only adp_common.py change extracts a code from dictionary-valued API errors and cannot affect runtime or executable selection. Fallback re-exec still selects the installed private native-host Python runtime, isolated mode and this exact script. Installation uses hash-pinned wheels under an owner-only directory; caller arguments cannot replace executable or script.",
+              "justification": "Revalidated 2026-10-23: both native entry points remain byte-identical to the prior review. The adp_common.py change only classifies ConnectionError as an uncertain transport result and cannot affect runtime or executable selection. Fallback re-exec selects the installed private runtime, isolated mode and this exact script; forwarded arguments cannot replace the executable or script. Focused subprocess boundary tests exercise both fallback entry points without a credential request.",
               "sources": {
                 "modules/gateway/cli/adp-native-credential-host.py": "ed7084e06e503772da76a90e0d8008cf4b2ef4fcdea6cf4f527f21021e1e01d4",
-                "modules/gateway/cli/adp_common.py": "399d77b0bad7646749309614d4fcca8a15c4ad6f504aadaee00663f46dd9abf1",
+                "modules/gateway/cli/adp_common.py": "efe64c7ecee5b02ec213f3aad1357969fadd13d26ef92daeca76e217237e488e",
                 "modules/gateway/cli/adp-native-credentials.py": "9826ecaa48b1ff53f2b22aee9e95ec24f95e400e0dee1aef6105370171abdb40"
               },
               "evidence": [
+                ".github/scripts/tests/test_reviewed_subprocess_boundaries.py",
                 "modules/gateway/tests/cli/test_adp_native_credentials.py",
                 "modules/gateway/tests/cli/test_native_private_credentials.py"
               ]
@@ -2965,12 +2966,13 @@
           ],
           "properties": {
             "review": {
-              "justification": "Revalidated 2026-10-21: the native credential entry point is unchanged from the prior reviewed source. The only adp_common.py change extracts a code from dictionary-valued API errors and cannot affect runtime or executable selection. Fallback re-exec still selects the installed private native-host Python runtime, isolated mode and this exact script. Installation uses hash-pinned wheels under an owner-only directory; caller arguments cannot replace executable or script.",
+              "justification": "Revalidated 2026-10-23: the native credential entry point remains byte-identical to the prior review. The adp_common.py change only classifies ConnectionError as an uncertain transport result and cannot affect runtime or executable selection. Fallback re-exec selects the installed private runtime, isolated mode and this exact script; forwarded arguments cannot replace the executable or script. Focused subprocess boundary tests exercise both fallback entry points without a credential request.",
               "sources": {
                 "modules/gateway/cli/adp-native-credentials.py": "9826ecaa48b1ff53f2b22aee9e95ec24f95e400e0dee1aef6105370171abdb40",
-                "modules/gateway/cli/adp_common.py": "399d77b0bad7646749309614d4fcca8a15c4ad6f504aadaee00663f46dd9abf1"
+                "modules/gateway/cli/adp_common.py": "efe64c7ecee5b02ec213f3aad1357969fadd13d26ef92daeca76e217237e488e"
               },
               "evidence": [
+                ".github/scripts/tests/test_reviewed_subprocess_boundaries.py",
                 "modules/gateway/tests/cli/test_adp_native_credentials.py",
                 "modules/gateway/tests/cli/test_native_private_credentials.py"
               ]
@@ -3055,9 +3057,9 @@
           ],
           "properties": {
             "review": {
-              "justification": "Fingerprinting runs fixed git diff HEAD argv with an option terminator and constant pathspecs. The local root is a separate -C argument, not shell syntax; this call only reads the diff.",
+              "justification": "Revalidated 2026-10-23: the added tools-adapters phase and private configuration fingerprint do not change the subprocess. Fixed git diff HEAD argv includes an option terminator and constant pathspecs; the operator-controlled local root is a separate -C argument, never shell syntax. Only the source diff is read. Checkpoint and installer regressions verify target binding and private-input fingerprint changes.",
               "sources": {
-                "platform/scripts/deploy-checkpoints.py": "3834092e30348f44529ccceeb6d2d0363ae160b3e2e7567226aca361d22278ac"
+                "platform/scripts/deploy-checkpoints.py": "fc553ed4e986ac00a3a7fb09ecfb463395758b456aadfd29d1ef6eccddc56000"
               },
               "evidence": [
                 "platform/scripts/deploy-checkpoints.py:18"
@@ -3084,9 +3086,9 @@
           ],
           "properties": {
             "review": {
-              "justification": "Fingerprinting runs fixed git diff HEAD argv with an option terminator and constant pathspecs. The local root is a separate -C argument, not shell syntax; this call only reads the diff.",
+              "justification": "Revalidated 2026-10-23: the added tools-adapters phase and private configuration fingerprint do not change the subprocess. Fixed git diff HEAD argv includes an option terminator and constant pathspecs; the operator-controlled local root is a separate -C argument, never shell syntax. Only the source diff is read. Checkpoint and installer regressions verify target binding and private-input fingerprint changes.",
               "sources": {
-                "platform/scripts/deploy-checkpoints.py": "3834092e30348f44529ccceeb6d2d0363ae160b3e2e7567226aca361d22278ac"
+                "platform/scripts/deploy-checkpoints.py": "fc553ed4e986ac00a3a7fb09ecfb463395758b456aadfd29d1ef6eccddc56000"
               },
               "evidence": [
                 "platform/scripts/deploy-checkpoints.py:18"
@@ -3148,6 +3150,238 @@
               },
               "evidence": [
                 "platform/security/openssh-high/build-tools/authenticate-source.py:16"
+              ]
+            }
+          }
+        },
+        {
+          "ruleId": "tmp.gitlab.bandit.B603",
+          "message": {
+            "text": "Reviewed intentional operation; bound to unchanged source."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "docs/tools/atlassian-mcp/design_audit.py"
+                },
+                "region": {
+                  "startLine": 45
+                }
+              }
+            }
+          ],
+          "properties": {
+            "review": {
+              "justification": "Reviewed 2026-10-23: this offline design inventory invokes fixed git subcommands against a constant BASE revision. All callers supply fixed verbs and flags; object paths come from that pinned tree and are prefixed with BASE:. Arguments remain separate list elements and no shell is requested. The regression verifies that shell metacharacters in an object path remain one literal argument.",
+              "sources": {
+                "docs/tools/atlassian-mcp/design_audit.py": "1d0d26b2d3b3cbfed9978cca9ba6eaa717aa4083d63a4f0349e537333a140c5f"
+              },
+              "evidence": [
+                ".github/scripts/tests/test_reviewed_subprocess_boundaries.py"
+              ]
+            }
+          }
+        },
+        {
+          "ruleId": "tmp.gitlab.python_exec_rule-subprocess-call-array",
+          "message": {
+            "text": "Reviewed intentional operation; bound to unchanged source."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "docs/tools/atlassian-mcp/design_audit.py"
+                },
+                "region": {
+                  "startLine": 45
+                }
+              }
+            }
+          ],
+          "properties": {
+            "review": {
+              "justification": "Reviewed 2026-10-23: this offline design inventory invokes fixed git subcommands against a constant BASE revision. All callers supply fixed verbs and flags; object paths come from that pinned tree and are prefixed with BASE:. Arguments remain separate list elements and no shell is requested. The regression verifies that shell metacharacters in an object path remain one literal argument.",
+              "sources": {
+                "docs/tools/atlassian-mcp/design_audit.py": "1d0d26b2d3b3cbfed9978cca9ba6eaa717aa4083d63a4f0349e537333a140c5f"
+              },
+              "evidence": [
+                ".github/scripts/tests/test_reviewed_subprocess_boundaries.py"
+              ]
+            }
+          }
+        },
+        {
+          "ruleId": "tmp.gitlab.bandit.B603",
+          "message": {
+            "text": "Reviewed intentional operation; bound to unchanged source."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "modules/gateway/scripts/publish-deployment-evidence.py"
+                },
+                "region": {
+                  "startLine": 53
+                }
+              }
+            }
+          ],
+          "properties": {
+            "review": {
+              "justification": "Reviewed 2026-10-23: the identity-proof publisher executes fixed git merge-base --is-ancestor argv, not a shell. The source must be a 40-character lowercase commit hash and checkout comes from git rev-parse HEAD and must equal the workflow revision. The maintained main workflow, event, phase, environment and summary filename are checked before this ancestry query. Publisher regressions assert exact ancestry argv and reject mismatched context before publication.",
+              "sources": {
+                "modules/gateway/scripts/publish-deployment-evidence.py": "1f49ddfc1983b8b031f0e4bacfd750de00d9561f7a9b513d36c3dcb0b7490f32"
+              },
+              "evidence": [
+                "modules/gateway/tests/orchestration/test_deployment_evidence_store.py"
+              ]
+            }
+          }
+        },
+        {
+          "ruleId": "tmp.gitlab.python_exec_rule-subprocess-call-array",
+          "message": {
+            "text": "Reviewed intentional operation; bound to unchanged source."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "modules/gateway/scripts/publish-deployment-evidence.py"
+                },
+                "region": {
+                  "startLine": 53
+                }
+              }
+            }
+          ],
+          "properties": {
+            "review": {
+              "justification": "Reviewed 2026-10-23: the identity-proof publisher executes fixed git merge-base --is-ancestor argv, not a shell. The source must be a 40-character lowercase commit hash and checkout comes from git rev-parse HEAD and must equal the workflow revision. The maintained main workflow, event, phase, environment and summary filename are checked before this ancestry query. Publisher regressions assert exact ancestry argv and reject mismatched context before publication.",
+              "sources": {
+                "modules/gateway/scripts/publish-deployment-evidence.py": "1f49ddfc1983b8b031f0e4bacfd750de00d9561f7a9b513d36c3dcb0b7490f32"
+              },
+              "evidence": [
+                "modules/gateway/tests/orchestration/test_deployment_evidence_store.py"
+              ]
+            }
+          }
+        },
+        {
+          "ruleId": "tmp.gitlab.bandit.B603",
+          "message": {
+            "text": "Reviewed intentional operation; bound to unchanged source."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "modules/gateway/scripts/publish-deployment-evidence.py"
+                },
+                "region": {
+                  "startLine": 66
+                }
+              }
+            }
+          ],
+          "properties": {
+            "review": {
+              "justification": "Reviewed 2026-10-23: the foundation publisher executes fixed git merge-base --is-ancestor argv, not a shell. The source must be a 40-character lowercase commit hash equal to checkout; the other revision comes from the maintained workflow context. Main workflow identity, dispatch event, first attempt, environment, evidence store and summary filename are checked before ancestry. Publisher regressions assert exact ancestry argv and reject invalid publication context.",
+              "sources": {
+                "modules/gateway/scripts/publish-deployment-evidence.py": "1f49ddfc1983b8b031f0e4bacfd750de00d9561f7a9b513d36c3dcb0b7490f32"
+              },
+              "evidence": [
+                "modules/gateway/tests/orchestration/test_deployment_evidence_store.py"
+              ]
+            }
+          }
+        },
+        {
+          "ruleId": "tmp.gitlab.python_exec_rule-subprocess-call-array",
+          "message": {
+            "text": "Reviewed intentional operation; bound to unchanged source."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "modules/gateway/scripts/publish-deployment-evidence.py"
+                },
+                "region": {
+                  "startLine": 66
+                }
+              }
+            }
+          ],
+          "properties": {
+            "review": {
+              "justification": "Reviewed 2026-10-23: the foundation publisher executes fixed git merge-base --is-ancestor argv, not a shell. The source must be a 40-character lowercase commit hash equal to checkout; the other revision comes from the maintained workflow context. Main workflow identity, dispatch event, first attempt, environment, evidence store and summary filename are checked before ancestry. Publisher regressions assert exact ancestry argv and reject invalid publication context.",
+              "sources": {
+                "modules/gateway/scripts/publish-deployment-evidence.py": "1f49ddfc1983b8b031f0e4bacfd750de00d9561f7a9b513d36c3dcb0b7490f32"
+              },
+              "evidence": [
+                "modules/gateway/tests/orchestration/test_deployment_evidence_store.py"
+              ]
+            }
+          }
+        },
+        {
+          "ruleId": "tmp.gitlab.bandit.B603",
+          "message": {
+            "text": "Reviewed intentional operation; bound to unchanged source."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "modules/tools/adapters/installer.py"
+                },
+                "region": {
+                  "startLine": 125
+                }
+              }
+            }
+          ],
+          "properties": {
+            "review": {
+              "justification": "Reviewed 2026-10-23: the local installer inventories tracked source using fixed git -C <root> ls-files -z -- argv and constant SOURCE_PATHS. The operator-selected root is one -C argument; no shell or caller-selected subcommand is used. Returned entries must be regular non-symlink files and untracked Terraform overrides are refused. Installer regressions exercise the tracked dependency closure and snapshot tampering refusal.",
+              "sources": {
+                "modules/tools/adapters/installer.py": "cff0435ff5297b2a0ad004d5512ccec29d2950e2c617279b7ce39fb604ea97f8"
+              },
+              "evidence": [
+                "modules/tools/adapters/tests/test_installer.py"
+              ]
+            }
+          }
+        },
+        {
+          "ruleId": "tmp.gitlab.python_exec_rule-subprocess-call-array",
+          "message": {
+            "text": "Reviewed intentional operation; bound to unchanged source."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "modules/tools/adapters/installer.py"
+                },
+                "region": {
+                  "startLine": 125
+                }
+              }
+            }
+          ],
+          "properties": {
+            "review": {
+              "justification": "Reviewed 2026-10-23: the local installer inventories tracked source using fixed git -C <root> ls-files -z -- argv and constant SOURCE_PATHS. The operator-selected root is one -C argument; no shell or caller-selected subcommand is used. Returned entries must be regular non-symlink files and untracked Terraform overrides are refused. Installer regressions exercise the tracked dependency closure and snapshot tampering refusal.",
+              "sources": {
+                "modules/tools/adapters/installer.py": "cff0435ff5297b2a0ad004d5512ccec29d2950e2c617279b7ce39fb604ea97f8"
+              },
+              "evidence": [
+                "modules/tools/adapters/tests/test_installer.py"
               ]
             }
           }

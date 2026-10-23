@@ -33,7 +33,12 @@ class SessionTokens(dict):
 def pytest_configure(config):
     config.addinivalue_line("markers", "preview_on: requires a verified live flag-on deployment")
     config.addinivalue_line("markers", "preview_off: requires a verified live flag-off deployment")
-    if os.environ.get("PRODUCT_EXPECTED_REVISION") and os.environ.get("E2E_NEW_UI_ENABLED") == "1":
+    if (os.environ.get("PRODUCT_EXPECTED_REVISION") and os.environ.get("E2E_NEW_UI_ENABLED") == "1"
+            and os.environ.get("PRODUCT_B03_MODE") == "true"):
+        from tests.e2e.product_onboarding.product_v04_record import ScopeEvidence
+
+        config.product_scope_evidence = ScopeEvidence(Path("test-results"), os.environ)
+    elif os.environ.get("PRODUCT_EXPECTED_REVISION") and os.environ.get("E2E_NEW_UI_ENABLED") == "1":
         from tests.e2e.product_onboarding.product_v02_record import BrowserEvidence
 
         config.product_evidence = BrowserEvidence(Path("test-results"), os.environ)
@@ -43,6 +48,9 @@ def pytest_sessionfinish(session, exitstatus):
     evidence = getattr(session.config, "product_evidence", None)
     if evidence is not None:
         evidence.write()
+    scope_evidence = getattr(session.config, "product_scope_evidence", None)
+    if scope_evidence is not None:
+        scope_evidence.write()
     resume_evidence = getattr(session.config, "product_resume_evidence", None)
     if resume_evidence is not None:
         resume_evidence.write()
@@ -133,16 +141,23 @@ def authed_page(page, cognito_tokens):
 
 
 @pytest.fixture(scope="package")
-def product_provider(browser_instance, cognito_tokens, base_url):
+def product_provider(browser_instance, cognito_tokens, base_url, request):
     from .product_fixture_provider import build_provider
 
     context = browser_instance.new_context(service_workers="block")
     try:
-        provider = build_provider(os.environ, base_url, context.request, cognito_tokens)
+        provider = build_provider(os.environ, base_url, context.request, cognito_tokens,
+                                  scope_editor_enabled=os.environ.get("PRODUCT_B03_MODE") == "true")
         try:
             yield provider
         finally:
-            provider.recover()
+            receipt = provider.recover()
+            scope_evidence = getattr(request.config, "product_scope_evidence", None)
+            if scope_evidence is not None:
+                from tests.e2e.product_onboarding.product_v04_cli import write_cli_report
+
+                scope_evidence.record_cleanup(provider, receipt)
+                write_cli_report(scope_evidence)
     finally:
         context.close()
 
@@ -159,23 +174,76 @@ def product_run_fixture(request, product_provider):
         yield fixture
 
 
-@pytest.fixture
-def product_scope_fixture(product_provider):
-    import json
+@pytest.fixture(scope="package")
+def product_scope_fixture(product_provider, request):
+    from .product_scope_fixture import load_scope_fixture, prepare_scope_fixture
+    from tests.e2e.product_onboarding.product_v02_record import CaseEvidence
 
-    fixture_path = Path(os.environ["PRODUCT_SCOPE_FIXTURE_PATH"])
-    if fixture_path.stat().st_mode & 0o077:
-        raise ValueError("Protected scope fixture must not be group or world readable")
-    fixture = json.loads(fixture_path.read_text())
-    binding = product_provider.binding
-    if any(fixture.get(key) != binding[key] for key in ("run_id", "source_revision", "tenant_id", "actor_id")):
-        raise ValueError("Scope fixture differs from the protected browser run")
-    if fixture["source_revision"] != os.environ["PRODUCT_EXPECTED_REVISION"] or fixture.get("owned_fixture") is not True:
-        raise ValueError("Scope fixture requires pinned source and run ownership")
-    scopes = fixture.get("scopes")
-    if not isinstance(scopes, list) or len(scopes) != 2 or len({scope["project_id"] for scope in scopes}) != 2:
-        raise ValueError("Exactly two distinct run-owned delivery scopes are required")
-    return fixture
+    if os.environ.get("PRODUCT_B03_MODE") != "true" or product_provider.scope_inputs is None:
+        pytest.fail("B03 scope setup requires the correlated protected browser workflow")
+    record = CaseEvidence()
+    with product_provider.fixture("scope", record) as owned:
+        path = Path("test-results/product-scope-fixture.json").resolve()
+        prepare_scope_fixture(
+            product_provider.state, product_provider.request, product_provider.base_url,
+            product_provider.owner,
+            {"product_id": owned["product_id"], "project_id": owned["project_id"],
+             "product_name": "eval-product-" + product_provider.run_id + "-scope"},
+            product_provider.scope_inputs, path,
+        )
+        scope_evidence = getattr(request.config, "product_scope_evidence", None)
+        if scope_evidence is None:
+            pytest.fail("B03 requires a protected evidence collector")
+        scope_evidence.bind(owned)
+        fixture = load_scope_fixture(path, product_provider.binding)
+        yield fixture
+        records = getattr(scope_evidence, "records", {})
+        if records and all(record.phases.get("call") == "passed" for record in records.values()):
+            from tests.e2e.product_onboarding.product_v04_cli import run_isolation
+
+            run_isolation(product_provider, fixture, scope_evidence)
+            from tests.e2e.product_onboarding.product_v04_denials import run_denials
+
+            run_denials(product_provider, fixture, scope_evidence)
+            from tests.e2e.product_onboarding.product_v04_history import run_history
+
+            run_history(product_provider, fixture, scope_evidence)
+
+
+@pytest.fixture
+def product_scope_case(request, product_provider, product_scope_fixture):
+    evidence = getattr(request.config, "product_scope_evidence", None)
+    record = evidence.case(request.node.nodeid) if evidence is not None else None
+    if record is None:
+        pytest.fail("B03 case is not in the selected scope inventory")
+    original = product_provider.request
+    product_provider.request = record.request(original)
+    page = request.getfixturevalue("page") if "page" in request.fixturenames else None
+    if page is not None:
+        page.context.tracing.start(screenshots=True, snapshots=True)
+    try:
+        yield record
+    finally:
+        product_provider.request = original
+        if page is not None:
+            directory = Path(os.environ["E2E_SCREENSHOT_DIR"]).resolve()
+            directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+            screenshot = directory / ("product-v04-" + request.node.name + ".png")
+            trace = directory / ("product-v04-" + request.node.name + ".zip")
+            try:
+                page.screenshot(path=str(screenshot))
+                screenshot.chmod(0o600)
+            finally:
+                page.context.tracing.stop(path=str(trace))
+                trace.chmod(0o600)
+            record.viewports.append({"screenshot": str(screenshot), "trace": str(trace)})
+
+
+@pytest.fixture
+def product_scope_editor(product_provider, product_scope_fixture):
+    from .product_scope_actors import share_scope_team
+
+    return share_scope_team(product_provider, product_scope_fixture)
 
 
 @pytest.fixture(scope="package")
@@ -240,6 +308,10 @@ def pytest_runtest_makereport(item, call):
     resume_record = resume_evidence.case(item.nodeid) if resume_evidence is not None else None
     if resume_record is not None:
         resume_record.phases[report.when] = report.outcome
+    scope_evidence = getattr(item.config, "product_scope_evidence", None)
+    scope_record = scope_evidence.case(item.nodeid) if scope_evidence is not None else None
+    if scope_record is not None:
+        scope_record.phases[report.when] = report.outcome
     if Path(item.path).resolve().is_relative_to(PACKAGE) and report.when == "call" and report.failed:
         page = item.funcargs.get("page")
         if page:

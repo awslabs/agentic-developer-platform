@@ -150,6 +150,7 @@ def test_future_release_binding_round_trips_without_changing_literal_nodes():
     [
         ("gateway-backend", "gateway-deploy.yml", "api_product_lifecycle,api_denial_oracle,api_recovery_cleanup"),
         ("gateway-frontend", "gateway-frontend-deploy.yml", "live_browser_create,live_browser_conflict_denial,live_browser_evidence"),
+        ("gateway-frontend", "gateway-frontend-deploy.yml", "live_scope_isolation,live_scope_denials,live_scope_history_cleanup"),
     ],
 )
 def test_product_inventory_requires_reviewed_gateway_deployment_binding(component, workflow, selected):

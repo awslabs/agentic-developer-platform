@@ -38,6 +38,7 @@ async def list_projects(
             )
             .where(
                 Project.tenant_id == actor.org_id,
+                Project.archived_at.is_(None),
                 Project.id > (cursor or ""),
                 or_(
                     and_(ProductProjectBinding.id.is_(None), Project.owner_user_id == member.id),

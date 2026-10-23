@@ -116,6 +116,13 @@ The provider reads only the environment's fixed Secrets Manager entry
   protected retirement capability. No role or policy is provisioned by this suite.
 - `plan_revision`, `requirements_revision` and `backend_release` (its `run_id`,
   `attempt` and `workflow_revision`). All revisions are immutable commit IDs.
+- For selected B03 scope checks only, `scope_editor` identifies a separate ordinary
+  team member (`actor_id`, `subject`, `team_id`) with matching
+  `credentials.editor`. `scope_inputs` holds exactly two distinct authorized
+  GitHub-installation repository selections, each with `record_revision` and
+  `release_target_date`. They are protected configuration, never workflow
+  dispatch overrides or public fixture values. The runner creates and retires
+  only its own Product and delivery scopes through the existing protected APIs.
 
 The fixture owner provisions these dedicated identities and the protected
 configuration. The deployment owner supplies a matched backend containing the

@@ -517,6 +517,16 @@ def test_production_builder_binds_verified_releases_and_authenticated_fixture(bu
     selected.recover()
 
 
+@pytest.mark.parametrize("inputs", [None, [], [{"selection": "untrusted"}]])
+def test_scope_builder_rejects_missing_or_untrusted_protected_inputs_before_mutation(builder, inputs):
+    module, environment, config, _, _, api, s3, calls = builder
+    config["scope_inputs"] = inputs
+    with pytest.raises(ValueError, match="two scope|Scope inputs"):
+        module.build_provider(environment, config["base_url"], api, {"access_token": "control"},
+                              scope_editor_enabled=True)
+    assert not api.products and not s3.writes
+
+
 @pytest.mark.parametrize("ambient_origin", [None, "https://unselected.execute-api.us-east-1.amazonaws.com/dev"])
 def test_browser_runtime_probe_uses_protected_fixture_origin(builder, monkeypatch, ambient_origin):
     from datetime import datetime, timezone
@@ -582,7 +592,8 @@ def test_package_fixture_runs_all_three_cases_through_signed_cleanup_and_collect
     closed = []
     context = SimpleNamespace(request=api, close=lambda: closed.append(True))
     browser = SimpleNamespace(new_context=lambda **kwargs: context)
-    package = product_provider.__wrapped__(browser, {"access_token": "control"}, config["base_url"])
+    package = product_provider.__wrapped__(browser, {"access_token": "control"}, config["base_url"],
+                                           SimpleNamespace(config=SimpleNamespace()))
     selected = next(package)
     evidence = collector(tmp_path / "test-results")
     for case, test_name, name in (

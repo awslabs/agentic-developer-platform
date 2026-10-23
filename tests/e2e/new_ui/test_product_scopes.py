@@ -52,7 +52,7 @@ def assert_scope_denial_actors(fixture, owner, outsider):
 
 
 @pytest.mark.preview_on
-def test_scope_isolation_api(base_url, deployed_features, product_scope_fixture, product_provider):
+def test_scope_isolation_api(base_url, deployed_features, product_scope_fixture, product_provider, product_scope_case):
     assert deployed_features.get("product_profile") is True
     fixture = product_scope_fixture
     scopes = assert_scope_fixture_inputs(fixture)
@@ -74,7 +74,7 @@ def test_scope_isolation_api(base_url, deployed_features, product_scope_fixture,
 
 
 @pytest.mark.preview_on
-def test_scope_isolation(page, base_url, deployed_features, product_scope_fixture, product_provider):
+def test_scope_isolation(page, base_url, deployed_features, product_scope_fixture, product_provider, product_scope_case):
     from playwright.sync_api import expect
 
     assert deployed_features.get("product_profile") is True
@@ -114,18 +114,46 @@ def test_scope_isolation(page, base_url, deployed_features, product_scope_fixtur
 
 
 @pytest.mark.preview_on
-def test_scope_denials_api(base_url, deployed_features, product_scope_fixture, product_provider):
+def test_scope_denials_api(base_url, deployed_features, product_scope_fixture, product_scope_editor, product_provider, product_scope_case):
     from tests.e2e.new_ui.test_product_profile import assert_denied_read, assert_revoked_read
 
     assert deployed_features.get("product_profile") is True
     fixture = product_scope_fixture
     scopes = assert_scope_fixture_inputs(fixture)
     owner, outsider = product_provider.owner, product_provider.nonmember
+    editor = product_scope_editor
     assert_scope_denial_actors(fixture, owner, outsider)
     paths = [
         "/products/" + quote(fixture["product_id"], safe="") + "/projects/" + quote(scope["project_id"], safe="")
         for scope in scopes
     ]
+    editor_headers = {"Authorization": "Bearer " + editor["access_token"]}
+    first = paths[0]
+    original = product_provider.request.get(base_url + "/api/v1" + first,
+                                             headers=editor_headers, timeout=30_000)
+    assert original.status == 200
+    updated = product_provider.request.patch(
+        base_url + "/api/v1" + first,
+        headers={**editor_headers, "If-Profile-Revision": str(original.json()["revision"]),
+                 "Idempotency-Key": "scope-editor-" + fixture["run_id"]},
+        data={"purpose": "Verify ordinary editor scope access"}, timeout=30_000,
+    )
+    assert updated.status == 200 and updated.json()["product"]["purpose"] == "Verify ordinary editor scope access"
+    assert updated.json()["product"]["owner_ref"] == {"kind": "user", "id": fixture["actor_id"]}
+    denied_admin = product_provider.request.patch(
+        base_url + "/api/v1" + first,
+        headers={**editor_headers, "If-Profile-Revision": str(updated.json()["revision"]),
+                 "Idempotency-Key": "scope-admin-denied-" + fixture["run_id"]},
+        data={"team_id": None}, timeout=30_000,
+    )
+    assert denied_admin.status == 403
+    denied_bind = product_provider.request.post(
+        base_url + "/api/v1/products/" + quote(fixture["product_id"], safe="") + "/projects",
+        headers={**editor_headers, "If-Profile-Revision": str(updated.json()["revision"]),
+                 "Idempotency-Key": "scope-bind-denied-" + fixture["run_id"]},
+        data={"mode": "create", "name": "Unauthorized Project"}, timeout=30_000,
+    )
+    assert denied_bind.status == 404
     before = []
     for scope, path in zip(scopes, paths):
         owned = product_provider.request.get(
@@ -141,15 +169,26 @@ def test_scope_denials_api(base_url, deployed_features, product_scope_fixture, p
         )
         assert_denied_read(denied, (fixture["product_name"], scope["name"]))
     try:
-        product_provider.membership.revoke(product_provider.state)
+        product_provider.editor_membership.revoke(product_provider.state)
         for scope, path in zip(scopes, paths):
             revoked = product_provider.request.get(
                 base_url + "/api/v1" + path,
-                headers={"Authorization": "Bearer " + owner["access_token"]}, timeout=30_000,
+                headers=editor_headers, timeout=30_000,
             )
             assert_revoked_read(revoked, (fixture["product_name"], scope["name"]))
+            for suffix in ("changes", "project-bindings"):
+                history = product_provider.request.get(
+                    base_url + "/api/v1" + path + "/" + suffix,
+                    headers=editor_headers, timeout=30_000,
+                )
+                assert history.status in (403, 404)
+                assert fixture["product_name"] not in history.text()
+        for route in ("products", "projects"):
+            listing = product_provider.request.get(base_url + "/api/v1/" + route,
+                                                   headers=editor_headers, timeout=30_000)
+            assert listing.status == 403
     finally:
-        product_provider.membership.restore(product_provider.state)
+        product_provider.editor_membership.restore(product_provider.state)
     for path, original in zip(paths, before):
         restored = product_provider.request.get(
             base_url + "/api/v1" + path,
@@ -159,7 +198,7 @@ def test_scope_denials_api(base_url, deployed_features, product_scope_fixture, p
 
 
 @pytest.mark.preview_on
-def test_scope_denials(page, base_url, deployed_features, product_scope_fixture, product_provider):
+def test_scope_denials(page, base_url, deployed_features, product_scope_fixture, product_scope_editor, product_provider, product_scope_case):
     from playwright.sync_api import expect
 
     from tests.e2e.new_ui.test_product_profile import assert_denied_read, assert_revoked_read
@@ -169,6 +208,7 @@ def test_scope_denials(page, base_url, deployed_features, product_scope_fixture,
     scopes = assert_scope_fixture_inputs(fixture)
     owner = product_provider.owner
     outsider = product_provider.nonmember
+    editor = product_scope_editor
     assert_scope_denial_actors(fixture, owner, outsider)
     check_served_assets(product_provider.request, base_url, product_provider.frontend,
                         os.environ["PRODUCT_EXPECTED_REVISION"])
@@ -193,17 +233,17 @@ def test_scope_denials(page, base_url, deployed_features, product_scope_fixture,
     inject_tokens_and_navigate(page, outsider, path=paths[0])
     expect(page.get_by_role("alert")).to_contain_text("Product unavailable or you do not have access")
     try:
-        product_provider.membership.revoke(product_provider.state)
+        product_provider.editor_membership.revoke(product_provider.state)
         for scope, path in zip(scopes, paths):
             revoked = product_provider.request.get(
                 base_url + "/api/v1" + path,
-                headers={"Authorization": "Bearer " + owner["access_token"]}, timeout=30_000,
+                headers={"Authorization": "Bearer " + editor["access_token"]}, timeout=30_000,
             )
             assert_revoked_read(revoked, (fixture["product_name"], scope["name"]))
-        inject_tokens_and_navigate(page, owner, path=paths[0])
+        inject_tokens_and_navigate(page, editor, path=paths[0])
         expect(page.get_by_role("alert")).to_contain_text("Product unavailable or you do not have access")
     finally:
-        product_provider.membership.restore(product_provider.state)
+        product_provider.editor_membership.restore(product_provider.state)
     for path, before in zip(paths, original):
         restored = product_provider.request.get(
             base_url + "/api/v1" + path,
