@@ -315,6 +315,24 @@ async def complete_external(session, *, flow_id, actor, request, accept=False, p
     return {"accepted": True, "created": True, "state": "passed", "decision_id": decision_id, "proof": proof}
 
 
+async def has_verified_external_completion(session, node):
+    """Recognize the current accepted completion without inferring model spend.
+
+    Admission must still read the initialized flow meter and retain outstanding
+    holds. A completion proves the work finished, not that its worker cost zero.
+    """
+    accepted = await accepted_node_contract(session, node)
+    if accepted is None or accepted.node.operational_release_binding is None:
+        return False
+    plan = await OrchestrationRepository(session).get_accepted_plan(org_id=node.org_id, flow_id=node.flow_id)
+    if plan is None:
+        return False
+    try:
+        return await external_release_source(session, node, accepted, plan) is not None
+    except (ExternalCompletionError, KeyError, TypeError, ValueError):
+        return False
+
+
 async def external_release_source(session, parent, accepted, plan, *, repository_id=None, installation_id=None):
     """Historical lineage from an attributed external acceptance, not a worker result."""
     record = await session.scalar(

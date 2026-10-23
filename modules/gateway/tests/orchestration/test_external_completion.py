@@ -4,6 +4,7 @@ import copy
 import json
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -15,7 +16,7 @@ from src.orchestration import external_completion as completion
 from src.orchestration.accepted_node import accepted_node_contract
 from src.orchestration.compile import ApprovalContext
 from src.orchestration.dispatch_pass import attempt_run_id
-from src.orchestration.models import OrchestrationAction, OrchestrationDecision, OrchestrationExecution, OrchestrationWorkClaim
+from src.orchestration.models import OrchestrationAction, OrchestrationDecision, OrchestrationExecution, OrchestrationNode, OrchestrationWorkClaim
 from src.orchestration.run_reports import OrchestrationRunReport
 from src.orchestration.state import ActorKind, NodeState, transition
 
@@ -145,15 +146,20 @@ async def test_external_acceptance_retains_failed_attempt_and_provides_lineage(s
 
 
 @pytest.mark.parametrize("legacy", [False, True])
-async def test_external_completion_successor_dispatch_survives_restart(session, monkeypatch, governed_work_ownership, legacy):
+@pytest.mark.parametrize("usage_recorded", [False, True])
+async def test_external_completion_successor_dispatch_survives_restart(session, monkeypatch, governed_work_ownership, legacy, usage_recorded):
+    from src.budget.config import budget_config
     from src.orchestration.dispatch_pass import run_dispatch_pass
     from src.orchestration.operations_release_resolution import recorded_operations_release
 
+    # Leave room for both admissions: the unmeasured parent's hold stays intact.
+    monkeypatch.setattr(budget_config, "budget_run_cap_usd", Decimal("10"))
     fixture, _, _, _, request, actor, provider, _, _ = await arrange(session, monkeypatch, successor=True)
     preview = await completion.complete_external(session, flow_id=fixture.flow.id, actor=actor, request=request, provider=provider)
     request = request.model_copy(update={"expected_snapshot": preview["snapshot"]})
     await completion.complete_external(session, flow_id=fixture.flow.id, actor=actor, request=request, provider=provider, accept=True)
-    await fixtures._make_usage(session, fixture.node)
+    if usage_recorded:
+        await fixtures._make_usage(session, fixture.node)
     child = fixture.successor
     child.state = "ready"
     source_reader = completion.external_release_source
@@ -190,6 +196,84 @@ async def test_external_completion_successor_dispatch_survives_restart(session, 
         await recorded_operations_release(session, node=child, execution=execution, contract=contract, metadata=original["orchestration"])
         == original["orchestration"]["deployment_revisions"]
     )
+
+
+@pytest.mark.parametrize("meter_state", ["pending", "retained", "settled", "missing", "unknown", "sql_larger"])
+async def test_external_completion_uses_existing_meter_without_releasing_holds(session, monkeypatch, governed_work_ownership, meter_state):
+    from src.orchestration.flow_budget import admission_request_id, flow_reservation_target, get_flow_reservations
+    from src.orchestration.flow_meter import meter_target
+    from src.orchestration.policy_admission import _observed_spend, load_in_force_policy
+
+    fixture, _, _, report, request, actor, provider, _, _ = await arrange(session, monkeypatch)
+    preview = await completion.complete_external(session, flow_id=fixture.flow.id, actor=actor, request=request, provider=provider)
+    await completion.complete_external(
+        session,
+        flow_id=fixture.flow.id,
+        actor=actor,
+        request=request.model_copy(update={"expected_snapshot": preview["snapshot"]}),
+        provider=provider,
+        accept=True,
+    )
+    policy = (await load_in_force_policy(session, org_id=fixture.flow.org_id, flow_id=fixture.flow.id)).policy
+    nodes = list(await session.scalars(select(OrchestrationNode).where(OrchestrationNode.flow_id == fixture.flow.id)))
+    store = get_flow_reservations()
+    target = meter_target(org_id=fixture.flow.org_id, flow_id=fixture.flow.id, policy=policy)
+    client = await store._get_client()
+    holds = flow_reservation_target(org_id=fixture.flow.org_id, flow_id=fixture.flow.id, policy=policy, settled_usd=Decimal(0))
+    prior_hold = await client.hget(holds.key(), admission_request_id(fixture.node.id))
+    assert prior_hold is not None
+    if meter_state == "missing":
+        await client.delete(target.key())
+    elif meter_state != "sql_larger":
+        assert (await store.reserve("prior-call", Decimal("11"), [target])).admitted
+        if meter_state == "retained":
+            assert await store.retain_failed_bound("prior-call", target)
+        elif meter_state == "settled":
+            await store.reconcile("prior-call", Decimal("11"), [target])
+        elif meter_state == "unknown":
+            await store.mark_unknown("prior-call", target)
+    observed = await _observed_spend(session, org_id=fixture.flow.org_id, flow_slug=fixture.flow.slug, nodes=nodes, policy=policy)
+    if meter_state in {"missing", "unknown"}:
+        assert observed.total_usd is None
+    else:
+        assert observed.total_usd == Decimal("2" if meter_state == "sql_larger" else "11")
+    assert fixture.node.id not in observed.settled_node_ids
+    assert await client.hget(holds.key(), admission_request_id(fixture.node.id)) == prior_hold
+    assert report.terminal_receipt["outcome"] == "failed"
+
+
+@pytest.mark.parametrize("invalid", ["missing", "tenant", "actor", "attempt", "execution", "malformed"])
+async def test_external_completion_spend_requires_current_trusted_acceptance(session, monkeypatch, governed_work_ownership, invalid):
+    from src.orchestration.policy_admission import _observed_spend, load_in_force_policy
+
+    fixture, execution, _, _, request, actor, provider, _, _ = await arrange(session, monkeypatch)
+    preview = await completion.complete_external(session, flow_id=fixture.flow.id, actor=actor, request=request, provider=provider)
+    result = await completion.complete_external(
+        session,
+        flow_id=fixture.flow.id,
+        actor=actor,
+        request=request.model_copy(update={"expected_snapshot": preview["snapshot"]}),
+        provider=provider,
+        accept=True,
+    )
+    decision = await session.get(OrchestrationDecision, result["decision_id"])
+    if invalid == "missing":
+        await session.delete(decision)
+    elif invalid in {"tenant", "actor", "malformed"}:
+        # Seed a separate invalid record; normal decisions are append-only.
+        values = {column.name: getattr(decision, column.name) for column in OrchestrationDecision.__table__.columns if column.name != "id"}
+        values.update({"tenant": {"org_id": "another-tenant"}, "actor": {"actor_kind": "service"}, "malformed": {"reason": "{"}}[invalid])
+        await session.delete(decision)
+        await session.flush()
+        session.add(OrchestrationDecision(**values))
+    elif invalid == "attempt":
+        fixture.node.attempts += 1
+    elif invalid == "execution":
+        execution.status = "active"
+    await session.flush()
+    policy = (await load_in_force_policy(session, org_id=fixture.flow.org_id, flow_id=fixture.flow.id)).policy
+    observed = await _observed_spend(session, org_id=fixture.flow.org_id, flow_slug=fixture.flow.slug, nodes=[fixture.node], policy=policy)
+    assert observed.total_usd is None
 
 
 @pytest.mark.parametrize("invalid", ["decision", "source", "execution", "flow", "non_acceptance", "parent_state", "extra_field", "repository"])

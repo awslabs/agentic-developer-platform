@@ -400,7 +400,7 @@ async def _observed_spend(
     total = Decimal(0)
     settled: set[str] = set()
     unexecuted_evals: set[str] = set()
-    unreported_running: list[OrchestrationNode] = []
+    meter_required: list[OrchestrationNode] = []
     for node in nodes:
         # `graph_address` rather than a local f-string: the ledger is grouped by
         # exactly that spelling, and a second one here would silently match nothing
@@ -439,8 +439,18 @@ async def _observed_spend(
             # strict flow meter already holds whatever that run reserved, so it is
             # the authority here; reading the absence as unknown spend blocked the
             # whole flow, including the retry that would have repaired it (#7542).
-            unreported_running.append(node)
+            meter_required.append(node)
             continue
+        if node.kind == NodeKind.STORY.value and node.state == NodeState.PASSED.value:
+            from .external_completion import has_verified_external_completion
+
+            if await has_verified_external_completion(session, node):
+                # External evidence may complete an exited attempt that never
+                # reached inference. Its transition from failed to passed cannot
+                # invalidate the same conservative meter used for failed work.
+                # Keep all holds; acceptance is not a zero-cost attestation.
+                meter_required.append(node)
+                continue
         if node.state in _EXECUTED_STATES:
             logger.warning(
                 "orchestration admission: flow %s (org %s) node %s is %s with no usage row — spend is UNKNOWN, refusing new spend until reconciled",
@@ -450,16 +460,16 @@ async def _observed_spend(
                 node.state,
             )
             return SpendObservation(total_usd=None)
-    if unreported_running:
+    if meter_required:
         from .flow_meter import read_flow_meter
 
         # Dispatch marks a node running before its first model call can write a
         # usage row. Do not serialize a whole fan-out behind that asynchronous
         # write. The initialized meter accounts for every flow call, including
         # pending and retained bounds; absent/expired/unbounded entries fail closed.
-        # Keep the running nodes' admission holds: the atomic reservation below
+        # Keep these nodes' admission holds: the atomic reservation below
         # still checks their worst-case future spend plus this new admission.
-        meter = await read_flow_meter(org_id=org_id, flow_id=unreported_running[0].flow_id, policy=policy)
+        meter = await read_flow_meter(org_id=org_id, flow_id=meter_required[0].flow_id, policy=policy)
         if meter is None:
             return SpendObservation(total_usd=None)
         # These are overlapping flow-wide readings, not additive charges. Never
