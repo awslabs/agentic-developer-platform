@@ -187,3 +187,23 @@ def test_failed_check_names_the_refused_check_not_only_the_exception_class(monke
     assert module.failure_reason(ValueError('expected one owned box')) == 'expected one owned box'
     assert module.failure_reason(KeyError('operation_id')) == 'KeyError'
     assert module.failure_reason(ValueError('x' * 81)) == 'ValueError'
+
+
+def test_replace_retries_while_the_stopped_box_is_still_verifying(monkeypatch):
+    import importlib.util, pathlib
+    spec = importlib.util.spec_from_file_location('owner_paths', pathlib.Path(__file__).resolve().parents[1] / 'scripts' / 'verify-owner-paths.py')
+    module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
+    monkeypatch.setattr(module.time, 'sleep', lambda s: None)
+    attempts = []
+    def http(method, path, body=None, headers=None):
+        if path.endswith('/replace') and method == 'POST':
+            attempts.append(path)
+            if len(attempts) < 3:
+                raise module._base.ApiError(409, {'detail': 'Stop and verify the owned workspace before replacement'})
+            return 202, {'operation_id': 'op'}
+        if '/operations/' in path:
+            return 200, {'status': 'succeeded'}
+        raise AssertionError((method, path))
+    module.operation(http, 'box-1', 'replace', lambda predicate, timeout=600, interval=5: predicate())
+    assert len(attempts) == 3
+    assert module.failure_reason(module._base.ApiError(409, {})) == 'ApiError 409'

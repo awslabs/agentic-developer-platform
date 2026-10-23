@@ -35,11 +35,23 @@ def failure_reason(error):
     """The check name for a refused check, else the exception class; never an API body or a secret."""
     if isinstance(error, ValueError) and str(error) and len(str(error)) <= 80 and '\n' not in str(error):
         return str(error)
+    if isinstance(error, _base.ApiError):
+        return f'ApiError {error.status}'
     return type(error).__name__
 
 
 def operation(http, box_id, action, wait):
-    _, accepted = http('POST', f'/cloud-desktops/{box_id}/{action}', {}, {'Idempotency-Key': str(uuid.uuid4())})
+    # Replace right after a stop is refused (409) until the final checkpoint has been verified
+    # (dev 2026-10-23: refused at +0 s, accepted on the owner's retry); poll it like the owner would.
+    deadline = time.monotonic() + 300
+    while True:
+        try:
+            _, accepted = http('POST', f'/cloud-desktops/{box_id}/{action}', {}, {'Idempotency-Key': str(uuid.uuid4())})
+            break
+        except _base.ApiError as error:
+            if action != 'replace' or error.status != 409 or time.monotonic() >= deadline:
+                raise
+            time.sleep(10)
     def result():
         status = http('GET', f'/cloud-desktops/{box_id}/operations/{accepted["operation_id"]}')[1]['status']
         check(status != 'failed', f'{action} operation failed')
