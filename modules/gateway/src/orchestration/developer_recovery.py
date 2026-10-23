@@ -190,8 +190,8 @@ async def recover_developer(session, node, *, now):
         )
         .limit(1)
     )
-    # A cancelled native workflow can outlive its worker in the action ledger.
-    # Defer only that exact case until all ordinary retry/assignment checks pass.
+    # A terminal native workflow can outlive its worker in the action ledger.
+    # Defer its reconciliation until all ordinary retry/assignment checks pass.
     native_cancellation = False
     if successor and runtime_unverified:
         unresolved = await session.get(OrchestrationAction, successor)

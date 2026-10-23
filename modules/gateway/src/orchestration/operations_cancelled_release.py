@@ -1,4 +1,4 @@
-"""Reconcile a cancelled native adapter run before retrying its exited worker.
+"""Reconcile a terminal native adapter run before retrying its exited worker.
 
 Called under the normal retry path's node/flow/claim locks, after its policy,
 lineage and terminal-report checks. This records a failed external effect; it
@@ -44,6 +44,7 @@ CONTRACT_FILES = (
 )
 CONTRACT_SHA256 = "56084b3744e20bc7ed5b2f9e4f167dcf0508cbc3b14eb435131c9acae37d66a2"
 KIND = "native_release_cancel_reconciled"
+FAILURE_KIND = "native_apply_failure_reconciled"
 UNRESOLVED = {"prepared", "dispatched", "unknown"}
 
 
@@ -102,9 +103,9 @@ def read_builds(scoped, *, account, region, environment, started_at):
     raise CycleBlockedError("native_cancel_recovery_build_history_limit")
 
 
-async def verify_cancelled_run(guard, binding, saved):
+async def verify_terminal_native_run(guard, binding, saved):
     run, started = await guard.verify_terminal_run(binding, saved)
-    require(run["conclusion"] == "cancelled", "run_not_cancelled")
+    require(run["conclusion"] in {"cancelled", "failure"}, "run_not_recoverable")
     rows = await guard.provider.pages(binding, f"/repos/{binding.repo}/actions/runs/{run['id']}/attempts/1/jobs", "jobs")
     require(len(rows) == 4 and {j.get("name") for j in rows} == {"guard", "adapter-foundation", "release", "drift"}, "jobs_unverified")
     require(
@@ -122,20 +123,50 @@ async def verify_cancelled_run(guard, binding, saved):
         jobs["guard"].get("conclusion") == "success" and all(jobs[n].get("conclusion") == "skipped" for n in ("release", "drift")), "jobs_unverified"
     )
     job = jobs["adapter-foundation"]
-    require(job.get("conclusion") == "cancelled", "jobs_unverified")
+    require(job.get("conclusion") == run["conclusion"], "jobs_unverified")
     steps = job.get("steps", [])
     publish = [s for s in steps if s.get("name") == "Publish qualified immutable image under current native lease"]
-    require(len(publish) == 1 and publish[0].get("conclusion") in {"skipped", "cancelled", "failure"}, "publication_outcome_unverified")
+    require(len(publish) == 1, "publication_outcome_unverified")
     require(all(s.get("status") == "completed" for s in steps), "jobs_unverified")
+    boundary = publish[0]
+    if run["conclusion"] == "cancelled":
+        require(boundary.get("conclusion") in {"skipped", "cancelled", "failure"}, "publication_outcome_unverified")
+    else:
+        # A failed apply can leave a Kubernetes rollout in progress. No other
+        # workflow step or remote build may still mutate the deployment. The
+        # next guarded deployment replaces that desired state; this is never
+        # runtime acceptance or proof that apply made no changes.
+        apply = [s for s in steps if s.get("name") == "Apply standalone adapter in its isolated namespace"]
+        configure = [s for s in steps if s.get("name") == "Bind published image to reviewed foundation generations"]
+        require(
+            len(apply) == len(configure) == 1
+            and publish[0].get("conclusion") == configure[0].get("conclusion") == "success"
+            and apply[0].get("conclusion") == "failure",
+            "apply_outcome_unverified",
+        )
+        boundary = apply[0]
+        numbers = [s.get("number") for s in steps]
+        require(
+            all(type(n) is int and n > 0 for n in numbers)
+            and numbers == sorted(set(numbers))
+            and publish[0]["number"] < configure[0]["number"] < boundary["number"]
+            and all(s.get("conclusion") == "success" for s in steps if s["number"] < boundary["number"]),
+            "jobs_unverified",
+        )
     following = [
         s
         for s in steps
-        if s.get("number", 0) > publish[0]["number"]
+        if s.get("number", 0) > boundary["number"]
         and s.get("name") != "Remove private stage inputs"
         and not s.get("name", "").startswith("Post ")
         and s.get("name") != "Complete job"
     ]
     require(following and all(s.get("conclusion") == "skipped" for s in following), "runtime_may_have_changed")
+    if run["conclusion"] == "failure":
+        require(
+            any(s.get("name") == "Qualify exact deployed images with isolated generated foundation data" for s in following),
+            "qualification_outcome_unverified",
+        )
 
     async def content(path):
         record = (await guard.provider.request(binding, "GET", f"/repos/{binding.repo}/contents/{path}?ref={saved['dispatch_revision']}")).json()
@@ -150,7 +181,7 @@ async def verify_cancelled_run(guard, binding, saved):
 
 
 async def reconcile_cancelled_release(session, *, node, flow, execution, report, contract, policy, guard=None, resolver=None):
-    """Settle only the original cancelled effect, inside the retry transaction."""
+    """Settle only a proved cancellation or failed apply, inside the retry transaction."""
     try:
         async with asyncio.timeout(40), session.begin_nested():
             return await _reconcile(
@@ -276,7 +307,7 @@ async def _reconcile(session, *, node, flow, execution, report, contract, policy
     binding = SimpleNamespace(
         org_id=node.org_id, repo=report.repo, installation_id=report.installation_id, provider_repository_id=report.provider_repository_id
     )
-    run, started = await verify_cancelled_run(guard, binding, saved)
+    run, started = await verify_terminal_native_run(guard, binding, saved)
     principal = await resolve_root_user_entity_id(session, node.org_id, policy.principal_id)
     require(await is_workflow_member(session, user_id=principal, org_id=node.org_id), "membership_revoked")
 
@@ -317,10 +348,10 @@ async def _reconcile(session, *, node, flow, execution, report, contract, policy
         "target_changed",
     )
     require(isinstance(target.observation, list), "build_history_unverified")
-    # A GitHub rerun between observations invalidates the old cancellation.
+    # A GitHub rerun between observations invalidates the old terminal outcome.
     current, _ = await guard.verify_terminal_run(binding, saved)
-    require(current["conclusion"] == "cancelled" and current.get("updated_at") == run.get("updated_at"), "run_changed")
-    evidence = f"github/{binding.repo}/actions/runs/{run['id']}/attempts/1:cancelled"
+    require(current["conclusion"] == run["conclusion"] and current.get("updated_at") == run.get("updated_at"), "run_changed")
+    evidence = f"github/{binding.repo}/actions/runs/{run['id']}/attempts/1:{run['conclusion']}"
     released = await release_lease(
         session,
         canonical_target_key=shared.canonical_key,
@@ -332,20 +363,21 @@ async def _reconcile(session, *, node, flow, execution, report, contract, policy
     observation = {
         "run_id": run["id"],
         "run_attempt": 1,
-        "outcome": "cancelled",
+        "outcome": run["conclusion"],
         "runtime_acceptance": False,
         "builds": target.observation,
         "contract_sha256": CONTRACT_SHA256,
     }
+    kind = KIND if run["conclusion"] == "cancelled" else FAILURE_KIND
     action.status, action.observed_at, action.receipt_ref = "failed", datetime.now(UTC), evidence
-    action.detail = {**saved, "cancellation_recovery": observation}
+    action.detail = {**saved, "cancellation_recovery" if run["conclusion"] == "cancelled" else "failure_recovery": observation}
     session.add(
         OrchestrationDecision(
-            id=str(uuid5(NAMESPACE_URL, KIND + ":" + action.id)),
+            id=str(uuid5(NAMESPACE_URL, kind + ":" + action.id)),
             org_id=node.org_id,
             flow_id=node.flow_id,
             node_id=node.id,
-            kind=KIND,
+            kind=kind,
             actor_id="system:operations-recovery",
             actor_role="engine",
             actor_kind="service",
