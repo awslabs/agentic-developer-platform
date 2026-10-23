@@ -75,7 +75,21 @@ def render(*, image: str, namespace: str, role_arn: str, configuration: AdapterC
                     "annotations": {
                         "checksum/adp-adapter-contract": hashlib.sha256(
                             configuration.model_dump_json().encode()
-                        ).hexdigest()
+                        ).hexdigest(),
+                        # Cluster auto-instrumentation (CloudWatch/OpenTelemetry
+                        # operator) injects language runtime init containers and
+                        # shared volumes into admitted pods. Those injected
+                        # runtimes are rejected by this namespace's restricted
+                        # PodSecurity policy and would also defeat independent
+                        # execution verification, which admits exactly one
+                        # container and no init container. The operator honours
+                        # explicit per-workload opt-out values, so declare them
+                        # here: no cluster-wide change and no weakened runtime
+                        # verifier. Pod logs and metrics are unaffected.
+                        "instrumentation.opentelemetry.io/inject-java": "false",
+                        "instrumentation.opentelemetry.io/inject-python": "false",
+                        "instrumentation.opentelemetry.io/inject-dotnet": "false",
+                        "instrumentation.opentelemetry.io/inject-nodejs": "false",
                     },
                 },
                 "spec": {

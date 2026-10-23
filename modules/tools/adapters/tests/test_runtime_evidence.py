@@ -267,6 +267,31 @@ def test_readback_refuses_false_success(cluster, fault, reason):
         observe(cluster)
 
 
+@pytest.mark.parametrize("runtime", ["java", "python", "dotnet", "nodejs"])
+@pytest.mark.parametrize(
+    "target,reason",
+    [
+        ("deployment", "deployment_mismatch"),
+        ("replica", "replicaset_mismatch"),
+        ("pod", "pod_owner_mismatch"),
+    ],
+)
+def test_readback_refuses_reenabled_runtime_instrumentation(cluster, runtime, target, reason):
+    # The rendered release opts every language runtime out of operator
+    # auto-instrumentation; an injected runtime breaks restricted PodSecurity
+    # and independent execution verification. Flipping the opt-out on any
+    # observed object must refuse the observation instead of reporting success.
+    annotation = f"instrumentation.opentelemetry.io/inject-{runtime}"
+    if target == "deployment":
+        cluster.resources["Deployment"]["spec"]["template"]["metadata"]["annotations"][annotation] = "true"
+    elif target == "replica":
+        cluster.replica["spec"]["template"]["metadata"]["annotations"][annotation] = "true"
+    else:
+        cluster.pods[0]["metadata"]["annotations"][annotation] = "true"
+    with pytest.raises(observer.ObservationError, match="adapter_" + reason):
+        observe(cluster)
+
+
 @pytest.mark.parametrize("kind", ["ServiceAccount", "ConfigMap", "Deployment", "Service", "PodDisruptionBudget"])
 def test_resource_change_during_probe_invalidates_observation(cluster, kind):
     cluster.change = kind
