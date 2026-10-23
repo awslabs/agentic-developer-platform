@@ -182,8 +182,23 @@ async def recorded_operations_release(session, *, node, execution, contract, met
         or pins["default_branch"] != release.default_branch
         or not isinstance(receipts, list)
         or len(receipts) != len(release.predecessors)
-        or {item.get("address") for item in receipts if isinstance(item, dict)} != {predecessor.address for predecessor in release.predecessors}
     ):
+        return None
+    addresses = set()
+    for item in receipts:
+        if not isinstance(item, dict):
+            return None
+        address = item.get("address")
+        if address is None:
+            from .external_completion import external_receipt_address
+
+            if not isinstance(item.get("external_completion_decision_id"), str):
+                return None
+            address = await external_receipt_address(session, node=node, receipt=item, repository=release.repository)
+            if address not in {p.address for p in release.predecessors if p.receipt_kind == "verified_operations_release"}:
+                return None
+        addresses.add(address)
+    if addresses != {predecessor.address for predecessor in release.predecessors}:
         return None
     return pins
 

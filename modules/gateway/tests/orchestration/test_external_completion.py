@@ -2,9 +2,10 @@
 
 import copy
 import json
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from sqlalchemy import select
@@ -25,14 +26,31 @@ healthy_policy_reservations = fixtures.healthy_policy_reservations
 policy_budget_initializers = fixtures.policy_budget_initializers
 
 
-async def arrange(session, monkeypatch):
-    async def criteria(_flow, _node, plan, _manifest, _provider):
+async def arrange(session, monkeypatch, *, successor=False):
+    children = []
+
+    async def criteria(flow, _node, plan, _manifest, _provider):
         document = copy.deepcopy(plan.plan_document)
         document["nodes"][-1]["criteria"] = ["AC-1", "AC-2"]
+        if successor:
+            child = await fixtures._make_node(session, flow, node_ref="next-operation", state="pending", issue_ref="4197")
+            await fixtures._make_usage(session, child)
+            children.append(child)
+            parent = document["nodes"][-1]
+            child_spec = copy.deepcopy(parent)
+            child_spec["address"] = f"{flow.slug}/{child.epic_ref}/{child.wave_ref}/{child.node_ref}"
+            child_spec["operational_release_binding"]["predecessors"].append(
+                {"address": parent["address"], "receipt_kind": "verified_operations_release"}
+            )
+            child_spec["required_inputs"].append({"name": "verified_release", "source": f"node:{parent['address']}"})
+            document["nodes"].append(child_spec)
+            document["edges"].append({"source": parent["address"], "target": child_spec["address"]})
         plan.plan_document = document
         plan.plan_hash = completion.digest(document)
 
     fixture = await fixtures._dispatched_release(session, monkeypatch, prepare_release=criteria)
+    fixture.successor = children[0] if children else None
+    monkeypatch.setattr("src.orchestration.operations_release_predecessor.load_packaged_manifest", lambda: fixture.manifest)
     node, plan = fixture.node, fixture.plan
     execution = await session.scalar(select(OrchestrationExecution).where(OrchestrationExecution.node_id == node.id))
     claim = await session.get(OrchestrationWorkClaim, execution.claim_id)
@@ -120,9 +138,88 @@ async def test_external_acceptance_retains_failed_attempt_and_provides_lineage(s
     accepted = await accepted_node_contract(session, fixture.node)
     source = await completion.external_release_source(session, fixture.node, accepted, fixture.plan)
     assert source.revision == fixtures.SOURCE and source.provenance["authority"] == "owner_acceptance_of_external_evidence"
+    assert source.provenance["address"] == accepted.node.address
     repeated = await completion.complete_external(session, flow_id=fixture.flow.id, actor=actor, request=request, provider=provider, accept=True)
     assert repeated["created"] is False and repeated["decision_id"] == result["decision_id"]
     assert len(list(await session.scalars(select(OrchestrationDecision).where(OrchestrationDecision.kind == completion.KIND)))) == 1
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+async def test_external_completion_successor_dispatch_survives_restart(session, monkeypatch, governed_work_ownership, legacy):
+    from src.orchestration.dispatch_pass import run_dispatch_pass
+    from src.orchestration.operations_release_resolution import recorded_operations_release
+
+    fixture, _, _, _, request, actor, provider, _, _ = await arrange(session, monkeypatch, successor=True)
+    preview = await completion.complete_external(session, flow_id=fixture.flow.id, actor=actor, request=request, provider=provider)
+    request = request.model_copy(update={"expected_snapshot": preview["snapshot"]})
+    await completion.complete_external(session, flow_id=fixture.flow.id, actor=actor, request=request, provider=provider, accept=True)
+    await fixtures._make_usage(session, fixture.node)
+    child = fixture.successor
+    child.state = "ready"
+    source_reader = completion.external_release_source
+    if legacy:
+
+        async def legacy_source(*args, **kwargs):
+            source = await source_reader(*args, **kwargs)
+            return replace(source, provenance={k: v for k, v in source.provenance.items() if k != "address"}) if source else None
+
+        monkeypatch.setattr(completion, "external_release_source", legacy_source)
+    first = await run_dispatch_pass(session, fixtures._config())
+    monkeypatch.setattr(completion, "external_release_source", source_reader)
+    assert first.dispatched == len(first.pending) == 1
+    execution = await session.scalar(select(OrchestrationExecution).where(OrchestrationExecution.node_id == child.id))
+    decision = await session.scalar(
+        select(OrchestrationDecision).where(OrchestrationDecision.node_id == child.id, OrchestrationDecision.kind == "node_dispatched")
+    )
+    dispatch = json.loads(decision.reason)
+    original = copy.deepcopy(dispatch["dispatch_envelope"])
+    await session.commit()
+    monkeypatch.setattr(
+        "src.agentauth.engine.get_engine_authority_writer", lambda: SimpleNamespace(store=SimpleNamespace(_read=Mock(return_value=None)))
+    )
+    fixture.provider.definition.side_effect = AssertionError("Replay must retain the admitted source")
+    fixture.provider.contains.side_effect = AssertionError("Replay must retain the admitted ancestry")
+    recovered = await run_dispatch_pass(session, fixtures._config())
+    assert recovered.publish_failed == 0 and len(recovered.pending) == 1
+    assert recovered.pending[0].envelope == original
+    assert recovered.pending[0].deduplication_id == first.pending[0].deduplication_id
+    assert child.attempts == 1
+    assert json.loads(decision.reason)["dispatch_envelope"] == original
+    contract = await accepted_node_contract(session, child)
+    assert (
+        await recorded_operations_release(session, node=child, execution=execution, contract=contract, metadata=original["orchestration"])
+        == original["orchestration"]["deployment_revisions"]
+    )
+
+
+@pytest.mark.parametrize("invalid", ["decision", "source", "execution", "flow", "non_acceptance", "parent_state", "extra_field", "repository"])
+async def test_legacy_external_receipt_requires_exact_trusted_acceptance(session, monkeypatch, governed_work_ownership, invalid):
+    fixture, _, _, _, request, actor, provider, _, _ = await arrange(session, monkeypatch)
+    preview = await completion.complete_external(session, flow_id=fixture.flow.id, actor=actor, request=request, provider=provider)
+    request = request.model_copy(update={"expected_snapshot": preview["snapshot"]})
+    await completion.complete_external(session, flow_id=fixture.flow.id, actor=actor, request=request, provider=provider, accept=True)
+    accepted = await accepted_node_contract(session, fixture.node)
+    source = await completion.external_release_source(session, fixture.node, accepted, fixture.plan)
+    receipt = {k: v for k, v in source.provenance.items() if k != "address"}
+    context, repository = fixture.node, fixtures.REPO
+    if invalid == "decision":
+        receipt["external_completion_decision_id"] = "unknown"
+    elif invalid == "source":
+        receipt["source_revision"] = "f" * 40
+    elif invalid == "execution":
+        receipt["execution_id"] = "another-execution"
+    elif invalid == "flow":
+        context = SimpleNamespace(org_id=fixture.node.org_id, flow_id="another-flow")
+    elif invalid == "non_acceptance":
+        receipt["external_completion_decision_id"] = fixture.plan.accepted_by_decision_id
+    elif invalid == "parent_state":
+        fixture.node.state = "running"
+    elif invalid == "extra_field":
+        receipt["unexpected"] = "unverified"
+    elif invalid == "repository":
+        repository = "another/repository"
+    await session.flush()
+    assert await completion.external_receipt_address(session, node=context, receipt=receipt, repository=repository) is None
 
 
 @pytest.mark.parametrize("invalid", ["active_worker", "source", "criterion", "job", "repository", "attempt", "outstanding", "snapshot", "tenant"])

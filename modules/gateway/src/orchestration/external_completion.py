@@ -369,8 +369,9 @@ async def external_release_source(session, parent, accepted, plan, *, repository
     )
     return ReleaseSource(
         request.source_revision,
-        record.created_at,
+        record.created_at.replace(tzinfo=UTC) if record.created_at.tzinfo is None else record.created_at,
         {
+            "address": accepted.node.address,
             "external_completion_decision_id": record.id,
             "execution_id": execution.id,
             "source_revision": request.source_revision,
@@ -380,3 +381,30 @@ async def external_release_source(session, parent, accepted, plan, *, repository
             "authority": content["authority"],
         },
     )
+
+
+async def external_receipt_address(session, *, node, receipt, repository):
+    """Recover the address omitted by the first external-receipt producer.
+
+    Keep the committed envelope unchanged. Only an exact match to a still-valid
+    external acceptance in this flow can supply its missing predecessor address.
+    """
+    record = await session.get(OrchestrationDecision, receipt.get("external_completion_decision_id"))
+    if record is None or (record.org_id, record.flow_id, record.kind) != (node.org_id, node.flow_id, KIND):
+        return None
+    parent = await session.get(OrchestrationNode, record.node_id)
+    if parent is None or (parent.org_id, parent.flow_id) != (node.org_id, node.flow_id):
+        return None
+    accepted = await accepted_node_contract(session, parent)
+    plan = await OrchestrationRepository(session).get_accepted_plan(org_id=node.org_id, flow_id=node.flow_id)
+    if accepted is None or plan is None or accepted.node.operational_release_binding is None:
+        return None
+    if accepted.node.operational_release_binding.repository != repository:
+        return None
+    try:
+        source = await external_release_source(session, parent, accepted, plan)
+    except (ExternalCompletionError, KeyError, TypeError, ValueError):
+        return None
+    if source is not None and {key: value for key, value in source.provenance.items() if key != "address"} == receipt:
+        return source.provenance["address"]
+    return None
