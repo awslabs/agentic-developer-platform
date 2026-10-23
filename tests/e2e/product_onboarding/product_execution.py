@@ -23,6 +23,31 @@ class RetirementConflict(ports.PortError):
     pass
 
 
+# The tree this run actually ships and drives. `bundle.sources()` builds the
+# instance bundle from this same root, so the CLI the journey installs and
+# invokes is the one checked in here.
+REVIEWED_ROOT = bundle.PACKAGE_DIR.parents[2]
+
+
+def reviewed_auth_helper():
+    """Read the reviewed CLI auth helper for the preflight isolation check.
+
+    The evaluator's own default reads it from `HARNESS_ROOT`, which only the
+    pinned CLI-uplift evaluation exports after assembling `HARNESS_COMMIT`.
+    Product acceptance assembles no pinned harness - it runs the reviewed tree
+    directly against the observed release - so that default aborted preflight
+    with "HARNESS_ROOT is not set" before any case ran. The contract itself is
+    unchanged and still enforced by `preflight.check_harness_isolation`: it is
+    asserted here against the tree whose CLI is shipped and executed, and the
+    pinned-harness guard stays in place for the evaluation that does assemble
+    one.
+    """
+    path = REVIEWED_ROOT / config.CLI_AUTH_HELPER
+    if not path.is_file():
+        raise ports.PortError(f"The reviewed tree has no {config.CLI_AUTH_HELPER}")
+    return path.read_text()
+
+
 def build_stages(
     cfg, inventory, workflow_run_id, supplied=None, *, store=None, recovering=False
 ):
@@ -48,7 +73,10 @@ def build_stages(
             "Product rollback hold requires a private durable recovery store"
         )
     cfg = {**cfg, "product_run_id": workflow_run_id}
-    wired = evaluator.wire(cfg, supplied)
+    # An explicit override still wins, so the offline seam is unchanged.
+    wired = evaluator.wire(
+        cfg, {"harness_auth_helper": reviewed_auth_helper, **(supplied or {})}
+    )
     mapping = stages.build_stages(cfg, wired)
 
     def journey(ctx):
