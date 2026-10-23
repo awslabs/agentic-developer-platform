@@ -1,6 +1,7 @@
 """Accepted runtime expectations resolved from engine observations, never worker prose."""
 
 import hashlib
+from copy import deepcopy
 from datetime import UTC, datetime
 
 from pydantic import ValidationError
@@ -54,7 +55,7 @@ async def assignment_version_preserved(session, node, *, fenced, in_force) -> bo
     return plan is not None and await ancestor_plan(session, plan, fenced, node_id=node.id) is not None
 
 
-async def foundation_receipt_held(session, *, node, execution, report, receipt, correlated_action, metadata, pins):
+async def foundation_receipt_held(session, *, node, execution, report, receipt, correlated_action, metadata, pins, native_release=None):
     flow = await session.get(OrchestrationFlow, node.flow_id)
     if flow is None or flow.org_id != node.org_id:
         return False
@@ -119,7 +120,7 @@ async def foundation_receipt_held(session, *, node, execution, report, receipt, 
         )
     except (KeyError, TypeError, ValueError, ValidationError, LeaseError, ManifestError):
         return False
-    return bool(
+    held = bool(
         action.status in {"prepared", "succeeded", "unknown"}
         and detail.get("dispatch_started") is True
         and detail.get("repo") == receipt.repo
@@ -149,6 +150,9 @@ async def foundation_receipt_held(session, *, node, execution, report, receipt, 
             started_at=receipt.components[0].observed_at,
         )
     )
+    if held and native_release is not None:
+        native_release.update(action_id=action.id, operation_key=action.operation_key, detail=deepcopy(detail))
+    return held
 
 
 async def observed_operations_evidence(session, node, dispatch, *, expected=None, observation=None, controller=False):
@@ -241,6 +245,7 @@ async def observed_operations_evidence(session, node, dispatch, *, expected=None
     observed = set()
     evidence_ids = set()
     runtime_receipts = []
+    native_release = {}
     for action in actions:
         raw = (action.detail or {}).get("deployment_receipt")
         if not isinstance(raw, dict):
@@ -346,9 +351,11 @@ async def observed_operations_evidence(session, node, dispatch, *, expected=None
                     correlated_action=correlated_action,
                     metadata=metadata,
                     pins=pins,
+                    native_release=native_release,
                 )
             ):
                 continue
+            native_release["runtime_evidence_id"] = str(action.id)
         observed.update(item.component for item in receipt.components)
         evidence_ids.add(str(action.id))
     if not set(components).issubset(observed):
@@ -374,4 +381,9 @@ async def observed_operations_evidence(session, node, dispatch, *, expected=None
         return None, "operations_report_missing"
     if observation is not None:
         observation["evidence_ids"] = sorted([*evidence_ids, bounded_report["receipt_id"]])
+        if native_release:
+            # Internal settlement snapshot, produced only by the full receipt
+            # verifier. The result writer compares it under the action lock;
+            # worker prose and a matching action kind confer no authority.
+            observation["native_release"] = native_release
     return report.run_id, ""

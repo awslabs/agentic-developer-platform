@@ -745,7 +745,11 @@ async def observe_results(session: AsyncSession, *, run_store: Any | None = None
 
                     revalidated = {}
                     confirmed, hold = await observed_operations_evidence(session, locked, dispatch, observation=revalidated)
-                    if target is NodeState.PASSED and (confirmed != url or revalidated.get("evidence_ids") != observation.get("evidence_ids")):
+                    if target is NodeState.PASSED and (
+                        confirmed != url
+                        or revalidated.get("evidence_ids") != observation.get("evidence_ids")
+                        or revalidated.get("native_release") != observation.get("native_release")
+                    ):
                         target, detail = NodeState.AWAITING_MERGE, hold or "evidence_changed"
                         observation.pop("evidence_ids", None)
                         observation["hold_reason"] = detail
@@ -755,6 +759,8 @@ async def observe_results(session: AsyncSession, *, run_store: Any | None = None
                         observation.pop("operations_retry", None)
                         observation.pop("hold_reason", None)
                         observation["evidence_ids"] = revalidated["evidence_ids"]
+                        if "native_release" in revalidated:
+                            observation["native_release"] = revalidated["native_release"]
                         detail = f"Runtime evidence verified for operational story: {confirmed}"
                     elif operations_retry and hold != "evidence_missing":
                         target, detail = NodeState.AWAITING_MERGE, hold
@@ -800,6 +806,7 @@ async def observe_results(session: AsyncSession, *, run_store: Any | None = None
                         detail = "The implementation binding changed during verification; its current head and scope will be verified again."
                         observation.pop("merge_receipt", None)
                         observation["binding"] = binding_snapshot(current) if current else None
+                native_release = observation.pop("native_release", None)
                 operations_success = operational and target is NodeState.PASSED
                 if operations_success:
                     # Runtime evidence has just been revalidated under the node
@@ -841,6 +848,9 @@ async def observe_results(session: AsyncSession, *, run_store: Any | None = None
                         .where(
                             OrchestrationAction.org_id == locked.org_id,
                             OrchestrationAction.execution_id == current.record.id,
+                            # Only the exact dispatch proved by the revalidated
+                            # runtime receipt can be settled with this pass.
+                            OrchestrationAction.id != native_release["action_id"] if native_release else True,
                             (OrchestrationAction.kind == "review_cycle_dispatch")
                             | OrchestrationAction.status.in_([status.value for status in UNRESOLVED_ACTION_STATUSES]),
                         )
@@ -905,6 +915,11 @@ async def observe_results(session: AsyncSession, *, run_store: Any | None = None
                     )
                 ).rowcount
                 if rows:
+                    if operations_success and native_release:
+                        from .operations_result_settlement import settle_native_release
+
+                        await settle_native_release(session, execution=current.record, run_id=dispatch["run_id"], verified=native_release)
+                        payload["native_release_action_id"] = native_release["action_id"]
                     if policy_failure or operations_retry or operations_success:
                         from .work_claims import Disposition, ReleaseReason, release_work
 

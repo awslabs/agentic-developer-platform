@@ -1607,6 +1607,51 @@ async def test_no_pr_runtime_producer_reaches_evidence_conclusion(
         await session.commit()
         await session.refresh(node)
         assert await observed_operations_evidence(session, node, {**dispatch, "attempt": 2}) == (None, "operations_report_missing")
+        if foundation_case:
+            from src.orchestration.execution_policy import ExecutionPolicy, PolicyLimits
+            from src.orchestration.models import OrchestrationAcceptedPlan, OrchestrationWorkClaim
+
+            # Use the governed completion path, with a real released worker claim.
+            # Legacy completion skips ledger settlement and hid the prepared native
+            # dispatch that strands an otherwise verified deployment.
+            completion_policy = ExecutionPolicy(
+                schema_version=1,
+                org_id=ORG,
+                principal_id="fictional-user",
+                policy_id="fixture-policy",
+                policy_hash="b" * 64,
+                repository_ids=[binding.repo],
+                allowed_actions=["operate"],
+                expires_at=now + timedelta(hours=1),
+                limits=PolicyLimits(max_wall_clock_seconds=3600, max_spend_usd=25, max_attempts_per_node=3, max_concurrent_actions=1),
+            )
+            session.add(
+                OrchestrationAcceptedPlan(
+                    org_id=ORG,
+                    flow_id=node.flow_id,
+                    version=1,
+                    plan_hash="b" * 64,
+                    plan_document={"execution_policy": completion_policy.model_dump(mode="json")},
+                )
+            )
+            session.add(
+                OrchestrationWorkClaim(
+                    id=row.claim_id,
+                    org_id=ORG,
+                    provider_repository_id=123,
+                    issue_number=4196,
+                    owner_kind="engine_flow",
+                    owner_ref=node.flow_id,
+                    state="released",
+                    generation=row.claim_generation,
+                    active_run_id=None,
+                    claim_event_id=run_id,
+                    release_reason="completed",
+                )
+            )
+
+            row.phase, row.status = "admitted", "awaiting_external"
+            await session.commit()
         await observe_results(session)
         assert (await session.get(OrchestrationNode, node_id)).state == "passed"
         passed = await session.scalar(
@@ -1617,6 +1662,15 @@ async def test_no_pr_runtime_producer_reaches_evidence_conclusion(
         )
         assert str(receipt_id) in json.loads(passed.reason)["evidence_ids"]
         assert str(context_id) in json.loads(passed.reason)["evidence_ids"]
+        if foundation_case:
+            await session.refresh(native)
+            await session.refresh(row)
+            await session.refresh(lease)
+            assert row.phase == row.status == "concluded"
+            assert native.status == "succeeded" and native.receipt_ref == receipt_id
+            assert lease.state == "free" and lease.release_reason == "completed"
+            assert lease.reconciled_terminal_evidence == receipt_id
+            assert json.loads(passed.reason)["native_release_action_id"] == native.id
 
     execution_id = row.id
     if not repaired_push:
