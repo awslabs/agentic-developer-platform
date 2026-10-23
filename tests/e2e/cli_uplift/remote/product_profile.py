@@ -251,11 +251,14 @@ def run_denial_retry(config, cli, foreign_cli, readback, fault_client, evidence)
     )
     evidence["installed_hashes"] = verify_install(config)
     product_id, project_id = owned["product_id"], owned["project_id"]
-    # The same mounted app path the installed CLI addresses. It is also the path
-    # the fault relay matches on: the installed `adp-product.py` sends
-    # `/v1/products/...` through its loopback base, so the previous `/api`
-    # spelling could never match the committed request and the "dropped"
-    # response would silently have been delivered instead.
+    # The mounted app path, appended to the approved gateway base by
+    # `common.api` exactly as in the roundtrip above. It is also what the fault
+    # relay is handed, but the relay must NOT match it literally: the installed
+    # CLI resolves its own configured base to one ending in `/api` before it
+    # sends anything, so the committed request reaches the relay spelled
+    # `/api/v1/products/...`. That translation belongs to the relay
+    # (`product_profile_proxy.CLI_MOUNT`); matching the bare app path there is
+    # what delivered the response this case requires to be dropped.
     path = f"/v1/products/{product_id}/projects/{project_id}"
     status, baseline = readback(path)
     common.require(
