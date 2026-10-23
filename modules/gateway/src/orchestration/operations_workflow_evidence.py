@@ -108,12 +108,16 @@ async def record_correlated_workflow(session, *, execution, binding, issued, raw
     components = [item.removeprefix("runtime_verified:") for item in contract.node.evidence_expectations if item.startswith("runtime_verified:")]
     if workflows != [workflow] or len(components) != 1 or len(contract.node.evidence_expectations) != 1 or workflow not in issued.workflow_allowlist:
         return None
-    if (context.inputs.get("stage") == "tool-adapters") != (components == ["tool-adapters"] and node.wave_ref == "w03b-foundation-release"):
-        return None
-    if (context.inputs.get("release_group", "none") != "none") != (components == ["gateway-backend"] and node.wave_ref == "w03b-foundation-release"):
-        return None
-    if context.inputs.get("release_group", "none") not in {"none", "atlassian-foundation"}:
-        return None
+    delivery = getattr(getattr(contract.node, "operational_release_binding", None), "delivery_contract", None)
+    if delivery is None:
+        if (context.inputs.get("stage") == "tool-adapters") != (components == ["tool-adapters"] and node.wave_ref == "w03b-foundation-release"):
+            return None
+        if (context.inputs.get("release_group", "none") != "none") != (
+            components == ["gateway-backend"] and node.wave_ref == "w03b-foundation-release"
+        ):
+            return None
+        if context.inputs.get("release_group", "none") not in {"none", "atlassian-foundation"}:
+            return None
     assignment = await session.get(OrchestrationRunReport, invocation)
     if (
         assignment is None

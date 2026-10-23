@@ -64,6 +64,7 @@ from src.orchestration.execution_policy import Action
 
 if TYPE_CHECKING:  # Import only for typing: at runtime this would be a cycle,
     # because `runtime_policy` imports the operation contract.
+    from src.orchestration.delivery_contract import DeliveryContract
     from src.orchestration.execution_policy import ExecutionPolicy
 
 logger = logging.getLogger("bedrockgateway.agentauth.github_operation_service")
@@ -96,6 +97,7 @@ class OperationsGrant:
     plan_version: int
     product_cases: str = "none"
     proof_phase: str = "none"
+    delivery_contract: DeliveryContract | None = None
 
 
 async def authorize_operations_grant(session, *, execution: dict, grant, decision) -> OperationsGrant:
@@ -182,6 +184,7 @@ async def authorize_operations_grant(session, *, execution: dict, grant, decisio
         plan_version=contract.plan_version,
         product_cases=getattr(getattr(contract.node, "operational_release_binding", None), "product_cases", "none"),
         proof_phase=getattr(getattr(contract.node, "operational_release_binding", None), "proof_phase", "none"),
+        delivery_contract=getattr(getattr(contract.node, "operational_release_binding", None), "delivery_contract", None),
     )
     session.add(
         AuditLog(

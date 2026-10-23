@@ -3,6 +3,7 @@
 from dataclasses import asdict, replace
 from datetime import UTC, datetime
 from types import SimpleNamespace
+from zipfile import BadZipFile
 
 from pydantic import ValidationError
 from sqlalchemy import select
@@ -10,6 +11,7 @@ from sqlalchemy import select
 from src.agentauth.github_operation_service import require_current_claim
 
 from .accepted_node import accepted_node_contract
+from .delivery_contract import release_manifest, verify_delivery_evidence
 from .deployment_controller import ADAPTERS, RECEIPT_LIFETIME
 from .deployment_manifest import EntryStatus, load_packaged_manifest
 from .deployment_release_provider import ReleaseProvider
@@ -41,7 +43,7 @@ def require_product_release(entry, artifact):
         )
 
 
-async def verify_operations_runtime(
+async def _verify_operations_runtime(
     factory,
     *,
     binding,
@@ -149,6 +151,8 @@ async def verify_operations_runtime(
         policy = admission.policy
         require(flow is not None and policy is not None and policy.permits(Action.DEPLOY), "operations_runtime_policy_missing")
         release = getattr(contract.node, "operational_release_binding", None)
+        delivery = getattr(release, "delivery_contract", None)
+        require(delivery == getattr(issued, "delivery_contract", None), "operations_runtime_contract_changed")
         product_cases = getattr(release, "product_cases", "none")
         require(
             product_cases == getattr(issued, "product_cases", "none")
@@ -178,7 +182,7 @@ async def verify_operations_runtime(
 
             report = await session.get(OrchestrationRunReport, invocation)
             resolved = report.dispatch_metadata["orchestration"]["release_binding"]
-        manifest = manifest_loader()
+        manifest = release_manifest(release, manifest_loader)
         matches = [
             entry
             for entry in manifest.entries
@@ -205,7 +209,7 @@ async def verify_operations_runtime(
                 and entry.workflow.definition_revision == accepted_pins["definition_revision"]
                 and entry.artifact_revision == accepted_pins["source_revision"]
             )
-            and components[0] in ADAPTERS.get(entry.verification_adapter, frozenset())
+            and (delivery is not None or components[0] in ADAPTERS.get(entry.verification_adapter, frozenset()))
         ]
         require(len(matches) == 1, "operations_runtime_manifest_unavailable")
         approved_entry = matches[0]
@@ -245,7 +249,9 @@ async def verify_operations_runtime(
             (first.physical.resource_kind, first.physical.resource_id) == (entry.resource_kind, entry.resource_id),
             "operations_runtime_target_changed",
         )
-        definition = await provider.definition(binding, entry.workflow, pins["source_revision"], for_dispatch=False)
+        definition = await provider.definition(
+            binding, entry.workflow, pins["source_revision"], for_dispatch=False, **({"generic_delivery": True} if delivery is not None else {})
+        )
         head = raw_run.get("head_sha")
         pinned_heads = {pins["definition_revision"], pins["source_revision"], getattr(definition, "dispatch_revision", None)}
         if raw_run.get("event") == "workflow_dispatch" and isinstance(head, str) and head not in pinned_heads:
@@ -266,6 +272,7 @@ async def verify_operations_runtime(
             target=first.physical,
             source_revision=pins["source_revision"],
             inputs={
+                **(delivery.inputs if delivery is not None else {}),
                 **({"product_cases": product_cases} if product_cases != "none" else {}),
                 **({"proof_phase": proof_phase} if proof_phase != "none" else {}),
                 **(
@@ -287,10 +294,15 @@ async def verify_operations_runtime(
             and run.artifact_digest == context_receipt.context_digest
             and run.context.source_revision == pins["source_revision"]
             and (product_cases == "none" or run.context.inputs.get("product_cases") == product_cases)
-            and run.context.inputs.get("proof_phase", "none") == proof_phase
-            and run.context.inputs.get("release_group", "none")
-            == ("atlassian-foundation" if approved_entry.release_group == "atlassian-foundation" and components == ["gateway-backend"] else "none")
-            and (components != ["tool-adapters"] or run.context.inputs.get("stage") == "tool-adapters")
+            and (delivery is not None or run.context.inputs.get("proof_phase", "none") == proof_phase)
+            and (
+                delivery is not None
+                or run.context.inputs.get("release_group", "none")
+                == (
+                    "atlassian-foundation" if approved_entry.release_group == "atlassian-foundation" and components == ["gateway-backend"] else "none"
+                )
+            )
+            and (delivery is not None or components != ["tool-adapters"] or run.context.inputs.get("stage") == "tool-adapters")
             and (proof_phase == "none" or run.context.inputs.get("environment") == "dev")
             and run.context.workflow_revision
             == (head if raw_run.get("event") == "workflow_dispatch" and head not in pinned_heads else pins["definition_revision"])
@@ -298,38 +310,51 @@ async def verify_operations_runtime(
             == (first.physical.account_id, first.physical.region, first.physical.resource_kind, first.physical.resource_id),
             "operations_runtime_run_changed",
         )
-        artifact, digest, reference = await provider.release(binding, run, components[0])
-        require_product_release(approved_entry, artifact)
-
-        def inspect(scoped, description, namespace):
-            return runtime.inspect(
-                scoped,
-                description,
-                namespace,
-                artifact=artifact,
-                artifact_hash=digest,
-                evidence_ref=reference,
-                environment=run.context.inputs.get("environment"),
+        if delivery is not None:
+            require(raw_run.get("event") == "workflow_dispatch", "delivery_correlated_run_required")
+            artifact, digest, reference = await provider.release(binding, run, components[0], delivery_contract=delivery)
+            component = verify_delivery_evidence(
+                artifact,
+                contract=delivery,
+                context=run.context,
+                component=components[0],
+                digest=digest,
+                reference=reference,
             )
+            verified = first
+        else:
+            artifact, digest, reference = await provider.release(binding, run, components[0])
+            require_product_release(approved_entry, artifact)
 
-        verified = await targets.resolve(
-            session,
-            entry=entry,
-            policy=policy,
-            principal_user_id=principal,
-            execution_id=row.id,
-            inspect_target=inspect,
-            authorize_scope=authorize_scope,
-        )
-        require(verified.physical.canonical_key == first.physical.canonical_key, "operations_runtime_target_changed")
-        component = RuntimeComponent.model_validate(verified.observation)
-        require(
-            component.component == components[0]
-            and component.actual_revision == pins["source_revision"]
-            and component.artifact_hash == digest
-            and component.evidence_ref == reference,
-            "operations_runtime_component_changed",
-        )
+            def inspect(scoped, description, namespace):
+                return runtime.inspect(
+                    scoped,
+                    description,
+                    namespace,
+                    artifact=artifact,
+                    artifact_hash=digest,
+                    evidence_ref=reference,
+                    environment=run.context.inputs.get("environment"),
+                )
+
+            verified = await targets.resolve(
+                session,
+                entry=entry,
+                policy=policy,
+                principal_user_id=principal,
+                execution_id=row.id,
+                inspect_target=inspect,
+                authorize_scope=authorize_scope,
+            )
+            require(verified.physical.canonical_key == first.physical.canonical_key, "operations_runtime_target_changed")
+            component = RuntimeComponent.model_validate(verified.observation)
+            require(
+                component.component == components[0]
+                and component.actual_revision == pins["source_revision"]
+                and component.artifact_hash == digest
+                and component.evidence_ref == reference,
+                "operations_runtime_component_changed",
+            )
     await reauthorize()
     async with factory() as session:
         locked = await session.scalar(select(OrchestrationExecution).where(OrchestrationExecution.id == row.id).with_for_update())
@@ -367,7 +392,9 @@ async def verify_operations_runtime(
             and current_pins == pins
             and current_node.attempts == identity.cycle
             and current_node.state == node.state
-            and any(saved == approved_entry for saved in manifest_loader().entries),
+            and any(
+                saved == approved_entry for saved in release_manifest(current_contract.node.operational_release_binding, manifest_loader).entries
+            ),
             "operations_runtime_authority_changed",
         )
         if raw_run.get("event") == "push" and pins != accepted_pins:
@@ -389,14 +416,18 @@ async def verify_operations_runtime(
             and current.detail == context_action.detail,
             "operations_runtime_authority_changed",
         )
-        scope = foundation_release_scope(
-            node=current_node,
-            flow=flow,
-            entry=approved_entry,
-            component=components[0],
-            target=verified.physical,
-            environment=run.context.inputs["environment"],
-            source_revision=pins["source_revision"],
+        scope = (
+            None
+            if delivery is not None
+            else foundation_release_scope(
+                node=current_node,
+                flow=flow,
+                entry=approved_entry,
+                component=components[0],
+                target=verified.physical,
+                environment=run.context.inputs["environment"],
+                source_revision=pins["source_revision"],
+            )
         )
         if scope is not None:
             shared_target, owner = scope
@@ -457,6 +488,7 @@ async def verify_operations_runtime(
         workflow_key = f"operations-workflow:{raw_run['id']}:{raw_run['run_attempt']}"
         receipt_key = f"operations-runtime:{raw_run['id']}:{raw_run['run_attempt']}"
         receipt = DeploymentReceipt(
+            schema_version=2 if delivery is not None else 1,
             org_id=identity.org_id,
             execution_id=row.id,
             node_id=node.id,
@@ -503,7 +535,36 @@ async def verify_operations_runtime(
                 and prior.components[0].model_dump(exclude={"observed_at"}) == component.model_dump(exclude={"observed_at"}),
                 "operations_runtime_receipt_changed",
             )
+            if delivery is not None:
+                await session.commit()
             return previous.id
+        if delivery is not None:
+            from .environment_leases import LeaseHolder, LeaseOutcomeKind, ReleaseReason, release_lease
+
+            released = await release_lease(
+                session,
+                canonical_target_key=verified.physical.canonical_key,
+                holder=LeaseHolder(identity.org_id, f"delivery:{row.id}", identity.claim_generation),
+                reason=ReleaseReason.COMPLETED,
+                terminal_evidence=f"github/actions/runs/{raw_run['id']}/attempts/{raw_run['run_attempt']}",
+            )
+            require(released.kind is LeaseOutcomeKind.APPLIED, "delivery_target_lease_changed")
+            dispatches = await session.scalars(
+                select(OrchestrationAction).where(
+                    OrchestrationAction.org_id == identity.org_id,
+                    OrchestrationAction.execution_id == row.id,
+                    OrchestrationAction.kind == "delivery_workflow_dispatch",
+                )
+            )
+            for dispatched in dispatches:
+                saved = dispatched.detail or {}
+                if (
+                    saved.get("correlation") == invocation
+                    and saved.get("workflow") == raw_run["path"]
+                    and saved.get("source_revision") == pins["source_revision"]
+                    and saved.get("contract_digest") == delivery.digest
+                ):
+                    dispatched.status = "succeeded"
         session.add(
             OrchestrationAction(
                 org_id=identity.org_id,
@@ -535,3 +596,35 @@ async def verify_operations_runtime(
         result = recorded.id
         await session.commit()
         return result
+
+
+async def verify_operations_runtime(factory, **kwargs):
+    from .review_cycle import CycleBlockedError
+    from .validation_diagnostics import record_runtime_validation
+
+    try:
+        result = await _verify_operations_runtime(factory, **kwargs)
+    except CycleBlockedError as exc:
+        await record_runtime_validation(
+            factory, binding=kwargs["binding"], issued=kwargs["issued"], code=exc.reason, context_action_id=kwargs["context_action_id"]
+        )
+        raise
+    except (ValidationError, BadZipFile) as exc:
+        await record_runtime_validation(
+            factory,
+            binding=kwargs["binding"],
+            issued=kwargs["issued"],
+            code="delivery_evidence_invalid",
+            context_action_id=kwargs["context_action_id"],
+        )
+        raise CycleBlockedError("delivery_evidence_invalid") from exc
+    if result is not None:
+        await record_runtime_validation(
+            factory,
+            binding=kwargs["binding"],
+            issued=kwargs["issued"],
+            code="runtime_verified",
+            passed=True,
+            context_action_id=kwargs["context_action_id"],
+        )
+    return result

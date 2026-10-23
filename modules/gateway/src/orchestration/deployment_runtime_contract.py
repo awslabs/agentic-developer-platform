@@ -9,6 +9,8 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_validator
 
+from .delivery_contract import WorkflowRuntimeComponent
+
 Sha = Annotated[str, Field(pattern=r"^[0-9a-f]{40}$")]
 Digest = Annotated[str, Field(pattern=r"^sha256:[0-9a-f]{64}$")]
 Hash = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
@@ -414,7 +416,7 @@ class RuntimeComponent(StrictEvidence):
 class DeploymentReceipt(StrictEvidence):
     """D3 runtime acceptance for E1; this does not accept an evaluation node."""
 
-    schema_version: Literal[1] = 1
+    schema_version: Literal[1, 2] = 1
     org_id: Name
     execution_id: Name
     node_id: Name
@@ -431,7 +433,7 @@ class DeploymentReceipt(StrictEvidence):
     workflow_operation_keys: list[Name] = Field(max_length=32)
     manifest_entry_ids: list[Name] = Field(max_length=32)
     targets: list[dict] = Field(max_length=32)
-    components: list[RuntimeComponent] = Field(max_length=32)
+    components: list[RuntimeComponent | WorkflowRuntimeComponent] = Field(max_length=32)
     delivery_complete: bool = False
     docs_only: bool = False
     observed_at: datetime
@@ -439,6 +441,8 @@ class DeploymentReceipt(StrictEvidence):
 
     @model_validator(mode="after")
     def complete(self):
+        if any(isinstance(item, WorkflowRuntimeComponent) != (self.schema_version == 2) for item in self.components):
+            raise ValueError("receipt components must use the declared evidence version")
         if self.observed_at.tzinfo is None or self.valid_until.tzinfo is None or self.valid_until <= self.observed_at:
             raise ValueError("deployment receipt requires bounded, aware observation validity")
         if self.docs_only:

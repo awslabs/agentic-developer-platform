@@ -662,3 +662,59 @@ def test_current_release_refusal_overrides_queued_retry(code, stale):
     else:
         assert progress.stage == "admission" and progress.blocker == code
         assert progress.automation == "blocked" and progress.scheduled_action is None
+
+
+def test_new_safe_admission_reason_remains_visible_without_a_frontend_release():
+    from src.orchestration.admission_diagnostics import CONTRACT
+    from src.orchestration.validation_diagnostics import with_validation_checks
+
+    target = node(state="ready", attempts=0)
+    progress = node_progress(
+        node=target,
+        binding=None,
+        dispatch={},
+        result={},
+        policy_enabled=True,
+        plan_version=3,
+        policy_hash="a" * 64,
+        admission_refusal={
+            "contract": CONTRACT,
+            "attempt": 0,
+            "accepted_plan_version": 3,
+            "policy_hash": "a" * 64,
+            "block_code": "new_provider_requirement",
+            "detail": "SECRET PROVIDER PAYLOAD",
+        },
+    )
+    result = with_validation_checks(progress, checks=[])
+    assert result.blocker == "new_provider_requirement"
+    assert len(result.validations) == 1
+    assert result.validations[0].next_action
+    assert "SECRET" not in result.model_dump_json()
+
+
+def test_release_diagnostic_exposes_underlying_check_and_dependency_wait():
+    from src.orchestration.admission_diagnostics import CONTRACT
+    from src.orchestration.validation_diagnostics import with_validation_checks
+
+    progress = node_progress(
+        node=node(state="ready", attempts=0),
+        binding=None,
+        dispatch={},
+        result={},
+        policy_enabled=True,
+        plan_version=3,
+        policy_hash="a" * 64,
+        admission_refusal={
+            "contract": CONTRACT,
+            "attempt": 0,
+            "accepted_plan_version": 3,
+            "policy_hash": "a" * 64,
+            "block_code": "operations_release_unverified",
+            "detail": "operations_release_ancestry_missing_or_ambiguous",
+        },
+    )
+    result = with_validation_checks(progress, checks=[], configuration_problem="Waiting for the implementation merge.")
+    assert any(check.code == "operations_release_ancestry_missing_or_ambiguous" for check in result.validations)
+    assert any(check.status == "waiting" and check.code == "required_inputs_unavailable" for check in result.validations)
+    assert result.next_action == "Finish the predecessor merges and verify their commit ancestry."

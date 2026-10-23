@@ -63,6 +63,8 @@ async def test_authority_keeps_reads_available_while_published_repair_is_unmerge
 
 @pytest.fixture(params=[base64.b64encode, base64.encodebytes], ids=["single-line", "github-wrapped"])
 def broker(monkeypatch, request):
+    # The broker fixture stubs authority/DB; persistence is covered by the real-ledger tests.
+    monkeypatch.setattr(actions_routes, "_record_dispatch_check", AsyncMock())
     issued = SimpleNamespace(
         workflow_allowlist={"deploy.yml"},
         repository="owner/repo",
@@ -1267,3 +1269,86 @@ def test_proof_context_requires_exact_server_bound_phase_and_source_revision():
     assert not matches({"environment": "dev"})
     assert not matches(recorded, {**defaults, "proof_phase": "stage.identity-proof"})
     assert not actions_routes._inputs_match_defaults(recorded, defaults, proof_phase="stage.identity-proof", source_revision="unbound")
+
+
+@pytest.mark.parametrize(
+    "component,workflow,suite",
+    [
+        ("payments-api", "ship-payments.yml", "api-smoke"),
+        ("stock-worker", "publish-stock.yml", "cli-roundtrip"),
+    ],
+)
+async def test_generic_contract_dispatches_only_accepted_product_inputs(broker, component, workflow, suite):
+    from src.orchestration.delivery_contract import DeliveryContract
+
+    provider, _calls = broker
+    delivery = DeliveryContract(
+        schema_version=2,
+        connection_id="fictional-connection",
+        resource_kind="service",
+        resource_id=component,
+        baseline_revision="a" * 40,
+        definition_revision="b" * 40,
+        workflow_inputs={"environment": "test", "suite": suite},
+        required_checks=[suite],
+    )
+    provider.issued.delivery_contract = delivery
+    provider.issued.workflow_allowlist = {workflow}
+    provider.workflow += b"      adp_contract_digest: {}\n      environment:\n        default: prod\n      suite:\n        default: none\n"
+    result = await actions_routes._perform(None, None, workflow=workflow, run_id=None, inputs={})
+    assert result["dispatched"] is True
+    posted = next(kwargs["json"] for method, path, kwargs in provider.requests if method == "POST")
+    assert posted["inputs"]["environment"] == "test"
+    assert posted["inputs"]["suite"] == suite
+    assert posted["inputs"]["adp_contract_digest"] == delivery.digest
+    assert actions_routes._inputs_match_defaults(
+        delivery.inputs, {"environment": "prod", "suite": "none", "adp_contract_digest": ""}, accepted_inputs=delivery.inputs
+    )
+    assert not actions_routes._inputs_match_defaults(
+        {**delivery.inputs, "suite": "other"}, {"environment": "prod", "suite": "none", "adp_contract_digest": ""}, accepted_inputs=delivery.inputs
+    )
+    with pytest.raises(HTTPException) as error:
+        await actions_routes._perform(None, None, workflow=workflow, run_id=None, inputs={"environment": "prod"})
+    assert error.value.status_code == 409
+    assert error.value.detail == "custom_workflow_inputs_are_not_admitted"
+
+
+@pytest.mark.parametrize("conclusion", ["failure", "cancelled", "timed_out", "startup_failure", "success"])
+async def test_generic_contract_can_rerun_terminal_failures(broker, conclusion):
+    from tests.orchestration.test_generic_delivery import config
+
+    provider, _calls = broker
+    provider.issued.delivery_contract = config().model_copy(update={"workflow_inputs": {}})
+    provider.workflow += b"      adp_contract_digest: {}\n"
+    provider.run = {
+        "id": 42,
+        "run_attempt": 1,
+        "path": ".github/workflows/deploy.yml",
+        "repository": {"id": 789},
+        "event": "workflow_dispatch",
+        "display_title": "ADP deployment run-1",
+        "head_sha": "b" * 40,
+        "head_branch": "main",
+        "status": "completed",
+        "conclusion": conclusion,
+    }
+    if conclusion == "success":
+        with pytest.raises(HTTPException) as error:
+            await actions_routes._perform(None, None, workflow=None, run_id=42, inputs={})
+        assert error.value.detail == "run_is_not_a_failed_deployment_for_this_revision"
+        assert not any(method == "POST" for method, _path, _kwargs in provider.requests)
+    else:
+        result = await actions_routes._perform(None, None, workflow=None, run_id=42, inputs={})
+        assert result["rerun"] is True
+        assert provider.requests[-1][:2] == ("POST", "/repos/owner/repo/actions/runs/42/rerun")
+
+
+@pytest.mark.parametrize("generic_delivery,expected", [(True, "false"), (False, "False")])
+async def test_actions_boolean_defaults_preserve_the_evidence_protocol(broker, generic_delivery, expected):
+    provider, _calls = broker
+    provider.workflow += b"      dry_run:\n        type: boolean\n        default: false\n"
+    _, binding, _ = await actions_routes._authority(None, None, mutate=True)
+    defaults = await actions_routes._definition(
+        provider(), binding, workflow="deploy.yml", revision="b" * 40, branch="main", token="test-token", generic_delivery=generic_delivery
+    )
+    assert defaults["dry_run"] == expected

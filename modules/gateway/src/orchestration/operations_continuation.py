@@ -274,6 +274,7 @@ class OperationsContinuationHandler:
             and pending.kind == DEPLOY
             and (pending.detail or {}).get("native_retry") is not True
             and state.node.wave_ref == "w03b-foundation-release"
+            and getattr(getattr(state.contract.node, "operational_release_binding", None), "delivery_contract", None) is None
         ):
             from .deployment_manifest import EntryStatus, load_packaged_manifest
 

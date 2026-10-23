@@ -48,7 +48,10 @@ class DeploymentTargetResolver:
         if credential.credential_type != "aws_role" or credential.service != "aws":
             raise CycleBlockedError("deployment_connection_requires_registered_aws_role")
         resource = entry.resource_id or ""
-        if entry.resource_kind == "eks-namespace":
+        generic = getattr(entry, "verification_adapter", None) == "workflow-evidence-v2"
+        if generic:
+            valid = bool(resource) and len(resource) <= 512 and not any(ord(char) < 32 for char in resource)
+        elif entry.resource_kind == "eks-namespace":
             valid = re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,99}/[a-z0-9][a-z0-9-]{0,62}", resource)
         elif entry.resource_kind == "eks-deployment":
             if getattr(entry, "verification_adapter", None) == "qualification-api-runtime-verification":
@@ -92,7 +95,7 @@ class DeploymentTargetResolver:
         deadline = datetime.fromisoformat(temporary.expiration.replace("Z", "+00:00"))
         if deadline.tzinfo is None or deadline <= datetime.now(UTC):
             raise CycleBlockedError("deployment_target_credential_expired")
-        if entry.resource_kind in {"eks-namespace", "eks-deployment"}:
+        if not generic and entry.resource_kind in {"eks-namespace", "eks-deployment"}:
             cluster, namespace = resource.split("/")[:2]
 
         def read_identity():
@@ -106,7 +109,11 @@ class DeploymentTargetResolver:
             account = scoped.client("sts", config=bounded).get_caller_identity()["Account"]
             if account != match[2]:
                 raise CycleBlockedError("deployment_target_identity_mismatch")
-            if entry.resource_kind == "ec2-launch-template":
+            if generic:
+                # The workflow verifies deployment state; the engine resolves only
+                # credential/account identity and the accepted resource boundary.
+                description, scope = {}, None
+            elif entry.resource_kind == "ec2-launch-template":
                 result = scoped.client("ec2", config=bounded).describe_launch_templates(LaunchTemplateIds=[resource])
                 templates = result.get("LaunchTemplates", [])
                 if len(templates) != 1 or templates[0].get("LaunchTemplateId") != resource or result.get("NextToken"):

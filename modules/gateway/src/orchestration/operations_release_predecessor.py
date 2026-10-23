@@ -13,6 +13,7 @@ from sqlalchemy import select
 
 from .accepted_node import accepted_node_contract
 from .compile import address_of
+from .delivery_contract import receipt_matches_contract, release_manifest
 from .deployment_manifest import EntryStatus, ManifestError, load_packaged_manifest
 from .deployment_runtime_contract import DeploymentReceipt
 from .models import OrchestrationAction, OrchestrationDecision, OrchestrationExecution, OrchestrationNode
@@ -64,7 +65,7 @@ async def verified_operations_release_predecessor(
     source_release = accepted.node.operational_release_binding if accepted is not None else None
     require(source_release is not None and source_release.repository == release.repository)
     try:
-        entry = (manifest or load_packaged_manifest()).entry(source_release.target)
+        entry = release_manifest(source_release, lambda: manifest or load_packaged_manifest()).entry(source_release.target)
     except ManifestError:
         raise CycleBlockedError("operations_release_manifest_unavailable") from None
     require(
@@ -203,6 +204,7 @@ async def verified_operations_release_predecessor(
         if not (
             all(getattr(receipt, key) == value == getattr(context, key) for key, value in identity.items())
             and receipt.operation_key == action.operation_key == action.receipt_ref
+            and receipt_matches_contract(receipt, source_release)
             and receipt.delivery_complete
             and not receipt.docs_only
             and receipt.source_revision == receipt.actual_revision == context.source_revision

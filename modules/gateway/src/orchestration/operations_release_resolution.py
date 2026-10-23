@@ -12,6 +12,7 @@ from sqlalchemy import or_, select
 
 from .accepted_node import accepted_node_contract, operational_revision_inputs
 from .compile import address_of
+from .delivery_contract import release_manifest
 from .deployment_manifest import EntryStatus, ManifestError, load_packaged_manifest
 from .deployment_release_provider import ReleaseProvider
 from .merge_controller import MERGE_KIND, MergeReceipt
@@ -110,7 +111,8 @@ async def _retry_repair_definition(session, node, contract, provider, binding, w
         or not {Action.OPERATE, Action.REPAIR, Action.MERGE} <= set(policy.allowed_actions)
     ):
         raise CycleBlockedError("deployment_workflow_revision_mismatch")
-    checked = await provider.definition(binding, workflow, source, for_dispatch=False)
+    generic = getattr(contract.node.operational_release_binding, "delivery_contract", None) is not None
+    checked = await provider.definition(binding, workflow, source, for_dispatch=False, **({"generic_delivery": True} if generic else {}))
     repository = (await provider.request(binding, "GET", f"/repos/{binding.repo}")).json()
     release = contract.node.operational_release_binding
     if repository.get("id") != binding.provider_repository_id:
@@ -167,7 +169,8 @@ async def recorded_operations_release(session, *, node, execution, contract, met
     pins = detail.get("pins")
     receipts = detail.get("receipts")
     if (
-        detail != metadata.get("release_binding")
+        (getattr(release, "delivery_contract", None) is not None and detail.get("delivery_contract_digest") != release.delivery_contract.digest)
+        or detail != metadata.get("release_binding")
         or not isinstance(pins, dict)
         or set(pins) != {"source_revision", "definition_revision", "default_branch"}
         or metadata.get("deployment_revisions") != pins
@@ -274,7 +277,7 @@ async def resolve_operations_release(session, node, *, installation_id, reposito
         await _retry_release(session, node, contract, plan, installation_id=installation_id, repository_id=repository_id) if node.attempts else None
     )
     try:
-        manifest = (manifest_loader or load_packaged_manifest)()
+        manifest = release_manifest(release, manifest_loader or load_packaged_manifest)
         entry = manifest.entry(release.target)
     except ManifestError as exc:
         raise CycleBlockedError(f"operations_release_manifest_unavailable:{exc.code}") from None
@@ -327,7 +330,9 @@ async def resolve_operations_release(session, node, *, installation_id, reposito
     )
     workflow = replace(entry.workflow, definition_revision=definition)
     try:
-        checked = await provider.definition(binding, workflow, source)
+        checked = await provider.definition(
+            binding, workflow, source, **({"generic_delivery": True} if release.delivery_contract is not None else {})
+        )
     except CycleBlockedError as exc:
         if previous is None or exc.reason != "deployment_workflow_revision_mismatch":
             raise
@@ -357,6 +362,8 @@ async def resolve_operations_release(session, node, *, installation_id, reposito
         "accepted_plan_hash": plan.plan_hash,
         "receipts": [receipt.provenance for _, receipt in sorted(receipts.items())],
     }
+    if release.delivery_contract is not None:
+        evidence["delivery_contract_digest"] = release.delivery_contract.digest
     if entry.release_group is not None:
         evidence["mutation_role_arn"] = entry.mutation_role_arn
     if previous is not None:

@@ -30,10 +30,17 @@ from src.agentauth.routes import AgentRuntime, get_agent_runtime, require_agent_
 from src.agentauth.run_credential import CredentialError
 from src.agentauth.store import AuthorityStoreError
 from src.agentauth.workload import WorkloadRefusedError
-from src.orchestration.deployment_workflow_provider import MAX_WORKFLOW_RESPONSE_BYTES, WorkflowProvider, decode_workflow_content
+from src.orchestration.delivery_contract import TERMINAL_WORKFLOW_FAILURES, release_manifest
+from src.orchestration.deployment_workflow_provider import (
+    MAX_WORKFLOW_RESPONSE_BYTES,
+    WorkflowProvider,
+    decode_workflow_content,
+    workflow_input_defaults,
+)
 from src.orchestration.product_case_selection import PRODUCT_CASE_BINDINGS
 from src.orchestration.review_cycle import CycleBlockedError
 from src.orchestration.runtime_policy import ACTIONS_OPERATION_PATH, authorize_worker_credential
+from src.orchestration.validation_diagnostics import safe_code
 from src.shared.database import get_session_factory
 
 logger = logging.getLogger(__name__)
@@ -75,7 +82,7 @@ router = APIRouter(prefix=ACTIONS_OPERATION_PATH, tags=["agent-authority"], depe
 class DispatchRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     workflow: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]*\.ya?ml$")
-    inputs: dict[str, str] = Field(default_factory=dict, max_length=16)
+    inputs: dict[str, str] = Field(default_factory=dict, max_length=32)
 
 
 class RerunRequest(BaseModel):
@@ -142,6 +149,7 @@ async def _definition(
     head: str | None = None,
     for_dispatch: bool = True,
     allow_dev_dispatch: bool = False,
+    generic_delivery: bool = False,
 ):
     """Dispatch defaults of the pinned workflow definition, verified byte-identical at a second ref.
 
@@ -185,14 +193,14 @@ async def _definition(
             and approval.get("required", False) is False
             and approval.get("default") == ""
         )
-        if "adp_approved_revision" in inputs and for_dispatch and not observing_push and not dev_gateway_defaults:
+        if "adp_approved_revision" in inputs and for_dispatch and not observing_push and not dev_gateway_defaults and not generic_delivery:
             raise OperationRefusedError("human_approval_input")
         if not observing_push and not {"adp_correlation", "adp_source_revision", "adp_definition_revision"} <= inputs.keys():
             raise OperationRefusedError("correlated workflow inputs are unavailable")
         contents.append(raw)
     if contents[0] != contents[1]:
         raise OperationRefusedError("workflow definition changed on dispatch branch")
-    return {name: str(spec.get("default", "")) for name, spec in inputs.items() if isinstance(spec, dict)}
+    return workflow_input_defaults(inputs, generic_delivery=generic_delivery)
 
 
 _TRANSPORT_INPUTS = frozenset({"adp_correlation", "adp_source_revision", "adp_definition_revision"})
@@ -209,6 +217,7 @@ def _inputs_match_defaults(
     source_revision: str | None = None,
     adapter_stage: bool = False,
     foundation_gateway: bool = False,
+    accepted_inputs: dict[str, str] | None = None,
 ) -> bool:
     """The run used exactly the reviewed defaults for every non-transport input.
 
@@ -220,6 +229,12 @@ def _inputs_match_defaults(
     recorded value that differs from the default, is not the reviewed run.
     """
     expected = {name: value for name, value in defaults.items() if name not in _TRANSPORT_INPUTS}
+    if accepted_inputs is not None:
+        if any(name not in expected or recorded.get(name) != value for name, value in accepted_inputs.items()):
+            return False
+        expected.update(accepted_inputs)
+        actual = {name: value for name, value in recorded.items() if name not in _TRANSPORT_INPUTS}
+        return {**expected, **actual} == expected
     if product_cases != "none":
         if defaults.get("product_cases") != "none" or recorded.get("product_cases") != product_cases:
             return False
@@ -256,6 +271,16 @@ def _inputs_match_defaults(
     return {**expected, **actual} == expected
 
 
+async def _record_dispatch_check(factory, issued, binding, code, *, passed=False, invocation_id=None):
+    if issued is None or binding is None or not getattr(issued, "node_id", None):
+        return
+    from src.orchestration.validation_diagnostics import record_runtime_validation
+
+    await record_runtime_validation(
+        factory or get_session_factory(), binding=binding, issued=issued, code=code, passed=passed, stage="dispatch", invocation_id=invocation_id
+    )
+
+
 async def _perform(
     request: Request,
     runtime: AgentRuntime,
@@ -273,6 +298,7 @@ async def _perform(
     async def authorize():
         return await authority() if authority is not None else await _authority(request, runtime, mutate=True)
 
+    issued = binding = None
     try:
         if (native_retry is not None or continuation_context is not None) and (
             authority is None
@@ -285,6 +311,7 @@ async def _perform(
         if continuation_context is not None and (not isinstance(continuation_context, tuple) or len(continuation_context) != 2):
             raise OperationRefusedError("native release continuation requires a trusted controller")
         issued, binding, execution = await authorize()
+        delivery = getattr(issued, "delivery_contract", None)
         source = execution.get("source_revision", {}).get("S", "")
         definition = execution.get("definition_revision", {}).get("S", "")
         correlation = execution.get("invocation_id", {}).get("S", "")
@@ -324,7 +351,8 @@ async def _perform(
                 or len(run["head_sha"]) != 40
                 or run.get("head_branch") != branch
                 or (run.get("event") == "workflow_dispatch" and not own_dispatch)
-                or run.get("conclusion") != "failure"
+                or (run.get("conclusion") not in TERMINAL_WORKFLOW_FAILURES if delivery is not None else run.get("conclusion") != "failure")
+                or (delivery is not None and run.get("status") != "completed")
             ):
                 raise OperationRefusedError("run is not a failed deployment for this revision")
             automatic_run = run.get("event") == "push"
@@ -356,6 +384,7 @@ async def _perform(
             # A rerun reuses GitHub's original inputs. Its correlation title
             # alone does not prove those inputs used the reviewed dev defaults.
             allow_dev_dispatch=run_id is None,
+            generic_delivery=delivery is not None,
         )
         product_cases = getattr(issued, "product_cases", "none")
         if product_cases != "none" and (
@@ -376,7 +405,9 @@ async def _perform(
             or defaults.get("proof_phase") != "none"
         ):
             raise OperationRefusedError("reviewed Identity proof workflow selection is unavailable")
-        if inputs:
+        if delivery is not None and (any(name not in defaults for name in delivery.inputs) or automatic_run):
+            raise OperationRefusedError("accepted delivery inputs are unavailable")
+        if inputs and (delivery is None or inputs != delivery.workflow_inputs):
             raise OperationRefusedError("custom workflow inputs are not admitted")
         current, current_binding, current_execution = await authorize()
         if current != issued or current_binding != binding or current_execution != execution:
@@ -390,10 +421,13 @@ async def _perform(
                     workflow,
                     factory or get_session_factory(),
                     execution,
-                    environment=defaults.get("environment"),
+                    environment=delivery.workflow_inputs.get("environment", defaults.get("environment"))
+                    if delivery is not None
+                    else defaults.get("environment"),
                     initial=run_id is None and continuation_context is None,
                     dispatch_revision=dispatch_head if run_id is None else None,
                     continuation_context=continuation_context,
+                    **({"run_id": run_id, "run_attempt": run.get("run_attempt")} if delivery is not None and run_id is not None else {}),
                 )
             else:
                 from src.orchestration.operations_publication_recovery import ImageAbsence
@@ -418,6 +452,9 @@ async def _perform(
                 admitted_component = "tool-adapters" if workflow == "tools-platform-deploy.yml" else None
         elif native_retry is not None or continuation_context is not None:
             raise OperationRefusedError("native release retry scope changed")
+        reservation = admitted_component if isinstance(admitted_component, dict) and delivery is not None else None
+        if reservation is not None and reservation["already_dispatched"]:
+            return {"dispatched": True, "workflow": workflow, "correlation": correlation, "reconciled": True}
         adapter_stage = admitted_component == "tool-adapters"
         foundation_gateway = admitted_component == "gateway-backend"
         if adapter_stage and (workflow != "tools-platform-deploy.yml" or defaults.get("stage") != "platform"):
@@ -430,44 +467,88 @@ async def _perform(
             or proof_phase != "none"
         ):
             raise OperationRefusedError("gateway foundation release is unavailable")
-        if run_id is None:
-            await provider.request(
-                binding,
-                "POST",
-                f"/repos/{binding.repo}/actions/workflows/{quote(workflow)}/dispatches",
-                token=token,
-                json={
-                    "ref": branch,
-                    "inputs": {
-                        "adp_correlation": correlation,
-                        "adp_source_revision": source,
-                        "adp_definition_revision": dispatch_head,
-                        **({"stage": "tool-adapters"} if adapter_stage is True else {}),
-                        **({"release_group": "atlassian-foundation"} if foundation_gateway else {}),
-                        **({"product_cases": product_cases} if product_cases != "none" else {}),
-                        **({"proof_phase": proof_phase} if proof_phase != "none" else {}),
+        from src.orchestration.generic_delivery_dispatch import settle_dispatch
+
+        try:
+            if run_id is None:
+                await provider.request(
+                    binding,
+                    "POST",
+                    f"/repos/{binding.repo}/actions/workflows/{quote(workflow)}/dispatches",
+                    token=token,
+                    json={
+                        "ref": branch,
+                        "inputs": {
+                            **(delivery.inputs if delivery is not None else {}),
+                            "adp_correlation": correlation,
+                            "adp_source_revision": source,
+                            "adp_definition_revision": dispatch_head,
+                            **({"stage": "tool-adapters"} if adapter_stage is True else {}),
+                            **({"release_group": "atlassian-foundation"} if foundation_gateway else {}),
+                            **({"product_cases": product_cases} if product_cases != "none" else {}),
+                            **({"proof_phase": proof_phase} if proof_phase != "none" else {}),
+                        },
                     },
-                },
-            )
-            return {"dispatched": True, "workflow": workflow, "correlation": correlation}
-        await provider.request(binding, "POST", f"/repos/{binding.repo}/actions/runs/{run_id}/rerun", token=token)
-        return {"rerun": True, "run_id": run_id, "correlation": correlation}
+                )
+                if reservation is not None:
+                    await settle_dispatch(factory or get_session_factory(), reservation, org_id=binding.org_id, succeeded=True)
+                await _record_dispatch_check(factory, issued, binding, "dispatch_verified", passed=True, invocation_id=correlation)
+                return {"dispatched": True, "workflow": workflow, "correlation": correlation}
+            await provider.request(binding, "POST", f"/repos/{binding.repo}/actions/runs/{run_id}/rerun", token=token)
+            if reservation is not None:
+                await settle_dispatch(factory or get_session_factory(), reservation, org_id=binding.org_id, succeeded=True)
+            await _record_dispatch_check(factory, issued, binding, "dispatch_verified", passed=True, invocation_id=correlation)
+            return {"rerun": True, "run_id": run_id, "correlation": correlation}
+        except Exception:
+            if reservation is not None:
+                await settle_dispatch(factory or get_session_factory(), reservation, org_id=binding.org_id, succeeded=False)
+            raise
+
     except (BootstrapRefusedError, WorkloadRefusedError, CredentialError, ExecutionStateError):
         raise HTTPException(404, "actions operation is not authorized") from None
     except AuthorityStoreError:
         raise HTTPException(503, "agent authority unavailable") from None
-    except (httpx.HTTPError, CycleBlockedError):
+    except (httpx.HTTPError, CycleBlockedError) as exc:
+        await _record_dispatch_check(
+            factory,
+            issued,
+            binding,
+            exc.reason if isinstance(exc, CycleBlockedError) else "provider_unavailable",
+            invocation_id=execution.get("invocation_id", {}).get("S") if issued is not None else None,
+        )
+        if isinstance(exc, CycleBlockedError) and getattr(issued, "delivery_contract", None) is not None:
+            raise HTTPException(409, safe_code(exc.reason)) from None
         raise HTTPException(503, "Actions provider unavailable") from None
     except OperationRefusedError as exc:
+        await _record_dispatch_check(
+            factory,
+            issued,
+            binding,
+            str(exc).replace(" ", "_"),
+            invocation_id=execution.get("invocation_id", {}).get("S") if issued is not None else None,
+        )
         if str(exc) == "human_approval_input":
             raise HTTPException(403, "human_approval_input") from None
         if str(exc) == "operations_repair_merge_required":
             raise HTTPException(409, "operations_repair_merge_required") from None
+        if getattr(issued, "delivery_contract", None) is not None:
+            raise HTTPException(409, safe_code(str(exc).replace(" ", "_"))) from None
         raise HTTPException(404, "actions operation is not authorized") from None
 
 
 async def _require_shared_release_admission(
-    issued, binding, workflow, factory, execution, *, environment=None, initial=False, dispatch_revision=None, continuation_context=None
+    issued,
+    binding,
+    workflow,
+    factory,
+    execution,
+    *,
+    environment=None,
+    initial=False,
+    dispatch_revision=None,
+    continuation_context=None,
+    run_id=None,
+    run_attempt=None,
 ):
     from src.orchestration.accepted_node import accepted_node_contract
     from src.orchestration.deployment_manifest import EntryStatus, load_packaged_manifest
@@ -516,7 +597,7 @@ async def _require_shared_release_admission(
             if candidate_entries and not matching:
                 raise OperationRefusedError("operations release target changed")
             return
-        entry = load_packaged_manifest().entry(release.target)
+        entry = release_manifest(release, load_packaged_manifest).entry(release.target)
         if (
             contract.node.evidence_expectations != [f"runtime_verified:{release.component}"]
             or release.repository != binding.repo
@@ -530,6 +611,23 @@ async def _require_shared_release_admission(
             or entry.workflow.path != f".github/workflows/{workflow}"
         ):
             raise OperationRefusedError("operations release target changed")
+        if getattr(release, "delivery_contract", None) is not None:
+            from src.orchestration.generic_delivery_dispatch import reserve_dispatch
+
+            reservation = await reserve_dispatch(
+                session,
+                factory=factory,
+                node=node,
+                flow=flow,
+                contract=contract,
+                entry=entry,
+                binding=binding,
+                execution=execution,
+                run_id=run_id,
+                run_attempt=run_attempt,
+            )
+            await session.commit()
+            return reservation
         if foundation and entry.release_group is not None and environment == "dev" and (initial or continuation_context is not None):
             if not isinstance(dispatch_revision, str) or not re.fullmatch(r"[0-9a-f]{40}", dispatch_revision):
                 raise OperationRefusedError("shared release dispatch revision unavailable")
@@ -758,13 +856,19 @@ async def _capture_correlated_run(request, runtime, *, execution, binding, raw, 
     async def authorize():
         return await authority() if authority is not None else await _authority(request, runtime, mutate=True)
 
-    if (
-        execution.get("persona", {}).get("S") not in {"operations", "agent-codex-operations"}
-        or raw.get("status") != "completed"
-        or raw.get("conclusion") != "success"
-    ):
+    if execution.get("persona", {}).get("S") not in {"operations", "agent-codex-operations"} or raw.get("status") != "completed":
         return
-    issued, current_binding, current_execution = await authorize()
+    failed = raw.get("conclusion") in TERMINAL_WORKFLOW_FAILURES
+    if raw.get("conclusion") != "success" and not failed:
+        return
+    try:
+        issued, current_binding, current_execution = await authorize()
+    except OperationRefusedError:
+        if failed:
+            return  # A failed run remains readable while mutation authority is unavailable.
+        raise
+    if failed and getattr(issued, "delivery_contract", None) is None:
+        return
     pins = {key: execution.get(key, {}).get("S") for key in ("source_revision", "definition_revision", "default_branch")}
     workflow = str(raw.get("path", "")).removeprefix(".github/workflows/")
     if (
@@ -781,7 +885,7 @@ async def _capture_correlated_run(request, runtime, *, execution, binding, raw, 
         or raw["run_attempt"] < 1
     ):
         return
-    if raw["event"] == "push" and getattr(issued, "product_cases", "none") != "none":
+    if raw["event"] == "push" and (getattr(issued, "product_cases", "none") != "none" or getattr(issued, "delivery_contract", None) is not None):
         # The worker must be able to finish observing an automatic rollout before
         # dispatching its selected Product cases. A push cannot supply those
         # cases, but that makes it ineligible as evidence, not unreadable.
@@ -819,8 +923,13 @@ async def _capture_correlated_run(request, runtime, *, execution, binding, raw, 
         # A successful, correlated run is observed after operator deployment.
         # Approval inputs still refuse every worker dispatch/manual rerun.
         for_dispatch=False,
+        generic_delivery=getattr(issued, "delivery_contract", None) is not None,
     )
-    transport = await _evidence_transport(provider, binding, workflow=workflow, revision=pins["definition_revision"], token=token)
+    transport = (
+        "github-artifact"
+        if getattr(issued, "delivery_contract", None) is not None
+        else await _evidence_transport(provider, binding, workflow=workflow, revision=pins["definition_revision"], token=token)
+    )
     reference = None
     if transport == "s3-oidc-v1":
         observed = await _s3_context(provider, binding, raw, workflow=workflow, revision=head, environment=defaults.get("environment") or "dev")
@@ -853,6 +962,7 @@ async def _capture_correlated_run(request, runtime, *, execution, binding, raw, 
             product_cases=getattr(issued, "product_cases", "none"),
             proof_phase=getattr(issued, "proof_phase", "none"),
             source_revision=pins["source_revision"],
+            accepted_inputs=issued.delivery_contract.inputs if getattr(issued, "delivery_contract", None) is not None else None,
             adapter_stage=(
                 raw.get("event") == "workflow_dispatch"
                 and workflow == "tools-platform-deploy.yml"
@@ -887,6 +997,22 @@ async def _capture_correlated_run(request, runtime, *, execution, binding, raw, 
         )
         await session.commit()
     result = {"workflow_evidence_id": receipt_id}
+    if failed and receipt_id is not None:
+        from src.orchestration.generic_delivery_recovery import reconcile_failed_dispatch
+        from src.orchestration.validation_diagnostics import record_runtime_validation
+
+        reconciled = False
+        try:
+            async with get_session_factory()() as session:
+                reconciled = await reconcile_failed_dispatch(
+                    session, binding=binding, issued=issued, context_action_id=receipt_id, raw_run=raw, context=context
+                )
+                await session.commit()
+            code = "delivery_workflow_failed" if reconciled else "delivery_dispatch_reconciliation_required"
+        except CycleBlockedError as exc:
+            code = safe_code(exc.reason)
+        await record_runtime_validation(get_session_factory(), binding=binding, issued=issued, code=code, context_action_id=receipt_id)
+        return {**result, "runtime_evidence_id": None, "runtime_hold_reason": code, "dispatch_reconciled": reconciled}
     if receipt_id is not None:
         from src.orchestration.operations_runtime_evidence import verify_operations_runtime
 
@@ -909,7 +1035,13 @@ async def _capture_correlated_run(request, runtime, *, execution, binding, raw, 
             )
         except CycleBlockedError as exc:
             accepted_reasons = RUNTIME_HOLD_REASONS
-            result["runtime_hold_reason"] = exc.reason if exc.reason in accepted_reasons else "runtime_verification_unavailable"
+            result["runtime_hold_reason"] = (
+                safe_code(exc.reason)
+                if getattr(issued, "delivery_contract", None) is not None
+                else exc.reason
+                if exc.reason in accepted_reasons
+                else "runtime_verification_unavailable"
+            )
             # The worker only sees the hold reason inside a tool result; without this
             # line an operator diagnosing "exited without verified runtime evidence"
             # has no server-side trace of why runtime verification refused.

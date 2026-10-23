@@ -61,6 +61,7 @@ from pydantic_core import PydanticCustomError
 # evaluation-address keys to the same pattern without the two modules importing
 # each other; it is re-exported below so existing importers are unaffected.
 from .address import ADDRESS_PATTERN, split_address
+from .delivery_contract import DeliveryContract
 from .execution_policy import ExecutionPolicy
 from .executor_assignment import ExecutorAssignment, validate_executor
 from .models import NodeKind
@@ -145,10 +146,26 @@ class OperationalReleaseBinding(BaseModel):
     target: str = Field(min_length=1, max_length=128)
     component: str = Field(min_length=1, max_length=128)
     workflows: list[str] = Field(min_length=1, max_length=16)
+    delivery_contract: DeliveryContract | None = None
     product_cases: ProductCases = "none"
     proof_phase: Literal["none", "stage.identity-proof"] = "none"
     definition_predecessor: str | None = None
-    default_branch: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$")
+    default_branch: str = Field(min_length=1, max_length=255)
+
+    @field_validator("default_branch")
+    @classmethod
+    def valid_branch(cls, value):
+        if (
+            value.startswith(("-", "/"))
+            or value.endswith(("/", "."))
+            or ".." in value
+            or "@{" in value
+            or value == "@"
+            or re.search(r"[\x00-\x20\x7f~^:?*\[\\]", value)
+            or any(not part or part.startswith(".") or part.endswith(".lock") for part in value.split("/"))
+        ):
+            raise ValueError("invalid release branch")
+        return value
 
     @model_validator(mode="after")
     def unique_predecessors_and_workflows(self):
@@ -164,6 +181,10 @@ class OperationalReleaseBinding(BaseModel):
             raise ValueError("definition predecessor must name a release predecessor")
         if any(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*\.ya?ml", workflow) is None for workflow in self.workflows):
             raise ValueError("release workflows must be workflow filenames")
+        if self.delivery_contract is not None and (len(self.workflows) != 1 or self.product_cases != "none" or self.proof_phase != "none"):
+            raise ValueError("generic delivery requires one workflow and contract-owned checks")
+        if self.delivery_contract is not None and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", self.component) is None:
+            raise ValueError("generic delivery requires a bounded component identifier")
         if self.product_cases != "none":
             component, workflow = PRODUCT_CASE_BINDINGS[self.product_cases]
             if self.component != component or self.workflows != [workflow]:
@@ -175,6 +196,8 @@ class OperationalReleaseBinding(BaseModel):
     @model_serializer(mode="wrap")
     def _preserve_existing_bindings(self, handler):
         document = handler(self)
+        if self.delivery_contract is None:
+            document.pop("delivery_contract", None)
         if self.product_cases == "none":
             document.pop("product_cases", None)
         if self.proof_phase == "none":

@@ -1880,6 +1880,9 @@ async def _flow_graph_core(*, db: AsyncSession, current_user: TokenContext, flow
     # pull request a waiting story is waiting on and what is missing from it.
     bindings = await active_bindings_for_flow(db, org_id=current_user.org_id, flow_id=flow.id)
     executions_by_node = await current_executions(db, org_id=current_user.org_id, flow_id=flow.id)
+    from .validation_diagnostics import current_validation_checks, with_validation_checks
+
+    validation_checks = await current_validation_checks(db, org_id=current_user.org_id, executions=executions_by_node)
 
     # Keyed by address because that is what `get_flow_cost` returns them under.
     # Built once rather than searched per node: a linear scan inside the node loop
@@ -1901,11 +1904,14 @@ async def _flow_graph_core(*, db: AsyncSession, current_user: TokenContext, flow
     # sentence; a pending node with satisfied inputs is simply waiting on its
     # predecessors and reports nothing.
     unresolved_input_problems: dict[str, str] = {}
+    unresolved_input_names: dict[str, list[str]] = {}
     for node in nodes:
         if node.state in {"ready", "pending"} and node.kind in {"story", "eval"}:
-            problem = unresolved_required_inputs_problem(await unresolved_required_inputs(db, node))
+            missing = await unresolved_required_inputs(db, node)
+            problem = unresolved_required_inputs_problem(missing)
             if problem:
                 unresolved_input_problems[node.id] = problem
+                unresolved_input_names[node.id] = [item.name for item in missing]
 
     for node in nodes:
         address = f"{flow.slug}/{node.epic_ref}/{node.wave_ref}/{node.node_ref}"
@@ -2030,21 +2036,35 @@ async def _flow_graph_core(*, db: AsyncSession, current_user: TokenContext, flow
                 run_id=dispatch.get("run_id"),
                 issue_url=issue_url,
                 result_summary=result.get("evidence"),
-                delivery_progress=node_progress(
-                    node=node,
-                    binding=candidate if has_current_binding else None,
-                    dispatch=dispatch,
-                    result=result,
-                    execution=executions_by_node.get(node.id),
-                    policy_enabled=policy_inputs.policy is not None or policy_inputs.refusal is not None,
-                    plan_version=policy_inputs.plan_version,
-                    preserved_execution=is_preserved_execution(executions_by_node.get(node.id), preserved),
-                    policy_hash=policy_inputs.policy.policy_hash if policy_inputs.policy else None,
-                    admission_refusal=admission_refusals.get(node.id),
-                    evaluation_wait=evaluation_waits.get(node.id),
-                    repository_refusal=await current_diagnostic(db, node, repository_refusals.get(node.id), repository_observations.get(node.id)),
-                    developer_retry=developer_retries.get(node.id),
-                    observed_at=observed_at[node.id][1] if node.id in observed_at and observed_at[node.id][0] == node.attempts else None,
+                delivery_progress=with_validation_checks(
+                    node_progress(
+                        node=node,
+                        binding=candidate if has_current_binding else None,
+                        dispatch=dispatch,
+                        result=result,
+                        execution=executions_by_node.get(node.id),
+                        policy_enabled=policy_inputs.policy is not None or policy_inputs.refusal is not None,
+                        plan_version=policy_inputs.plan_version,
+                        preserved_execution=is_preserved_execution(executions_by_node.get(node.id), preserved),
+                        policy_hash=policy_inputs.policy.policy_hash if policy_inputs.policy else None,
+                        admission_refusal=admission_refusals.get(node.id),
+                        evaluation_wait=evaluation_waits.get(node.id),
+                        repository_refusal=await current_diagnostic(db, node, repository_refusals.get(node.id), repository_observations.get(node.id)),
+                        developer_retry=developer_retries.get(node.id),
+                        observed_at=observed_at[node.id][1] if node.id in observed_at and observed_at[node.id][0] == node.attempts else None,
+                    ),
+                    checks=(
+                        validation_checks.get(executions_by_node[node.id].id, [])
+                        if node.id in executions_by_node
+                        and executions_by_node[node.id].cycle == node.attempts
+                        and (
+                            executions_by_node[node.id].accepted_plan_version == policy_inputs.plan_version
+                            or is_preserved_execution(executions_by_node[node.id], preserved)
+                        )
+                        else []
+                    ),
+                    configuration_problem=unresolved_input_problems.get(node.id),
+                    required_input_names=unresolved_input_names.get(node.id, []),
                 ),
                 last_gate_decision=gate_decisions.get(node.id),
                 evaluation_waiver=waivers.get(node.id) if node.state == "waived" else None,

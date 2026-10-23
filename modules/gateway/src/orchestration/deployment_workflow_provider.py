@@ -60,6 +60,19 @@ def decode_workflow_content(record):
     return content
 
 
+def workflow_input_defaults(fields, *, generic_delivery=False):
+    """V2 uses GitHub boolean strings; preserve legacy evidence serialization."""
+    if not isinstance(fields, dict) or any(not isinstance(field, dict | type(None)) for field in fields.values()):
+        raise CycleBlockedError("deployment_workflow_inputs_invalid")
+    values = {}
+    for name, field in fields.items():
+        value = (field or {}).get("default", "")
+        if not isinstance(value, str | int | float | bool | type(None)):
+            raise CycleBlockedError("deployment_workflow_inputs_invalid")
+        values[name] = str(value).lower() if generic_delivery and isinstance(value, bool) else "" if value is None else str(value)
+    return values
+
+
 class WorkflowContext(BaseModel):
     """Provider-owned context artifact, authenticated by its run and definition."""
 
@@ -75,7 +88,7 @@ class WorkflowContext(BaseModel):
     region: str = Field(min_length=1, max_length=64)
     resource_kind: str = Field(min_length=1, max_length=64)
     resource_id: str = Field(min_length=1, max_length=512)
-    inputs: dict[str, str] = Field(max_length=20)
+    inputs: dict[str, str] = Field(max_length=36)
     correlation: str = Field(max_length=64)
 
 
@@ -203,7 +216,7 @@ class WorkflowProvider:
                 raise CycleBlockedError("deployment_workflow_definition_unverifiable") from None
         return blobs[0] == blobs[1]
 
-    async def definition(self, binding, workflow, source_revision, *, for_dispatch=True):
+    async def definition(self, binding, workflow, source_revision, *, for_dispatch=True, generic_delivery=False):
         import yaml
 
         repository = (await self.request(binding, "GET", f"/repos/{binding.repo}")).json()
@@ -246,9 +259,9 @@ class WorkflowProvider:
         dispatch = events.get("workflow_dispatch") if isinstance(events, dict) else None
         dispatchable = isinstance(events, dict) and "workflow_dispatch" in events
         fields = (dispatch or {}).get("inputs", {}) if isinstance(dispatch, dict) or dispatch is None else {}
-        defaults = {name: str((field or {}).get("default", "")) for name, field in fields.items()}
+        defaults = workflow_input_defaults(fields, generic_delivery=generic_delivery)
         caller_path, caller_blob = None, None
-        if workflow.path == ".github/workflows/run-gateway-migrations.yml":
+        if not generic_delivery and workflow.path == ".github/workflows/run-gateway-migrations.yml":
             # A reusable workflow's artifact shares the caller run. Pin the one
             # supported caller too, so another workflow cannot forge its context.
             from dataclasses import replace

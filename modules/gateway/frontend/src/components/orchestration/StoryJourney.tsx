@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom';
 import type { DeliveryProgress, GraphNode } from '@/types/orchestration';
 import { storyJourney } from '@/utils/storyJourney';
+import { DeliveryChecks } from './DeliveryChecks';
 
 const stageLabels: Record<string, string> = {
   development: 'Development', delivering: 'Development', repair: 'Repairs', repairing: 'Repairs',
@@ -40,26 +41,34 @@ function words(value: string) {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 function DeliveryDiagnosis({ progress }: { progress: DeliveryProgress }) {
+  const checks = progress.validations ?? [];
+  const hasAttention = checks.some(check => check.status !== 'passed');
   const blockers = progress.blockers.filter(code => code !== 'automation_not_configured');
   return (
     <section aria-label="Current delivery status" className="mt-2 rounded border border-gray-200 p-2 text-xs dark:border-gray-700">
-      <p>{progress.detail}</p>
+      {!hasAttention && <p>{progress.detail}</p>}
+      <DeliveryChecks checks={checks} />
       <dl className="mt-2 space-y-1">
         {progress.actor !== 'none' && <div><dt className="inline font-medium">Responsible: </dt><dd className="inline">{words(progress.actor)}</dd></div>}
-        {blockers.length > 0 && <div><dt className="font-medium">Blockers</dt><dd><ul className="list-disc pl-4">
+        {!checks.length && blockers.length > 0 && <div><dt className="font-medium">Blockers</dt><dd><ul className="list-disc pl-4">
           {blockers.map(code => <li key={code}>{blockerLabels[code] ?? words(code)}</li>)}
         </ul></dd></div>}
-        {progress.next_action && <div><dt className="inline font-medium">Next action: </dt><dd className="inline">{progress.next_action}</dd></div>}
+        {!hasAttention && progress.next_action && <div><dt className="inline font-medium">Next action: </dt><dd className="inline">{progress.next_action}</dd></div>}
+      </dl>
+      <details open={checks.length === 0} className="mt-2 text-gray-500 dark:text-gray-400">
+        <summary className="cursor-pointer py-1">Timing and automation</summary>
+        <dl className="mt-1 space-y-1">
         {progress.scheduled_action && progress.next_check_at ? <div>
           <dt className="inline font-medium">Scheduled check: </dt><dd className="inline">{progress.scheduled_action} · <time dateTime={progress.next_check_at}>{new Date(progress.next_check_at).toLocaleString()}</time></dd>
         </div> : !quietAutomation.has(progress.automation) && <div><dt className="inline font-medium">Schedule: </dt><dd className="inline">No automatic action is scheduled.</dd></div>}
         {progress.observed_at && <div><dt className="inline font-medium">Evidence recorded: </dt><dd className="inline"><time dateTime={progress.observed_at}>{new Date(progress.observed_at).toLocaleString()}</time></dd></div>}
-      </dl>
+        </dl>
       {automationNotes[progress.automation] && (
         <p className={automationNotes[progress.automation].tone === 'amber' ? 'mt-2 text-amber-700 dark:text-amber-300' : 'mt-2 text-gray-600 dark:text-gray-400'}>
           {automationNotes[progress.automation].text}
         </p>
       )}
+      </details>
     </section>
   );
 }
@@ -85,7 +94,8 @@ export function StoryJourney({ node, execution }: { node: GraphNode; execution?:
         {progress?.blocker === 'budget_exhausted' ? `${stageLabels[progress.stage] ?? words(progress.stage)} blocked by budget` : progress ? stageLabels[progress.stage] ?? words(progress.stage) : headline}
       </p>
       {progress && <DeliveryDiagnosis progress={progress} />}
-      <ol aria-label="Story journey" className="mt-3 space-y-2 border-l border-gray-200 pl-3 dark:border-gray-700">
+      {node.executor?.role === 'operate' && node.run_id && <Link to={`/activity?id=${encodeURIComponent(node.run_id)}`} className="mt-2 inline-block text-xs text-blue-600 underline dark:text-blue-400">View operations run</Link>}
+      {node.executor?.role !== 'operate' && <ol aria-label="Story journey" className="mt-3 space-y-2 border-l border-gray-200 pl-3 dark:border-gray-700">
         {steps.map(step => (
           <li key={step.id} aria-current={step.progress === 'current' || (step.id === 'merged' && node.state === 'passed') ? 'step' : undefined}
             data-stage={step.id} data-progress={step.progress} className="relative text-xs">
@@ -116,9 +126,9 @@ export function StoryJourney({ node, execution }: { node: GraphNode; execution?:
             <span className="block text-gray-600 dark:text-gray-400">{step.detail}</span>
           </li>
         ))}
-      </ol>
+      </ol>}
       {!progress && node.binding_hold && <p className="mt-1 text-sm text-amber-700 dark:text-amber-300">{node.binding_hold}</p>}
-      {historyNote && <p className="mt-2 text-xs text-gray-500 dark:text-gray-400">{historyNote}</p>}
+      {node.executor?.role !== 'operate' && historyNote && <p className="mt-2 text-xs text-gray-500 dark:text-gray-400">{historyNote}</p>}
       {execution}
     </div>
   );

@@ -7,6 +7,7 @@ import io
 import zipfile
 from datetime import UTC, datetime, timedelta
 
+from .delivery_contract import WorkflowDeliveryEvidence
 from .deployment_runtime_contract import ReleaseArtifact
 from .deployment_workflow_provider import MAX_ARCHIVE_BYTES, MAX_CONTEXT_BYTES, WorkflowProvider
 from .review_cycle import CycleBlockedError
@@ -27,8 +28,11 @@ class ReleaseProvider(WorkflowProvider):
         if compared.get("status") != "behind" or compared.get("merge_base_commit", {}).get("sha") != source:
             raise CycleBlockedError("deployment_newer_release_does_not_contain_merge")
 
-    async def release(self, binding, run, component):
+    async def release(self, binding, run, component, *, delivery_contract=None):
         context = run.context
+        evidence_type = WorkflowDeliveryEvidence if delivery_contract is not None else ReleaseArtifact
+        if delivery_contract is not None and getattr(run, "artifact_ref", None) is not None:
+            raise CycleBlockedError("delivery_evidence_transport_unsupported")
         if getattr(run, "artifact_ref", None) is not None:
             result = await self.s3_evidence(
                 account=context.account_id,
@@ -46,9 +50,13 @@ class ReleaseProvider(WorkflowProvider):
             if result is None:
                 raise CycleBlockedError("deployment_release_artifact_missing_or_ambiguous")
             payload, digest, reference = result
-            release = ReleaseArtifact.model_validate_json(payload)
+            release = evidence_type.model_validate_json(payload)
         else:
-            name = f"adp-release-{component}-{run.run_attempt}"
+            name = (
+                f"{delivery_contract.evidence_artifact}-{run.run_attempt}"
+                if delivery_contract is not None
+                else f"adp-release-{component}-{run.run_attempt}"
+            )
             rows = await self.pages(binding, f"/repos/{binding.repo}/actions/runs/{run.run_id}/artifacts", "artifacts")
             matches = [row for row in rows if row.get("name") == name and not row.get("expired")]
             if len(matches) != 1:
@@ -62,9 +70,13 @@ class ReleaseProvider(WorkflowProvider):
                 raise CycleBlockedError("deployment_release_artifact_digest_mismatch")
             with zipfile.ZipFile(io.BytesIO(response.content)) as zipped:
                 entries = zipped.infolist()
-                if len(entries) != 1 or entries[0].filename != "release.json" or entries[0].file_size > MAX_CONTEXT_BYTES:
+                if (
+                    len(entries) != 1
+                    or entries[0].filename != ("delivery.json" if delivery_contract is not None else "release.json")
+                    or entries[0].file_size > MAX_CONTEXT_BYTES
+                ):
                     raise CycleBlockedError("deployment_release_archive_invalid")
-                release = ReleaseArtifact.model_validate_json(zipped.read(entries[0]))
+                release = evidence_type.model_validate_json(zipped.read(entries[0]))
             reference = f"github/actions/runs/{run.run_id}/artifacts/{int(artifact['id'])}"
         context = run.context
         fields = (

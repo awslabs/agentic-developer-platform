@@ -23,6 +23,7 @@
 import { DISPLAY_STATES, toDisplayState, isCurrentPosition } from '@/utils/nodeState';
 import { CostFigureDisplay } from './CostFigureDisplay';
 import { StoryJourney } from './StoryJourney';
+import { DeliveryChecks } from './DeliveryChecks';
 import type { GraphNode } from '@/types/orchestration';
 import { Link } from 'react-router-dom';
 
@@ -175,9 +176,10 @@ export function NodeChip({ node, blockedBy = [], dependencies, dependencyWaveTit
               {node.readiness_hold && <p>Execution hold: {{ amendment_issue_link_unconfirmed: 'native epic link unconfirmed', repository_verification_pending: 'repository verification pending', repository_execution_withheld: 'compatible execution readers not enabled' }[node.readiness_hold] ?? node.readiness_hold}</p>}
             </div>
           )}
+          {node.kind !== 'story' && !!node.delivery_progress?.validations?.length && <DeliveryChecks checks={node.delivery_progress.validations} />}
           {node.kind === 'story' && <StoryJourney node={node} execution={execution} />}
           {node.kind === 'story' && activityStatus && <p className="mt-1 text-xs text-gray-600 dark:text-gray-400">{activityStatus}</p>}
-          {node.configuration_problem && !evaluationHold && <p className="mt-1 text-sm text-amber-700">{node.configuration_problem}</p>}
+          {node.configuration_problem && !evaluationHold && !node.delivery_progress?.validations?.some(check => check.code === 'required_inputs_unavailable') && <p className="mt-1 text-sm text-amber-700">{node.configuration_problem}</p>}
           {resultSummary && !node.binding_hold && !node.delivery_progress && <p className="mt-1 text-sm">{resultSummary}</p>}
           <div className="mt-1 flex flex-wrap gap-3 text-xs">
             {node.issue_url && (

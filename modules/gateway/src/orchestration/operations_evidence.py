@@ -8,6 +8,7 @@ from pydantic import ValidationError
 from sqlalchemy import select
 
 from .accepted_node import accepted_node_contract, operational_revision_inputs
+from .delivery_contract import receipt_matches_contract
 from .deployment_manifest import EntryStatus, ManifestError, PhysicalTarget, TargetEvidence, load_packaged_manifest
 from .deployment_runtime_contract import DeploymentReceipt
 from .developer_personas import operations_executor_enabled
@@ -255,7 +256,8 @@ async def observed_operations_evidence(session, node, dispatch, *, expected=None
         except ValidationError:
             continue
         if (
-            action.kind != "deployment_verification"
+            not receipt_matches_contract(receipt, getattr(contract.node, "operational_release_binding", None))
+            or action.kind != "deployment_verification"
             or action.receipt_ref != action.operation_key
             or receipt.org_id != node.org_id
             or receipt.flow_id != node.flow_id
@@ -338,7 +340,7 @@ async def observed_operations_evidence(session, node, dispatch, *, expected=None
             ):
                 continue
         flow = await session.get(OrchestrationFlow, node.flow_id)
-        if node.wave_ref == "w03b-foundation-release":
+        if node.wave_ref == "w03b-foundation-release" and getattr(contract.node.operational_release_binding, "delivery_contract", None) is None:
             if (
                 flow is None
                 or flow.slug != "atlassian-adapters-8445-parallel"

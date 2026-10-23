@@ -208,7 +208,18 @@ export interface StoryExecution {
   history_complete: boolean;
 }
 
+export interface ValidationCheck {
+  code: string;
+  status: 'passed' | 'failed' | 'waiting';
+  label: string;
+  detail: string;
+  technical_detail?: string | null;
+  next_action?: string | null;
+  observed_at?: string | null;
+}
+
 export interface DeliveryProgress {
+  validations?: ValidationCheck[];
   required_input?: string | null;
   stage: string;
   actor: string;

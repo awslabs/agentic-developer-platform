@@ -411,6 +411,21 @@ async def test_reusable_migration_context_requires_pinned_parent_and_reference(p
     assert (await observe(ctx))[0] is None
 
 
+async def test_product_owned_workflow_name_does_not_select_a_platform_caller(provider):
+    workflow = replace(provider.workflow, path=".github/workflows/run-gateway-migrations.yml")
+    provider.calls.clear()
+    definition = await provider.provider.definition(provider.binding, workflow, SOURCE, for_dispatch=False, generic_delivery=True)
+    assert definition.caller_path is None
+    assert not any(path.endswith("/gateway-deploy.yml") for _, path in provider.calls)
+
+
+@pytest.mark.parametrize("generic_delivery,expected", [(True, "false"), (False, "False")])
+async def test_workflow_boolean_defaults_preserve_the_evidence_protocol(provider, monkeypatch, generic_delivery, expected):
+    monkeypatch.setattr(__import__(__name__, fromlist=["YAML"]), "YAML", YAML + b"      dry_run:\n        type: boolean\n        default: false\n")
+    definition = await provider.provider.definition(provider.binding, provider.workflow, SOURCE, generic_delivery=generic_delivery)
+    assert definition.defaults["dry_run"] == expected
+
+
 async def test_automatic_run_may_use_approved_default_connection_inputs(provider):
     ctx = provider
     ctx.definition = replace(ctx.definition, defaults={**ctx.definition.defaults, "customer_account_id": ""})

@@ -1045,3 +1045,44 @@ async def test_settled_release_retries_with_identical_pins(  # noqa: F811
         )
         == second["orchestration"]["deployment_revisions"]
     )
+
+
+@pytest.mark.parametrize(
+    "component,workflow,check",
+    [
+        ("payments-api", "ship-payments.yml", "api-smoke"),
+        ("stock-worker", "publish-stock.yml", "cli-roundtrip"),
+    ],
+)
+async def test_generic_release_resolves_without_packaged_product_manifest(session, monkeypatch, governed_work_ownership, component, workflow, check):  # noqa: F811
+    from src.orchestration.delivery_contract import DeliveryContract
+
+    delivery = DeliveryContract(
+        schema_version=2,
+        connection_id="conn-1",
+        resource_kind="service",
+        resource_id=f"test/{component}",
+        baseline_revision=BASELINE,
+        definition_revision=DEFINITION,
+        workflow_inputs={"suite": check},
+        required_checks=[check],
+    )
+
+    async def configure(flow, node, plan, manifest, provider):
+        document = copy.deepcopy(plan.plan_document)
+        step = document["nodes"][-1]
+        step["operational_release_binding"].update(component=component, workflows=[workflow], delivery_contract=delivery.model_dump(mode="json"))
+        step["required_inputs"][0]["source"] = f"deployment_workflow:{workflow}"
+        step["evidence_expectations"] = [f"runtime_verified:{component}"]
+        plan.plan_document = document
+        monkeypatch.setattr(
+            "src.orchestration.operations_release_resolution.load_packaged_manifest", lambda: pytest.fail("global product manifest loaded")
+        )
+
+    scenario = await _dispatched_release(session, monkeypatch, prepare_release=configure)
+    envelope = scenario.first_pass.pending[0].envelope
+    record = envelope["orchestration"]["release_binding"]
+    assert record["component"] == component and record["workflow"] == f".github/workflows/{workflow}"
+    assert record["delivery_contract_digest"] == delivery.digest
+    assert record["resource_id"] == f"test/{component}"
+    assert scenario.provider.definition.await_args.kwargs["generic_delivery"] is True

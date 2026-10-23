@@ -7,11 +7,13 @@ from sqlalchemy import select
 
 from .execution_state import TERMINAL_EXECUTION_STATUSES
 from .models import OrchestrationExecution
+from .validation_diagnostics import ValidationCheck, check_result, safe_code
 
 
 class DeliveryProgress(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    validations: list[ValidationCheck] = Field(default_factory=list)
     stage: str
     actor: str
     detail: str
@@ -90,12 +92,22 @@ def _admission_progress(node, plan_version, policy_hash, refusal):
         or refusal["accepted_plan_version"] != plan_version
         or refusal.get("policy_hash") != policy_hash
         or not isinstance(refusal.get("block_code"), str)
-        or not recognized_code(refusal["block_code"])
+        or safe_code(refusal["block_code"]) != refusal["block_code"]
     ):
         return None
     code = refusal["block_code"]
     owner, detail, action = description(code)
+    checks = []
+    if not recognized_code(code):
+        unknown = check_result(code, observed_at=refusal.get("observed_at"))
+        checks.append(unknown)
+        detail, action = unknown.detail, unknown.next_action
+    if code == "operations_release_unverified" and safe_code(refusal.get("detail")) != "validation_unavailable":
+        underlying = check_result(refusal["detail"], observed_at=refusal.get("observed_at"))
+        checks.append(underlying)
+        detail, action = underlying.detail, underlying.next_action
     return DeliveryProgress(
+        validations=checks,
         stage="admission",
         actor=owner,
         blocker=code,
