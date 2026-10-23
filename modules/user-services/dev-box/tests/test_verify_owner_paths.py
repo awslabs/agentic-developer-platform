@@ -209,3 +209,31 @@ def test_replace_retries_while_the_stopped_box_is_still_verifying(monkeypatch):
     module.operation(http, 'box-1', 'replace', lambda predicate, timeout=600, interval=5: predicate())
     assert len(attempts) == 3
     assert module.failure_reason(module._base.ApiError(409, {})) == 'ApiError 409'
+
+
+def test_enrolment_waits_for_the_new_generation_host_key(monkeypatch):
+    import importlib.util, pathlib, base64
+    spec = importlib.util.spec_from_file_location('owner_paths', pathlib.Path(__file__).resolve().parents[1] / 'scripts' / 'verify-owner-paths.py')
+    module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
+    monkeypatch.setattr(module.time, 'sleep', lambda s: None)
+    monkeypatch.setattr(module.subprocess, 'run', lambda *a, **k: type('R', (), {'returncode': 0, 'stdout': b'x' * 384})())
+    monkeypatch.setattr(module.os, 'memfd_create', lambda *a, **k: 0)
+    monkeypatch.setattr(module.os, 'write', lambda *a, **k: None)
+    monkeypatch.setattr(module.os, 'close', lambda *a, **k: None)
+    pem = b'-----BEGIN PUBLIC KEY-----\nabc\n-----END PUBLIC KEY-----\n'
+    import hashlib
+    key = {'generation': 2, 'public_key_b64': base64.b64encode(pem).decode(), 'public_key_digest': hashlib.sha256(pem).hexdigest()}
+    reads = []
+    def http(method, path, body=None, headers=None):
+        if path.endswith('/host-enrollment-key'):
+            reads.append(path)
+            if len(reads) < 3:
+                raise module._base.ApiError(409, {'detail': 'Current host key is not available'})
+            return 200, key
+        if path.endswith('/host-enrollment') and method == 'POST':
+            return 201, {'challenge': 'c' * 40, 'device_id': 'd' * 36}
+        if path.endswith('/sealed'):
+            return 202, {'status': 'pending'}
+        raise AssertionError((method, path))
+    module.enroll(http, 'box-1', 2)
+    assert len(reads) == 3

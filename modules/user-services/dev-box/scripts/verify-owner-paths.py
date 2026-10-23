@@ -63,7 +63,20 @@ def operation(http, box_id, action, wait):
 
 def enroll(http, box_id, generation):
     endpoint = f'/cloud-desktops/{box_id}/host-enrollment'
-    _, key = http('GET', endpoint + '-key')
+    # The new machine publishes its host key only once its bootstrap has run; until then the key
+    # endpoint answers 409 "Current host key is not available" (dev 2026-10-23: ~1-2 min after
+    # "running"). Poll it like the owner's page does, bounded.
+    deadline = time.monotonic() + 420
+    while True:
+        try:
+            _, key = http('GET', endpoint + '-key')
+            if key.get('generation') == generation:
+                break
+            check(time.monotonic() < deadline, 'host key for the new generation not published')
+        except _base.ApiError as error:
+            if error.status != 409 or time.monotonic() >= deadline:
+                raise
+        time.sleep(10)
     pem = base64.b64decode(key['public_key_b64'], validate=True)
     check(key['generation'] == generation and hashlib.sha256(pem).hexdigest() == key['public_key_digest'], 'host key changed')
     check(pem.startswith(b'-----BEGIN PUBLIC KEY-----\n') and pem.endswith(b'-----END PUBLIC KEY-----\n'), 'invalid host key')
