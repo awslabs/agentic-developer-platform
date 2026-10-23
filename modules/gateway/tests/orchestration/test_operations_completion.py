@@ -252,6 +252,7 @@ async def test_operations_completion_is_atomic_and_fenced(cycle, monkeypatch, ca
                 settled = await db.get(OrchestrationAction, native.id)
                 lease = await db.scalar(select(OrchestrationEnvironmentLease))
                 assert settled.status == "succeeded" and settled.receipt_ref == "runtime:verified"
+                assert settled.observed_at is not None
                 assert settled.detail == native.detail
                 assert lease.state == "free" and lease.release_reason == "completed"
                 assert lease.reconciled_terminal_evidence == "runtime:verified"
@@ -272,4 +273,5 @@ async def test_operations_completion_is_atomic_and_fenced(cycle, monkeypatch, ca
                 unsettled = await db.get(OrchestrationAction, native.id)
                 lease = await db.scalar(select(OrchestrationEnvironmentLease))
                 assert unsettled.status == native_status and unsettled.receipt_ref is None
+                assert unsettled.observed_at is None
                 assert lease.state == "held" and lease.release_reason is None

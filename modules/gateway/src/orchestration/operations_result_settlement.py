@@ -1,5 +1,7 @@
 """Close the exact native dispatch proved by the operations runtime verifier."""
 
+from src.shared.models.base import utcnow
+
 from .environment_leases import LeaseHolder, ReleaseReason, release_lease
 from .models import OrchestrationAction
 
@@ -37,4 +39,5 @@ async def settle_native_release(session, *, execution, run_id, verified):
     if not handed.applied:
         raise ValueError("verified native release lease settlement refused")
     action.status = "succeeded"
+    action.observed_at = utcnow()
     action.receipt_ref = verified["runtime_evidence_id"]
