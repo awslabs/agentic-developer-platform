@@ -31,7 +31,13 @@ def projection_sql(*, dispatch_only: bool = False, dialect: str = "postgresql") 
     common = "org_id = :org_id AND flow_id = :flow_id AND node_id = selected.node_id"
     selectors = [("categories", f"{CATEGORY} = category.value AND {CATEGORY} IS NOT NULL")]
     if not dispatch_only:
-        selectors.extend([(None, OBSERVATION), ("clearers", f"{CLEARER} = category.value AND {CLEARER} IS NOT NULL")])
+        selectors.extend(
+            [
+                (None, OBSERVATION),
+                (None, "kind = 'external_completion_accepted' AND actor_kind = 'human'"),
+                ("clearers", f"{CLEARER} = category.value AND {CLEARER} IS NOT NULL"),
+            ]
+        )
     postgres = dialect == "postgresql"
     selected = "json_array_elements_text(CAST(:node_ids AS json))" if postgres else "value"
     source = "" if postgres else " FROM json_each(:node_ids)"

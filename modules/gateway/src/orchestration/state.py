@@ -177,6 +177,7 @@ def transition(
     stalled_review_authorized: bool = False,
     developer_retry_authorized: bool = False,
     operations_retry_authorized: bool = False,
+    external_completion_authorized: bool = False,
 ) -> TransitionResult:
     """Guard one node state change. Every engine state change goes through here.
 
@@ -210,6 +211,17 @@ def transition(
     actor_kind = ActorKind(actor_kind)
 
     permitted_actors = LEGAL_TRANSITIONS[from_state].get(to_state)
+
+    # An owner may accept separately verified work after the assigned worker has
+    # exited. Only the snapshot-checked external-completion control supplies this
+    # proof; ordinary resume, service callers and human gates keep their rules.
+    if (
+        external_completion_authorized
+        and actor_kind is ActorKind.HUMAN
+        and from_state in {NodeState.READY, NodeState.FAILED}
+        and to_state is NodeState.PASSED
+    ):
+        permitted_actors = _HUMAN_ONLY
 
     if permitted_actors is None:
         return TransitionResult(
