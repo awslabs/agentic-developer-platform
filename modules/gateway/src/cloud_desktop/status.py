@@ -63,6 +63,12 @@ async def infrastructure_status(db, box):
             DevBoxPolicy.deployment_id == identity[2],
         )
     )
+    if any(resource.resource_kind == "snapshot" and resource.deletion_state != "verified_deleted" for resource in resources):
+        unknown = unknown or (
+            policy is None
+            or policy.snapshot_gb_hour_rate_usd is None
+            or any(resource.size_gb is None for resource in retained if resource.resource_kind == "snapshot")
+        )
     pending = sum(
         resource.retention_state == "delete_requested"
         or resource.deletion_state == "deleting"
@@ -80,6 +86,14 @@ async def infrastructure_status(db, box):
             "estimated_cost_usd": str(sum((item.cost_usd for item in records if not item.reconciled), Decimal(0))),
             "covered_until": max((item.interval_end for item in records), default=None),
         }
+        if kind == "snapshot":
+            active = [resource for resource in retained if resource.resource_kind == "snapshot"]
+            breakdown[kind]["storage_gb"] = (
+                sum(resource.size_gb for resource in active) if all(resource.size_gb is not None for resource in active) else None
+            )
+            breakdown[kind]["rate_usd_per_gb_hour"] = (
+                str(policy.snapshot_gb_hour_rate_usd) if policy and policy.snapshot_gb_hour_rate_usd is not None else None
+            )
     return {
         "known_cost_usd": str(estimates + reconciled),
         "estimated_cost_usd": str(estimates),

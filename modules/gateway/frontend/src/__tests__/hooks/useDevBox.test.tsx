@@ -380,3 +380,12 @@ it('names the host readiness refusal the controller recorded, and stays silent o
     .toBe('This machine runs a different Crew release than its record says. Replace the box to update it; the controller keeps retrying meanwhile.');
   expect(hostReadinessSentence({ host_readiness_refusal: 'host_refused:CrewReceiptMissing' })).toContain('never installed');
 });
+
+it('shows snapshot storage GB, rate and cost without claiming incremental billing precision', () => {
+  const snapshotCost = { ...cost, retained_resources: [{ kind: 'snapshot', size_gb: 40 }],
+    by_kind: { snapshot: { storage_gb: 40, rate_usd_per_gb_hour: '0.000070', known_cost_usd: '0.067200' } } };
+  expect(costSummary(snapshotCost)).toContain('Snapshot storage estimate: 40 GB; $0.000070/GB-hour; reported snapshot cost $0.067200.');
+  const unknownCost = { ...snapshotCost, by_kind: { snapshot: { ...snapshotCost.by_kind.snapshot, storage_gb: null, rate_usd_per_gb_hour: null } } };
+  expect(costSummary(unknownCost)).toContain('Snapshot storage estimate: unknown GB; rate unavailable;');
+  expect(costSummary(unknownCost)).not.toContain('$null');
+});

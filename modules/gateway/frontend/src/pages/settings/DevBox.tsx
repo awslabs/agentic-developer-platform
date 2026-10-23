@@ -31,6 +31,8 @@ import ConnectSsh from '@/components/devbox/ConnectSsh';
 import ContextBackups from '@/components/devbox/ContextBackups';
 import Lifecycle from '@/components/devbox/Lifecycle';
 import ReleaseDialog from '@/components/devbox/ReleaseDialog';
+import WorkspaceSnapshots from '@/components/devbox/WorkspaceSnapshots';
+import type { SnapshotSummary } from '@/components/devbox/WorkspaceSnapshots';
 import { useAuth } from '@/hooks/useAuth';
 import { useFeatures } from '@/hooks/useFeatures';
 import { CREW_TARGET_SENTENCE, boxState, costSummary, describeFailure, useDevBox, type WorkspaceRetention, hostReadinessSentence } from '@/hooks/useDevBox';
@@ -48,6 +50,8 @@ export default function DevBoxPage() {
   const { box, cost, policy, resources, phase, failure, timeline, loading, busy, crewTarget } = devBox;
   const [showSsh, setShowSsh] = useState(false);
   const [releasing, setReleasing] = useState(false);
+  const [snapshots, setSnapshots] = useState<SnapshotSummary[]>([]);
+  const [selectedSnapshot, setSelectedSnapshot] = useState('');
   /** The interstitial href the browser refused to open (a blocker that ignores the click); shown as a link. */
   const [blockedHref, setBlockedHref] = useState<string | null>(null);
   /** Set while a tab opened from here is connecting; drives the watch below and the status line. */
@@ -62,6 +66,7 @@ export default function DevBoxPage() {
   const isAdmin = hasRole(AdminRole.PLATFORM_ADMIN) || hasRole(AdminRole.ORG_ADMIN);
   const denied = !box && policy !== null && !policy.admission_allowed;
   const failureText = describeFailure(failure);
+  const availableSnapshot = snapshots.some(snapshot => snapshot.state === 'present' && snapshot.snapshot_id === selectedSnapshot) ? selectedSnapshot : undefined;
 
   const primaryLabel = !box ? 'Provision and open my Dev Box' : stopped ? 'Start and open my Dev Box' : 'Open my Dev Box';
   const primaryAvailable = !loading && !denied && state !== 'failed' && (box !== null || policy?.admission_allowed === true);
@@ -139,10 +144,22 @@ export default function DevBoxPage() {
         {running && <Button type="button" variant="secondary" aria-expanded={showSsh} onClick={() => setShowSsh(value => !value)}>Connect via SSH</Button>}
         {running && <Button type="button" variant="outline" disabled={busy} onClick={() => void devBox.act('stop')}>Stop</Button>}
         {running && <Button type="button" variant="outline" disabled title="Stop the box first: replacement requires a stopped, verified workspace.">Replace</Button>}
-        {stopped && <Button type="button" variant="outline" disabled={busy} onClick={() => void devBox.act('replace')}>Replace</Button>}
+        {stopped && <Button type="button" variant="outline" disabled={busy} onClick={() => void devBox.act('replace', undefined, availableSnapshot)}>Replace</Button>}
         {transitioning && <Button type="button" variant="secondary" disabled={busy} onClick={() => void devBox.refresh()}>Refresh</Button>}
         {(running || stopped || state === 'failed') && <Button type="button" variant="danger" disabled={busy} onClick={() => setReleasing(true)}>Release</Button>}
       </section>}
+      {stopped && snapshots.some(snapshot => snapshot.state === 'present') && <label className="mt-2 block text-sm">
+        Restore workspace during Replace
+        <select className="ml-2 rounded border border-gray-300 p-1 dark:border-gray-600" value={availableSnapshot ?? ''}
+          disabled={busy} onChange={event => setSelectedSnapshot(event.target.value)}>
+          <option value="">Keep current workspace (ordinary Replace)</option>
+          {snapshots.filter(snapshot => snapshot.state === 'present').map(snapshot => <option key={snapshot.snapshot_id} value={snapshot.snapshot_id}>
+            {snapshot.created_at && !Number.isNaN(Date.parse(snapshot.created_at))
+              ? new Date(snapshot.created_at).toLocaleString() : 'Creation time unavailable'}
+            {' — '}{snapshot.size_gb == null ? 'Size unavailable' : `${snapshot.size_gb} GB`}
+          </option>)}
+        </select>
+      </label>}
       {transitioning && box && <p role="status" className="mt-2 text-sm" data-testid="transitioning">
         The controller is moving this box ({box.status}, observed {box.observed_state}{box.desired_state ? `, wanted ${box.desired_state}` : ''}). Actions return once the state is verified.
       </p>}
@@ -152,6 +169,7 @@ export default function DevBoxPage() {
     </>}
 
     <ContextBackups />
+    <WorkspaceSnapshots desktopId={box?.desktop_id ?? null} onSnapshotsChange={setSnapshots} />
 
     {isAdmin && (box || policy) && <section aria-label="Release values" className="mt-8 border-t pt-4 text-sm">
       <h2 className="font-semibold">Release values (read-only)</h2>

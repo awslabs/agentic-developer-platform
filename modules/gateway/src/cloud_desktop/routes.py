@@ -64,6 +64,12 @@ class ReleaseRequest(BaseModel):
     workspace_retention: Literal["retain", "delete"]
 
 
+class ReplaceRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    snapshot_id: str = Field(pattern=r"^snap-(?:[0-9a-f]{8}|[0-9a-f]{17})$")
+
+
 class ActivityRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -238,7 +244,7 @@ async def owned_box(db: AsyncSession, desktop_id: str, user_id: str, org_id: str
 
 
 async def save_operation(
-    db: AsyncSession, box: DevBox, action: str, key: str, request_digest: str, retention_choice: str | None = None
+    db: AsyncSession, box: DevBox, action: str, key: str, request_digest: str, retention_choice: str | None = None, snapshot_id: str | None = None
 ) -> DevBoxOperation:
     operation_id = new_uuid()
     operation = DevBoxOperation(
@@ -256,6 +262,8 @@ async def save_operation(
     try:
         await db.flush()
         db.add(DevBoxEvent(id=new_uuid(), **scope(box), operation_id=operation.id, event_type=f"{action}_admitted"))
+        if snapshot_id is not None:
+            db.add(DevBoxEvent(id=new_uuid(), **scope(box), operation_id=operation.id, event_type=f"restore:{snapshot_id}"))
         await db.commit()
     except IntegrityError:
         await db.rollback()
@@ -938,7 +946,7 @@ async def report_activity(
 async def change_state(
     desktop_id: str,
     action: Literal["start", "stop", "replace", "release"],
-    request: ReleaseRequest | None = Body(default=None),
+    request: ReleaseRequest | ReplaceRequest | None = Body(default=None),
     idempotency_key: str = Header(min_length=1, max_length=128),
     context: TokenContext = Depends(get_current_user_context),
     db: AsyncSession = Depends(get_db),
@@ -947,10 +955,12 @@ async def change_state(
     user_id = await owner(db, context)
     policy = await policy_for_update(db, context.org_id, deployment) if action in ("start", "replace") else None
     box = await owned_box(db, desktop_id, user_id, context.org_id, deployment, lock=True)
-    if action == "release" and request is None:
+    if action == "release" and not isinstance(request, ReleaseRequest):
         raise HTTPException(422, "An explicit workspace retention choice is required")
-    if action != "release" and request is not None:
-        raise HTTPException(422, "Retention choice is only valid for release")
+    if action == "replace" and request is not None and not isinstance(request, ReplaceRequest):
+        raise HTTPException(422, "Only a snapshot choice is valid for replacement")
+    if action in ("start", "stop") and request is not None:
+        raise HTTPException(422, "A request body is not valid for this action")
     request_digest = digest(action, {"desktop_id": desktop_id, **(request.model_dump() if request else {})})
     previous = await replay(db, user_id, context.org_id, deployment, idempotency_key, request_digest)
     if previous:
@@ -982,24 +992,50 @@ async def change_state(
         box.last_activity_at = datetime.now(UTC)
     if action == "replace":
         disk = await db.scalar(
-            select(DevBoxResource).where(
+            select(DevBoxResource)
+            .where(
                 DevBoxResource.box_id == box.id,
                 DevBoxResource.resource_kind == "workspace_disk",
                 DevBoxResource.encrypted.is_(True),
                 DevBoxResource.retention_state == "retained",
                 DevBoxResource.provider_resource_id.like("vol-%"),
+                DevBoxResource.deletion_state == "present",
             )
+            .order_by(DevBoxResource.machine_generation.desc())
         )
         if box.status != "stopped" or box.observed_state != "stopped" or box.auth_readiness not in ("unknown", "fenced") or disk is None:
             raise HTTPException(409, "Stop and verify the owned workspace before replacement")
+        if isinstance(request, ReplaceRequest):
+            snapshot = await db.scalar(
+                select(DevBoxResource).where(
+                    DevBoxResource.box_id == box.id,
+                    DevBoxResource.user_id == user_id,
+                    DevBoxResource.org_id == context.org_id,
+                    DevBoxResource.deployment_id == deployment,
+                    DevBoxResource.resource_kind == "snapshot",
+                    DevBoxResource.provider_resource_id == request.snapshot_id,
+                    DevBoxResource.encrypted.is_(True),
+                    DevBoxResource.retention_state == "retained",
+                    DevBoxResource.deletion_state == "present",
+                    DevBoxResource.last_observed_state == "present",
+                    DevBoxResource.size_gb == disk.size_gb,
+                )
+            )
+            if snapshot is None:
+                raise HTTPException(404, "Snapshot not found for this desktop")
         from src.cloud_desktop.host_fencing import fence_host
 
         await fence_host(db, box)
         box.machine_generation = advance_owner_generation(await lock_owner_generation(db, context.org_id, user_id))
         box.observed_state = "unknown"
         box.status = "requested"
-    if action == "release" and request.workspace_retention == "delete":
-        resources = await db.scalars(select(DevBoxResource).where(DevBoxResource.box_id == box.id))
+    if action == "release" and isinstance(request, ReleaseRequest) and request.workspace_retention == "delete":
+        resources = await db.scalars(
+            select(DevBoxResource).where(
+                DevBoxResource.box_id == box.id,
+                DevBoxResource.resource_kind == "workspace_disk",
+            )
+        )
         for resource in resources:
             if resource.retention_state == "retained":
                 resource.retention_state = "delete_requested"
@@ -1013,9 +1049,46 @@ async def change_state(
             action,
             idempotency_key,
             request_digest,
-            retention_choice=request.workspace_retention if request else None,
+            retention_choice=request.workspace_retention if isinstance(request, ReleaseRequest) else None,
+            snapshot_id=request.snapshot_id if isinstance(request, ReplaceRequest) else None,
         )
     )
+
+
+@router.get("/{desktop_id}/snapshots")
+async def get_snapshots(desktop_id: str, context: TokenContext = Depends(get_current_user_context), db: AsyncSession = Depends(get_db)):
+    deployment = deployment_id()
+    user_id = await owner(db, context)
+    await owned_box(db, desktop_id, user_id, context.org_id, deployment)
+    resources = await db.scalars(
+        select(DevBoxResource)
+        .where(
+            DevBoxResource.box_id == desktop_id,
+            DevBoxResource.user_id == user_id,
+            DevBoxResource.org_id == context.org_id,
+            DevBoxResource.deployment_id == deployment,
+            DevBoxResource.resource_kind == "snapshot",
+            DevBoxResource.deletion_state != "verified_deleted",
+            DevBoxResource.encrypted.is_(True),
+        )
+        .order_by(DevBoxResource.snapshot_created_at.desc().nulls_last(), DevBoxResource.id)
+    )
+    return {
+        "contract_version": 1,
+        "items": [
+            {
+                "snapshot_id": resource.provider_resource_id,
+                "machine_generation": resource.machine_generation,
+                "size_gb": resource.size_gb,
+                "state": resource.last_observed_state or "pending",
+                "created_at": (
+                    resource.snapshot_created_at.replace(tzinfo=resource.snapshot_created_at.tzinfo or UTC) if resource.snapshot_created_at else None
+                ),
+                "observed_at": resource.last_observed_at,
+            }
+            for resource in resources
+        ],
+    }
 
 
 @router.get("/{desktop_id}/resources")

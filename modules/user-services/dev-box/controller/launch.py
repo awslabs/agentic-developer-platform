@@ -17,11 +17,12 @@ from src.shared.models.dev_box import (
     DevBoxInstance,
     DevBoxOperation,
     DevBoxTemplate,
+    DevBoxResource,
 )
 
 from controller.fencing import current as current_operation
 from controller.fencing import finish, maintained_lease
-from controller.storage import PAST_DETACH_PROGRESS, prepare_replacement, workspace, previous_machine_filter, previous_machine_order
+from controller.storage import PAST_DETACH_PROGRESS, observed_volume, prepare_replacement, workspace, previous_machine_filter, previous_machine_order
 
 logger = logging.getLogger(__name__)
 
@@ -388,7 +389,20 @@ async def reconcile_setup(session_factory, ec2, operation_id, worker_id, launch_
         if claimed is None:
             await db.rollback()
             return False
-        operation, box, eligibility = await current_operation(db, operation_id, worker_id, claimed)
+        operation, box, eligibility = await current_operation(db, operation_id, worker_id, claimed, cleanup=True)
+        if operation is None:
+            await db.rollback()
+            return False
+        if operation.action == "replace" and operation.progress == "restore_cleanup" and not eligibility:
+            await db.commit()
+            cleaned = await cleanup_failed_restore(session_factory, ec2, operation_id, worker_id, claimed, launch_template)
+            async with session_factory() as cleanup_db:
+                await cleanup_db.execute(update(DevBoxOperation).where(
+                    DevBoxOperation.id == operation_id, DevBoxOperation.lease_owner == worker_id,
+                    DevBoxOperation.retries == claimed, DevBoxOperation.status == "unknown",
+                ).values(lease_owner=None, lease_expires_at=None))
+                await cleanup_db.commit()
+            return cleaned
         if eligibility:
             finish(operation, eligibility)
             log_outcome(operation)
@@ -407,11 +421,20 @@ async def reconcile_setup(session_factory, ec2, operation_id, worker_id, launch_
             log_outcome(operation)
             await db.commit()
             return True
+        restore_snapshot_id = None
         if operation.action == "replace":
+            restore_event = await db.scalar(select(DevBoxEvent.event_type).where(
+                DevBoxEvent.operation_id == operation.id,
+                DevBoxEvent.box_id == box.id,
+                DevBoxEvent.machine_generation == operation.machine_generation,
+                DevBoxEvent.event_type.like("restore:snap-%"),
+            ))
+            restore_snapshot_id = restore_event.removeprefix("restore:") if restore_event else None
             await db.commit()
             target_id = await replacement_target(db, ec2, box, operation)
             replacement_error = await prepare_replacement(
                 session_factory, ec2, operation_id, worker_id, claimed, launch_template, target_instance_id=target_id,
+                restore_snapshot_id=restore_snapshot_id,
             )
             db.expire_all()
             operation, box, eligibility = await current_operation(db, operation_id, worker_id, claimed)
@@ -430,7 +453,7 @@ async def reconcile_setup(session_factory, ec2, operation_id, worker_id, launch_
         # #8423: a replace must launch in the zone of the retained workspace disk, which is the
         # zone of the machine it replaces; a fresh box may use any approved subnet.
         zone = None
-        if operation.action == "replace":
+        if operation.action == "replace" and restore_snapshot_id is None:
             zone = await db.scalar(select(DevBoxInstance.availability_zone).where(
                 *previous_machine_filter(box.id, operation.machine_generation)
             ).order_by(previous_machine_order()).limit(1))
@@ -528,7 +551,7 @@ async def reconcile_setup(session_factory, ec2, operation_id, worker_id, launch_
     terminated = launch_termination(observed) if observed and not error else None
     detail = None
     if observed and observed["State"]["Name"] == "running" and not error:
-        error = await workspace(session_factory, ec2, operation_id, worker_id, claimed, observed, launch_template)
+        error = await workspace(session_factory, ec2, operation_id, worker_id, claimed, observed, launch_template, restore_snapshot_id=restore_snapshot_id)
 
     ssm_online = False
     if observed and observed["State"]["Name"] == "running" and ssm is not None:
@@ -600,6 +623,10 @@ async def reconcile_setup(session_factory, ec2, operation_id, worker_id, launch_
             current.error_class = "launch_unconfirmed"
             current_box.observed_state = "unknown"
             record_event(db, current, "launch_unconfirmed")
+        elif error == "snapshot_ownership_mismatch" and restore_snapshot_id:
+            current.status = "failed"
+            current.error_class = error
+            record_event(db, current, "restore_refused")
         elif error or not observed:
             detail = settle_unresolved(db, current, error or "launch_not_observed", claimed, now)
         current.lease_owner = None
@@ -610,6 +637,10 @@ async def reconcile_setup(session_factory, ec2, operation_id, worker_id, launch_
         if (current.status == "failed" and current.action == "replace" and not eligibility
                 and current_instance is not None and not current_instance.provider_instance_id):
             await retreat_failed_replace(db, current, current_box, current_instance)
+        elif (current.status == "failed" and current.action == "replace" and restore_snapshot_id and not eligibility
+                and current_instance is not None and current_instance.provider_instance_id):
+            current.status = "unknown"
+            current.progress = "restore_cleanup"
         provider_code = refused or (terminated and not eligibility and terminated[0]) or None
         provider_message = terminated[1] if terminated and not eligibility else detail
         if provider_error is not None:
@@ -636,7 +667,11 @@ async def retreat_failed_replace(db, operation, box, instance):
     ).order_by(previous_machine_order()).limit(1))
     if previous is None or previous.observed_state != "stopped":
         return False
-    await db.delete(instance)
+    if instance.provider_instance_id:
+        if instance.observed_state != "terminated":
+            return False
+    else:
+        await db.delete(instance)
     box.machine_generation = previous.machine_generation
     box.status = "stopped"
     box.observed_state = "stopped"
@@ -644,4 +679,89 @@ async def retreat_failed_replace(db, operation, box, instance):
     if box.auth_readiness not in ("unknown", "fenced"):
         box.auth_readiness = "fenced"
     record_event(db, operation, "replace_retreated")
+    return True
+
+
+async def cleanup_failed_restore(session_factory, ec2, operation_id, worker_id, claimed, launch_template):
+    from controller.state import owned_instance
+
+    async with session_factory() as db:
+        operation, box, eligibility = await current_operation(db, operation_id, worker_id, claimed, cleanup=True)
+        if eligibility or operation.progress != "restore_cleanup":
+            await db.rollback()
+            return False
+        instance = await db.scalar(select(DevBoxInstance).where(
+            DevBoxInstance.box_id == box.id, DevBoxInstance.machine_generation == operation.machine_generation,
+        ))
+        if not instance or not instance.provider_instance_id or not instance.availability_zone:
+            await db.rollback()
+            return False
+        disk = await db.scalar(select(DevBoxResource).where(
+            DevBoxResource.box_id == box.id, DevBoxResource.machine_generation == operation.machine_generation,
+            DevBoxResource.resource_kind == "workspace_disk",
+        ))
+        restore_event = await db.scalar(select(DevBoxEvent.event_type).where(
+            DevBoxEvent.operation_id == operation.id, DevBoxEvent.event_type.like("restore:snap-%"),
+        ))
+        instance_id, zone = instance.provider_instance_id, instance.availability_zone
+        disk_id = disk.id if disk else None
+        tags = ownership_tags(box, operation)
+        await db.commit()
+
+    try:
+        observed = await asyncio.to_thread(owned_instance, ec2, instance_id, tags)
+        if observed.get("Placement", {}).get("AvailabilityZone") != zone:
+            return True
+        state = observed["State"]["Name"]
+        if state not in ("shutting-down", "terminated"):
+            async with maintained_lease(session_factory, operation_id, worker_id, claimed):
+                await asyncio.to_thread(ec2.terminate_instances, InstanceIds=[instance_id])
+            return True
+        if state != "terminated":
+            return True
+        if disk:
+            if not launch_template.kms_key_arn or not restore_event:
+                return True
+            try:
+                volume = await asyncio.to_thread(observed_volume, ec2, box, disk, zone, launch_template.kms_key_arn)
+            except ClientError as failure:
+                if (failure.response.get("Error", {}).get("Code") != "InvalidVolume.NotFound"
+                        or not disk.provider_resource_id.startswith("vol-")):
+                    raise
+                volume = None
+            if volume:
+                if (volume.get("SnapshotId") != restore_event.removeprefix("restore:")
+                        or volume.get("State") != "available" or volume.get("Attachments")):
+                    return True
+                async with maintained_lease(session_factory, operation_id, worker_id, claimed):
+                    await asyncio.to_thread(ec2.delete_volume, VolumeId=volume["VolumeId"])
+                return True
+    except (ValueError, KeyError, OSError, BotoCoreError, ClientError):
+        logger.warning("Failed snapshot restore cleanup awaits verified provider state")
+        return True
+
+    async with session_factory() as db:
+        operation, box, eligibility = await current_operation(db, operation_id, worker_id, claimed, cleanup=True)
+        if eligibility or operation.progress != "restore_cleanup":
+            await db.rollback()
+            return False
+        instance = await db.scalar(select(DevBoxInstance).where(
+            DevBoxInstance.box_id == box.id, DevBoxInstance.machine_generation == operation.machine_generation,
+        ))
+        if not instance or instance.provider_instance_id != instance_id:
+            await db.rollback()
+            return False
+        if disk_id:
+            resource = await db.get(DevBoxResource, disk_id)
+            resource.deletion_state = "verified_deleted"
+            resource.retention_state = "deleted"
+        instance.observed_state = "terminated"
+        if not await retreat_failed_replace(db, operation, box, instance):
+            await db.rollback()
+            return False
+        operation.status = "failed"
+        operation.lease_owner = None
+        operation.lease_expires_at = None
+        log_outcome(operation)
+        await db.commit()
     return True

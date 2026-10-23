@@ -1479,6 +1479,39 @@ async def test_provider_usage_keeps_retained_storage_after_verified_compute_stop
             for kind in ("instance", "workspace_disk", "snapshot")
         }
         assert totals == {"instance": Decimal("0.200000"), "workspace_disk": Decimal("0.006000"), "snapshot": Decimal("0.002400")}
+        snapshot_usage = list((await db.scalars(select(DevBoxUsage).where(DevBoxUsage.resource_id == snapshot.id))).all())
+        assert len(snapshot_usage) == 1
+        assert snapshot_usage[0].units == Decimal("24.000000") and snapshot_usage[0].unit_name == "gb_hour"
+        assert snapshot_usage[0].rate_usd == policy.snapshot_gb_hour_rate_usd
+    owner_cost = http.get(f"/cloud-desktops/{box.id}").json()["infrastructure_cost"]
+    assert owner_cost["by_kind"]["snapshot"] == {
+        "known_cost_usd": "0.002400",
+        "estimated_cost_usd": "0.002400",
+        "covered_until": (start.replace(tzinfo=None)).isoformat(),
+        "storage_gb": 8,
+        "rate_usd_per_gb_hour": "0.000100",
+    }
+    assert owner_cost["total_cost_usd"] is not None
+    async with database() as db:
+        resource = await db.get(DevBoxResource, snapshot.id)
+        resource.size_gb = None
+        await db.commit()
+    unknown_cost = http.get(f"/cloud-desktops/{box.id}").json()["infrastructure_cost"]
+    assert unknown_cost["by_kind"]["snapshot"]["storage_gb"] is None
+    assert unknown_cost["coverage"] == "partial_unknown" and unknown_cost["total_cost_usd"] is None
+    async with database() as db:
+        resource = await db.get(DevBoxResource, snapshot.id)
+        policy = await db.get(DevBoxPolicy, "p1")
+        resource.size_gb = 8
+        policy.snapshot_gb_hour_rate_usd = None
+        await db.commit()
+    unknown_rate = http.get(f"/cloud-desktops/{box.id}").json()["infrastructure_cost"]
+    assert unknown_rate["by_kind"]["snapshot"]["rate_usd_per_gb_hour"] is None
+    assert unknown_rate["coverage"] == "partial_unknown" and unknown_rate["total_cost_usd"] is None
+    async with database() as db:
+        policy = await db.get(DevBoxPolicy, "p1")
+        policy.snapshot_gb_hour_rate_usd = Decimal("0.0001")
+        await db.commit()
     observation_times = {"running": start + timedelta(minutes=1), "stopped": start + timedelta(minutes=2)}
 
     class UsageClock:
@@ -2919,3 +2952,194 @@ async def test_desktop_read_names_the_hosts_readiness_refusal_until_crew_is_read
         instance.readiness_class = "crew_ready"
         await db.commit()
     assert alice.get(f"/cloud-desktops/{accepted['desktop_id']}").json()["host_readiness_refusal"] is None
+
+
+@pytest.mark.asyncio
+async def test_snapshot_list_is_read_only_and_scoped_to_the_box_owner(database):
+    observed = datetime(2026, 10, 23, tzinfo=UTC)
+    created = datetime(2026, 10, 22, tzinfo=UTC)
+    async with database() as db:
+        db.add_all(
+            [
+                DevBox(
+                    id=identifier,
+                    user_id=owner,
+                    org_id=org,
+                    deployment_id="test-deployment",
+                    template_id="t1",
+                    template_revision="r1",
+                    profile="crew",
+                    status="released",
+                )
+                for identifier, owner, org in (("alice-box", "alice", "one"), ("bob-box", "bob", "one"), ("other-box", "other", "two"))
+            ]
+        )
+        await db.flush()
+        db.add_all(
+            [
+                DevBoxResource(
+                    id=f"resource-{identifier}",
+                    box_id=box_id,
+                    user_id=owner,
+                    org_id=org,
+                    deployment_id="test-deployment",
+                    machine_generation=1,
+                    resource_kind="snapshot",
+                    provider_resource_id=identifier,
+                    size_gb=40,
+                    encrypted=encrypted,
+                    deletion_state=deletion_state,
+                    last_observed_state="present",
+                    last_observed_at=observed,
+                    snapshot_created_at=created if identifier == "snap-alice" else None,
+                )
+                for identifier, box_id, owner, org, encrypted, deletion_state in (
+                    ("snap-alice", "alice-box", "alice", "one", True, "present"),
+                    ("snap-alice-old", "alice-box", "alice", "one", True, "present"),
+                    ("snap-bob", "bob-box", "bob", "one", True, "present"),
+                    ("snap-other", "other-box", "other", "two", True, "present"),
+                    ("snap-deleted", "alice-box", "alice", "one", True, "verified_deleted"),
+                    ("snap-unsafe", "alice-box", "alice", "one", False, "present"),
+                )
+            ]
+        )
+        await db.commit()
+
+    alice = client(database, context("alice-sub"))
+    bob = client(database, context("bob-sub"))
+    foreign_org = client(database, context("other-sub", org="two"))
+    response = alice.get("/cloud-desktops/alice-box/snapshots")
+    assert response.status_code == 200
+    assert response.json() == {
+        "contract_version": 1,
+        "items": [
+            {
+                "snapshot_id": "snap-alice",
+                "machine_generation": 1,
+                "size_gb": 40,
+                "state": "present",
+                "created_at": created.isoformat(),
+                "observed_at": observed.isoformat().replace("+00:00", ""),
+            },
+            {
+                "snapshot_id": "snap-alice-old",
+                "machine_generation": 1,
+                "size_gb": 40,
+                "state": "present",
+                "created_at": None,
+                "observed_at": observed.isoformat().replace("+00:00", ""),
+            },
+        ],
+    }
+    assert bob.get("/cloud-desktops/alice-box/snapshots").status_code == 404
+    assert foreign_org.get("/cloud-desktops/alice-box/snapshots").status_code == 404
+    guest_context = context("alice-sub").model_copy(
+        update={
+            "account_type": "service",
+            "auth_source": "iam",
+            "scope": "internal",
+        }
+    )
+    guest = client(database, guest_context)
+    assert guest.get("/cloud-desktops/alice-box/snapshots").status_code == 403
+    assert guest.get("/cloud-desktops/bob-box/snapshots").status_code == 403
+    assert (
+        guest.post(
+            "/cloud-desktops/alice-box/replace", headers={"Idempotency-Key": "guest-replace"}, json={"snapshot_id": "snap-0123456789abcdef0"}
+        ).status_code
+        == 403
+    )
+    assert bob.get("/cloud-desktops/bob-box/snapshots").json()["items"][0]["snapshot_id"] == "snap-bob"
+    assert foreign_org.get("/cloud-desktops/other-box/snapshots").json()["items"][0]["snapshot_id"] == "snap-other"
+    assert alice.post("/cloud-desktops/alice-box/snapshots").status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_replace_admits_only_verified_owner_snapshot_and_persists_retry_choice(database, monkeypatch):
+    http, setup, ec2, launch_template, scan_once = await boot_workspace(database, monkeypatch)
+    identifier = setup["desktop_id"]
+    stopped = http.post(f"/cloud-desktops/{identifier}/stop", headers={"Idempotency-Key": "stop-before-snapshot"})
+    assert stopped.status_code == 202
+    await scan_once(database, ec2, FakeSSM(), "test-deployment", launch_template, "worker-one")
+    snapshot_id = "snap-0123456789abcdef0"
+    async with database() as db:
+        box = await db.get(DevBox, identifier)
+        disk = await db.scalar(select(DevBoxResource).where(DevBoxResource.box_id == identifier, DevBoxResource.resource_kind == "workspace_disk"))
+        db.add(
+            DevBoxResource(
+                id="snapshot-restore-choice",
+                box_id=box.id,
+                user_id=box.user_id,
+                org_id=box.org_id,
+                deployment_id=box.deployment_id,
+                machine_generation=disk.machine_generation,
+                resource_kind="snapshot",
+                provider_resource_id=snapshot_id,
+                size_gb=disk.size_gb,
+                encrypted=True,
+                retention_state="retained",
+                deletion_state="present",
+                last_observed_state="present",
+            )
+        )
+        await db.commit()
+
+    endpoint = f"/cloud-desktops/{identifier}/replace"
+    assert http.post(endpoint, headers={"Idempotency-Key": "foreign-snapshot"}, json={"snapshot_id": "snap-fffffffffffffffff"}).status_code == 404
+    assert (
+        client(database, context("bob-sub")).post(endpoint, headers={"Idempotency-Key": "other-owner"}, json={"snapshot_id": snapshot_id}).status_code
+        == 404
+    )
+    assert http.post(endpoint, headers={"Idempotency-Key": "invalid-snapshot"}, json={"snapshot_id": "not-a-snapshot"}).status_code == 422
+    result = http.post(endpoint, headers={"Idempotency-Key": "restore-choice"}, json={"snapshot_id": snapshot_id})
+    assert result.status_code == 202
+    assert (
+        http.post(endpoint, headers={"Idempotency-Key": "restore-choice"}, json={"snapshot_id": snapshot_id}).json()["operation_id"]
+        == result.json()["operation_id"]
+    )
+    assert http.post(endpoint, headers={"Idempotency-Key": "restore-choice"}, json={"snapshot_id": "snap-fffffffffffffffff"}).status_code == 409
+    async with database() as db:
+        events = list((await db.scalars(select(DevBoxEvent.event_type).where(DevBoxEvent.operation_id == result.json()["operation_id"]))).all())
+        disk = await db.scalar(select(DevBoxResource).where(DevBoxResource.box_id == identifier, DevBoxResource.resource_kind == "workspace_disk"))
+    assert events == ["replace_admitted", f"restore:{snapshot_id}"]
+    assert disk.provider_resource_id == "vol-owned-example" and ec2.volume["Attachments"][0]["InstanceId"] == "i-example-owned"
+
+
+@pytest.mark.asyncio
+async def test_release_delete_preserves_snapshots_until_provider_expiry(database, monkeypatch):
+    http, setup, ec2, launch_template, scan_once = await boot_workspace(database, monkeypatch)
+    identifier = setup["desktop_id"]
+    async with database() as db:
+        box = await db.get(DevBox, identifier)
+        db.add(
+            DevBoxResource(
+                id="snapshot-after-delete",
+                box_id=box.id,
+                user_id=box.user_id,
+                org_id=box.org_id,
+                deployment_id=box.deployment_id,
+                machine_generation=box.machine_generation,
+                resource_kind="snapshot",
+                provider_resource_id="snap-example",
+                size_gb=30,
+                encrypted=True,
+                retention_state="retained",
+                deletion_state="present",
+            )
+        )
+        await db.commit()
+    release = http.post(
+        f"/cloud-desktops/{identifier}/release", headers={"Idempotency-Key": "release-with-snapshot"}, json={"workspace_retention": "delete"}
+    )
+    assert release.status_code == 202
+    async with database() as db:
+        snapshot_row = await db.get(DevBoxResource, "snapshot-after-delete")
+        assert snapshot_row.retention_state == "retained"
+    await scan_once(database, ec2, FakeSSM(), "test-deployment", launch_template, "worker-one")
+    assert http.get(f"/cloud-desktops/{identifier}/operations/{release.json()['operation_id']}").json()["status"] == "succeeded"
+    async with database() as db:
+        snapshot_row = await db.get(DevBoxResource, "snapshot-after-delete")
+        disk = await db.scalar(select(DevBoxResource).where(DevBoxResource.box_id == identifier, DevBoxResource.resource_kind == "workspace_disk"))
+        assert snapshot_row.retention_state == "retained" and snapshot_row.deletion_state == "present"
+        assert disk.deletion_state == "verified_deleted"
+    assert all(action[0] != "delete_snapshot" for action in ec2.actions)

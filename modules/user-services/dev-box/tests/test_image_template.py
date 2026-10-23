@@ -118,10 +118,39 @@ def test_rejects_secret_or_owner_data_in_image_metadata(inputs, injected):
         MODULE.render_template(template, policy, image)
 
 
+def assert_no_broad_ec2_grants(source):
+    without_denials = re.sub(
+        r'\{\s*Effect\s*=\s*"Deny"\s+Action\s*=\s*\["ec2:\*"\]\s+'
+        r'Resource\s*=\s*"\*"\s*\}',
+        "",
+        source,
+    )
+    assert '"ec2:*"' not in without_denials
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        '{ Effect = "Allow" Action = ["ec2:*"] Resource = "*" }',
+        '{ Effect = "Deny" NotAction = ["ec2:*"] Resource = "*" }',
+        '{ Effect = "Allow" Action = ["ec2:*"] Resource = "arn:aws:ec2:us-east-1:000000000000:instance/*" }',
+    ],
+)
+def test_cloud_grant_guard_rejects_broad_ec2_actions_alongside_denials(statement):
+    denial = '{ Effect = "Deny" Action = ["ec2:*"] Resource = "*" }'
+    assert_no_broad_ec2_grants(denial)
+    with pytest.raises(AssertionError):
+        assert_no_broad_ec2_grants(statement)
+    with pytest.raises(AssertionError):
+        assert_no_broad_ec2_grants(f"Statement = [{denial}, {statement}]")
+
+
 def test_guest_does_not_receive_broad_cloud_or_network_grants():
     infrastructure = (IMAGE_DIR.parent / "infra" / "main.tf").read_text()
     base_image = (IMAGE_DIR / "base.pkr.hcl").read_text()
-    for forbidden in ('"::/0"', '"bedrock:', '"ec2:*"', '"ssm:*"'):
+    assert_no_broad_ec2_grants(infrastructure)
+    assert '"ec2:*"' not in base_image
+    for forbidden in ('"::/0"', '"bedrock:', '"ssm:*"'):
         assert forbidden not in infrastructure
         assert forbidden not in base_image
     assert '"0.0.0.0/0"' not in base_image

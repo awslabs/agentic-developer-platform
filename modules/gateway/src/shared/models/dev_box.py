@@ -156,6 +156,7 @@ class DevBoxResource(ScopedBoxRecord, Base):
     provider_resource_id: Mapped[str] = mapped_column(String(255), nullable=False)
     size_gb: Mapped[int | None] = mapped_column(Integer)
     encrypted: Mapped[bool | None] = mapped_column()
+    snapshot_created_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     retention_state: Mapped[str] = mapped_column(String(32), nullable=False, default="retained")
     deletion_state: Mapped[str] = mapped_column(String(32), nullable=False, default="unknown")
     last_observed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

@@ -11,6 +11,11 @@ mock_provider "aws" {
   }
 }
 
+override_resource {
+  target = aws_iam_role.workspace_snapshot_dlm
+  values = { arn = "arn:aws:iam::000000000000:role/example-snapshot-dlm" }
+}
+
 variables {
   account_id                     = "000000000000"
   region                         = "us-east-1"

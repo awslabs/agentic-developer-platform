@@ -64,6 +64,50 @@ def observed_volume(ec2, box, resource, zone, kms_key):
     return volume
 
 
+def restore_volume_from_snapshot(ec2, box, snapshot_resource, source_disk, target_disk, zone, kms_key, account_id):
+    scope = (box.id, box.user_id, box.org_id, box.deployment_id)
+    if (snapshot_resource.resource_kind != "snapshot" or source_disk.resource_kind != "workspace_disk"
+            or target_disk.resource_kind != "workspace_disk" or snapshot_resource.deletion_state == "verified_deleted"
+            or not snapshot_resource.provider_resource_id.startswith("snap-")
+            or not source_disk.provider_resource_id.startswith("vol-")
+            or any((row.box_id, row.user_id, row.org_id, row.deployment_id) != scope
+                   for row in (snapshot_resource, source_disk, target_disk))
+            or source_disk.machine_generation != snapshot_resource.machine_generation
+            or target_disk.machine_generation <= source_disk.machine_generation
+            or any(row.encrypted is not True or row.size_gb != snapshot_resource.size_gb
+                   for row in (snapshot_resource, source_disk, target_disk))
+            or not zone or not kms_key or not account_id):
+        raise ValueError("Workspace snapshot restore ownership is unverified")
+    response = ec2.describe_snapshots(SnapshotIds=[snapshot_resource.provider_resource_id])
+    snapshots = response.get("Snapshots", [])
+    if len(snapshots) != 1:
+        raise ValueError("Workspace snapshot is not available")
+    observed = snapshots[0]
+    actual = {tag["Key"]: tag["Value"] for tag in observed.get("Tags", [])}
+    expected = volume_tags(box, source_disk)
+    if (observed.get("SnapshotId") != snapshot_resource.provider_resource_id
+            or observed.get("VolumeId") != source_disk.provider_resource_id
+            or observed.get("OwnerId") != account_id
+            or observed.get("VolumeSize") != source_disk.size_gb
+            or observed.get("Encrypted") is not True or observed.get("KmsKeyId") != kms_key
+            or observed.get("State") != "completed"
+            or any(actual.get(key) != value for key, value in expected.items())):
+        raise ValueError("Workspace snapshot source, encryption or ownership is unverified")
+    volume = observed_volume(ec2, box, target_disk, zone, kms_key)
+    if volume is None:
+        tag_list = [{"Key": key, "Value": value} for key, value in volume_tags(box, target_disk).items()]
+        token = hashlib.sha256(f"dev-box-restore:{box.id}:{target_disk.machine_generation}:{snapshot_resource.provider_resource_id}".encode()).hexdigest()
+        ec2.create_volume(
+            AvailabilityZone=zone, SnapshotId=snapshot_resource.provider_resource_id,
+            Size=target_disk.size_gb, Encrypted=True, KmsKeyId=kms_key, ClientToken=token,
+            TagSpecifications=[{"ResourceType": "volume", "Tags": tag_list}],
+        )
+        volume = observed_volume(ec2, box, target_disk, zone, kms_key)
+    if volume is not None and volume.get("SnapshotId") != snapshot_resource.provider_resource_id:
+        raise ValueError("Workspace volume was not created from the selected snapshot")
+    return volume
+
+
 def attachment(volume, target_id, previous_id):
     """Locate the disk: ("none", volume state), or ("target" | "previous" | "foreign", attachment state).
 
@@ -96,7 +140,7 @@ def not_yet(code, volume, where, state):
     return ObservationError(code, f"workspace volume {volume.get('VolumeId')} is {state} on the {where} instance")
 
 
-async def workspace(session_factory, ec2, operation_id, worker_id, lease_generation, instance, launch_template, *, allow_create=True):
+async def workspace(session_factory, ec2, operation_id, worker_id, lease_generation, instance, launch_template, *, allow_create=True, restore_snapshot_id=None):
     if launch_template.disk_gb is None:
         return None if allow_create else "workspace_policy_missing"
     if not launch_template.kms_key_arn or not instance.get("Placement", {}).get("AvailabilityZone"):
@@ -108,11 +152,32 @@ async def workspace(session_factory, ec2, operation_id, worker_id, lease_generat
             return error
         resources = list(await db.scalars(select(DevBoxResource).where(
             DevBoxResource.box_id == box.id, DevBoxResource.resource_kind == "workspace_disk",
-        ).limit(2).with_for_update()))
-        if len(resources) > 1:
+            DevBoxResource.deletion_state != "verified_deleted",
+            DevBoxResource.machine_generation == box.machine_generation if restore_snapshot_id else DevBoxResource.machine_generation <= box.machine_generation,
+        ).order_by(DevBoxResource.machine_generation.desc()).limit(2).with_for_update()))
+        if len(resources) > 1 and resources[0].machine_generation == resources[1].machine_generation:
             await db.rollback()
             return "workspace_inventory_ambiguous"
         resource = resources[0] if resources else None
+        snapshot_resource = None
+        source_disk = None
+        if restore_snapshot_id:
+            snapshot_resource = await db.scalar(select(DevBoxResource).where(
+                DevBoxResource.box_id == box.id, DevBoxResource.user_id == box.user_id,
+                DevBoxResource.org_id == box.org_id, DevBoxResource.deployment_id == box.deployment_id,
+                DevBoxResource.resource_kind == "snapshot", DevBoxResource.provider_resource_id == restore_snapshot_id,
+                DevBoxResource.deletion_state != "verified_deleted",
+            ))
+            if snapshot_resource is None:
+                await db.rollback()
+                return "snapshot_ownership_mismatch"
+            source_disk = await db.scalar(select(DevBoxResource).where(
+                DevBoxResource.box_id == box.id, DevBoxResource.resource_kind == "workspace_disk",
+                DevBoxResource.machine_generation == snapshot_resource.machine_generation,
+            ))
+            if source_disk is None:
+                await db.rollback()
+                return "snapshot_ownership_mismatch"
         if resource is None:
             if not allow_create:
                 await db.rollback()
@@ -120,7 +185,7 @@ async def workspace(session_factory, ec2, operation_id, worker_id, lease_generat
             resource = DevBoxResource(
                 id=new_uuid(), box_id=box.id, user_id=box.user_id, org_id=box.org_id,
                 deployment_id=box.deployment_id, machine_generation=box.machine_generation,
-                resource_kind="workspace_disk", provider_resource_id=f"intent:{disk_token(box.id)}",
+                resource_kind="workspace_disk", provider_resource_id=f"intent:{disk_token(box.id)}:{box.machine_generation}" if restore_snapshot_id else f"intent:{disk_token(box.id)}",
                 size_gb=launch_template.disk_gb, encrypted=True, retention_state="retained", deletion_state="unknown",
             )
             db.add(resource)
@@ -138,7 +203,13 @@ async def workspace(session_factory, ec2, operation_id, worker_id, lease_generat
     target_id = instance["InstanceId"]
     try:
         volume = await asyncio.to_thread(observed_volume, ec2, box, resource, zone, launch_template.kms_key_arn)
-        if volume is None and allow_create:
+        if restore_snapshot_id and allow_create:
+            async with maintained_lease(session_factory, operation_id, worker_id, lease_generation):
+                volume = await asyncio.to_thread(
+                    restore_volume_from_snapshot, ec2, box, snapshot_resource, source_disk, resource,
+                    zone, launch_template.kms_key_arn, launch_template.account_id,
+                )
+        elif volume is None and allow_create:
             tag_list = [{"Key": key, "Value": value} for key, value in volume_tags(box, resource).items()]
             async with maintained_lease(session_factory, operation_id, worker_id, lease_generation):
                 await asyncio.to_thread(
@@ -191,7 +262,7 @@ async def workspace(session_factory, ec2, operation_id, worker_id, lease_generat
             return None
         return not_yet("attachment_not_observed", volume, where, state)
     except ValueError:
-        return "workspace_ownership_mismatch"
+        return "snapshot_ownership_mismatch" if restore_snapshot_id else "workspace_ownership_mismatch"
     except (OSError, BotoCoreError, ClientError):
         return "workspace_provider_unknown"
 
@@ -207,7 +278,7 @@ def previous_machine_filter(box_id, below_generation: int):
     recorded one below the new generation.
     """
     return (DevBoxInstance.box_id == box_id, DevBoxInstance.machine_generation < below_generation,
-            DevBoxInstance.provider_instance_id.is_not(None))
+            DevBoxInstance.provider_instance_id.is_not(None), DevBoxInstance.observed_state != "terminated")
 
 
 def previous_machine_order():
@@ -215,7 +286,7 @@ def previous_machine_order():
 
 
 async def prepare_replacement(session_factory, ec2, operation_id, worker_id, lease_generation, launch_template, *, fence=None,
-                              target_instance_id=None):
+                              target_instance_id=None, restore_snapshot_id=None):
     """Observe the workspace disk free of the previous machine before a replace launches, detaching it once if needed.
 
     `target_instance_id` is the instance this operation launched (recorded generation row or inventory by the
@@ -236,8 +307,10 @@ async def prepare_replacement(session_factory, ec2, operation_id, worker_id, lea
         ))
         disks = list(await db.scalars(select(DevBoxResource).where(
             DevBoxResource.box_id == box.id, DevBoxResource.resource_kind == "workspace_disk",
-        ).limit(2)))
-        if len(disks) > 1:
+            DevBoxResource.deletion_state != "verified_deleted",
+            DevBoxResource.machine_generation < box.machine_generation,
+        ).order_by(DevBoxResource.machine_generation.desc()).limit(2)))
+        if len(disks) > 1 and disks[0].machine_generation == disks[1].machine_generation:
             await db.rollback()
             return "workspace_inventory_ambiguous"
         disk = disks[0] if disks else None
@@ -265,6 +338,13 @@ async def prepare_replacement(session_factory, ec2, operation_id, worker_id, lea
         if any(actual_tags.get(key) != value for key, value in old_tags.items()):
             return "replacement_old_instance_unverified"
         volume = await asyncio.to_thread(observed_volume, ec2, box, disk, previous.availability_zone, launch_template.kms_key_arn)
+        if restore_snapshot_id:
+            if volume is None:
+                return "workspace_not_observed"
+            where, state = attachment(volume, target_id, previous.provider_instance_id)
+            if (where == "previous" and state == "attached") or (where == "none" and state == "available"):
+                return None
+            return attached_elsewhere(volume, target_id, previous.provider_instance_id)
         if volume is None:
             return "workspace_not_observed"
         where, state = attachment(volume, target_id, previous.provider_instance_id)

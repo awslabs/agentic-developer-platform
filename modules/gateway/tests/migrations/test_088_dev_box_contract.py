@@ -64,6 +64,7 @@ def test_dev_box_migration_constraints_and_rollback(pg_url):
                     "last_observed_state",
                     "last_rate_usd",
                     "coverage_gap_at",
+                    "snapshot_created_at",
                 },
             }
             for table in (name for name in inspector.get_table_names() if name.startswith("dev_box")):

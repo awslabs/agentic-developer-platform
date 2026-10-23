@@ -38,7 +38,7 @@ async def claim(session_factory, operation_id, worker_id, actions, *, lease_seco
         return generation
 
 
-async def current(db, operation_id, worker_id, lease_generation):
+async def current(db, operation_id, worker_id, lease_generation, *, cleanup=False):
     operation = await db.scalar(
         select(DevBoxOperation).where(
             DevBoxOperation.id == operation_id,
@@ -54,6 +54,8 @@ async def current(db, operation_id, worker_id, lease_generation):
             or (box.user_id, box.org_id, box.deployment_id) != (operation.user_id, operation.org_id, operation.deployment_id)
             or box.desired_state != {"setup": "running", "start": "running", "stop": "stopped", "replace": "running", "release": "released"}.get(operation.action)):
         return operation, box, "stale_generation"
+    if cleanup and operation.action == "replace" and operation.progress == "restore_cleanup":
+        return operation, box, None
     member = await db.scalar(select(TenantMembership.id).where(
         TenantMembership.user_id == box.user_id, TenantMembership.tenant_id == box.org_id,
         TenantMembership.revoked_at.is_(None),

@@ -7,6 +7,11 @@ mock_provider "aws" {
   }
 }
 
+override_resource {
+  target = aws_iam_role.workspace_snapshot_dlm
+  values = { arn = "arn:aws:iam::000000000000:role/example-snapshot-dlm" }
+}
+
 variables {
   account_id                     = "000000000000"
   region                         = "us-east-1"
@@ -57,6 +62,10 @@ run "private_base" {
     error_message = "Guest must not inherit the controller policy."
   }
   assert {
+    condition     = aws_iam_instance_profile.guest.role == aws_iam_role.guest.name && aws_iam_role_policy.guest_no_ec2.role == aws_iam_role.guest.id && jsondecode(aws_iam_role_policy.guest_no_ec2.policy).Statement == [{ Effect = "Deny", Action = ["ec2:*"], Resource = "*" }]
+    error_message = "The actual guest instance profile must explicitly deny all EC2 snapshot discovery, restoration and mutation, even if a later attachment allows EC2 actions."
+  }
+  assert {
     condition     = jsonencode(output.fallback_sizes) == jsonencode(["t3.small"]) && jsonencode(output.launch_subnet_ids) == jsonencode([var.private_subnet_id]) && jsonencode(output.release_context.private_subnets) == jsonencode([{ subnet_id = var.private_subnet_id, availability_zone = "us-east-1a" }]) && jsonencode(output.release_context.instance_hour_rates_usd) == jsonencode({ "t3.small" = "0.192" })
     error_message = "Without fallback inputs the launch plan is exactly the template's size and subnet, priced at the preferred rate (#8423)."
   }
@@ -68,6 +77,70 @@ run "private_base" {
     condition     = length([for statement in jsondecode(aws_iam_role_policy.controller.policy).Statement : statement if try(statement.Sid == "OperateOwnedInstances" && statement.Condition.StringEquals["aws:ResourceTag/adp:deployment-id"] == var.deployment_id && statement.Condition.Null["aws:ResourceTag/adp:owner-id"] == "false", false)]) == 1
     error_message = "Controller operations must require deployment and owner tags."
   }
+}
+
+run "workspace_snapshot_policy" {
+  command = apply
+
+  assert {
+    condition     = aws_dlm_lifecycle_policy.workspace_snapshot.state == "ENABLED" && jsonencode(aws_dlm_lifecycle_policy.workspace_snapshot.policy_details[0].resource_types) == jsonencode(["VOLUME"])
+    error_message = "DLM must target volumes, not root images or guest instances."
+  }
+  assert {
+    condition     = jsonencode(aws_dlm_lifecycle_policy.workspace_snapshot.policy_details[0].target_tags) == jsonencode({ "adp:component" = "dev-box", "adp:deployment-id" = var.deployment_id, "adp:workspace" = "persistent" })
+    error_message = "Only persistent workspace volumes from this deployment may be snapshotted."
+  }
+  assert {
+    condition     = aws_dlm_lifecycle_policy.workspace_snapshot.policy_details[0].schedule[0].copy_tags && aws_dlm_lifecycle_policy.workspace_snapshot.policy_details[0].schedule[0].create_rule[0].times[0] == var.snapshot_schedule && aws_dlm_lifecycle_policy.workspace_snapshot.policy_details[0].schedule[0].retain_rule[0].count == var.snapshot_retention_count
+    error_message = "Daily snapshots must copy owner/box/generation tags and retain only the configured count."
+  }
+  assert {
+    condition     = jsondecode(aws_iam_role.workspace_snapshot_dlm.assume_role_policy).Statement[0].Principal.Service == "dlm.amazonaws.com" && aws_iam_role_policy_attachment.workspace_snapshot_dlm.policy_arn == "arn:aws:iam::aws:policy/service-role/AWSDataLifecycleManagerServiceRole"
+    error_message = "The snapshot authority belongs to DLM, not the guest."
+  }
+  assert {
+    condition     = length([for statement in jsondecode(aws_iam_role_policy.workspace_snapshot_kms.policy).Statement : statement if statement.Resource != var.kms_key_arn]) == 0
+    error_message = "DLM can use only the selected workspace encryption key."
+  }
+}
+
+run "snapshot_inventory_permissions" {
+  command = apply
+
+  assert {
+    condition     = length([for statement in jsondecode(aws_iam_role_policy.controller.policy).Statement : statement if try(statement.Sid == "Inventory" && contains(statement.Action, "ec2:DescribeSnapshots") && statement.Resource == "*" && statement.Condition.StringEquals["aws:RequestedRegion"] == var.region, false)]) == 1
+    error_message = "Only the controller's region-bound inventory can describe snapshots."
+  }
+  assert {
+    condition     = aws_iam_role_policy_attachment.guest_ssm.role == aws_iam_role.guest.name && length([for statement in jsondecode(aws_iam_role_policy.controller.policy).Statement : statement if contains(statement.Action, "ec2:DescribeSnapshots") && statement.Sid != "Inventory"]) == 0
+    error_message = "Snapshot discovery must not be granted through guest actions or controller mutation statements."
+  }
+  assert {
+    condition     = length([for statement in jsondecode(aws_iam_role_policy.controller.policy).Statement : statement if try(statement.Sid == "RestoreOwnedSnapshot" && statement.Resource == "arn:aws:ec2:us-east-1:000000000000:snapshot/*" && statement.Condition.StringEquals["aws:ResourceTag/adp:deployment-id"] == var.deployment_id && statement.Condition.Null["aws:ResourceTag/adp:owner-id"] == "false", false)]) == 1
+    error_message = "Only a deployment-owned tagged snapshot may source a new workspace volume."
+  }
+  assert {
+    condition     = length([for statement in jsondecode(aws_iam_role_policy.controller.policy).Statement : statement if contains(statement.Action, "ec2:CreateSnapshot") || contains(statement.Action, "ec2:DeleteSnapshot")]) == 0
+    error_message = "DLM alone creates and deletes snapshots."
+  }
+}
+
+run "reject_invalid_snapshot_schedule" {
+  command = plan
+  variables { snapshot_schedule = "25:00" }
+  expect_failures = [var.snapshot_schedule]
+}
+
+run "reject_invalid_snapshot_retention" {
+  command = plan
+  variables { snapshot_retention_count = 0 }
+  expect_failures = [var.snapshot_retention_count]
+}
+
+run "reject_invalid_snapshot_cap" {
+  command = plan
+  variables { snapshot_max_gb_per_owner = -1 }
+  expect_failures = [var.snapshot_max_gb_per_owner]
 }
 
 run "approved_host_gateway" {
@@ -98,6 +171,14 @@ run "approved_host_gateway" {
       }
     ]
     error_message = "The guest can only invoke the approved gateway model, token refresh, host restore, Crew tools and host checkpoint routes, not Bedrock or other API routes."
+  }
+  assert {
+    condition     = length([for statement in jsondecode(aws_iam_role_policy.guest_gateway[0].policy).Statement : statement if anytrue([for action in statement.Action : startswith(action, "ec2:")])]) == 0
+    error_message = "The enabled guest gateway policy never grants EC2 snapshot discovery or mutation."
+  }
+  assert {
+    condition     = aws_iam_role_policy.guest_no_ec2.role == aws_iam_role.guest.id && jsondecode(aws_iam_role_policy.guest_no_ec2.policy).Statement == [{ Effect = "Deny", Action = ["ec2:*"], Resource = "*" }]
+    error_message = "Enabling the gateway must not weaken the guest EC2 deny."
   }
   assert {
     condition = jsondecode(aws_iam_role_policy.controller_run_registry[0].policy).Statement == [

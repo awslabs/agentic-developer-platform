@@ -35,8 +35,8 @@ const ready = { health: 'ready', lease: { target_kind: 'ec2-instance', target_re
 const resources = { contract_version: 1, items: [{ resource_id: 'r1', resource_kind: 'workspace_disk', provider_resource_id: 'vol-1',
   machine_generation: 2, retention_state: 'retained', deletion_state: null, encrypted: true, size_gb: 30 }] };
 
-type Api = { items: unknown[]; operation: unknown; policy: unknown; target: () => unknown };
-const api: Api = { items: [], operation: null, policy: { contract_version: 1, admission_allowed: true, reason: null }, target: () => ready };
+type Api = { items: unknown[]; snapshots: unknown[]; operation: unknown; policy: unknown; target: () => unknown };
+const api: Api = { items: [], snapshots: [], operation: null, policy: { contract_version: 1, admission_allowed: true, reason: null }, target: () => ready };
 let backupUnavailable = false;
 const backupRecord = (sequence: number, status = 'verified') => ({
   id: `private-${sequence}`, status, sequence, captured_at: new Date(Date.now() - 10 * 60_000).toISOString(),
@@ -57,6 +57,7 @@ beforeEach(() => {
   vi.restoreAllMocks();
   hasRole.mockReturnValue(false);
   api.items = [];
+  api.snapshots = [];
   backupUnavailable = false;
   backupRows = [];
   selectedBackupId = null;
@@ -77,6 +78,7 @@ beforeEach(() => {
     if (endpoint === '/cloud-desktops/crew-template') return { contract_version: 1, template: 'approved' };
     if (endpoint === '/cloud-desktops/owned') return api.items[0] ?? running;
     if (endpoint === '/cloud-desktops/owned/resources') return resources;
+    if (endpoint === '/cloud-desktops/owned/snapshots') return { contract_version: 1, items: api.snapshots };
     if (endpoint === '/cloud-desktops/owned/operations/op') return api.operation;
     if (endpoint === '/crew/target') return api.target();
     throw new Error(`Unexpected endpoint: ${endpoint}`);
@@ -93,6 +95,20 @@ beforeEach(() => {
     return { contract_version: 1, desktop_id: 'owned', operation_id: 'op', status: 'pending', progress: `${action}:${JSON.stringify(options?.body ?? null)}` };
   });
   vi.mocked(resolveCrewDashboardDestination).mockReset().mockResolvedValue(DESTINATION);
+});
+
+it('shows workspace snapshots next to distinct Crew context backups on the owner page', async () => {
+  api.items = [stopped];
+  api.snapshots = [{ snapshot_id: 'snap-private', size_gb: 40, state: 'present',
+    created_at: '2026-10-21T12:00:00Z', observed_at: '2026-10-22T13:00:00Z' }];
+  renderPage();
+  const panel = await screen.findByRole('region', { name: 'Workspace snapshots' });
+  await waitFor(() => expect(within(panel).getByText('State: present')).toBeInTheDocument());
+  expect(within(panel).getByText(/Created/).querySelector('time')).toHaveAttribute('dateTime', '2026-10-21T12:00:00Z');
+  expect(panel).toHaveTextContent('40 GB');
+  expect(screen.getByRole('region', { name: 'Context backups' })).toHaveTextContent('Crew home only');
+  expect(panel.textContent).not.toContain('snap-private');
+  expect(within(panel).queryByRole('button')).not.toBeInTheDocument();
 });
 
 describe('the one primary action', () => {
@@ -240,6 +256,31 @@ describe('secondary controls', () => {
     expect(used).toHaveLength(2);
     expect(new Set(used).size).toBe(2);
     for (const key of used) expect(key).toMatch(/^[0-9a-f-]{36}$/);
+  });
+
+  it('sends a selected owned snapshot only on Replace and leaves ordinary Replace unchanged', async () => {
+    api.items = [stopped];
+    api.snapshots = [
+      { snapshot_id: 'snap-selected', size_gb: 40, state: 'present', created_at: '2026-10-21T12:00:00Z', observed_at: null },
+      { snapshot_id: 'snap-pending', size_gb: 40, state: 'pending', created_at: null, observed_at: null },
+    ];
+    renderPage();
+    const choice = await screen.findByRole('combobox', { name: 'Restore workspace during Replace' });
+    expect(within(choice).getAllByRole('option')).toHaveLength(2);
+    expect(screen.getByRole('region', { name: 'Workspace snapshots' }).textContent).not.toContain('snap-selected');
+    fireEvent.change(choice, { target: { value: 'snap-selected' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Replace' }));
+    await waitFor(() => expect(apiClient.request).toHaveBeenCalledWith('/cloud-desktops/owned/replace', expect.objectContaining({
+      method: 'POST', body: { snapshot_id: 'snap-selected' },
+    })));
+  });
+
+  it('does not offer restore while snapshots are pending or unavailable', async () => {
+    api.items = [stopped];
+    api.snapshots = [{ snapshot_id: 'snap-pending', size_gb: 40, state: 'pending', created_at: null, observed_at: null }];
+    renderPage();
+    await screen.findByText('State: pending');
+    expect(screen.queryByRole('combobox', { name: 'Restore workspace during Replace' })).not.toBeInTheDocument();
   });
 
   it('requires an explicit retain or delete choice before releasing', async () => {

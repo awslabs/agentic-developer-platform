@@ -1,0 +1,1048 @@
+{
+  "version": 2,
+  "issue": 8565,
+  "updated_at": "2026-10-23T21:17:22.179Z",
+  "node_address": "dev-box-ready-8558-v4/epic-8558/v-disk/ebs-snapshots",
+  "flow_id": "9314eb87-3961-499d-bc54-24cc3099a15c",
+  "plan": [
+    {
+      "id": "snapshot-policy",
+      "title": "Protect retained workspace disks with scheduled encrypted snapshots",
+      "status": "blocked",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-t1",
+        "AC-01-c-wire",
+        "AC-01-t-live",
+        "AC-01-t2"
+      ],
+      "completed": 4,
+      "total": 5
+    },
+    {
+      "id": "isolation",
+      "title": "Keep disk snapshots private to their owner and platform",
+      "status": "blocked",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t-live",
+        "CI-module-t1"
+      ],
+      "completed": 4,
+      "total": 5
+    },
+    {
+      "id": "restore",
+      "title": "Restore a chosen snapshot safely during Replace",
+      "status": "blocked",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-c-wire",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t-live",
+        "AC-03-t3"
+      ],
+      "completed": 5,
+      "total": 6
+    },
+    {
+      "id": "lifecycle",
+      "title": "Expire snapshots predictably even after deleting a workspace disk",
+      "status": "blocked",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-t1",
+        "AC-04-t2",
+        "AC-04-t-live",
+        "AC-04-c2",
+        "AC-04-t3"
+      ],
+      "completed": 3,
+      "total": 6
+    },
+    {
+      "id": "cost",
+      "title": "Make snapshot storage and price visible to the owner",
+      "status": "blocked",
+      "taskIds": [
+        "AC-05-c1",
+        "AC-05-t1",
+        "AC-05-t2",
+        "AC-05-t-live"
+      ],
+      "completed": 3,
+      "total": 4
+    },
+    {
+      "id": "visibility",
+      "title": "Show recoverable disk snapshots without exposing their contents",
+      "status": "blocked",
+      "taskIds": [
+        "AC-06-c1",
+        "AC-06-c-wire",
+        "AC-06-t1",
+        "AC-06-t-live",
+        "AC-06-t2"
+      ],
+      "completed": 4,
+      "total": 5
+    },
+    {
+      "id": "scenarios",
+      "title": "Exercise snapshot lifecycle, restore and isolation end to end",
+      "status": "done",
+      "taskIds": [
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "SCN-03-c1",
+        "SCN-03-t1"
+      ],
+      "completed": 6,
+      "total": 6
+    },
+    {
+      "id": "review-ci",
+      "title": "Keep snapshot changes compatible with required checks",
+      "status": "in_progress",
+      "taskIds": [
+        "CI-lint-c1",
+        "CI-migration-t1",
+        "CI-base-t1",
+        "CI-terraform-t1",
+        "CI-schema-head-t1"
+      ],
+      "completed": 5,
+      "total": 5
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Configure daily encrypted workspace snapshots through DLM and volume tags",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Unchanged; prior Terraform evidence retained.",
+      "planStep": {
+        "id": "snapshot-policy",
+        "title": "Protect retained workspace disks with scheduled encrypted snapshots"
+      },
+      "commits": [
+        "a87ef7b"
+      ],
+      "started_at": "2026-10-23T14:05:16.762Z",
+      "finished_at": "2026-10-23T14:08:16.615Z",
+      "run_id": "orch:1fe2d04f-5fd4-5a28-8bd6-bfab903d3730",
+      "attempt": 1,
+      "checkpoint_note": "Unchanged; prior Terraform evidence retained."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Terraform policy and tagged-volume tests",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [],
+      "note": "Prior 18 passing foundation tests under Terraform 1.9.8 retained; not rerun.",
+      "planStep": {
+        "id": "snapshot-policy",
+        "title": "Protect retained workspace disks with scheduled encrypted snapshots"
+      },
+      "started_at": "2026-10-23T14:08:16.615Z",
+      "finished_at": "2026-10-23T14:08:16.615Z",
+      "run_id": "orch:1fe2d04f-5fd4-5a28-8bd6-bfab903d3730",
+      "attempt": 1,
+      "checkpoint_note": "Prior 18 passing foundation tests under Terraform 1.9.8 retained; not rerun."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Inventory DLM snapshots into snapshot resource rows",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Unchanged; prior status and inventory evidence retained.",
+      "planStep": {
+        "id": "snapshot-policy",
+        "title": "Protect retained workspace disks with scheduled encrypted snapshots"
+      },
+      "commits": [
+        "a2f2867"
+      ],
+      "started_at": "2026-10-23T14:08:16.615Z",
+      "finished_at": "2026-10-23T14:10:56.826Z",
+      "run_id": "orch:1fe2d04f-5fd4-5a28-8bd6-bfab903d3730",
+      "attempt": 1,
+      "checkpoint_note": "Unchanged; prior status and inventory evidence retained."
+    },
+    {
+      "id": "AC-01-t-live",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Observe scheduled encrypted snapshot and resource row on deployed dev",
+      "status": "blocked",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Dev Box delivery owner verifies after deployment. Not run.",
+      "planStep": {
+        "id": "snapshot-policy",
+        "title": "Protect retained workspace disks with scheduled encrypted snapshots"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Dev Box delivery owner verifies after deployment. Not run."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Restrict snapshot discovery to controller authority and owner-scoped API",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Snapshot authorization unchanged; prior evidence retained.",
+      "planStep": {
+        "id": "isolation",
+        "title": "Keep disk snapshots private to their owner and platform"
+      },
+      "commits": [
+        "b02c12f"
+      ],
+      "started_at": "2026-10-23T14:10:56.826Z",
+      "finished_at": "2026-10-23T14:13:25.668Z",
+      "run_id": "orch:1fe2d04f-5fd4-5a28-8bd6-bfab903d3730",
+      "attempt": 1,
+      "checkpoint_note": "Snapshot authorization unchanged; prior evidence retained."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Terraform IAM and gateway two-owner isolation tests",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Prior Terraform IAM and gateway isolation evidence retained; not rerun.",
+      "planStep": {
+        "id": "isolation",
+        "title": "Keep disk snapshots private to their owner and platform"
+      },
+      "started_at": "2026-10-23T14:13:25.668Z",
+      "finished_at": "2026-10-23T14:13:25.668Z",
+      "run_id": "orch:1fe2d04f-5fd4-5a28-8bd6-bfab903d3730",
+      "attempt": 1,
+      "checkpoint_note": "Prior Terraform IAM and gateway isolation evidence retained; not rerun."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Reject guest snapshot actions and prevent other-owner listings",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Prior local IAM/API evidence retained. Deployed guest denial remains unverified.",
+      "planStep": {
+        "id": "isolation",
+        "title": "Keep disk snapshots private to their owner and platform"
+      },
+      "started_at": "2026-10-23T14:13:25.668Z",
+      "finished_at": "2026-10-23T14:13:25.668Z",
+      "run_id": "orch:1fe2d04f-5fd4-5a28-8bd6-bfab903d3730",
+      "attempt": 1,
+      "checkpoint_note": "Prior local IAM/API evidence retained. Deployed guest denial remains unverified."
+    },
+    {
+      "id": "AC-02-t-live",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Verify guest denial and other-owner empty list on deployed dev",
+      "status": "blocked",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Dev Box delivery owner supplies deployed guest and API evidence. Not run.",
+      "planStep": {
+        "id": "isolation",
+        "title": "Keep disk snapshots private to their owner and platform"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Dev Box delivery owner supplies deployed guest and API evidence. Not run."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Restore selected owner snapshot into replacement machine’s zone without touching prior disk",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Restore implementation unchanged; prior evidence retained.",
+      "planStep": {
+        "id": "restore",
+        "title": "Restore a chosen snapshot safely during Replace"
+      },
+      "commits": [
+        "19417b6"
+      ],
+      "started_at": "2026-10-23T14:13:25.668Z",
+      "finished_at": "2026-10-23T14:15:28.091Z",
+      "run_id": "orch:1fe2d04f-5fd4-5a28-8bd6-bfab903d3730",
+      "attempt": 1,
+      "checkpoint_note": "Restore implementation unchanged; prior evidence retained."
+    },
+    {
+      "id": "AC-03-c-wire",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Carry validated snapshot selection from Replace API through controller operation",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Implementation unchanged; prior gateway and controller evidence retained.",
+      "planStep": {
+        "id": "restore",
+        "title": "Restore a chosen snapshot safely during Replace"
+      },
+      "commits": [
+        "a81d93d"
+      ],
+      "started_at": "2026-10-23T14:15:28.091Z",
+      "finished_at": "2026-10-23T14:21:20.556Z",
+      "run_id": "orch:1fe2d04f-5fd4-5a28-8bd6-bfab903d3730",
+      "attempt": 1,
+      "checkpoint_note": "Implementation unchanged; prior gateway and controller evidence retained."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Snapshot-backed volume creation storage tests",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Prior passing storage evidence retained; not rerun.",
+      "planStep": {
+        "id": "restore",
+        "title": "Restore a chosen snapshot safely during Replace"
+      },
+      "started_at": "2026-10-23T14:15:28.091Z",
+      "finished_at": "2026-10-23T14:15:28.091Z",
+      "run_id": "orch:1fe2d04f-5fd4-5a28-8bd6-bfab903d3730",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing storage evidence retained; not rerun."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Reject wrong-box snapshot restore and preserve previous disk on failure",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [],
+      "note": "Prior admission, refusal and recovery evidence retained; unaffected.",
+      "planStep": {
+        "id": "restore",
+        "title": "Restore a chosen snapshot safely during Replace"
+      },
+      "started_at": "2026-10-23T14:21:20.556Z",
+      "finished_at": "2026-10-23T14:21:20.556Z",
+      "run_id": "orch:1fe2d04f-5fd4-5a28-8bd6-bfab903d3730",
+      "attempt": 1,
+      "checkpoint_note": "Prior admission, refusal and recovery evidence retained; unaffected."
+    },
+    {
+      "id": "AC-03-t-live",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Verify restored file and untouched prior disk on deployed dev",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [],
+      "note": "Dev Box delivery owner verifies after deployment. Not run.",
+      "planStep": {
+        "id": "restore",
+        "title": "Restore a chosen snapshot safely during Replace"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Dev Box delivery owner verifies after deployment. Not run."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Preserve snapshot rows across release and verify DLM expiry independently of disks",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Lifecycle implementation unchanged. Final-snapshot expiry remains separate under AC-04-c2.",
+      "planStep": {
+        "id": "lifecycle",
+        "title": "Expire snapshots predictably even after deleting a workspace disk"
+      },
+      "commits": [
+        "e80176b"
+      ],
+      "started_at": "2026-10-23T14:21:20.556Z",
+      "finished_at": "2026-10-23T14:24:47.944Z",
+      "run_id": "orch:1fe2d04f-5fd4-5a28-8bd6-bfab903d3730",
+      "attempt": 1,
+      "checkpoint_note": "Lifecycle implementation unchanged. Final-snapshot expiry remains separate under AC-04-c2."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Fake-clock lifecycle and release-delete retention integration tests",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [],
+      "note": "Prior lifecycle and release-delete evidence retained; not rerun.",
+      "planStep": {
+        "id": "lifecycle",
+        "title": "Expire snapshots predictably even after deleting a workspace disk"
+      },
+      "started_at": "2026-10-23T14:24:47.944Z",
+      "finished_at": "2026-10-23T14:24:47.944Z",
+      "run_id": "orch:1fe2d04f-5fd4-5a28-8bd6-bfab903d3730",
+      "attempt": 1,
+      "checkpoint_note": "Prior lifecycle and release-delete evidence retained; not rerun."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Detect unexpired or undeleted snapshot rows after release-delete",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [],
+      "note": "Prior provider-observation and deletion-verification evidence retained; not rerun.",
+      "planStep": {
+        "id": "lifecycle",
+        "title": "Expire snapshots predictably even after deleting a workspace disk"
+      },
+      "started_at": "2026-10-23T14:24:47.944Z",
+      "finished_at": "2026-10-23T14:24:47.944Z",
+      "run_id": "orch:1fe2d04f-5fd4-5a28-8bd6-bfab903d3730",
+      "attempt": 1,
+      "checkpoint_note": "Prior provider-observation and deletion-verification evidence retained; not rerun."
+    },
+    {
+      "id": "AC-04-t-live",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Verify expiry and verified-deleted rows after release-delete on dev",
+      "status": "blocked",
+      "covers": [
+        "AC-04-c1",
+        "AC-04-c2"
+      ],
+      "files": [],
+      "note": "Dev Box delivery owner verifies after approved cleanup is implemented and deployed. Not run.",
+      "planStep": {
+        "id": "lifecycle",
+        "title": "Expire snapshots predictably even after deleting a workspace disk"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Dev Box delivery owner verifies after approved cleanup is implemented and deployed. Not run."
+    },
+    {
+      "id": "AC-05-c1",
+      "kind": "code",
+      "criterion": "AC-05",
+      "title": "Include inventoried snapshot storage and rate in owner cost view",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Cost implementation unchanged; prior evidence retained.",
+      "planStep": {
+        "id": "cost",
+        "title": "Make snapshot storage and price visible to the owner"
+      },
+      "commits": [
+        "1611f98"
+      ],
+      "started_at": "2026-10-23T14:24:47.944Z",
+      "finished_at": "2026-10-23T14:30:32.273Z",
+      "run_id": "orch:1fe2d04f-5fd4-5a28-8bd6-bfab903d3730",
+      "attempt": 1,
+      "checkpoint_note": "Cost implementation unchanged; prior evidence retained."
+    },
+    {
+      "id": "AC-05-t1",
+      "kind": "test",
+      "criterion": "AC-05",
+      "title": "Snapshot GB-hour pricing and owner cost-view unit tests",
+      "status": "done",
+      "covers": [
+        "AC-05-c1"
+      ],
+      "files": [],
+      "note": "Prior Python pricing and frontend evidence retained; not rerun.",
+      "planStep": {
+        "id": "cost",
+        "title": "Make snapshot storage and price visible to the owner"
+      },
+      "started_at": "2026-10-23T14:30:32.273Z",
+      "finished_at": "2026-10-23T14:30:32.273Z",
+      "run_id": "orch:1fe2d04f-5fd4-5a28-8bd6-bfab903d3730",
+      "attempt": 1,
+      "checkpoint_note": "Prior Python pricing and frontend evidence retained; not rerun."
+    },
+    {
+      "id": "AC-05-t2",
+      "kind": "test",
+      "criterion": "AC-05",
+      "title": "Detect missing snapshot usage and nonzero storage-cost rows",
+      "status": "done",
+      "covers": [
+        "AC-05-c1"
+      ],
+      "files": [],
+      "note": "Prior gateway and inventory evidence retained; not rerun.",
+      "planStep": {
+        "id": "cost",
+        "title": "Make snapshot storage and price visible to the owner"
+      },
+      "started_at": "2026-10-23T14:30:32.273Z",
+      "finished_at": "2026-10-23T14:30:32.273Z",
+      "run_id": "orch:1fe2d04f-5fd4-5a28-8bd6-bfab903d3730",
+      "attempt": 1,
+      "checkpoint_note": "Prior gateway and inventory evidence retained; not rerun."
+    },
+    {
+      "id": "AC-05-t-live",
+      "kind": "test",
+      "criterion": "AC-05",
+      "title": "Verify snapshot usage rows and cost screenshot on deployed dev",
+      "status": "blocked",
+      "covers": [
+        "AC-05-c1"
+      ],
+      "files": [],
+      "note": "Dev Box delivery owner verifies after deployment. Not run.",
+      "planStep": {
+        "id": "cost",
+        "title": "Make snapshot storage and price visible to the owner"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Dev Box delivery owner verifies after deployment. Not run."
+    },
+    {
+      "id": "AC-06-c1",
+      "kind": "code",
+      "criterion": "AC-06",
+      "title": "Display owner snapshots read-only alongside distinct Crew checkpoints",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Previous merge repair preserved; prior frontend and build evidence retained.",
+      "planStep": {
+        "id": "visibility",
+        "title": "Show recoverable disk snapshots without exposing their contents"
+      },
+      "commits": [
+        "546f66e"
+      ],
+      "started_at": "2026-10-23T14:30:32.273Z",
+      "finished_at": "2026-10-23T14:33:23.407Z",
+      "run_id": "orch:1fe2d04f-5fd4-5a28-8bd6-bfab903d3730",
+      "attempt": 1,
+      "checkpoint_note": "Previous merge repair preserved; prior frontend and build evidence retained."
+    },
+    {
+      "id": "AC-06-c-wire",
+      "kind": "code",
+      "criterion": "AC-06",
+      "title": "Expose owner-scoped snapshot metadata through gateway to frontend",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Implementation unchanged. Snapshot metadata migration tests passed in the targeted 25-test suite.",
+      "planStep": {
+        "id": "visibility",
+        "title": "Show recoverable disk snapshots without exposing their contents"
+      },
+      "commits": [
+        "3db31c2"
+      ],
+      "started_at": "2026-10-23T14:33:23.407Z",
+      "finished_at": "2026-10-23T14:38:03.423Z",
+      "run_id": "orch:1fe2d04f-5fd4-5a28-8bd6-bfab903d3730",
+      "attempt": 1,
+      "checkpoint_note": "Implementation unchanged. Snapshot metadata migration tests passed in the targeted 25-test suite."
+    },
+    {
+      "id": "AC-06-t1",
+      "kind": "test",
+      "criterion": "AC-06",
+      "title": "Gateway and Vitest snapshot creation-time owner metadata integration tests",
+      "status": "done",
+      "covers": [
+        "AC-06-c-wire"
+      ],
+      "files": [],
+      "note": "Snapshot migration revalidated; prior gateway and frontend metadata evidence retained.",
+      "planStep": {
+        "id": "visibility",
+        "title": "Show recoverable disk snapshots without exposing their contents"
+      },
+      "started_at": "2026-10-23T14:38:03.423Z",
+      "finished_at": "2026-10-23T14:38:03.423Z",
+      "run_id": "orch:1fe2d04f-5fd4-5a28-8bd6-bfab903d3730",
+      "attempt": 1,
+      "checkpoint_note": "Snapshot migration revalidated; prior gateway and frontend metadata evidence retained."
+    },
+    {
+      "id": "AC-06-t-live",
+      "kind": "test",
+      "criterion": "AC-06",
+      "title": "Verify owner-only snapshot list screenshot and API on deployed dev",
+      "status": "blocked",
+      "covers": [
+        "AC-06-c1",
+        "AC-06-c-wire"
+      ],
+      "files": [],
+      "note": "Dev Box delivery owner verifies after deployment. Not run.",
+      "planStep": {
+        "id": "visibility",
+        "title": "Show recoverable disk snapshots without exposing their contents"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Dev Box delivery owner verifies after deployment. Not run."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Wire scheduled snapshot inventory and expiry into controller ticks",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Unchanged; prior controller evidence retained.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Exercise snapshot lifecycle, restore and isolation end to end"
+      },
+      "commits": [
+        "299d593"
+      ],
+      "started_at": "2026-10-23T14:38:03.423Z",
+      "finished_at": "2026-10-23T14:42:19.563Z",
+      "run_id": "orch:1fe2d04f-5fd4-5a28-8bd6-bfab903d3730",
+      "attempt": 1,
+      "checkpoint_note": "Unchanged; prior controller evidence retained."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Moto tagged-volume snapshot and fake-clock expiry integration tests",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [],
+      "note": "Prior passing evidence retained; unaffected and not rerun.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Exercise snapshot lifecycle, restore and isolation end to end"
+      },
+      "started_at": "2026-10-23T14:42:19.563Z",
+      "finished_at": "2026-10-23T14:42:19.563Z",
+      "run_id": "orch:1fe2d04f-5fd4-5a28-8bd6-bfab903d3730",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing evidence retained; unaffected and not rerun."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Wire snapshot-backed volume creation into Replace reconcile",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Implementation unchanged; prior controller and storage evidence retained.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Exercise snapshot lifecycle, restore and isolation end to end"
+      },
+      "commits": [
+        "86500f7"
+      ],
+      "started_at": "2026-10-23T14:42:19.563Z",
+      "finished_at": "2026-10-23T14:52:28.999Z",
+      "run_id": "orch:1fe2d04f-5fd4-5a28-8bd6-bfab903d3730",
+      "attempt": 1,
+      "checkpoint_note": "Implementation unchanged; prior controller and storage evidence retained."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Replace reconcile target-zone and old-disk preservation integration tests",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [],
+      "note": "Prior controller, storage and frontend Replace evidence retained; not rerun.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Exercise snapshot lifecycle, restore and isolation end to end"
+      },
+      "started_at": "2026-10-23T14:52:28.999Z",
+      "finished_at": "2026-10-23T14:52:28.999Z",
+      "run_id": "orch:1fe2d04f-5fd4-5a28-8bd6-bfab903d3730",
+      "attempt": 1,
+      "checkpoint_note": "Prior controller, storage and frontend Replace evidence retained; not rerun."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Wire owner-scoped list and guest IAM restriction into deployed paths",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/user-services/dev-box/infra/main.tf"
+      ],
+      "note": "Snapshot authorization and IAM unchanged; prior evidence retained. Deployment remains unverified.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Exercise snapshot lifecycle, restore and isolation end to end"
+      },
+      "commits": [
+        "7e0135f"
+      ],
+      "started_at": "2026-10-23T14:52:28.999Z",
+      "finished_at": "2026-10-23T14:56:10.294Z",
+      "run_id": "orch:1fe2d04f-5fd4-5a28-8bd6-bfab903d3730",
+      "attempt": 1,
+      "checkpoint_note": "Snapshot authorization and IAM unchanged; prior evidence retained. Deployment remains unverified."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Two-owner gateway and guest-IAM Terraform contract tests",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "modules/user-services/dev-box/infra/tests/foundation.tftest.hcl",
+        "modules/gateway/tests/cloud_desktop/test_routes.py"
+      ],
+      "note": "Prior foundation and gateway evidence retained; live IAM denial remains pending.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Exercise snapshot lifecycle, restore and isolation end to end"
+      },
+      "started_at": "2026-10-23T14:56:10.294Z",
+      "finished_at": "2026-10-23T14:56:10.294Z",
+      "run_id": "orch:1fe2d04f-5fd4-5a28-8bd6-bfab903d3730",
+      "attempt": 1,
+      "checkpoint_note": "Prior foundation and gateway evidence retained; live IAM denial remains pending."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Controller tagged-snapshot inventory unit tests",
+      "status": "done",
+      "covers": [
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Prior passing evidence retained; unaffected and not rerun.",
+      "planStep": {
+        "id": "snapshot-policy",
+        "title": "Protect retained workspace disks with scheduled encrypted snapshots"
+      },
+      "started_at": "2026-10-23T14:10:56.826Z",
+      "finished_at": "2026-10-23T14:10:56.826Z",
+      "run_id": "orch:1fe2d04f-5fd4-5a28-8bd6-bfab903d3730",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing evidence retained; unaffected and not rerun."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Gateway admission and controller Replace reconciliation integration tests",
+      "status": "done",
+      "covers": [
+        "AC-03-c-wire"
+      ],
+      "files": [],
+      "note": "Prior gateway, controller and storage evidence retained; not rerun.",
+      "planStep": {
+        "id": "restore",
+        "title": "Restore a chosen snapshot safely during Replace"
+      },
+      "started_at": "2026-10-23T14:21:20.556Z",
+      "finished_at": "2026-10-23T14:21:20.556Z",
+      "run_id": "orch:1fe2d04f-5fd4-5a28-8bd6-bfab903d3730",
+      "attempt": 1,
+      "checkpoint_note": "Prior gateway, controller and storage evidence retained; not rerun."
+    },
+    {
+      "id": "AC-04-c2",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Ensure the final snapshot expires after deleting its source volume",
+      "status": "blocked",
+      "covers": [],
+      "files": [],
+      "note": "Custom DLM retains the final snapshot; owner decision on cleanup authority or retention contract remains pending.",
+      "planStep": {
+        "id": "lifecycle",
+        "title": "Expire snapshots predictably even after deleting a workspace disk"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Custom DLM retains the final snapshot; owner decision on cleanup authority or retention contract remains pending."
+    },
+    {
+      "id": "AC-04-t3",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Verify final-snapshot expiry under approved cleanup authority",
+      "status": "blocked",
+      "covers": [
+        "AC-04-c2"
+      ],
+      "files": [],
+      "note": "Requires the cleanup-authority decision and implementation. Not run.",
+      "planStep": {
+        "id": "lifecycle",
+        "title": "Expire snapshots predictably even after deleting a workspace disk"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Requires the cleanup-authority decision and implementation. Not run."
+    },
+    {
+      "id": "AC-06-t2",
+      "kind": "test",
+      "criterion": "AC-06",
+      "title": "Vitest read-only snapshot panel, failure state and page integration tests",
+      "status": "done",
+      "covers": [
+        "AC-06-c1"
+      ],
+      "files": [],
+      "note": "Prior 64-test frontend result and production build retained; not rerun.",
+      "planStep": {
+        "id": "visibility",
+        "title": "Show recoverable disk snapshots without exposing their contents"
+      },
+      "started_at": "2026-10-23T14:33:23.407Z",
+      "finished_at": "2026-10-23T14:33:23.407Z",
+      "run_id": "orch:1fe2d04f-5fd4-5a28-8bd6-bfab903d3730",
+      "attempt": 1,
+      "checkpoint_note": "Prior 64-test frontend result and production build retained; not rerun."
+    },
+    {
+      "id": "CI-module-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Distinguish explicit EC2 denials from broad grants in the required CI guard",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "SCN-03-c1"
+      ],
+      "files": [
+        "modules/user-services/dev-box/tests/test_image_template.py"
+      ],
+      "note": "Earlier repair preserved. Prior 339 passes and eight CPython 3.9-dependent skips retained.",
+      "planStep": {
+        "id": "isolation",
+        "title": "Keep disk snapshots private to their owner and platform"
+      },
+      "started_at": "2026-10-23T19:27:14.415Z",
+      "finished_at": "2026-10-23T19:27:14.415Z",
+      "run_id": "bfed79ee-b75a-5b74-a772-bb72417d7111",
+      "attempt": 1,
+      "checkpoint_note": "Earlier repair preserved. Prior 339 passes and eight CPython 3.9-dependent skips retained."
+    },
+    {
+      "id": "CI-lint-c1",
+      "kind": "code",
+      "criterion": "required-checks",
+      "title": "Make snapshot routes and tests pass required gateway lint without changing behavior",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/cloud_desktop/routes.py",
+        "modules/gateway/tests/cloud_desktop/test_routes.py"
+      ],
+      "note": "Earlier repair preserved. Full gateway Ruff 0.9.6 lint and format checks passed after this repair.",
+      "planStep": {
+        "id": "review-ci",
+        "title": "Keep snapshot changes compatible with required checks"
+      },
+      "started_at": "2026-10-23T19:33:51.379Z",
+      "finished_at": "2026-10-23T19:33:51.379Z",
+      "run_id": "bfed79ee-b75a-5b74-a772-bb72417d7111",
+      "attempt": 1,
+      "checkpoint_note": "Earlier repair preserved. Full gateway Ruff 0.9.6 lint and format checks passed after this repair."
+    },
+    {
+      "id": "CI-migration-t1",
+      "kind": "test",
+      "criterion": "required-checks",
+      "title": "Keep the migration-088 schema assertion compatible with later snapshot metadata",
+      "status": "done",
+      "covers": [
+        "AC-06-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/migrations/test_088_dev_box_contract.py"
+      ],
+      "note": "Earlier repair preserved and revalidated in the passing 25-test migration suite.",
+      "planStep": {
+        "id": "review-ci",
+        "title": "Keep snapshot changes compatible with required checks"
+      },
+      "started_at": "2026-10-23T19:50:21.116Z",
+      "finished_at": "2026-10-23T19:50:21.116Z",
+      "run_id": "bfed79ee-b75a-5b74-a772-bb72417d7111",
+      "attempt": 1,
+      "checkpoint_note": "Earlier repair preserved and revalidated in the passing 25-test migration suite."
+    },
+    {
+      "id": "CI-base-t1",
+      "kind": "test",
+      "criterion": "base-compatibility",
+      "title": "Preserve snapshot and context-backup behavior across the current base merge",
+      "status": "done",
+      "covers": [
+        "AC-06-c1",
+        "SCN-02-c1"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/pages/DevBox.test.tsx"
+      ],
+      "note": "Previous fixture repair preserved. Current prepared base has no conflicts; its four files match the base exactly, and 152 focused host-access and owner-path tests pass. Prior frontend evidence retained.",
+      "planStep": {
+        "id": "review-ci",
+        "title": "Keep snapshot changes compatible with required checks"
+      },
+      "started_at": "2026-10-23T20:03:19.619Z",
+      "finished_at": "2026-10-23T20:03:19.619Z",
+      "run_id": "bfed79ee-b75a-5b74-a772-bb72417d7111",
+      "attempt": 1,
+      "checkpoint_note": "Previous fixture repair preserved. Current prepared base has no conflicts; its four files match the base exactly, and 152 focused host-access and owner-path tests pass. Prior frontend evidence retained."
+    },
+    {
+      "id": "CI-terraform-t1",
+      "kind": "test",
+      "criterion": "required-checks",
+      "title": "Make infrastructure mock suites pass CI’s pinned Terraform version",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-02-c1",
+        "SCN-03-c1"
+      ],
+      "files": [
+        "modules/user-services/dev-box/infra/tests/crew-bootstrap.tftest.hcl",
+        "modules/user-services/dev-box/infra/tests/foundation.tftest.hcl"
+      ],
+      "note": "Repair is published in dff81cd. Supplied controller evidence confirms the module check passes at that head. Prior 32 passing Terraform tests and two negative checks retained; not rerun.",
+      "planStep": {
+        "id": "review-ci",
+        "title": "Keep snapshot changes compatible with required checks"
+      },
+      "started_at": "2026-10-23T20:20:02.730Z",
+      "finished_at": "2026-10-23T20:20:02.730Z",
+      "run_id": "bfed79ee-b75a-5b74-a772-bb72417d7111",
+      "attempt": 1,
+      "checkpoint_note": "Repair is published in dff81cd. Supplied controller evidence confirms the module check passes at that head. Prior 32 passing Terraform tests and two negative checks retained; not rerun."
+    },
+    {
+      "id": "CI-schema-head-t1",
+      "kind": "test",
+      "criterion": "required-checks",
+      "title": "Keep migration-chain assertions aligned with the snapshot metadata schema",
+      "status": "done",
+      "covers": [
+        "AC-06-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/migrations/test_113_metering_authority.py",
+        "modules/gateway/tests/migrations/test_116_catalog_initiatives.py",
+        "modules/gateway/tests/migrations/test_116_metering_admin_result.py",
+        "modules/gateway/tests/migrations/test_120_merge_metering_initiatives.py",
+        "modules/gateway/tests/migrations/test_129_merge_native_epic_atlassian.py",
+        "modules/gateway/tests/migrations/test_i08_migration_chain.py"
+      ],
+      "note": "Reproduced 16 shard failures caused by stale latest-schema expectations. Updated twelve assertions from revision 131 to revision 132 without changing migrations or historical checks. All 25 targeted migration tests pass, including PostgreSQL data preservation and rollback refusal. Pinned lint, formatting and whitespace checks pass. Full post-repair shard and publication remain controller-owned.",
+      "planStep": {
+        "id": "review-ci",
+        "title": "Keep snapshot changes compatible with required checks"
+      },
+      "started_at": "2026-10-23T21:17:22.179Z",
+      "finished_at": "2026-10-23T21:17:22.179Z",
+      "run_id": "bfed79ee-b75a-5b74-a772-bb72417d7111",
+      "attempt": 1,
+      "checkpoint_note": "Reproduced 16 shard failures caused by stale latest-schema expectations. Updated twelve assertions from revision 131 to revision 132 without changing migrations or historical checks. All 25 targeted migration tests pass, including PostgreSQL data preservation and rollback refusal. Pinned lint, formatting and whitespace checks pass. Full post-repair shard and publication remain controller-owned."
+    }
+  ]
+}

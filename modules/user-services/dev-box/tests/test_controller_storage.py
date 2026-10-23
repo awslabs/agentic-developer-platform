@@ -11,6 +11,7 @@ from src.shared.models.dev_box import (
     DevBoxEvent,
     DevBoxInstance,
     DevBoxOperation,
+    DevBoxPolicy,
     DevBoxResource,
 )
 
@@ -485,3 +486,262 @@ async def test_retirement_refuses_a_machine_whose_tags_no_longer_match_the_box(c
     async with controller_database() as db:
         previous = await db.scalar(select(DevBoxInstance).where(DevBoxInstance.machine_generation == 1))
     assert previous.observed_state == "stopped"
+
+class RestoreEC2:
+    def __init__(self):
+        self.snapshot = {
+            "SnapshotId": "snap-owned", "VolumeId": "vol-owned", "OwnerId": "000000000000",
+            "VolumeSize": 40, "Encrypted": True, "KmsKeyId": "kms-example", "State": "completed",
+            "Tags": tags(1, **{"adp:workspace": "persistent"}),
+        }
+        self.previous_volume = {"VolumeId": "vol-owned", "Attachments": [{"InstanceId": "i-previous", "State": "attached"}]}
+        self.restored_volume = None
+        self.creations = []
+
+    def describe_snapshots(self, **request):
+        assert request == {"SnapshotIds": ["snap-owned"]}
+        return {"Snapshots": [self.snapshot]}
+
+    def describe_volumes(self, **request):
+        if "VolumeIds" in request:
+            return {"Volumes": [self.restored_volume] if self.restored_volume else []}
+        assert all(item["Name"].startswith("tag:") for item in request["Filters"])
+        return {"Volumes": [self.restored_volume] if self.restored_volume else []}
+
+    def create_volume(self, **request):
+        self.creations.append(request)
+        self.restored_volume = {
+            "VolumeId": "vol-restored", "SnapshotId": request["SnapshotId"], "Size": request["Size"],
+            "Encrypted": request["Encrypted"], "KmsKeyId": request["KmsKeyId"],
+            "AvailabilityZone": request["AvailabilityZone"], "Tags": request["TagSpecifications"][0]["Tags"],
+            "Attachments": [], "State": "available",
+        }
+
+
+def restore_records():
+    from types import SimpleNamespace
+
+    box = SimpleNamespace(id="box", user_id="example-owner", org_id="example-org", deployment_id="example-deployment")
+    scope = dict(box_id="box", user_id="example-owner", org_id="example-org", deployment_id="example-deployment")
+    source = SimpleNamespace(**scope, machine_generation=1, resource_kind="workspace_disk", provider_resource_id="vol-owned", size_gb=40, encrypted=True)
+    snapshot = SimpleNamespace(**scope, machine_generation=1, resource_kind="snapshot", provider_resource_id="snap-owned", size_gb=40, encrypted=True, deletion_state="present")
+    target = SimpleNamespace(**scope, machine_generation=2, resource_kind="workspace_disk", provider_resource_id="intent:restore", size_gb=40, encrypted=True)
+    return box, snapshot, source, target
+
+
+def test_snapshot_restore_creates_target_zone_volume_once_without_touching_previous_disk():
+    ec2 = RestoreEC2()
+    records = restore_records()
+    for _ in range(2):
+        volume = STORAGE.restore_volume_from_snapshot(ec2, *records, "us-east-1b", "kms-example", "000000000000")
+        assert volume["VolumeId"] == "vol-restored"
+    assert len(ec2.creations) == 1
+    request = ec2.creations[0]
+    assert request["AvailabilityZone"] == "us-east-1b" and request["SnapshotId"] == "snap-owned"
+    assert request["Encrypted"] and request["KmsKeyId"] == "kms-example"
+    assert {tag["Key"]: tag["Value"] for tag in request["TagSpecifications"][0]["Tags"]}["adp:generation"] == "2"
+    assert ec2.previous_volume["Attachments"] == [{"InstanceId": "i-previous", "State": "attached"}]
+    assert volume["Attachments"] == []
+
+
+@pytest.mark.parametrize("unsafe_change", [
+    ("record", "user_id", "another-owner"),
+    ("record", "box_id", "another-box"),
+    ("record", "machine_generation", 4),
+    ("provider", "OwnerId", "111111111111"),
+    ("provider", "VolumeId", "vol-other"),
+    ("provider", "KmsKeyId", "kms-other"),
+    ("provider", "Encrypted", False),
+    ("provider", "State", "pending"),
+])
+def test_snapshot_restore_rejects_unverified_source_before_creating_volume(unsafe_change):
+    ec2 = RestoreEC2()
+    records = list(restore_records())
+    origin, field, value = unsafe_change
+    if origin == "record":
+        setattr(records[1], field, value)
+    else:
+        ec2.snapshot[field] = value
+    with pytest.raises(ValueError, match="unverified"):
+        STORAGE.restore_volume_from_snapshot(ec2, *records, "us-east-1b", "kms-example", "000000000000")
+    assert ec2.creations == []
+    assert ec2.previous_volume["Attachments"][0]["InstanceId"] == "i-previous"
+
+class SnapshotReplaceEC2(WorkspaceEC2):
+    SNAPSHOT_ID = "snap-0123456789abcdef0"
+
+    def __init__(self, *, invalid_owner=False):
+        super().__init__(attached_to="i-previous")
+        self.restored_volume = None
+        self.invalid_owner = invalid_owner
+        self.snapshot_creations = []
+
+    @staticmethod
+    def replacement():
+        replacement = WorkspaceEC2.replacement()
+        replacement["Placement"] = {"AvailabilityZone": "us-east-1b"}
+        return replacement
+
+    def describe_snapshots(self, **request):
+        assert request == {"SnapshotIds": [self.SNAPSHOT_ID]}
+        return {"Snapshots": [{
+            "SnapshotId": self.SNAPSHOT_ID, "VolumeId": "vol-owned", "OwnerId": "111111111111" if self.invalid_owner else "000000000000",
+            "VolumeSize": 40, "Encrypted": True, "KmsKeyId": "kms-example", "State": "completed",
+            "Tags": tags(1, **{"adp:workspace": "persistent"}),
+        }]}
+
+    def describe_volumes(self, **request):
+        if request.get("VolumeIds") == ["vol-owned"]:
+            return {"Volumes": [self.volume]}
+        if request.get("VolumeIds") == ["vol-restored"]:
+            return {"Volumes": [self.restored_volume] if self.restored_volume else []}
+        assert "Filters" in request
+        return {"Volumes": [self.restored_volume] if self.restored_volume else []}
+
+    def create_volume(self, **request):
+        self.snapshot_creations.append(request)
+        self.restored_volume = {
+            "VolumeId": "vol-restored", "SnapshotId": request["SnapshotId"], "Size": request["Size"],
+            "Encrypted": request["Encrypted"], "KmsKeyId": request["KmsKeyId"], "AvailabilityZone": request["AvailabilityZone"],
+            "Tags": request["TagSpecifications"][0]["Tags"], "State": "available", "Attachments": [],
+        }
+
+    def attach_volume(self, **request):
+        assert request["VolumeId"] == "vol-restored"
+        self.calls.append(("attach", request["InstanceId"]))
+        self.restored_volume["State"] = "in-use"
+        self.restored_volume["Attachments"] = [{"InstanceId": request["InstanceId"], "State": "attached", "Device": request["Device"]}]
+        if self.lose_attachment:
+            raise ConnectionError("the attach response was lost")
+
+    def terminate_instances(self, **request):
+        assert request == {"InstanceIds": ["i-replacement"]}
+        self.calls.append(("terminate", "i-replacement"))
+        self.instances["i-replacement"]["State"]["Name"] = "terminated"
+        if self.restored_volume and self.restored_volume["Attachments"] == [{
+            "InstanceId": "i-replacement", "State": "attached", "Device": "/dev/xvdf",
+        }]:
+            self.restored_volume["Attachments"] = []
+            self.restored_volume["State"] = "available"
+
+    def delete_volume(self, **request):
+        assert request == {"VolumeId": "vol-restored"} and self.restored_volume["State"] == "available"
+        self.calls.append(("delete", "vol-restored"))
+        self.restored_volume = None
+
+
+async def selected_replace(factory):
+    await admit_replace(factory, progress="admitted")
+    async with factory() as db:
+        db.add(DevBoxResource(id="snapshot-selected", box_id="box", user_id="example-owner", org_id="example-org",
+                              deployment_id="example-deployment", machine_generation=1, resource_kind="snapshot",
+                              provider_resource_id=SnapshotReplaceEC2.SNAPSHOT_ID, size_gb=40, encrypted=True,
+                              retention_state="retained", deletion_state="present", last_observed_state="present"))
+        db.add(DevBoxEvent(id="selection", box_id="box", user_id="example-owner", org_id="example-org",
+                           deployment_id="example-deployment", machine_generation=2, operation_id="replace",
+                           event_type=f"restore:{SnapshotReplaceEC2.SNAPSHOT_ID}"))
+        await db.commit()
+
+
+@pytest.mark.asyncio
+async def test_replace_restores_selected_snapshot_in_new_zone_without_detaching_old_disk(controller_database):
+    ec2 = SnapshotReplaceEC2()
+    await selected_replace(controller_database)
+    assert await reconcile(controller_database, ec2, "first-worker")
+    operation, box, replacement, events = await read(controller_database)
+    assert operation.status == "succeeded" and box.status == "running" and replacement.availability_zone == "us-east-1b"
+    assert len(ec2.snapshot_creations) == 1
+    assert ec2.snapshot_creations[0]["AvailabilityZone"] == "us-east-1b"
+    assert ec2.restored_volume["Attachments"][0]["InstanceId"] == "i-replacement"
+    assert ec2.volume["Attachments"][0]["InstanceId"] == "i-previous"
+    assert ("detach", "i-previous") not in ec2.calls and events == [f"restore:{ec2.SNAPSHOT_ID}"]
+    async with controller_database() as db:
+        disks = list((await db.scalars(select(DevBoxResource).where(DevBoxResource.resource_kind == "workspace_disk").order_by(DevBoxResource.machine_generation))).all())
+    assert [(disk.machine_generation, disk.provider_resource_id) for disk in disks] == [(1, "vol-owned"), (2, "vol-restored")]
+
+
+@pytest.mark.asyncio
+async def test_snapshot_restore_retries_lost_attach_without_recreating_or_detaching_old_disk(controller_database):
+    ec2 = SnapshotReplaceEC2()
+    ec2.lose_attachment = True
+    await selected_replace(controller_database)
+    assert await reconcile(controller_database, ec2, "first-worker")
+    operation, _, _, _ = await read(controller_database)
+    assert operation.status == "unknown" and operation.error_class == "workspace_provider_unknown"
+    ec2.lose_attachment = False
+    assert await reconcile(controller_database, ec2, "restarted-worker")
+    operation, box, _, _ = await read(controller_database)
+    assert operation.status == "succeeded" and box.status == "running"
+    assert len(ec2.snapshot_creations) == 1 and ec2.volume["Attachments"][0]["InstanceId"] == "i-previous"
+
+
+@pytest.mark.asyncio
+async def test_replace_rejects_foreign_snapshot_without_attaching_or_detaching_old_disk(controller_database):
+    ec2 = SnapshotReplaceEC2(invalid_owner=True)
+    await selected_replace(controller_database)
+    assert await reconcile(controller_database, ec2, "first-worker")
+    operation, box, _, _ = await read(controller_database)
+    assert operation.status == "unknown" and operation.progress == "restore_cleanup" and box.status == "requested"
+    assert await reconcile(controller_database, ec2, "second-worker")
+    operation, box, _, _ = await read(controller_database)
+    assert operation.status == "unknown", (operation.status, operation.progress, operation.error_class, box.status)
+    assert await reconcile(controller_database, ec2, "third-worker")
+    operation, box, _, _ = await read(controller_database)
+    assert operation.status == "failed" and operation.error_class == "snapshot_ownership_mismatch"
+    assert box.status == "stopped" and box.machine_generation == 1 and ec2.snapshot_creations == []
+    assert ec2.instances["i-replacement"]["State"]["Name"] == "terminated"
+    assert ec2.volume["Attachments"][0]["InstanceId"] == "i-previous"
+    assert ("detach", "i-previous") not in ec2.calls
+
+@pytest.mark.asyncio
+async def test_failed_restore_cleanup_finishes_after_policy_revocation_without_touching_previous_disk(controller_database):
+    ec2 = SnapshotReplaceEC2(invalid_owner=True)
+    await selected_replace(controller_database)
+    assert await reconcile(controller_database, ec2, "first-worker")
+    async with controller_database() as db:
+        policy = await db.get(DevBoxPolicy, "policy")
+        policy.enabled = False
+        await db.commit()
+    assert await reconcile(controller_database, ec2, "second-worker")
+    assert await reconcile(controller_database, ec2, "third-worker")
+    operation, box, replacement, _ = await read(controller_database)
+    assert operation.status == "failed" and operation.error_class == "snapshot_ownership_mismatch"
+    assert box.machine_generation == 1 and box.status == "stopped"
+    assert replacement.observed_state == "terminated"
+    assert ec2.volume["Attachments"][0]["InstanceId"] == "i-previous"
+    assert ("detach", "i-previous") not in ec2.calls
+
+@pytest.mark.asyncio
+async def test_restore_does_not_attach_existing_snapshot_volume_on_foreign_instance(controller_database, monkeypatch):
+    monkeypatch.setattr(LAUNCH, "DEV_BOX_LAUNCH_RETRY_BOUND", 1)
+    ec2 = SnapshotReplaceEC2()
+    ec2.restored_volume = {
+        "VolumeId": "vol-restored", "SnapshotId": ec2.SNAPSHOT_ID, "Size": 40,
+        "Encrypted": True, "KmsKeyId": "kms-example", "AvailabilityZone": "us-east-1b",
+        "Tags": tags(2, **{"adp:workspace": "persistent"}), "State": "in-use",
+        "Attachments": [{"InstanceId": "i-stranger", "State": "attached", "Device": "/dev/xvdf"}],
+    }
+    await selected_replace(controller_database)
+    assert await reconcile(controller_database, ec2, "first-worker")
+    assert await reconcile(controller_database, ec2, "second-worker")
+    operation, box, _, _ = await read(controller_database)
+    assert operation.status == "unknown" and operation.progress == "restore_cleanup"
+    assert box.status == "requested" and ec2.snapshot_creations == []
+    assert ec2.restored_volume["Attachments"][0]["InstanceId"] == "i-stranger"
+    assert ec2.volume["Attachments"][0]["InstanceId"] == "i-previous"
+    assert await reconcile(controller_database, ec2, "third-worker")
+    operation, box, _, _ = await read(controller_database)
+    assert operation.status == "unknown", (operation.status, operation.progress, operation.error_class, box.status)
+    assert await reconcile(controller_database, ec2, "fourth-worker")
+    operation, box, _, _ = await read(controller_database)
+    assert operation.status == "unknown" and box.status == "requested"
+    assert ec2.restored_volume["Attachments"][0]["InstanceId"] == "i-stranger"
+    ec2.restored_volume["Attachments"] = []
+    ec2.restored_volume["State"] = "available"
+    assert await reconcile(controller_database, ec2, "fifth-worker")
+    assert await reconcile(controller_database, ec2, "sixth-worker")
+    operation, box, _, _ = await read(controller_database)
+    assert operation.status == "failed" and operation.error_class == "workspace_attached_elsewhere"
+    assert box.status == "stopped" and box.machine_generation == 1
+    assert ec2.restored_volume is None and ec2.volume["Attachments"][0]["InstanceId"] == "i-previous"
+    assert all(action[0] not in ("attach", "detach") for action in ec2.calls)

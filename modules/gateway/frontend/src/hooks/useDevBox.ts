@@ -41,6 +41,7 @@ export type DevBoxCost = {
   total_cost_usd: string | null;
   coverage: string;
   retained_resources: Array<{ kind: string; size_gb: number | null }>;
+  by_kind?: { snapshot?: { known_cost_usd: string; storage_gb: number | null; rate_usd_per_gb_hour: string | null } };
 };
 
 export type DevBox = {
@@ -134,10 +135,14 @@ export function costSummary(cost: DevBoxCost | null) {
   const storage = retained.length
     ? ` Retained storage: ${retained.map(resource => `${resource.kind} (${resource.size_gb ?? 'unknown'} GB)`).join(', ')}; storage may still incur charges.`
     : '';
+  const snapshot = cost.by_kind?.snapshot;
+  const snapshotCost = snapshot && retained.some(resource => resource.kind === 'snapshot')
+    ? ` Snapshot storage estimate: ${snapshot.storage_gb ?? 'unknown'} GB; ${snapshot.rate_usd_per_gb_hour === null ? 'rate unavailable' : `$${snapshot.rate_usd_per_gb_hour}/GB-hour`}; reported snapshot cost $${snapshot.known_cost_usd}.`
+    : '';
   const estimate = `Estimated usage: $${cost.estimated_cost_usd}.`;
   const reconciled = cost.reconciled_cost_usd === null ? '' : ` Reconciled usage: $${cost.reconciled_cost_usd}.`;
   const total = cost.total_cost_usd === null ? ' Total cost unknown.' : ` Reported total: $${cost.total_cost_usd}.`;
-  return `${estimate}${reconciled}${total} Coverage: ${cost.coverage}.${storage}`;
+  return `${estimate}${reconciled}${total} Coverage: ${cost.coverage}.${storage}${snapshotCost}`;
 }
 
 /** Human sentence for a failure; names the controller's error class and the step, never raw JSON. */
@@ -564,7 +569,7 @@ export function useDevBox({ autoLoad = false }: { autoLoad?: boolean } = {}) {
   }, [ensureReady, refresh, requireReady, run]);
 
   /** start | stop | replace | release with a fresh idempotency key; polls the receipt, then refreshes. */
-  const act = useCallback(async (action: DevBoxAction, retention?: WorkspaceRetention) => {
+  const act = useCallback(async (action: DevBoxAction, retention?: WorkspaceRetention, snapshotId?: string) => {
     const target = box;
     if (!target) return null;
     if (action === 'release' && !retention) {
@@ -575,7 +580,7 @@ export function useDevBox({ autoLoad = false }: { autoLoad?: boolean } = {}) {
       setPhase(`Requesting ${action}…`);
       const receipt = await apiClient.request<DevBoxOperation>(`${desktopPath(target.desktop_id)}/${action}`, {
         method: 'POST', signal,
-        body: action === 'release' ? { workspace_retention: retention } : undefined,
+        body: action === 'release' ? { workspace_retention: retention } : action === 'replace' && snapshotId ? { snapshot_id: snapshotId } : undefined,
         headers: { 'Idempotency-Key': crypto.randomUUID() },
       });
       if (receipt.desktop_id !== target.desktop_id || typeof receipt.operation_id !== 'string' || !receipt.operation_id) {

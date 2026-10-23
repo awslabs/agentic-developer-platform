@@ -83,6 +83,33 @@ variable "private_subnet_ids" {
 }
 variable "workspace_disk_gb" { type = number }
 variable "kms_key_arn" { type = string }
+variable "snapshot_schedule" {
+  description = "Daily UTC start time for workspace disk snapshots (HH:MM)."
+  type        = string
+  default     = "03:00"
+  validation {
+    condition     = can(regex("^([01][0-9]|2[0-3]):[0-5][0-9]$", var.snapshot_schedule))
+    error_message = "snapshot_schedule must be an HH:MM UTC time."
+  }
+}
+variable "snapshot_retention_count" {
+  description = "Number of daily workspace snapshots retained by DLM."
+  type        = number
+  default     = 7
+  validation {
+    condition     = var.snapshot_retention_count >= 1 && var.snapshot_retention_count <= 1000 && floor(var.snapshot_retention_count) == var.snapshot_retention_count
+    error_message = "snapshot_retention_count must be a whole number from 1 to 1000."
+  }
+}
+variable "snapshot_max_gb_per_owner" {
+  description = "Admission limit for each owner's snapshot storage; DLM itself does not enforce per-owner limits."
+  type        = number
+  default     = 1000
+  validation {
+    condition     = var.snapshot_max_gb_per_owner >= 1 && floor(var.snapshot_max_gb_per_owner) == var.snapshot_max_gb_per_owner
+    error_message = "snapshot_max_gb_per_owner must be a positive whole number."
+  }
+}
 variable "dashboard_enabled" {
   type    = bool
   default = false
@@ -186,6 +213,19 @@ resource "aws_iam_role_policy_attachment" "guest_ssm" {
   policy_arn = "arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore"
 }
 
+resource "aws_iam_role_policy" "guest_no_ec2" {
+  role = aws_iam_role.guest.id
+  name = "deny-guest-ec2-actions"
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect   = "Deny"
+      Action   = ["ec2:*"]
+      Resource = "*"
+    }]
+  })
+}
+
 resource "aws_iam_role_policy" "guest_gateway" {
   count = var.run_table_arn != "" && local.gateway_execute_arn != "" ? 1 : 0
   role  = aws_iam_role.guest.id
@@ -267,6 +307,63 @@ resource "aws_launch_template" "guest" {
   }
 }
 
+resource "aws_iam_role" "workspace_snapshot_dlm" {
+  name_prefix = "adp-dev-box-snapshot-"
+  assume_role_policy = jsonencode({
+    Version   = "2012-10-17"
+    Statement = [{ Effect = "Allow", Action = "sts:AssumeRole", Principal = { Service = "dlm.amazonaws.com" } }]
+  })
+  tags = local.tags
+}
+
+resource "aws_iam_role_policy_attachment" "workspace_snapshot_dlm" {
+  role       = aws_iam_role.workspace_snapshot_dlm.name
+  policy_arn = "arn:aws:iam::aws:policy/service-role/AWSDataLifecycleManagerServiceRole"
+}
+
+resource "aws_iam_role_policy" "workspace_snapshot_kms" {
+  name = "selected-ebs-key-only"
+  role = aws_iam_role.workspace_snapshot_dlm.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      { Effect = "Allow", Action = ["kms:DescribeKey", "kms:Decrypt", "kms:GenerateDataKeyWithoutPlaintext"], Resource = var.kms_key_arn, Condition = { StringEquals = { "kms:ViaService" = "ec2.${var.region}.amazonaws.com", "kms:CallerAccount" = var.account_id } } },
+      { Effect = "Allow", Action = ["kms:CreateGrant"], Resource = var.kms_key_arn, Condition = { Bool = { "kms:GrantIsForAWSResource" = "true" }, StringEquals = { "kms:ViaService" = "ec2.${var.region}.amazonaws.com", "kms:CallerAccount" = var.account_id } } }
+    ]
+  })
+}
+
+resource "aws_dlm_lifecycle_policy" "workspace_snapshot" {
+  description        = "Daily encrypted Dev Box workspace snapshots"
+  execution_role_arn = aws_iam_role.workspace_snapshot_dlm.arn
+  state              = "ENABLED"
+  tags               = local.tags
+
+  policy_details {
+    resource_types = ["VOLUME"]
+    target_tags = {
+      "adp:component"     = "dev-box"
+      "adp:deployment-id" = var.deployment_id
+      "adp:workspace"     = "persistent"
+    }
+
+    schedule {
+      name      = "daily-workspace"
+      copy_tags = true
+      create_rule {
+        interval      = 24
+        interval_unit = "HOURS"
+        times         = [var.snapshot_schedule]
+      }
+      retain_rule {
+        count = var.snapshot_retention_count
+      }
+    }
+  }
+
+  depends_on = [aws_iam_role_policy_attachment.workspace_snapshot_dlm, aws_iam_role_policy.workspace_snapshot_kms]
+}
+
 resource "aws_iam_role" "controller" {
   name_prefix = "adp-dev-box-controller-"
   assume_role_policy = jsonencode({
@@ -282,7 +379,7 @@ resource "aws_iam_role_policy" "controller" {
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = [
-      { Sid = "Inventory", Effect = "Allow", Action = ["ec2:DescribeInstances", "ec2:DescribeVolumes", "ec2:DescribeImages", "ssm:DescribeInstanceInformation"], Resource = "*", Condition = { StringEquals = { "aws:RequestedRegion" = var.region } } },
+      { Sid = "Inventory", Effect = "Allow", Action = ["ec2:DescribeInstances", "ec2:DescribeVolumes", "ec2:DescribeSnapshots", "ec2:DescribeImages", "ssm:DescribeInstanceInformation"], Resource = "*", Condition = { StringEquals = { "aws:RequestedRegion" = var.region } } },
       # RunInstances through a launch template authorizes the template itself as a
       # resource (first live launch on dev was refused on launch-template/lt-…).
       { Sid = "LaunchApprovedInputs", Effect = "Allow", Action = ["ec2:RunInstances"], Resource = concat([local.image_arn], [for id in local.launch_subnet_ids : "${local.resource_prefix}:subnet/${id}"], [aws_security_group.guest.arn, aws_launch_template.guest.arn]) },
@@ -290,6 +387,7 @@ resource "aws_iam_role_policy" "controller" {
       { Sid = "LaunchOwnedInterface", Effect = "Allow", Action = ["ec2:RunInstances"], Resource = "${local.resource_prefix}:network-interface/*", Condition = merge(local.requested, { Bool = { "ec2:AssociatePublicIpAddress" = "false" } }) },
       { Sid = "LaunchOwnedVolume", Effect = "Allow", Action = ["ec2:RunInstances"], Resource = "${local.resource_prefix}:volume/*", Condition = local.requested },
       { Sid = "CreateOwnedDisk", Effect = "Allow", Action = ["ec2:CreateVolume"], Resource = "${local.resource_prefix}:volume/*", Condition = merge(local.requested, { Bool = { "ec2:Encrypted" = "true" }, NumericLessThanEquals = { "ec2:VolumeSize" = var.workspace_disk_gb }, NumericGreaterThanEquals = { "ec2:VolumeSize" = 8 } }) },
+      { Sid = "RestoreOwnedSnapshot", Effect = "Allow", Action = ["ec2:CreateVolume"], Resource = "${local.resource_prefix}:snapshot/*", Condition = local.owned },
       { Sid = "OperateOwnedInstances", Effect = "Allow", Action = ["ec2:StartInstances", "ec2:StopInstances", "ec2:TerminateInstances"], Resource = "${local.resource_prefix}:instance/*", Condition = local.owned },
       { Sid = "OperateOwnedDisks", Effect = "Allow", Action = ["ec2:AttachVolume", "ec2:DetachVolume", "ec2:DeleteVolume"], Resource = "${local.resource_prefix}:volume/*", Condition = local.owned },
       { Sid = "OperateOwnedAttachments", Effect = "Allow", Action = ["ec2:AttachVolume", "ec2:DetachVolume"], Resource = "${local.resource_prefix}:instance/*", Condition = local.owned },

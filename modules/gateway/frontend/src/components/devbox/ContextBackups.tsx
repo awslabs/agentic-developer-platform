@@ -25,6 +25,7 @@ export default function ContextBackups() {
     <h2 className="font-semibold">Context backups</h2>
     <p className="mt-1 text-sm text-gray-600 dark:text-gray-300">
       Captured every 15 minutes while the box runs and before every stop; a Replace restores the marked backup.
+      Crew home only (~5 MB), no disk secrets; restores in seconds on any machine.
     </p>
     {loading ? <p role="status" className="mt-3 text-sm">Checking context backups…</p>
       : unavailable ? <p role="alert" className="mt-3 text-sm text-amber-700">Backup status unavailable.</p>

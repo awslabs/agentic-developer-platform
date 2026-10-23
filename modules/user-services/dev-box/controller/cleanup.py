@@ -130,11 +130,10 @@ async def release_disk(session_factory, ec2, operation_id, worker_id, lease_gene
             await db.rollback()
             return error
         resource = await db.get(DevBoxResource, resource_id)
-        if resource.box_id == box.id and resource.resource_kind == "snapshot" and operation.retention_choice == "retain":
-            if resource.retention_state != "retained":
-                await db.rollback()
-                return "snapshot_retention_mismatch"
-            await emit(db, operation, "resource_retained", resource.id)
+        if resource.box_id == box.id and resource.resource_kind == "snapshot":
+            if resource.deletion_state != "verified_deleted":
+                resource.retention_state = "retained"
+                await emit(db, operation, "resource_retained", resource.id)
             await db.commit()
             return None
         if resource.box_id != box.id or resource.resource_kind != "workspace_disk" or not resource.provider_resource_id.startswith("vol-"):
