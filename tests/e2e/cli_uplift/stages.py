@@ -693,7 +693,30 @@ def install_auth_stage(cfg, ports):
         # cannot know this id in advance: the product assigns it. Recorded here,
         # immediately on return, which is the earliest moment it is knowable.
         for kind, identifier in evidence.get("resources") or []:
-            ctx["manifest"].record(kind, identifier, detail={"case": "E02"})
+            # With this run's own account and region, exactly like the Cognito
+            # identity recorded above. Location is part of a resource's identity
+            # (see `cleanup.record`), and this journey runs on the platform
+            # session, so the row it registered lives in the account and region
+            # under evaluation. Recorded with no location at all, the run's own
+            # ADP account was ownership no caller could attribute: the protected
+            # Product driver dispatch counts a second tenant only from ownership
+            # recorded in THIS account and region, so it refused a healthy fleet
+            # on deploy run 39957554663 -- after the probe had already proved
+            # every serving pod -- for having no verified separate tenant. A kind
+            # that could exist in either account is refused here rather than
+            # attributed to the platform session by default.
+            require(
+                kind not in cleanup.LOCATION_REQUIRED,
+                f"install/auth reported a {kind}, which can exist in either "
+                "account; it cannot be attributed to the run's own session",
+            )
+            ctx["manifest"].record(
+                kind,
+                identifier,
+                detail={"case": "E02"},
+                account=str(cfg["platform_account"]),
+                region=cfg["region"],
+            )
 
         # E01: discovery/download unauthenticated, executable install, hashes match.
         install = evidence.get("install") or {}
