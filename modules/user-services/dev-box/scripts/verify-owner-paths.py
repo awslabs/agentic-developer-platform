@@ -166,6 +166,10 @@ def run(http, aws, *, box_id, deployment_id, region, expected_revision, no_repla
                 operation(http, box_id, 'stop', wait)
                 check(wait(lambda: http('GET', f'/cloud-desktops/{box_id}')[1]['observed_state'] == 'stopped'), 'stop not observed')
             operation(http, box_id, 'replace', wait)
+            # A Replace of a stopped box produces a stopped machine (dev 2026-10-23, gen 37): the owner
+            # starts it afterwards, so the runner does the same instead of waiting for "running" in vain.
+            if http('GET', f'/cloud-desktops/{box_id}')[1]['observed_state'] == 'stopped':
+                operation(http, box_id, 'start', wait)
         else:
             current_check = 'start'
             if box['observed_state'] != 'stopped':

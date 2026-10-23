@@ -45,7 +45,8 @@ class Gateway:
         if path.rsplit('/', 1)[-1] in ('stop', 'replace', 'start') and method == 'POST':
             action = path.rsplit('/', 1)[-1]
             assert headers and headers['Idempotency-Key']
-            self.state = 'stopped' if action == 'stop' else 'running'
+            # Live behaviour (dev 2026-10-23): a Replace of a stopped box yields a *stopped* machine.
+            self.state = 'running' if action == 'start' else 'stopped'
             if action == 'replace':
                 self.generation += 1
             return 202, {'operation_id': action}
@@ -91,7 +92,7 @@ def test_replace_owner_paths_and_safe_evidence(monkeypatch):
     assert evidence['generation'] == 2
     assert handoffs == [20]
     assert set(evidence['checks']) == {'handoff', 'target', 'model_after_idle', 'tools', 'quarantine', 'staged_bundle', 'previous_instance_retired'}
-    assert [('POST', f'/cloud-desktops/box-1/{action}') for action in ('stop', 'replace')] == [
+    assert [('POST', f'/cloud-desktops/box-1/{action}') for action in ('stop', 'replace', 'start')] == [
         call for call in gateway.calls if call[0] == 'POST']
     assert 'secret' not in json.dumps(evidence)
 
