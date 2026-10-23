@@ -1,16 +1,11 @@
-"""Read Product API schemas directly from each inventoried serving pod."""
+"""Read the deployed Product API schema over the serving pods' admitted path."""
 
 from __future__ import annotations
 
-import errno
 import hashlib
 import ipaddress
 import json
 import re
-import socket
-import time
-import urllib.error
-import urllib.request
 
 import common
 from tests.e2e.product_onboarding.product_profile_api import PROTECTED_SELECTIONS
@@ -31,18 +26,43 @@ OPERATIONS = {
     ): "getRevision",
 }
 
-
-# Attempt budget for one pod's schema read. The first window is the original
-# one; the two wider retries exist only for a cold worker's first schema build,
-# and the whole dispatch stays well inside its SSM timeout.
-ATTEMPTS = (10, 30, 30)
-RETRY_PAUSE = 2
-CONNECT_TIMEOUT = 3
+# A mounted app path appended to the reviewed gateway base, exactly like every
+# other live read in this directory: the configured base already carries the
+# external `/api` prefix CloudFront strips, so this arrives at the serving
+# process as `/openapi.json`.
+SCHEMA_PATH = "/openapi.json"
 
 
-class NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, request, response, code, message, headers, new_url):
-        return None
+# WHY THIS NO LONGER CONNECTS TO `http://<pod-ip>:8080/openapi.json`
+#
+# That read could never arrive, and no attempt budget could have made it. The
+# last live attempt (#8243, deploy run 39937936160) refused with
+# `attempt1/10s=URLError/timeout, attempt2/30s=URLError/timeout,
+# attempt3/30s=URLError/timeout, tcp=timeout` -- a DROPPED SYN from the
+# evaluator's own instance, which is neither a refusal nor a slow process. That
+# is the documented behaviour of a pod-selector ingress policy for an
+# off-cluster client (the TLS-X02 "door5" precedent, #7870), and this instance
+# is off-cluster by design: it is a disposable guest that holds no cluster
+# credential. Opening that policy, or handing this instance a cluster or
+# protected-edge credential, widens the boundary the evaluation exists to
+# respect, so neither is a repair.
+#
+# A serving pod admits two inbound paths: the gateway origin, and the protected
+# per-pod runtime-proof edge that only the orchestrator's reader role may call
+# (`ADP_RUNTIME_PROOF_ROLE_ARNS`). So this stage reads the schema the
+# deployment actually serves through the origin -- the same path the journey
+# below mutates through, and the only path a client of the product has either
+# -- once per inventoried serving pod, and refuses unless every read returns
+# one document and that document is the selected Product API.
+#
+# Per-POD process facts are not this receipt's claim and must not be read as
+# one. They are taken where they are admitted: `product_native.observe` proofs
+# every serving pod over the protected edge (`KubernetesRuntime.gateway` ->
+# `schema(pod, product=True)`), each answer nonce-bound and verified by the pod
+# itself against the release's migration head, CLI command-manifest digest and
+# Product admissions; `product_execution` re-reads the whole serving inventory
+# after the journey, and `product_d01_release` matches those per-pod facts
+# against the signed release artifact.
 
 
 def _has_operation(paths, path, method, operation):
@@ -51,84 +71,15 @@ def _has_operation(paths, path, method, operation):
     return isinstance(entry, dict) and entry.get("operationId") == operation
 
 
-def _failure(error):
-    """Name a transport failure WITHOUT quoting anything the peer sent.
+def _schema(config, token):
+    """One served schema document, or a refusal that names why it never came.
 
-    Evidence may never carry provider bytes -- a response body or an error
-    string can hold a token -- so only values the standard library itself
-    produced are published: the exception class, the errno symbol and the
-    HTTP status code. `common.output_diagnostic` keeps the same bargain for
-    CLI output, and it is the difference between "unavailable" (which forces
-    the next repair to guess) and ECONNREFUSED / TimeoutError / http_status.
+    `common.api` is the harness's own authenticated read: it publishes the path
+    and the HTTP status or the exception CLASS and nothing the peer sent, which
+    is the same bargain the direct pod read kept and the difference between
+    "unavailable" and a refusal the next repair can act on.
     """
-    if isinstance(error, urllib.error.HTTPError):
-        return f"http_status={error.code}"
-    if isinstance(error, urllib.error.URLError) and isinstance(
-        error.reason, BaseException
-    ):
-        return "URLError/" + _failure(error.reason)
-    symbol = (
-        errno.errorcode.get(error.errno)
-        if isinstance(error, OSError) and error.errno
-        else None
-    )
-    return type(error).__name__ + (f"/{symbol}" if symbol else "")
-
-
-def _reachable(address):
-    """Did the TCP port answer at all? Separates the network from the process.
-
-    A dropped SYN (a closed path to the pod) and a slow first read both surface
-    as a bare `TimeoutError` through urllib, which is exactly the ambiguity that
-    decides whether the next step is a harness fix or an environment
-    prerequisite. One bounded connect-only probe, no bytes sent or read.
-    """
-    try:
-        with socket.create_connection((address, 8080), timeout=CONNECT_TIMEOUT):
-            return "tcp=open"
-    except OSError as error:
-        return "tcp=" + _failure(error)
-
-
-def _read(address, opener, timeout):
-    request = urllib.request.Request(
-        f"http://{address}:8080/openapi.json", method="GET"
-    )
-    with opener.open(request, timeout=timeout) as response:
-        common.require(response.status == 200, "Product pod schema request failed")
-        common.require(
-            response.headers.get("Content-Type", "").split(";", 1)[0]
-            == "application/json",
-            "Product pod returned no JSON schema",
-        )
-        body = response.read(8 * 1024 * 1024 + 1)
-    common.require(len(body) <= 8 * 1024 * 1024, "Product pod schema exceeds limit")
-    return json.loads(body)
-
-
-def _schema(address, opener):
-    """One pod's served schema, or a refusal that names why it never arrived.
-
-    The first `/openapi.json` of a process is also that worker's first schema
-    BUILD over the whole route table, so a single 10 s window can expire on a
-    cold worker that is otherwise serving. The retry widens only the wait: every
-    attempt must still return the selected Product schema, and a pod that
-    answers with the wrong one is still refused below.
-    """
-    schema, failures = None, []
-    for attempt, timeout in enumerate(ATTEMPTS, start=1):
-        try:
-            schema = _read(address, opener, timeout)
-            break
-        except (OSError, ValueError, TypeError) as error:
-            failures.append(f"attempt{attempt}/{timeout}s={_failure(error)}")
-            if attempt < len(ATTEMPTS):
-                time.sleep(RETRY_PAUSE)
-    if schema is None:
-        raise common.RemoteError(
-            "Product pod schema is unavailable: "
-            + ", ".join([*failures, _reachable(address)])
-        ) from None
+    _status, schema = common.api(config, SCHEMA_PATH, token, expect=(200,))
     common.require(
         isinstance(schema, dict)
         and isinstance(schema.get("openapi"), str)
@@ -140,7 +91,7 @@ def _schema(address, opener):
             _has_operation(schema["paths"], path, method, operation)
             for (path, method), operation in OPERATIONS.items()
         ),
-        "Product pod process does not serve the selected API schema",
+        "The deployed release does not serve the selected Product API schema",
     )
     return hashlib.sha256(
         json.dumps(schema, sort_keys=True, separators=(",", ":")).encode()
@@ -183,20 +134,30 @@ def execute(config, evidence):
         )
         seen_uids.add(pod["uid"])
         seen_addresses.add(address)
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
+    token = common.load_session(config)["access_token"]
+    # One read per inventoried serving pod. The origin distributes reads across
+    # the whole serving fleet, so N independent reads that return one document
+    # is the strongest statement this admitted path can make about it, and a
+    # pod serving a different schema breaks the agreement required below.
+    #
+    # `pods` keeps naming the pinned inventory this receipt is bound to, beside
+    # the digest of the schema the deployment served while those pods -- and
+    # only those pods -- were the fleet. See the note above: it is not a
+    # per-pod process measurement, and the per-pod proofs live elsewhere.
     schemas = [
-        {"uid": pod["uid"], "schema_sha256": _schema(pod["address"], opener)}
-        for pod in pods
+        {"uid": pod["uid"], "schema_sha256": _schema(config, token)} for pod in pods
     ]
     common.require(
         len({item["schema_sha256"] for item in schemas}) == 1,
-        "Product serving pods disagree on their process API schema",
+        "Product serving pods disagree on their served API schema",
     )
     evidence.update(
         success=True,
         stage="complete",
         source_revision=expected,
         product_cases=config["product_cases"],
+        schema_source="gateway_origin",
+        schema_path=SCHEMA_PATH,
         pods=schemas,
     )
 
