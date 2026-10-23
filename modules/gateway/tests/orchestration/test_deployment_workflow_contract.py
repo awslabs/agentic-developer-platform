@@ -74,6 +74,8 @@ def reviewed_history(tmp_path):
     guarded = re.search(r"for file in (.+?); do", guards["adapter-foundation"]["run"], re.S).group(1).split()
     env = {
         **os.environ,
+        "GIT_CONFIG_GLOBAL": "/dev/null",
+        "GIT_CONFIG_NOSYSTEM": "1",
         "GIT_AUTHOR_NAME": "adp",
         "GIT_AUTHOR_EMAIL": "adp@example.com",
         "GIT_COMMITTER_NAME": "adp",
@@ -122,7 +124,8 @@ def reviewed_history(tmp_path):
             text=True,
             env={
                 "PATH": os.environ["PATH"],
-                "HOME": str(work),
+                "GIT_CONFIG_GLOBAL": "/dev/null",
+                "GIT_CONFIG_NOSYSTEM": "1",
                 "ADP_SOURCE_REVISION": source_revision,
                 "ADP_SELECTED_SOURCE": source_revision,
                 "ADP_DEFINITION_REVISION": definition_revision,
