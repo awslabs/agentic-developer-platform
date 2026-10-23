@@ -28,6 +28,153 @@ def workflow(name):
     return yaml.safe_load((ROOT / ".github/workflows" / name).read_text())
 
 
+TOOLS_PLATFORM_GUARD = "Verify source belongs to reviewed main history"
+
+
+def tools_platform_source_guards():
+    document = workflow("tools-platform-deploy.yml")
+    return [
+        (name, step)
+        for name, job in document["jobs"].items()
+        for step in job.get("steps", [])
+        if step.get("name") == TOOLS_PLATFORM_GUARD
+    ]
+
+
+def test_tools_platform_source_guards_never_depend_on_repository_credentials():
+    import re
+
+    document = workflow("tools-platform-deploy.yml")
+    fetches = 0
+    for job in document["jobs"].values():
+        for step in job.get("steps", []):
+            if str(step.get("uses", "")).startswith("actions/checkout@"):
+                assert step["with"]["persist-credentials"] is False
+                assert step["with"]["fetch-depth"] == 0
+            for fetch in re.findall(r"git(?: -\S+ \S+)* fetch[^\n]*", str(step.get("run", ""))):
+                # persist-credentials: false leaves no credential helper, so a
+                # remote fetch dies with "could not read Username for
+                # https://github.com"; only local self-fetches may remain.
+                assert re.search(r"\bfetch\b[^\n]*\s\.\s", fetch), fetch
+                assert " origin" not in fetch, fetch
+                fetches += 1
+    guards = tools_platform_source_guards()
+    assert fetches == len(guards) == 3
+    for _, step in guards:
+        assert "git merge-base --is-ancestor HEAD FETCH_HEAD" in step["run"]
+        assert "secrets." not in json.dumps(step.get("env", {}))
+        assert "github.token" not in json.dumps(step.get("env", {}))
+
+
+@pytest.fixture
+def reviewed_history(tmp_path):
+    import re
+
+    guards = dict(tools_platform_source_guards())
+    guarded = re.search(r"for file in (.+?); do", guards["adapter-foundation"]["run"], re.S).group(1).split()
+    env = {
+        **os.environ,
+        "GIT_AUTHOR_NAME": "adp",
+        "GIT_AUTHOR_EMAIL": "adp@example.com",
+        "GIT_COMMITTER_NAME": "adp",
+        "GIT_COMMITTER_EMAIL": "adp@example.com",
+    }
+
+    def git(*args, cwd):
+        done = subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True, env=env)
+        return done.stdout.strip()
+
+    origin = tmp_path / "origin"
+    origin.mkdir()
+    git("init", "--quiet", "--initial-branch=main", cwd=origin)
+    for path in guarded:
+        target = origin / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(f"reviewed {path}\n")
+    git("add", "-A", cwd=origin)
+    git("commit", "--quiet", "-m", "reviewed source", cwd=origin)
+    source = git("rev-parse", "HEAD", cwd=origin)
+    (origin / "later.md").write_text("reviewed main tip\n")
+    git("add", "-A", cwd=origin)
+    git("commit", "--quiet", "-m", "main tip", cwd=origin)
+    dispatched = git("rev-parse", "HEAD", cwd=origin)
+    git("checkout", "--quiet", "-b", "unreviewed", source, cwd=origin)
+    (origin / "side.md").write_text("never reviewed\n")
+    git("add", "-A", cwd=origin)
+    git("commit", "--quiet", "-m", "divergent", cwd=origin)
+    divergent = git("rev-parse", "HEAD", cwd=origin)
+    git("checkout", "--quiet", "main", cwd=origin)
+
+    def runner(checkout):
+        work = tmp_path / f"work-{checkout[:8]}"
+        git("clone", "--quiet", "--no-local", str(origin), str(work), cwd=tmp_path)
+        git("checkout", "--quiet", "--detach", checkout, cwd=work)
+        # The deployment job has no credential helper, so make every network
+        # remote unusable: the guard must pass on local objects alone.
+        git("remote", "set-url", "origin", "https://127.0.0.1:1/unreachable.git", cwd=work)
+        return work
+
+    def execute(job, work, source_revision, github_sha, definition_revision):
+        return subprocess.run(
+            ["/bin/bash", "-c", guards[job]["run"]],
+            cwd=work,
+            capture_output=True,
+            text=True,
+            env={
+                "PATH": os.environ["PATH"],
+                "HOME": str(work),
+                "ADP_SOURCE_REVISION": source_revision,
+                "ADP_SELECTED_SOURCE": source_revision,
+                "ADP_DEFINITION_REVISION": definition_revision,
+                "GITHUB_SHA": github_sha,
+            },
+        )
+
+    return runner, execute, source, dispatched, divergent, guarded
+
+
+GUARDED_JOBS = ["adapter-foundation", "release", "drift"]
+
+
+@pytest.mark.parametrize("job", GUARDED_JOBS)
+def test_tools_platform_source_guards_prove_reviewed_history_without_reachable_remote(reviewed_history, job):
+    runner, execute, source, dispatched, _, _ = reviewed_history
+    result = execute(job, runner(source), source, dispatched, dispatched)
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize("job", GUARDED_JOBS)
+@pytest.mark.parametrize(
+    "variant",
+    ["absent_dispatch", "unreviewed_dispatch", "divergent_source", "moved_checkout", "missing_origin_main"],
+)
+def test_tools_platform_source_guards_reject_unreviewed_deployment_inputs(reviewed_history, job, variant):
+    runner, execute, source, dispatched, divergent, _ = reviewed_history
+    checkout = source_revision = source
+    github_sha = dispatched
+    if variant == "absent_dispatch":
+        github_sha = "d" * 40
+    elif variant == "unreviewed_dispatch":
+        # A locally present commit that never reached main must not qualify.
+        github_sha = divergent
+    elif variant == "divergent_source":
+        checkout = source_revision = divergent
+    elif variant == "moved_checkout":
+        source_revision = dispatched
+    work = runner(checkout)
+    if variant == "missing_origin_main":
+        subprocess.run(["git", "update-ref", "-d", "refs/remotes/origin/main"], cwd=work, check=True)
+    result = execute(job, work, source_revision, github_sha, dispatched)
+    assert result.returncode != 0, result.stdout
+
+
+def test_adapter_source_guard_rejects_a_guarded_file_changed_after_review(reviewed_history):
+    runner, execute, source, dispatched, _, guarded = reviewed_history
+    work = runner(source)
+    (work / guarded[0]).write_text("mutated after review\n")
+    assert execute("adapter-foundation", work, source, dispatched, dispatched).returncode != 0
+
+
 @pytest.mark.parametrize(
     "name,job_name",
     [

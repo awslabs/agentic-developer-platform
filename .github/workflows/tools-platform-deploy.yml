@@ -133,7 +133,12 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$ADP_SELECTED_SOURCE"
-          git fetch --no-tags origin "$GITHUB_SHA"
+          # persist-credentials: false leaves no credential helper for a network
+          # fetch; prove the dispatched commit belongs to origin/main from the
+          # authenticated fetch-depth: 0 objects and populate FETCH_HEAD with a
+          # local self-fetch.
+          git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main
+          git fetch --no-tags . "$GITHUB_SHA"
           git merge-base --is-ancestor HEAD FETCH_HEAD
       - name: Pin target mutation guard to the protected workflow revision
         env:
@@ -302,9 +307,13 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$ADP_SOURCE_REVISION"
-          git fetch --no-tags origin main:refs/remotes/origin/main
+          # actions/checkout keeps persist-credentials: false, so no credential
+          # helper remains and an anonymous network fetch cannot read this
+          # repository. The authenticated fetch-depth: 0 checkout already
+          # supplied origin/main and the reviewed history, so prove the
+          # identical ancestry from those local objects.
           git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main
-          git fetch --no-tags origin "$GITHUB_SHA"
+          git fetch --no-tags . "$GITHUB_SHA"
           git merge-base --is-ancestor HEAD FETCH_HEAD
           for file in modules/tools/adapters/deploy.sh modules/tools/adapters/deploy.py modules/tools/adapters/guard_release.py modules/tools/adapters/stage_configuration.py modules/tools/adapters/release_evidence.py modules/tools/adapters/foundation_release.py modules/tools/adapters/foundation_runtime.py modules/tools/adapters/foundation_contract.py codebuild/bs-tools-adapters-foundation-check.yml modules/gateway/scripts/publish-deployment-evidence.py; do
             git show "$ADP_DEFINITION_REVISION:$file" | cmp - "$file"
@@ -385,7 +394,12 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$ADP_SELECTED_SOURCE"
-          git fetch --no-tags origin "$GITHUB_SHA"
+          # persist-credentials: false leaves no credential helper for a network
+          # fetch; prove the dispatched commit belongs to origin/main from the
+          # authenticated fetch-depth: 0 objects and populate FETCH_HEAD with a
+          # local self-fetch.
+          git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main
+          git fetch --no-tags . "$GITHUB_SHA"
           git merge-base --is-ancestor HEAD FETCH_HEAD
       - name: Pin target mutation guard to the protected workflow revision
         env:
