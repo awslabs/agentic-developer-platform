@@ -6,13 +6,14 @@ import json
 from datetime import UTC
 
 from .evaluation_acceptance import accepted_contract, digest
+from .evaluation_contract import MULTI_REPOSITORY_SCHEMA
 from .evaluation_plan import accepted_evaluation
 from .review_cycle import CycleBlockedError
 
 ACTOR = "system:repository-evaluation"
 CONTRACT = "repository-evaluation-refusal/v1"
 ACTION = "repository_evaluation_blocked"
-SCHEMAS = {"repository-evaluation/v1", "cli-live-evaluation/v1", "workflow-evaluation/v1"}
+SCHEMAS = {"repository-evaluation/v1", "cli-live-evaluation/v1", "workflow-evaluation/v1", MULTI_REPOSITORY_SCHEMA}
 
 # Never render ledger/provider prose. Unknown producer failures use the explicit
 # generic diagnosis; an unknown diagnostic in a stored document is not trusted.
@@ -58,6 +59,30 @@ DETAILS = {
         "Repository evidence could not be verified against the accepted specification.",
         "Successful evidence matching the accepted repository evaluation specification.",
         "Resolve the recorded evidence refusal and recheck authenticated repository evidence.",
+    ),
+    "repository_evaluation_predecessor_deployment_receipt_missing": (
+        "evidence-producer",
+        "An accepted source has no verified deployment receipt.",
+        "Successful deployment receipts for every accepted source.",
+        "Deploy the missing source and recheck authenticated deployment evidence.",
+    ),
+    "repository_evaluation_predecessor_target_contract_mismatch": (
+        "evidence-producer",
+        "The source deployments do not match the accepted target contract.",
+        "Deployments of the accepted sources on a compatible target.",
+        "Verify the reviewed target contract before retrying evaluation.",
+    ),
+    "repository_evaluation_predecessor_deployment_expired": (
+        "evidence-producer",
+        "An accepted source deployment receipt has expired.",
+        "Fresh authenticated deployment evidence for every accepted source.",
+        "Reverify the current deployment before retrying evaluation.",
+    ),
+    "repository_evaluation_deployment_receipt_scope_changed": (
+        "evidence-producer",
+        "An accepted source deployment receipt has lost its authenticated producer binding.",
+        "A server-owned deployment receipt with the accepted source and target scope.",
+        "Reconcile the authenticated deployment receipt before retrying evaluation.",
     ),
     "repository_evaluation_criteria_failed": (
         "evidence-producer",
@@ -123,6 +148,8 @@ def _refusal_code(payload, scope):
 
 
 def _current_receipt(payload, scope, spec):
+    if spec.evidence_schema == MULTI_REPOSITORY_SCHEMA:
+        return None
     from .repository_evaluation import receipt_model
 
     raw = payload.get("receipt")

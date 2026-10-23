@@ -100,6 +100,35 @@ def test_explicit_predecessors_and_separate_harness(mode):
     assert 404 not in [source.repository_id for source in parsed.predecessors]
 
 
+@pytest.mark.parametrize("fault", [None, "wrong-definition", "repository-mode", "transport-input"])
+def test_deployed_probe_declaration_keeps_existing_digests_and_refuses_unpinned_scope(fault):
+    models = contract()
+    original = models.EvaluationSpecification.model_validate(evaluation("deployed"))
+    assert "probe" not in original.model_dump(mode="json")
+    probe = {
+        "path": ".github/workflows/integration-probe.yml",
+        "definition_revision": original.harness.definition_revision,
+        "account_id": "123456789012",
+        "region": "us-east-1",
+        "artifact_name": "evaluation-receipt",
+        "artifact_path": "evaluation-receipt.json",
+        "inputs": {"target_contract_hash": original.environment.target_contract_hash, "runtime_contract": original.environment.runtime_contract},
+    }
+    if fault == "wrong-definition":
+        probe["definition_revision"] = "0" * 40
+    elif fault == "transport-input":
+        probe["inputs"]["adp_correlation"] = "untrusted"
+    document = evaluation("repository" if fault == "repository-mode" else "deployed")
+    document["probe"] = probe
+    if fault is not None:
+        with pytest.raises(ValidationError):
+            models.EvaluationSpecification.model_validate(document)
+        return
+    selected = models.EvaluationSpecification.model_validate(document)
+    assert selected.probe.definition_revision == selected.harness.definition_revision
+    assert models.specification_digest(selected) != models.specification_digest(original)
+
+
 @pytest.mark.parametrize("mode", ["repository", "deployed"])
 def test_mode_requires_exact_environment_shape(mode):
     document = evaluation(mode)
@@ -254,6 +283,11 @@ def documents():
 def test_independent_golden_digests_and_exact_receipt():
     model, specification, receipt = documents()
     vector = golden()
+    from src.orchestration.repository_evaluation_contract import canonical
+
+    assert hashlib.sha256(canonical(specification.model_dump(mode="json")).encode()).hexdigest() == (
+        "159ea212e26a26cf3f7bdfd15f3cb9cbb9a66f1fd7dda96a19707490338b346a"
+    )
     independent_specification = deepcopy(vector["specification"])
     independent_specification["harness"].pop("repository")
     manual_specification_digest = hashlib.sha256(json.dumps(independent_specification, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
@@ -356,6 +390,21 @@ def test_receipt_requires_exact_successful_checks_and_freshness():
         model.verify_receipt(specification, model.EvaluationReceipt.model_validate(broken), receipt.sources, now=receipt.observed_at)
     with pytest.raises(ValueError, match="evaluation_receipt_not_current"):
         model.verify_receipt(specification, receipt, receipt.sources, now=receipt.expires_at + timedelta(seconds=1))
+
+
+def test_failed_criterion_attribution_must_name_a_declared_source():
+    model, specification, receipt = documents()
+    broken = deepcopy(golden()["receipt"])
+    broken["verdict"] = "fail"
+    broken["criteria"][0].update(outcome="fail", affected_source_address=receipt.sources[1].address)
+    attributed = model.EvaluationReceipt.model_validate(broken)
+    model.verify_receipt(specification, attributed, receipt.sources, now=receipt.observed_at)
+    broken["criteria"][0]["affected_source_address"] = "fixture/unrelated"
+    with pytest.raises(ValueError, match="evaluation_affected_source_mismatch"):
+        model.verify_receipt(specification, model.EvaluationReceipt.model_validate(broken), receipt.sources, now=receipt.observed_at)
+    broken["criteria"][0].update(outcome="pass", affected_source_address=receipt.sources[1].address)
+    with pytest.raises(ValueError, match="only a failed criterion"):
+        model.EvaluationReceipt.model_validate(broken)
 
 
 def test_gateway_receipt_selector_checks_current_sources():

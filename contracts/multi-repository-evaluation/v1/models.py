@@ -13,6 +13,7 @@ from pydantic import (
     Field,
     StrictBool,
     StrictInt,
+    model_serializer,
     model_validator,
 )
 
@@ -96,6 +97,32 @@ class Criterion(Contract):
     required: StrictBool = True
 
 
+class ProbeWorkflow(Contract):
+    path: str = Field(pattern=r"^\.github/workflows/[A-Za-z0-9._-]+\.ya?ml$")
+    definition_revision: Sha
+    account_id: str = Field(pattern=r"^[0-9]{12}$")
+    region: Name
+    artifact_name: Name
+    artifact_path: Name
+    inputs: dict[Name, str] = Field(default_factory=dict, max_length=16)
+
+    @model_validator(mode="after")
+    def bounded_inputs(self):
+        if {
+            "adp_correlation",
+            "adp_source_revision",
+            "adp_definition_revision",
+            "source_snapshot_hash",
+            "source_manifest",
+            "specification_digest",
+            "probe_criteria",
+        }.intersection(self.inputs):
+            raise ValueError("probe transport inputs are engine-owned")
+        if any(len(value) > 1024 for value in self.inputs.values()):
+            raise ValueError("probe input exceeds the bounded contract")
+        return self
+
+
 class EvaluationSpecification(Contract):
     schema_version: Literal[1] = 1
     evidence_schema: Literal["multi-repository-evaluation/v1"] = (
@@ -107,7 +134,15 @@ class EvaluationSpecification(Contract):
     predecessors: list[DeclaredInput] = Field(min_length=1, max_length=128)
     criteria: list[Criterion] = Field(min_length=1, max_length=128)
     environment: Environment | None = None
+    probe: ProbeWorkflow | None = None
     max_age_seconds: StrictInt = Field(default=600, ge=1, le=604800)
+
+    @model_serializer(mode="wrap")
+    def preserve_existing_specifications(self, handler):
+        document = handler(self)
+        if self.probe is None:
+            document.pop("probe", None)
+        return document
 
     @model_validator(mode="after")
     def complete(self):
@@ -126,6 +161,26 @@ class EvaluationSpecification(Contract):
         if (self.mode == "deployed") != (self.environment is not None):
             raise ValueError(
                 "deployed mode requires an environment; repository mode forbids one"
+            )
+        if self.mode == "repository" and self.probe is not None:
+            raise ValueError(
+                "repository mode cannot invoke a deployed integration probe"
+            )
+        if (
+            self.probe is not None
+            and self.probe.definition_revision != self.harness.definition_revision
+        ):
+            raise ValueError(
+                "probe definition must match the accepted harness revision"
+            )
+        if self.probe is not None and (
+            self.probe.inputs.get("target_contract_hash")
+            != self.environment.target_contract_hash
+            or self.probe.inputs.get("runtime_contract")
+            != self.environment.runtime_contract
+        ):
+            raise ValueError(
+                "probe inputs must bind the accepted target and runtime contracts"
             )
         return self
 
@@ -223,6 +278,13 @@ class CriterionOutcome(Contract):
     criterion_id: Annotated[str, Field(min_length=1, max_length=128)]
     outcome: Literal["pass", "fail", "not_run"]
     evidence_references: list[Name] = Field(default_factory=list, max_length=16)
+    affected_source_address: Address | None = None
+
+    @model_validator(mode="after")
+    def attribution_only_for_failure(self):
+        if self.outcome != "fail" and self.affected_source_address is not None:
+            raise ValueError("only a failed criterion may attribute a source")
+        return self
 
 
 class Producer(Contract):
@@ -317,10 +379,10 @@ def verify_receipt(
         or receipt.specification_digest != specification_digest(specification)
     ):
         raise ValueError("evaluation_specification_mismatch")
-    if (
-        _harness_identity(receipt.harness) != _harness_identity(specification.harness)
-        or _environment_identity(receipt.environment)
-        != _environment_identity(specification.environment)
+    if _harness_identity(receipt.harness) != _harness_identity(
+        specification.harness
+    ) or _environment_identity(receipt.environment) != _environment_identity(
+        specification.environment
     ):
         raise ValueError("evaluation_harness_or_target_mismatch")
     declared = {source.address: source for source in specification.predecessors}
@@ -377,6 +439,12 @@ def verify_receipt(
         criterion.criterion_id for criterion in specification.criteria
     }:
         raise ValueError("evaluation_criteria_mismatch")
+    if any(
+        criterion.affected_source_address is not None
+        and criterion.affected_source_address not in declared
+        for criterion in receipt.criteria
+    ):
+        raise ValueError("evaluation_affected_source_mismatch")
     if (
         receipt.expires_at.timestamp() - receipt.observed_at.timestamp()
         > specification.max_age_seconds

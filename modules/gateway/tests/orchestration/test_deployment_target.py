@@ -220,3 +220,32 @@ async def test_scoped_role_resolves_facade_deployment_with_cluster_and_namespace
     assert result.physical.resource_id == target.entry.resource_id
     assert result.observation == ["verified"]
     inspect.assert_called_once_with(target.session_factory.return_value, target.eks.describe_cluster.return_value["cluster"], "namespace")
+
+
+@pytest.mark.parametrize(
+    "resource,adapter,allowed",
+    [
+        ("cluster/namespace/sample-api", "qualification-api-runtime-verification", True),
+        ("cluster/namespace/sample-api", "gateway-health-verification", False),
+        ("cluster/namespace/another/nested", "qualification-api-runtime-verification", False),
+        ("cluster/namespace/UPPER", "qualification-api-runtime-verification", False),
+    ],
+)
+async def test_qualification_api_target_requires_exact_approved_workload_boundary(target, resource, adapter, allowed):
+    target.entry.resource_kind = "eks-deployment"
+    target.entry.resource_id = resource
+    target.entry.verification_adapter = adapter
+    readback = Mock(return_value=["observed-pod"])
+    if allowed:
+        result = await target.resolver.resolve(
+            object(), entry=target.entry, policy=target.policy, principal_user_id="human", execution_id="execution", inspect_target=readback
+        )
+        assert result.physical.resource_id == resource and result.observation == ["observed-pod"]
+        readback.assert_called_once()
+    else:
+        with pytest.raises(CycleBlockedError, match="deployment_resource_boundary_unverifiable"):
+            await target.resolver.resolve(
+                object(), entry=target.entry, policy=target.policy, principal_user_id="human", execution_id="execution", inspect_target=readback
+            )
+        target.assume.assert_not_called()
+        readback.assert_not_called()

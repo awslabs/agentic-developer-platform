@@ -1,0 +1,798 @@
+{
+  "version": 2,
+  "issue": 8405,
+  "updated_at": "2026-10-23T03:59:30.826Z",
+  "node_address": "product-epic-delivery-8394/epic-8394/s03-evidence-build/mr-11",
+  "flow_id": "16f14ba1-5fe2-4b3b-9b77-0dd7bf2daf5f",
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Accept only complete, compatible deployed integration evidence",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "P2",
+      "title": "Block runtime work when deployment or producer proof is insufficient",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3",
+        "AC-02-t4"
+      ],
+      "completed": 5,
+      "total": 5
+    },
+    {
+      "id": "P3",
+      "title": "Keep corrections in the affected story repository and verified epic",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-c2",
+        "AC-03-c-wire",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3",
+        "AC-03-t4"
+      ],
+      "completed": 7,
+      "total": 7
+    },
+    {
+      "id": "P4",
+      "title": "Resume interrupted work without duplicating corrections or reusing stale verdicts",
+      "status": "done",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-c2",
+        "AC-04-t1",
+        "AC-04-t2",
+        "AC-04-t3"
+      ],
+      "completed": 5,
+      "total": 5
+    },
+    {
+      "id": "P5",
+      "title": "Prove the four scenarios at production entry points",
+      "status": "done",
+      "taskIds": [
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "SCN-03-c1",
+        "SCN-03-t1",
+        "SCN-04-c1",
+        "SCN-04-t1"
+      ],
+      "completed": 8,
+      "total": 8
+    },
+    {
+      "id": "P6",
+      "title": "Restore required CI without changing repository or person identity semantics",
+      "status": "done",
+      "taskIds": [
+        "CI-identity-c1",
+        "CI-identity-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Validate authenticated deployments against the complete accepted source set and compatible target",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completed status preserved.",
+      "planStep": {
+        "id": "P1",
+        "title": "Accept only complete, compatible deployed integration evidence"
+      },
+      "commits": [
+        "3e4dd5f",
+        "41ceb91",
+        "f611628",
+        "73c5731",
+        "f7784cc",
+        "d23ba58",
+        "ff961d8",
+        "9db6740",
+        "da27f24"
+      ],
+      "started_at": "2026-10-22T20:11:28.099Z",
+      "finished_at": "2026-10-22T22:11:45.253Z",
+      "run_id": "orch:ea3b6260-5675-53e2-8cf6-fd5b4e1da3f3",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status preserved."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Wire deployed source and probe verification into runtime admission without bypassing accepted mode",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completed status preserved.",
+      "planStep": {
+        "id": "P1",
+        "title": "Accept only complete, compatible deployed integration evidence"
+      },
+      "commits": [
+        "cd5aa93",
+        "255d95a",
+        "4cd525d"
+      ],
+      "started_at": "2026-10-22T20:37:53.402Z",
+      "finished_at": "2026-10-22T22:11:45.253Z",
+      "run_id": "orch:ea3b6260-5675-53e2-8cf6-fd5b4e1da3f3",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status preserved."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run gateway controller integration fixture for A/B deployments and exact-set passing probe",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Prior completed status preserved.",
+      "planStep": {
+        "id": "P1",
+        "title": "Accept only complete, compatible deployed integration evidence"
+      },
+      "commits": [
+        "bde7be4",
+        "ccec328",
+        "4d6782d"
+      ],
+      "started_at": "2026-10-22T20:37:53.402Z",
+      "finished_at": "2026-10-22T22:11:45.253Z",
+      "run_id": "orch:ea3b6260-5675-53e2-8cf6-fd5b4e1da3f3",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status preserved."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Hold evaluation on incomplete, mismatched, expired or unauthenticated source evidence",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completed status preserved.",
+      "planStep": {
+        "id": "P2",
+        "title": "Block runtime work when deployment or producer proof is insufficient"
+      },
+      "commits": [
+        "8ce7282"
+      ],
+      "started_at": "2026-10-22T22:11:45.253Z",
+      "finished_at": "2026-10-22T22:18:16.984Z",
+      "run_id": "orch:ea3b6260-5675-53e2-8cf6-fd5b4e1da3f3",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status preserved."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run gateway deployment fixture refusing merge-only runtime input",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Prior completed status preserved.",
+      "planStep": {
+        "id": "P2",
+        "title": "Block runtime work when deployment or producer proof is insufficient"
+      },
+      "started_at": "2026-10-22T22:18:16.984Z",
+      "finished_at": "2026-10-22T22:18:16.984Z",
+      "run_id": "orch:ea3b6260-5675-53e2-8cf6-fd5b4e1da3f3",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status preserved."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run gateway deployment fixture refusing incompatible environment",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Prior completed status preserved.",
+      "planStep": {
+        "id": "P2",
+        "title": "Block runtime work when deployment or producer proof is insufficient"
+      },
+      "started_at": "2026-10-22T22:18:16.984Z",
+      "finished_at": "2026-10-22T22:18:16.984Z",
+      "run_id": "orch:ea3b6260-5675-53e2-8cf6-fd5b4e1da3f3",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status preserved."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run gateway deployment fixture refusing stale or changed deployment",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Prior completed status preserved.",
+      "planStep": {
+        "id": "P2",
+        "title": "Block runtime work when deployment or producer proof is insufficient"
+      },
+      "started_at": "2026-10-22T22:18:16.984Z",
+      "finished_at": "2026-10-22T22:18:16.984Z",
+      "run_id": "orch:ea3b6260-5675-53e2-8cf6-fd5b4e1da3f3",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status preserved."
+    },
+    {
+      "id": "AC-02-t4",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run gateway deployment fixture refusing missing authenticated producer proof",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Prior completed status preserved.",
+      "planStep": {
+        "id": "P2",
+        "title": "Block runtime work when deployment or producer proof is insufficient"
+      },
+      "started_at": "2026-10-22T22:18:16.984Z",
+      "finished_at": "2026-10-22T22:18:16.984Z",
+      "run_id": "orch:ea3b6260-5675-53e2-8cf6-fd5b4e1da3f3",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status preserved."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Persist immutable affected-source authorization on correction action and child linkage",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completed status preserved.",
+      "planStep": {
+        "id": "P3",
+        "title": "Keep corrections in the affected story repository and verified epic"
+      },
+      "commits": [
+        "4950e0e"
+      ],
+      "started_at": "2026-10-22T22:18:16.984Z",
+      "finished_at": "2026-10-22T22:31:25.489Z",
+      "run_id": "orch:ea3b6260-5675-53e2-8cf6-fd5b4e1da3f3",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status preserved."
+    },
+    {
+      "id": "AC-03-c2",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Publish correction issue in the affected repository and reconcile its native epic parent",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completed status preserved.",
+      "planStep": {
+        "id": "P3",
+        "title": "Keep corrections in the affected story repository and verified epic"
+      },
+      "commits": [
+        "46d32ba",
+        "d14e50f",
+        "8edf3a4",
+        "d1c8bb1"
+      ],
+      "started_at": "2026-10-22T22:31:25.489Z",
+      "finished_at": "2026-10-22T22:59:57.324Z",
+      "run_id": "orch:ea3b6260-5675-53e2-8cf6-fd5b4e1da3f3",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status preserved."
+    },
+    {
+      "id": "AC-03-c-wire",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Resolve generated correction authority through server-created linkage during admission",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completed status preserved.",
+      "planStep": {
+        "id": "P3",
+        "title": "Keep corrections in the affected story repository and verified epic"
+      },
+      "commits": [
+        "62ba4ea",
+        "f3bea34",
+        "1018f8b"
+      ],
+      "started_at": "2026-10-22T22:59:57.324Z",
+      "finished_at": "2026-10-22T23:24:52.982Z",
+      "run_id": "orch:ea3b6260-5675-53e2-8cf6-fd5b4e1da3f3",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status preserved."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run gateway correction publication/dispatch fixture for B repository, flow/Product and verified epic link",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c2",
+        "AC-03-c-wire"
+      ],
+      "files": [],
+      "note": "Prior completed status preserved.",
+      "planStep": {
+        "id": "P3",
+        "title": "Keep corrections in the affected story repository and verified epic"
+      },
+      "started_at": "2026-10-22T23:24:52.982Z",
+      "finished_at": "2026-10-22T23:24:52.982Z",
+      "run_id": "orch:ea3b6260-5675-53e2-8cf6-fd5b4e1da3f3",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status preserved."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run gateway native-parent failure fixture retaining issue without dispatch",
+      "status": "done",
+      "covers": [
+        "AC-03-c2"
+      ],
+      "files": [],
+      "note": "Prior completed status preserved.",
+      "planStep": {
+        "id": "P3",
+        "title": "Keep corrections in the affected story repository and verified epic"
+      },
+      "started_at": "2026-10-22T22:59:57.324Z",
+      "finished_at": "2026-10-22T22:59:57.324Z",
+      "run_id": "orch:ea3b6260-5675-53e2-8cf6-fd5b4e1da3f3",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status preserved."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run gateway ambiguous-attribution fixture proving no worker or harness fallback",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Prior completed status preserved.",
+      "planStep": {
+        "id": "P3",
+        "title": "Keep corrections in the affected story repository and verified epic"
+      },
+      "started_at": "2026-10-22T22:59:57.324Z",
+      "finished_at": "2026-10-22T22:59:57.324Z",
+      "run_id": "orch:ea3b6260-5675-53e2-8cf6-fd5b4e1da3f3",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status preserved."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Reconcile correction publication and epic linking by action and source across retries",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completed status preserved.",
+      "planStep": {
+        "id": "P4",
+        "title": "Resume interrupted work without duplicating corrections or reusing stale verdicts"
+      },
+      "started_at": "2026-10-22T23:24:52.982Z",
+      "finished_at": "2026-10-22T23:35:10.996Z",
+      "run_id": "orch:ea3b6260-5675-53e2-8cf6-fd5b4e1da3f3",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status preserved."
+    },
+    {
+      "id": "AC-04-c2",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Invalidate combined verdict after B changes and reevaluate the current exact revisions",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completed status preserved.",
+      "planStep": {
+        "id": "P4",
+        "title": "Resume interrupted work without duplicating corrections or reusing stale verdicts"
+      },
+      "commits": [
+        "d013f48",
+        "7a0eca6",
+        "e2b4f7e",
+        "ac6e110",
+        "c557071",
+        "d8b538f"
+      ],
+      "started_at": "2026-10-23T00:42:58.864Z",
+      "finished_at": "2026-10-23T01:23:50.199Z",
+      "run_id": "orch:ea3b6260-5675-53e2-8cf6-fd5b4e1da3f3",
+      "attempt": 2,
+      "checkpoint_note": "Prior completed status preserved."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run gateway restart fixture verifying one correction child/link and reevaluation of changed B",
+      "status": "done",
+      "covers": [
+        "AC-04-c1",
+        "AC-04-c2"
+      ],
+      "files": [],
+      "note": "Prior completed status preserved.",
+      "planStep": {
+        "id": "P4",
+        "title": "Resume interrupted work without duplicating corrections or reusing stale verdicts"
+      },
+      "commits": [
+        "ade5ac6"
+      ],
+      "started_at": "2026-10-23T00:23:21.595Z",
+      "finished_at": "2026-10-23T01:23:50.199Z",
+      "run_id": "orch:ea3b6260-5675-53e2-8cf6-fd5b4e1da3f3",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status preserved."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run gateway interrupted-publication and link-reconciliation failure fixture",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [],
+      "note": "Prior completed status preserved.",
+      "planStep": {
+        "id": "P4",
+        "title": "Resume interrupted work without duplicating corrections or reusing stale verdicts"
+      },
+      "commits": [
+        "5a72a12"
+      ],
+      "started_at": "2026-10-22T23:35:10.996Z",
+      "finished_at": "2026-10-22T23:35:10.996Z",
+      "run_id": "orch:ea3b6260-5675-53e2-8cf6-fd5b4e1da3f3",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status preserved."
+    },
+    {
+      "id": "AC-04-t3",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run gateway stale-verdict and correction-budget refusal fixture",
+      "status": "done",
+      "covers": [
+        "AC-04-c2"
+      ],
+      "files": [],
+      "note": "Prior completed status preserved.",
+      "planStep": {
+        "id": "P4",
+        "title": "Resume interrupted work without duplicating corrections or reusing stale verdicts"
+      },
+      "started_at": "2026-10-23T00:23:21.595Z",
+      "finished_at": "2026-10-23T00:23:21.595Z",
+      "run_id": "orch:ea3b6260-5675-53e2-8cf6-fd5b4e1da3f3",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status preserved."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Expose successful deployed-set validation through the real controller entry point",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/orchestration/test_repository_deployed_source.py"
+      ],
+      "note": "Prior completed status preserved.",
+      "planStep": {
+        "id": "P5",
+        "title": "Prove the four scenarios at production entry points"
+      },
+      "commits": [
+        "f327ead"
+      ],
+      "started_at": "2026-10-23T01:23:50.199Z",
+      "finished_at": "2026-10-23T01:39:07.733Z",
+      "run_id": "orch:ea3b6260-5675-53e2-8cf6-fd5b4e1da3f3",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status preserved."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run gateway controller integration selector for complete compatible deployed acceptance",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_repository_deployed_source.py",
+        "docs/design/story-bound-repositories/deployed-integration-handoff.md"
+      ],
+      "note": "Prior completed status preserved; live Stage 3 remains outside this repair.",
+      "planStep": {
+        "id": "P5",
+        "title": "Prove the four scenarios at production entry points"
+      },
+      "commits": [
+        "317e728",
+        "95356fa"
+      ],
+      "started_at": "2026-10-23T01:39:07.733Z",
+      "finished_at": "2026-10-23T01:39:07.733Z",
+      "run_id": "orch:ea3b6260-5675-53e2-8cf6-fd5b4e1da3f3",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status preserved; live Stage 3 remains outside this repair."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Surface specific deployed-input refusal through the real controller entry point",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/repository_evaluation_diagnostics.py"
+      ],
+      "note": "Prior completed status preserved.",
+      "planStep": {
+        "id": "P5",
+        "title": "Prove the four scenarios at production entry points"
+      },
+      "commits": [
+        "b2b9e87"
+      ],
+      "started_at": "2026-10-23T01:39:07.733Z",
+      "finished_at": "2026-10-23T01:46:39.543Z",
+      "run_id": "orch:ea3b6260-5675-53e2-8cf6-fd5b4e1da3f3",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status preserved."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run gateway controller integration selector for blocked incompatible inputs",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_repository_deployed_source.py"
+      ],
+      "note": "Prior completed status preserved.",
+      "planStep": {
+        "id": "P5",
+        "title": "Prove the four scenarios at production entry points"
+      },
+      "commits": [
+        "6ce6224"
+      ],
+      "started_at": "2026-10-23T01:46:39.543Z",
+      "finished_at": "2026-10-23T01:46:39.543Z",
+      "run_id": "orch:ea3b6260-5675-53e2-8cf6-fd5b4e1da3f3",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status preserved."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Connect affected-source correction publication and admission to scheduled dispatch",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/orchestration/test_repository_deployed_source.py"
+      ],
+      "note": "Prior completed status preserved.",
+      "planStep": {
+        "id": "P5",
+        "title": "Prove the four scenarios at production entry points"
+      },
+      "commits": [
+        "06783d9"
+      ],
+      "started_at": "2026-10-23T01:46:39.543Z",
+      "finished_at": "2026-10-23T01:57:39.997Z",
+      "run_id": "orch:ea3b6260-5675-53e2-8cf6-fd5b4e1da3f3",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status preserved."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run gateway correction entry-point selector for attributed B and ambiguous or failed link",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_repository_deployed_source.py"
+      ],
+      "note": "Prior completed status preserved.",
+      "planStep": {
+        "id": "P5",
+        "title": "Prove the four scenarios at production entry points"
+      },
+      "commits": [
+        "06783d9"
+      ],
+      "started_at": "2026-10-23T01:57:39.997Z",
+      "finished_at": "2026-10-23T01:57:39.997Z",
+      "run_id": "orch:ea3b6260-5675-53e2-8cf6-fd5b4e1da3f3",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status preserved."
+    },
+    {
+      "id": "SCN-04-c1",
+      "kind": "code",
+      "criterion": "SCN-04",
+      "title": "Connect scheduled recovery to source-bound correction and changed-set evaluation",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/design/story-bound-repositories/deployed-integration-handoff.md"
+      ],
+      "note": "Prior completed status preserved.",
+      "planStep": {
+        "id": "P5",
+        "title": "Prove the four scenarios at production entry points"
+      },
+      "started_at": "2026-10-23T02:14:04.328Z",
+      "finished_at": "2026-10-23T02:30:56.030Z",
+      "run_id": "orch:1d05b1f6-8944-5cec-a561-f0087b56be55",
+      "attempt": 2,
+      "checkpoint_note": "Prior completed status preserved."
+    },
+    {
+      "id": "SCN-04-t1",
+      "kind": "test",
+      "criterion": "SCN-04",
+      "title": "Run gateway recovery entry-point selector for restart, link reuse and stale verdict rejection",
+      "status": "done",
+      "covers": [
+        "SCN-04-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_repository_deployed_source.py"
+      ],
+      "note": "Prior completed status preserved.",
+      "planStep": {
+        "id": "P5",
+        "title": "Prove the four scenarios at production entry points"
+      },
+      "started_at": "2026-10-23T02:30:56.030Z",
+      "finished_at": "2026-10-23T02:30:56.030Z",
+      "run_id": "orch:1d05b1f6-8944-5cec-a561-f0087b56be55",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status preserved."
+    },
+    {
+      "id": "AC-03-t4",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run PostgreSQL correction action/link fixture for immutable source and ambiguity hold",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Prior completed status preserved.",
+      "planStep": {
+        "id": "P3",
+        "title": "Keep corrections in the affected story repository and verified epic"
+      },
+      "commits": [
+        "d8ffd08"
+      ],
+      "started_at": "2026-10-22T22:31:25.489Z",
+      "finished_at": "2026-10-22T22:31:25.489Z",
+      "run_id": "orch:ea3b6260-5675-53e2-8cf6-fd5b4e1da3f3",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status preserved."
+    },
+    {
+      "id": "CI-identity-c1",
+      "kind": "code",
+      "criterion": "Required CI: person-anchor single-composer guard",
+      "title": "Preserve repository producer identity without triggering person-anchor composition detection",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/repository_producer_controller.py"
+      ],
+      "note": "Mechanical, output-preserving repair at line 323. Person-anchor guard, registry and authorization checks remain unchanged.",
+      "planStep": {
+        "id": "P6",
+        "title": "Restore required CI without changing repository or person identity semantics"
+      },
+      "started_at": "2026-10-23T03:59:30.826Z",
+      "finished_at": "2026-10-23T03:59:30.826Z",
+      "run_id": "17608490-f4d5-5757-b7f7-f068055899ca",
+      "attempt": 1,
+      "checkpoint_note": "Mechanical, output-preserving repair at line 323. Person-anchor guard, registry and authorization checks remain unchanged."
+    },
+    {
+      "id": "CI-identity-t1",
+      "kind": "test",
+      "criterion": "Required CI: person-anchor single-composer guard",
+      "title": "Verify repository receipt identity and retain real person-anchor enforcement",
+      "status": "done",
+      "covers": [
+        "CI-identity-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_repository_producer.py"
+      ],
+      "note": "Guard failure reproduced before repair. Added exact producer receipt assertion; 130 identity and producer tests passed in 132.20 seconds. Ruff lint, format and diff checks passed.",
+      "planStep": {
+        "id": "P6",
+        "title": "Restore required CI without changing repository or person identity semantics"
+      },
+      "started_at": "2026-10-23T03:59:30.826Z",
+      "finished_at": "2026-10-23T03:59:30.826Z",
+      "run_id": "17608490-f4d5-5757-b7f7-f068055899ca",
+      "attempt": 1,
+      "checkpoint_note": "Guard failure reproduced before repair. Added exact producer receipt assertion; 130 identity and producer tests passed in 132.20 seconds. Ruff lint, format and diff checks passed."
+    }
+  ]
+}

@@ -338,7 +338,7 @@ def _engine_evaluation():
             OrchestrationExecution.node_id == OrchestrationNode.id,
             OrchestrationExecution.cycle == OrchestrationNode.attempts,
             OrchestrationAction.org_id == OrchestrationNode.org_id,
-            OrchestrationAction.kind == "evaluation_context",
+            OrchestrationAction.kind.in_(("evaluation_context", "multi_repository_context")),
             OrchestrationAction.status == "succeeded",
         )
         .exists()

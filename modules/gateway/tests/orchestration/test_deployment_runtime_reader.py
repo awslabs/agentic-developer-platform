@@ -32,7 +32,7 @@ def artifact(component="gateway-backend", **kwargs):
         workflow_path=".github/workflows/gateway-deploy.yml",
         account_id=ACCOUNT,
         region=REGION,
-        resource_id="cluster/namespace",
+        resource_id=kwargs.pop("resource_id", "cluster/namespace"),
         component=component,
         produced_at=datetime.now(UTC),
         image_digest=None if component == "gateway-frontend" else DIGEST,
@@ -73,6 +73,288 @@ def inspect(ctx, release=None):
         evidence_ref="github/actions/runs/42/artifacts/77",
         environment="dev",
     )
+
+
+@pytest.fixture
+def qualification_api(pilot):
+    release = artifact("qualification-api", resource_id="cluster/namespace/sample-api")
+    deployment = {
+        "metadata": {"name": "sample-api", "namespace": "namespace", "uid": "deployment-uid", "generation": 4},
+        "spec": {
+            "replicas": 1,
+            "selector": {"matchLabels": {"app": "sample-api"}},
+            "template": {"spec": {"containers": [{"name": "api", "image": "registry.example/sample-api@" + DIGEST}]}},
+        },
+        "status": {"observedGeneration": 4, "updatedReplicas": 1, "availableReplicas": 1, "readyReplicas": 1},
+    }
+    replicas = {"metadata": {}, "items": [{"metadata": {"uid": "replica-uid", "ownerReferences": [{"uid": "deployment-uid", "controller": True}]}}]}
+    pods = {
+        "metadata": {},
+        "items": [
+            {
+                "metadata": {"uid": "pod-uid", "namespace": "namespace", "ownerReferences": [{"uid": "replica-uid", "controller": True}]},
+                "spec": {"containers": [{"name": "api", "image": "registry.example/sample-api@" + DIGEST}]},
+                "status": {
+                    "containerStatuses": [
+                        {"name": "api", "ready": True, "state": {"running": {}}, "imageID": "registry.example/sample-api@" + DIGEST}
+                    ],
+                    "conditions": [{"type": "Ready", "status": "True"}],
+                },
+            }
+        ],
+    }
+    values = {
+        "/apis/apps/v1/namespaces/namespace/deployments/sample-api": deployment,
+        "/apis/apps/v1/namespaces/namespace/replicasets": replicas,
+        "/api/v1/namespaces/namespace/pods": pods,
+    }
+    pilot.kube.qualification_api = Mock(side_effect=lambda candidate: KubernetesRuntime.qualification_api(pilot.kube, candidate))
+    pilot.kube.description = pilot.description
+    pilot.kube.namespace = "namespace"
+    pilot.kube.get = Mock(side_effect=lambda path, **params: values[path])
+    return SimpleNamespace(pilot=pilot, release=release, deployment=deployment, pods=pods)
+
+
+@pytest.mark.parametrize(
+    "selector",
+    [
+        {"app": "sample-api"},
+        {"app.kubernetes.io/name": "adp-qualification-api"},
+        {"example.com/Name_1.test": "Value_1.test"},
+        {"app": ""},
+        {("a" * 63 + ".") * 3 + "a" * 61 + "/" + "N" * 63: "V" * 63},
+    ],
+)
+@pytest.mark.parametrize(
+    "failure",
+    [None, "wrong-image", "stale-rollout", "foreign-owner", "missing-pod", "unready", "disappeared", "changed-pod-image", "missing-pod-spec"],
+)
+def test_qualification_api_reads_approved_workload_and_serving_image(qualification_api, selector, failure):
+    from src.orchestration.deployment_controller import ADAPTERS
+
+    assert ADAPTERS["qualification-api-runtime-verification"] == {"qualification-api"}
+    pilot, release = qualification_api.pilot, qualification_api.release
+    deployment, pods = qualification_api.deployment, qualification_api.pods
+    deployment["spec"]["selector"]["matchLabels"] = selector
+    if failure == "wrong-image":
+        pods["items"][0]["status"]["containerStatuses"][0]["imageID"] = "registry.example/sample-api@sha256:" + "f" * 64
+    elif failure == "stale-rollout":
+        deployment["status"]["observedGeneration"] = 3
+    elif failure == "foreign-owner":
+        pods["items"][0]["metadata"]["ownerReferences"][0]["uid"] = "different-replica"
+    elif failure == "missing-pod":
+        pods["items"].clear()
+    elif failure == "unready":
+        pods["items"][0]["status"]["containerStatuses"][0]["ready"] = False
+    elif failure == "disappeared":
+        deployment["metadata"]["deletionTimestamp"] = datetime.now(UTC).isoformat()
+    elif failure == "changed-pod-image":
+        pods["items"][0]["spec"]["containers"][0]["image"] = "registry.example/other@" + DIGEST
+    elif failure == "missing-pod-spec":
+        pods["items"][0].pop("spec")
+    if failure is None:
+        result = inspect(pilot, release)
+        assert result.pod_uids == ["pod-uid"] and result.image_digest == DIGEST
+        assert result.actual_revision == SHA and result.migration_head is None
+        assert pilot.kube.get.call_count == 3 and pilot.kube.close.called
+        key, value = next(iter(selector.items()))
+        pilot.kube.get.assert_any_call("/apis/apps/v1/namespaces/namespace/replicasets", labelSelector=f"{key}={value}", limit=10)
+        pilot.kube.get.assert_any_call("/api/v1/namespaces/namespace/pods", labelSelector=f"{key}={value}", limit=2)
+    else:
+        with pytest.raises(CycleBlockedError, match="deployment_qualification_"):
+            inspect(pilot, release)
+
+
+@pytest.mark.parametrize(
+    "selector",
+    [
+        {},
+        {"app": "api", "other": "api"},
+        {"": "api"},
+        {"/name": "api"},
+        {"example.com/": "api"},
+        {"example.com/a/b": "api"},
+        {"EXAMPLE.com/name": "api"},
+        {"example..com/name": "api"},
+        {"-example.com/name": "api"},
+        {"example-.com/name": "api"},
+        {"example_com/name": "api"},
+        {"a" * 64 + "/name": "api"},
+        {("a" * 63 + ".") * 3 + "a" * 62 + "/name": "api"},
+        {"example.com/" + "a" * 64: "api"},
+        {"a" * 64: "api"},
+        {"_app": "api"},
+        {"app.": "api"},
+        {"app,other": "api"},
+        {"app=name": "api"},
+        {"app": "api,other=value"},
+        {"app": "a/b"},
+        {"app": "-api"},
+        {"app": "api_"},
+        {"app": "a" * 64},
+        {"app": None},
+        {"app": 42},
+        {"app": ["api"]},
+        {42: "api"},
+        ["app=api"],
+    ],
+)
+def test_qualification_api_refuses_malformed_selector_before_listing_runtime(qualification_api, selector):
+    qualification_api.deployment["spec"]["selector"]["matchLabels"] = selector
+    with pytest.raises(CycleBlockedError, match="deployment_qualification_rollout_mismatch"):
+        inspect(qualification_api.pilot, qualification_api.release)
+    assert qualification_api.pilot.kube.get.call_count == 1
+
+
+@pytest.mark.parametrize("failure", ["no-image", "no-workload", "assets"])
+def test_qualification_api_artifact_requires_pinned_container_delivery(failure):
+    data = dict(
+        schema_version=1,
+        repository_id=17,
+        run_id=42,
+        run_attempt=1,
+        source_revision=SHA,
+        workflow_revision=SHA,
+        workflow_path=".github/workflows/api-deploy.yml",
+        account_id=ACCOUNT,
+        region=REGION,
+        resource_id="cluster/namespace/sample-api",
+        component="qualification-api",
+        image_digest=DIGEST,
+        produced_at=datetime.now(UTC),
+    )
+    if failure == "no-image":
+        data["image_digest"] = None
+    elif failure == "no-workload":
+        data["resource_id"] = "cluster/namespace"
+    else:
+        data["assets"] = {"unsigned": "a" * 64}
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError):
+        ReleaseArtifact(**data)
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        None,
+        "wrong-image",
+        "wrong-exit",
+        "foreign-owner",
+        "stale-run",
+        "wrong-command",
+        "wrong-pod-command",
+        "wrong-pod-args",
+        "missing-pod-command",
+        "wrong-status-name",
+        "missing-pod",
+        "removed-job",
+    ],
+)
+def test_qualification_client_requires_pinned_completed_job_not_serving_api(pilot, failure):
+    from src.orchestration.deployment_controller import ADAPTERS
+
+    assert ADAPTERS["qualification-client-job-verification"] == {"qualification-client"}
+    command = {"name": "client", "image": "registry.example/client@" + DIGEST, "command": ["python", "client.py"], "args": ["--health"]}
+    manifest_hash = hashlib.sha256(
+        json.dumps({key: command[key] for key in ("image", "command", "args")}, sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
+    release = artifact("qualification-client", qualification_job="client-run-42", cli_manifest_sha256=manifest_hash)
+    job = {
+        "metadata": {
+            "name": "client-run-42",
+            "namespace": "namespace",
+            "uid": "job-uid",
+            "annotations": {
+                "adp/source-revision": SHA,
+                "adp/workflow-revision": SHA,
+                "adp/workflow-run-id": "42",
+                "adp/workflow-run-attempt": "1",
+            },
+        },
+        "spec": {"completions": 1, "parallelism": 1, "template": {"spec": {"restartPolicy": "Never", "containers": [command]}}},
+        "status": {"succeeded": 1, "conditions": [{"type": "Complete", "status": "True"}]},
+    }
+    pods = {
+        "metadata": {},
+        "items": [
+            {
+                "metadata": {"uid": "client-pod", "namespace": "namespace", "ownerReferences": [{"uid": "job-uid", "controller": True}]},
+                "spec": {"containers": [deepcopy(command)]},
+                "status": {
+                    "phase": "Succeeded",
+                    "containerStatuses": [
+                        {"name": "client", "imageID": "registry.example/client@" + DIGEST, "state": {"terminated": {"exitCode": 0}}}
+                    ],
+                },
+            }
+        ],
+    }
+    if failure == "wrong-image":
+        pods["items"][0]["status"]["containerStatuses"][0]["imageID"] = "registry.example/client@sha256:" + "f" * 64
+    elif failure == "wrong-exit":
+        pods["items"][0]["status"]["containerStatuses"][0]["state"]["terminated"]["exitCode"] = 1
+    elif failure == "foreign-owner":
+        pods["items"][0]["metadata"]["ownerReferences"][0]["uid"] = "another-job"
+    elif failure == "stale-run":
+        job["metadata"]["annotations"]["adp/workflow-run-id"] = "41"
+    elif failure == "wrong-command":
+        job["spec"]["template"]["spec"]["containers"][0]["args"] = ["--noop"]
+    elif failure == "wrong-pod-command":
+        pods["items"][0]["spec"]["containers"][0]["command"] = ["python", "-c"]
+    elif failure == "wrong-pod-args":
+        pods["items"][0]["spec"]["containers"][0]["args"] = ["print(0)"]
+    elif failure == "missing-pod-command":
+        pods["items"][0]["spec"]["containers"][0].pop("command")
+    elif failure == "wrong-status-name":
+        pods["items"][0]["status"]["containerStatuses"][0]["name"] = "other"
+    elif failure == "missing-pod":
+        pods["items"].clear()
+    elif failure == "removed-job":
+        job["metadata"]["deletionTimestamp"] = datetime.now(UTC).isoformat()
+    values = {
+        "/apis/batch/v1/namespaces/namespace/jobs/client-run-42": job,
+        "/api/v1/namespaces/namespace/pods": pods,
+    }
+    pilot.kube.qualification_client = Mock(side_effect=lambda candidate: KubernetesRuntime.qualification_client(pilot.kube, candidate))
+    pilot.kube.description = pilot.description
+    pilot.kube.namespace = "namespace"
+    pilot.kube.get = Mock(side_effect=lambda path, **params: values[path])
+    if failure is None:
+        result = inspect(pilot, release)
+        assert result.component == "qualification-client" and result.cli_manifest_sha256 == manifest_hash
+        assert result.pod_uids == ["client-pod"] and result.image_digest == DIGEST
+        assert pilot.kube.get.call_count == 2 and pilot.kube.close.called
+    else:
+        with pytest.raises(CycleBlockedError, match="deployment_qualification_"):
+            inspect(pilot, release)
+
+
+@pytest.mark.parametrize("failure", ["missing-job", "missing-manifest", "missing-image"])
+def test_qualification_client_artifact_refuses_unpinned_delivery(failure):
+    fields = dict(
+        schema_version=1,
+        repository_id=17,
+        run_id=42,
+        run_attempt=1,
+        source_revision=SHA,
+        workflow_revision=SHA,
+        workflow_path=".github/workflows/client-deploy.yml",
+        account_id=ACCOUNT,
+        region=REGION,
+        resource_id="cluster/namespace",
+        component="qualification-client",
+        produced_at=datetime.now(UTC),
+        image_digest=DIGEST,
+        qualification_job="client-run-42",
+        cli_manifest_sha256="f" * 64,
+    )
+    fields[{"missing-job": "qualification_job", "missing-manifest": "cli_manifest_sha256", "missing-image": "image_digest"}[failure]] = None
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError):
+        ReleaseArtifact(**fields)
 
 
 def test_backend_requires_actual_pod_schema_and_tick_digest(pilot):

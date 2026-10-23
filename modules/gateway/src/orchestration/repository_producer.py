@@ -39,6 +39,7 @@ CONTEXT_KIND = "repository_scan_context"
 PRODUCER_KIND = "repository_scan_dispatch"
 CLI_PRODUCER_KIND = "cli_qualification_dispatch"
 MULTI_CONTEXT_KIND = "multi_repository_context"
+MULTI_PROBE_KIND = "multi_repository_probe_dispatch"
 
 # Collection-only compatibility for the verifier that admitted bounded knowledge
 # runs but rejected their shared workflow triggers at settlement. It cannot admit
@@ -47,7 +48,34 @@ COLLECTION_COMPATIBLE_HARNESSES = frozenset({"1ac0df68d1dd5c762d704148f43b7026ea
 
 
 def producer_kind(spec):
+    if spec.evidence_schema == "multi-repository-evaluation/v1" and spec.mode == "deployed":
+        return MULTI_PROBE_KIND
     return CLI_PRODUCER_KIND if spec.evidence_schema == "cli-live-evaluation/v1" else PRODUCER_KIND
+
+
+def probe_manifest(sources, environment):
+    """Only deployment coordinates, never the engine's claim or Product identity."""
+    return canonical(
+        {
+            "runtime_contract": environment.runtime_contract,
+            "target_contract_hash": environment.target_contract_hash,
+            "sources": sorted(
+                (
+                    {
+                        "address": source["address"],
+                        "repository_id": source["repository_id"],
+                        "revision": source["head_sha"],
+                        "deployment_receipt_key": source["deployment_receipt_key"],
+                        "components": sorted(source["components"]),
+                        "runtime_artifacts": sorted(source["runtime_artifacts"], key=lambda item: item["component"]),
+                        "targets": source["deployment_targets"],
+                    }
+                    for source in sources
+                ),
+                key=lambda source: source["address"],
+            ),
+        }
+    )
 
 
 def context_kind(spec):
@@ -69,6 +97,48 @@ class RepositoryScanProvider(WorkflowProvider):
         # Reuse the repository-scoped reader across preflight/reconciliation.
         # An actions-write credential is minted only for the single dispatch.
         return await super().token(binding, write=True) if write else await self.evidence.token(binding)
+
+    async def probe_preflight(self, binding, spec, source_snapshot_hash, sources):
+        probe = spec.probe
+        require(probe is not None and spec.environment is not None, "probe_specification_missing")
+        manifest = probe_manifest(sources, spec.environment)
+        from .evaluation_contract import multi_repository_models
+
+        criteria = canonical([item.model_dump(mode="json") for item in spec.criteria])
+        inputs = {
+            **probe.inputs,
+            "source_snapshot_hash": source_snapshot_hash,
+            "source_manifest": manifest,
+            "specification_digest": multi_repository_models().specification_digest(spec),
+            "probe_criteria": criteria,
+        }
+        require(
+            len(inputs) + len(TRANSPORT_INPUTS) <= 10 and sum(len(name.encode()) + len(value.encode()) for name, value in inputs.items()) <= 60000,
+            "probe_dispatch_inputs_too_large",
+        )
+        ref = WorkflowRef(
+            path=probe.path,
+            definition_revision=probe.definition_revision,
+            allowed_inputs={name: frozenset({value}) for name, value in inputs.items()},
+            correlation_input=CORRELATION_INPUT,
+        )
+        definition = await self.definition(binding, ref, spec.harness.source_revision)
+        require(definition.dispatchable and definition.evidence_transport == "github-artifact", "probe_workflow_unavailable")
+        require(
+            definition.defaults.keys() == inputs.keys() | TRANSPORT_INPUTS,
+            "probe_workflow_inputs_changed",
+        )
+        _, content = await self.evidence.definition_blob(binding, probe.path, probe.definition_revision)
+        document = yaml.safe_load(content)
+        events = document.get("on", document.get(True)) if isinstance(document, dict) else None
+        concurrency = document.get("concurrency") if isinstance(document, dict) else None
+        require(isinstance(events, dict) and set(events) == {"workflow_dispatch"}, "probe_workflow_events_changed")
+        require(
+            isinstance(concurrency, dict) and bool(concurrency.get("group")) and concurrency.get("cancel-in-progress") is False,
+            "probe_workflow_concurrency_missing",
+        )
+        require(document.get("run-name") == "${{ format('ADP deployment {0}', inputs.adp_correlation) }}", "probe_run_name_unverifiable")
+        return dict(source_revision=spec.harness.source_revision, definition=asdict(definition), workflow=asdict(ref), inputs=inputs)
 
     async def observe(self, binding, *, workflow, definition, target, source_revision, inputs, correlation):
         # Repository-wide history is unbounded and the scanned source can differ
@@ -182,7 +252,7 @@ async def binding_for(session, node, spec):
     )
 
 
-async def producer_state(session, context, *, allow_multi_source_refresh=False):
+async def producer_state(session, context, *, allow_multi_source_refresh=False, observed_at=None):
     loaded = await load_execution(session, identity=context.identity)
     require(loaded is not None and loaded.kind is OutcomeKind.APPLIED, "producer_execution_changed")
     node = await session.get(OrchestrationNode, context.identity.node_id, populate_existing=True)
@@ -231,10 +301,33 @@ async def producer_state(session, context, *, allow_multi_source_refresh=False):
             and str(claim.issue_number) == node.issue_ref,
             "producer_claim_changed",
         )
-        sources, _, harness = await multi_repository_sources(session, node, plan, spec)
+        if data.get("correction_operation_key"):
+            require(spec.mode == "deployed", "producer_retest_mode_changed")
+            require(
+                sorted(data["receipt_keys"]) == data["receipt_keys"]
+                and len(data["receipt_keys"]) == len(set(data["receipt_keys"])) == len(spec.predecessors)
+                and set(data["unchanged_revisions"])
+                == {source.address for source in spec.predecessors if source.address != data["affected_source_address"]},
+                "producer_retest_scope_changed",
+            )
+            spec = spec.model_copy(update={"environment": spec.environment.model_copy(update={"deployment_receipt_keys": data["receipt_keys"]})})
+        sources, _, harness = await multi_repository_sources(session, node, plan, spec, observed_at=observed_at)
+        if data.get("correction_operation_key"):
+            require(
+                data["receipt_keys"] == sorted(source["deployment_receipt_key"] for source in sources)
+                and all(
+                    source["head_sha"] == data["unchanged_revisions"][source["address"]]
+                    for source in sources
+                    if source["address"] != data["affected_source_address"]
+                ),
+                "producer_retest_sources_changed",
+            )
         current_hash = digest(sources)
         if current_hash != data["source_snapshot_hash"]:
-            require(allow_multi_source_refresh and context.execution.status in {"blocked", "concluded"}, "producer_sources_changed")
+            require(
+                not data.get("correction_operation_key") and allow_multi_source_refresh and context.execution.status in {"blocked", "concluded"},
+                "producer_sources_changed",
+            )
             require(datetime.now(UTC) < context.execution.deadline_at, "producer_deadline_expired")
             require(
                 data.get("source_scope") == [[source["address"], source["node_id"], source["repository_id"]] for source in sources],

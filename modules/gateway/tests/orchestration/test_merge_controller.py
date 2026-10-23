@@ -52,7 +52,7 @@ async def prepared_merge(ctx, monkeypatch, *, merge_sha="c" * 40, reviewer_owned
     doc["authority"].update(
         accepted_plan_version=ctx.identity.accepted_plan_version, claim_id=ctx.identity.claim_id, claim_generation=ctx.identity.claim_generation
     )
-    doc["repository"].update(repo=ctx.binding.repo, provider_repository_id=123)
+    doc["repository"].update(repo=ctx.binding.repo, provider_repository_id=ctx.binding.provider_repository_id)
     doc["subject"].update(pr_number=ctx.binding.pr_number, provider_pr_node_id=ctx.binding.provider_pr_node_id, reviewed_head_sha=ctx.head)
     doc["lineage"].update(author_run_id=ctx.root, reviewer_run_id=reviewer)
     doc["observed_at"] = datetime.now(UTC).isoformat()
@@ -88,13 +88,13 @@ async def prepared_merge(ctx, monkeypatch, *, merge_sha="c" * 40, reviewer_owned
     assert (await state(ctx))[0].phase == "merge_ready"
     data = provider_data()
     data["pr"].update(number=ctx.binding.pr_number, node_id=ctx.binding.provider_pr_node_id, merged=False, merged_at=None)
-    data["pr"]["head"].update(sha=ctx.head, ref="agent/issue-43", repo={"id": 123, "full_name": ctx.binding.repo})
-    data["pr"]["base"].update(sha="b" * 40, ref="main", repo={"id": 123, "full_name": ctx.binding.repo})
-    data["repository"].update(id=123, full_name=ctx.binding.repo)
+    data["pr"]["head"].update(sha=ctx.head, ref="agent/issue-43", repo={"id": ctx.binding.provider_repository_id, "full_name": ctx.binding.repo})
+    data["pr"]["base"].update(sha="b" * 40, ref="main", repo={"id": ctx.binding.provider_repository_id, "full_name": ctx.binding.repo})
+    data["repository"].update(id=ctx.binding.provider_repository_id, full_name=ctx.binding.repo)
     data["branch"]["commit"]["sha"] = "b" * 40
     data["checks"]["check_runs"][0]["head_sha"] = ctx.head
     data["reviews"][0]["commit_id"] = ctx.head
-    data["graphql"]["data"]["repository"].update(databaseId=123)
+    data["graphql"]["data"]["repository"].update(databaseId=ctx.binding.provider_repository_id)
     data["graphql"]["data"]["repository"]["pullRequest"].update(
         id=ctx.binding.provider_pr_node_id,
         headRefOid=ctx.head,

@@ -89,7 +89,28 @@ async def resolve_repository_id(*, org_id: str, installation_id: int, repo: str)
 async def resolve_accepted_repository(session, *, node, contract, repo: str) -> tuple[int, int, str]:
     """Recheck the accepted story's connection before work can be reserved."""
     from .dispatch_pass import issue_number_for_dispatch, product_binding_hold, resolve_installation_id
+    from .evaluation_correction_state import validate_correction
     from .repository_binding import RepositoryBindingError, resolve_story_repository
+
+    correction = await validate_correction(session, node)
+    if correction is not None and (source := correction.detail.get("source_authorization")) is not None:
+        if repo != source["repository"]:
+            raise WorkClaimError("repository_binding_changed", "The correction target differs from its authenticated source.")
+        try:
+            verified = await resolve_story_repository(
+                session,
+                tenant_id=node.org_id,
+                name=source["repository"],
+                repository_id=source["provider_repository_id"],
+                installation_id=source["installation_id"],
+                issue=issue_number_for_dispatch(node.issue_ref),
+                operation="dispatch",
+            )
+        except RepositoryBindingError as exc:
+            raise WorkClaimError(exc.code, "The correction repository authority cannot be verified.") from exc
+        if (verified.repository_id, verified.installation_id) != (source["provider_repository_id"], source["installation_id"]):
+            raise WorkClaimError("repository_binding_changed", "The correction repository identity changed.")
+        return verified.installation_id, verified.repository_id, verified.full_name
 
     binding_hold = await product_binding_hold(session, org_id=node.org_id, flow_id=node.flow_id)
     if binding_hold == "amendment_issue_link_unconfirmed":

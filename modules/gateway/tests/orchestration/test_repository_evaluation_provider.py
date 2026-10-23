@@ -26,6 +26,38 @@ def archive_for(data, path="evidence.json"):
     return stream.getvalue()
 
 
+@pytest.mark.parametrize(
+    "fault", [None, "wrong-attempt", "bad-digest", "wrong-file", "duplicate-json-key", "wrong-run-artifact", "artifact-before-run"]
+)
+async def test_deployed_probe_reads_only_bound_run_artifact(fault):
+    provider = RepositoryEvidenceProvider()
+    binding = SimpleNamespace(repo="fixture/harness", provider_repository_id=303)
+    run = SimpleNamespace(run_id=812, run_attempt=2, started_at="2026-10-20T12:00:00+00:00")
+    probe = SimpleNamespace(artifact_name="integration-evidence", artifact_path="result.json")
+    name = "integration-evidence-812-2" if fault != "wrong-attempt" else "integration-evidence-812-1"
+    content = b'{"verdict":"pass"}' if fault != "duplicate-json-key" else b'{"verdict":"pass","verdict":"fail"}'
+    archive = archive_for(content, path="other.json" if fault == "wrong-file" else "result.json")
+    artifact = {
+        "id": 83,
+        "workflow_run": {"id": 811 if fault == "wrong-run-artifact" else 812},
+        "created_at": "2026-10-20T11:59:00Z" if fault == "artifact-before-run" else "2026-10-20T12:01:00Z",
+        "name": name,
+        "expired": False,
+        "size_in_bytes": len(archive),
+        "digest": "sha256:" + ("0" * 64 if fault == "bad-digest" else hashlib.sha256(archive).hexdigest()),
+    }
+    provider.pages = AsyncMock(return_value=[artifact])
+    provider.request = AsyncMock(return_value=SimpleNamespace(content=archive))
+    if fault:
+        reason = "artifact_digest" if fault == "bad-digest" else "duplicate_json_key" if fault == "duplicate-json-key" else "probe_"
+        with pytest.raises(CycleBlockedError, match=reason):
+            await provider.multi_probe_receipt(binding, run, probe)
+    else:
+        assert await provider.multi_probe_receipt(binding, run, probe) == {"verdict": "pass"}
+    provider.pages.assert_awaited_once()
+    assert provider.pages.await_args.args[1] == "/repos/fixture/harness/actions/runs/812/artifacts"
+
+
 async def test_failed_required_check_in_second_repository_cannot_use_first_repository_success():
     revision = "a" * 40
     calls = []
