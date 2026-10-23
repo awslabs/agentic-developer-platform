@@ -283,6 +283,7 @@ async def _reconcile(session, *, node, flow, execution, report, contract, policy
     def inspect(scoped, description, namespace):
         return read_builds(scoped, account=physical.account_id, region=physical.region, environment=release["environment"], started_at=started)
 
+    project_arn = f"arn:aws:codebuild:{physical.region}:{physical.account_id}:project/adp-tools-{release['environment']}-adapters-build"
     target = await resolver.resolve(
         session,
         entry=entry,
@@ -303,10 +304,7 @@ async def _reconcile(session, *, node, flow, execution, report, contract, policy
                     {
                         "Effect": "Allow",
                         "Action": ["codebuild:ListBuildsForProject", "codebuild:BatchGetBuilds"],
-                        "Resource": (
-                            f"arn:aws:codebuild:{physical.region}:{physical.account_id}:"
-                            f"project/adp-tools-{release['environment']}-adapters-build"
-                        ),
+                        "Resource": project_arn,
                     },
                 ],
             }
