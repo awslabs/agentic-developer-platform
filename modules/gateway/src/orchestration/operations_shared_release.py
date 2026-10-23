@@ -141,6 +141,15 @@ async def reserve_native_release(
         context.identity.claim_id,
         context.identity.claim_generation,
     )
+    # Canonical lock order is node -> flow/claim/plan -> execution, as documented in
+    # the result observer and the worker write path. Acquiring the node FOR UPDATE
+    # before the authority rows keeps this reservation from inverting against that
+    # observer; every binding below is still revalidated under the same locks.
+    anchor = await session.get(OrchestrationNode, state.node.id, with_for_update=True, populate_existing=True)
+    require(
+        anchor is not None and anchor.org_id == state.node.org_id and anchor.flow_id == flow.id,
+        "operations_shared_release_owner_changed",
+    )
     require(
         await _live_authority_conflict(session, identity, flow_id=flow.id, require_unarchived=True) is None,
         "operations_shared_release_owner_changed",
