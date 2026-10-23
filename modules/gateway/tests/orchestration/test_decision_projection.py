@@ -386,4 +386,5 @@ async def test_graph_displays_external_completion_and_retains_worker_run(session
     result = response.json()["nodes"][0]
     assert result["state"] == "passed"
     assert result["result_summary"] == summary
+    assert result["delivery_progress"]["detail"] == summary
     assert result["run_id"] == "original-worker"

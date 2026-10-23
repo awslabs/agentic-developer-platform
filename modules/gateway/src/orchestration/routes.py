@@ -1861,7 +1861,9 @@ async def _flow_graph_core(*, db: AsyncSession, current_user: TokenContext, flow
                     result_summaries[decision.node_id] = {
                         "attempt": content["request"]["expected_attempt"],
                         "evidence": content["summary"],
+                        "external_completion": True,
                     }
+                    observed_at[decision.node_id] = (content["request"]["expected_attempt"], decision.created_at.isoformat())
                     admission_refusals.pop(decision.node_id, None)
             except (ValueError, KeyError, TypeError, AttributeError):
                 pass
