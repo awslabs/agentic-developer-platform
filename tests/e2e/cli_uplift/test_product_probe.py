@@ -1,6 +1,7 @@
 """Direct, read-only process/schema observation from the owned instance."""
 
 import ast
+import errno
 import json
 import sys
 import urllib.error
@@ -380,3 +381,72 @@ def test_protected_denial_probe_refuses_case_mismatch(dispatch, wrong):
     with pytest.raises(ports.PortError, match="Product process probe"):
         runner(payload["instance_id"], "product_probe", payload, manifest=manifest)
     assert calls == ([] if wrong == "selection" else ["dispatched"])
+
+
+def test_unavailable_pod_names_the_transport_and_never_quotes_the_peer(
+    probe, monkeypatch
+):
+    """A refusal has to say WHY, without publishing a single peer-supplied byte.
+
+    "Product pod schema is unavailable" on its own cost a whole live run: it
+    cannot distinguish a closed network path from a process that is not
+    listening from a non-2xx answer, so the next repair is a guess.
+    """
+    config, _schemas, _requests = probe
+    pauses = []
+
+    def refused(*_handlers):
+        class Opener:
+            def open(self, request, *, timeout):
+                raise ConnectionRefusedError(errno.ECONNREFUSED, "token-bearing text")
+
+        return Opener()
+
+    monkeypatch.setattr(product_probe.urllib.request, "build_opener", refused)
+    monkeypatch.setattr(product_probe.time, "sleep", pauses.append)
+    monkeypatch.setattr(product_probe, "_reachable", lambda _address: "tcp=open")
+    with pytest.raises(common.RemoteError) as refusal:
+        product_probe.execute(config, {})
+    message = str(refusal.value)
+    assert message.startswith("Product pod schema is unavailable")
+    assert "ECONNREFUSED" in message and "tcp=open" in message
+    assert "token-bearing text" not in message
+    assert pauses == [product_probe.RETRY_PAUSE] * (len(product_probe.ATTEMPTS) - 1)
+
+
+def test_cold_first_schema_build_is_retried_rather_than_called_unavailable(
+    probe, monkeypatch
+):
+    config, _schemas, _requests = probe
+    attempts = []
+
+    def flaky(*_handlers):
+        class Response:
+            status = 200
+            headers = {"Content-Type": "application/json"}
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return None
+
+            def read(self, _limit):
+                return json.dumps(SCHEMA).encode()
+
+        class Opener:
+            def open(self, request, *, timeout):
+                attempts.append(timeout)
+                if len(attempts) % 2:
+                    raise TimeoutError("timed out")
+                return Response()
+
+        return Opener()
+
+    monkeypatch.setattr(product_probe.urllib.request, "build_opener", flaky)
+    monkeypatch.setattr(product_probe.time, "sleep", lambda _seconds: None)
+    evidence = {}
+    product_probe.execute(config, evidence)
+    assert evidence["success"] is True
+    assert len(evidence["pods"]) == 2
+    assert attempts == [10, 30, 10, 30]
