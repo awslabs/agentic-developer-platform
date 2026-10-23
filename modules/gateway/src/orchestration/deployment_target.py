@@ -35,7 +35,17 @@ class DeploymentTargetResolver:
         self.secrets, self.assume, self.session_factory = secrets, assume, session_factory
 
     async def resolve(
-        self, session, *, entry, policy, principal_user_id, execution_id, inspect_target=None, authorize_scope=None, action=Action.DEPLOY
+        self,
+        session,
+        *,
+        entry,
+        policy,
+        principal_user_id,
+        execution_id,
+        inspect_target=None,
+        authorize_scope=None,
+        action=Action.DEPLOY,
+        session_policy=None,
     ):
         if action not in {Action.DEPLOY, Action.EVALUATE}:
             raise CycleBlockedError("deployment_target_action_unsupported")
@@ -91,6 +101,7 @@ class DeploymentTargetResolver:
             agent_id="deployment-controller",
             task_id=execution_id,
             label=credential.label,
+            **({"session_policy": session_policy} if session_policy is not None else {}),
         )
         deadline = datetime.fromisoformat(temporary.expiration.replace("Z", "+00:00"))
         if deadline.tzinfo is None or deadline <= datetime.now(UTC):

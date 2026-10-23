@@ -10,7 +10,6 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 
-from src.agentauth.arc_model import github_claims
 from src.knowledge.github_app_service import _mint_app_jwt, resolve_tenant_app_credentials
 from src.shared.database import get_session_factory
 
@@ -51,6 +50,14 @@ from .run_reports import OrchestrationRunReport
 
 AUDIENCE = "adp-operations-release-job-v1"
 router = APIRouter(prefix="/orchestration/operations-release-job", tags=["orchestration"])
+
+
+async def github_claims(token: str, *, audience: str) -> dict:
+    # Only HTTP callers need OIDC authentication. Scheduled recovery imports this
+    # service without the web-login signing key or its middleware initialization.
+    from src.agentauth.arc_model import github_claims as verify
+
+    return await verify(token, audience=audience)
 
 
 class NativeJobRequest(BaseModel):
