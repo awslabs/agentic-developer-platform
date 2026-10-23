@@ -56,6 +56,18 @@ pinned by digest, a same-account role ARN and a configuration whose source and
 image identify the intended release. A configuration checksum rolls pods when
 deployment-owned settings change.
 
+The pod template also opts this workload out of operator auto-instrumentation
+for the java, python, dotnet and nodejs runtimes
+(`instrumentation.opentelemetry.io/inject-<runtime>: "false"`). The cluster
+instrumentation operator otherwise injects language runtime init containers,
+which the isolated namespace's restricted PodSecurity policy rejects and which
+the runtime verifier refuses because the foundation admits exactly one container
+and no init container. The opt-out is per-workload and changes nothing
+cluster-wide; pod logs and container metrics are retained unchanged. Re-enabling
+any of the four on the observed Deployment, ReplicaSet or Pod fails readback with
+`adapter_deployment_mismatch`, `adapter_replicaset_mismatch` or
+`adapter_pod_owner_mismatch`.
+
 With the package installed, invoke the renderer from this directory:
 
 ```bash
