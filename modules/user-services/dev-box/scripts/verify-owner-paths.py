@@ -243,7 +243,13 @@ def run(http, aws, *, box_id, deployment_id, region, expected_revision, no_repla
         record('model_after_idle', lambda: report['token_ttl_before'] < 0 and report['model']['status'] == 200 and
                report['token_ttl_after'] > 0 and report['adapter_failures'] == 0)
         record('tools', lambda: report['tools']['status'] == 200 and report['tools']['tool_count'] >= 10)
-        record('quarantine', lambda: not report['quarantine'])
+        # Kiro Crew's quarantine file is {"version": 1, "servers": {name: {fails, crossed_at, ...}}}; a server
+        # is quarantined only once `crossed_at` is set (three failed probes). Early probe failures before the
+        # first listing answered are recorded, not failed (dev 2026-10-23, gen 42: two boot-time timeouts,
+        # then healthy; the first full run failed here on the non-empty envelope).
+        servers = (report['quarantine'] or {}).get('servers') or {}
+        evidence['probe_failures'] = {name: int(state.get('fails') or 0) for name, state in servers.items()}
+        record('quarantine', lambda: not any(state.get('crossed_at') for state in servers.values()))
         if not no_replace:
             record('staged_bundle', lambda: report['revision'] == report['link'] == expected_revision)
             record('previous_instance_retired', lambda: wait(lambda: all(

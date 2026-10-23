@@ -63,7 +63,7 @@ class Gateway:
 
 
 def receipt(**changes):
-    value = {'revision': 'staged-revision', 'link': 'staged-revision', 'quarantine': {},
+    value = {'revision': 'staged-revision', 'link': 'staged-revision', 'quarantine': {'version': 1, 'servers': {}},
              'token_ttl_before': -31, 'token_ttl_after': 29, 'adapter_failures': 0,
              'model': {'status': 200, 'latency_ms': 22},
              'tools': {'status': 200, 'tool_count': 12, 'latency_ms': 8}}
@@ -111,7 +111,7 @@ def test_no_replace_restarts_same_generation(monkeypatch):
 @pytest.mark.parametrize('failed,report', [
     ('model_after_idle', receipt(model={'status': 503})),
     ('tools', receipt(tools={'status': 503, 'tool_count': 0})),
-    ('quarantine', receipt(quarantine={'adp-tools': {'reason': 'probe_failed'}})),
+    ('quarantine', receipt(quarantine={'version': 1, 'servers': {'adp-tools': {'fails': 3, 'last_status': 'error', 'crossed_at': 1792796404.9}}})),
     ('staged_bundle', receipt(revision='old-revision')),
 ])
 def test_failed_path_names_check_without_secret(monkeypatch, failed, report):
@@ -237,3 +237,10 @@ def test_enrolment_waits_for_the_new_generation_host_key(monkeypatch):
         raise AssertionError((method, path))
     module.enroll(http, 'box-1', 2)
     assert len(reads) == 3
+
+
+def test_early_probe_failures_are_recorded_but_not_a_quarantine(monkeypatch):
+    status, evidence, _, _ = execute(monkeypatch, report=receipt(quarantine={'version': 1, 'servers': {'adp-tools': {'fails': 2, 'last_status': 'error', 'crossed_at': 0.0}}}))
+    assert status == 0
+    assert evidence['checks']['quarantine']['status'] == 'passed'
+    assert evidence['probe_failures'] == {'adp-tools': 2}
