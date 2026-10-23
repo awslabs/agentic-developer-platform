@@ -495,7 +495,8 @@ class CrewCheckpointTest(unittest.TestCase):
                   "timestamp": "2026-10-23T00:00:00Z", "cwd": "/home/ec2-user", "instructions": "private-fixture"}}
         with rollout.open("wb") as writer:
             writer.write(json.dumps(header).encode() + b"\n")
-            writer.truncate(101 * 1024 * 1024)
+            writer.truncate(200 * 1024 * 1024)
+        self.assertEqual(rollout.stat().st_size, 200 * 1024 * 1024)
         (codex / "auth.json").write_text("private-auth-fixture")
         (codex / "model.env").write_text("private-model-fixture")
         manifest = capture(self.home, self.archive, self.manifest, owner_home=owner)
@@ -514,6 +515,7 @@ class CrewCheckpointTest(unittest.TestCase):
         for path in files:
             self.assertTrue(gateway_valid_path(path), path)
         self.assertLess(self.archive.stat().st_size, 512 * 1024 * 1024)
+        self.assertLess(self.archive.stat().st_size, 8 * 1024 * 1024)
         archive = self.archive.read_bytes()
         self.assertNotIn(b"private-fixture", archive)
         self.assertNotIn(b"private-auth-fixture", archive)

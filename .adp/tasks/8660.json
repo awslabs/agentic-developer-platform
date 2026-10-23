@@ -1,0 +1,908 @@
+{
+  "version": 2,
+  "issue": 8660,
+  "updated_at": "2026-10-23T22:08:10.564Z",
+  "node_address": "dev-box-ready-8558-v4/epic-8558/v-ui/my-chats",
+  "flow_id": "9314eb87-3961-499d-bc54-24cc3099a15c",
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Discover conversations without copying their contents",
+      "status": "blocked",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-t2",
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-05-c1",
+        "AC-05-t1",
+        "AC-05-t2",
+        "AC-07-c1",
+        "AC-07-t1",
+        "AC-07-t2"
+      ],
+      "completed": 11,
+      "total": 13
+    },
+    {
+      "id": "P2",
+      "title": "Read a selected conversation safely",
+      "status": "blocked",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-c-wire",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-04-c1",
+        "AC-04-t1"
+      ],
+      "completed": 4,
+      "total": 6
+    },
+    {
+      "id": "P3",
+      "title": "Keep large rollouts out of backups",
+      "status": "done",
+      "taskIds": [
+        "AC-06-c1",
+        "AC-06-c2",
+        "AC-06-t1",
+        "AC-06-t2"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "P4",
+      "title": "Prove the complete owner journey with controlled fixtures",
+      "status": "done",
+      "taskIds": [
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "SCN-03-c1",
+        "SCN-03-t1",
+        "SCN-04-c1",
+        "SCN-04-t1"
+      ],
+      "completed": 8,
+      "total": 8
+    },
+    {
+      "id": "P5",
+      "title": "Restore required CI without changing feature behavior",
+      "status": "done",
+      "taskIds": [
+        "CI-RUFF-c1",
+        "CI-RUFF-t1",
+        "CI-MIGRATION-t1",
+        "CI-MERGE-c1",
+        "CI-MERGE-t1"
+      ],
+      "completed": 5,
+      "total": 5
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Index Claude Code and Kiro Crew conversation metadata from verified backups",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/crew/conversation_index.py"
+      ],
+      "note": "Prior completion retained; indexing regressions passed on the resolved tree.",
+      "planStep": {
+        "id": "P1",
+        "title": "Discover conversations without copying their contents"
+      },
+      "started_at": "2026-10-23T22:08:10.564Z",
+      "finished_at": "2026-10-23T22:08:10.564Z",
+      "run_id": "f4b3299f-1322-56bb-a3a1-4962dc18787d",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; indexing regressions passed on the resolved tree."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Connect checkpoint verification to owner-scoped index persistence and listing",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/crew/checkpoint_store.py",
+        "modules/gateway/src/crew/checkpoint_routes.py"
+      ],
+      "note": "Prior completion retained; relevant checkpoint and conversation suites passed.",
+      "planStep": {
+        "id": "P1",
+        "title": "Discover conversations without copying their contents"
+      },
+      "started_at": "2026-10-23T22:08:10.564Z",
+      "finished_at": "2026-10-23T22:08:10.564Z",
+      "run_id": "f4b3299f-1322-56bb-a3a1-4962dc18787d",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; relevant checkpoint and conversation suites passed."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run fixture archive indexing and newest-first list tests",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/crew/test_conversation_index.py"
+      ],
+      "note": "Revalidated within the 223-test gateway integration run.",
+      "planStep": {
+        "id": "P1",
+        "title": "Discover conversations without copying their contents"
+      },
+      "started_at": "2026-10-23T22:08:10.564Z",
+      "finished_at": "2026-10-23T22:08:10.564Z",
+      "run_id": "f4b3299f-1322-56bb-a3a1-4962dc18787d",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated within the 223-test gateway integration run."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Verify real Claude Code and Kiro Crew rows on the deployed dev gateway",
+      "status": "blocked",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Unchanged: deployed acceptance belongs to the Dev Box delivery owner; not performed here.",
+      "planStep": {
+        "id": "P1",
+        "title": "Discover conversations without copying their contents"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: deployed acceptance belongs to the Dev Box delivery owner; not performed here."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Index Codex prompts and session metadata without depending on rollout bodies",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/crew/conversation_index.py"
+      ],
+      "note": "Prior completion retained; fixture tests passed. Counts represent archived user prompts.",
+      "planStep": {
+        "id": "P1",
+        "title": "Discover conversations without copying their contents"
+      },
+      "started_at": "2026-10-23T22:08:10.564Z",
+      "finished_at": "2026-10-23T22:08:10.564Z",
+      "run_id": "f4b3299f-1322-56bb-a3a1-4962dc18787d",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; fixture tests passed. Counts represent archived user prompts."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run Codex history and session-metadata fixture indexing tests",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/crew/test_conversation_index.py"
+      ],
+      "note": "Revalidated within the 223-test gateway integration run.",
+      "planStep": {
+        "id": "P1",
+        "title": "Discover conversations without copying their contents"
+      },
+      "started_at": "2026-10-23T22:08:10.564Z",
+      "finished_at": "2026-10-23T22:08:10.564Z",
+      "run_id": "f4b3299f-1322-56bb-a3a1-4962dc18787d",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated within the 223-test gateway integration run."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Verify a real Codex row and archive manifest on dev",
+      "status": "blocked",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: Dev Box delivery owner must verify deployment, Codex installation, and a real checkpoint.",
+      "planStep": {
+        "id": "P1",
+        "title": "Discover conversations without copying their contents"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: Dev Box delivery owner must verify deployment, Codex installation, and a real checkpoint."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Render archived conversation turns on demand with collapsed non-chat content",
+      "status": "blocked",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/crew/conversation_index.py",
+        "modules/gateway/src/crew/checkpoint_objects.py"
+      ],
+      "note": "Existing status preserved: Claude/Kiro and prompts-only Codex are implemented; full Codex assistant history remains an issue-owner decision because rollouts are excluded.",
+      "planStep": {
+        "id": "P2",
+        "title": "Read a selected conversation safely"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Existing status preserved: Claude/Kiro and prompts-only Codex are implemented; full Codex assistant history remains an issue-owner decision because rollouts are excluded."
+    },
+    {
+      "id": "AC-03-c-wire",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Expose paginated owner-only conversation detail and read-only page",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/crew/checkpoint_routes.py",
+        "modules/gateway/frontend/src/pages/settings/DevBoxChats.tsx"
+      ],
+      "note": "Prior completion retained for available archived content; gateway and frontend regressions passed.",
+      "planStep": {
+        "id": "P2",
+        "title": "Read a selected conversation safely"
+      },
+      "started_at": "2026-10-23T22:08:10.564Z",
+      "finished_at": "2026-10-23T22:08:10.564Z",
+      "run_id": "f4b3299f-1322-56bb-a3a1-4962dc18787d",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained for available archived content; gateway and frontend regressions passed."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run fixture detail API and read-only frontend tests",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/crew/test_conversation_routes.py",
+        "modules/gateway/frontend/src/__tests__/pages/DevBoxChats.test.tsx"
+      ],
+      "note": "Revalidated through passing gateway and frontend suites. Excluded Codex assistant replies remain unverified.",
+      "planStep": {
+        "id": "P2",
+        "title": "Read a selected conversation safely"
+      },
+      "started_at": "2026-10-23T22:08:10.564Z",
+      "finished_at": "2026-10-23T22:08:10.564Z",
+      "run_id": "f4b3299f-1322-56bb-a3a1-4962dc18787d",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated through passing gateway and frontend suites. Excluded Codex assistant replies remain unverified."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Verify read-only conversation rendering on deployed dev frontend",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [],
+      "note": "Unchanged: deployed acceptance belongs to the Dev Box delivery owner and requires real owner checkpoints.",
+      "planStep": {
+        "id": "P2",
+        "title": "Read a selected conversation safely"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: deployed acceptance belongs to the Dev Box delivery owner and requires real owner checkpoints."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Restrict list and detail lookups to the authenticated owner",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/crew/checkpoint_store.py"
+      ],
+      "note": "Prior completion retained; owner-isolation tests passed.",
+      "planStep": {
+        "id": "P2",
+        "title": "Read a selected conversation safely"
+      },
+      "started_at": "2026-10-23T22:08:10.564Z",
+      "finished_at": "2026-10-23T22:08:10.564Z",
+      "run_id": "f4b3299f-1322-56bb-a3a1-4962dc18787d",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; owner-isolation tests passed."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run cross-owner list and detail denial integration tests",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/crew/test_conversation_routes.py"
+      ],
+      "note": "Revalidated within the 223-test gateway integration run.",
+      "planStep": {
+        "id": "P2",
+        "title": "Read a selected conversation safely"
+      },
+      "started_at": "2026-10-23T22:08:10.564Z",
+      "finished_at": "2026-10-23T22:08:10.564Z",
+      "run_id": "f4b3299f-1322-56bb-a3a1-4962dc18787d",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated within the 223-test gateway integration run."
+    },
+    {
+      "id": "AC-05-c1",
+      "kind": "code",
+      "criterion": "AC-05",
+      "title": "Keep checkpoint verification successful when a source is unreadable",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/crew/conversation_index.py"
+      ],
+      "note": "Prior completion retained; malformed-source and pointer regressions passed.",
+      "planStep": {
+        "id": "P1",
+        "title": "Discover conversations without copying their contents"
+      },
+      "started_at": "2026-10-23T22:08:10.564Z",
+      "finished_at": "2026-10-23T22:08:10.564Z",
+      "run_id": "f4b3299f-1322-56bb-a3a1-4962dc18787d",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; malformed-source and pointer regressions passed."
+    },
+    {
+      "id": "AC-05-t1",
+      "kind": "test",
+      "criterion": "AC-05",
+      "title": "Run malformed-source and intact-other-source fixture tests",
+      "status": "done",
+      "covers": [
+        "AC-05-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/crew/test_conversation_index.py"
+      ],
+      "note": "Revalidated within the 223-test gateway integration run.",
+      "planStep": {
+        "id": "P1",
+        "title": "Discover conversations without copying their contents"
+      },
+      "started_at": "2026-10-23T22:08:10.564Z",
+      "finished_at": "2026-10-23T22:08:10.564Z",
+      "run_id": "f4b3299f-1322-56bb-a3a1-4962dc18787d",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated within the 223-test gateway integration run."
+    },
+    {
+      "id": "AC-05-t2",
+      "kind": "test",
+      "criterion": "AC-05",
+      "title": "Run changed-format Kiro Crew fixture unreadable-marker test",
+      "status": "done",
+      "covers": [
+        "AC-05-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/crew/test_conversation_index.py"
+      ],
+      "note": "Revalidated within the 223-test gateway integration run.",
+      "planStep": {
+        "id": "P1",
+        "title": "Discover conversations without copying their contents"
+      },
+      "started_at": "2026-10-23T22:08:10.564Z",
+      "finished_at": "2026-10-23T22:08:10.564Z",
+      "run_id": "f4b3299f-1322-56bb-a3a1-4962dc18787d",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated within the 223-test gateway integration run."
+    },
+    {
+      "id": "AC-06-c1",
+      "kind": "code",
+      "criterion": "AC-06",
+      "title": "Exclude Codex rollouts during context capture",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-factory/agent/scripts/crew_checkpoint.py"
+      ],
+      "note": "Prior completion retained; no capture-helper changes.",
+      "planStep": {
+        "id": "P3",
+        "title": "Keep large rollouts out of backups"
+      },
+      "started_at": "2026-10-23T22:08:10.564Z",
+      "finished_at": "2026-10-23T22:08:10.564Z",
+      "run_id": "f4b3299f-1322-56bb-a3a1-4962dc18787d",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; no capture-helper changes."
+    },
+    {
+      "id": "AC-06-c2",
+      "kind": "code",
+      "criterion": "AC-06",
+      "title": "Reject Codex rollouts during gateway archive verification",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/crew/checkpoint_objects.py"
+      ],
+      "note": "Prior completion retained; archive-verifier regressions passed.",
+      "planStep": {
+        "id": "P3",
+        "title": "Keep large rollouts out of backups"
+      },
+      "started_at": "2026-10-23T22:08:10.564Z",
+      "finished_at": "2026-10-23T22:08:10.564Z",
+      "run_id": "f4b3299f-1322-56bb-a3a1-4962dc18787d",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; archive-verifier regressions passed."
+    },
+    {
+      "id": "AC-06-t1",
+      "kind": "test",
+      "criterion": "AC-06",
+      "title": "Run temporary-home capture exclusion tests with history and metadata retained",
+      "status": "done",
+      "covers": [
+        "AC-06-c1"
+      ],
+      "files": [
+        "modules/agent-factory/agent/tests/test_crew_checkpoint.py"
+      ],
+      "note": "Prior result retained: 19 capture tests passed in an earlier repair turn; this standalone suite was not rerun here.",
+      "planStep": {
+        "id": "P3",
+        "title": "Keep large rollouts out of backups"
+      },
+      "started_at": "2026-10-23T22:08:10.564Z",
+      "finished_at": "2026-10-23T22:08:10.564Z",
+      "run_id": "f4b3299f-1322-56bb-a3a1-4962dc18787d",
+      "attempt": 1,
+      "checkpoint_note": "Prior result retained: 19 capture tests passed in an earlier repair turn; this standalone suite was not rerun here."
+    },
+    {
+      "id": "AC-06-t2",
+      "kind": "test",
+      "criterion": "AC-06",
+      "title": "Run archive verifier rollout rejection tests",
+      "status": "done",
+      "covers": [
+        "AC-06-c2"
+      ],
+      "files": [
+        "modules/gateway/tests/crew/test_checkpoint_objects.py"
+      ],
+      "note": "Revalidated within the 223-test gateway integration run.",
+      "planStep": {
+        "id": "P3",
+        "title": "Keep large rollouts out of backups"
+      },
+      "started_at": "2026-10-23T22:08:10.564Z",
+      "finished_at": "2026-10-23T22:08:10.564Z",
+      "run_id": "f4b3299f-1322-56bb-a3a1-4962dc18787d",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated within the 223-test gateway integration run."
+    },
+    {
+      "id": "AC-07-c1",
+      "kind": "code",
+      "criterion": "AC-07",
+      "title": "Persist only conversation identifiers, titles, timestamps, counts, and status",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/crew/checkpoint_store.py",
+        "modules/gateway/src/shared/models/crew_conversation.py"
+      ],
+      "note": "Prior completion retained; metadata-only persistence regressions passed.",
+      "planStep": {
+        "id": "P1",
+        "title": "Discover conversations without copying their contents"
+      },
+      "started_at": "2026-10-23T22:08:10.564Z",
+      "finished_at": "2026-10-23T22:08:10.564Z",
+      "run_id": "f4b3299f-1322-56bb-a3a1-4962dc18787d",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; metadata-only persistence regressions passed."
+    },
+    {
+      "id": "AC-07-t1",
+      "kind": "test",
+      "criterion": "AC-07",
+      "title": "Inspect persisted fixture rows for absence of transcript bodies",
+      "status": "done",
+      "covers": [
+        "AC-07-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/crew/test_conversation_index.py"
+      ],
+      "note": "Revalidated through passing persisted-row tests.",
+      "planStep": {
+        "id": "P1",
+        "title": "Discover conversations without copying their contents"
+      },
+      "started_at": "2026-10-23T22:08:10.564Z",
+      "finished_at": "2026-10-23T22:08:10.564Z",
+      "run_id": "f4b3299f-1322-56bb-a3a1-4962dc18787d",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated through passing persisted-row tests."
+    },
+    {
+      "id": "AC-07-t2",
+      "kind": "test",
+      "criterion": "AC-07",
+      "title": "Run secret-like body fixture data-minimization test",
+      "status": "done",
+      "covers": [
+        "AC-07-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/crew/test_conversation_index.py"
+      ],
+      "note": "Revalidated through passing data-minimization tests.",
+      "planStep": {
+        "id": "P1",
+        "title": "Discover conversations without copying their contents"
+      },
+      "started_at": "2026-10-23T22:08:10.564Z",
+      "finished_at": "2026-10-23T22:08:10.564Z",
+      "run_id": "f4b3299f-1322-56bb-a3a1-4962dc18787d",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated through passing data-minimization tests."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Wire three-source fixture archives into checkpoint indexing",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/crew/checkpoint_store.py"
+      ],
+      "note": "Prior completion retained; three-source integration tests passed.",
+      "planStep": {
+        "id": "P4",
+        "title": "Prove the complete owner journey with controlled fixtures"
+      },
+      "started_at": "2026-10-23T22:08:10.564Z",
+      "finished_at": "2026-10-23T22:08:10.564Z",
+      "run_id": "f4b3299f-1322-56bb-a3a1-4962dc18787d",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; three-source integration tests passed."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run fake-S3 three-source verification and malformed-row integration test",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/crew/test_conversation_index.py"
+      ],
+      "note": "Revalidated within the 223-test gateway integration run.",
+      "planStep": {
+        "id": "P4",
+        "title": "Prove the complete owner journey with controlled fixtures"
+      },
+      "started_at": "2026-10-23T22:08:10.564Z",
+      "finished_at": "2026-10-23T22:08:10.564Z",
+      "run_id": "f4b3299f-1322-56bb-a3a1-4962dc18787d",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated within the 223-test gateway integration run."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Connect capture exclusions with gateway verification rules",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-factory/agent/scripts/crew_checkpoint.py",
+        "modules/gateway/src/crew/checkpoint_objects.py"
+      ],
+      "note": "Prior completion retained; capture/verifier contract tests passed.",
+      "planStep": {
+        "id": "P4",
+        "title": "Prove the complete owner journey with controlled fixtures"
+      },
+      "started_at": "2026-10-23T22:08:10.564Z",
+      "finished_at": "2026-10-23T22:08:10.564Z",
+      "run_id": "f4b3299f-1322-56bb-a3a1-4962dc18787d",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; capture/verifier contract tests passed."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run temporary-home Codex capture and gateway verifier contract tests",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/crew/test_checkpoint_objects.py"
+      ],
+      "note": "Revalidated within the 223-test gateway integration run.",
+      "planStep": {
+        "id": "P4",
+        "title": "Prove the complete owner journey with controlled fixtures"
+      },
+      "started_at": "2026-10-23T22:08:10.564Z",
+      "finished_at": "2026-10-23T22:08:10.564Z",
+      "run_id": "f4b3299f-1322-56bb-a3a1-4962dc18787d",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated within the 223-test gateway integration run."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Wire owner session identity into selected conversation reads",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/crew/checkpoint_routes.py"
+      ],
+      "note": "Prior completion retained; authenticated conversation-route tests passed.",
+      "planStep": {
+        "id": "P4",
+        "title": "Prove the complete owner journey with controlled fixtures"
+      },
+      "started_at": "2026-10-23T22:08:10.564Z",
+      "finished_at": "2026-10-23T22:08:10.564Z",
+      "run_id": "f4b3299f-1322-56bb-a3a1-4962dc18787d",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; authenticated conversation-route tests passed."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run authenticated owner and non-owner detail-route tests",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/crew/test_conversation_routes.py"
+      ],
+      "note": "Revalidated within the 223-test gateway integration run.",
+      "planStep": {
+        "id": "P4",
+        "title": "Prove the complete owner journey with controlled fixtures"
+      },
+      "started_at": "2026-10-23T22:08:10.564Z",
+      "finished_at": "2026-10-23T22:08:10.564Z",
+      "run_id": "f4b3299f-1322-56bb-a3a1-4962dc18787d",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated within the 223-test gateway integration run."
+    },
+    {
+      "id": "SCN-04-c1",
+      "kind": "code",
+      "criterion": "SCN-04",
+      "title": "Connect backup conversation API to list and detail frontend states",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/pages/settings/DevBoxChats.tsx"
+      ],
+      "note": "Prior completion retained; conversation UI and incoming snapshot UI tests passed together.",
+      "planStep": {
+        "id": "P4",
+        "title": "Prove the complete owner journey with controlled fixtures"
+      },
+      "started_at": "2026-10-23T22:08:10.564Z",
+      "finished_at": "2026-10-23T22:08:10.564Z",
+      "run_id": "f4b3299f-1322-56bb-a3a1-4962dc18787d",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; conversation UI and incoming snapshot UI tests passed together."
+    },
+    {
+      "id": "SCN-04-t1",
+      "kind": "test",
+      "criterion": "SCN-04",
+      "title": "Run mocked-API frontend list, detail, and collapsed-content tests",
+      "status": "done",
+      "covers": [
+        "SCN-04-c1"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/pages/DevBoxChats.test.tsx"
+      ],
+      "note": "Revalidated within 54 passing frontend tests across DevBoxChats, DevBox, useDevBox, and WorkspaceSnapshots. Existing React warnings remain.",
+      "planStep": {
+        "id": "P4",
+        "title": "Prove the complete owner journey with controlled fixtures"
+      },
+      "started_at": "2026-10-23T22:08:10.564Z",
+      "finished_at": "2026-10-23T22:08:10.564Z",
+      "run_id": "f4b3299f-1322-56bb-a3a1-4962dc18787d",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated within 54 passing frontend tests across DevBoxChats, DevBox, useDevBox, and WorkspaceSnapshots. Existing React warnings remain."
+    },
+    {
+      "id": "CI-RUFF-c1",
+      "kind": "code",
+      "criterion": "Required CI",
+      "title": "Correct the model import ordering that fails required lint",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/shared/models/__init__.py"
+      ],
+      "note": "Previously published correction retained; full Ruff checks pass on the resolved tree.",
+      "planStep": {
+        "id": "P5",
+        "title": "Restore required CI without changing feature behavior"
+      },
+      "started_at": "2026-10-23T22:08:10.564Z",
+      "finished_at": "2026-10-23T22:08:10.564Z",
+      "run_id": "f4b3299f-1322-56bb-a3a1-4962dc18787d",
+      "attempt": 1,
+      "checkpoint_note": "Previously published correction retained; full Ruff checks pass on the resolved tree."
+    },
+    {
+      "id": "CI-RUFF-t1",
+      "kind": "test",
+      "criterion": "Required CI",
+      "title": "Verify full Ruff scope and affected regressions after the repair",
+      "status": "done",
+      "covers": [
+        "CI-RUFF-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/crew/test_conversation_index.py",
+        "modules/gateway/tests/crew/test_conversation_routes.py",
+        "modules/gateway/tests/crew/test_checkpoint_objects.py",
+        "modules/gateway/tests/crew/test_checkpoint_routes.py",
+        "modules/gateway/tests/crew/test_checkpoint_store.py",
+        "modules/user-services/dev-box/tests/test_verify_owner_paths.py"
+      ],
+      "note": "Full CI Ruff and formatting commands passed for 2,440 files. Conversation/checkpoint regressions passed again; prior owner-path evidence retained.",
+      "planStep": {
+        "id": "P5",
+        "title": "Restore required CI without changing feature behavior"
+      },
+      "started_at": "2026-10-23T22:08:10.564Z",
+      "finished_at": "2026-10-23T22:08:10.564Z",
+      "run_id": "f4b3299f-1322-56bb-a3a1-4962dc18787d",
+      "attempt": 1,
+      "checkpoint_note": "Full CI Ruff and formatting commands passed for 2,440 files. Conversation/checkpoint regressions passed again; prior owner-path evidence retained."
+    },
+    {
+      "id": "CI-MIGRATION-t1",
+      "kind": "test",
+      "criterion": "Required CI",
+      "title": "Update and verify migration expectations for the conversation schema",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/migrations/test_113_metering_authority.py",
+        "modules/gateway/tests/migrations/test_116_catalog_initiatives.py",
+        "modules/gateway/tests/migrations/test_116_metering_admin_result.py",
+        "modules/gateway/tests/migrations/test_120_merge_metering_initiatives.py",
+        "modules/gateway/tests/migrations/test_129_merge_native_epic_atlassian.py",
+        "modules/gateway/tests/migrations/test_i08_migration_chain.py"
+      ],
+      "note": "Resolved conflicts to expect merged revision 133 while retaining existing lineage and preservation assertions. All six suites passed within the 223-test integration run.",
+      "planStep": {
+        "id": "P5",
+        "title": "Restore required CI without changing feature behavior"
+      },
+      "started_at": "2026-10-23T22:08:10.564Z",
+      "finished_at": "2026-10-23T22:08:10.564Z",
+      "run_id": "f4b3299f-1322-56bb-a3a1-4962dc18787d",
+      "attempt": 1,
+      "checkpoint_note": "Resolved conflicts to expect merged revision 133 while retaining existing lineage and preservation assertions. All six suites passed within the 223-test integration run."
+    },
+    {
+      "id": "CI-MERGE-c1",
+      "kind": "code",
+      "criterion": "Merge compatibility",
+      "title": "Join conversation and snapshot migrations without changing either schema",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/alembic/versions/133_merge_dev_box_conversations.py"
+      ],
+      "note": "Added a no-op merge revision with both revision-132 parents. Both original migrations remain unchanged, and all Git conflict entries are resolved. Staged, not committed.",
+      "planStep": {
+        "id": "P5",
+        "title": "Restore required CI without changing feature behavior"
+      },
+      "started_at": "2026-10-23T22:08:10.564Z",
+      "finished_at": "2026-10-23T22:08:10.564Z",
+      "run_id": "f4b3299f-1322-56bb-a3a1-4962dc18787d",
+      "attempt": 1,
+      "checkpoint_note": "Added a no-op merge revision with both revision-132 parents. Both original migrations remain unchanged, and all Git conflict entries are resolved. Staged, not committed."
+    },
+    {
+      "id": "CI-MERGE-t1",
+      "kind": "test",
+      "criterion": "Merge compatibility",
+      "title": "Verify upgrades from both migration branches and combined Dev Box behavior",
+      "status": "done",
+      "covers": [
+        "CI-MERGE-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/migrations/test_133_merge_dev_box_conversations.py",
+        "modules/gateway/tests/migrations/test_132_dev_box_snapshot_time.py",
+        "modules/gateway/tests/migrations/test_revision_id_length.py",
+        "modules/gateway/frontend/src/__tests__/pages/DevBoxChats.test.tsx",
+        "modules/gateway/frontend/src/__tests__/pages/DevBox.test.tsx",
+        "modules/gateway/frontend/src/__tests__/hooks/useDevBox.test.tsx",
+        "modules/gateway/frontend/src/__tests__/components/WorkspaceSnapshots.test.tsx",
+        "modules/user-services/dev-box/tests/test_controller_snapshots.py",
+        "modules/user-services/dev-box/tests/test_controller_storage.py"
+      ],
+      "note": "New regression failed with two heads before repair and passed afterward. PostgreSQL upgrades from either branch retain both schemas. Validation totals: 375 gateway/migration tests, 45 mocked controller tests, and 54 frontend tests passed. Required remote CI remains pending.",
+      "planStep": {
+        "id": "P5",
+        "title": "Restore required CI without changing feature behavior"
+      },
+      "started_at": "2026-10-23T22:08:10.564Z",
+      "finished_at": "2026-10-23T22:08:10.564Z",
+      "run_id": "f4b3299f-1322-56bb-a3a1-4962dc18787d",
+      "attempt": 1,
+      "checkpoint_note": "New regression failed with two heads before repair and passed afterward. PostgreSQL upgrades from either branch retain both schemas. Validation totals: 375 gateway/migration tests, 45 mocked controller tests, and 54 frontend tests passed. Required remote CI remains pending."
+    }
+  ]
+}

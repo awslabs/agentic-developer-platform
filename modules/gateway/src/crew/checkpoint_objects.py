@@ -219,6 +219,38 @@ class VersionedCheckpointObjects:
                 manifest_bytes = manifest_file.read()
             self._verify_archive(archive, manifest_bytes, objects["archive"]["sha256"])
 
+    def conversation_turns(self, checkpoint, path, source, conversation_id, offset, limit):
+        from src.crew.conversation_index import read_turns
+
+        valid_path(path)
+        item = {
+            "bucket": checkpoint.archive_bucket,
+            "key": checkpoint.archive_key,
+            "version_id": checkpoint.archive_version_id,
+            "size": checkpoint.archive_size,
+            "sha256": checkpoint.archive_sha256,
+        }
+        if item["bucket"] != self.bucket or item["key"] != f"crew-checkpoints/{checkpoint.owner_key}/{checkpoint.id}/archive":
+            raise InvalidCheckpointObjectsError("invalid conversation archive")
+        with closing(self._read_exact(item, limit=MAX_ARCHIVE_BYTES)) as archive:
+            with tarfile.open(fileobj=archive, mode="r:") as source_archive:
+                target = ".codex/owner-shell/history.jsonl" if source == "codex" else path
+                for member in source_archive:
+                    if member.name != target:
+                        continue
+                    if not member.isfile() or member.size > 16 * 1024 * 1024:
+                        raise InvalidCheckpointObjectsError("conversation too large")
+                    with source_archive.extractfile(member) as data:
+                        turns = read_turns(data, source, conversation_id)
+                    return turns[offset : offset + limit], offset + limit < len(turns)
+        raise InvalidCheckpointObjectsError("conversation missing")
+
+    def conversation_headers(self, objects):
+        from src.crew.conversation_index import extract_conversations
+
+        with closing(self._read_exact(objects["archive"], limit=MAX_ARCHIVE_BYTES)) as archive:
+            return extract_conversations(archive)
+
     @staticmethod
     def _verify_archive(archive, manifest_bytes, archive_sha256):
         try:

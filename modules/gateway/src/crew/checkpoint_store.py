@@ -16,6 +16,7 @@ from src.crew.inventory import CrewExecutorInventory
 from src.crew.targets import CrewOwner, CrewRunBinding
 from src.shared.models.base import utcnow
 from src.shared.models.crew_checkpoint import CrewCheckpoint
+from src.shared.models.crew_conversation import CrewConversation
 from src.shared.models.crew_executor import CrewExecutor
 from src.shared.models.dev_box import DevBox, DevBoxInstance, DevBoxPolicy, DevBoxTemplate
 
@@ -645,6 +646,10 @@ class CrewCheckpointStore:
                     record.failure_class = "verification_failed"
                     record.retry_count += 1
             raise
+        try:
+            headers = storage.conversation_headers(objects)
+        except Exception:
+            headers = []
         async with self.session_factory.begin() as session:
             current = await CrewExecutorInventory(self.session_factory).lock_current_generation(
                 session,
@@ -673,5 +678,87 @@ class CrewCheckpointStore:
             record.failure_class = None
             record.verified_at = utcnow()
             record.retention_until = record.verified_at + self.retention_period
+            for header in headers:
+                session.add(
+                    CrewConversation(
+                        tenant_id=record.tenant_id,
+                        user_id=record.user_id,
+                        checkpoint_id=record.id,
+                        source=header["source"],
+                        conversation_id=header["conversation_id"],
+                        archive_path=header["archive_path"],
+                        title=header["title"],
+                        started_at=header["started_at"],
+                        last_activity_at=header["last_activity_at"],
+                        turn_count=header["turn_count"],
+                        unreadable=header["unreadable"],
+                    )
+                )
             current.latest_verified_checkpoint_id = record.id
             return record
+
+    async def conversation_for_owner(self, owner: CrewOwner, source: str, conversation_id: str):
+        async with self.session_factory() as session:
+            return (
+                await session.execute(
+                    select(CrewConversation, CrewCheckpoint)
+                    .join(CrewCheckpoint, CrewConversation.checkpoint_id == CrewCheckpoint.id)
+                    .where(
+                        CrewConversation.tenant_id == owner.tenant_id,
+                        CrewConversation.user_id == owner.user_id,
+                        CrewCheckpoint.tenant_id == owner.tenant_id,
+                        CrewCheckpoint.user_id == owner.user_id,
+                        CrewCheckpoint.status == "verified",
+                        CrewConversation.source == source,
+                        CrewConversation.conversation_id == conversation_id,
+                    )
+                    .order_by(CrewCheckpoint.sequence.desc())
+                    .limit(1)
+                )
+            ).first()
+
+    async def list_conversations(self, owner: CrewOwner, *, source: str | None = None, limit: int = 50):
+        ranked = (
+            select(
+                CrewConversation.id.label("conversation_row_id"),
+                func.row_number()
+                .over(
+                    partition_by=(CrewConversation.source, CrewConversation.conversation_id),
+                    order_by=CrewCheckpoint.sequence.desc(),
+                )
+                .label("position"),
+            )
+            .join(CrewCheckpoint, CrewConversation.checkpoint_id == CrewCheckpoint.id)
+            .where(
+                CrewConversation.tenant_id == owner.tenant_id,
+                CrewConversation.user_id == owner.user_id,
+                CrewCheckpoint.tenant_id == owner.tenant_id,
+                CrewCheckpoint.user_id == owner.user_id,
+                CrewCheckpoint.status == "verified",
+            )
+        )
+        if source:
+            ranked = ranked.where(CrewConversation.source == source)
+        ranked = ranked.subquery()
+        query = (
+            select(CrewConversation)
+            .join(ranked, CrewConversation.id == ranked.c.conversation_row_id)
+            .where(ranked.c.position == 1)
+            .order_by(CrewConversation.last_activity_at.desc(), CrewConversation.id.desc())
+            .limit(limit)
+        )
+        async with self.session_factory() as session:
+            rows = (await session.scalars(query)).all()
+        return [
+            {
+                "source": row.source,
+                "conversation_id": row.conversation_id,
+                "title": row.title,
+                "started_at": row.started_at.isoformat() if row.started_at else None,
+                "last_activity_at": row.last_activity_at.isoformat() if row.last_activity_at else None,
+                "turn_count": row.turn_count,
+                "checkpoint_id": row.checkpoint_id,
+                "unreadable": row.unreadable,
+            }
+            for row in rows
+        ]

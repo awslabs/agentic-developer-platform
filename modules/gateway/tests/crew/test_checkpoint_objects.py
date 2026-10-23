@@ -339,3 +339,91 @@ def test_a_sigv2_client_can_never_hand_out_a_checkpoint_grant():
                     for label, content in (("archive", archive), ("manifest", manifest))
                 },
             )
+
+
+def test_matching_codex_history_metadata_and_rollout_inventory_refuses_only_rollout():
+    adapter, s3, checkpoint, objects, _ = prepared()
+    metadata_path = ".codex/owner-shell/sessions/2026/10/23/metadata-2026-10-23T00-00-00-session-one.json"
+    kept = {
+        ".codex/owner-shell/history.jsonl": b'{"session_id":"session-one","ts":1792713600,"text":"hello"}\n',
+        metadata_path: b'{"id":"session-one","timestamp":"2026-10-23T00:00:00Z"}',
+    }
+    rollout = ".codex/owner-shell/sessions/2026/10/23/rollout-2026-10-23T00-00-00-session-one.jsonl"
+    for include_rollout in (True, False):
+        members = kept | ({rollout: b'{"type":"response_item","payload":"fixture"}\n'} if include_rollout else {})
+        tar = io.BytesIO()
+        with tarfile.open(fileobj=tar, mode="w") as source:
+            for name, content in members.items():
+                member = tarfile.TarInfo(name)
+                member.size = len(content)
+                source.addfile(member, io.BytesIO(content))
+        archive = tar.getvalue()
+        manifest = json.dumps(
+            {
+                "format": 1,
+                "crew_version": "0.8.0",
+                "archive_sha256": hashlib.sha256(archive).hexdigest(),
+                "files": {name: {"sha256": hashlib.sha256(content).hexdigest(), "size": len(content)} for name, content in members.items()},
+            }
+        ).encode()
+        for label, content in (("archive", archive), ("manifest", manifest)):
+            objects[label].update(sha256=hashlib.sha256(content).hexdigest(), size=len(content))
+            setattr(checkpoint, label + "_sha256", objects[label]["sha256"])
+            setattr(checkpoint, label + "_size", len(content))
+            s3.objects[(objects[label]["bucket"], objects[label]["key"], "first")] = content
+        if include_rollout:
+            with pytest.raises(InvalidCheckpointObjectsError, match="unsafe archive inventory"):
+                adapter.verify(checkpoint, objects)
+        else:
+            adapter.verify(checkpoint, objects)
+
+
+def test_actual_capture_with_large_codex_rollout_verifies_and_indexes_metadata(tmp_path):
+    import importlib.util
+    from pathlib import Path
+
+    helper_path = Path(__file__).resolve().parents[3] / "agent-factory" / "agent" / "scripts" / "crew_checkpoint.py"
+    specification = importlib.util.spec_from_file_location("capture_contract_helper", helper_path)
+    assert specification and specification.loader
+    helper = importlib.util.module_from_spec(specification)
+    specification.loader.exec_module(helper)
+
+    home = tmp_path / "crew"
+    (home / "sessions").mkdir(parents=True)
+    (home / "sessions" / "dashboard_chat-fixture.jsonl").write_text(
+        '{"role":"user","ts":"2026-10-23T00:00:00Z","title":"Captured chat","text":"fixture body"}\n'
+    )
+    owner = tmp_path / "owner"
+    codex = owner / ".codex"
+    codex.mkdir(parents=True, mode=0o700)
+    owner.chmod(0o700)
+    codex.chmod(0o700)
+    session_id = "11111111-2222-3333-4444-555555555555"
+    (codex / "history.jsonl").write_text(json.dumps({"session_id": session_id, "ts": 1792713600, "text": "Captured prompt"}) + "\n")
+    sessions = codex / "sessions" / "2026" / "10" / "23"
+    sessions.mkdir(parents=True)
+    rollout = sessions / f"rollout-2026-10-23T00-00-00-{session_id}.jsonl"
+    with rollout.open("wb") as writer:
+        writer.write(json.dumps({"type": "session_meta", "payload": {"id": session_id, "timestamp": "2026-10-23T00:00:00Z"}}).encode() + b"\n")
+        writer.truncate(200 * 1024 * 1024)
+    archive_file = tmp_path / "archive.tar"
+    manifest_file = tmp_path / "manifest.json"
+    manifest = helper.capture(home, archive_file, manifest_file, owner_home=owner)
+    metadata_path = f".codex/owner-shell/sessions/2026/10/23/metadata-2026-10-23T00-00-00-{session_id}.json"
+    assert metadata_path in manifest["files"]
+    assert ".codex/owner-shell/history.jsonl" in manifest["files"]
+    assert f".codex/owner-shell/sessions/2026/10/23/{rollout.name}" not in manifest["files"]
+    assert archive_file.stat().st_size < 8 * 1024 * 1024
+
+    adapter, s3, checkpoint, objects, _ = prepared()
+    for label, content in (("archive", archive_file.read_bytes()), ("manifest", manifest_file.read_bytes())):
+        objects[label].update(sha256=hashlib.sha256(content).hexdigest(), size=len(content))
+        setattr(checkpoint, label + "_sha256", objects[label]["sha256"])
+        setattr(checkpoint, label + "_size", len(content))
+        s3.objects[(objects[label]["bucket"], objects[label]["key"], "first")] = content
+    adapter.verify(checkpoint, objects)
+    headers = adapter.conversation_headers(objects)
+    assert [(row["source"], row["title"], row["unreadable"]) for row in headers] == [
+        ("kiro_crew", "Captured chat", False),
+        ("codex", "Captured prompt", False),
+    ]

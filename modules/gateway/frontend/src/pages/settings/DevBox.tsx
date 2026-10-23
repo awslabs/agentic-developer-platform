@@ -109,6 +109,7 @@ export default function DevBoxPage() {
 
   return <main className="max-w-3xl p-6">
     <h1 className="text-2xl font-semibold">Dev Box</h1>
+    <a href="/settings/dev-box/chats" className="text-blue-600 underline">My Dev Box chats</a>
     <p className="mt-1 text-sm text-gray-600 dark:text-gray-300">
       Your EC2 box for Kiro Crew: one box per owner, running on your organisation's approved Crew template.
       One click starts it, enrolls this host and opens the Crew dashboard.

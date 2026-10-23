@@ -14,6 +14,7 @@ from src.shared.models.bedrock_routing import (
 from src.shared.models.budget import BudgetConfig, BudgetUsage, PersonBudgetConfig
 from src.shared.models.cli_auth import CliAuthRequest
 from src.shared.models.crew_checkpoint import CrewCheckpoint
+from src.shared.models.crew_conversation import CrewConversation
 from src.shared.models.crew_executor import CrewExecutor, CrewOwnerGeneration
 from src.shared.models.dev_box import (
     DevBox,
@@ -72,6 +73,7 @@ __all__ = [
     "NativeCredentialRequest",
     "CliAuthRequest",
     "CrewCheckpoint",
+    "CrewConversation",
     "CrewExecutor",
     "CrewOwnerGeneration",
     "DevBox",

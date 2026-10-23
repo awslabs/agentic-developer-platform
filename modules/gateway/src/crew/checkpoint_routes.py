@@ -676,6 +676,48 @@ async def list_checkpoints(owner: Annotated[CrewOwner, Depends(current_crew_owne
         raise _map_error(error) from None
 
 
+@router.get("/v1/crew/conversations", dependencies=[Depends(enabled)])
+async def list_conversations(
+    owner: Annotated[CrewOwner, Depends(current_crew_owner)],
+    store: Annotated[CrewCheckpointStore, Depends(get_store)],
+    source: str | None = None,
+    limit: int = 50,
+):
+    if source and source not in ("kiro_crew", "claude_code", "codex") or not 1 <= limit <= 100:
+        raise HTTPException(422, detail={"error": "invalid_conversation_filter"}, headers=NO_CACHE)
+    try:
+        return JSONResponse({"conversations": await store.list_conversations(owner, source=source, limit=limit)}, headers=NO_CACHE)
+    except SQLAlchemyError as error:
+        raise _map_error(error) from None
+
+
+@router.get("/v1/crew/conversations/{source}/{conversation_id}", dependencies=[Depends(enabled)])
+async def conversation_detail(
+    source: str,
+    conversation_id: str,
+    owner: Annotated[CrewOwner, Depends(current_crew_owner)],
+    store: Annotated[CrewCheckpointStore, Depends(get_store)],
+    storage: Annotated[VersionedCheckpointObjects, Depends(get_objects)],
+    offset: int = 0,
+    limit: int = 50,
+):
+    if source not in ("kiro_crew", "claude_code", "codex") or not 0 <= offset <= 100000 or not 1 <= limit <= 100:
+        raise HTTPException(422, detail={"error": "invalid_conversation_filter"}, headers=NO_CACHE)
+    try:
+        found = await store.conversation_for_owner(owner, source, conversation_id)
+        if found is None:
+            raise HTTPException(404, detail={"error": "conversation_unavailable"}, headers=NO_CACHE)
+        row, checkpoint = found
+        if row.unreadable:
+            return JSONResponse({"turns": [], "has_more": False, "unreadable": True, "partial": source == "codex"}, headers=NO_CACHE)
+        turns, has_more = await run_in_threadpool(storage.conversation_turns, checkpoint, row.archive_path, source, conversation_id, offset, limit)
+        return JSONResponse({"turns": turns, "has_more": has_more, "unreadable": False, "partial": source == "codex"}, headers=NO_CACHE)
+    except SQLAlchemyError as error:
+        raise _map_error(error) from None
+    except (InvalidCheckpointObjectsError, ClientError, BotoCoreError):
+        raise HTTPException(503, detail={"error": "conversation_unavailable"}, headers=NO_CACHE) from None
+
+
 @router.get("/v1/crew/checkpoints/{checkpoint_id}", dependencies=[Depends(enabled)])
 async def checkpoint_status(
     checkpoint_id: str, owner: Annotated[CrewOwner, Depends(current_crew_owner)], store: Annotated[CrewCheckpointStore, Depends(get_store)]
