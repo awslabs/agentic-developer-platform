@@ -101,7 +101,7 @@ class IamFixture:
         specs = [
             (
                 "Inventory",
-                ["ec2:DescribeInstances", "ec2:DescribeVolumes", "ec2:DescribeImages", "ssm:DescribeInstanceInformation"],
+                ["ec2:DescribeInstances", "ec2:DescribeVolumes", "ec2:DescribeSnapshots", "ec2:DescribeImages", "ssm:DescribeInstanceInformation"],
                 "*",
                 {"StringEquals": {"aws:RequestedRegion": "us-east-1"}},
             ),
@@ -147,6 +147,12 @@ class IamFixture:
                     "NumericLessThanEquals": {"ec2:VolumeSize": 40},
                     "NumericGreaterThanEquals": {"ec2:VolumeSize": 8},
                 },
+            ),
+            (
+                "RestoreOwnedSnapshot",
+                ["ec2:CreateVolume"],
+                f"{prefix}:snapshot/*",
+                owned,
             ),
             ("OperateOwnedInstances", ["ec2:StartInstances", "ec2:StopInstances", "ec2:TerminateInstances"], f"{prefix}:instance/*", owned),
             ("OperateOwnedDisks", ["ec2:AttachVolume", "ec2:DetachVolume", "ec2:DeleteVolume"], f"{prefix}:volume/*", owned),

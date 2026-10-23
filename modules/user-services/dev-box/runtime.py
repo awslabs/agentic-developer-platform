@@ -132,12 +132,14 @@ def _role(iam, role_arn: str, principal: dict, manifest: dict) -> str:
 
 
 LIFECYCLE_ACTIONS = {
-    "Inventory": {"ec2:DescribeInstances", "ec2:DescribeVolumes", "ec2:DescribeImages", "ssm:DescribeInstanceInformation"},
+    "Inventory": {"ec2:DescribeInstances", "ec2:DescribeVolumes", "ec2:DescribeSnapshots", "ec2:DescribeImages", "ssm:DescribeInstanceInformation"},
     "LaunchApprovedInputs": {"ec2:RunInstances"},
     "LaunchOwnedInstance": {"ec2:RunInstances"},
     "LaunchOwnedInterface": {"ec2:RunInstances"},
     "LaunchOwnedVolume": {"ec2:RunInstances"},
     "CreateOwnedDisk": {"ec2:CreateVolume"},
+    # #8565: a Replace may restore the owner's disk from one of their own tagged snapshots.
+    "RestoreOwnedSnapshot": {"ec2:CreateVolume"},
     "OperateOwnedInstances": {"ec2:StartInstances", "ec2:StopInstances", "ec2:TerminateInstances"},
     "OperateOwnedDisks": {"ec2:AttachVolume", "ec2:DetachVolume", "ec2:DeleteVolume"},
     "OperateOwnedAttachments": {"ec2:AttachVolume", "ec2:DetachVolume"},
@@ -287,6 +289,7 @@ def _iam(manifest: dict, outputs: dict, iam) -> None:
         "LaunchOwnedInterface": f"{prefix}:network-interface/*",
         "LaunchOwnedVolume": f"{prefix}:volume/*",
         "CreateOwnedDisk": f"{prefix}:volume/*",
+        "RestoreOwnedSnapshot": f"{prefix}:snapshot/*",
         "OperateOwnedInstances": f"{prefix}:instance/*",
         "OperateOwnedDisks": f"{prefix}:volume/*",
         "OperateOwnedAttachments": f"{prefix}:instance/*",
@@ -313,7 +316,7 @@ def _iam(manifest: dict, outputs: dict, iam) -> None:
         statement_by_sid["ReadCommandResult"].get("Condition") == {"StringEquals": {"aws:RequestedRegion": manifest["region"]}},
         "controller command result region scope mismatch",
     )
-    for sid in ("OperateOwnedInstances", "OperateOwnedDisks", "OperateOwnedAttachments", "SendOwnedInstanceCommand"):
+    for sid in ("OperateOwnedInstances", "OperateOwnedDisks", "OperateOwnedAttachments", "SendOwnedInstanceCommand", "RestoreOwnedSnapshot"):
         condition = statement_by_sid[sid].get("Condition", {})
         scope = condition.get("StringEquals", {})
         require(
