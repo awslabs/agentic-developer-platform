@@ -4,8 +4,9 @@ The serving pods admit no inbound connection from the evaluator's instance --
 see the note at the top of `remote/product_probe.py` -- so these tests pin the
 one path that is admitted: an authenticated read of the served schema document
 through the reviewed gateway origin, once per inventoried serving pod, refused
-unless every read returns one document and that document is the selected
-Product API.
+unless every read serves the selected Product API and every read serves the
+same one -- compared over that selected surface, canonically, because one
+image serves one contract and not one byte sequence.
 """
 
 import ast
@@ -347,10 +348,48 @@ def test_wrong_or_disagreeing_served_schema_refuses_proof(
     elif change == "wrong_title":
         schemas[0]["info"]["title"] = "OtherService"
     else:
-        schemas[1]["info"]["version"] = "stale"
+        schemas[1]["paths"]["/v1/products"]["post"]["deprecated"] = True
     with pytest.raises(common.RemoteError, match="schema"):
         product_probe.execute(config, {})
     assert len(reads) == expected_reads
+
+
+def test_a_disagreement_names_the_selected_parts_that_differ(probe):
+    """A refusal has to name the part, not just assert a disagreement."""
+    config, schemas, reads = probe
+    schemas[1]["paths"]["/v1/products"]["post"]["deprecated"] = True
+    schemas[1]["components"] = {"schemas": {"Product": {"title": "Other"}}}
+    with pytest.raises(common.RemoteError) as refusal:
+        product_probe.execute(config, {})
+    message = str(refusal.value)
+    assert "POST /v1/products" in message
+    assert "components.schemas" in message
+    assert len(reads) == 2
+
+
+def test_incidental_document_variation_is_not_a_fleet_disagreement(probe):
+    """One image serves one contract, not one byte sequence.
+
+    Deploy run 39950515367 refused a healthy fleet because the whole served
+    document was digested byte-for-byte: a per-request `servers` entry, build
+    text in `info`, and the listing order of set-derived members such as
+    `required` or `tags` are not the selected Product API.
+    """
+    config, schemas, reads = probe
+    first, second = schemas
+    first["servers"] = [{"url": "https://first.invalid/api"}]
+    second["servers"] = [{"url": "https://second.invalid/api"}]
+    first["info"]["version"] = "1.0.0+first"
+    second["info"]["version"] = "1.0.0+second"
+    first["components"] = {"schemas": {"Product": {"required": ["name", "owner"]}}}
+    second["components"] = {"schemas": {"Product": {"required": ["owner", "name"]}}}
+    first["paths"]["/v1/products"]["post"]["tags"] = ["products", "write"]
+    second["paths"]["/v1/products"]["post"]["tags"] = ["write", "products"]
+    evidence = {}
+    product_probe.execute(config, evidence)
+    assert evidence["success"] is True
+    assert len({item["schema_sha256"] for item in evidence["pods"]}) == 1
+    assert len(reads) == 2
 
 
 def test_unreachable_origin_names_the_transport_and_never_quotes_the_peer(

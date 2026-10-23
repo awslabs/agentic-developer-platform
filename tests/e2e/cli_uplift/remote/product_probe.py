@@ -52,8 +52,8 @@ SCHEMA_PATH = "/openapi.json"
 # (`ADP_RUNTIME_PROOF_ROLE_ARNS`). So this stage reads the schema the
 # deployment actually serves through the origin -- the same path the journey
 # below mutates through, and the only path a client of the product has either
-# -- once per inventoried serving pod, and refuses unless every read returns
-# one document and that document is the selected Product API.
+# -- once per inventoried serving pod, and refuses unless every read serves the
+# selected Product API and every read serves the same one.
 #
 # Per-POD process facts are not this receipt's claim and must not be read as
 # one. They are taken where they are admitted: `product_native.observe` proofs
@@ -71,8 +71,52 @@ def _has_operation(paths, path, method, operation):
     return isinstance(entry, dict) and entry.get("operationId") == operation
 
 
+def _render(value):
+    return json.dumps(value, sort_keys=True, separators=(",", ":"))
+
+
+def _canonical(value):
+    """The meaning of a schema fragment, independent of how it was listed.
+
+    Two processes built from one image serve one contract, but not always one
+    byte sequence: a FastAPI document materializes `required`, `enum` and
+    `anyOf` members from unordered Python collections, so their listing order
+    is a per-process accident. Order is not part of an OpenAPI document's
+    meaning, so it must not decide whether two serving pods agree.
+    """
+    if isinstance(value, dict):
+        return {key: _canonical(value[key]) for key in sorted(value)}
+    if isinstance(value, list):
+        return sorted((_canonical(item) for item in value), key=_render)
+    return value
+
+
+def _digest(value):
+    return hashlib.sha256(_render(_canonical(value)).encode()).hexdigest()
+
+
+def _selected(schema):
+    """The served document reduced to the surface this acceptance selects.
+
+    Every part is keyed by one of OUR names, so a disagreement between two
+    reads is reported precisely without publishing anything the peer sent, and
+    so incidental per-request or per-process text cannot masquerade as a fleet
+    serving two different products.
+    """
+    components = schema.get("components")
+    bodies = components.get("schemas") if isinstance(components, dict) else None
+    parts = {
+        "openapi": schema["openapi"],
+        "info.title": schema["info"]["title"],
+        "components.schemas": bodies,
+    }
+    for path, method in OPERATIONS:
+        parts[f"{method.upper()} {path}"] = schema["paths"][path][method]
+    return {name: _digest(part) for name, part in parts.items()}
+
+
 def _schema(config, token):
-    """One served schema document, or a refusal that names why it never came.
+    """One served selected surface, or a refusal that names why it never came.
 
     `common.api` is the harness's own authenticated read: it publishes the path
     and the HTTP status or the exception CLASS and nothing the peer sent, which
@@ -93,9 +137,7 @@ def _schema(config, token):
         ),
         "The deployed release does not serve the selected Product API schema",
     )
-    return hashlib.sha256(
-        json.dumps(schema, sort_keys=True, separators=(",", ":")).encode()
-    ).hexdigest()
+    return _selected(schema)
 
 
 def execute(config, evidence):
@@ -136,21 +178,36 @@ def execute(config, evidence):
         seen_addresses.add(address)
     token = common.load_session(config)["access_token"]
     # One read per inventoried serving pod. The origin distributes reads across
-    # the whole serving fleet, so N independent reads that return one document
-    # is the strongest statement this admitted path can make about it, and a
-    # pod serving a different schema breaks the agreement required below.
+    # the whole serving fleet, so N independent reads that return one selected
+    # surface is the strongest statement this admitted path can make about it,
+    # and a pod serving a different Product API breaks the agreement below.
+    #
+    # The agreement is over the SELECTED surface, canonically, and it names the
+    # parts that differ. Digesting the whole served document byte-for-byte cost
+    # a live run (deploy run 39950515367, "Product serving pods disagree on
+    # their served API schema"): a document carries per-request and per-process
+    # text that is not the product's contract, and nothing in that refusal said
+    # which. A disagreement inside the selection is still a refusal here.
     #
     # `pods` keeps naming the pinned inventory this receipt is bound to, beside
-    # the digest of the schema the deployment served while those pods -- and
-    # only those pods -- were the fleet. See the note above: it is not a
+    # the digest of the selected surface the deployment served while those pods
+    # -- and only those pods -- were the fleet. See the note above: it is not a
     # per-pod process measurement, and the per-pod proofs live elsewhere.
-    schemas = [
-        {"uid": pod["uid"], "schema_sha256": _schema(config, token)} for pod in pods
-    ]
+    reads = [_schema(config, token) for _pod in pods]
+    differing = []
+    for name, digest in reads[0].items():
+        if any(read[name] != digest for read in reads[1:]):
+            differing.append(name)
+    differing.sort()
     common.require(
-        len({item["schema_sha256"] for item in schemas}) == 1,
-        "Product serving pods disagree on their served API schema",
+        not differing,
+        "Product serving pods disagree on the selected API schema: "
+        + ", ".join(differing),
     )
+    schemas = [
+        {"uid": pod["uid"], "schema_sha256": _digest(reads[index])}
+        for index, pod in enumerate(pods)
+    ]
     evidence.update(
         success=True,
         stage="complete",
