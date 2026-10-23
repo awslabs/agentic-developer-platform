@@ -33,12 +33,7 @@ TOOLS_PLATFORM_GUARD = "Verify source belongs to reviewed main history"
 
 def tools_platform_source_guards():
     document = workflow("tools-platform-deploy.yml")
-    return [
-        (name, step)
-        for name, job in document["jobs"].items()
-        for step in job.get("steps", [])
-        if step.get("name") == TOOLS_PLATFORM_GUARD
-    ]
+    return [(name, step) for name, job in document["jobs"].items() for step in job.get("steps", []) if step.get("name") == TOOLS_PLATFORM_GUARD]
 
 
 def test_tools_platform_source_guards_never_depend_on_repository_credentials():
@@ -126,6 +121,7 @@ def reviewed_history(tmp_path):
                 "PATH": os.environ["PATH"],
                 "GIT_CONFIG_GLOBAL": "/dev/null",
                 "GIT_CONFIG_NOSYSTEM": "1",
+                "GIT_TERMINAL_PROMPT": "0",
                 "ADP_SOURCE_REVISION": source_revision,
                 "ADP_SELECTED_SOURCE": source_revision,
                 "ADP_DEFINITION_REVISION": definition_revision,
