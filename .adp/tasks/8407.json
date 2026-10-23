@@ -1,0 +1,797 @@
+{
+  "version": 2,
+  "issue": 8407,
+  "updated_at": "2026-10-23T07:12:37.239Z",
+  "node_address": "product-epic-delivery-8394/epic-8394/s04-qualification-build/mr-13",
+  "flow_id": "16f14ba1-5fe2-4b3b-9b77-0dd7bf2daf5f",
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Prepare an owned Product and three verified repository targets",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-03-c1",
+        "AC-03-t1",
+        "SCN-03-c1",
+        "SCN-03-t1",
+        "AC-01-t2",
+        "SCN-03-t2"
+      ],
+      "completed": 7,
+      "total": 7
+    },
+    {
+      "id": "P2",
+      "title": "Prove native epic delivery across planning and change repositories",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "AC-01-i1",
+        "AC-01-t3",
+        "AC-01-c2",
+        "AC-01-t4",
+        "AC-01-c3",
+        "AC-01-t5"
+      ],
+      "completed": 10,
+      "total": 10
+    },
+    {
+      "id": "P3",
+      "title": "Resume failures without duplicate issues or changed attribution",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2",
+        "SCN-02-c1",
+        "SCN-02-t1"
+      ],
+      "completed": 5,
+      "total": 5
+    },
+    {
+      "id": "P4",
+      "title": "Account for every owned fixture after interruption",
+      "status": "done",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-t1",
+        "AC-04-t2",
+        "SCN-04-c1",
+        "SCN-04-t1"
+      ],
+      "completed": 5,
+      "total": 5
+    },
+    {
+      "id": "R1",
+      "title": "Resolve integration defects while preserving reviewed authority and legacy delivery",
+      "status": "done",
+      "taskIds": [
+        "R-01",
+        "R-02",
+        "R-03",
+        "R-04"
+      ],
+      "completed": 4,
+      "total": 4
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Validate Product, planning epic and distinct change-repository fixture configuration",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Carried forward: covered by AC-01-t2 at 897bc18.",
+      "planStep": {
+        "id": "P1",
+        "title": "Prepare an owned Product and three verified repository targets"
+      },
+      "commits": [
+        "897bc18"
+      ],
+      "started_at": "2026-10-23T05:18:01.755Z",
+      "finished_at": "2026-10-23T05:21:46.759Z",
+      "run_id": "orch:074c9c30-fbf6-569b-9429-0bcdbe084068",
+      "attempt": 1,
+      "checkpoint_note": "Carried forward: covered by AC-01-t2 at 897bc18."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Route Product-bound epic and story fixtures through existing runner and provider entry points",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Carried forward: covered by AC-01-t1 and AC-01-t3; f6e03fa and 2694062.",
+      "planStep": {
+        "id": "P2",
+        "title": "Prove native epic delivery across planning and change repositories"
+      },
+      "commits": [
+        "f6e03fa"
+      ],
+      "started_at": "2026-10-23T05:21:46.759Z",
+      "finished_at": "2026-10-23T05:33:30.502Z",
+      "run_id": "orch:074c9c30-fbf6-569b-9429-0bcdbe084068",
+      "attempt": 1,
+      "checkpoint_note": "Carried forward: covered by AC-01-t1 and AC-01-t3; f6e03fa and 2694062."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run offline integration fixture and runner assertions for Product, parentage, co-location and acceptance",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Carried forward: 327 focused transport-stubbed tests reported passing at 2694062.",
+      "planStep": {
+        "id": "P2",
+        "title": "Prove native epic delivery across planning and change repositories"
+      },
+      "commits": [
+        "2694062"
+      ],
+      "started_at": "2026-10-23T05:33:30.502Z",
+      "finished_at": "2026-10-23T05:36:31.202Z",
+      "run_id": "orch:074c9c30-fbf6-569b-9429-0bcdbe084068",
+      "attempt": 1,
+      "checkpoint_note": "Carried forward: 327 focused transport-stubbed tests reported passing at 2694062."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Register the Product-bound cross-repository scenario in existing runner modes",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Carried forward: covered by SCN-01-t1; 77489ab.",
+      "planStep": {
+        "id": "P2",
+        "title": "Prove native epic delivery across planning and change repositories"
+      },
+      "commits": [
+        "77489ab"
+      ],
+      "started_at": "2026-10-23T05:36:31.202Z",
+      "finished_at": "2026-10-23T05:41:39.681Z",
+      "run_id": "orch:074c9c30-fbf6-569b-9429-0bcdbe084068",
+      "attempt": 1,
+      "checkpoint_note": "Carried forward: covered by SCN-01-t1; 77489ab."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run offline scenario selector integration test with stubbed external transport",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [],
+      "note": "Carried forward: 318 focused tests reported passing at 77489ab; stubbed run reports incomplete.",
+      "planStep": {
+        "id": "P2",
+        "title": "Prove native epic delivery across planning and change repositories"
+      },
+      "started_at": "2026-10-23T05:41:39.681Z",
+      "finished_at": "2026-10-23T05:41:39.681Z",
+      "run_id": "orch:074c9c30-fbf6-569b-9429-0bcdbe084068",
+      "attempt": 1,
+      "checkpoint_note": "Carried forward: 318 focused tests reported passing at 77489ab; stubbed run reports incomplete."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Retain publication, native-link and lifecycle attempt state for safe resume",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Carried forward: covered by AC-02-t1 and AC-02-t2; 9a970df and ddbbdff.",
+      "planStep": {
+        "id": "P3",
+        "title": "Resume failures without duplicate issues or changed attribution"
+      },
+      "commits": [
+        "9a970df"
+      ],
+      "started_at": "2026-10-23T05:41:39.681Z",
+      "finished_at": "2026-10-23T05:49:57.866Z",
+      "run_id": "orch:074c9c30-fbf6-569b-9429-0bcdbe084068",
+      "attempt": 1,
+      "checkpoint_note": "Carried forward: covered by AC-02-t1 and AC-02-t2; 9a970df and ddbbdff."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run bounded offline publication, link, dispatch, review, report and evidence fault suite",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Carried forward: targeted handler tests reported passing at ddbbdff.",
+      "planStep": {
+        "id": "P3",
+        "title": "Resume failures without duplicate issues or changed attribution"
+      },
+      "commits": [
+        "ddbbdff"
+      ],
+      "started_at": "2026-10-23T05:49:57.866Z",
+      "finished_at": "2026-10-23T05:56:34.432Z",
+      "run_id": "orch:074c9c30-fbf6-569b-9429-0bcdbe084068",
+      "attempt": 1,
+      "checkpoint_note": "Carried forward: targeted handler tests reported passing at ddbbdff."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Assert lost issue-create and native-link acknowledgements never duplicate or reparent issues",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Carried forward: lost-acknowledgement and foreign-parent checks reported passing at 9a970df.",
+      "planStep": {
+        "id": "P3",
+        "title": "Resume failures without duplicate issues or changed attribution"
+      },
+      "started_at": "2026-10-23T05:49:57.866Z",
+      "finished_at": "2026-10-23T05:49:57.866Z",
+      "run_id": "orch:074c9c30-fbf6-569b-9429-0bcdbe084068",
+      "attempt": 1,
+      "checkpoint_note": "Carried forward: lost-acknowledgement and foreign-parent checks reported passing at 9a970df."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Register resumable fault and legacy-attribution cases in the existing selector",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Carried forward: covered by SCN-02-t1; 700a1c7.",
+      "planStep": {
+        "id": "P3",
+        "title": "Resume failures without duplicate issues or changed attribution"
+      },
+      "commits": [
+        "700a1c7"
+      ],
+      "started_at": "2026-10-23T05:56:34.432Z",
+      "finished_at": "2026-10-23T06:04:10.282Z",
+      "run_id": "orch:074c9c30-fbf6-569b-9429-0bcdbe084068",
+      "attempt": 1,
+      "checkpoint_note": "Carried forward: covered by SCN-02-t1; 700a1c7."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run offline scenario selector fault and legacy-flow tests",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [],
+      "note": "Carried forward: 487 targeted offline tests reported passing at 700a1c7.",
+      "planStep": {
+        "id": "P3",
+        "title": "Resume failures without duplicate issues or changed attribution"
+      },
+      "started_at": "2026-10-23T06:04:10.282Z",
+      "finished_at": "2026-10-23T06:04:10.282Z",
+      "run_id": "orch:074c9c30-fbf6-569b-9429-0bcdbe084068",
+      "attempt": 1,
+      "checkpoint_note": "Carried forward: 487 targeted offline tests reported passing at 700a1c7."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Refuse inaccessible Product, unknown targets, absent link access and missing finite limits before creation",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Carried forward: covered by AC-03-t1; f28dfcc.",
+      "planStep": {
+        "id": "P1",
+        "title": "Prepare an owned Product and three verified repository targets"
+      },
+      "commits": [
+        "f28dfcc"
+      ],
+      "started_at": "2026-10-23T06:04:10.282Z",
+      "finished_at": "2026-10-23T06:12:53.098Z",
+      "run_id": "orch:074c9c30-fbf6-569b-9429-0bcdbe084068",
+      "attempt": 1,
+      "checkpoint_note": "Carried forward: covered by AC-03-t1; f28dfcc."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run offline config and preflight refusal tests with zero fixture creation",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Carried forward: 175 focused tests reported passing at 20c49d2.",
+      "planStep": {
+        "id": "P1",
+        "title": "Prepare an owned Product and three verified repository targets"
+      },
+      "commits": [
+        "20c49d2"
+      ],
+      "started_at": "2026-10-23T06:12:53.098Z",
+      "finished_at": "2026-10-23T06:12:53.098Z",
+      "run_id": "orch:074c9c30-fbf6-569b-9429-0bcdbe084068",
+      "attempt": 1,
+      "checkpoint_note": "Carried forward: 175 focused tests reported passing at 20c49d2."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Keep offline CI selecting refusal checks without launching paid qualification",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Carried forward: covered by SCN-03-t1 and SCN-03-t2; 5a7ec8e.",
+      "planStep": {
+        "id": "P1",
+        "title": "Prepare an owned Product and three verified repository targets"
+      },
+      "commits": [
+        "5a7ec8e"
+      ],
+      "started_at": "2026-10-23T06:12:53.098Z",
+      "finished_at": "2026-10-23T06:15:42.160Z",
+      "run_id": "orch:074c9c30-fbf6-569b-9429-0bcdbe084068",
+      "attempt": 1,
+      "checkpoint_note": "Carried forward: covered by SCN-03-t1 and SCN-03-t2; 5a7ec8e."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run offline preflight selector and CI selection tests",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [],
+      "note": "Carried forward: 58 focused tests reported passing at 4919c3d.",
+      "planStep": {
+        "id": "P1",
+        "title": "Prepare an owned Product and three verified repository targets"
+      },
+      "commits": [
+        "4919c3d"
+      ],
+      "started_at": "2026-10-23T06:15:42.160Z",
+      "finished_at": "2026-10-23T06:15:42.160Z",
+      "run_id": "orch:074c9c30-fbf6-569b-9429-0bcdbe084068",
+      "attempt": 1,
+      "checkpoint_note": "Carried forward: 58 focused tests reported passing at 4919c3d."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Resume inventory-based cleanup and report only provider-verified owned resources",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Carried forward: covered by AC-04-t1 and AC-04-t2; 123e08d and d7cf982.",
+      "planStep": {
+        "id": "P4",
+        "title": "Account for every owned fixture after interruption"
+      },
+      "commits": [
+        "123e08d",
+        "d7cf982"
+      ],
+      "started_at": "2026-10-23T06:15:42.160Z",
+      "finished_at": "2026-10-23T06:22:01.257Z",
+      "run_id": "orch:074c9c30-fbf6-569b-9429-0bcdbe084068",
+      "attempt": 1,
+      "checkpoint_note": "Carried forward: covered by AC-04-t1 and AC-04-t2; 123e08d and d7cf982."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run offline inventory and cleanup tests for interrupted creation and reporting",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [],
+      "note": "Carried forward: 189 focused tests reported passing at a62828e.",
+      "planStep": {
+        "id": "P4",
+        "title": "Account for every owned fixture after interruption"
+      },
+      "commits": [
+        "a62828e"
+      ],
+      "started_at": "2026-10-23T06:22:01.257Z",
+      "finished_at": "2026-10-23T06:22:01.257Z",
+      "run_id": "orch:074c9c30-fbf6-569b-9429-0bcdbe084068",
+      "attempt": 1,
+      "checkpoint_note": "Carried forward: 189 focused tests reported passing at a62828e."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Assert unowned resources are untouched and unresolved retention remains incomplete",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [],
+      "note": "Carried forward: 242 focused tests reported passing at 70fe80d.",
+      "planStep": {
+        "id": "P4",
+        "title": "Account for every owned fixture after interruption"
+      },
+      "commits": [
+        "70fe80d"
+      ],
+      "started_at": "2026-10-23T06:22:01.257Z",
+      "finished_at": "2026-10-23T06:24:21.673Z",
+      "run_id": "orch:074c9c30-fbf6-569b-9429-0bcdbe084068",
+      "attempt": 1,
+      "checkpoint_note": "Carried forward: 242 focused tests reported passing at 70fe80d."
+    },
+    {
+      "id": "SCN-04-c1",
+      "kind": "code",
+      "criterion": "SCN-04",
+      "title": "Register cleanup-resume selector and versioned manual live procedure",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Carried forward. The procedure now explains dynamic Job identity and packaging prerequisites without granting live authority.",
+      "planStep": {
+        "id": "P4",
+        "title": "Account for every owned fixture after interruption"
+      },
+      "commits": [
+        "ef5f68c"
+      ],
+      "started_at": "2026-10-23T06:24:21.673Z",
+      "finished_at": "2026-10-23T06:30:00.644Z",
+      "run_id": "orch:074c9c30-fbf6-569b-9429-0bcdbe084068",
+      "attempt": 1,
+      "checkpoint_note": "Carried forward. The procedure now explains dynamic Job identity and packaging prerequisites without granting live authority."
+    },
+    {
+      "id": "SCN-04-t1",
+      "kind": "test",
+      "criterion": "SCN-04",
+      "title": "Run offline cleanup selector and validate documented live invocation",
+      "status": "done",
+      "covers": [
+        "SCN-04-c1"
+      ],
+      "files": [],
+      "note": "Carried forward: 125 focused tests reported passing at ef5f68c. Current offline suite and public-documentation check pass.",
+      "planStep": {
+        "id": "P4",
+        "title": "Account for every owned fixture after interruption"
+      },
+      "started_at": "2026-10-23T06:30:00.644Z",
+      "finished_at": "2026-10-23T06:30:00.644Z",
+      "run_id": "orch:074c9c30-fbf6-569b-9429-0bcdbe084068",
+      "attempt": 1,
+      "checkpoint_note": "Carried forward: 125 focused tests reported passing at ef5f68c. Current offline suite and public-documentation check pass."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run offline Product and epic configuration tests with valid, malformed and legacy fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [],
+      "note": "Carried forward: 103 focused tests reported passing at 897bc18.",
+      "planStep": {
+        "id": "P1",
+        "title": "Prepare an owned Product and three verified repository targets"
+      },
+      "started_at": "2026-10-23T05:21:46.759Z",
+      "finished_at": "2026-10-23T05:21:46.759Z",
+      "run_id": "orch:074c9c30-fbf6-569b-9429-0bcdbe084068",
+      "attempt": 1,
+      "checkpoint_note": "Carried forward: 103 focused tests reported passing at 897bc18."
+    },
+    {
+      "id": "AC-01-i1",
+      "kind": "infra",
+      "criterion": "AC-01",
+      "title": "Install offline gateway proposal dependencies in harness CI",
+      "status": "done",
+      "covers": [
+        "AC-01-t3"
+      ],
+      "files": [],
+      "note": "Carried forward: committed at f6e03fa. Current-head CI remains controller-owned and unconfirmed here.",
+      "planStep": {
+        "id": "P2",
+        "title": "Prove native epic delivery across planning and change repositories"
+      },
+      "started_at": "2026-10-23T05:33:30.502Z",
+      "finished_at": "2026-10-23T05:33:30.502Z",
+      "run_id": "orch:074c9c30-fbf6-569b-9429-0bcdbe084068",
+      "attempt": 1,
+      "checkpoint_note": "Carried forward: committed at f6e03fa. Current-head CI remains controller-owned and unconfirmed here."
+    },
+    {
+      "id": "AC-01-t3",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run offline provider and delivery-session routing tests with colliding identifiers and gateway proposal validation",
+      "status": "done",
+      "covers": [
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Carried forward: stubbed provider/session tests reported passing at f6e03fa.",
+      "planStep": {
+        "id": "P2",
+        "title": "Prove native epic delivery across planning and change repositories"
+      },
+      "started_at": "2026-10-23T05:33:30.502Z",
+      "finished_at": "2026-10-23T05:33:30.502Z",
+      "run_id": "orch:074c9c30-fbf6-569b-9429-0bcdbe084068",
+      "attempt": 1,
+      "checkpoint_note": "Carried forward: stubbed provider/session tests reported passing at f6e03fa."
+    },
+    {
+      "id": "AC-01-c2",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Use repo-local runnable story and test fixtures for distinct Product API and client repositories",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Carried forward; root-entrypoint and packaging correction is tracked in R-02.",
+      "planStep": {
+        "id": "P2",
+        "title": "Prove native epic delivery across planning and change repositories"
+      },
+      "commits": [
+        "64680ca"
+      ],
+      "started_at": "2026-10-23T06:30:00.644Z",
+      "finished_at": "2026-10-23T06:33:37.358Z",
+      "run_id": "orch:074c9c30-fbf6-569b-9429-0bcdbe084068",
+      "attempt": 1,
+      "checkpoint_note": "Carried forward; root-entrypoint and packaging correction is tracked in R-02."
+    },
+    {
+      "id": "AC-01-t4",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run offline real-handler tests proving each Product story and its tests are runnable within its own change repository",
+      "status": "done",
+      "covers": [
+        "AC-01-c2"
+      ],
+      "files": [],
+      "note": "Carried forward; current regressions additionally execute synthetic packaged root commands and collect three API/five client unittests.",
+      "planStep": {
+        "id": "P2",
+        "title": "Prove native epic delivery across planning and change repositories"
+      },
+      "started_at": "2026-10-23T06:33:37.358Z",
+      "finished_at": "2026-10-23T06:33:37.358Z",
+      "run_id": "orch:074c9c30-fbf6-569b-9429-0bcdbe084068",
+      "attempt": 1,
+      "checkpoint_note": "Carried forward; current regressions additionally execute synthetic packaged root commands and collect three API/five client unittests."
+    },
+    {
+      "id": "AC-01-c3",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Verify API and client source deployments separately from the stable engine runtime",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/orchestration/scenarios/delivery.py",
+        "tests/e2e/orchestration/scenarios/runtime.py",
+        "tests/e2e/orchestration/scenarios/release.py"
+      ],
+      "note": "Carried forward; dynamic Job identity correction is tracked in R-03.",
+      "planStep": {
+        "id": "P2",
+        "title": "Prove native epic delivery across planning and change repositories"
+      },
+      "commits": [
+        "c673d71"
+      ],
+      "started_at": "2026-10-23T06:33:37.358Z",
+      "finished_at": "2026-10-23T06:50:00.144Z",
+      "run_id": "orch:074c9c30-fbf6-569b-9429-0bcdbe084068",
+      "attempt": 1,
+      "checkpoint_note": "Carried forward; dynamic Job identity correction is tracked in R-03."
+    },
+    {
+      "id": "AC-01-t5",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run offline authenticated source-specific deployment and runtime oracle tests for distinct API and client revisions",
+      "status": "done",
+      "covers": [
+        "AC-01-c3"
+      ],
+      "files": [
+        "tests/e2e/orchestration/test_product_source_runtime.py",
+        "modules/gateway/tests/orchestration/test_deployment_manifest.py"
+      ],
+      "note": "Carried forward and rerun with expanded workflow, Job, Pod, ECR and delivery-barrier regressions.",
+      "planStep": {
+        "id": "P2",
+        "title": "Prove native epic delivery across planning and change repositories"
+      },
+      "started_at": "2026-10-23T06:50:00.144Z",
+      "finished_at": "2026-10-23T06:50:00.144Z",
+      "run_id": "orch:074c9c30-fbf6-569b-9429-0bcdbe084068",
+      "attempt": 1,
+      "checkpoint_note": "Carried forward and rerun with expanded workflow, Job, Pod, ECR and delivery-barrier regressions."
+    },
+    {
+      "id": "SCN-03-t2",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run the full offline harness after restoring evaluation-receipt fixture compatibility",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [],
+      "note": "Carried forward. Current repaired working tree: 644 offline harness tests passed.",
+      "planStep": {
+        "id": "P1",
+        "title": "Prepare an owned Product and three verified repository targets"
+      },
+      "commits": [
+        "c1d1f07"
+      ],
+      "started_at": "2026-10-23T06:22:01.257Z",
+      "finished_at": "2026-10-23T06:22:01.257Z",
+      "run_id": "orch:074c9c30-fbf6-569b-9429-0bcdbe084068",
+      "attempt": 1,
+      "checkpoint_note": "Carried forward. Current repaired working tree: 644 offline harness tests passed."
+    },
+    {
+      "id": "R-01",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Preserve reviewed deployment entries and select each source independently",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/manifests/orchestration-deployments.yaml",
+        "modules/gateway/tests/orchestration/test_deployment_manifest.py",
+        "tests/e2e/orchestration/test_product_repo_local_fixtures.py"
+      ],
+      "note": "Removed duplicate rules and replaced obsolete no-entry assertions. The manifest matches prepared base exactly; regression tests select only the corresponding reviewed API/client entry.",
+      "planStep": {
+        "id": "R1",
+        "title": "Resolve integration defects while preserving reviewed authority and legacy delivery"
+      },
+      "started_at": "2026-10-23T07:12:37.239Z",
+      "finished_at": "2026-10-23T07:12:37.239Z",
+      "run_id": "d536764e-8c73-52d6-a608-38328f0de289",
+      "attempt": 1,
+      "checkpoint_note": "Removed duplicate rules and replaced obsolete no-entry assertions. The manifest matches prepared base exactly; regression tests select only the corresponding reviewed API/client entry."
+    },
+    {
+      "id": "R-02",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Align fixture packaging with existing root entrypoints and commands",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/orchestration/scenarios/definitions.py",
+        "tests/e2e/orchestration/test_product_repo_local_fixtures.py",
+        "tests/e2e/orchestration/PRODUCT_EPIC_RECOVERY.md"
+      ],
+      "note": "Fixture stories preserve root app.py/client.py commands and explicitly package local modules. Synthetic image-layout tests run both entrypoints, collect the pinned tests, and fail when the package is omitted. Live image builds remain unverified.",
+      "planStep": {
+        "id": "R1",
+        "title": "Resolve integration defects while preserving reviewed authority and legacy delivery"
+      },
+      "started_at": "2026-10-23T07:12:37.239Z",
+      "finished_at": "2026-10-23T07:12:37.239Z",
+      "run_id": "d536764e-8c73-52d6-a608-38328f0de289",
+      "attempt": 1,
+      "checkpoint_note": "Fixture stories preserve root app.py/client.py commands and explicitly package local modules. Synthetic image-layout tests run both entrypoints, collect the pinned tests, and fail when the package is omitted. Live image builds remain unverified."
+    },
+    {
+      "id": "R-03",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Resolve dynamic client Jobs through authenticated source workflow identity",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/orchestration/scenarios/runtime.py",
+        "tests/e2e/orchestration/scenarios/delivery.py",
+        "tests/e2e/orchestration/scenarios/manifest.py",
+        "tests/e2e/orchestration/manifest.schema.json",
+        "tests/e2e/orchestration/test_product_source_runtime.py",
+        "tests/e2e/orchestration/PRODUCT_EPIC_RECOVERY.md"
+      ],
+      "note": "Removed the fixed-name prerequisite. Exact workflow run/attempt determines the Job name; repository, revision, completion, ECR digest, Pod ownership and stable Job/Pod identities are checked. Missing and ambiguous evidence refuses qualification.",
+      "planStep": {
+        "id": "R1",
+        "title": "Resolve integration defects while preserving reviewed authority and legacy delivery"
+      },
+      "started_at": "2026-10-23T07:12:37.239Z",
+      "finished_at": "2026-10-23T07:12:37.239Z",
+      "run_id": "d536764e-8c73-52d6-a608-38328f0de289",
+      "attempt": 1,
+      "checkpoint_note": "Removed the fixed-name prerequisite. Exact workflow run/attempt determines the Job name; repository, revision, completion, ECR digest, Pod ownership and stable Job/Pod identities are checked. Missing and ambiguous evidence refuses qualification."
+    },
+    {
+      "id": "R-04",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Verify the repair batch and affected gateway integration paths",
+      "status": "done",
+      "covers": [
+        "R-01",
+        "R-02",
+        "R-03"
+      ],
+      "files": [
+        "tests/e2e/orchestration",
+        "modules/gateway/tests/orchestration/test_deployment_manifest.py",
+        "modules/gateway/tests/orchestration/test_deployment_runtime_reader.py",
+        "modules/gateway/tests/orchestration/test_operations_release_job.py",
+        "modules/gateway/tests/orchestration/test_operations_shared_release.py",
+        "modules/gateway/tests/orchestration/test_operations_release_job_postgres.py"
+      ],
+      "note": "Python 3.13 with locked gateway dependencies: 644 harness tests and 443 gateway tests passed; 15 PostgreSQL integration tests skipped. Lint, formatting, diff checks and 1,684-file public-documentation scan passed. Required CI and independent inspection remain controller-owned.",
+      "planStep": {
+        "id": "R1",
+        "title": "Resolve integration defects while preserving reviewed authority and legacy delivery"
+      },
+      "started_at": "2026-10-23T07:12:37.239Z",
+      "finished_at": "2026-10-23T07:12:37.239Z",
+      "run_id": "d536764e-8c73-52d6-a608-38328f0de289",
+      "attempt": 1,
+      "checkpoint_note": "Python 3.13 with locked gateway dependencies: 644 harness tests and 443 gateway tests passed; 15 PostgreSQL integration tests skipped. Lint, formatting, diff checks and 1,684-file public-documentation scan passed. Required CI and independent inspection remain controller-owned."
+    }
+  ]
+}

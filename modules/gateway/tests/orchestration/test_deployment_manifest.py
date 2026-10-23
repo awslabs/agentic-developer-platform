@@ -1316,3 +1316,29 @@ def test_foundation_release_scope_is_reviewed_and_excludes_other_deployments():
         foundation_release_scope(
             node=node, flow=flow, entry=backend, component="gateway-backend", target=_target(), environment="dev", source_revision="invalid"
         )
+
+
+def test_qualification_components_select_only_their_reviewed_entries():
+    manifest = load_packaged_manifest()
+    api = (
+        "qualification-api/qualification/q-fixture/pricing.py",
+        "app.py",
+        "qualification-api/Dockerfile",
+        ".github/workflows/qualification-api-deploy.yml",
+    )
+    client = (
+        "qualification-client/qualification/q-fixture/quote.py",
+        "client.py",
+        "qualification-client/Dockerfile",
+        ".github/workflows/qualification-client-deploy.yml",
+    )
+    assert components_for_paths(api) == ("qualification-api",)
+    assert components_for_paths(client) == ("qualification-client",)
+    assert components_for_paths(api + client) == ("qualification-api", "qualification-client")
+    for component in ("qualification-api", "qualification-client"):
+        entries = [entry for entry in manifest.entries if entry.covers(component)]
+        assert [entry.entry_id for entry in entries] == [f"{component}-8394"]
+        assert entries[0].status is EntryStatus.ENABLED
+        assert entries[0].workflow.path == f".github/workflows/{component}-deploy.yml"
+    patterns = [rule.pattern for rule in manifest.path_rules]
+    assert len(patterns) == len(set(patterns))
