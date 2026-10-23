@@ -110,6 +110,15 @@ schema_version: 1
 # `deployment_component_unmapped`: unknown stays unknown, and the fix is a rule
 # in the pull request that introduces the path.
 path_rules:
+  # Owned Product qualification fixtures for epic #8394. Exact source pins
+  # and accepted repository policy independently restrict these components.
+  - { pattern: "qualification-api/*", component: qualification-api }
+  - { pattern: "qualification-client/*", component: qualification-client }
+  - { pattern: "app.py", component: qualification-api }
+  - { pattern: "client.py", component: qualification-client }
+  - { pattern: ".github/workflows/qualification-api-deploy.yml", component: qualification-api }
+  - { pattern: ".github/workflows/qualification-client-deploy.yml", component: qualification-client }
+  - { pattern: ".github/workflows/ci.yml", component: ignore }
   - { pattern: "modules/user-services/dev-box/*", component: dev-box }
   - { pattern: ".github/workflows/dev-box-ci.yml", component: dev-box }
   - { pattern: ".github/workflows/dev-box-deploy.yml", component: dev-box }
@@ -565,4 +574,50 @@ entries:
     artifact_revision: ~
     verification_adapter: dev-box-release-verification
     rollback_adapter: dev-box-admission-rollback
+    docs_only: false
+
+  # Reviewed exact fixture releases; owned namespace and existing connection.
+  - entry_id: qualification-api-8394
+    status: enabled
+    connection_id: 3cac43fc-f877-4cb0-9b36-9eb68244266c
+    component_selectors:
+    - qualification-api
+    resource_kind: eks-deployment
+    resource_id: adp-dev-eks-cluster/adp-qualification-8394/api
+    workflow:
+      path: .github/workflows/qualification-api-deploy.yml
+      definition_revision: 8b72cfe13fdb4ae94c5112473286fc9f3515ef87
+      correlation_input: adp_correlation
+      allowed_inputs:
+        customer_account_id:
+        - '879318057152'
+        customer_user_id:
+        - 1fb07e6f-8108-41a2-964d-5f76d63895fe
+        customer_aws_label:
+        - dev-platform
+    artifact_revision: 8b72cfe13fdb4ae94c5112473286fc9f3515ef87
+    verification_adapter: qualification-api-runtime-verification
+    rollback_adapter: null
+    docs_only: false
+  - entry_id: qualification-client-8394
+    status: enabled
+    connection_id: 3cac43fc-f877-4cb0-9b36-9eb68244266c
+    component_selectors:
+    - qualification-client
+    resource_kind: eks-namespace
+    resource_id: adp-dev-eks-cluster/adp-qualification-8394
+    workflow:
+      path: .github/workflows/qualification-client-deploy.yml
+      definition_revision: f99487960b2cb169f9d0f6a6b9237def4176f374
+      correlation_input: adp_correlation
+      allowed_inputs:
+        customer_account_id:
+        - '879318057152'
+        customer_user_id:
+        - 1fb07e6f-8108-41a2-964d-5f76d63895fe
+        customer_aws_label:
+        - dev-platform
+    artifact_revision: f99487960b2cb169f9d0f6a6b9237def4176f374
+    verification_adapter: qualification-client-job-verification
+    rollback_adapter: null
     docs_only: false

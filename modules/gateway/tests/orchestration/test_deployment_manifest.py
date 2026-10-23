@@ -930,12 +930,12 @@ class TestShippedManifest:
             else:
                 assert entry.unresolved_reason, entry.entry_id
 
-    def test_every_enabled_workflow_exists_and_pending_workflows_are_unpinned(self):
-        """Missing workflows may be recorded as unresolved, never enabled.
+    def test_enabled_workflows_are_local_or_explicit_external_pins(self):
+        """Only explicitly reviewed external workflows may be absent locally.
 
-        Only the path is checked here, not the revision: resolving a SHA needs git
-        history the test environment may not have, and #5151 owns the
-        revision-match refusal at dispatch time.
+        Resolving external revisions needs provider access. The scheduled
+        dispatcher independently checks repository identity and workflow bytes;
+        offline CI preserves the reviewed exception list and source pins.
         """
         # Derived from this test file, not from the manifest's own path: the
         # manifest now lives several levels inside the package, so a relative walk
@@ -943,8 +943,26 @@ class TestShippedManifest:
         # tests/orchestration/ -> tests/ -> modules/gateway/ -> modules/ -> repo root
         repo_root = Path(__file__).resolve().parents[4]
         manifest = load_manifest_document(self._path.read_text(encoding="utf-8"))
+        # These reviewed workflows belong to the two Product fixture repositories.
+        # Live provider preflight verifies their repository IDs and content at
+        # these exact merges; an arbitrary missing local workflow is still refused.
+        external = {
+            "qualification-api-8394": (
+                ".github/workflows/qualification-api-deploy.yml",
+                "8b72cfe13fdb4ae94c5112473286fc9f3515ef87",
+            ),
+            "qualification-client-8394": (
+                ".github/workflows/qualification-client-deploy.yml",
+                "f99487960b2cb169f9d0f6a6b9237def4176f374",
+            ),
+        }
         for entry in manifest.entries:
             if entry.workflow is None:
+                continue
+            if entry.entry_id in external:
+                path, revision = external[entry.entry_id]
+                assert entry.workflow.path == path
+                assert entry.workflow.definition_revision == entry.artifact_revision == revision
                 continue
             if (repo_root / entry.workflow.path).is_file():
                 continue
@@ -1134,6 +1152,8 @@ class TestShippedManifest:
             "adp-dev-tools-facade",
             "adp-dev-tools-interceptor",
             "adp-dev-tools-platform",
+            "qualification-api-8394",
+            "qualification-client-8394",
         ]
 
     def test_unpinned_workflow_can_only_be_recorded_as_unresolved(self):
