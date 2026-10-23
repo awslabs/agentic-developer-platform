@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import ipaddress
 import json
 import re
+import socket
+import time
+import urllib.error
 import urllib.request
 
 import common
@@ -28,6 +32,14 @@ OPERATIONS = {
 }
 
 
+# Attempt budget for one pod's schema read. The first window is the original
+# one; the two wider retries exist only for a cold worker's first schema build,
+# and the whole dispatch stays well inside its SSM timeout.
+ATTEMPTS = (10, 30, 30)
+RETRY_PAUSE = 2
+CONNECT_TIMEOUT = 3
+
+
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, request, response, code, message, headers, new_url):
         return None
@@ -39,23 +51,84 @@ def _has_operation(paths, path, method, operation):
     return isinstance(entry, dict) and entry.get("operationId") == operation
 
 
-def _schema(address, opener):
+def _failure(error):
+    """Name a transport failure WITHOUT quoting anything the peer sent.
+
+    Evidence may never carry provider bytes -- a response body or an error
+    string can hold a token -- so only values the standard library itself
+    produced are published: the exception class, the errno symbol and the
+    HTTP status code. `common.output_diagnostic` keeps the same bargain for
+    CLI output, and it is the difference between "unavailable" (which forces
+    the next repair to guess) and ECONNREFUSED / TimeoutError / http_status.
+    """
+    if isinstance(error, urllib.error.HTTPError):
+        return f"http_status={error.code}"
+    if isinstance(error, urllib.error.URLError) and isinstance(
+        error.reason, BaseException
+    ):
+        return "URLError/" + _failure(error.reason)
+    symbol = (
+        errno.errorcode.get(error.errno)
+        if isinstance(error, OSError) and error.errno
+        else None
+    )
+    return type(error).__name__ + (f"/{symbol}" if symbol else "")
+
+
+def _reachable(address):
+    """Did the TCP port answer at all? Separates the network from the process.
+
+    A dropped SYN (a closed path to the pod) and a slow first read both surface
+    as a bare `TimeoutError` through urllib, which is exactly the ambiguity that
+    decides whether the next step is a harness fix or an environment
+    prerequisite. One bounded connect-only probe, no bytes sent or read.
+    """
+    try:
+        with socket.create_connection((address, 8080), timeout=CONNECT_TIMEOUT):
+            return "tcp=open"
+    except OSError as error:
+        return "tcp=" + _failure(error)
+
+
+def _read(address, opener, timeout):
     request = urllib.request.Request(
         f"http://{address}:8080/openapi.json", method="GET"
     )
-    try:
-        with opener.open(request, timeout=10) as response:
-            common.require(response.status == 200, "Product pod schema request failed")
-            common.require(
-                response.headers.get("Content-Type", "").split(";", 1)[0]
-                == "application/json",
-                "Product pod returned no JSON schema",
-            )
-            body = response.read(8 * 1024 * 1024 + 1)
-        common.require(len(body) <= 8 * 1024 * 1024, "Product pod schema exceeds limit")
-        schema = json.loads(body)
-    except (OSError, ValueError, TypeError, urllib.error.HTTPError):
-        raise common.RemoteError("Product pod schema is unavailable") from None
+    with opener.open(request, timeout=timeout) as response:
+        common.require(response.status == 200, "Product pod schema request failed")
+        common.require(
+            response.headers.get("Content-Type", "").split(";", 1)[0]
+            == "application/json",
+            "Product pod returned no JSON schema",
+        )
+        body = response.read(8 * 1024 * 1024 + 1)
+    common.require(len(body) <= 8 * 1024 * 1024, "Product pod schema exceeds limit")
+    return json.loads(body)
+
+
+def _schema(address, opener):
+    """One pod's served schema, or a refusal that names why it never arrived.
+
+    The first `/openapi.json` of a process is also that worker's first schema
+    BUILD over the whole route table, so a single 10 s window can expire on a
+    cold worker that is otherwise serving. The retry widens only the wait: every
+    attempt must still return the selected Product schema, and a pod that
+    answers with the wrong one is still refused below.
+    """
+    schema, failures = None, []
+    for attempt, timeout in enumerate(ATTEMPTS, start=1):
+        try:
+            schema = _read(address, opener, timeout)
+            break
+        except (OSError, ValueError, TypeError) as error:
+            failures.append(f"attempt{attempt}/{timeout}s={_failure(error)}")
+            if attempt < len(ATTEMPTS):
+                time.sleep(RETRY_PAUSE)
+    if schema is None:
+        raise common.RemoteError(
+            "Product pod schema is unavailable: "
+            + ", ".join([*failures, _reachable(address)])
+        ) from None
     common.require(
         isinstance(schema, dict)
         and isinstance(schema.get("openapi"), str)
