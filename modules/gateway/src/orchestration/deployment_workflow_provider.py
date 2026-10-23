@@ -105,6 +105,7 @@ class WorkflowRun:
     artifact_digest: str
     observed_at: str
     artifact_ref: str | None = None
+    started_at: str | None = None
 
 
 class WorkflowProvider:
@@ -443,6 +444,7 @@ class WorkflowProvider:
                     digest,
                     self.clock().isoformat(),
                     artifact_ref,
+                    run.get("run_started_at"),
                 )
             )
         if len(matches) > 1:

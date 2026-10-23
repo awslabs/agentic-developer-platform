@@ -798,6 +798,11 @@ async def _dispatch_one_unclaimed(
             return
         if contract.node.repository_identity and "/" in contract.node.repository_identity:
             config = replace(config, repo=contract.node.repository_identity)
+    from .evaluation_correction_state import validate_correction
+
+    correction = await validate_correction(session, node)
+    if correction is not None and (source := correction.detail.get("source_authorization")) is not None:
+        config = replace(config, repo=source["repository"])
     if not config.repo:
         report.record(node.org_id, "undispatchable")
         return
@@ -854,7 +859,13 @@ async def _dispatch_one_unclaimed(
         report.record(org_id, "undispatchable")
         return
 
-    if node.kind == NodeKind.STORY.value and contract is not None and contract.node.repository_identity:
+    if correction is not None and (source := correction.detail.get("source_authorization")) is not None:
+        installation_id = source["installation_id"]
+        if repository_id is not None and repository_id != source["provider_repository_id"]:
+            report.record(org_id, "policy_blocked")
+            return
+        repository_id = source["provider_repository_id"]
+    elif node.kind == NodeKind.STORY.value and contract is not None and contract.node.repository_identity:
         from .work_admission import resolve_accepted_repository
 
         installation_id, repository_id, observed_name = await resolve_accepted_repository(
@@ -1744,6 +1755,11 @@ async def _dispatch_one_attempt(session, node, *, config, report, scope) -> None
     contract = await accepted_node_contract(session, node)
     if contract is not None and contract.node.repository_identity and "/" in contract.node.repository_identity:
         config = replace(config, repo=contract.node.repository_identity)
+    from .evaluation_correction_state import validate_correction
+
+    correction = await validate_correction(session, node)
+    if correction is not None and (source := correction.detail.get("source_authorization")) is not None:
+        config = replace(config, repo=source["repository"])
 
     human = await human_evaluation(session, node)
     if human and (human[1] is None or human[1].evidence_schema != "multi-repository-evaluation/v1"):
@@ -1947,6 +1963,7 @@ async def _dispatch_one(session, node, *, config, report) -> None:
     from .admission_diagnostics import description, safe_claim_code
     from .evaluation_contract import EvaluationVersionError
     from .policy_admission import load_in_force_policy
+    from .review_cycle import CycleBlockedError
     from .work_claims import WorkClaimError
 
     # Capture scalar identity before any savepoint rollback expires the ORM node.
@@ -1968,6 +1985,9 @@ async def _dispatch_one(session, node, *, config, report) -> None:
         await _dispatch_one_attempt(session, node, config=config, report=report, scope=scope)
     except _AdmissionUnusedError:
         return
+    except CycleBlockedError as exc:
+        logger.warning("orchestration correction refused for node %s: %s", node_id, exc)
+        report.record(org_id, "policy_blocked")
     except _AdmissionRefusedError as exc:
         # The claim/dispatch savepoint has rolled back. Only this diagnostic is
         # persisted; no claim, execution, dispatch record or attempt is retained.

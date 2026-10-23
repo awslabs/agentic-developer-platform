@@ -7,6 +7,8 @@ import re
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
+import httpx
+
 from src.knowledge.github_app_service import mint_installation_token_with_expiry, resolve_tenant_app_credentials
 
 from .deployment_workflow_provider import WorkflowProvider
@@ -61,6 +63,57 @@ def issue_content(*, operation_key, evaluation_id, cycle, failed_criteria, actua
 
 
 class EvaluationIssueProvider(WorkflowProvider):
+    async def read_native_parent(self, binding, parent_binding, issue):
+        token, _ = await self.credentials(binding, related_binding=parent_binding)
+        await self.repository(binding, token)
+        await self.repository(parent_binding, token)
+        try:
+            response = await self.request(binding, "GET", f"/repos/{binding.repo}/issues/{issue.number}/parent", token=token)
+        except httpx.HTTPStatusError as error:
+            if error.response.status_code != 404:
+                raise CycleBlockedError("evaluation_correction_parent_unavailable") from None
+            response = None
+        except httpx.HTTPError:
+            raise CycleBlockedError("evaluation_correction_parent_unavailable") from None
+
+        if response is not None:
+            parent = response.json()
+            if not isinstance(parent, dict) or type(parent.get("id")) is not int or not isinstance(parent.get("repository_url"), str):
+                raise CycleBlockedError("evaluation_correction_parent_unverifiable")
+            if (
+                parent["id"] != parent_binding.issue_id
+                or parent["repository_url"].casefold() != f"https://api.github.com/repos/{parent_binding.repo}".casefold()
+            ):
+                raise CycleBlockedError("evaluation_correction_parent_conflict")
+        return response is not None
+
+    async def confirm_native_parent(self, binding, parent_binding, issue, content, *, reauthorize):
+        if await self.read_native_parent(binding, parent_binding, issue):
+            return
+        token, app_id = await self.credentials(binding, related_binding=parent_binding)
+        await self.repository(binding, token)
+        await self.repository(parent_binding, token)
+        try:
+            child = (await self.request(binding, "GET", f"/repos/{binding.repo}/issues/{issue.number}", token=token)).json()
+            await self.validate(binding, child, content, app_id, token=token)
+            if child.get("node_id") != issue.node_id or type(child.get("id")) is not int or child["id"] <= 0:
+                raise CycleBlockedError("evaluation_correction_issue_identity_missing")
+            token, _ = await self.credentials(parent_binding, write=True, related_binding=binding)
+            await self.repository(binding, token)
+            await self.repository(parent_binding, token)
+            await reauthorize()
+            await self.request(
+                parent_binding,
+                "POST",
+                f"/repos/{parent_binding.repo}/issues/{parent_binding.issue_number}/sub_issues",
+                token=token,
+                json={"sub_issue_id": child["id"]},
+            )
+        except httpx.HTTPError:
+            raise CycleBlockedError("evaluation_correction_link_unconfirmed") from None
+        if not await self.read_native_parent(binding, parent_binding, issue):
+            raise CycleBlockedError("evaluation_correction_link_unconfirmed")
+
     async def credentials(self, binding, *, write=False, related_binding=None):
         targets = (binding,) if related_binding is None else (binding, related_binding)
         if any(

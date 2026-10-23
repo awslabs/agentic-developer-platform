@@ -1242,31 +1242,54 @@ async def observe_merge_eligibility(
         from .accepted_node import accepted_node_contract, requires_verified_repository_connection
 
         if await requires_verified_repository_connection(session, node):
+            from .evaluation_correction_state import validate_correction
             from .repository_binding import RepositoryBindingError, resolve_story_repository
+            from .review_cycle import CycleBlockedError
 
-            contract = await accepted_node_contract(session, node)
-            if (
-                contract is None
-                or contract.node.repository_identity != node.repository_identity
-                or contract.node.provider_repository_id != binding.provider_repository_id
-                or contract.node.repository_connection is None
-                or contract.node.repository_connection.model_dump(mode="json") != node.repository_connection
-            ):
+            try:
+                correction = await validate_correction(session, node)
+            except (CycleBlockedError, KeyError, TypeError, ValueError):
                 _refuse(EligibilityReason.SCOPE_CHANGED)
+            source = correction.detail.get("source_authorization") if correction is not None else None
+            if source is not None:
+                if (binding.repo, binding.provider_repository_id, binding.installation_id) != (
+                    source["repository"],
+                    source["provider_repository_id"],
+                    source["installation_id"],
+                ):
+                    _refuse(EligibilityReason.SCOPE_CHANGED)
+                repository_name = source["repository"]
+                permitted_names = None
+            else:
+                contract = await accepted_node_contract(session, node)
+                if (
+                    contract is None
+                    or contract.node.repository_identity != node.repository_identity
+                    or contract.node.provider_repository_id != binding.provider_repository_id
+                    or contract.node.repository_connection is None
+                    or contract.node.repository_connection.model_dump(mode="json") != node.repository_connection
+                ):
+                    _refuse(EligibilityReason.SCOPE_CHANGED)
+                repository_name = contract.node.repository_identity
+                permitted_names = tuple(contract.repository_ids) if contract.repository_ids else None
             try:
                 verified = await resolve_story_repository(
                     session,
                     tenant_id=identity.org_id,
-                    name=contract.node.repository_identity,
+                    name=repository_name,
                     repository_id=binding.provider_repository_id,
                     installation_id=binding.installation_id,
                     issue=int(str(node.issue_ref).lstrip("#")),
                     operation="merge",
-                    permitted_names=tuple(contract.repository_ids) if contract.repository_ids else None,
+                    permitted_names=permitted_names,
                 )
             except RepositoryBindingError:
                 _refuse(EligibilityReason.AUTHORITY_UNAVAILABLE)
-            if verified.full_name.casefold() != binding.repo.casefold() or verified.repository_id != binding.provider_repository_id:
+            if (
+                verified.full_name.casefold() != binding.repo.casefold()
+                or verified.repository_id != binding.provider_repository_id
+                or verified.installation_id != binding.installation_id
+            ):
                 _refuse(EligibilityReason.SCOPE_CHANGED)
             installation = verified.installation_id
         else:

@@ -29,6 +29,8 @@ DEPLOYMENT_KIND = "deployment_verification"
 PHASES = (ExecutionPhase.AWAITING_RUNTIME_VERIFICATION,)
 ADAPTERS = {
     "gateway-health-verification": frozenset({"gateway-backend", "gateway-frontend"}),
+    "qualification-api-runtime-verification": frozenset({"qualification-api"}),
+    "qualification-client-job-verification": frozenset({"qualification-client"}),
     "insights-health-verification": frozenset({"insights"}),
     "crew-pod-verification": frozenset({"agent-worker", "chat-worker"}),
     "alembic-single-head-verification": frozenset({"gateway-migrations"}),

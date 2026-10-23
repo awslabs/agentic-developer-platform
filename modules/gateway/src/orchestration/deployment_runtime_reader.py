@@ -76,6 +76,24 @@ def require(condition, reason):
         raise CycleBlockedError(reason)
 
 
+def label_name(value, *, allow_empty=False):
+    return isinstance(value, str) and (
+        (allow_empty and value == "") or re.fullmatch(r"[a-zA-Z0-9](?:[a-zA-Z0-9_.-]{0,61}[a-zA-Z0-9])?", value) is not None
+    )
+
+
+def label_key(value):
+    """A Kubernetes label name, optionally qualified by a bounded DNS prefix."""
+    if not isinstance(value, str) or len(value) > 317:
+        return False
+    parts = value.split("/")
+    if len(parts) == 1:
+        return label_name(parts[0])
+    if len(parts) != 2 or not label_name(parts[1]) or len(parts[0]) > 253:
+        return False
+    return all(re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", part) is not None for part in parts[0].split("."))
+
+
 def insights_networks(cidrs):
     require(isinstance(cidrs, list) and cidrs and all(isinstance(cidr, str) for cidr in cidrs), "deployment_insights_egress_cidrs_invalid")
     try:
@@ -147,6 +165,142 @@ class KubernetesRuntime:
                 headers={"Authorization": "Bearer " + eks_token(self.scoped, self.description["name"])},
             )
         )
+
+    def qualification_api(self, artifact):
+        cluster, namespace, workload = artifact.resource_id.split("/")
+        require(
+            cluster == self.description["name"]
+            and namespace == self.namespace
+            and re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", workload) is not None,
+            "deployment_qualification_target_changed",
+        )
+        scope = quote(namespace, safe="")
+        name = quote(workload, safe="")
+        deployment = self.get(f"/apis/apps/v1/namespaces/{scope}/deployments/{name}")
+        metadata = deployment.get("metadata", {})
+        spec = deployment.get("spec", {})
+        status = deployment.get("status", {})
+        selector = spec.get("selector", {}).get("matchLabels", {})
+        containers = spec.get("template", {}).get("spec", {}).get("containers", [])
+        require(
+            metadata.get("name") == workload
+            and metadata.get("namespace") == namespace
+            and metadata.get("uid")
+            and not metadata.get("deletionTimestamp")
+            and spec.get("replicas") == 1
+            and status.get("observedGeneration", 0) >= metadata.get("generation", 1)
+            and status.get("updatedReplicas") == status.get("availableReplicas") == status.get("readyReplicas") == 1
+            and len(containers) == 1
+            and isinstance(containers[0].get("name"), str)
+            and bool(containers[0]["name"])
+            and containers[0].get("image", "").endswith("@" + artifact.image_digest)
+            and isinstance(selector, dict)
+            and len(selector) == 1
+            and not spec.get("selector", {}).get("matchExpressions")
+            and all(label_key(key) and label_name(value, allow_empty=True) for key, value in selector.items()),
+            "deployment_qualification_rollout_mismatch",
+        )
+        label, value = next(iter(selector.items()))
+        replicas = self.get(f"/apis/apps/v1/namespaces/{scope}/replicasets", labelSelector=f"{label}={value}", limit=10)
+        require(not replicas.get("metadata", {}).get("continue"), "deployment_qualification_replicas_unbounded")
+        owned = {
+            row["metadata"]["uid"]
+            for row in replicas.get("items", [])
+            if row.get("metadata", {}).get("uid")
+            and any(ref.get("uid") == metadata["uid"] and ref.get("controller") is True for ref in row.get("metadata", {}).get("ownerReferences", []))
+        }
+        pods = self.get(f"/api/v1/namespaces/{scope}/pods", labelSelector=f"{label}={value}", limit=2)
+        items = pods.get("items", [])
+        require(not pods.get("metadata", {}).get("continue") and len(items) == 1, "deployment_qualification_pods_missing")
+        pod = items[0]
+        pod_meta = pod.get("metadata", {})
+        live = pod.get("status", {})
+        statuses = live.get("containerStatuses", [])
+        pod_containers = pod.get("spec", {}).get("containers", [])
+        require(
+            pod_meta.get("uid")
+            and pod_meta.get("namespace") == namespace
+            and not pod_meta.get("deletionTimestamp")
+            and any(ref.get("uid") in owned and ref.get("controller") is True for ref in pod_meta.get("ownerReferences", []))
+            and len(pod_containers) == 1
+            and pod_containers[0].get("name") == containers[0]["name"]
+            and pod_containers[0].get("image") == containers[0]["image"]
+            and len(statuses) == 1
+            and statuses[0].get("name") == containers[0]["name"]
+            and statuses[0].get("ready") is True
+            and "running" in statuses[0].get("state", {})
+            and statuses[0].get("imageID", "").endswith("@" + artifact.image_digest)
+            and any(item.get("type") == "Ready" and item.get("status") == "True" for item in live.get("conditions", [])),
+            "deployment_qualification_pod_not_serving",
+        )
+        return [pod_meta["uid"]]
+
+    def qualification_client(self, artifact):
+        cluster, namespace = artifact.resource_id.split("/")
+        require(cluster == self.description["name"] and namespace == self.namespace, "deployment_qualification_target_changed")
+        scope = quote(namespace, safe="")
+        job_name = quote(artifact.qualification_job, safe="")
+        job = self.get(f"/apis/batch/v1/namespaces/{scope}/jobs/{job_name}")
+        metadata = job.get("metadata", {})
+        spec = job.get("spec", {})
+        status = job.get("status", {})
+        container = spec.get("template", {}).get("spec", {}).get("containers", [])
+        annotations = metadata.get("annotations", {})
+        require(
+            metadata.get("name") == artifact.qualification_job
+            and metadata.get("namespace") == namespace
+            and metadata.get("uid")
+            and not metadata.get("deletionTimestamp")
+            and annotations.get("adp/source-revision") == artifact.source_revision
+            and annotations.get("adp/workflow-revision") == artifact.workflow_revision
+            and annotations.get("adp/workflow-run-id") == str(artifact.run_id)
+            and annotations.get("adp/workflow-run-attempt") == str(artifact.run_attempt)
+            and spec.get("completions", 1) == spec.get("parallelism", 1) == 1
+            and spec.get("template", {}).get("spec", {}).get("restartPolicy") == "Never"
+            and status.get("succeeded") == 1
+            and not status.get("failed")
+            and not status.get("active")
+            and any(item.get("type") == "Complete" and item.get("status") == "True" for item in status.get("conditions", []))
+            and len(container) == 1
+            and isinstance(container[0].get("name"), str)
+            and bool(container[0]["name"])
+            and container[0].get("image", "").endswith("@" + artifact.image_digest)
+            and isinstance(container[0].get("command"), list)
+            and container[0]["command"]
+            and isinstance(container[0].get("args", []), list),
+            "deployment_qualification_job_incomplete",
+        )
+        command = {"image": container[0]["image"], "command": container[0]["command"], "args": container[0].get("args", [])}
+        require(
+            hashlib.sha256(json.dumps(command, sort_keys=True, separators=(",", ":")).encode()).hexdigest() == artifact.cli_manifest_sha256,
+            "deployment_qualification_command_changed",
+        )
+        pods = self.get(f"/api/v1/namespaces/{scope}/pods", labelSelector=f"job-name={artifact.qualification_job}", limit=2)
+        items = pods.get("items", [])
+        require(not pods.get("metadata", {}).get("continue") and len(items) == 1, "deployment_qualification_job_pod_missing")
+        pod = items[0]
+        pod_meta = pod.get("metadata", {})
+        pod_status = pod.get("status", {})
+        statuses = pod_status.get("containerStatuses", [])
+        pod_containers = pod.get("spec", {}).get("containers", [])
+        require(
+            pod_meta.get("uid")
+            and pod_meta.get("namespace") == namespace
+            and not pod_meta.get("deletionTimestamp")
+            and any(ref.get("uid") == metadata["uid"] and ref.get("controller") is True for ref in pod_meta.get("ownerReferences", []))
+            and pod_status.get("phase") == "Succeeded"
+            and len(pod_containers) == 1
+            and pod_containers[0].get("name") == container[0]["name"]
+            and pod_containers[0].get("image") == command["image"]
+            and pod_containers[0].get("command") == command["command"]
+            and pod_containers[0].get("args", []) == command["args"]
+            and len(statuses) == 1
+            and statuses[0].get("name") == container[0]["name"]
+            and statuses[0].get("imageID", "").endswith("@" + artifact.image_digest)
+            and statuses[0].get("state", {}).get("terminated", {}).get("exitCode") == 0,
+            "deployment_qualification_job_pod_changed",
+        )
+        return [pod_meta["uid"]]
 
     def facade_probe(self):
         """Prove the tools façade answers through the cluster, as the connection role.
@@ -833,12 +987,48 @@ class PilotRuntimeReader:
             resource_ids = {resource_id + "/tools-facade"}
         elif artifact.component == "tool-adapters":
             resource_ids.add(resource_id + "/tool-adapters")
+        elif artifact.component == "qualification-api":
+            require(artifact.resource_id.startswith(resource_id + "/"), "deployment_qualification_target_changed")
+            resource_ids.add(artifact.resource_id)
         require(
             artifact.resource_id in resource_ids
             and scoped.region_name == artifact.region
             and description.get("arn") == f"arn:aws:eks:{artifact.region}:{artifact.account_id}:cluster/{description['name']}",
             "deployment_runtime_target_changed",
         )
+        if artifact.component == "qualification-api":
+            kube = self.kubernetes(scoped, description, namespace)
+            try:
+                uids = kube.qualification_api(artifact)
+            finally:
+                kube.close()
+            return RuntimeComponent(
+                component=artifact.component,
+                actual_revision=artifact.source_revision,
+                artifact_hash=artifact_hash,
+                image_digest=artifact.image_digest,
+                healthy=True,
+                evidence_ref=evidence_ref,
+                observed_at=datetime.now(UTC),
+                pod_uids=uids,
+            )
+        if artifact.component == "qualification-client":
+            kube = self.kubernetes(scoped, description, namespace)
+            try:
+                uids = kube.qualification_client(artifact)
+            finally:
+                kube.close()
+            return RuntimeComponent(
+                component=artifact.component,
+                actual_revision=artifact.source_revision,
+                artifact_hash=artifact_hash,
+                image_digest=artifact.image_digest,
+                cli_manifest_sha256=artifact.cli_manifest_sha256,
+                healthy=True,
+                evidence_ref=evidence_ref,
+                observed_at=datetime.now(UTC),
+                pod_uids=uids,
+            )
         if artifact.component == "tool-adapters":
             from .deployment_runtime_adapters import verify_tool_adapters
 

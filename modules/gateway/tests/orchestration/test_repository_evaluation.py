@@ -1,5 +1,6 @@
 """Repository observers consume real merge actions without inventing worker runs."""
 
+import hashlib
 from copy import deepcopy
 from datetime import UTC, datetime
 from types import SimpleNamespace
@@ -14,6 +15,78 @@ from src.orchestration.repository_evaluation import observe_repository_evaluatio
 from src.orchestration.repository_evaluation_contract import harness_digest
 from tests.orchestration import test_merge_controller as protocol
 from tests.orchestration.test_shared_cycle import cycle, pg_server, pg_url, shared, store  # noqa: F401
+
+
+@pytest.mark.parametrize("fault", [None, "wrong-connection", "wrong-target", "missing-target"])
+def test_deployed_target_contract_binds_the_complete_source_set(fault):
+    from src.orchestration.evaluation_contract import multi_repository_models
+    from src.orchestration.repository_evaluation import deployed_target_contract
+    from src.orchestration.repository_evaluation_contract import canonical
+    from src.orchestration.review_cycle import CycleBlockedError
+
+    target = {
+        "provider": "aws",
+        "account_id": "123456789012",
+        "region": "us-east-1",
+        "resource_kind": "namespace",
+        "resource_id": "fixture-environment",
+    }
+    expected = {"runtime_contract": "api-v1", "targets": [target]}
+    environment = multi_repository_models().Environment(
+        connection_id="test-connection",
+        target_contract_id="test-contract",
+        target_contract_hash=hashlib.sha256(canonical(expected).encode()).hexdigest(),
+        runtime_contract="api-v1",
+        deployment_receipt_keys=["receipt-a", "receipt-b"],
+    )
+    sources = [
+        {"address": address, "deployment_targets": [{**target, "evidence": {"source": "registered-aws-role:test-connection"}}]}
+        for address in ("a", "b")
+    ]
+    if fault == "wrong-connection":
+        sources[1]["deployment_targets"][0]["evidence"]["source"] = "registered-aws-role:other"
+    elif fault == "wrong-target":
+        sources[1]["deployment_targets"][0]["resource_id"] = "unrelated"
+    elif fault == "missing-target":
+        sources[1]["deployment_targets"] = []
+    if fault is None:
+        deployed_target_contract(sources, environment)
+    else:
+        with pytest.raises(CycleBlockedError, match="predecessor_target_"):
+            deployed_target_contract(sources, environment)
+
+
+@pytest.mark.parametrize("fault", [None, "unapproved-workload", "different-cluster"])
+def test_qualification_api_and_client_share_one_approved_target_contract(fault):
+    from src.orchestration.evaluation_contract import multi_repository_models
+    from src.orchestration.repository_evaluation import deployed_target_contract
+    from src.orchestration.repository_evaluation_contract import canonical
+    from src.orchestration.review_cycle import CycleBlockedError
+
+    common = {"provider": "aws", "account_id": "123456789012", "region": "us-east-1"}
+    api_target = {**common, "resource_kind": "eks-deployment", "resource_id": "cluster/namespace/sample-api"}
+    client_target = {**common, "resource_kind": "eks-namespace", "resource_id": "cluster/namespace"}
+    accepted = {"runtime_contract": "api-and-client-v1", "targets": sorted((api_target, client_target), key=canonical)}
+    environment = multi_repository_models().Environment(
+        connection_id="delivery-connection",
+        target_contract_id="qualification-v1",
+        target_contract_hash=hashlib.sha256(canonical(accepted).encode()).hexdigest(),
+        runtime_contract="api-and-client-v1",
+        deployment_receipt_keys=["api-receipt", "client-receipt"],
+    )
+    sources = [
+        {"address": address, "deployment_targets": [{**target, "evidence": {"source": "registered-aws-role:delivery-connection"}}]}
+        for address, target in (("api", api_target), ("client", client_target))
+    ]
+    if fault == "unapproved-workload":
+        sources[0]["deployment_targets"][0]["resource_id"] = "cluster/namespace/other-api"
+    elif fault == "different-cluster":
+        sources[1]["deployment_targets"][0]["resource_id"] = "another/namespace"
+    if fault is None:
+        deployed_target_contract(sources, environment)
+    else:
+        with pytest.raises(CycleBlockedError, match="predecessor_target_contract_mismatch"):
+            deployed_target_contract(sources, environment)
 
 
 @pytest.mark.parametrize("unavailable", [None, "fixture/source-a", "fixture/source-b", "fixture/harness"])
@@ -180,7 +253,7 @@ async def run(ctx):
         return node.state, node.attempts, decisions
 
 
-@pytest.mark.parametrize("case", ["complete", "missing-source", "stale-source"])
+@pytest.mark.parametrize("case", ["complete", "missing-source", "stale-source", "deployed-merge-only", "deployed-no-receipt"])
 async def test_multi_repository_source_lineage_reads_real_merge_ledger(repository_evaluation, monkeypatch, case):
     from src.orchestration import repository_binding
     from src.orchestration import repository_evaluation as evaluation_module
@@ -237,6 +310,29 @@ async def test_multi_repository_source_lineage_reads_real_merge_ledger(repositor
             return SimpleNamespace(repository_id=kwargs["repository_id"], installation_id=kwargs["installation_id"])
 
         monkeypatch.setattr(repository_binding, "resolve_story_repository", resolve)
+        if case in {"deployed-merge-only", "deployed-no-receipt"}:
+            deployed = specification.model_copy(
+                update={
+                    "mode": "deployed",
+                    "environment": multi_repository_models().Environment(
+                        connection_id="target-connection",
+                        target_contract_id="target-v1",
+                        target_contract_hash="d" * 64,
+                        runtime_contract="api-v1",
+                        deployment_receipt_keys=["deployment-a"],
+                    ),
+                    "predecessors": [
+                        specification.predecessors[0].model_copy(update={"evidence_kind": "merge" if case == "deployed-merge-only" else "deployment"})
+                    ],
+                }
+            )
+            from src.orchestration.review_cycle import CycleBlockedError
+
+            reason = "predecessor_deployment_required" if case == "deployed-merge-only" else "predecessor_deployment_receipt_missing"
+            with pytest.raises(CycleBlockedError, match=reason):
+                await evaluation_module.multi_repository_sources(db, evaluation, plan, deployed)
+            assert observed == []
+            return
         if case == "missing-source":
             missing_address = "cycle/E1/W1/missing-story"
             missing = multi_repository_models().DeclaredInput(address=missing_address, repository_id=202, evidence_kind="merge")

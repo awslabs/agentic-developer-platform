@@ -388,6 +388,33 @@ class RepositoryEvidenceProvider(WorkflowProvider):
         require(commit.get("sha") == source["head_sha"] == source["merge_sha"], "deployed_revision_missing")
         return {**{key: value for key, value in source.items() if key != "required_checks"}, "checks": await self.required_checks(binding, source)}
 
+    async def multi_probe_receipt(self, binding, run, probe):
+        """Read one run/attempt-specific probe artifact through its scoped repository."""
+        name = f"{probe.artifact_name}-{run.run_id}-{run.run_attempt}"
+        rows = await self.pages(binding, f"/repos/{binding.repo}/actions/runs/{run.run_id}/artifacts", "artifacts")
+        matches = [row for row in rows if row.get("name") == name and not row.get("expired")]
+        require(len(matches) == 1, "probe_artifact_missing_or_ambiguous")
+        artifact = matches[0]
+        require(
+            type(artifact.get("id")) is int
+            and artifact["id"] > 0
+            and (artifact.get("workflow_run") or {}).get("id") == run.run_id
+            and isinstance(run.started_at, str)
+            and isinstance(artifact.get("created_at"), str)
+            and timestamp(artifact["created_at"]) >= timestamp(run.started_at)
+            and 0 < artifact.get("size_in_bytes", 0) <= MAX_ARCHIVE,
+            "probe_artifact_size_or_identity",
+        )
+        archive = await self.request(
+            binding, "GET", f"/repos/{binding.repo}/actions/artifacts/{artifact['id']}/zip", follow_redirects=True, max_bytes=MAX_ARCHIVE
+        )
+        _, files = verified_archive(artifact, archive.content)
+        require(set(files) == {probe.artifact_path}, "probe_artifact_contents_mismatch")
+        try:
+            return parse_document(files[probe.artifact_path])
+        except (ValueError, UnicodeDecodeError):
+            raise CycleBlockedError("repository_evaluation_probe_receipt_invalid") from None
+
     async def definition_blob(self, binding, path, revision):
         record = (await self.request(binding, "GET", f"/repos/{binding.repo}/contents/{path}", params={"ref": revision})).json()
         require(

@@ -51,7 +51,13 @@ class DeploymentTargetResolver:
         if entry.resource_kind == "eks-namespace":
             valid = re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,99}/[a-z0-9][a-z0-9-]{0,62}", resource)
         elif entry.resource_kind == "eks-deployment":
-            valid = re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,99}/[a-z0-9][a-z0-9-]{0,62}/tools-facade", resource)
+            if getattr(entry, "verification_adapter", None) == "qualification-api-runtime-verification":
+                valid = re.fullmatch(
+                    r"[A-Za-z0-9][A-Za-z0-9_-]{0,99}/[a-z0-9][a-z0-9-]{0,62}/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?",
+                    resource,
+                )
+            else:
+                valid = re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,99}/[a-z0-9][a-z0-9-]{0,62}/tools-facade", resource)
         elif entry.resource_kind == "agentcore-gateway":
             valid = re.fullmatch(r"arn:aws:bedrock-agentcore:[a-z0-9-]+:[0-9]{12}:gateway/[A-Za-z0-9-]+", resource)
         elif entry.resource_kind == "lambda-function":

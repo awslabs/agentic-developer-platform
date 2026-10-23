@@ -2,9 +2,14 @@
 
 import asyncio
 import json
+import os
+import subprocess
+import sys
+from contextlib import asynccontextmanager
 from copy import deepcopy
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -35,6 +40,333 @@ from tests.orchestration.test_repository_evaluation import repository_evaluation
 from tests.orchestration.test_shared_cycle import cycle, pg_server, pg_url, shared, store  # noqa: F401
 
 
+@pytest.mark.parametrize(
+    "fault",
+    [
+        None,
+        "wrong-run",
+        "old-revision",
+        "missing-artifact",
+        "wrong-source",
+        "wrong-target",
+        "old-result",
+        "missing-criterion",
+        "live-revision-changed",
+        "live-disappeared",
+        "live-artifact-changed",
+        "live-pre-run",
+        "live-not-serving",
+    ],
+)
+async def test_deployed_probe_requires_run_bound_artifact_and_exact_current_sources(monkeypatch, tmp_path, fault):
+    from src.orchestration import repository_producer_controller as controller_module
+    from src.orchestration.evaluation_contract import multi_repository_models
+    from src.orchestration.execution_runner import ObservationKind
+    from src.orchestration.repository_producer import digest
+    from tests.orchestration.test_multi_repository_evaluation_contract import evaluation, golden
+
+    models = multi_repository_models()
+    declaration = evaluation("deployed")
+    declaration["predecessors"][0]["evidence_kind"] = "deployment"
+    for predecessor, address in zip(declaration["predecessors"], ("flow/epic/wave/a", "flow/epic/wave/b")):
+        predecessor["address"] = address
+    declaration["harness"].update(adapter="engine-github-actions-probe-v1", operation="probe")
+    declaration["probe"] = {
+        "path": ".github/workflows/integration-probe.yml",
+        "definition_revision": declaration["harness"]["definition_revision"],
+        "account_id": "123456789012",
+        "region": "us-east-1",
+        "artifact_name": "evaluation-result",
+        "artifact_path": "result.json",
+        "inputs": {"target_contract_hash": "d" * 64, "runtime_contract": "api-v1"},
+    }
+    spec = models.EvaluationSpecification.model_validate(declaration)
+    sources = deepcopy(golden()["sources"])
+    source_a = sources[0]
+    for field in ("pull_request_node_id", "pull_request_number", "reviewed_head_sha", "merge_sha"):
+        source_a.pop(field)
+    source_a.update(evidence_kind="deployment", deployment_receipt_key="deployment-a", operation_key="operation-a", deployed_revision="1" * 40)
+    sources[1]["deployment_receipt_key"] = "deployment-b"
+    resolved = [models.DeploymentInput.model_validate(source) for source in sources]
+    for source in sources:
+        source["head_sha"] = source["deployed_revision"]
+        source["components"] = ["qualification-api" if source["address"].endswith("/a") else "qualification-client"]
+        source["runtime_artifacts"] = [
+            {
+                "component": source["components"][0],
+                "actual_revision": source["head_sha"],
+                "artifact_hash": "a" * 64 if source["address"].endswith("/a") else "b" * 64,
+                "image_digest": "sha256:" + "f" * 64,
+                "tick_digest": None,
+                "migration_head": None,
+                "asset_count": 0,
+            }
+        ]
+        source["deployment_targets"] = [{"resource_id": "fixture-target"}]
+    now = datetime.now(UTC)
+    from src.orchestration.repository_producer import probe_manifest
+
+    manifest = probe_manifest(sources, spec.environment)
+    assert {tuple(item["components"]) for item in json.loads(manifest)["sources"]} == {("qualification-api",), ("qualification-client",)}
+    inputs = {
+        "source_manifest": manifest,
+        "source_snapshot_hash": digest(sources),
+        "specification_digest": models.specification_digest(spec),
+        "probe_criteria": json.dumps([item.model_dump(mode="json") for item in spec.criteria]),
+        "target_contract_hash": spec.environment.target_contract_hash,
+    }
+    input_env = {"INPUT_" + key.upper(): value for key, value in inputs.items()}
+    input_env["INPUT_ADP_CORRELATION"] = "a" * 64
+    input_env.update(GITHUB_RUN_ID="812", GITHUB_RUN_ATTEMPT="2")
+    results = tmp_path / "integration.json"
+    readbacks = [
+        {
+            "address": f"flow/epic/wave/{label}",
+            "repository_id": repository_id,
+            "revision": revision * 40,
+            "components": [component],
+            "deployment_receipt_key": f"deployment-{label}",
+            "targets": [{"resource_id": "fixture-target"}],
+            "runtime_artifacts": [
+                {
+                    "component": component,
+                    "actual_revision": revision * 40,
+                    "artifact_hash": artifact_hash * 64,
+                    "image_digest": "sha256:" + "f" * 64,
+                    "tick_digest": None,
+                    "migration_head": None,
+                    "asset_count": 0,
+                }
+            ],
+            "serving": component != "qualification-client",
+            "completed": component == "qualification-client",
+            "observed_at": now.isoformat(),
+            "evidence_reference": f"readback-{label}",
+        }
+        for label, repository_id, revision, component, artifact_hash in (
+            ("a", 101, "1", "qualification-api", "a"),
+            ("b", 202, "3", "qualification-client", "b"),
+        )
+    ]
+    results.write_text(
+        json.dumps(
+            {
+                "criteria": [{"criterion_id": "AC-01", "outcome": "pass", "evidence_references": ["fixture-integration-report"]}],
+                "runtime_readbacks": readbacks,
+            }
+        )
+    )
+    artifact_path = tmp_path / "result.json"
+    subprocess.run(
+        [sys.executable, str(Path(__file__).parent / "fixtures" / "deployed_probe_emitter.py"), str(results), str(artifact_path)],
+        env={**os.environ, **input_env},
+        check=True,
+    )
+    result = json.loads(artifact_path.read_text())
+    if fault == "wrong-run":
+        result["run_id"] = 811
+    elif fault == "old-revision":
+        inputs["source_manifest"] = manifest.replace("3" * 40, "4" * 40)
+    elif fault == "wrong-source":
+        result["source_snapshot_hash"] = "f" * 64
+    elif fault == "wrong-target":
+        result["target_contract_hash"] = "f" * 64
+    elif fault == "old-result":
+        result["observed_at"] = (now - timedelta(hours=1)).isoformat()
+    elif fault == "missing-criterion":
+        result["criteria"] = []
+    elif fault == "live-revision-changed":
+        result["runtime_readbacks"][1]["revision"] = "4" * 40
+    elif fault == "live-disappeared":
+        result["runtime_readbacks"].pop()
+    elif fault == "live-artifact-changed":
+        result["runtime_readbacks"][1]["runtime_artifacts"][0]["artifact_hash"] = "e" * 64
+    elif fault == "live-pre-run":
+        result["runtime_readbacks"][1]["observed_at"] = (now - timedelta(minutes=1)).isoformat()
+    elif fault == "live-not-serving":
+        result["runtime_readbacks"][1]["completed"] = False
+    node = SimpleNamespace(org_id="org-fixture", flow_id="flow-fixture", id="eval-node", attempts=1)
+    plan = SimpleNamespace(version=2)
+    accepted = (SimpleNamespace(id="accepted-evaluation"), spec, SimpleNamespace(policy_hash="e" * 64))
+    admission = {"source_snapshot_hash": digest(sources), "evaluation_policy_hash": "e" * 64}
+    state = (node, plan, spec, accepted, admission, sources, SimpleNamespace(repo="fixture/harness", provider_repository_id=303))
+    context = SimpleNamespace(
+        execution=SimpleNamespace(id="eval-execution", cycle=1, accepted_plan_version=2, claim_id="claim", claim_generation=1),
+        identity=SimpleNamespace(claim_generation=1),
+    )
+    run = WorkflowRun(
+        run_id=812,
+        run_attempt=2,
+        status="completed",
+        conclusion="success",
+        url="https://github.com/fixture/harness/actions/runs/812",
+        context=WorkflowContext(
+            schema_version=1,
+            repository_id=303,
+            run_id=812,
+            run_attempt=2,
+            workflow_path=spec.probe.path,
+            workflow_revision="a" * 40,
+            source_revision="a" * 40,
+            account_id=spec.probe.account_id,
+            region=spec.probe.region,
+            resource_kind="integration_probe",
+            resource_id=spec.environment.target_contract_id,
+            inputs={},
+            correlation="a" * 64,
+        ),
+        artifact_id=7,
+        artifact_digest="b" * 64,
+        observed_at=now.isoformat(),
+        started_at=(now - timedelta(seconds=1)).isoformat(),
+    )
+    if fault == "missing-artifact":
+        artifact = AsyncMock(side_effect=CycleBlockedError("repository_evaluation_probe_artifact_missing_or_ambiguous"))
+    else:
+        artifact = AsyncMock(return_value=result)
+    evidence = SimpleNamespace(
+        verified_multi_source=AsyncMock(
+            side_effect=lambda binding, source, declared: (
+                source["checks"],
+                [{"repository_id": binding.provider_repository_id} for _ in source["checks"]],
+            )
+        ),
+        multi_probe_receipt=artifact,
+    )
+    provider = SimpleNamespace(evidence=evidence, observe=AsyncMock(return_value=(run, False)))
+
+    @asynccontextmanager
+    async def factory():
+        yield SimpleNamespace()
+
+    bindings = {
+        source.address: SimpleNamespace(full_name=f"fixture/source-{source.address[-1]}", repository_id=source.repository_id, installation_id=900)
+        for source in spec.predecessors
+    }
+    monkeypatch.setattr(
+        controller_module,
+        "multi_repository_sources",
+        AsyncMock(return_value=(sources, bindings, SimpleNamespace(repository_id=303, full_name="fixture/harness", installation_id=903))),
+    )
+    monkeypatch.setattr(controller_module, "multi_source_receipts", AsyncMock(return_value=resolved))
+    monkeypatch.setattr(controller_module, "authorize", AsyncMock(return_value=(accepted[0].id, "e" * 64)))
+    controller = RepositoryProducerController(factory, provider=provider)
+    controller.snapshot = AsyncMock(
+        return_value=(
+            state,
+            {
+                "workflow": {"path": spec.probe.path, "definition_revision": "b" * 40, "allowed_inputs": {}},
+                "definition": {},
+                "source_revision": "a" * 40,
+                "inputs": inputs,
+                "correlation": "a" * 64,
+                "operation_key": "probe-effect",
+            },
+        )
+    )
+    controller.observed_run = AsyncMock(return_value=(run, False))
+    observed = await controller.observe(context)
+    if fault is None:
+        assert observed.kind is ObservationKind.SUCCEEDED
+        assert observed.snapshot["receipt"]["input_set_digest"] == models.input_set_digest(spec, resolved)
+        assert observed.snapshot["receipt"]["producer"] == {
+            "adapter": "engine-github-actions-probe-v1",
+            "provider_identity": "github:303",
+            "run_id": "812",
+            "run_attempt": 2,
+        }
+        assert observed.snapshot["run"]["run_id"] == 812
+    else:
+        assert observed.kind is ObservationKind.BLOCKED and observed.snapshot is None
+
+
+@pytest.mark.parametrize("fault", [None, "extra-input", "other-trigger", "cancellable"])
+async def test_probe_preflight_requires_pinned_dispatch_and_non_cancellable_correlation(fault):
+    from src.orchestration.deployment_workflow_provider import WorkflowDefinition
+    from src.orchestration.evaluation_contract import multi_repository_models
+    from tests.orchestration.test_multi_repository_evaluation_contract import evaluation
+
+    declaration = evaluation("deployed")
+    declaration["probe"] = {
+        "path": ".github/workflows/probe.yml",
+        "definition_revision": declaration["harness"]["definition_revision"],
+        "account_id": "123456789012",
+        "region": "us-east-1",
+        "artifact_name": "receipt",
+        "artifact_path": "receipt.json",
+        "inputs": {"target_contract_hash": "d" * 64, "runtime_contract": "api-v1"},
+    }
+    spec = multi_repository_models().EvaluationSpecification.model_validate(declaration)
+    defaults = dict.fromkeys(
+        (
+            *spec.probe.inputs,
+            "source_snapshot_hash",
+            "source_manifest",
+            "specification_digest",
+            "probe_criteria",
+            "adp_correlation",
+            "adp_source_revision",
+            "adp_definition_revision",
+        ),
+        "",
+    )
+    if fault == "extra-input":
+        defaults["unapproved"] = "default"
+    definition = WorkflowDefinition("b" * 40, "a" * 40, "c" * 40, defaults, True, "main", "a" * 40)
+    document = {
+        "on": {"workflow_dispatch": {}},
+        "run-name": "${{ format('ADP deployment {0}', inputs.adp_correlation) }}",
+        "concurrency": {"group": "fixture-probe", "cancel-in-progress": fault == "cancellable"},
+    }
+    if fault == "other-trigger":
+        document["on"]["push"] = {}
+    provider = RepositoryScanProvider(evidence=SimpleNamespace(definition_blob=AsyncMock(return_value=("blob", json.dumps(document).encode()))))
+    provider.definition = AsyncMock(return_value=definition)
+    sources = [
+        {
+            "address": declared.address,
+            "repository_id": declared.repository_id,
+            "head_sha": revision * 40,
+            "deployment_receipt_key": f"receipt-{declared.address}",
+            "components": [component],
+            "runtime_artifacts": [
+                {
+                    "component": component,
+                    "actual_revision": revision * 40,
+                    "artifact_hash": "f" * 64,
+                    "image_digest": "sha256:" + "f" * 64,
+                    "tick_digest": None,
+                    "migration_head": "head",
+                    "asset_count": 0,
+                }
+            ],
+            "deployment_targets": [{"resource_id": "compatible-fixture"}],
+        }
+        for declared, revision, component in zip(spec.predecessors, ("1", "2"), ("api-container", "client-cli"), strict=True)
+    ]
+    if fault is None:
+        prepared = await provider.probe_preflight(SimpleNamespace(repo="fixture/harness"), spec, "e" * 64, sources)
+        assert prepared["inputs"]["source_snapshot_hash"] == "e" * 64
+        assert prepared["inputs"]["specification_digest"] == multi_repository_models().specification_digest(spec)
+        assert json.loads(prepared["inputs"]["source_manifest"])["sources"] == [
+            {
+                "address": source["address"],
+                "repository_id": source["repository_id"],
+                "revision": source["head_sha"],
+                "deployment_receipt_key": source["deployment_receipt_key"],
+                "components": source["components"],
+                "runtime_artifacts": source["runtime_artifacts"],
+                "targets": source["deployment_targets"],
+            }
+            for source in sources
+        ]
+        assert json.loads(prepared["inputs"]["probe_criteria"]) == [item.model_dump(mode="json") for item in spec.criteria]
+        assert prepared["workflow"]["path"] == spec.probe.path
+    else:
+        with pytest.raises(CycleBlockedError, match="probe_"):
+            await provider.probe_preflight(SimpleNamespace(repo="fixture/harness"), spec, "e" * 64, sources)
+
+
 @pytest.mark.parametrize("interrupt", [False, True])
 async def test_repository_collector_binds_distinct_product_sources_and_harness(monkeypatch, interrupt):
     from contextlib import asynccontextmanager
@@ -42,7 +374,6 @@ async def test_repository_collector_binds_distinct_product_sources_and_harness(m
     from src.orchestration import repository_producer_controller as controller_module
     from src.orchestration.evaluation_contract import multi_repository_models, verify_multi_repository_receipt
     from src.orchestration.execution_runner import ObservationKind, OperationIdentity
-    from src.orchestration.repository_evaluation_contract import harness_digest
     from src.orchestration.repository_producer import digest
     from src.orchestration.work_claims import Disposition
     from tests.orchestration.test_multi_repository_evaluation_contract import golden
@@ -54,7 +385,7 @@ async def test_repository_collector_binds_distinct_product_sources_and_harness(m
     specification["harness"].update(
         adapter="engine-repository-evidence-v1",
         operation="collect",
-        harness_digest=harness_digest(),
+        harness_digest="1685f7d60a29195abfef438e060dc8cdf6e1b2afa029be91449ee408b2304d93",
     )
     spec = contract.EvaluationSpecification.model_validate(specification)
     node = SimpleNamespace(org_id="org-fixture", flow_id="flow-fixture", id="eval-node", attempts=1)
@@ -113,7 +444,9 @@ async def test_repository_collector_binds_distinct_product_sources_and_harness(m
         yield db
 
     accepted = (SimpleNamespace(id="accepted-evaluation"), spec, SimpleNamespace(policy_hash="e" * 64))
-    admission = dict(specification_hash=digest(spec.model_dump(mode="json")), source_snapshot_hash=digest(sources), evaluation_policy_hash="e" * 64)
+    pre_probe_admission_hash = "14733118fc6616e500b1de7ecc26d660eef3ec235522a295b6c62cf51cf06d39"
+    assert digest(spec.model_dump(mode="json")) == pre_probe_admission_hash
+    admission = dict(specification_hash=pre_probe_admission_hash, source_snapshot_hash=digest(sources), evaluation_policy_hash="e" * 64)
     state = (node, plan, spec, accepted, admission, sources, SimpleNamespace(repo="fixture/harness"))
     context = SimpleNamespace(
         execution=SimpleNamespace(

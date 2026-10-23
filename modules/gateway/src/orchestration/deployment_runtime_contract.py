@@ -31,6 +31,8 @@ Component = Literal[
     "gateway-backend",
     "gateway-frontend",
     "gateway-migrations",
+    "qualification-api",
+    "qualification-client",
     "tools-facade",
     "tool-adapters",
     "insights",
@@ -128,6 +130,7 @@ class ReleaseArtifact(StrictEvidence):
     product_profile_schema_version: str | None = Field(default=None, pattern=r"^1\.0$")
     migration_head: Name | None = None
     cli_manifest_sha256: Hash | None = None
+    qualification_job: str | None = Field(default=None, pattern=r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
     product_recovery: ProductRecoveryEvidence | None = None
     supervisor_image_digest: Digest | None = None
     manifests_sha256: Hash | None = None
@@ -191,6 +194,18 @@ class ReleaseArtifact(StrictEvidence):
                 raise ValueError("Dev Box release and provider receipt identities differ")
         elif self.dev_box_receipt is not None:
             raise ValueError("Dev Box receipt cannot satisfy another component")
+        elif self.component == "qualification-api":
+            if self.image_digest is None or self.assets or len(self.resource_id.split("/")) != 3:
+                raise ValueError("qualification API requires a pinned image and approved workload target")
+        elif self.component == "qualification-client":
+            if (
+                self.image_digest is None
+                or self.assets
+                or len(self.resource_id.split("/")) != 2
+                or not self.qualification_job
+                or not self.cli_manifest_sha256
+            ):
+                raise ValueError("qualification client requires a pinned image and job execution manifest")
         elif self.component == "gateway-frontend":
             if self.image_digest is not None or "index.html" not in self.assets:
                 raise ValueError("frontend release requires actual build hashes")
@@ -250,6 +265,8 @@ class ReleaseArtifact(StrictEvidence):
                 raise ValueError("insights release requires bounded infrastructure hashes")
         elif self.image_digest is None or self.assets:
             raise ValueError("backend and migration releases require a container digest")
+        if self.component != "qualification-client" and self.qualification_job is not None:
+            raise ValueError("qualification Job identity belongs to client releases only")
         if self.component != "tool-adapters" and (self.adapter_manifest is not None or self.adapter_contract is not None):
             raise ValueError("adapter expected documents belong to tool-adapters releases only")
         if self.component != "tools-platform" and (
@@ -323,6 +340,18 @@ class RuntimeComponent(StrictEvidence):
                 raise ValueError("Dev Box runtime requires a verified host and ready controller")
         elif self.host_image_id is not None or self.host_template_id is not None:
             raise ValueError("EC2 host identity cannot satisfy another component")
+        elif self.component == "qualification-api":
+            if self.image_digest is None or len(self.pod_uids) != 1 or self.migration_head is not None or self.tick_digest is not None:
+                raise ValueError("qualification API requires one observed serving image")
+        elif self.component == "qualification-client":
+            if (
+                self.image_digest is None
+                or len(self.pod_uids) != 1
+                or self.migration_head is not None
+                or self.tick_digest is not None
+                or not self.cli_manifest_sha256
+            ):
+                raise ValueError("qualification client requires one verified completed Job")
         elif self.component == "gateway-frontend":
             if self.asset_count == 0 or self.image_digest is not None:
                 raise ValueError("frontend runtime must verify published build bytes")
@@ -369,8 +398,8 @@ class RuntimeComponent(StrictEvidence):
             and (self.cli_manifest_sha256 is None or self.product_profile_enabled is None or self.product_onboarding_enabled is None)
         ):
             raise ValueError("Product runtime evidence must include both admission flags and the served CLI manifest")
-        if self.component != "gateway-backend" and any(
-            item is not None for item in (self.cli_manifest_sha256, self.product_profile_enabled, self.product_onboarding_enabled)
+        if (self.component not in {"gateway-backend", "qualification-client"} and self.cli_manifest_sha256 is not None) or (
+            self.component != "gateway-backend" and any(item is not None for item in (self.product_profile_enabled, self.product_onboarding_enabled))
         ):
             raise ValueError("Product runtime evidence belongs to the Gateway backend")
         if self.component == "gateway-backend" and self.tick_digest != self.image_digest:

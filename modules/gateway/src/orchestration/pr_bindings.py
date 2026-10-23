@@ -348,6 +348,33 @@ async def continuation_binding_hold(
     from .accepted_node import accepted_node_contract, requires_verified_repository_connection
 
     requires_connection = await requires_verified_repository_connection(session, node)
+    from .evaluation_correction_state import validate_correction
+    from .repository_binding import RepositoryBindingError, resolve_story_repository
+    from .review_cycle import CycleBlockedError
+
+    try:
+        correction = await validate_correction(session, node)
+        if correction is not None and (source := correction.detail.get("source_authorization")) is not None:
+            if (current.repo, current.provider_repository_id, current.installation_id) != (
+                source["repository"],
+                source["provider_repository_id"],
+                source["installation_id"],
+            ):
+                return "bound_pr_or_scope_changed"
+            verified = await resolve_story_repository(
+                session,
+                tenant_id=node.org_id,
+                name=source["repository"],
+                repository_id=source["provider_repository_id"],
+                installation_id=source["installation_id"],
+                issue=int(node.issue_ref),
+                operation="dispatch",
+            )
+            if (verified.repository_id, verified.installation_id) != (source["provider_repository_id"], source["installation_id"]):
+                return "repository_connection_unavailable"
+            return None
+    except (CycleBlockedError, RepositoryBindingError, KeyError, TypeError, ValueError):
+        return "repository_connection_unavailable"
     if not node.repository_identity and not requires_connection:
         return None
 
@@ -524,6 +551,21 @@ async def resolve_registration_target(
                 BindingRefusal.NOT_A_STORY,
                 f"Run {asserted} belongs to a {node.kind} node; only story nodes carry implementation pull requests.",
             )
+
+        from .evaluation_correction_state import validate_correction
+        from .review_cycle import CycleBlockedError
+
+        try:
+            correction = await validate_correction(session, node)
+        except (CycleBlockedError, KeyError, TypeError, ValueError) as exc:
+            raise BindingError(BindingRefusal.REPOSITORY_MISMATCH, "The correction source authority changed.") from exc
+        if correction is not None and (source := correction.detail.get("source_authorization")) is not None:
+            if (dispatch.get("repo"), dispatch.get("provider_repository_id"), dispatch.get("installation_id")) != (
+                source["repository"],
+                source["provider_repository_id"],
+                source["installation_id"],
+            ):
+                raise BindingError(BindingRefusal.REPOSITORY_MISMATCH, "The correction dispatch differs from its affected source.")
 
         # Accepted story dispatches freeze the installation and immutable repository
         # identity. Legacy dispatches retain the single-installation resolver.

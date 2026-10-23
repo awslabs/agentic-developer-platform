@@ -48,9 +48,15 @@ OBSERVATION_TIMEOUT_SECONDS = 15
 def repository_mode_supported(spec):
     return (
         spec.evidence_schema == "multi-repository-evaluation/v1"
-        and spec.mode == "repository"
-        and spec.harness.adapter == "engine-repository-evidence-v1"
-        and spec.harness.operation == "collect"
+        and (
+            (spec.mode == "repository" and spec.harness.adapter == "engine-repository-evidence-v1" and spec.harness.operation == "collect")
+            or (
+                spec.mode == "deployed"
+                and spec.probe is not None
+                and spec.harness.adapter == "engine-github-actions-probe-v1"
+                and spec.harness.operation == "probe"
+            )
+        )
         and spec.harness.harness_digest == harness_digest()
     )
 
@@ -62,6 +68,24 @@ def scoped_binding(org_id, verified):
         repo=verified.full_name,
         provider_repository_id=verified.repository_id,
     )
+
+
+def deployed_target_contract(sources, environment):
+    """Compare proven physical targets with the one accepted runtime contract."""
+    require(environment is not None, "predecessor_target_contract_missing")
+    targets = {}
+    for source in sources:
+        for target in source.get("deployment_targets", []):
+            require(
+                target.get("evidence", {}).get("source") == "registered-aws-role:" + environment.connection_id,
+                f"predecessor_target_unverified:{source['address']}",
+            )
+            identity = {key: target.get(key) for key in ("provider", "account_id", "region", "resource_kind", "resource_id")}
+            require(all(identity.values()), f"predecessor_target_incomplete:{source['address']}")
+            targets[canonical(identity)] = identity
+        require(source.get("deployment_targets"), f"predecessor_target_missing:{source['address']}")
+    document = {"runtime_contract": environment.runtime_contract, "targets": [targets[key] for key in sorted(targets)]}
+    require(hashlib.sha256(canonical(document).encode()).hexdigest() == environment.target_contract_hash, "predecessor_target_contract_mismatch")
 
 
 class RepositoryEvaluationReceipt(Contract):
@@ -105,7 +129,109 @@ class RepositoryEvaluationReceipt(Contract):
         return self
 
 
-async def sources_for(session, node, plan, spec, *, lock=False, preview_gate_id=None):
+def verify_refreshed_deployment(original, renewed, data):
+    from .repository_producer import digest
+
+    old = original.model_dump(mode="json")
+    fresh = renewed.model_dump(mode="json")
+    for key in ("operation_key", "components", "observed_at", "valid_until"):
+        old.pop(key)
+        fresh.pop(key)
+
+    def component_identity(component):
+        return component.model_dump(exclude={"observed_at", "evidence_ref", "pod_uids"})
+
+    require(
+        fresh == old
+        and data.get("original_operation_key") == original.operation_key
+        and data.get("original_digest") == digest(original.model_dump(mode="json"))
+        and sorted(map(component_identity, renewed.components), key=str) == sorted(map(component_identity, original.components), key=str),
+        "evaluation_source_refresh_scope_changed",
+    )
+
+
+async def correction_source_refresh(session, node, plan, parent, address, correction_key=None, *, receipt_keys=()):
+    from .deployment_runtime_contract import DeploymentReceipt
+    from .evaluation_correction_state import CORRECTION_KIND
+
+    rows = list(
+        await session.execute(
+            select(OrchestrationAction, OrchestrationExecution)
+            .join(OrchestrationExecution, OrchestrationExecution.id == OrchestrationAction.execution_id)
+            .where(
+                OrchestrationAction.org_id == node.org_id,
+                OrchestrationAction.kind == "multi_repository_source_refresh",
+                OrchestrationExecution.org_id == node.org_id,
+                OrchestrationExecution.flow_id == node.flow_id,
+                OrchestrationExecution.node_id == node.id,
+            )
+            .order_by(OrchestrationAction.created_at.desc())
+            .limit(101)
+        )
+    )
+    require(len(rows) <= 100, "evaluation_source_refresh_history_limit")
+    for action, execution in rows:
+        data = action.detail or {}
+        if data.get("source_node_id") != parent.id:
+            continue
+        if correction_key is not None and data.get("correction_operation_key") != correction_key:
+            continue
+        if receipt_keys and action.operation_key not in receipt_keys:
+            continue
+        require(
+            action.status == "succeeded"
+            and action.receipt_ref == action.operation_key
+            and execution.cycle <= node.attempts
+            and execution.accepted_plan_version == plan.version
+            and data.get("source_address") == address
+            and data.get("product_id") == plan.plan_document.get("product_id")
+            and data.get("flow_id") == node.flow_id
+            and data.get("accepted_plan_hash") == plan.plan_hash,
+            "evaluation_source_refresh_scope_changed",
+        )
+        try:
+            receipt = DeploymentReceipt.model_validate(data["deployment_receipt"])
+        except (ValueError, KeyError, TypeError):
+            raise CycleBlockedError("repository_evaluation_source_refresh_unverifiable") from None
+        require(receipt.operation_key == action.operation_key, "evaluation_source_refresh_scope_changed")
+        owner = await session.scalar(
+            select(OrchestrationAction)
+            .join(OrchestrationExecution, OrchestrationExecution.id == OrchestrationAction.execution_id)
+            .where(
+                OrchestrationAction.org_id == node.org_id,
+                OrchestrationAction.kind == CORRECTION_KIND,
+                OrchestrationAction.status == "succeeded",
+                OrchestrationAction.operation_key == data["correction_operation_key"],
+                OrchestrationExecution.node_id == node.id,
+            )
+        )
+        require(
+            owner is not None
+            and owner.execution_id == execution.id
+            and owner.detail["source_authorization"]["product_id"] == data["product_id"]
+            and owner.detail["source_authorization"]["flow_id"] == data["flow_id"]
+            and owner.detail["source_authorization"]["address"] != address,
+            "evaluation_source_refresh_correction_changed",
+        )
+        return receipt, data
+    return None
+
+
+async def verify_original_after_refresh(session, node, plan, parent, address, failed_source, failed_at, original):
+    require(
+        failed_source["node_id"] == parent.id and failed_source["deployed_revision"] == original.actual_revision,
+        "evaluation_source_refresh_original_changed",
+    )
+    if failed_source["deployment_receipt_key"] == original.operation_key:
+        return
+    previous = await correction_source_refresh(session, node, plan, parent, address, receipt_keys=(failed_source["deployment_receipt_key"],))
+    require(previous is not None, "evaluation_source_refresh_original_changed")
+    proof, data = previous
+    verify_refreshed_deployment(original, proof, data)
+    require(proof.observed_at <= failed_at < proof.valid_until, "evaluation_source_refresh_original_changed")
+
+
+async def sources_for(session, node, plan, spec, *, lock=False, preview_gate_id=None, observed_at=None, correction=None):
     multi = spec.evidence_schema == "multi-repository-evaluation/v1"
     query = (
         select(OrchestrationNode)
@@ -138,6 +264,41 @@ async def sources_for(session, node, plan, spec, *, lock=False, preview_gate_id=
     sources = []
     for expected in spec.predecessors:
         parent = stories[expected.address]
+        if correction is not None and expected.address == correction[0]:
+            require(multi and spec.mode == "deployed", "evaluation_correction_source_mode_changed")
+            parent = correction[1]
+        if multi and spec.mode == "deployed":
+            require(expected.evidence_kind == "deployment", f"predecessor_deployment_required:{expected.address}")
+            require(parent.provider_repository_id == expected.repository_id, "predecessor_repository_changed")
+            source = await deployment_source(
+                session,
+                node=node,
+                parent=parent,
+                plan=plan,
+                spec=spec,
+                expected=expected,
+                observed_at=observed_at,
+                allow_updated_receipts=correction is not None,
+                refresh=(
+                    await correction_source_refresh(
+                        session,
+                        node,
+                        plan,
+                        parent,
+                        expected.address,
+                        correction[2] if correction is not None and len(correction) > 2 else None,
+                        receipt_keys=spec.environment.deployment_receipt_keys if observed_at is not None else (),
+                    )
+                    if (
+                        (correction is not None and len(correction) > 2 and expected.address != correction[0])
+                        or (node.attempts > 1 and observed_at is not None)
+                    )
+                    else None
+                ),
+            )
+            source["repository_id"] = expected.repository_id
+            sources.append(source)
+            continue
         binding = await active_binding_for_node(session, org_id=node.org_id, node_id=parent.id, attempt=parent.attempts)
         if binding is None and await _operations_story(session, parent):
             require(not multi or expected.evidence_kind == "deployment", "predecessor_evidence_kind_changed")
@@ -256,10 +417,10 @@ async def sources_for(session, node, plan, spec, *, lock=False, preview_gate_id=
     return sources
 
 
-async def multi_repository_sources(session, node, plan, spec, *, lock=False):
+async def multi_repository_sources(session, node, plan, spec, *, lock=False, observed_at=None, correction=None):
     from .repository_binding import RepositoryBindingError, resolve_story_repository
 
-    require(spec.mode == "repository", "evaluation_mode_unavailable")
+    require(spec.mode in {"repository", "deployed"}, "evaluation_mode_unavailable")
     flow = await session.get(OrchestrationFlow, node.flow_id)
     require(
         flow is not None and flow.org_id == node.org_id and flow.product_id is not None and flow.product_id == plan.plan_document.get("product_id"),
@@ -271,15 +432,61 @@ async def multi_repository_sources(session, node, plan, spec, *, lock=False):
         and (node.repository_connection or {}).get("installation_id") == spec.harness.installation_id,
         "harness_binding_changed",
     )
-    sources = await sources_for(session, node, plan, spec, lock=lock)
+    if correction is None and spec.mode == "deployed" and node.attempts > 1:
+        from .evaluation_correction_state import retest_deployment
+
+        retests = list(
+            await session.scalars(
+                select(OrchestrationAction)
+                .join(OrchestrationExecution, OrchestrationExecution.id == OrchestrationAction.execution_id)
+                .where(
+                    OrchestrationAction.org_id == node.org_id,
+                    OrchestrationAction.kind == "multi_repository_context",
+                    OrchestrationAction.status == "succeeded",
+                    OrchestrationExecution.org_id == node.org_id,
+                    OrchestrationExecution.node_id == node.id,
+                    OrchestrationExecution.cycle == node.attempts,
+                )
+                .limit(2)
+            )
+        )
+        require(len(retests) <= 1, "evaluation_retest_context_ambiguous")
+        if retests and retests[0].detail.get("correction_operation_key"):
+            deployed = await retest_deployment(session, node, retests[0], plan.version)
+            correction = (
+                retests[0].detail["affected_source_address"],
+                deployed[1],
+                retests[0].detail["correction_operation_key"],
+            )
+    sources = await sources_for(session, node, plan, spec, lock=lock, observed_at=observed_at, correction=correction)
+    if spec.mode == "deployed":
+        require(
+            spec.environment is not None
+            and sorted(source["deployment_receipt_key"] for source in sources) == sorted(spec.environment.deployment_receipt_keys),
+            "predecessor_deployment_set_mismatch",
+        )
+        deployed_target_contract(sources, spec.environment)
+        if spec.probe is not None:
+            require(
+                all(
+                    (target.get("account_id"), target.get("region")) == (spec.probe.account_id, spec.probe.region)
+                    for source in sources
+                    for target in source["deployment_targets"]
+                ),
+                "predecessor_probe_target_mismatch",
+            )
     missing = next((item.address for item in spec.predecessors if item.address not in {source["address"] for source in sources}), None)
     require(missing is None, f"repository_evaluation_source_missing:{missing}")
     require(len(sources) == len(spec.predecessors), "predecessor_set_changed")
     bindings = {}
     for source, expected in zip(sources, spec.predecessors):
         require(source.get("repository_id") == expected.repository_id, "predecessor_repository_changed")
-        parent = await session.get(OrchestrationNode, source["node_id"])
+        parent = (
+            correction[1] if correction is not None and correction[0] == expected.address else await session.get(OrchestrationNode, source["node_id"])
+        )
         require(parent is not None and parent.org_id == node.org_id and parent.flow_id == node.flow_id, "source_flow_changed")
+        if correction is not None and correction[0] == expected.address:
+            require(parent.id == source["node_id"], "evaluation_correction_source_changed")
         require(parent.issue_ref is not None and parent.issue_ref.isdecimal(), "predecessor_issue_missing")
         try:
             binding = await resolve_story_repository(
@@ -398,7 +605,7 @@ async def _operations_story(session, parent):
     return executor is not None and executor.role == "operate"
 
 
-async def deployment_source(session, *, node, parent, plan, spec, expected):
+async def deployment_source(session, *, node, parent, plan, spec, expected, observed_at=None, allow_updated_receipts=False, refresh=None):
     """The source an operations predecessor contributes: its runtime-verified deployment.
 
     Mirrors the merge-receipt path: the parent's current cycle must hold exactly one
@@ -410,6 +617,7 @@ async def deployment_source(session, *, node, parent, plan, spec, expected):
     """
     from pydantic import ValidationError
 
+    from .deployment_controller import RECEIPT_LIFETIME
     from .deployment_runtime_contract import DeploymentReceipt
 
     rows = list(
@@ -439,6 +647,8 @@ async def deployment_source(session, *, node, parent, plan, spec, expected):
             receipt = DeploymentReceipt.model_validate(raw)
         except ValidationError:
             continue
+        if not receipt.delivery_complete:
+            continue
         require(
             action.receipt_ref == action.operation_key
             and receipt.org_id == node.org_id
@@ -457,8 +667,24 @@ async def deployment_source(session, *, node, parent, plan, spec, expected):
         )
         receipts.append(receipt)
     require(receipts, "predecessor_deployment_receipt_missing")
+    if observed_at is not None:
+        keys = {refresh[1]["original_operation_key"]} if refresh is not None else set(spec.environment.deployment_receipt_keys)
+        receipts = [receipt for receipt in receipts if receipt.operation_key in keys]
+        require(len(receipts) == 1, "predecessor_deployment_set_mismatch")
     require(len({(item.repo, item.actual_revision) for item in receipts}) == 1, "predecessor_deployment_receipt_ambiguous")
     receipt = max(receipts, key=lambda item: item.observed_at)
+    if refresh is not None:
+        renewed, data = refresh
+        verify_refreshed_deployment(receipt, renewed, data)
+        receipt = renewed
+    if spec.evidence_schema == "multi-repository-evaluation/v1" and spec.mode == "deployed":
+        require(
+            receipt.observed_at <= (observed_at or datetime.now(UTC)) < receipt.valid_until
+            and receipt.valid_until - receipt.observed_at <= RECEIPT_LIFETIME,
+            "predecessor_deployment_expired",
+        )
+        if not allow_updated_receipts:
+            require(receipt.operation_key in spec.environment.deployment_receipt_keys, "predecessor_deployment_set_mismatch")
     expected_repo = parent.repository_identity if spec.evidence_schema == "multi-repository-evaluation/v1" else spec.runner.repository
     require(receipt.repo == expected_repo, "predecessor_repository_changed")
     artifact_target = {}
@@ -501,6 +727,25 @@ async def deployment_source(session, *, node, parent, plan, spec, expected):
         ).model_dump()
     return dict(
         **artifact_target,
+        **(
+            {
+                "deployment_targets": receipt.targets,
+                "runtime_artifacts": [
+                    {
+                        "component": component.component,
+                        "actual_revision": component.actual_revision,
+                        "artifact_hash": component.artifact_hash,
+                        "image_digest": component.image_digest,
+                        "tick_digest": component.tick_digest,
+                        "migration_head": component.migration_head,
+                        "asset_count": component.asset_count,
+                    }
+                    for component in receipt.components
+                ],
+            }
+            if spec.evidence_schema == "multi-repository-evaluation/v1" and spec.mode == "deployed"
+            else {}
+        ),
         **({"issue_number": int(parent.issue_ref)} if getattr(spec, "qualification", None) is not None and str(parent.issue_ref).isdigit() else {}),
         address=expected.address,
         node_id=parent.id,

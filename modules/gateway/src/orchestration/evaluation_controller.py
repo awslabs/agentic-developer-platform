@@ -515,6 +515,17 @@ class EvaluationController:
 
                 if not repository_mode_supported(accepted[1]):
                     raise CycleBlockedError("evaluation_adapter_unavailable")
+                async with self.services.factory() as session:
+                    failed = await session.scalar(
+                        select(OrchestrationAction).where(
+                            OrchestrationAction.org_id == context.identity.org_id,
+                            OrchestrationAction.execution_id == context.execution.id,
+                            OrchestrationAction.kind == "multi_repository_context",
+                            OrchestrationAction.status == "succeeded",
+                        )
+                    )
+                if failed is not None and (failed.detail or {}).get("failed_probe"):
+                    return await self.services.correction_service().observe(context)
                 return await self.repository_producer.observe(context)
             if accepted is not None and getattr(accepted[1], "producer", None) is not None:
                 return await self.repository_producer.observe(context)
@@ -530,9 +541,9 @@ class EvaluationController:
 
     async def perform(self, context, effect):
         from .evaluation_correction_state import CORRECTION_KIND
-        from .repository_producer import CLI_PRODUCER_KIND, PRODUCER_KIND
+        from .repository_producer import CLI_PRODUCER_KIND, MULTI_PROBE_KIND, PRODUCER_KIND
 
-        if effect.intent.kind in {PRODUCER_KIND, CLI_PRODUCER_KIND}:
+        if effect.intent.kind in {PRODUCER_KIND, CLI_PRODUCER_KIND, MULTI_PROBE_KIND}:
             return await self.repository_producer.perform(context, effect)
         require(effect.intent.kind == CORRECTION_KIND, "evaluation_effect_unsupported")
         return await self.services.correction_service().perform(context, effect)
