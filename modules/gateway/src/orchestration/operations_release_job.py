@@ -97,7 +97,16 @@ class NativeReleaseJob:
             action = actions[0]
             if started_at is not None:
                 candidate = await session.get(OrchestrationExecution, action.execution_id)
-                node_anchor = await session.get(OrchestrationNode, candidate.node_id) if candidate is not None else None
+                # Canonical lock order is node -> flow/claim/plan -> execution -> action, as
+                # the result observer and the worker write path take it. Anchoring the node
+                # FOR UPDATE before the authority read keeps this guard from inverting
+                # against that observer; every binding below is still revalidated under the
+                # same locks.
+                node_anchor = (
+                    await session.get(OrchestrationNode, candidate.node_id, with_for_update=True, populate_existing=True)
+                    if candidate is not None
+                    else None
+                )
                 require(
                     candidate is not None
                     and node_anchor is not None
@@ -584,6 +593,14 @@ class NativeReleaseJob:
                 current.row.claim_id,
                 current.row.claim_generation,
             )
+            # Canonical lock order is node -> flow/claim/plan -> execution, as the result
+            # observer takes it. Anchor the node FOR UPDATE before the authority read and
+            # the execution lock so this recovery cannot invert against that observer; the
+            # anchored owner is compared against the immutable identity captured above and
+            # every later binding is still revalidated under the same locks.
+            anchor = await session.get(OrchestrationNode, current.node.id, with_for_update=True, populate_existing=True)
+            if anchor is None or anchor.org_id != identity.org_id or anchor.flow_id != current.row.flow_id:
+                raise CycleBlockedError("operations_release_recovery_authority_changed")
             if await _live_authority_conflict(session, identity, flow_id=current.node.flow_id) is not None:
                 raise CycleBlockedError("operations_release_recovery_authority_changed")
             row = await session.get(OrchestrationExecution, execution_id, with_for_update=True, populate_existing=True)
