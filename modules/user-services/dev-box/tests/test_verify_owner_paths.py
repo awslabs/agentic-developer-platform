@@ -45,6 +45,8 @@ class Gateway:
         if path.rsplit('/', 1)[-1] in ('stop', 'replace', 'start') and method == 'POST':
             action = path.rsplit('/', 1)[-1]
             assert headers and headers['Idempotency-Key']
+            # A Replace with a JSON body is a snapshot restore and needs snapshot_id (#8670); plain actions send none.
+            assert body is None, (action, body)
             # Live behaviour (dev 2026-10-23): a Replace of a stopped box yields a *stopped* machine.
             self.state = 'running' if action == 'start' else 'stopped'
             if action == 'replace':

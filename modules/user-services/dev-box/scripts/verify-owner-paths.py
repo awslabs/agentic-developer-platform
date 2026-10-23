@@ -46,7 +46,9 @@ def operation(http, box_id, action, wait):
     deadline = time.monotonic() + 300
     while True:
         try:
-            _, accepted = http('POST', f'/cloud-desktops/{box_id}/{action}', {}, {'Idempotency-Key': str(uuid.uuid4())})
+            # No JSON body: since #8670 a Replace *with* a body is a restore and requires `snapshot_id`
+            # (dev 2026-10-23 22:15: `{}` was refused with 422); the plain owner actions send none.
+            _, accepted = http('POST', f'/cloud-desktops/{box_id}/{action}', None, {'Idempotency-Key': str(uuid.uuid4())})
             break
         except _base.ApiError as error:
             if action != 'replace' or error.status != 409 or time.monotonic() >= deadline:
