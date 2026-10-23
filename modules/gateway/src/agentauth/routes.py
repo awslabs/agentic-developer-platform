@@ -180,16 +180,14 @@ class AgentRuntime:
         from src.agentauth.coordinator import bind_coordinator, resolve_coordinator_assignment
         from src.shared.database import get_session_factory
 
-        config = os.environ if self.env is None else self.env
-        repo = config.get("BG_ORCH_DISPATCH_REPO", "")
-        if grant.authority.kind != AUTHORITY_GITHUB_EVENT or not repo:
+        if grant.authority.kind != AUTHORITY_GITHUB_EVENT:
             return record, grant
         execution = await run_in_threadpool(self.store._read, f"TENANT#{record.tenant_id}", f"EXEC#{record.invocation_id}")
         if not execution or execution.get("persona", {}).get("S") not in {"operations", "aidlc"}:
             return record, grant
         try:
             async with get_session_factory()() as session:
-                assignment = await resolve_coordinator_assignment(session=session, execution=execution, grant=grant, configured_repo=repo)
+                assignment = await resolve_coordinator_assignment(session=session, execution=execution, grant=grant)
                 if assignment is None:
                     return record, grant
                 await run_in_threadpool(bind_coordinator, store=self.store, record=record, grant=grant, assignment=assignment)
@@ -231,14 +229,12 @@ class AgentRuntime:
             return False
         try:
             async with get_session_factory()() as session:
-                config = os.environ if self.env is None else self.env
                 return await resolve_repository_fan_out(
                     session=session,
                     execution=execution,
                     grant=grant,
                     target_repo=body.target.repo,
                     target_issue=body.target.issue,
-                    orchestration_repo=config.get("BG_ORCH_DISPATCH_REPO", ""),
                 )
         except Exception:
             return False
@@ -262,28 +258,24 @@ class AgentRuntime:
         from src.agentauth.graph_dispatch import dispatch_graph
         from src.shared.database import get_session_factory
 
-        config = os.environ if self.env is None else self.env
         return await dispatch_graph(
             service=self.dispatcher,
             session_factory=get_session_factory(),
             body=body,
             credential_token=credential_token,
             workload_binding=context[0].uid,
-            configured_repo=config.get("BG_ORCH_DISPATCH_REPO", ""),
         )
 
     async def bind_wave(self, body, credential_token, workload_token, *, context):
         from src.agentauth.waves import register_wave
         from src.shared.database import get_session_factory
 
-        config = os.environ if self.env is None else self.env
         return await register_wave(
             service=self.dispatcher,
             session_factory=get_session_factory(),
             body=body,
             credential_token=credential_token,
             workload_binding=context[0].uid,
-            configured_repo=config.get("BG_ORCH_DISPATCH_REPO", ""),
         )
 
     async def revalidate(self, body, credential_token, workload_token, *, context):

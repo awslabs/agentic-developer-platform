@@ -464,6 +464,8 @@ class TestOrchestrationRouterIsOperatorPlane:
             # escalation the sibling guard below exists to stop.
             ("/orchestration/flows", "GET"): "Permission.USAGE_READ",
             ("/orchestration/flows/{flow_id}/amendments", "POST"): "Permission.PLAN_APPROVE",
+            ("/orchestration/flows/{flow_id}/legacy-migration", "GET"): "Permission.PLAN_APPROVE",
+            ("/orchestration/flows/{flow_id}/legacy-migration", "POST"): "Permission.PLAN_APPROVE",
             ("/orchestration/flows/{flow_id}/draft/preview", "POST"): "Permission.PLAN_APPROVE",
             ("/orchestration/flows/{flow_id}/draft/revise", "POST"): "Permission.PLAN_APPROVE",
             ("/orchestration/flows/{flow_id}/plans", "GET"): "Permission.PLAN_APPROVE",

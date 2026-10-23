@@ -197,7 +197,7 @@ async def _wave_has_ready_story(session, *, grant, nodes):
     return False
 
 
-async def _lock_assignment(session, *, grant, issue, repo, configured_repo):
+async def _lock_assignment(session, *, grant, issue, repo):
     flow = (
         await session.execute(
             select(OrchestrationFlow)
@@ -227,6 +227,8 @@ async def _lock_assignment(session, *, grant, issue, repo, configured_repo):
     if qualified:
         from src.orchestration.accepted_node import accepted_node_contract
 
+        if len(qualified) != len(nodes):
+            raise BootstrapRefusedError("no unique eligible story assignment")
         matching = [node for node in qualified if node.repository_identity == repo]
         if len(matching) != 1:
             raise BootstrapRefusedError("no unique eligible story assignment")
@@ -242,12 +244,10 @@ async def _lock_assignment(session, *, grant, issue, repo, configured_repo):
         ):
             raise BootstrapRefusedError("accepted story repository changed")
         return flow, matching[0]
-    if len(nodes) != 1 or repo != configured_repo:
-        raise BootstrapRefusedError("no unique eligible story assignment")
-    return flow, nodes[0]
+    raise BootstrapRefusedError("no unique eligible story assignment")
 
 
-async def dispatch_graph(*, service, session_factory, body, credential_token, workload_binding, configured_repo):
+async def dispatch_graph(*, service, session_factory, body, credential_token, workload_binding):
     caller = service.policy.resolve_caller(credential_token)
     grant = await run_in_threadpool(
         service.store.live_grant, invocation_id=caller.invocation_id, tenant_id=caller.tenant_id, attempt=caller.attempt, now=service.now()
@@ -276,11 +276,11 @@ async def dispatch_graph(*, service, session_factory, body, credential_token, wo
             if coordinates:
                 receipt_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"adp-wave-launch:{grant.tenant_id}:{mapping['receipt_id']}"))
         elif body.persona in {"developer", "reviewer"}:
-            flow, node = await _lock_assignment(session, grant=grant, issue=body.target.issue, repo=body.target.repo, configured_repo=configured_repo)
+            flow, node = await _lock_assignment(session, grant=grant, issue=body.target.issue, repo=body.target.repo)
         else:
             raise BootstrapRefusedError("unsupported workflow persona")
-        if not node.repository_identity and body.target.repo != configured_repo and not (mapping and mapping.get("provider_repository_id")):
-            raise BootstrapRefusedError("workflow repository is not configured for this dispatch")
+        if not node.repository_identity and not (mapping and mapping.get("provider_repository_id")):
+            raise BootstrapRefusedError("workflow repository identity is unresolved")
         if node.repository_identity and node.repository_identity != body.target.repo:
             raise BootstrapRefusedError("wave repository does not match accepted assignment")
         from src.orchestration.policy_admission import load_in_force_policy
@@ -457,7 +457,7 @@ async def dispatch_graph(*, service, session_factory, body, credential_token, wo
             elif not coordinates and not await _predecessors_passed(session, grant=grant, node=loaded[3]):
                 raise BootstrapRefusedError("workflow predecessor or gate is not satisfied")
         else:
-            _, node = await _lock_assignment(session, grant=grant, issue=body.target.issue, repo=body.target.repo, configured_repo=configured_repo)
+            _, node = await _lock_assignment(session, grant=grant, issue=body.target.issue, repo=body.target.repo)
             if not await _predecessors_passed(session, grant=grant, node=node):
                 raise BootstrapRefusedError("workflow predecessor or gate is not satisfied")
         execution = await run_in_threadpool(service.store._read, f"TENANT#{caller.tenant_id}", f"EXEC#{command['invocation_id']['S']}")

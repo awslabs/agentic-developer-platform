@@ -153,11 +153,6 @@ _FLOW_RE = re.compile(r"<!--\s*aidlc-tracker-flow:\s*([A-Za-z0-9-]{1,64})\s*-->"
 # story out of the three-place parity contract in `test_feature_flag_parity.py`.
 FEATURE_FLAG_ENV = "FEATURE_ORCHESTRATION_ENGINE_ENABLED"
 
-# The repository the engine delivers into, same variable `dispatch_pass` reads.
-# `OrchestrationNode` carries no repository column, so there is no per-node
-# alternative to read instead.
-REPO_ENV = "BG_ORCH_DISPATCH_REPO"
-
 # Flows projected per invocation. Bounds one very large tenant's cost so it cannot
 # starve every other tenant's projection, following `_ITEM_BACKSTOP` in `tick.py`.
 # Hitting it sets `capped`, which is logged — "we ran out of budget" must never read
@@ -407,7 +402,7 @@ class TrackerProjectionConfig:
 
         return cls(
             enabled=enabled,
-            repo=(os.environ.get(REPO_ENV) or "").strip(),
+            repo="",
             max_flows_per_pass=cap,
         )
 

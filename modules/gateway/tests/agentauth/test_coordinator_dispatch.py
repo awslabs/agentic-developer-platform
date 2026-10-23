@@ -126,6 +126,12 @@ async def _accept(ctx, policy=None, *, addresses=None, version=1):
     async with ctx.session_factory() as db:
         if await db.scalar(select(TenantMembership).where(TenantMembership.user_id == "human")) is None:
             db.add(TenantMembership(user_id="human", tenant_id="tenant", role="org_admin"))
+        previous = await db.scalar(
+            select(OrchestrationAcceptedPlan).where(
+                OrchestrationAcceptedPlan.flow_id == ctx.flow.id, OrchestrationAcceptedPlan.superseded_at.is_(None)
+            )
+        )
+        accepted_nodes = (previous.plan_document or {}).get("nodes", []) if previous else []
         # Exactly one plan is ever in force. An amendment supersedes its predecessor,
         # which is what `load_in_force_policy` reads, so a test that added a version
         # without superseding would be asserting against a state acceptance cannot
@@ -145,16 +151,34 @@ async def _accept(ctx, policy=None, *, addresses=None, version=1):
                 **document["coordination"],
                 "assigned_node_addresses": addresses if addresses is not None else [graph_address(evaluation, flow_slug=ctx.flow.slug)],
             }
-        db.add(
-            OrchestrationAcceptedPlan(
-                org_id="tenant",
-                flow_id=ctx.flow.id,
-                version=version,
-                accepted_by_decision_id=ctx.approval.id,
-                plan_hash=f"coordinator-policy-v{version}",
-                plan_document={"flow_slug": ctx.flow.slug, "execution_policy": document},
-            )
+        saved = await db.scalar(
+            select(OrchestrationAcceptedPlan).where(OrchestrationAcceptedPlan.flow_id == ctx.flow.id, OrchestrationAcceptedPlan.version == version)
         )
+        if saved is not None:
+            saved.plan_document = {
+                "flow_slug": ctx.flow.slug,
+                "execution_policy": document,
+                "origin_ref": ctx.flow.origin_ref,
+                "nodes": accepted_nodes,
+            }
+            saved.plan_hash = f"coordinator-policy-v{version}"
+            saved.superseded_at = None
+        else:
+            db.add(
+                OrchestrationAcceptedPlan(
+                    org_id="tenant",
+                    flow_id=ctx.flow.id,
+                    version=version,
+                    accepted_by_decision_id=ctx.approval.id,
+                    plan_hash=f"coordinator-policy-v{version}",
+                    plan_document={
+                        "flow_slug": ctx.flow.slug,
+                        "execution_policy": document,
+                        "origin_ref": ctx.flow.origin_ref,
+                        "nodes": accepted_nodes,
+                    },
+                )
+            )
         await db.commit()
     return policy
 

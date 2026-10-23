@@ -755,7 +755,6 @@ module "orchestration_tick" {
   # ARN/URL variables rather than by a resource address.
   agent_submit_queue_arn = var.orchestration_agent_authority_enabled || try(local.worker_runtime_wiring.shared_run_reporting_enabled, false) ? local.worker_queue_arn : var.orchestration_dispatch_queue_arn
   agent_submit_queue_url = var.orchestration_agent_authority_enabled || try(local.worker_runtime_wiring.shared_run_reporting_enabled, false) ? local.worker_queue_url : var.orchestration_dispatch_queue_url
-  dispatch_repo          = var.orchestration_dispatch_repo
   dispatch_max_per_tick  = var.orchestration_dispatch_max_per_tick
 
   # Issue #4527: the GitHub engine-command bridge. The webhook Lambda marks an
@@ -1357,4 +1356,3 @@ module "github_auth_broker" {
 
   depends_on = [module.cognito, module.cloudfront]
 }
-

@@ -506,7 +506,6 @@ data:
   AGENT_DISPATCH_QUEUE_URL: "__AGENT_DISPATCH_QUEUE_URL__"
   # Same queue; this URL does not enable the unrelated legacy migration gate.
   ADP_RUN_TASK_QUEUE_URL: "__AGENT_DISPATCH_QUEUE_URL__"
-  BG_ORCH_DISPATCH_REPO: "__BG_ORCH_DISPATCH_REPO__"
   AGENT_WORKER_IMAGE_DIGESTS: "__AGENT_WORKER_IMAGE_DIGESTS__"
   AGENT_CONTROL_ENVELOPE_KEY_ID: "__AGENT_AUTHORITY_KEY_ID__"
   # Disabled until the original worker principal is isolated from all platform

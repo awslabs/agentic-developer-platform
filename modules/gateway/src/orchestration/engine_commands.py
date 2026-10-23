@@ -251,14 +251,6 @@ ENGINE_COMMAND_INDEX = "engine-command-index"
 # point the bridge at a different one from the UI that renders its rows.
 TABLE_ENV = "WEBHOOK_EVENTS_TABLE"
 
-# Issue #4529: the repository an authoring run works in. The SAME variable
-# `dispatch_pass` reads (`DispatchPassConfig.repo`), deliberately re-declared rather
-# than imported: an authoring run is engine work and must land where the engine
-# dispatches, and a second variable could point replan authoring at a repository the
-# engine cannot otherwise reach. Unset means no authoring job can be addressed, which
-# is reported to the commenter as retryable rather than as a successful replan.
-REPO_ENV = "BG_ORCH_DISPATCH_REPO"
-
 # Per-pass cap. A bound on how much a single wake will do, so a burst of comments
 # (or a stuck marker) cannot turn one tick into an unbounded run of GitHub API
 # calls. Work is delayed to the next wake, never dropped.
@@ -1001,7 +993,7 @@ async def _queue_authoring(
     and the correct outcome is a retryable reply rather than a rolled-back decision:
 
     * no `source` (the caller could not resolve repo/issue/installation),
-    * dispatch is unconfigured (no repository configured for the engine),
+    * the verified command source has no repository,
     * an author is already bound (a duplicated delivery — one human ask, one author).
 
     An unexpected failure is also None-and-logged, for the same reason: a bug here
@@ -1013,8 +1005,7 @@ async def _queue_authoring(
     repository_id = source[3] if len(source) == 4 else None
     if not repo:
         logger.warning(
-            "orchestration engine commands: %s is unset; replan request %s recorded but not assigned",
-            REPO_ENV,
+            "orchestration engine commands: no verified repository source; replan request %s recorded but not assigned",
             request.id,
         )
         return None

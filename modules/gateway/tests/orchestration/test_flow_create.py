@@ -619,7 +619,7 @@ class TestHappyPath:
         monkeypatch.setattr(repository_binding, "resolve_story_repository", checked)
         accepted = client_for(app_with_router, permitted=True).post(ROUTE, json=proposal.model_dump(mode="json"))
         assert accepted.status_code == 201, accepted.text
-        assert causes_of(accepted.json()) == {"repository_execution_withheld", "ambiguous_installation"}
+        assert causes_of(accepted.json()) == {"repository_execution_withheld"}
         flow_id = accepted.json()["flow_id"]
         flow = await session.get(OrchestrationFlow, flow_id)
         flow.execution_paused = False
@@ -1551,7 +1551,7 @@ class TestDispatchabilityIsVisibleAtSubmission:
     """
 
     @pytest.mark.asyncio
-    async def test_a_fully_routed_plan_is_dispatchable(self, session, app_with_router):
+    async def test_a_fully_routed_plan_is_dispatchable(self, session, app_with_router, verified_repositories):
         """No false positives: a plan the engine would dispatch is reported clean.
 
         The load-bearing direction of this test is the *negative* space. Every
@@ -1562,9 +1562,14 @@ class TestDispatchabilityIsVisibleAtSubmission:
         await seed_org(session, ORG_A, installation_ids=["12345"])
         client = client_for(app_with_router, permitted=True)
 
-        await persist_legacy_plan(session, routable_proposal(), ApprovalContext(org_id=ORG_A, actor_id=USER_ID, actor_role="org_admin"))
+        proposal = routable_proposal()
+        story = proposal.nodes[0]
+        story.repository_identity = "demo/repo-a"
+        story.provider_repository_id = 1001
+        story.repository_connection = RepositoryConnection(provider="github", installation_id=12345)
+        await persist_legacy_plan(session, proposal, ApprovalContext(org_id=ORG_A, actor_id=USER_ID, actor_role="org_admin"))
         await session.commit()
-        body = client.post(ROUTE, json=routable_proposal().model_dump(mode="json")).json()
+        body = client.post(ROUTE, json=proposal.model_dump(mode="json")).json()
 
         assert body["dispatchable"] is True
         assert body["dispatch_blocked_reason"] is None
@@ -1609,7 +1614,7 @@ class TestDispatchabilityIsVisibleAtSubmission:
         body = client.post(ROUTE, json=proposal.model_dump(mode="json")).json()
 
         assert body["dispatchable"] is False
-        assert causes_of(body) == {"missing_issue_ref"}
+        assert causes_of(body) == {"legacy_binding_unresolved", "missing_issue_ref"}
         assert "story-a" in body["dispatch_blocked_reason"]
 
     @pytest.mark.asyncio
@@ -1631,7 +1636,7 @@ class TestDispatchabilityIsVisibleAtSubmission:
         body = client.post(ROUTE, json=proposal.model_dump(mode="json")).json()
 
         assert body["dispatchable"] is False
-        assert causes_of(body) == {"missing_issue_ref"}
+        assert causes_of(body) == {"legacy_binding_unresolved", "missing_issue_ref"}
         assert "eval" in body["dispatch_blocked_reason"]
 
     @pytest.mark.asyncio
@@ -1653,7 +1658,7 @@ class TestDispatchabilityIsVisibleAtSubmission:
         body = client.post(ROUTE, json=proposal.model_dump(mode="json")).json()
 
         assert body["dispatchable"] is False
-        assert causes_of(body) == {"malformed_issue_ref"}
+        assert causes_of(body) == {"legacy_binding_unresolved", "malformed_issue_ref"}
 
     @pytest.mark.asyncio
     async def test_all_routing_blockers_are_reported_together(self, session, app_with_router):
@@ -1675,7 +1680,7 @@ class TestDispatchabilityIsVisibleAtSubmission:
         body = client.post(ROUTE, json=proposal.model_dump(mode="json")).json()
 
         assert body["dispatchable"] is False
-        assert causes_of(body) == {"missing_issue_ref", "malformed_issue_ref", "ambiguous_installation"}
+        assert causes_of(body) == {"legacy_binding_unresolved", "missing_issue_ref", "malformed_issue_ref", "ambiguous_installation"}
         reason = body["dispatch_blocked_reason"]
         assert "exactly one GitHub installation" in reason
         assert "story-a" in reason and "eval" in reason
@@ -1699,7 +1704,7 @@ class TestDispatchabilityIsVisibleAtSubmission:
         body = client.post(ROUTE, json=routable_proposal().model_dump(mode="json")).json()
 
         assert body["dispatchable"] is False
-        assert causes_of(body) == {"unknown_dispatch_repo"}
+        assert causes_of(body) == {"legacy_binding_unresolved"}
 
     @pytest.mark.asyncio
     async def test_the_disabled_sentinel_counts_as_unconfigured(self, session, app_with_router, monkeypatch):
@@ -1718,7 +1723,7 @@ class TestDispatchabilityIsVisibleAtSubmission:
         await session.commit()
         body = client.post(ROUTE, json=routable_proposal().model_dump(mode="json")).json()
 
-        assert causes_of(body) == {"unknown_dispatch_repo"}
+        assert causes_of(body) == {"legacy_binding_unresolved"}
 
     @pytest.mark.asyncio
     async def test_a_cause_detail_names_only_the_submitters_own_nodes(self, session, app_with_router):
@@ -1771,7 +1776,7 @@ class TestDispatchabilityIsVisibleAtSubmission:
         assert causes_of(body) >= {b.value for b in blockers if b is not None}, "the route must report exactly what the engine's guard refuses"
 
     @pytest.mark.asyncio
-    async def test_exactly_one_installation_is_dispatchable(self, session, app_with_router):
+    async def test_exactly_one_installation_does_not_resolve_legacy_repository(self, session, app_with_router):
         await seed_org(session, ORG_A, installation_ids=["12345"])
         client = client_for(app_with_router, permitted=True)
 
@@ -1779,8 +1784,8 @@ class TestDispatchabilityIsVisibleAtSubmission:
         await session.commit()
         body = client.post(ROUTE, json=routable_proposal().model_dump(mode="json")).json()
 
-        assert body["dispatchable"] is True
-        assert body["dispatch_blocked_reason"] is None
+        assert body["dispatchable"] is False
+        assert causes_of(body) == {"legacy_binding_unresolved"}
 
     @pytest.mark.asyncio
     async def test_no_installation_is_reported_undispatchable(self, session, app_with_router):
@@ -1793,7 +1798,7 @@ class TestDispatchabilityIsVisibleAtSubmission:
 
         assert body["dispatchable"] is False
         assert "exactly one GitHub installation" in body["dispatch_blocked_reason"]
-        assert causes_of(body) == {"ambiguous_installation"}
+        assert causes_of(body) == {"legacy_binding_unresolved", "ambiguous_installation"}
 
     @pytest.mark.asyncio
     async def test_two_installations_are_reported_undispatchable(self, session, app_with_router):
@@ -1808,7 +1813,7 @@ class TestDispatchabilityIsVisibleAtSubmission:
 
         assert body["dispatchable"] is False
         assert "exactly one GitHub installation" in body["dispatch_blocked_reason"]
-        assert causes_of(body) == {"ambiguous_installation"}
+        assert causes_of(body) == {"legacy_binding_unresolved", "ambiguous_installation"}
 
     @pytest.mark.asyncio
     async def test_the_installation_reason_wording_is_unchanged(self, session, app_with_router):
@@ -1826,7 +1831,7 @@ class TestDispatchabilityIsVisibleAtSubmission:
         await session.commit()
         body = client.post(ROUTE, json=routable_proposal().model_dump(mode="json")).json()
 
-        assert body["dispatch_blocked_reason"] == (
+        assert body["dispatch_blocked_reason"].endswith(
             f"org {ORG_A!r} does not resolve to exactly one GitHub installation, so no node in this flow can be "
             "dispatched; the engine will count every node undispatchable until exactly one installation is configured"
         )
@@ -1953,7 +1958,7 @@ class TestAmendmentRegression:
 
 
 @pytest.mark.asyncio
-async def test_readiness_flags_only_unbound_eval_not_verified_product_story(session, app_with_router, verified_repositories, monkeypatch):
+async def test_readiness_does_not_require_global_for_verified_product_story(session, app_with_router, verified_repositories, monkeypatch):
     monkeypatch.setenv("ADP_PRODUCT_STORY_DISPATCH_ENABLED", "true")
     monkeypatch.delenv("BG_ORCH_DISPATCH_REPO", raising=False)
     await seed_org(session, ORG_A, installation_ids=["12345", "901"])
@@ -1968,6 +1973,5 @@ async def test_readiness_flags_only_unbound_eval_not_verified_product_story(sess
 
     response = client_for(app_with_router, permitted=True).post(ROUTE, json=proposal.model_dump(mode="json"))
     assert response.status_code == 201, response.text
-    assert causes_of(response.json()) == {"unknown_dispatch_repo", "ambiguous_installation"}
-    assert "unbound nodes" in response.json()["dispatch_blocked_reason"].lower()
-    assert "no node in this flow" not in response.json()["dispatch_blocked_reason"]
+    assert causes_of(response.json()) == set()
+    assert response.json()["dispatchable"] is True

@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.shared.models.base import utcnow
 
-from .dispatch_pass import DispatchPassConfig, issue_number_for_dispatch, resolve_installation_id
+from .dispatch_pass import issue_number_for_dispatch, resolve_installation_id
 from .models import DecisionKind, NodeKind, OrchestrationDecision, OrchestrationFlow, OrchestrationNode, OrchestrationWorkClaim
 from .pr_bindings import (
     BindingError,
@@ -126,14 +126,14 @@ async def adopt_delivery(
         if pr.provider_repository_id != verified.repository_id:
             raise BindingError(BindingRefusal.REPOSITORY_MISMATCH, "The PR belongs to a different repository.")
     else:
-        repo = node.repository_identity or DispatchPassConfig.from_env().repo
+        repo = node.repository_identity
         current_installation = await resolve_installation_id(session, org_id=org_id)
         if node.provider_repository_id is not None and pr.provider_repository_id != node.provider_repository_id:
             raise BindingError(BindingRefusal.REPOSITORY_MISMATCH, "The PR belongs to a different repository.")
     if not repo or pr.repo.lower() != repo.lower():
         raise BindingError(
             BindingRefusal.REPOSITORY_MISMATCH,
-            "Historical delivery must use the configured engine repository or accepted story repository.",
+            "Historical delivery must use the saved or accepted story repository.",
         )
     if installation_id != current_installation:
         raise BindingError(BindingRefusal.REPOSITORY_MISMATCH, "The tenant installation changed during delivery verification.")

@@ -28,7 +28,6 @@ session = fixtures.session
 
 @pytest.fixture(autouse=True)
 def provider(monkeypatch):
-    monkeypatch.setenv("BG_ORCH_DISPATCH_REPO", REPO)
     monkeypatch.setattr("src.orchestration.delivery_adoption.resolve_installation_id", AsyncMock(return_value=INSTALLATION))
 
 
@@ -47,6 +46,8 @@ async def story(session):
         state="pending",
         attempts=0,
         issue_ref="5327",
+        repository_identity=REPO,
+        provider_repository_id=REPO_ID,
     )
     session.add(node)
     await session.flush()
@@ -152,7 +153,7 @@ async def test_adoption_refuses_scope_change_wrong_repository_and_active_owner(s
     node.title = "Changed scope"
     with pytest.raises(BindingError, match="scope changed"):
         await adopt(session, node, expected_scope=scope)
-    with pytest.raises(BindingError, match="configured engine repository"):
+    with pytest.raises(BindingError, match="saved or accepted story repository"):
         await adopt(session, node, pr=PullRequestIdentity(REPO_ID, PR_NODE, "other/repo", PR_NUMBER, HEAD))
     session.add(
         OrchestrationWorkClaim(

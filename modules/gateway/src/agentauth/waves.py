@@ -115,9 +115,14 @@ async def lock_wave(session, *, tenant_id, flow_id, epic_ref, wave_ref):
     return flow, nodes, evaluations[0]
 
 
-async def wave_repository(session, *, nodes, repo, parent, configured_repo):
+async def wave_repository(session, *, nodes, repo):
     from src.orchestration.accepted_node import accepted_node_contract
 
+    if any(
+        node.kind == NodeKind.STORY.value and not (node.repository_identity and node.provider_repository_id and node.repository_connection)
+        for node in nodes
+    ):
+        raise BootstrapRefusedError("wave repository is outside the accepted graph")
     matching = [node for node in nodes if node.kind == NodeKind.STORY.value and node.repository_identity == repo]
     if matching:
         bindings = set()
@@ -137,12 +142,7 @@ async def wave_repository(session, *, nodes, repo, parent, configured_repo):
         if len(bindings) != 1:
             raise BootstrapRefusedError("wave repository is ambiguous")
         return bindings.pop()
-    if repo != configured_repo or parent.get("repo") != {"S": repo}:
-        raise BootstrapRefusedError("wave repository is outside the accepted graph")
-    parent_repository = parent.get("provider_repository_id", {}).get("N", "")
-    if any(node.provider_repository_id for node in nodes) and not parent_repository.isdecimal():
-        raise BootstrapRefusedError("wave repository identity is unavailable")
-    return (int(parent_repository) if parent_repository.isdecimal() else None, int(parent["installation_id"]["N"]))
+    raise BootstrapRefusedError("wave repository is outside the accepted graph")
 
 
 def _reserve_mapping(service, *, mapping, caller, grant):
@@ -191,7 +191,7 @@ def _reserve_mapping(service, *, mapping, caller, grant):
             raise PolicyError(409, "wave binding conflicts or could not be confirmed") from None
 
 
-async def register_wave(*, service, session_factory, body, credential_token, workload_binding, configured_repo, verifier=None):
+async def register_wave(*, service, session_factory, body, credential_token, workload_binding, verifier=None):
     from src.agentauth.engine import validate_engine_authority
 
     caller = service.policy.resolve_caller(credential_token)
@@ -222,7 +222,26 @@ async def register_wave(*, service, session_factory, body, credential_token, wor
         flow, nodes, evaluation = await lock_wave(
             session, tenant_id=caller.tenant_id, flow_id=grant.flow_id, epic_ref=body.epic_ref, wave_ref=body.wave_ref
         )
-        repository_id, installation_id = await wave_repository(session, nodes=nodes, repo=body.repo, parent=parent, configured_repo=configured_repo)
+        previous = await run_in_threadpool(service.store._read, f"TENANT#{caller.tenant_id}", wave_key(flow.id, body.epic_ref, body.wave_ref))
+        try:
+            saved = json.loads(previous["mapping_json"]["S"]) if previous else None
+        except (KeyError, TypeError, ValueError):
+            raise BootstrapRefusedError("wave assignment is unavailable") from None
+        legacy_replay = (
+            isinstance(saved, dict)
+            and saved.get("repo") == body.repo
+            and "provider_repository_id" not in saved
+            and parent.get("repo") == {"S": body.repo}
+            and all(node.repository_identity is None and node.provider_repository_id is None and node.repository_connection is None for node in nodes)
+        )
+        if legacy_replay:
+            try:
+                installation_id = int(parent["installation_id"]["N"])
+            except (KeyError, ValueError, TypeError):
+                raise BootstrapRefusedError("wave assignment is unavailable") from None
+            repository_id = None
+        else:
+            repository_id, installation_id = await wave_repository(session, nodes=nodes, repo=body.repo)
         from src.orchestration.policy_admission import load_in_force_policy
 
         inputs = await load_in_force_policy(session, org_id=caller.tenant_id, flow_id=grant.flow_id)
@@ -246,14 +265,13 @@ async def register_wave(*, service, session_factory, body, credential_token, wor
             and node.provider_repository_id == repository_id
             or node.repository_identity is None
             and node.provider_repository_id is None
-            and body.repo == configured_repo
         ]
         intent = (
             await session.execute(
                 select(OrchestrationFlow.id).where(OrchestrationFlow.org_id == caller.tenant_id, OrchestrationFlow.intent_ref.in_(refs))
             )
         ).first()
-        if (intent and body.repo == configured_repo) or any(
+        if intent or any(
             node.id != evaluation.id or node.issue_ref not in {str(body.evaluation_issue), f"#{body.evaluation_issue}"} for node in conflicts
         ):
             raise BootstrapRefusedError("delivery issue is already assigned to different work")
@@ -262,7 +280,7 @@ async def register_wave(*, service, session_factory, body, credential_token, wor
         verified_id = await (verifier or verify_materialized_issues)(tenant_id=caller.tenant_id, installation_id=installation_id, body=body)
         if repository_id and type(verified_id) is int and verified_id != repository_id:
             raise BootstrapRefusedError("wave repository identity changed")
-        if repository_id and body.repo != configured_repo and type(verified_id) is not int:
+        if repository_id and type(verified_id) is not int:
             raise BootstrapRefusedError("wave repository identity is unavailable")
         repository_id = repository_id or (verified_id if type(verified_id) is int else None)
         mapping = {
@@ -278,7 +296,6 @@ async def register_wave(*, service, session_factory, body, credential_token, wor
         }
         receipt_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"adp-wave:{caller.tenant_id}:{wave_key(flow.id, body.epic_ref, body.wave_ref)}"))
         mapping["receipt_id"] = receipt_id
-        previous = await run_in_threadpool(service.store._read, f"TENANT#{caller.tenant_id}", wave_key(flow.id, body.epic_ref, body.wave_ref))
         if previous and previous.get("mapping_json") == {"S": json.dumps(mapping, sort_keys=True)}:
             if any(
                 node.repository_identity is not None or node.provider_repository_id is not None or node.repository_connection is not None

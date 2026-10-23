@@ -640,23 +640,6 @@ variable "orchestration_dispatch_queue_url" {
   default     = ""
 }
 
-variable "orchestration_dispatch_repo" {
-  type        = string
-  description = <<-EOT
-    `owner/name` of the repository the engine dispatches delivery-loop work into.
-
-    Required for dispatch because the orchestration graph does not carry one:
-    `OrchestrationNode` stores only `issue_ref` (an issue number), while the agent
-    worker requires `source_ref.{installation_id, repo, issue}`. Empty means no
-    dispatch happens.
-  EOT
-  default     = ""
-  validation {
-    condition     = var.orchestration_dispatch_repo == "" || can(regex("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$", var.orchestration_dispatch_repo))
-    error_message = "orchestration_dispatch_repo must be empty or an owner/repository name."
-  }
-}
-
 variable "orchestration_dispatch_max_per_tick" {
   type        = number
   description = <<-EOT

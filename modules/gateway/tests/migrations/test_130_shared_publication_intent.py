@@ -6,7 +6,7 @@ from tests.migrations.conftest_postgres import run_alembic, upgrade
 
 
 def test_unsettled_publication_preserved_on_downgrade(pg_url):
-    upgrade(pg_url, "head")
+    upgrade(pg_url, "130_shared_publication_intent")
     engine = sa.create_engine(pg_url)
     try:
         with engine.begin() as connection:

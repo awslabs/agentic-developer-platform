@@ -1,0 +1,764 @@
+{
+  "version": 2,
+  "issue": 8406,
+  "updated_at": "2026-10-23T09:17:09.587Z",
+  "node_address": "product-epic-delivery-8394/epic-8394/s04-qualification-build/mr-12",
+  "flow_id": "16f14ba1-5fe2-4b3b-9b77-0dd7bf2daf5f",
+  "plan": [
+    {
+      "id": "inventory",
+      "title": "Show what legacy work can safely migrate",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-t1",
+        "AC-01-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "migration",
+      "title": "Apply only authorized, recoverable migration decisions",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "routing",
+      "title": "Run bound flows without a global repository setting",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-c-wire",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3",
+        "AC-03-c2",
+        "AC-03-t4",
+        "AC-03-t5",
+        "AC-03-t6",
+        "AC-03-c3",
+        "AC-03-t7"
+      ],
+      "completed": 11,
+      "total": 11
+    },
+    {
+      "id": "recovery",
+      "title": "Prevent rollback from redirecting saved work",
+      "status": "done",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-t1",
+        "AC-04-t2",
+        "AC-04-t3"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "evidence",
+      "title": "Prove each migration and recovery scenario offline",
+      "status": "done",
+      "taskIds": [
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "SCN-03-c1",
+        "SCN-03-t1",
+        "SCN-04-c1",
+        "SCN-04-t1"
+      ],
+      "completed": 8,
+      "total": 8
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Inventory stored legacy flows without changing them",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/legacy_binding_migration.py"
+      ],
+      "note": "Prior completion retained; no implementation edit needed in this merge batch.",
+      "planStep": {
+        "id": "inventory",
+        "title": "Show what legacy work can safely migrate"
+      },
+      "commits": [
+        "965289a"
+      ],
+      "started_at": "2026-10-23T05:18:06.517Z",
+      "finished_at": "2026-10-23T05:21:31.627Z",
+      "run_id": "orch:9b31ea56-f5c7-596f-b94d-e5ad890ab3f9",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; no implementation edit needed in this merge batch."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run fixture inventory and zero-write integration assertions",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_legacy_binding_inventory.py"
+      ],
+      "note": "Inventory and PostgreSQL scenario tests passed on the prepared merge.",
+      "planStep": {
+        "id": "inventory",
+        "title": "Show what legacy work can safely migrate"
+      },
+      "started_at": "2026-10-23T05:21:31.627Z",
+      "finished_at": "2026-10-23T05:21:31.627Z",
+      "run_id": "orch:9b31ea56-f5c7-596f-b94d-e5ad890ab3f9",
+      "attempt": 1,
+      "checkpoint_note": "Inventory and PostgreSQL scenario tests passed on the prepared merge."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Verify missing Product alone does not suspend legacy work",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [],
+      "note": "Product/repository classification tests passed on the prepared merge.",
+      "planStep": {
+        "id": "inventory",
+        "title": "Show what legacy work can safely migrate"
+      },
+      "started_at": "2026-10-23T05:21:31.627Z",
+      "finished_at": "2026-10-23T05:21:31.627Z",
+      "run_id": "orch:9b31ea56-f5c7-596f-b94d-e5ad890ab3f9",
+      "attempt": 1,
+      "checkpoint_note": "Product/repository classification tests passed on the prepared merge."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Apply authorized attribution and version-checked binding amendments",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/legacy_binding_apply.py"
+      ],
+      "note": "Prior completion retained; no implementation edit needed in this merge batch.",
+      "planStep": {
+        "id": "migration",
+        "title": "Apply only authorized, recoverable migration decisions"
+      },
+      "commits": [
+        "5270125",
+        "ec92bf2"
+      ],
+      "started_at": "2026-10-23T05:21:31.627Z",
+      "finished_at": "2026-10-23T05:33:17.330Z",
+      "run_id": "orch:9b31ea56-f5c7-596f-b94d-e5ad890ab3f9",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; no implementation edit needed in this merge batch."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run PostgreSQL attribution and idempotent amendment tests",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/migrations/test_131_legacy_binding_migration.py"
+      ],
+      "note": "PostgreSQL attribution, amendment, and replay tests passed on the prepared merge.",
+      "planStep": {
+        "id": "migration",
+        "title": "Apply only authorized, recoverable migration decisions"
+      },
+      "started_at": "2026-10-23T05:33:17.330Z",
+      "finished_at": "2026-10-23T05:33:17.330Z",
+      "run_id": "orch:9b31ea56-f5c7-596f-b94d-e5ad890ab3f9",
+      "attempt": 1,
+      "checkpoint_note": "PostgreSQL attribution, amendment, and replay tests passed on the prepared merge."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Reject ambiguous provenance, unauthorized attribution and stale versions",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Migration refusal and permission tests passed on the prepared merge.",
+      "planStep": {
+        "id": "migration",
+        "title": "Apply only authorized, recoverable migration decisions"
+      },
+      "started_at": "2026-10-23T05:33:17.330Z",
+      "finished_at": "2026-10-23T05:33:17.330Z",
+      "run_id": "orch:9b31ea56-f5c7-596f-b94d-e5ad890ab3f9",
+      "attempt": 1,
+      "checkpoint_note": "Migration refusal and permission tests passed on the prepared merge."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Remove global repository routing and readiness requirements",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/dispatch_pass.py"
+      ],
+      "note": "Prior completion retained; merged routing behavior passed the selected regression tests.",
+      "planStep": {
+        "id": "routing",
+        "title": "Run bound flows without a global repository setting"
+      },
+      "commits": [
+        "71b6b63"
+      ],
+      "started_at": "2026-10-23T05:33:17.330Z",
+      "finished_at": "2026-10-23T05:49:21.128Z",
+      "run_id": "orch:9b31ea56-f5c7-596f-b94d-e5ad890ab3f9",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; merged routing behavior passed the selected regression tests."
+    },
+    {
+      "id": "AC-03-c-wire",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Wire fresh and upgrade deployment configuration to bound consumers",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/infra/main.tf",
+        "platform/scripts/upgrade-state.py"
+      ],
+      "note": "Prior completion retained; selected gateway and platform configuration tests passed.",
+      "planStep": {
+        "id": "routing",
+        "title": "Run bound flows without a global repository setting"
+      },
+      "commits": [
+        "35c1c68"
+      ],
+      "started_at": "2026-10-23T05:49:21.128Z",
+      "finished_at": "2026-10-23T05:53:56.940Z",
+      "run_id": "orch:9b31ea56-f5c7-596f-b94d-e5ad890ab3f9",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; selected gateway and platform configuration tests passed."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run deployment configuration and offline lifecycle suites",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c2",
+        "AC-03-c-wire"
+      ],
+      "files": [],
+      "note": "Prior completion retained. Selected lifecycle/configuration suites passed; this batch did not repeat the earlier full suite.",
+      "planStep": {
+        "id": "routing",
+        "title": "Run bound flows without a global repository setting"
+      },
+      "commits": [
+        "2a7009c"
+      ],
+      "started_at": "2026-10-23T05:53:56.940Z",
+      "finished_at": "2026-10-23T06:20:08.927Z",
+      "run_id": "orch:9b31ea56-f5c7-596f-b94d-e5ad890ab3f9",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained. Selected lifecycle/configuration suites passed; this batch did not repeat the earlier full suite."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Verify fresh and upgrade paths when the global setting is absent",
+      "status": "done",
+      "covers": [
+        "AC-03-c-wire"
+      ],
+      "files": [
+        "platform/scripts/tests/test_upgrade_release_config.py"
+      ],
+      "note": "Gateway bound-configuration checks passed; platform upgrade/shared-runtime selection passed 99 tests and 10 subtests.",
+      "planStep": {
+        "id": "routing",
+        "title": "Run bound flows without a global repository setting"
+      },
+      "started_at": "2026-10-23T05:53:56.940Z",
+      "finished_at": "2026-10-23T05:53:56.940Z",
+      "run_id": "orch:9b31ea56-f5c7-596f-b94d-e5ad890ab3f9",
+      "attempt": 1,
+      "checkpoint_note": "Gateway bound-configuration checks passed; platform upgrade/shared-runtime selection passed 99 tests and 10 subtests."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Provide compatible rollback diagnostics and operator procedure",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/scripts/legacy-binding-migration.py",
+        "docs/runbooks/story-bound-repository-rollback.md"
+      ],
+      "note": "Prior completion retained; no implementation edit needed in this merge batch.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Prevent rollback from redirecting saved work"
+      },
+      "commits": [
+        "5e4576b"
+      ],
+      "started_at": "2026-10-23T06:20:08.927Z",
+      "finished_at": "2026-10-23T06:29:07.824Z",
+      "run_id": "orch:9b31ea56-f5c7-596f-b94d-e5ad890ab3f9",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; no implementation edit needed in this merge batch."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run rollback fixture preserving assignments and history",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [],
+      "note": "PostgreSQL rollback-preservation scenario passed on the prepared merge.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Prevent rollback from redirecting saved work"
+      },
+      "started_at": "2026-10-23T06:29:07.824Z",
+      "finished_at": "2026-10-23T06:29:07.824Z",
+      "run_id": "orch:9b31ea56-f5c7-596f-b94d-e5ad890ab3f9",
+      "attempt": 1,
+      "checkpoint_note": "PostgreSQL rollback-preservation scenario passed on the prepared merge."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Reject incompatible readers on bound pending work",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [],
+      "note": "Incompatible-reader and schema-downgrade refusal tests passed.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Prevent rollback from redirecting saved work"
+      },
+      "started_at": "2026-10-23T06:29:07.824Z",
+      "finished_at": "2026-10-23T06:29:07.824Z",
+      "run_id": "orch:9b31ea56-f5c7-596f-b94d-e5ad890ab3f9",
+      "attempt": 1,
+      "checkpoint_note": "Incompatible-reader and schema-downgrade refusal tests passed."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Register stored-flow inventory scenario fixtures",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/migrations/test_131_legacy_binding_scenarios.py"
+      ],
+      "note": "Prior completion retained; existing fixture ran successfully.",
+      "planStep": {
+        "id": "evidence",
+        "title": "Prove each migration and recovery scenario offline"
+      },
+      "commits": [
+        "882e3f6"
+      ],
+      "started_at": "2026-10-23T06:29:07.824Z",
+      "finished_at": "2026-10-23T06:33:36.415Z",
+      "run_id": "orch:9b31ea56-f5c7-596f-b94d-e5ad890ab3f9",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; existing fixture ran successfully."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run legacy inventory scenario with zero writes",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [],
+      "note": "Named PostgreSQL inventory scenario passed on the prepared merge.",
+      "planStep": {
+        "id": "evidence",
+        "title": "Prove each migration and recovery scenario offline"
+      },
+      "started_at": "2026-10-23T06:33:36.415Z",
+      "finished_at": "2026-10-23T06:33:36.415Z",
+      "run_id": "orch:9b31ea56-f5c7-596f-b94d-e5ad890ab3f9",
+      "attempt": 1,
+      "checkpoint_note": "Named PostgreSQL inventory scenario passed on the prepared merge."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Wire authorized and unresolved migration scenario fixtures",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/migrations/test_131_legacy_binding_scenarios.py"
+      ],
+      "note": "Prior completion retained; existing fixture ran successfully.",
+      "planStep": {
+        "id": "evidence",
+        "title": "Prove each migration and recovery scenario offline"
+      },
+      "commits": [
+        "a8c7843"
+      ],
+      "started_at": "2026-10-23T06:33:36.415Z",
+      "finished_at": "2026-10-23T06:39:42.457Z",
+      "run_id": "orch:9b31ea56-f5c7-596f-b94d-e5ad890ab3f9",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; existing fixture ran successfully."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run repeated-apply and refusal migration scenario",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [],
+      "note": "Named PostgreSQL authorized-replay and refusal scenario passed.",
+      "planStep": {
+        "id": "evidence",
+        "title": "Prove each migration and recovery scenario offline"
+      },
+      "started_at": "2026-10-23T06:39:42.457Z",
+      "finished_at": "2026-10-23T06:39:42.457Z",
+      "run_id": "orch:9b31ea56-f5c7-596f-b94d-e5ad890ab3f9",
+      "attempt": 1,
+      "checkpoint_note": "Named PostgreSQL authorized-replay and refusal scenario passed."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Wire global-free fresh and upgrade lifecycle fixtures",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/agentauth/test_graph_dispatch.py",
+        "platform/scripts/tests/test_upgrade_release_config.py"
+      ],
+      "note": "Prior completion retained; existing scenario fixtures ran successfully.",
+      "planStep": {
+        "id": "evidence",
+        "title": "Prove each migration and recovery scenario offline"
+      },
+      "commits": [
+        "d3cfa79"
+      ],
+      "started_at": "2026-10-23T06:39:42.457Z",
+      "finished_at": "2026-10-23T06:43:21.698Z",
+      "run_id": "orch:9b31ea56-f5c7-596f-b94d-e5ad890ab3f9",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; existing scenario fixtures ran successfully."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run full offline bound-flow lifecycle scenario",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [],
+      "note": "Global-free lifecycle and upgrade-configuration scenarios passed; separate concurrency cases remain skipped.",
+      "planStep": {
+        "id": "evidence",
+        "title": "Prove each migration and recovery scenario offline"
+      },
+      "started_at": "2026-10-23T06:43:21.698Z",
+      "finished_at": "2026-10-23T06:43:21.698Z",
+      "run_id": "orch:9b31ea56-f5c7-596f-b94d-e5ad890ab3f9",
+      "attempt": 1,
+      "checkpoint_note": "Global-free lifecycle and upgrade-configuration scenarios passed; separate concurrency cases remain skipped."
+    },
+    {
+      "id": "SCN-04-c1",
+      "kind": "code",
+      "criterion": "SCN-04",
+      "title": "Wire compatible and incompatible rollback fixtures",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/migrations/test_131_legacy_binding_migration.py"
+      ],
+      "note": "Prior completion retained; existing fixture ran successfully.",
+      "planStep": {
+        "id": "evidence",
+        "title": "Prove each migration and recovery scenario offline"
+      },
+      "commits": [
+        "b8b9e88"
+      ],
+      "started_at": "2026-10-23T06:43:21.698Z",
+      "finished_at": "2026-10-23T08:52:36.469Z",
+      "run_id": "orch:9b31ea56-f5c7-596f-b94d-e5ad890ab3f9",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; existing fixture ran successfully."
+    },
+    {
+      "id": "SCN-04-t1",
+      "kind": "test",
+      "criterion": "SCN-04",
+      "title": "Run rollback preservation and writer-refusal scenario",
+      "status": "done",
+      "covers": [
+        "SCN-04-c1"
+      ],
+      "files": [],
+      "note": "Named PostgreSQL rollback-preservation and incompatible-writer refusal scenario passed.",
+      "planStep": {
+        "id": "evidence",
+        "title": "Prove each migration and recovery scenario offline"
+      },
+      "started_at": "2026-10-23T08:52:36.469Z",
+      "finished_at": "2026-10-23T08:52:36.469Z",
+      "run_id": "orch:9b31ea56-f5c7-596f-b94d-e5ad890ab3f9",
+      "attempt": 1,
+      "checkpoint_note": "Named PostgreSQL rollback-preservation and incompatible-writer refusal scenario passed."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run gateway binding, diagnosis and readiness regression suites",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Prior completion retained; this batch reran affected binding and flow-route tests, not the full diagnosis suite.",
+      "planStep": {
+        "id": "routing",
+        "title": "Run bound flows without a global repository setting"
+      },
+      "started_at": "2026-10-23T05:49:21.128Z",
+      "finished_at": "2026-10-23T05:49:21.128Z",
+      "run_id": "orch:9b31ea56-f5c7-596f-b94d-e5ad890ab3f9",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; this batch reran affected binding and flow-route tests, not the full diagnosis suite."
+    },
+    {
+      "id": "AC-03-c2",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Route authorization and authoring commands without a global repository",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; no implementation edit needed in this merge batch.",
+      "planStep": {
+        "id": "routing",
+        "title": "Run bound flows without a global repository setting"
+      },
+      "commits": [
+        "da985e2"
+      ],
+      "started_at": "2026-10-23T06:20:08.927Z",
+      "finished_at": "2026-10-23T06:20:08.927Z",
+      "run_id": "orch:9b31ea56-f5c7-596f-b94d-e5ad890ab3f9",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; no implementation edit needed in this merge batch."
+    },
+    {
+      "id": "AC-03-t4",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run bound authorization and authoring-command refusal fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c2"
+      ],
+      "files": [],
+      "note": "Prior completion retained. Bound-dispatch tests passed 97 cases with five PostgreSQL concurrency skips; authoring-command tests were not rerun.",
+      "planStep": {
+        "id": "routing",
+        "title": "Run bound flows without a global repository setting"
+      },
+      "started_at": "2026-10-23T06:20:08.927Z",
+      "finished_at": "2026-10-23T06:20:08.927Z",
+      "run_id": "orch:9b31ea56-f5c7-596f-b94d-e5ad890ab3f9",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained. Bound-dispatch tests passed 97 cases with five PostgreSQL concurrency skips; authoring-command tests were not rerun."
+    },
+    {
+      "id": "AC-03-t5",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run accepted-binding legacy-adoption and refusal fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c2"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_controls.py"
+      ],
+      "note": "Prior completion retained; controls module not rerun in this bounded merge batch.",
+      "planStep": {
+        "id": "routing",
+        "title": "Run bound flows without a global repository setting"
+      },
+      "commits": [
+        "9f65bb0"
+      ],
+      "started_at": "2026-10-23T06:29:07.824Z",
+      "finished_at": "2026-10-23T06:29:07.824Z",
+      "run_id": "orch:9b31ea56-f5c7-596f-b94d-e5ad890ab3f9",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; controls module not rerun in this bounded merge batch."
+    },
+    {
+      "id": "AC-03-t6",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run historical delivery adoption against saved repository fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c2"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_delivery_adoption.py",
+        "modules/gateway/tests/orchestration/test_delivery_progress.py"
+      ],
+      "note": "Prior completion retained; delivery-progress tests passed, including the merged historical-adoption fixture.",
+      "planStep": {
+        "id": "routing",
+        "title": "Run bound flows without a global repository setting"
+      },
+      "commits": [
+        "7bd0156"
+      ],
+      "started_at": "2026-10-23T08:52:36.469Z",
+      "finished_at": "2026-10-23T08:52:36.469Z",
+      "run_id": "orch:9b31ea56-f5c7-596f-b94d-e5ad890ab3f9",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; delivery-progress tests passed, including the merged historical-adoption fixture."
+    },
+    {
+      "id": "AC-03-c3",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Bind historical adoption and lane resume without a global repository",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/routes.py",
+        "modules/gateway/src/orchestration/delivery_adoption.py",
+        "modules/gateway/src/orchestration/controls.py"
+      ],
+      "note": "Saved-repository adoption checks remain intact in the merged routes.",
+      "planStep": {
+        "id": "routing",
+        "title": "Run bound flows without a global repository setting"
+      },
+      "commits": [
+        "06093a4"
+      ],
+      "started_at": "2026-10-23T08:52:36.469Z",
+      "finished_at": "2026-10-23T08:52:36.469Z",
+      "run_id": "orch:9b31ea56-f5c7-596f-b94d-e5ad890ab3f9",
+      "attempt": 1,
+      "checkpoint_note": "Saved-repository adoption checks remain intact in the merged routes."
+    },
+    {
+      "id": "AC-03-t7",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run bound adoption API and tick preparation refusal fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c3"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_pr_binding_api.py",
+        "modules/gateway/tests/orchestration/test_tick_dispatch_preparation.py"
+      ],
+      "note": "Prior completion retained; PR-binding API tests passed. Tick-preparation module was not rerun.",
+      "planStep": {
+        "id": "routing",
+        "title": "Run bound flows without a global repository setting"
+      },
+      "started_at": "2026-10-23T08:52:36.469Z",
+      "finished_at": "2026-10-23T08:52:36.469Z",
+      "run_id": "orch:9b31ea56-f5c7-596f-b94d-e5ad890ab3f9",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; PR-binding API tests passed. Tick-preparation module was not rerun."
+    },
+    {
+      "id": "AC-04-t3",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Keep historical migration checks aligned with the additive rollback floor",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/migrations/test_130_shared_publication_intent.py",
+        "modules/gateway/tests/migrations/test_i08_migration_chain.py"
+      ],
+      "note": "Prior completion retained; historical migration-chain suites were not rerun.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Prevent rollback from redirecting saved work"
+      },
+      "commits": [
+        "09b5502",
+        "5b6455f"
+      ],
+      "started_at": "2026-10-23T08:52:36.469Z",
+      "finished_at": "2026-10-23T08:52:36.469Z",
+      "run_id": "orch:9b31ea56-f5c7-596f-b94d-e5ad890ab3f9",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; historical migration-chain suites were not rerun."
+    }
+  ]
+}

@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from botocore.exceptions import EndpointConnectionError
@@ -43,9 +43,26 @@ async def wave_context(graph_context, monkeypatch):
         await sql.commit()
     ctx.evaluation_id = evaluation.id
     ctx.binding = {"repo": "org/repo", "epic_ref": "epic-4191", "wave_ref": "wave-1", "orchestrator_issue": 44, "evaluation_issue": 45}
-    ctx.verify_issues = AsyncMock()
+    ctx.verify_issues = AsyncMock(return_value=987)
     monkeypatch.setattr("src.agentauth.waves.verify_materialized_issues", ctx.verify_issues)
     await enroll(ctx)
+    return ctx
+
+
+@pytest.fixture
+async def legacy_wave_context(wave_context):
+    ctx = wave_context
+    async with ctx.session_factory() as sql:
+        node = await sql.get(OrchestrationNode, ctx.node.id)
+        node.repository_identity = None
+        node.provider_repository_id = None
+        node.repository_connection = None
+        plan = await sql.scalar(select(OrchestrationAcceptedPlan).where(OrchestrationAcceptedPlan.flow_id == ctx.flow.id))
+        plan.plan_document = {**plan.plan_document, "nodes": []}
+        await sql.commit()
+    ctx.verify_issues.return_value = None
+    with patch("src.agentauth.waves.wave_repository", new=AsyncMock(return_value=(None, 123))):
+        assert (await bind(ctx)).status_code == 200
     return ctx
 
 
@@ -128,16 +145,12 @@ async def qualified_wave_context(wave_context):
                     "repository_connection": node.repository_connection,
                 }
             )
-        sql.add(
-            OrchestrationAcceptedPlan(
-                org_id="tenant",
-                flow_id=ctx.flow.id,
-                version=1,
-                plan_hash="a" * 64,
-                accepted_by_decision_id=ctx.approval.id,
-                plan_document={"nodes": accepted},
+        plan = await sql.scalar(
+            select(OrchestrationAcceptedPlan).where(
+                OrchestrationAcceptedPlan.flow_id == ctx.flow.id, OrchestrationAcceptedPlan.superseded_at.is_(None)
             )
         )
+        plan.plan_document = {**plan.plan_document, "nodes": accepted}
         await sql.commit()
     ctx.store.client.update_item(
         TableName=ctx.store.table,
@@ -175,6 +188,19 @@ async def test_repository_qualified_wave_aliases_coexist_and_resolve(qualified_w
                 assert evaluation.id == mapping["evaluation_node_id"]
                 assert ctx.store._read("TENANT#tenant", f"WAVEISSUE#{repository_id}#{issue}") is not None
     assert ctx.verify_issues.await_count == 2
+
+
+async def test_unbound_wave_refuses_even_when_global_repository_is_present(wave_context):
+    ctx = wave_context
+    ctx.runtime.env["BG_ORCH_DISPATCH_REPO"] = "org/repo"
+    async with ctx.session_factory() as sql:
+        node = await sql.get(OrchestrationNode, ctx.node.id)
+        node.repository_identity = None
+        node.provider_repository_id = None
+        node.repository_connection = None
+        await sql.commit()
+    assert (await bind(ctx)).status_code == 404
+    assert ctx.store._read("TENANT#tenant", wave_key(ctx.flow.id, "epic-4191", "wave-1")) is None
 
 
 async def test_qualified_wave_launch_and_bootstrap_use_control_repository(qualified_wave_context):
@@ -375,7 +401,7 @@ async def test_legacy_wave_read_remains_compatible_but_refuses_ambiguous_rebindi
             service=ctx.child.service, session=sql, tenant_id="tenant", flow_id=ctx.flow.id, repo="org/repo", issue=44
         )
         assert role == "orchestrator"
-        assert mapping.get("provider_repository_id") is None
+        assert mapping.get("provider_repository_id") == 987
         node = await sql.get(OrchestrationNode, ctx.node.id)
         node.provider_repository_id = 1001
         node.repository_identity = "example/a"
@@ -386,11 +412,10 @@ async def test_legacy_wave_read_remains_compatible_but_refuses_ambiguous_rebindi
 
 
 @pytest.mark.parametrize("interrupted", [False, True], ids=["committed", "missing-sql-receipt"])
-async def test_legacy_wave_registration_replay_preserves_original_reservation(wave_context, interrupted):
+async def test_legacy_wave_registration_replay_preserves_original_reservation(legacy_wave_context, interrupted):
     from src.agentauth.bootstrap import BootstrapRefusedError
 
-    ctx = wave_context
-    ctx.verify_issues.return_value = None
+    ctx = legacy_wave_context
     original_response = await bind(ctx)
     assert original_response.status_code == 200
     key = wave_key(ctx.flow.id, "epic-4191", "wave-1")
@@ -428,15 +453,13 @@ async def test_legacy_wave_registration_replay_preserves_original_reservation(wa
         )
         assert loaded == mapping
         assert role == "orchestrator"
-    launched = await dispatch(ctx)
-    assert launched.status_code == 202, launched.text
-    assert (await bootstrap_child(ctx, launched.json()["invocation_id"]))[0].status_code == 200
+    assert (await dispatch(ctx)).status_code == 404
+    assert messages(ctx) == []
 
 
 @pytest.mark.parametrize("change", ["request", "snapshot", "repository_binding", "alias", "authority"])
-async def test_legacy_wave_registration_recovery_refuses_changed_assignment(wave_context, change):
-    ctx = wave_context
-    ctx.verify_issues.return_value = None
+async def test_legacy_wave_registration_recovery_refuses_changed_assignment(legacy_wave_context, change):
+    ctx = legacy_wave_context
     assert (await bind(ctx)).status_code == 200
     key = wave_key(ctx.flow.id, "epic-4191", "wave-1")
     original = ctx.store._read("TENANT#tenant", key)
@@ -473,23 +496,26 @@ async def test_legacy_wave_registration_recovery_refuses_changed_assignment(wave
     assert messages(ctx) == []
 
 
-async def test_new_wave_registration_qualifies_legacy_nodes_with_verified_repository(wave_context):
+async def test_new_wave_registration_requires_accepted_repository_identity(wave_context):
     ctx = wave_context
     ctx.verify_issues.return_value = 1001
+    assert (await bind(ctx)).status_code == 404
+    assert ctx.store._read("TENANT#tenant", wave_key(ctx.flow.id, "epic-4191", "wave-1")) is None
+    ctx.verify_issues.return_value = 987
     response = await bind(ctx)
     assert response.status_code == 200, response.text
     key = wave_key(ctx.flow.id, "epic-4191", "wave-1")
     original = ctx.store._read("TENANT#tenant", key)
     mapping = json.loads(original["mapping_json"]["S"])
-    assert mapping["provider_repository_id"] == 1001
+    assert mapping["provider_repository_id"] == 987
     assert mapping["installation_id"] == 123
     assert all(len(node) == 9 for node in mapping["node_snapshot"])
     assert (await bind(ctx)).status_code == 200
     assert ctx.store._read("TENANT#tenant", key) == original
     for issue in (44, 45):
         alias = ctx.store._read("TENANT#tenant", f"WAVEISSUE#org/repo#{issue}")
-        assert alias["provider_repository_id"] == {"N": "1001"}
-        assert ctx.store._read("TENANT#tenant", f"WAVEISSUE#1001#{issue}") == {**alias, "sk": {"S": f"WAVEISSUE#1001#{issue}"}}
+        assert alias["provider_repository_id"] == {"N": "987"}
+        assert ctx.store._read("TENANT#tenant", f"WAVEISSUE#987#{issue}") == {**alias, "sk": {"S": f"WAVEISSUE#987#{issue}"}}
     async with ctx.session_factory() as sql:
         loaded, _, _, _ = await load_issue_wave(
             service=ctx.child.service, session=sql, tenant_id="tenant", flow_id=ctx.flow.id, repo="org/repo", issue=44
@@ -499,6 +525,7 @@ async def test_new_wave_registration_qualifies_legacy_nodes_with_verified_reposi
 
 async def test_emitter_coordinator_developer_reviewer_and_evaluation(wave_context):
     ctx = wave_context
+    assert "BG_ORCH_DISPATCH_REPO" not in ctx.runtime.env
     launch, headers = await start_wave(ctx)
     assert (await bind(ctx)).status_code == 200
     assert (await dispatch(ctx)).json() == launch.json()
@@ -618,10 +645,33 @@ async def test_next_wave_requires_passed_evaluation_and_human_gate(wave_context,
     launch, headers = await start_wave(ctx)
     async with ctx.session_factory() as sql:
         next_story = await _make_node(sql, ctx.flow, node_ref="next-story", issue_ref="90")
+        next_story.repository_identity = "org/repo"
+        next_story.provider_repository_id = 987
+        next_story.repository_connection = {"provider": "github", "installation_id": 123}
         next_eval = await _make_node(sql, ctx.flow, node_ref="next-eval", issue_ref=None, kind="eval", state="pending")
         gate = await _make_node(sql, ctx.flow, node_ref="boundary-gate", issue_ref=None, kind="gate", state="awaiting_gate")
         for node in (next_story, next_eval, gate):
             node.epic_ref, node.wave_ref = "epic-4191", "wave-2"
+        plan = await sql.scalar(
+            select(OrchestrationAcceptedPlan).where(
+                OrchestrationAcceptedPlan.flow_id == ctx.flow.id, OrchestrationAcceptedPlan.superseded_at.is_(None)
+            )
+        )
+        plan.plan_document = {
+            **plan.plan_document,
+            "nodes": [
+                *plan.plan_document["nodes"],
+                {
+                    "address": f"{ctx.flow.slug}/{next_story.epic_ref}/{next_story.wave_ref}/{next_story.node_ref}",
+                    "kind": next_story.kind,
+                    "title": next_story.title,
+                    "issue_ref": next_story.issue_ref,
+                    "repository_identity": next_story.repository_identity,
+                    "provider_repository_id": next_story.provider_repository_id,
+                    "repository_connection": next_story.repository_connection,
+                },
+            ],
+        }
         sql.add_all(
             [
                 OrchestrationEdge(org_id="tenant", flow_id=ctx.flow.id, from_node_id=ctx.evaluation_id, to_node_id=gate.id),

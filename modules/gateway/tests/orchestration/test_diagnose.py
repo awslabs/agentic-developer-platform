@@ -124,13 +124,13 @@ async def session(session_factory):
 
 @pytest.fixture
 def config():
-    """Enabled and fully wired, so tests exercise the real path by default.
+    """Enabled without a global repository, so tests exercise bound targets.
 
     Enabled explicitly rather than via the env var: the fail-closed default is
     asserted on its own in `TestFailsClosed`, and every other test wants the
     feature actually running.
     """
-    return DiagnosisConfig(enabled=True, repo=REPO)
+    return DiagnosisConfig(enabled=True, repo="")
 
 
 async def _make_org(session: AsyncSession, *, org_id: str = ORG_A, installations: list[int] | None = None) -> Organization:
@@ -179,6 +179,31 @@ async def _make_node(
     session.add(node)
     await session.flush()
     return node
+
+
+async def _bind_started_node(session: AsyncSession, node: OrchestrationNode) -> None:
+    session.add(
+        OrchestrationPullRequestBinding(
+            org_id=node.org_id,
+            flow_id=node.flow_id,
+            node_id=node.id,
+            attempt=node.attempts,
+            run_id="saved-run",
+            provider_repository_id=987,
+            provider_pr_node_id=f"PR_{node.id}",
+            repo=REPO,
+            pr_number=77,
+            installation_id=INSTALLATION_A,
+            head_sha="a" * 40,
+            revision=1,
+            role="implementation",
+            state="active",
+            registered_by="saved-run",
+            registered_by_kind="service",
+            accepted_scope=json.dumps({"node": {"kind": node.kind, "issue_ref": node.issue_ref, "title": node.title}}),
+        )
+    )
+    await session.flush()
 
 
 async def _record_trigger(
@@ -916,6 +941,7 @@ class TestTenantIsolation:
         await _make_org(session)
         flow = await _make_flow(session)
         node = await _make_node(session, flow, state=NodeState.HALTED)
+        await _bind_started_node(session, node)
         await _record_trigger(session, node)
 
         report = await run_diagnosis_pass(session, config)
@@ -977,7 +1003,7 @@ class TestCutSafety:
         imported = {alias.name for node in from_dispatch for alias in node.names}
 
         assert {"message_group_id", "message_deduplication_id"} <= imported, "diagnose.py must reuse the dispatch story's FIFO key shapes"
-        assert "resolve_installation_id" in imported, "diagnose.py must reuse the dispatch story's fail-closed installation check"
+        assert "resolve_installation_id" not in imported, "a saved binding, not a tenant-wide installation, routes a diagnoser"
 
     def test_the_vocabulary_comes_from_the_single_declared_module(self):
         """R-N2a: a local copy of the state vocabulary would be a requirement violation."""
@@ -1014,6 +1040,11 @@ class TestFailsClosed:
     def test_explicit_true_enables_it(self, monkeypatch, value):
         monkeypatch.setenv(FEATURE_FLAG_ENV, value)
         assert DiagnosisConfig.from_env().enabled is True
+
+    def test_global_repository_does_not_route_advisory_work(self, monkeypatch):
+        monkeypatch.setenv(FEATURE_FLAG_ENV, "true")
+        monkeypatch.setenv("BG_ORCH_DISPATCH_REPO", "fictional/wrong-target")
+        assert DiagnosisConfig.from_env().repo == ""
 
     def test_the_flag_semantics_match_the_gateway_s_strict_helper(self, monkeypatch):
         """Pinned against `_is_enabled_strict` so the two cannot drift.
@@ -1149,6 +1180,7 @@ class TestDispatchIsAdvisoryToo:
         await _make_org(session)
         flow = await _make_flow(session)
         node = await _make_node(session, flow, state=NodeState.HALTED)
+        await _bind_started_node(session, node)
         await _record_trigger(session, node)
 
         report = await run_diagnosis_pass(session, config)
@@ -1163,6 +1195,7 @@ class TestDispatchIsAdvisoryToo:
         await _make_org(session)
         flow = await _make_flow(session)
         node = await _make_node(session, flow, state=NodeState.HALTED)
+        await _bind_started_node(session, node)
         await _record_trigger(session, node)
 
         report = await run_diagnosis_pass(session, config)
@@ -1176,6 +1209,7 @@ class TestDispatchIsAdvisoryToo:
         await _make_org(session)
         flow = await _make_flow(session)
         node = await _make_node(session, flow, state=NodeState.HALTED)
+        await _bind_started_node(session, node)
         await _record_trigger(session, node)
 
         report = await run_diagnosis_pass(session, config)
@@ -1192,6 +1226,7 @@ class TestDispatchIsAdvisoryToo:
         await _make_org(session)
         flow = await _make_flow(session)
         node = await _make_node(session, flow, state=NodeState.HALTED)
+        await _bind_started_node(session, node)
         await _record_trigger(session, node)
 
         report = await run_diagnosis_pass(session, config)
@@ -1210,6 +1245,7 @@ class TestDispatchIsAdvisoryToo:
         await _make_org(session)
         flow = await _make_flow(session)
         node = await _make_node(session, flow, state=NodeState.HALTED)
+        await _bind_started_node(session, node)
         await _record_trigger(session, node)
 
         report = await run_diagnosis_pass(session, config)
@@ -1284,6 +1320,7 @@ class TestDispatchIsAdvisoryToo:
         await _make_org(session)
         flow = await _make_flow(session)
         node = await _make_node(session, flow, state=NodeState.HALTED, issue_ref="#4214")
+        await _bind_started_node(session, node)
         await _record_trigger(session, node)
 
         report = await run_diagnosis_pass(session, config)

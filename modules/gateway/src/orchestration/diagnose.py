@@ -111,8 +111,8 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from .dispatch_pass import message_deduplication_id, message_group_id, resolve_installation_id
-from .models import DecisionKind, OrchestrationDecision, OrchestrationExecution, OrchestrationFlow, OrchestrationNode, OrchestrationPullRequestBinding
+from .dispatch_pass import message_deduplication_id, message_group_id
+from .models import DecisionKind, OrchestrationDecision, OrchestrationExecution, OrchestrationNode, OrchestrationPullRequestBinding
 from .state import NodeState
 from .tick import _ITEM_BACKSTOP, _PAGE_SIZE
 
@@ -137,10 +137,6 @@ __all__ = [
 # this is part of the engine path, and a second flag would let the two disagree —
 # a diagnoser summoning against an engine that is switched off.
 FEATURE_FLAG_ENV = "FEATURE_ORCHESTRATION_ENGINE_ENABLED"
-
-# The dispatch story's target-repo var, reused rather than duplicated. A diagnoser
-# goes where the engine's other work goes; a second var could disagree with it.
-REPO_ENV = "BG_ORCH_DISPATCH_REPO"
 
 # Envelope schema version. Must match the dispatch story's `_ENVELOPE_VERSION` and
 # the webhook path's, so one worker code path parses every producer's messages.
@@ -253,7 +249,7 @@ class DiagnosisConfig:
         return cls(
             enabled=enabled,
             max_summons_per_pass=cap,
-            repo=(os.environ.get(REPO_ENV) or "").strip(),
+            repo="",
         )
 
 
@@ -662,22 +658,7 @@ async def _resolve_dispatch_target(
             return None
         return binding.installation_id, issue, binding.repo, binding.provider_repository_id
 
-    flow = await session.get(OrchestrationFlow, node.flow_id)
-    if flow is not None and flow.product_id is not None:
-        return None
-    if not config.repo:
-        logger.warning("orchestration diagnose: %s is unset; recorded a diagnosis for node %s but dispatching no diagnoser", REPO_ENV, node.id)
-        return None
-    installation_id = await resolve_installation_id(session, org_id=node.org_id)
-    if installation_id is None:
-        logger.warning(
-            "orchestration diagnose: org %s has no single unambiguous GitHub installation; diagnosis recorded for node %s, no diagnoser sent",
-            node.org_id,
-            node.id,
-        )
-        return None
-
-    return installation_id, issue, config.repo, None
+    return None
 
 
 async def _diagnose_one(session: AsyncSession, candidate: _Candidate, report: DiagnosisReport, *, config: DiagnosisConfig) -> None:

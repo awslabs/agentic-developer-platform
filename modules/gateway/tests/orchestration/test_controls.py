@@ -1311,15 +1311,6 @@ class TestLegacyLaneAdoptionThroughResume:
             principal_id=USER_ID,
             org_id=ORG_A,
         )
-        session.add(
-            OrchestrationAcceptedPlan(
-                org_id=ORG_A,
-                flow_id=flow.id,
-                version=3,
-                plan_document={"execution_policy": policy.model_dump(mode="json")},
-                plan_hash=f"plan-{issue}",
-            )
-        )
         node = await seed_node(
             session,
             flow,
@@ -1328,6 +1319,31 @@ class TestLegacyLaneAdoptionThroughResume:
             state=NodeState.AWAITING_MERGE.value,
         )
         node.issue_ref = f"#{issue}"
+        node.repository_identity = "acme/work"
+        node.provider_repository_id = 987_654_321
+        node.repository_connection = {"provider": "github", "installation_id": 42}
+        session.add(
+            OrchestrationAcceptedPlan(
+                org_id=ORG_A,
+                flow_id=flow.id,
+                version=3,
+                plan_document={
+                    "execution_policy": policy.model_dump(mode="json"),
+                    "nodes": [
+                        {
+                            "address": f"{flow.slug}/{node.epic_ref}/{node.wave_ref}/{node.node_ref}",
+                            "kind": "story",
+                            "title": node.title,
+                            "issue_ref": node.issue_ref,
+                            "repository_identity": node.repository_identity,
+                            "provider_repository_id": node.provider_repository_id,
+                            "repository_connection": node.repository_connection,
+                        }
+                    ],
+                },
+                plan_hash=f"plan-{issue}",
+            )
+        )
         await OrchestrationRepository(session).append_decision(
             org_id=ORG_A,
             flow_id=flow.id,
@@ -1379,14 +1395,27 @@ class TestLegacyLaneAdoptionThroughResume:
         reason — the route would return early and never reach the transfer at all.
         """
         from src.orchestration.handoff import ADOPTION_ENABLED_ENV
+        from src.orchestration.repository_binding import VerifiedRepository
 
         monkeypatch.setenv("ADP_WORK_CLAIMS_ENABLED", "true")
         monkeypatch.setenv(ADOPTION_ENABLED_ENV, "true")
         from unittest.mock import AsyncMock
 
-        monkeypatch.setenv("BG_ORCH_DISPATCH_REPO", "acme/work")
-        monkeypatch.setattr("src.orchestration.dispatch_pass.resolve_installation_id", AsyncMock(return_value=42))
-        monkeypatch.setattr("src.orchestration.work_admission.resolve_repository_id", AsyncMock(return_value=987_654_321))
+        monkeypatch.setenv("BG_ORCH_DISPATCH_REPO", "fictional/wrong-target")
+        monkeypatch.setattr(
+            "src.orchestration.repository_binding.resolve_story_repository",
+            AsyncMock(
+                side_effect=lambda _session, **binding: VerifiedRepository(
+                    "github",
+                    binding["repository_id"],
+                    binding["name"],
+                    binding["installation_id"],
+                    binding["name"],
+                    binding["issue"],
+                    binding["operation"],
+                )
+            ),
+        )
 
     @pytest.mark.asyncio
     async def test_same_tenant_issue_in_another_repository_is_not_adopted(self, session, app_with_router):
@@ -1417,15 +1446,21 @@ class TestLegacyLaneAdoptionThroughResume:
         _, node, own = await self._held_story(session, run_id="own-run")
         from unittest.mock import AsyncMock
 
-        from httpx import ConnectError
+        from src.orchestration.repository_binding import RepositoryBindingError
 
         if failure == "missing_repo":
-            monkeypatch.delenv("BG_ORCH_DISPATCH_REPO")
+            node.repository_identity = None
+            await session.flush()
         elif failure == "missing_installation":
-            monkeypatch.setattr("src.orchestration.dispatch_pass.resolve_installation_id", AsyncMock(return_value=None))
+            monkeypatch.setattr(
+                "src.orchestration.repository_binding.resolve_story_repository",
+                AsyncMock(side_effect=RepositoryBindingError("connection_not_owned")),
+            )
         else:
-            error = ValueError("credentials unavailable") if failure == "credentials_unavailable" else ConnectError("provider unavailable")
-            monkeypatch.setattr("src.orchestration.work_admission.resolve_repository_id", AsyncMock(side_effect=error))
+            monkeypatch.setattr(
+                "src.orchestration.repository_binding.resolve_story_repository",
+                AsyncMock(side_effect=RepositoryBindingError("repository_verification_unavailable")),
+            )
         response = client_for(app_with_router).post(resume_route(node.id), json={"reconciled": True})
         assert response.status_code == 409, response.text
         assert (await session.get(OrchestrationWorkClaim, own.claim_id)).state == ClaimState.HELD.value

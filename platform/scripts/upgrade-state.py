@@ -116,6 +116,8 @@ def release_settings(state, module):
     contract = Path(__file__).resolve().parents[2] / "config/release-defaults/preserved-inputs.json"
     keys = set(json.loads(contract.read_text())[module])
     saved = output(state, "release_configuration")
+    if module == "gateway" and isinstance(saved, dict):
+        saved = {key: value for key, value in saved.items() if key != "orchestration_dispatch_repo"}
     if saved is not None and (not isinstance(saved, dict) or set(saved) - keys):
         raise ValueError(f"Invalid retained {module} release configuration")
     if module == "gateway" and "create_test_users" not in (saved or {}) and any(
@@ -162,9 +164,6 @@ def release_settings(state, module):
                 result.update(enable_agent_context_sqs=True, agent_context_ingestion_queue_arn=queues[0])
         if module == "gateway" and kind == "aws_lambda_function" and resource["name"] == "tick":
             env = (attrs.get("environment") or [{}])[0].get("variables", {})
-            for key, name in (("BG_ORCH_DISPATCH_REPO", "orchestration_dispatch_repo"),):
-                if key in env:
-                    result[name] = env[key]
             if "FEATURE_ORCHESTRATION_ENGINE_ENABLED" in env:
                 result["orchestration_engine_enabled"] = env["FEATURE_ORCHESTRATION_ENGINE_ENABLED"] == "true"
     return {**result, **native}

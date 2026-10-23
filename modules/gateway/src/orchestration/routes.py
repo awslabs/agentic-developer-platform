@@ -56,7 +56,6 @@ untestable end-to-end. It is a read, gated on the same permission.
 import asyncio
 import json
 import logging
-import os
 import re
 import time
 from collections import defaultdict
@@ -90,7 +89,6 @@ from src.orchestration.cost import (
     get_flow_cost,
 )
 from src.orchestration.dispatch_pass import (
-    REPO_ENV,
     RoutingBlocker,
     issue_number_for_dispatch,
     product_binding_hold,
@@ -105,6 +103,7 @@ from src.orchestration.execution_policy import PolicySummary, summarize_policy
 from src.orchestration.execution_read import MAX_EXECUTIONS_PER_PAGE, load_flow_execution_view
 from src.orchestration.executor_read import OperationsExecutorSummary, load_operations_executor_summaries
 from src.orchestration.flow_controls import router as flow_controls_router
+from src.orchestration.legacy_binding_routes import router as legacy_binding_router
 from src.orchestration.models import DecisionKind, NodeState, OrchestrationAmendmentIssueBinding, OrchestrationNode
 from src.orchestration.node_activity import NodeActivity, StoryExecution, load_bounded_story_execution, load_story_execution
 from src.orchestration.plan_lineage import PlanLineageResolver
@@ -286,14 +285,8 @@ class PlanVersionResponse(BaseModel):
 # from `RoutingBlocker` in `dispatch_pass`, so the two vocabularies are declared
 # where their rule lives rather than restated as one list here.
 _CAUSE_AMBIGUOUS_INSTALLATION = "ambiguous_installation"
-_CAUSE_UNKNOWN_DISPATCH_REPO = "unknown_dispatch_repo"
+_CAUSE_LEGACY_BINDING_UNRESOLVED = "legacy_binding_unresolved"
 _CAUSE_REPOSITORY_VERIFICATION_PENDING = "repository_verification_pending"
-
-# The sentinel Terraform writes to SSM when no dispatch repository is configured
-# (`agent-authority-coordinator.tf`), which reaches the pod as this literal
-# rather than as an empty string. Treated as unconfigured, exactly as an empty
-# value is.
-_DISPATCH_REPO_DISABLED = "disabled"
 
 
 async def _dispatch_blocked_causes(
@@ -344,15 +337,13 @@ async def _dispatch_blocked_causes(
     repo = OrchestrationRepository(db)
     nodes = await repo.list_nodes(org_id=org_id, flow_id=flow_id)
     legacy_target_needed = any(
-        node.kind != "story" or not (node.repository_identity and node.provider_repository_id and node.repository_connection)
-        for node in nodes
-        if node.kind in {"story", "eval"}
+        not (node.repository_identity and node.provider_repository_id and node.repository_connection) for node in nodes if node.kind == "story"
     )
-    if legacy_target_needed and (os.environ.get(REPO_ENV) or "").strip() in ("", _DISPATCH_REPO_DISABLED):
+    if legacy_target_needed:
         causes.append(
             DispatchBlockedCause(
-                cause=_CAUSE_UNKNOWN_DISPATCH_REPO,
-                detail="No legacy dispatch target is configured in this gateway; confirm the tick configuration for unbound nodes.",
+                cause=_CAUSE_LEGACY_BINDING_UNRESOLVED,
+                detail="Repository identity is unresolved for legacy nodes; verify their stored provenance before dispatch.",
             )
         )
     missing: list[str] = []
@@ -652,15 +643,14 @@ async def recover_story_binding(
 
     adoption_scope = None
     if body.adopt_delivery:
-        from .dispatch_pass import DispatchPassConfig
         from .pr_bindings import _accepted_scope
 
         if node.attempts != 0 or node.state not in {"pending", "ready", "awaiting_merge", "passed"}:
             raise HTTPException(status_code=409, detail="historical adoption requires a never-dispatched story; recover its current run instead")
         if body.replaces_reason:
             raise HTTPException(status_code=409, detail="historical adoption cannot replace an existing implementation")
-        if body.repo.lower() != DispatchPassConfig.from_env().repo.lower():
-            raise HTTPException(status_code=409, detail="historical delivery must use the configured engine repository")
+        if not node.repository_identity or body.repo.lower() != node.repository_identity.lower():
+            raise HTTPException(status_code=409, detail="historical delivery must use the saved story repository")
         adoption_scope = await _accepted_scope(db, node)
 
     # A historical dispatch may lack immutable IDs; preserve any authority it
@@ -2406,6 +2396,7 @@ async def get_flow_execution(
 
 
 router.include_router(continuation_router)
+router.include_router(legacy_binding_router)
 router.include_router(flow_controls_router)
 router.include_router(shared_amendment_router)
 router.include_router(shared_budget_router)

@@ -24,7 +24,7 @@ NOW = datetime(2026, 10, 22, tzinfo=UTC)
 
 @pytest.mark.asyncio
 async def test_atlassian_setup_transactional_enqueue_and_leased_recovery(pg_url):
-    upgrade(pg_url)
+    upgrade(pg_url, "128_atlassian_setup_recovery")
     engine = create_async_engine(to_async_url(pg_url))
     sessions = async_sessionmaker(engine, expire_on_commit=False)
     try:
@@ -85,7 +85,7 @@ async def test_atlassian_setup_transactional_enqueue_and_leased_recovery(pg_url)
         cursor.execute("SELECT to_regclass('oauth_recovery_jobs'), to_regclass('oauth_setup_states')")
         assert cursor.fetchone() == ("oauth_recovery_jobs", "oauth_setup_states")
         cursor.execute("SELECT version_num FROM alembic_version")
-        assert cursor.fetchone() == ("130_shared_publication_intent",)
+        assert cursor.fetchone() == ("128_atlassian_setup_recovery",)
         cursor.execute("SELECT state, count(*) FROM oauth_recovery_jobs GROUP BY state ORDER BY state")
         assert cursor.fetchall() == [("done", 1), ("pending", 1)]
         cursor.execute("SELECT deployment_key, config_digest FROM oauth_setup_states ORDER BY deployment_key")

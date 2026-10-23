@@ -86,6 +86,7 @@ __all__ = [
     "OrchestrationEnvironmentLease",
     "OrchestrationExecution",
     "OrchestrationFlow",
+    "OrchestrationLegacyMigration",
     "OrchestrationNode",
     "OrchestrationAmendmentRequest",
     "OrchestrationPendingAmendment",
@@ -124,6 +125,7 @@ class DecisionKind(StrEnum):
 
     PLAN_ACCEPTED = "plan_accepted"  # A loop proposal was accepted at a gate
     PLAN_AMENDED = "plan_amended"  # A new accepted-plan version superseded one
+    PRODUCT_ATTRIBUTED = "product_attributed"
     GATE_APPROVED = "gate_approved"  # A gate node was approved
     GATE_PRESENTED = "gate_presented"  # Dependencies satisfied; human answer required
     NODE_RESUMED = "node_resumed"
@@ -339,6 +341,25 @@ class OrchestrationFlow(Base, TenantMixin):
     state: Mapped[str] = mapped_column(String(32), nullable=False, default=NodeState.PENDING.value)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
     updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, onupdate=utcnow)
+
+
+class OrchestrationLegacyMigration(Base, TenantMixin):
+    """Audited Product attribution or repository amendment; never accepted JSON."""
+
+    __tablename__ = "orchestration_legacy_migrations"
+    __table_args__ = (Index("uq_orchestration_legacy_migrations_request", "org_id", "flow_id", "request_id", unique=True),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
+    flow_id: Mapped[str] = mapped_column(String(36), ForeignKey("orchestration_flows.id", ondelete="CASCADE"), nullable=False)
+    request_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    request_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    product_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    node_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("orchestration_nodes.id"), nullable=True)
+    base_plan_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    base_plan_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    result_plan_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    decision_id: Mapped[str] = mapped_column(String(36), ForeignKey("orchestration_decisions.id"), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
 
 
 class OrchestrationNode(Base, TenantMixin):

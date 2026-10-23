@@ -781,8 +781,14 @@ agent-submit DLQ for stuck messages during the smoke.
 | Migration failure | The DB may be mid-upgrade. Do NOT re-run blindly — inspect `alembic current` vs `alembic heads`, fix, then re-run. |
 | STS/credential expiry mid-run | Re-assume and re-run from the top. Completed phases no-op through. |
 
-**Rollback = deploy the previous code.** Because images are SHA-tagged and
+**Rollback to a verified compatible image = deploy that code.** Because images are SHA-tagged and
 migrations are additive by convention:
+
+For story-bound repository work, **only** use a previously tested image that
+meets the [compatible-reader floor](../runbooks/story-bound-repository-rollback.md).
+An older global-only image must never run gateway/tick writers on newly bound
+plans: quiesce writers, preserve expanded data and follow the linked recovery
+procedure instead. The example below does not authorize an incompatible reader.
 
 ```bash
 git checkout <previous-sha-or-tag>

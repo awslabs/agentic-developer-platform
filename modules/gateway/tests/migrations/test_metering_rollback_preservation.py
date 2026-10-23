@@ -13,7 +13,7 @@ from tests.migrations.conftest_postgres import GATEWAY_ROOT, run_alembic, upgrad
     "starting_revision,barrier",
     [
         ("119_metering_binding_fence", "Metering identity and membership fences must survive rollback"),
-        ("head", "Atlassian setup and unresolved recovery evidence must survive rollback"),
+        ("head", "Retain legacy migration decisions and expanded schema during rollback"),
     ],
 )
 def test_current_head_refusal_and_reupgrade_preserve_metering_rows(pg_url, starting_revision, barrier):

@@ -1191,7 +1191,7 @@ class TestUnconfigured:
         assert not sqs.calls
         assert report.success
 
-    def test_config_from_env_reads_the_documented_variables(self, monkeypatch):
+    def test_config_from_env_ignores_the_retired_global_repository(self, monkeypatch):
         monkeypatch.setenv("BG_ORCH_DISPATCH_QUEUE_URL", "https://example/queue.fifo")
         monkeypatch.setenv("BG_ORCH_DISPATCH_REPO", "owner/name")
         monkeypatch.setenv("BG_ORCH_DISPATCH_PERSONA", "architect")
@@ -1199,7 +1199,7 @@ class TestUnconfigured:
 
         config = DispatchPassConfig.from_env()
         assert config.queue_url == "https://example/queue.fifo"
-        assert config.repo == "owner/name"
+        assert config.repo == ""
         assert config.persona == "architect"
         assert config.max_dispatches_per_tick == 3
         assert config.configured
@@ -2496,15 +2496,16 @@ async def test_rejected_accepted_connection_records_refusal_without_claim_or_dis
     assert json.loads(refused.rejection_reason)["block_code"] == refusal_code
 
 
-async def test_accepted_product_stories_dispatch_to_distinct_repositories_without_global_target(
-    session, work_claims_enabled, protected_engine, monkeypatch
+@pytest.mark.parametrize("product_id", ["product-1", None])
+async def test_accepted_stories_dispatch_to_distinct_repositories_without_global_target(
+    session, work_claims_enabled, protected_engine, monkeypatch, product_id
 ):
     from src.orchestration import repository_binding
     from src.orchestration.models import OrchestrationAcceptedPlan, OrchestrationWorkClaim
 
     await _make_org(session, installations=[INSTALLATION_A, INSTALLATION_B])
     flow = await _make_flow(session)
-    flow.product_id = "product-1"
+    flow.product_id = product_id
     approval = await _make_approval(session, flow)
     first = await _make_node(session, flow, node_ref="story-a", issue_ref="42")
     second = await _make_node(session, flow, node_ref="story-b", issue_ref="43")
@@ -2532,7 +2533,7 @@ async def test_accepted_product_stories_dispatch_to_distinct_repositories_withou
             version=1,
             plan_hash="a" * 64,
             accepted_by_decision_id=approval.id,
-            plan_document={"product_id": flow.product_id, "nodes": accepted_nodes},
+            plan_document={"nodes": accepted_nodes, **({"product_id": product_id} if product_id else {})},
         )
     )
     await session.flush()
@@ -2542,6 +2543,7 @@ async def test_accepted_product_stories_dispatch_to_distinct_repositories_withou
 
     monkeypatch.setattr(repository_binding, "resolve_story_repository", verified)
     monkeypatch.setenv("ADP_PRODUCT_STORY_DISPATCH_ENABLED", "true")
+    monkeypatch.delenv("BG_ORCH_DISPATCH_REPO", raising=False)
     report = await run_dispatch_pass(session, _config(repo=""))
 
     assert report.dispatched == 2

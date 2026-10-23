@@ -268,7 +268,6 @@ def routing_blocker_for_node(*, kind: str, issue_ref: str | None) -> RoutingBloc
 # unconfigured environment must be visible as unconfigured rather than looking
 # like a successful no-op.
 QUEUE_URL_ENV = "BG_ORCH_DISPATCH_QUEUE_URL"
-REPO_ENV = "BG_ORCH_DISPATCH_REPO"
 PERSONA_ENV = "BG_ORCH_DISPATCH_PERSONA"
 MAX_PER_TICK_ENV = "BG_ORCH_DISPATCH_MAX_PER_TICK"
 
@@ -342,9 +341,7 @@ class DispatchPassConfig:
     """
 
     queue_url: str
-    # `owner/name` of the repository the engine dispatches into. Configuration
-    # rather than graph state because `OrchestrationNode` carries no repo — see
-    # the module docstring's scope section.
+    # Per-attempt resolved target; environment configuration never supplies it.
     repo: str
     persona: str = DEFAULT_PERSONA
     max_dispatches_per_tick: int = DEFAULT_MAX_DISPATCHES_PER_TICK
@@ -377,10 +374,9 @@ class DispatchPassConfig:
             )
             cap = DEFAULT_MAX_DISPATCHES_PER_TICK
 
-        repo = (os.environ.get(REPO_ENV) or "").strip()
         return cls(
             queue_url=(os.environ.get(QUEUE_URL_ENV) or "").strip(),
-            repo="" if repo == "disabled" else repo,
+            repo="",
             persona=(os.environ.get(PERSONA_ENV) or "").strip() or DEFAULT_PERSONA,
             max_dispatches_per_tick=cap,
             aws_region=os.environ.get("AWS_REGION") or os.environ.get("BG_AWS_REGION") or "us-east-1",
@@ -827,10 +823,9 @@ async def _dispatch_one_unclaimed(
     # --- Everything needed for a valid envelope, checked before any write. ---
     if not config.configured:
         logger.warning(
-            "orchestration dispatch: node %s is ready but dispatch is unconfigured (%s / %s unset) — not dispatching",
+            "orchestration dispatch: node %s is ready but dispatch is unconfigured (%s unset) — not dispatching",
             node.id,
             QUEUE_URL_ENV,
-            REPO_ENV,
         )
         report.record(org_id, "undispatchable")
         return
@@ -2102,11 +2097,9 @@ async def run_dispatch_pass(
         # they are counted as `undispatchable` below, so an unwired environment is
         # visible rather than reading as idle.
         logger.warning(
-            "orchestration dispatch: pass is unconfigured (%s=%r, %s=%r); ready nodes will be reported as undispatchable",
+            "orchestration dispatch: pass is unconfigured (%s=%r); ready nodes will be reported as undispatchable",
             QUEUE_URL_ENV,
             cfg.queue_url,
-            REPO_ENV,
-            cfg.repo,
         )
 
     try:

@@ -242,23 +242,6 @@ variable "agent_submit_queue_url" {
   default     = ""
 }
 
-variable "dispatch_repo" {
-  description = <<-EOT
-    `owner/name` of the repository the engine dispatches work into, passed as
-    BG_ORCH_DISPATCH_REPO.
-
-    This is configuration rather than graph state because `OrchestrationNode`
-    carries no repo: it stores only `issue_ref` (an issue number), while the agent
-    worker's `parse_envelope` requires `source_ref.{installation_id, repo, issue}`.
-    See the scope section of `src/orchestration/dispatch_pass.py`.
-
-    Empty means no dispatch happens — same visible-not-silent behaviour as the
-    queue URL above.
-  EOT
-  type        = string
-  default     = ""
-}
-
 variable "dispatch_persona" {
   description = <<-EOT
     The agent persona engine dispatches as (BG_ORCH_DISPATCH_PERSONA). `developer`

@@ -213,15 +213,13 @@ async def _adopt_lane_for_resume(
 
     # Resolve this story under the same accepted connection as dispatch.
     from .accepted_node import accepted_node_contract
-    from .dispatch_pass import DispatchPassConfig
     from .work_admission import resolve_accepted_repository
 
     try:
         contract = await accepted_node_contract(db, node)
-        fallback_repo = DispatchPassConfig.from_env().repo
-        if not fallback_repo and (contract is None or not contract.node.repository_identity):
+        if contract is None or not contract.node.repository_identity:
             raise WorkClaimError("repository_unresolved", "No accepted repository is available for this story.")
-        _, repository_id, _ = await resolve_accepted_repository(db, node=node, contract=contract, repo=fallback_repo)
+        _, repository_id, _ = await resolve_accepted_repository(db, node=node, contract=contract, repo=contract.node.repository_identity)
     except (WorkClaimError, ValueError, HTTPError) as exc:
         return outstanding_block(
             BlockCode.AUTHORITY_UNVERIFIABLE,

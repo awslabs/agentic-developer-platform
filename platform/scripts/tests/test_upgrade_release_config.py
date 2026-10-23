@@ -67,14 +67,45 @@ class ConfigTests(unittest.TestCase):
             state.release_settings(active, 'webhook-ingress')
 
     @patch.dict(os.environ, ADP_PORTABLE_RELEASE_CONFIG='true')
-    def test_legacy_engine_target_and_database_size_are_retained(self):
+    def test_legacy_engine_target_is_not_inferred_from_tick_state(self):
         def resource(kind, name, attrs):
             return {'mode': 'managed', 'type': kind, 'name': name, 'instances': [{'attributes': attrs}]}
         fixture = {'resources': [resource('aws_lambda_function', 'tick', {'environment': [{'variables': {
             'FEATURE_ORCHESTRATION_ENGINE_ENABLED': 'true', 'BG_ORCH_DISPATCH_REPO': 'customer/project'}}]}),
             resource('aws_db_instance', 'db', {'instance_class': 'db.r6g.large', 'allocated_storage': 100})]}
         self.assertEqual(state.release_settings(fixture, 'gateway'), {'orchestration_engine_enabled': True,
-            'orchestration_dispatch_repo': 'customer/project', 'rds_instance_class': 'db.r6g.large', 'rds_allocated_storage': 100})
+            'rds_instance_class': 'db.r6g.large', 'rds_allocated_storage': 100})
+
+    @patch.dict(os.environ, ADP_PORTABLE_RELEASE_CONFIG='true')
+    def test_upgrade_drops_only_retired_repository_from_saved_configuration(self):
+        saved = {'orchestration_dispatch_repo': 'customer/project', 'orchestration_engine_enabled': True,
+                 'orchestration_tick_schedule_enabled': True}
+        fixture = {'outputs': {'release_configuration': {'value': saved}}}
+        self.assertEqual(state.release_settings(fixture, 'gateway'),
+                         {'orchestration_engine_enabled': True, 'orchestration_tick_schedule_enabled': True})
+        self.assertEqual(saved['orchestration_dispatch_repo'], 'customer/project')
+        fixture['outputs']['release_configuration']['value']['unexpected'] = 'unsafe'
+        with self.assertRaisesRegex(ValueError, 'Invalid retained gateway release configuration'):
+            state.release_settings(fixture, 'gateway')
+
+    @patch.dict(os.environ, ADP_PORTABLE_RELEASE_CONFIG='true')
+    def test_scn_03_fresh_and_preserved_upgrade_have_no_global_repository_target(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp) / 'source'
+            shutil.copytree(ROOT / 'config/release-defaults', root / 'config/release-defaults')
+            shutil.copytree(ROOT / 'environments/dev', root / 'environments/dev')
+            config.prepare(root, 'dev', 'us-east-1')
+            fresh = (root / 'environments/dev/modules/gateway.tfvars').read_text()
+            self.assertNotIn('orchestration_dispatch_repo', fresh)
+            self.assertIn('enable_api_gateway', fresh)
+
+        saved = {'orchestration_dispatch_repo': 'example/retired',
+                 'orchestration_engine_enabled': True, 'orchestration_tick_schedule_enabled': True}
+        fixture = {'outputs': {'release_configuration': {'value': saved}}}
+        upgraded = state.release_settings(fixture, 'gateway')
+        self.assertEqual(upgraded, {'orchestration_engine_enabled': True, 'orchestration_tick_schedule_enabled': True})
+        self.assertNotIn('orchestration_dispatch_repo', upgraded)
+        self.assertEqual(saved['orchestration_dispatch_repo'], 'example/retired')
 
     @patch.dict(os.environ, ADP_PORTABLE_RELEASE_CONFIG='true')
     def test_legacy_ingestion_permission_retains_exact_customer_queue(self):

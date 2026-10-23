@@ -14,7 +14,7 @@ from src.orchestration.models import DecisionKind, OrchestrationAcceptedPlan, Or
 from src.orchestration.results import observe_results
 from tests.orchestration import test_pr_binding_api as api
 from tests.orchestration import test_read_api as read
-from tests.orchestration.test_story_reconciliation import HEAD, PR_NODE, REPO, REPO_ID, StubSource, _bind, _green, _story
+from tests.orchestration.test_story_reconciliation import HEAD, PR_NODE, REPO_ID, StubSource, _bind, _green, _story
 
 session = read.session
 app_with_router = read.app_with_router
@@ -219,7 +219,6 @@ async def test_historical_adoption_shows_dependency_hold_without_missing_worker(
     from src.orchestration.models import OrchestrationEdge, OrchestrationNode
     from tests.orchestration.test_delivery_adoption import NoWorker, adopt, story
 
-    monkeypatch.setenv("BG_ORCH_DISPATCH_REPO", REPO)
     monkeypatch.setattr("src.orchestration.delivery_adoption.resolve_installation_id", api.AsyncMock(return_value=4242))
     adopted = await story(session)
     await adopt(session, adopted)

@@ -422,6 +422,7 @@ def test_the_flag_being_true_enables_the_pass(monkeypatch):
     monkeypatch.setenv("BG_ORCH_DISPATCH_REPO", REPO)
     monkeypatch.setenv("FEATURE_ORCHESTRATION_ENGINE_ENABLED", " TRUE ")
     assert TrackerProjectionConfig.from_env().enabled is True
+    assert TrackerProjectionConfig.from_env().repo == ""
 
 
 @pytest.mark.parametrize("cap", ["not-a-number", "0", "-3", ""])
