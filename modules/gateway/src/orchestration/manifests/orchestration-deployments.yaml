@@ -309,12 +309,14 @@ entries:
     resource_id: adp-dev-eks-cluster/adp-gateway
     workflow:
       path: .github/workflows/gateway-frontend-deploy.yml
-      definition_revision: 4457463f86a74c34e75dae402cae4c942586012f
+      # Use the reviewed squash merge (#8363); its feature-branch head is not
+      # an ancestor of releases built from the default branch.
+      definition_revision: 18435f88cbe77c500c676747bf1a677015478d9d
       correlation_input: adp_correlation
       allowed_inputs:
         environment:
           - dev
-    artifact_revision: 4457463f86a74c34e75dae402cae4c942586012f
+    artifact_revision: 18435f88cbe77c500c676747bf1a677015478d9d
     verification_adapter: gateway-health-verification
     rollback_adapter: ~
     docs_only: false

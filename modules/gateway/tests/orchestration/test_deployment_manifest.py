@@ -1108,7 +1108,7 @@ class TestShippedManifest:
         assert entry.connection_id == backend.connection_id
         assert (entry.resource_kind, entry.resource_id) == (backend.resource_kind, backend.resource_id)
         assert entry.workflow.path == ".github/workflows/gateway-frontend-deploy.yml"
-        assert entry.workflow.definition_revision == entry.artifact_revision == "4457463f86a74c34e75dae402cae4c942586012f"
+        assert entry.workflow.definition_revision == entry.artifact_revision == "18435f88cbe77c500c676747bf1a677015478d9d"
         assert entry.workflow.allowed_inputs == {"environment": frozenset({"dev"})}
         assert entry.workflow.correlation_input == "adp_correlation"
         assert "gateway-frontend" in ADAPTERS[entry.verification_adapter]

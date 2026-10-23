@@ -861,12 +861,14 @@ def test_activity_read_discards_result_at_deadline(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_activity_errors_and_wrong_identity_remain_unavailable(monkeypatch):
-    import time
-
     from botocore.exceptions import ClientError
 
     from src.activity.schemas import InvocationChainResponse
     from src.orchestration import node_activity
+
+    # This checks provider failures and identity, independently of runner load.
+    # Deadline expiry has separate boundary and cancellation coverage.
+    monkeypatch.setattr(node_activity, "time", SimpleNamespace(monotonic=lambda: 100.0))
 
     class Reader:
         def get_chain_bounded(self, run_id, *, tenant_id, deadline, cancelled):
@@ -875,9 +877,7 @@ async def test_activity_errors_and_wrong_identity_remain_unavailable(monkeypatch
             return InvocationChainResponse(correlation_id="foreign" if run_id == "wrong" else run_id, total_count=0, items=[])
 
     monkeypatch.setattr(node_activity, "_bounded_activity_service", Reader)
-    result = await node_activity.load_bounded_story_execution(
-        org_id=activity_fixtures.ORG_A, run_ids=["error", "wrong", "valid"], deadline=time.monotonic() + 3
-    )
+    result = await node_activity.load_bounded_story_execution(org_id=activity_fixtures.ORG_A, run_ids=["error", "wrong", "valid"], deadline=120.0)
     assert result["error"] is None
     assert result["wrong"] is None
     assert result["valid"].run_id == "valid"
