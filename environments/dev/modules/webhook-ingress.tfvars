@@ -25,6 +25,10 @@ gateway_authority_managed_policies = true
 # Saved persona preferences resolve before dispatch; worker authority stays independent.
 persona_model_mapping_enabled = true
 
+# Operations stories may need several workflow waits within one run.
+# Keep the operator-selected limit across future dev infrastructure applies.
+operations_max_turns = 300
+
 # Model invocability probe CronJob (#7967): unsuspends
 # kubernetes_cron_job_v1.persona_model_probe (daily 02:17Z). The gateway's
 # model_probe_* controls in gateway.tfvars own admission and spend; delegated
