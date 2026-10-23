@@ -146,9 +146,8 @@ def test_served_schema_is_read_once_per_serving_pod_through_the_origin(probe):
 def test_schema_read_is_authenticated_as_this_runs_own_session(probe):
     config, _schemas, reads = probe
     product_probe.execute(config, {})
-    assert [request.get_header("Authorization") for request, _t in reads] == [
-        "Bearer " + TOKEN
-    ] * 2
+    headers = [request.get_header("Authorization") for request, _t in reads]
+    assert headers == ["Bearer " + TOKEN, "Bearer " + TOKEN]
 
 
 def test_schema_read_without_this_runs_session_never_reaches_the_network(probe):
@@ -339,7 +338,9 @@ def test_invalid_inventory_never_reaches_the_network(probe, change):
     ("change", "expected_reads"),
     [("missing_route", 1), ("wrong_title", 1), ("mismatched_schema", 2)],
 )
-def test_wrong_or_disagreeing_served_schema_refuses_proof(probe, change, expected_reads):
+def test_wrong_or_disagreeing_served_schema_refuses_proof(
+    probe, change, expected_reads
+):
     config, schemas, reads = probe
     if change == "missing_route":
         schemas[0]["paths"].pop("/v1/products")
@@ -438,19 +439,20 @@ def test_protected_denial_probe_refuses_case_mismatch(dispatch, wrong):
         else "api_product_lifecycle,api_denial_oracle"
     )
     calls = []
+    receipt = {
+        "success": True,
+        "source_revision": SOURCE,
+        "product_cases": "api_product_lifecycle",
+        "pods": [
+            {"uid": pod["uid"], "schema_sha256": "a" * 64}
+            for pod in payload["product_inventory"]["pods"]
+        ],
+    }
 
     class Ssm:
         def json_result(self, *_args, **_kwargs):
             calls.append("dispatched")
-            return {"Status": "Success"}, {
-                "success": True,
-                "source_revision": SOURCE,
-                "product_cases": "api_product_lifecycle",
-                "pods": [
-                    {"uid": pod["uid"], "schema_sha256": "a" * 64}
-                    for pod in payload["product_inventory"]["pods"]
-                ],
-            }
+            return {"Status": "Success"}, receipt
 
     runner = live._run_worker(Ssm(), cfg, lambda *_args: None)
     with pytest.raises(ports.PortError, match="Product process probe"):
