@@ -221,6 +221,19 @@ async def test_cancelled_workflow_releases_only_failed_effect_and_normal_retry_p
     assert cancelled.action.status == "failed" and cancelled.lease.state == "free"
     assert cancelled.lease.release_reason == "failed"
     assert cancelled.action.detail["cancellation_recovery"]["runtime_acceptance"] is False
+    restriction = json.loads(cancelled.resolver.resolve.await_args.kwargs["session_policy"])
+    assert restriction == {
+        "Version": "2012-10-17",
+        "Statement": [
+            {"Effect": "Allow", "Action": "sts:GetCallerIdentity", "Resource": "*"},
+            {"Effect": "Allow", "Action": "eks:DescribeCluster", "Resource": f"arn:aws:eks:us-east-1:{ACCOUNT}:cluster/cluster"},
+            {
+                "Effect": "Allow",
+                "Action": ["codebuild:ListBuildsForProject", "codebuild:BatchGetBuilds"],
+                "Resource": f"arn:aws:codebuild:us-east-1:{ACCOUNT}:project/{PROJECT}",
+            },
+        ],
+    }
     assert {k: cancelled.action.detail[k] for k in old_detail} == old_detail
     assert cancelled.report.terminal_receipt == old_report
     await session.commit()

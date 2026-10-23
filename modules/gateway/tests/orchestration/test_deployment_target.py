@@ -63,6 +63,32 @@ async def test_target_uses_vault_acl_and_tagged_scoped_credentials(target):
     assert target.session_factory.call_args.kwargs["aws_access_key_id"] == "scoped-access"
 
 
+async def test_read_only_recovery_policy_restricts_the_registered_role_session(target):
+    restriction = json.dumps(
+        {
+            "Version": "2012-10-17",
+            "Statement": [
+                {
+                    "Effect": "Allow",
+                    "Action": "eks:DescribeCluster",
+                    "Resource": "arn:aws:eks:us-east-1:123456789012:cluster/cluster",
+                }
+            ],
+        }
+    )
+    await target.resolver.resolve(
+        object(),
+        entry=target.entry,
+        policy=target.policy,
+        principal_user_id="human",
+        execution_id="execution",
+        session_policy=restriction,
+    )
+    assert target.assume.call_args.kwargs["session_policy"] == restriction
+    assert target.assume.call_args.kwargs["external_id"] == "external"
+    assert target.assume.call_args.kwargs["session_duration_seconds"] == 900
+
+
 @pytest.mark.parametrize("failure", ["not_allowed", "vault_acl", "wrong_type", "expired", "wrong_account", "wrong_cluster"])
 async def test_unverifiable_connection_never_falls_back(target, failure):
     if failure == "not_allowed":
