@@ -12,11 +12,36 @@ import urllib.request
 import common
 
 
+# The installed CLI normalizes whatever base it is configured with so the base
+# it actually sends against ALWAYS ends in this mount: `adp_common.gateway_url()`
+# returns the configured base unchanged when it already ends in `/api` and
+# appends `/api` otherwise. The reviewed gateway base this relay fronts carries
+# the prefix already, but the loopback base yielded below cannot, so the CLI
+# appends it and every request arrives here spelled `/api/v1/products/...`.
+#
+# Both halves of the relay have to honour that, and neither did. Matching the
+# bare mounted app path never matched the committed PATCH, so the response that
+# had to be dropped was delivered instead and PR03-C02 failed with "Committed
+# Product response was not dropped and reported as unknown". Appending the wire
+# path to a base that already ends in `/api` addressed
+# `<base>/api/api/v1/products/...`, which nothing serves, so the forwarded
+# request was answered 404 as well.
+#
+# The mount is therefore stripped from the upstream base and re-honoured in the
+# match. That keeps this a transparent relay for everything the CLI sends,
+# including the `/me/cli-capabilities` lookup it makes before any mutation.
+CLI_MOUNT = "/api"
+
+
 @contextlib.contextmanager
 def drop_product_response(gateway, path, key):
     common.require(
         gateway.startswith("https://"), "Fault relay requires the pinned HTTPS gateway"
     )
+    upstream = gateway.rstrip("/")
+    if upstream.endswith(CLI_MOUNT):
+        upstream = upstream[: -len(CLI_MOUNT)]
+    dropped_path = CLI_MOUNT + path
     state = {"forwarded": False, "dropped": False}
 
     class Handler(http.server.BaseHTTPRequestHandler):
@@ -39,7 +64,7 @@ def drop_product_response(gateway, path, key):
                 return
             body = self.rfile.read(length) if length else None
             request = urllib.request.Request(
-                gateway.rstrip("/") + self.path,
+                upstream + self.path,
                 data=body,
                 headers={
                     header: value
@@ -65,7 +90,7 @@ def drop_product_response(gateway, path, key):
             state["forwarded"] = True
             if (
                 self.command == "PATCH"
-                and self.path == path
+                and self.path == dropped_path
                 and self.headers.get("Idempotency-Key") == key
                 and status == 200
                 and not state["dropped"]
