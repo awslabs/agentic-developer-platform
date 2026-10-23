@@ -102,6 +102,7 @@ from src.orchestration.evaluation_waiver_routes import router as evaluation_waiv
 from src.orchestration.execution_policy import PolicySummary, summarize_policy
 from src.orchestration.execution_read import MAX_EXECUTIONS_PER_PAGE, load_flow_execution_view
 from src.orchestration.executor_read import OperationsExecutorSummary, load_operations_executor_summaries
+from src.orchestration.external_completion_routes import router as external_completion_router
 from src.orchestration.flow_controls import router as flow_controls_router
 from src.orchestration.legacy_binding_routes import router as legacy_binding_router
 from src.orchestration.models import DecisionKind, NodeState, OrchestrationAmendmentIssueBinding, OrchestrationNode
@@ -1853,6 +1854,19 @@ async def _flow_graph_core(*, db: AsyncSession, current_user: TokenContext, flow
                 reason=decision.reason,
                 created_at=decision.created_at.isoformat(),
             )
+        if decision.kind == "external_completion_accepted" and decision.actor_kind == "human":
+            try:
+                content = json.loads(decision.reason or "{}")
+                if content.get("contract") == "external-operations-completion/v1":
+                    result_summaries[decision.node_id] = {
+                        "attempt": content["request"]["expected_attempt"],
+                        "evidence": content["summary"],
+                        "external_completion": True,
+                    }
+                    observed_at[decision.node_id] = (content["request"]["expected_attempt"], decision.created_at.isoformat())
+                    admission_refusals.pop(decision.node_id, None)
+            except (ValueError, KeyError, TypeError, AttributeError):
+                pass
         if decision.kind not in (DecisionKind.NODE_DISPATCHED.value, DecisionKind.RESULT_OBSERVED.value):
             continue
         try:
@@ -2405,6 +2419,7 @@ router.include_router(shared_retry_router)
 router.include_router(shared_window_router)
 router.include_router(evaluation_acceptance_router)
 router.include_router(build_completion_router)
+router.include_router(external_completion_router)
 router.include_router(evaluation_waiver_router)
 
 router.include_router(draft_revision_router)

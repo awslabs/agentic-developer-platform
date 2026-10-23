@@ -343,3 +343,48 @@ async def test_graph_clearers_waiver_and_independent_observation(session, app_wi
     assert inputs[0]["evaluation_wait"] is None
     assert inputs[0]["developer_retry"] == {"attempt": 1, "result": "retry"}
     assert inputs[0]["observed_at"].startswith("2026-01-01T00:00:00")
+
+
+async def test_graph_displays_external_completion_and_retains_worker_run(session, app_with_router):
+    flow = await fixtures.seed_flow(session, slug="external-completion")
+    node = await fixtures.seed_node(session, flow, node_ref="release", state="passed", kind="story")
+    node.attempts = 4
+    summary = "Completed externally: lifecycle, denial and recovery passed. https://example.invalid/evidence"
+    for number, (kind, actor_kind, payload) in enumerate(
+        [
+            ("node_dispatched", "service", {"attempt": 4, "run_id": "original-worker"}),
+            ("result_observed", "service", {"attempt": 4, "evidence": "Worker exhausted turn budget"}),
+            (
+                "external_completion_accepted",
+                "human",
+                {
+                    "contract": "external-operations-completion/v1",
+                    "request": {"expected_attempt": 4},
+                    "summary": summary,
+                },
+            ),
+        ]
+    ):
+        session.add(
+            OrchestrationDecision(
+                id=f"{number:036d}",
+                org_id=flow.org_id,
+                flow_id=flow.id,
+                node_id=node.id,
+                kind=kind,
+                actor_id="owner" if actor_kind == "human" else "engine",
+                actor_role=actor_kind,
+                actor_kind=actor_kind,
+                reason=json.dumps(payload),
+                created_at=datetime(2026, 1, 1, tzinfo=UTC),
+            )
+        )
+    await session.commit()
+    async with client_for(app_with_router) as client:
+        response = await client.get(f"/orchestration/flows/{flow.id}?include_activity=false")
+    assert response.status_code == 200, response.text
+    result = response.json()["nodes"][0]
+    assert result["state"] == "passed"
+    assert result["result_summary"] == summary
+    assert result["delivery_progress"]["detail"] == summary
+    assert result["run_id"] == "original-worker"

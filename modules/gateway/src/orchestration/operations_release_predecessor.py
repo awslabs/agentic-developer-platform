@@ -92,6 +92,14 @@ async def verified_operations_release_predecessor(
         }
         == set(source_release.workflows)
     )
+    from .external_completion import ExternalCompletionError, external_release_source
+
+    try:
+        external = await external_release_source(session, parent, accepted, plan, repository_id=repository_id, installation_id=installation_id)
+    except (ExternalCompletionError, KeyError, TypeError, ValueError):
+        raise CycleBlockedError("operations_release_predecessor_unverified") from None
+    if external is not None:
+        return external
     executions = list(
         await session.scalars(
             select(OrchestrationExecution)

@@ -524,6 +524,10 @@ class TestOrchestrationRouterIsOperatorPlane:
             # explicit plan approval and an authenticated human session.
             ("/orchestration/flows/{flow_id}/build-completion/preview", "POST"): "Permission.PLAN_APPROVE",
             ("/orchestration/flows/{flow_id}/build-completion/accept", "POST"): "Permission.PLAN_APPROVE",
+            # External completion requires plan authority and a live human
+            # session, preserving worker failure and recording attributed evidence.
+            ("/orchestration/flows/{flow_id}/external-completion/preview", "POST"): "Permission.PLAN_APPROVE",
+            ("/orchestration/flows/{flow_id}/external-completion/accept", "POST"): "Permission.PLAN_APPROVE",
             # Read-only acknowledgment projection; no worker capability,
             # acceptance identity, ownership nonce or raw envelope is exposed.
             ("/orchestration/flows/{flow_id}/run-reports", "GET"): "Permission.USAGE_READ",

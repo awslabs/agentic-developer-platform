@@ -38,6 +38,9 @@ from tests.proxy.test_mantle_metering_admission import (
     journal as base_journal,
 )
 from tests.proxy.test_mantle_metering_admission import (
+    metering_clock as base_metering_clock,
+)
+from tests.proxy.test_mantle_metering_admission import (
     metering_db as base_metering_db,
 )
 from tests.proxy.test_mantle_receipt_process_kill import BUCKET, FileBackedS3, kill_worker, object_path, read_attempt
@@ -52,6 +55,11 @@ HEADERS = {"Content-Type": "application/json", "Authorization": "Bearer scenario
 @pytest.fixture
 def metering_db(pg_url):
     return base_metering_db.__wrapped__(pg_url)
+
+
+@pytest.fixture
+def metering_clock(metering_db, monkeypatch):
+    return base_metering_clock.__wrapped__(metering_db, monkeypatch)
 
 
 @pytest.fixture
@@ -282,7 +290,11 @@ async def test_f04_cross_org_person_barrier_does_not_block_disjoint_person(meter
 
 
 @pytest.mark.parametrize("mark_unavailable", [False, True])
-async def test_f05_known_final_failure_contains_unknown_or_retains_bounded_armed_hold(metering_db, journal, context, monkeypatch, mark_unavailable):
+async def test_f05_known_final_failure_contains_unknown_or_retains_bounded_armed_hold(
+    metering_db, journal, context, monkeypatch, mark_unavailable, metering_clock
+):
+    # This probes failed receipt containment. Control the dispatch-permit clock
+    # so coverage-worker scheduling cannot expire it before the fault occurs.
     context._policy_quote = quote(BODY)
     client, store = journal
     store.write_final = AsyncMock(side_effect=TimeoutError("journal unavailable"))
@@ -312,8 +324,8 @@ async def test_f05_known_final_failure_contains_unknown_or_retains_bounded_armed
                     completion, created = cursor.fetchone()
                     assert 720 < (completion - created).total_seconds() < 740
                     cursor.execute(
-                        "UPDATE metering_attempts SET completion_deadline=NOW()-interval '1 second' WHERE request_id=%s",
-                        (attempts[0][1],),
+                        "UPDATE metering_attempts SET completion_deadline=%s WHERE request_id=%s",
+                        (metering_clock["wall"] - timedelta(seconds=1), attempts[0][1]),
                     )
             context._budget_enforcement_enabled = False
             denied = await send(caller)

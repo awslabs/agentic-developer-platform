@@ -364,7 +364,11 @@ def node_progress(
 
     if node.state == "passed" and (execution is None or execution.status in TERMINAL_EXECUTION_STATUSES or execution.phase not in DELIVERY_PHASES):
         return DeliveryProgress(
-            stage="complete", actor="none", detail="Delivery evidence was accepted.", automation="not_applicable", observed_at=observed_at
+            stage="complete",
+            actor="none",
+            detail=result["evidence"] if result.get("external_completion") else "Delivery evidence was accepted.",
+            automation="not_applicable",
+            observed_at=observed_at,
         )
     admission = _admission_progress(node, plan_version, policy_hash, admission_refusal)
     if admission is not None:

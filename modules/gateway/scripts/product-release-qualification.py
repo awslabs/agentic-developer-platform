@@ -66,10 +66,12 @@ def compatible(candidate, baseline, runtime, *, is_ancestor, resolve_image):
         candidate.get("product_profile_enabled") is True and baseline.get("product_profile_enabled") is True,
         "Both Product artifacts must support saved reads",
     )
-    require(
-        all(candidate_id[field] == baseline_id[field] for field in ("account_id", "region", "resource_id", "migration_head")),
-        "Product rollback target or schema differs",
-    )
+    differences = [
+        f"{field}: candidate={candidate_id[field]!r}, baseline={baseline_id[field]!r}"
+        for field in ("account_id", "region", "resource_id", "migration_head")
+        if candidate_id[field] != baseline_id[field]
+    ]
+    require(not differences, "Product rollback target or schema differs: " + "; ".join(differences))
     require(
         candidate_id["source_revision"] != baseline_id["source_revision"]
         and is_ancestor(ENGINE_FLOOR, baseline_id["source_revision"])
@@ -298,18 +300,29 @@ class QualificationStages:
 
     def adopt(self, owned):
         report = self.report()
-        require(not report["attempts"] and report["owned"] is None,
-                "Recovery cannot adopt a second owned Product")
-        require(isinstance(owned, dict)
-                and owned.get("run_id") == self.state.binding["run_id"]
-                and owned.get("source_revision") == self.candidate["source_revision"]
-                and all(owned.get(field) for field in (
-                    "product_id", "project_id", "tenant_id", "actor_id",
-                    "history_ref", "idempotency_key", "idempotency_receipt"))
-                and set(owned) <= {
-                    "run_id", "product_id", "project_id", "tenant_id", "actor_id",
-                    "source_revision", "history_ref", "idempotency_key", "idempotency_receipt"},
-                "Recovery requires the original held Product and exact receipts")
+        require(not report["attempts"] and report["owned"] is None, "Recovery cannot adopt a second owned Product")
+        require(
+            isinstance(owned, dict)
+            and owned.get("run_id") == self.state.binding["run_id"]
+            and owned.get("source_revision") == self.candidate["source_revision"]
+            and all(
+                owned.get(field)
+                for field in ("product_id", "project_id", "tenant_id", "actor_id", "history_ref", "idempotency_key", "idempotency_receipt")
+            )
+            and set(owned)
+            <= {
+                "run_id",
+                "product_id",
+                "project_id",
+                "tenant_id",
+                "actor_id",
+                "source_revision",
+                "history_ref",
+                "idempotency_key",
+                "idempotency_receipt",
+            },
+            "Recovery requires the original held Product and exact receipts",
+        )
         report["owned"] = owned
         report["attempts"].append({"stage": "created", "receipt": owned})
         self.state.retain(report)
