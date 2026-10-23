@@ -151,7 +151,6 @@ async def snapshot(session, *, flow_id, actor, request, lock=False):
         else None
     )
     require(pins is not None and pins["source_revision"] == request.source_revision, "release_source_changed")
-    require(pins["definition_revision"] == request.workflow_revision, "release_workflow_changed")
     state = {
         "node_state": node.state,
         "attempt": node.attempts,
@@ -160,12 +159,13 @@ async def snapshot(session, *, flow_id, actor, request, lock=False):
         "claim_id": claim.id,
         "claim_generation": claim.generation,
         "terminal_digest": digest(terminal),
+        "definition_revision": pins["definition_revision"],
         "actions": [(a.id, a.status, digest(a.detail or {})) for a in actions],
     }
     return flow, node, plan, contract, execution, report, state
 
 
-async def verify_provider(report, contract, request, provider):
+async def verify_provider(report, contract, request, provider, *, definition_revision):
     release = contract.node.operational_release_binding
     binding = SimpleNamespace(
         org_id=report.org_id, repo=report.repo, installation_id=report.installation_id, provider_repository_id=report.provider_repository_id
@@ -185,6 +185,15 @@ async def verify_provider(report, contract, request, provider):
         and run.get("path") in {".github/workflows/" + w for w in release.workflows},
         "workflow_identity_unverified",
     )
+    if request.workflow_revision != definition_revision:
+        # A manual workflow executes at the default-branch head at dispatch time.
+        # Reuse normal runtime verification's source ancestry and content checks.
+        require(run.get("event") == "workflow_dispatch", "release_workflow_changed")
+        await provider.contains(binding, request.source_revision, request.workflow_revision)
+        require(
+            await provider.workflow_content_matches(binding, SimpleNamespace(path=run["path"]), definition_revision, request.workflow_revision),
+            "release_workflow_changed",
+        )
     jobs = await provider.pages(
         binding, f"/repos/{binding.repo}/actions/runs/{request.workflow_run_id}/attempts/{request.workflow_run_attempt}/jobs", "jobs"
     )
@@ -213,6 +222,7 @@ async def verify_provider(report, contract, request, provider):
         "workflow_url": run["html_url"],
         "source_revision": request.source_revision,
         "workflow_revision": request.workflow_revision,
+        "approved_definition_revision": definition_revision,
         "component": release.component,
         "target": release.target,
         "verified_jobs": [{k: j[k] for k in ("id", "name", "conclusion", "html_url")} for j in selected],
@@ -241,7 +251,7 @@ async def complete_external(session, *, flow_id, actor, request, accept=False, p
     values = await snapshot(session, flow_id=flow_id, actor=actor, request=request)
     flow, node, plan, contract, execution, report, state = values
     require(node.state != "passed", "completion_already_recorded")
-    proof = await verify_provider(report, contract, request, provider or ReleaseProvider())
+    proof = await verify_provider(report, contract, request, provider or ReleaseProvider(), definition_revision=state["definition_revision"])
     token = digest({"state": state, "request": request_body, "actor": actor.actor_id, "proof": proof})
     if not accept:
         return {

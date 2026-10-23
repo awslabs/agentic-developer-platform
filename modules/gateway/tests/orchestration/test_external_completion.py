@@ -180,6 +180,26 @@ async def test_changed_execution_after_preview_cannot_be_completed(session, monk
     assert fixture.node.state == "ready" and report.terminal_receipt["outcome"] == "failed"
 
 
+@pytest.mark.parametrize("identical", [True, False])
+async def test_newer_dispatch_head_requires_identical_reviewed_workflow(session, monkeypatch, governed_work_ownership, identical):
+    fixture, _, _, _, request, actor, provider, run, jobs = await arrange(session, monkeypatch)
+    request = request.model_copy(update={"workflow_revision": "e" * 40})
+    run.update(event="workflow_dispatch", head_sha=request.workflow_revision)
+    for job in jobs:
+        job["head_sha"] = request.workflow_revision
+    provider.contains = AsyncMock()
+    provider.workflow_content_matches = AsyncMock(return_value=identical)
+    if identical:
+        preview = await completion.complete_external(session, flow_id=fixture.flow.id, actor=actor, request=request, provider=provider)
+        assert preview["proof"]["workflow_revision"] == request.workflow_revision
+        assert preview["proof"]["approved_definition_revision"] == fixtures.DEFINITION
+    else:
+        with pytest.raises(completion.ExternalCompletionError, match="release_workflow_changed"):
+            await completion.complete_external(session, flow_id=fixture.flow.id, actor=actor, request=request, provider=provider)
+    assert provider.contains.call_args.args[1:] == (fixtures.SOURCE, request.workflow_revision)
+    assert provider.workflow_content_matches.call_args.args[2:] == (fixtures.DEFINITION, request.workflow_revision)
+
+
 @pytest.mark.parametrize("changed", ["repository", "installation", "source", "criteria", "execution"])
 async def test_external_lineage_rejects_changed_identity(session, monkeypatch, governed_work_ownership, changed):
     fixture, execution, _, _, request, actor, provider, _, _ = await arrange(session, monkeypatch)
