@@ -44,7 +44,10 @@ async def accepted_release_pins(session, *, node, execution, contract, report):
             session,
             node_id=node.id,
             org_id=node.org_id,
-            plan_version=contract.plan_version,
+            # Repair receipts belong to the original execution. A later scope
+            # amendment can preserve that assignment without creating an
+            # execution row at the new plan version.
+            plan_version=execution.accepted_plan_version,
             cycle=execution.cycle,
             pins=pins,
             contract=contract,

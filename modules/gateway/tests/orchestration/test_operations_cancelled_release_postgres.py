@@ -10,10 +10,10 @@ from sqlalchemy.ext.asyncio import create_async_engine
 
 from src.orchestration.developer_recovery import recover_developer
 from src.orchestration.models import OrchestrationAction, OrchestrationDecision, OrchestrationEnvironmentLease, OrchestrationNode
-from src.orchestration.operations_cancelled_release import KIND
+from src.orchestration.operations_cancelled_release import FAILURE_KIND, KIND
 from src.shared.models.base import Base
 from tests.migrations.conftest_postgres import pg_server, pg_url  # noqa: F401
-from tests.orchestration.test_operations_cancelled_release import cancelled  # noqa: F401
+from tests.orchestration.test_operations_cancelled_release import cancelled, failed_apply  # noqa: F401
 from tests.orchestration.test_operations_recovery import reporting, session, session_factory, work  # noqa: F401
 
 
@@ -26,9 +26,14 @@ async def engine(pg_url):  # noqa: F811
     await database.dispose()
 
 
-async def test_two_recovery_ticks_settle_one_failed_release_and_schedule_one_retry(session_factory, cancelled):  # noqa: F811
+@pytest.mark.parametrize("failed_rollout", [False, True])
+async def test_two_recovery_ticks_settle_one_failed_release_and_schedule_one_retry(session_factory, cancelled, failed_rollout):  # noqa: F811
     # The public tick obtains the node lock before calling recover_developer.
     # Independent sessions here exercise that boundary against PostgreSQL.
+    if failed_rollout:
+        failed_apply(cancelled)
+    kind = FAILURE_KIND if failed_rollout else KIND
+
     async def tick():
         async with session_factory() as database:
             async with database.begin():
@@ -41,9 +46,9 @@ async def test_two_recovery_ticks_settle_one_failed_release_and_schedule_one_ret
         action = await database.get(OrchestrationAction, cancelled.action.id)
         lease = await database.get(OrchestrationEnvironmentLease, cancelled.lease.id)
         node = await database.get(OrchestrationNode, cancelled.work.node.id)
-        receipts = (await database.scalars(select(OrchestrationDecision).where(OrchestrationDecision.kind == KIND))).all()
+        receipts = (await database.scalars(select(OrchestrationDecision).where(OrchestrationDecision.kind == kind))).all()
         retries = (await database.scalars(select(OrchestrationDecision).where(OrchestrationDecision.kind == "operations_retry_scheduled"))).all()
         assert action.status == "failed" and lease.state == "free"
         assert node.state == "ready" and node.attempts == 1
         assert len(receipts) == len(retries) == 1
-        assert json.loads(receipts[0].reason)["outcome"] == "cancelled"
+        assert json.loads(receipts[0].reason)["outcome"] == ("failure" if failed_rollout else "cancelled")

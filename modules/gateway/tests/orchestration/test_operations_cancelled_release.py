@@ -250,6 +250,88 @@ async def test_cancellation_before_publisher_starts_can_retry(session, cancelled
     assert cancelled.action.status == "failed" and cancelled.lease.state == "free"
 
 
+def failed_apply(fixture):
+    fixture.run["conclusion"] = fixture.jobs[1]["conclusion"] = "failure"
+    fixture.jobs[1]["steps"] = [
+        {"number": number, "name": name, "status": "completed", "conclusion": conclusion}
+        for number, name, conclusion in (
+            (1, "Verify source belongs to reviewed main history", "success"),
+            (2, "Publish qualified immutable image under current native lease", "success"),
+            (3, "Bind published image to reviewed foundation generations", "success"),
+            (4, "Apply standalone adapter in its isolated namespace", "failure"),
+            (5, "Independently observe deployed adapter runtime", "skipped"),
+            (6, "Qualify exact deployed images with isolated generated foundation data", "skipped"),
+            (7, "Remove private stage inputs", "success"),
+        )
+    ]
+    fixture.builds.rows = [build(start=fixture.started + timedelta(seconds=10))]
+
+
+async def test_failed_apply_retries_without_claiming_runtime_acceptance(session, cancelled):  # noqa: F811
+    failed_apply(cancelled)
+    original = deepcopy(cancelled.action.detail)
+    assert await recover(session, cancelled) == "scheduled"
+    assert cancelled.work.node.state == "ready" and cancelled.work.node.attempts == 1
+    assert cancelled.execution.status == "concluded" and cancelled.claim.state == "released"
+    assert cancelled.action.status == "failed" and cancelled.lease.state == "free"
+    assert {key: cancelled.action.detail[key] for key in original} == original
+    assert cancelled.action.detail["failure_recovery"]["runtime_acceptance"] is False
+    receipts = (await session.scalars(select(OrchestrationDecision).where(OrchestrationDecision.kind == recovery.FAILURE_KIND))).all()
+    assert len(receipts) == 1 and json.loads(receipts[0].reason)["outcome"] == "failure"
+    assert len(recovery.FAILURE_KIND) <= OrchestrationDecision.__table__.c.kind.type.length
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "publication_failed",
+        "configuration_failed",
+        "apply_succeeded",
+        "qualification_started",
+        "qualification_missing",
+        "duplicate_apply",
+        "unordered_steps",
+        "unsettled_publication",
+        "active_build",
+        "outcome_changed",
+        "successful_run",
+    ],
+)
+async def test_failed_apply_with_uncertain_effects_keeps_lease(session, cancelled, case):  # noqa: F811
+    failed_apply(cancelled)
+    steps = cancelled.jobs[1]["steps"]
+    if case == "publication_failed":
+        steps[1]["conclusion"] = "failure"
+    elif case == "configuration_failed":
+        steps[2]["conclusion"] = "failure"
+    elif case == "apply_succeeded":
+        steps[3]["conclusion"] = "success"
+    elif case == "qualification_started":
+        steps[5]["conclusion"] = "failure"
+    elif case == "qualification_missing":
+        steps.pop(5)
+    elif case == "duplicate_apply":
+        steps.append(deepcopy(steps[3]))
+    elif case == "unordered_steps":
+        steps[2]["number"] = 8
+    elif case == "unsettled_publication":
+        cancelled.lease.publication_pending_digest = "sha256:" + "d" * 64
+    elif case == "active_build":
+        cancelled.builds.rows[0].update(buildStatus="IN_PROGRESS", buildComplete=False)
+    elif case == "outcome_changed":
+        cancelled.guard.verify_terminal_run.side_effect = [
+            (cancelled.run, cancelled.started),
+            ({**cancelled.run, "conclusion": "success"}, cancelled.started),
+        ]
+    else:
+        cancelled.run["conclusion"] = "success"
+    await session.commit()
+    assert await recover(session, cancelled) != "scheduled"
+    assert cancelled.action.status == "prepared" and cancelled.action.receipt_ref is None
+    assert cancelled.lease.state == "held" and cancelled.lease.released_at is None
+    assert cancelled.work.node.state == "failed" and cancelled.work.node.attempts == 1
+
+
 async def test_missing_remote_evidence_never_releases_a_lock(session, cancelled):  # noqa: F811
     cancelled.resolver.resolve.side_effect = RuntimeError("private provider failure")
     assert await recover(session, cancelled) == "native_cancel_recovery_evidence_unavailable"

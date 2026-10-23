@@ -299,6 +299,80 @@ async def test_activated_gateway_uses_verified_descendant_release_ledger(session
     assert pins == (expected if invalid is None else None)
 
 
+async def test_preserved_execution_resolves_its_repairs_after_plan_amendment(session, monkeypatch, governed_work_ownership):
+    from src.orchestration.policy_admission import load_in_force_policy
+
+    fixture = await _dispatched_release(session, monkeypatch, repair_authority=True)
+    ledger = await session.scalar(select(OrchestrationAction).where(OrchestrationAction.kind == "operations_release_binding"))
+    execution = await session.get(OrchestrationExecution, ledger.execution_id)
+    execution.phase = execution.status = "concluded"
+    pins = ledger.detail["pins"]
+    policy = (await load_in_force_policy(session, org_id=fixture.node.org_id, flow_id=fixture.flow.id)).policy
+    session.add(
+        OrchestrationAction(
+            org_id=fixture.node.org_id,
+            execution_id=execution.id,
+            kind="operations_repair_merge",
+            status="succeeded",
+            attempt=1,
+            operation_key="operations-repair:77:" + "e" * 40,
+            receipt_ref=f"github/{REPO}/pull/77",
+            detail={
+                "pull_number": 77,
+                "head": "e" * 40,
+                "merge_sha": "f" * 40,
+                "repository": REPO,
+                "default_branch": "main",
+                "policy_hash": policy.policy_hash,
+                "workflows": ["gateway-deploy.yml"],
+                "repair_paths": sorted(policy.repair_paths),
+                "before_source_revision": pins["source_revision"],
+                "before_definition_revision": pins["definition_revision"],
+                "claim_generation": execution.claim_generation,
+                "run_id": "original-assignment",
+            },
+        )
+    )
+    # Keep the original execution and immutable release ledger; the amendment
+    # creates a new plan, not a synthetic execution at that version.
+    fixture.plan.superseded_at = datetime.now(UTC)
+    amendment = OrchestrationDecision(
+        org_id=fixture.node.org_id,
+        flow_id=fixture.flow.id,
+        kind="plan_amended",
+        actor_id=policy_fixtures.APPROVER,
+        actor_role="org_admin",
+        actor_kind="human",
+        reason="Preserve operation",
+    )
+    session.add(amendment)
+    await session.flush()
+    document = copy.deepcopy(fixture.plan.plan_document)
+    document["nodes"][-1]["title"] = "Retitled preserved operation"
+    session.add(
+        OrchestrationAcceptedPlan(
+            org_id=fixture.node.org_id,
+            flow_id=fixture.flow.id,
+            version=2,
+            plan_hash="hash-v2",
+            plan_document=document,
+            accepted_by_decision_id=amendment.id,
+        )
+    )
+    await session.flush()
+    contract = await accepted_node_contract(session, fixture.node)
+    assert contract.plan_version == 2 and execution.accepted_plan_version == 1
+    monkeypatch.setattr("src.orchestration.operations_release_resolution.operational_execution_pins", AsyncMock(return_value=pins))
+    actual = await accepted_release_pins(
+        session,
+        node=fixture.node,
+        execution=execution,
+        contract=contract,
+        report=SimpleNamespace(dispatch_metadata=fixture.first_pass.pending[0].envelope),
+    )
+    assert actual == {**pins, "source_revision": "f" * 40, "definition_revision": "f" * 40}
+
+
 @pytest.mark.parametrize("invalid", [None, "missing_action", "changed_target", "changed_claim", "advanced_claim"])
 async def test_restart_reconciles_same_release(session, engine, monkeypatch, governed_work_ownership, invalid):  # noqa: F811
     fixture = await _dispatched_release(session, monkeypatch)
