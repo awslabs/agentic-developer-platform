@@ -53,6 +53,12 @@ resource "aws_iam_role_policy" "runtime_verifier" {
       Action   = "eks:DescribeCluster"
       Resource = data.aws_eks_cluster.target.arn
     },
+    {
+      Sid      = "ReadAdapterBuildRecovery"
+      Effect   = "Allow"
+      Action   = ["codebuild:ListBuildsForProject", "codebuild:BatchGetBuilds"]
+      Resource = "arn:aws:codebuild:${var.aws_region}:${var.aws_account_id}:project/adp-tools-${var.environment}-adapters-build"
+    },
   ] })
   depends_on = [data.aws_eks_access_entry.runtime_verifier]
 }

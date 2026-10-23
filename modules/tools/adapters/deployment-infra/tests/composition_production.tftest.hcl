@@ -55,6 +55,7 @@ run "second_account_region_and_environment" {
       output.runtime_verifier_role_arn == "arn:aws:iam::111122223333:role/registered-production-verifier" &&
       jsondecode(aws_iam_role_policy.runtime_verifier.policy).Statement[0].Resource == "arn:aws:ecr:eu-west-1:111122223333:repository/adp-tools-prod-adapters" &&
       jsondecode(aws_iam_role_policy.runtime_verifier.policy).Statement[1].Resource == "arn:aws:eks:eu-west-1:111122223333:cluster/production-cluster" &&
+      jsondecode(aws_iam_role_policy.runtime_verifier.policy).Statement[2].Resource == "arn:aws:codebuild:eu-west-1:111122223333:project/adp-tools-prod-adapters-build" &&
       kubernetes_role_v1.runtime_deployer.metadata[0].namespace == "production-adapters" &&
       kubernetes_role_binding_v1.runtime_deployer.subject[0].name == "adp:tools-release-prod" &&
       output.verified_cluster_arn == "arn:aws:eks:eu-west-1:111122223333:cluster/production-cluster" &&
