@@ -10,7 +10,7 @@ import json
 from dataclasses import dataclass, field
 from types import MappingProxyType
 
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import load_only
 
 from .continuation import digest
@@ -509,6 +509,9 @@ async def preserved_execution_pairs(session, *, org_id, flow_ids=None, resolver=
 
 
 async def _load_preserved_pairs(session, *, org_id, flow_ids=None):
+    from .deployment_authority import DELIVERY_PHASES
+    from .execution_state import TERMINAL_EXECUTION_STATUSES
+
     execution, plan = OrchestrationExecution, OrchestrationAcceptedPlan
     query = (
         select(execution, plan.id, OrchestrationNode)
@@ -531,10 +534,17 @@ async def _load_preserved_pairs(session, *, org_id, flow_ids=None):
             plan.org_id == org_id,
             plan.superseded_at.is_(None),
             execution.accepted_plan_version != plan.version,
-            # Both display consumers use the node's own verdict for these
-            # states. Filter before the row bound and before loading any plan
-            # documents; settled history must not crowd out live blockers.
-            OrchestrationNode.state.not_in(NODE_STATE_OVERRIDES_EXECUTION),
+            # Code completion can still owe deployment/evaluation. Its stage
+            # card needs preserved lineage until delivery settles. Exclude all
+            # other settled history before the row bound and document loads.
+            or_(
+                OrchestrationNode.state.not_in(NODE_STATE_OVERRIDES_EXECUTION),
+                and_(
+                    OrchestrationNode.state == "passed",
+                    execution.phase.in_([phase.value for phase in DELIVERY_PHASES]),
+                    execution.status.not_in([status.value for status in TERMINAL_EXECUTION_STATUSES]),
+                ),
+            ),
         )
     )
     if flow_ids is not None:

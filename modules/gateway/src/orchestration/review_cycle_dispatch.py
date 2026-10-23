@@ -230,6 +230,10 @@ class ReviewCycleServices:
     async def authority_context(self, session, context, node, binding, run_id, action, *, delivery=False, recovery_decision_id=None):
         if os.environ.get("AGENT_AUTHORITY_ENABLED", "false").lower() != "true":
             raise CycleBlockedError("protected_authority_required", BlockCode.AUTHORITY_UNVERIFIABLE)
+        if delivery and run_id.startswith("delivery-recovery:"):
+            from .delivery_recovery import authority_context
+
+            return await authority_context(self, session, context, node, binding, run_id, action)
         if recovery_decision_id:
             from .developer_review_protocol import reservation_id, verified_decision
 

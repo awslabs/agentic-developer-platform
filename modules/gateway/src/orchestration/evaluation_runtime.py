@@ -23,7 +23,7 @@ class EvaluationRuntime:
                 auth,
                 Action.EVALUATE,
                 ResourceRef(repository_id=binding.repo, node_address=evaluation_address, org_id=node.org_id),
-                anchor.identity.accepted_plan_version,
+                auth.in_force_plan_version,
             )
             require(decision.permitted, "evaluation_authority_denied:" + (decision.reason.value if decision.reason else "unknown"))
             return node, binding, merge, flow, facts[2].policy, facts[3], auth

@@ -373,10 +373,27 @@ async def sources_for(session, node, plan, spec, *, lock=False, preview_gate_id=
                     and receipt.operation_key == action.operation_key
                     and receipt.accepted_plan_version == execution.accepted_plan_version
                     and receipt.cycle == parent.attempts
-                    and receipt.claim_id == execution.claim_id
-                    and receipt.claim_generation == execution.claim_generation,
+                    and receipt.claim_id == execution.claim_id,
                     "merge_receipt_scope_changed",
                 )
+                if receipt.claim_generation != execution.claim_generation:
+                    from .delivery_recovery import verified_merge_history
+                    from .execution_state import ExecutionIdentity
+
+                    await verified_merge_history(
+                        session,
+                        identity=ExecutionIdentity(
+                            execution.org_id,
+                            execution.node_id,
+                            execution.cycle,
+                            execution.accepted_plan_version,
+                            execution.claim_id,
+                            execution.claim_generation,
+                        ),
+                        node=parent,
+                        binding=binding,
+                        receipt=receipt,
+                    )
                 matches.append(receipt)
         require(len(matches) == 1, "merge_receipt_missing_or_ambiguous")
         receipt = matches[0]

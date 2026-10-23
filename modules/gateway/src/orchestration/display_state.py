@@ -87,8 +87,9 @@ ENGINE_TO_DISPLAY: dict[NodeState, DisplayState | None] = {
 }
 
 # These node states own the displayed result even when an older execution is
-# blocked. Their execution lineage cannot change either the SQL display bucket
-# or the delivery-progress card, so read snapshots need not load that history.
+# blocked. Their execution lineage cannot change the SQL display bucket. The
+# delivery-progress card also uses this verdict except when a passed story
+# still owes deployment/evaluation; plan_lineage retains that live history.
 # Keep this narrower than "all non-running states": READY can show an ownership
 # hold and a RUNNING node can be waiting for capacity or reviewer input.
 NODE_STATE_OVERRIDES_EXECUTION = ("passed", "superseded", "failed", "halted", "rejected_at_gate", "awaiting_gate")

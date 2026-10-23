@@ -649,6 +649,10 @@ async def _advance(
                     now=now or datetime.now(UTC),
                 ),
             )
+        if outcome.kind is OutcomeKind.APPLIED and outcome.record is not None and outcome.record.status is ExecutionStatus.CONCLUDED:
+            from .delivery_recovery import close_recovered_delivery
+
+            await close_recovered_delivery(session, outcome.record)
         await session.commit()
         return outcome
 

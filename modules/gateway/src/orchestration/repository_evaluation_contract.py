@@ -316,6 +316,7 @@ def harness_digest():
         "repository_evaluation_provider.py",
         "deployment_workflow_provider.py",
         "repository_evaluation.py",
+        "delivery_recovery.py",
         "accepted_merge_evidence.py",
         "evaluation_acceptance.py",
         "evaluation_authority.py",

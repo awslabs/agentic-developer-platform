@@ -105,6 +105,20 @@ def test_green_merge_ready_does_not_invent_automatic_merge_or_schedule():
     assert progress.scheduled_action is None and progress.next_check_at is None
 
 
+def test_passed_source_with_pending_deployment_still_shows_unfinished_execution():
+    progress = node_progress(
+        node=node(state="passed"),
+        binding=binding(),
+        dispatch={},
+        result=None,
+        execution=execution(phase="deployment_pending", progress_note="Deployment remains required"),
+        policy_enabled=True,
+        plan_version=3,
+    )
+    assert progress.stage == "deployment_pending" and progress.automation == "engine"
+    assert progress.next_check_at and progress.detail == "Deployment remains required"
+
+
 def test_provider_outage_and_incomplete_merge_never_look_ready():
     assert provider_progress(binding(), None)["blocker"] == "provider_unavailable"
     assert provider_progress(binding(), replace(_green(), merge_commit_sha=None))["blocker"] == "merge_evidence_incomplete"

@@ -261,6 +261,35 @@ async def test_engine_owned_display_skips_unused_history_without_changing_progre
     assert not any("orchestration_accepted_plans.plan_document" in sql for sql in statements), "Irrelevant history must not be transferred"
 
 
+@pytest.mark.parametrize("phase", ["deployment_pending", "awaiting_runtime_verification", "evaluation_pending"])
+async def test_passed_story_preserves_amended_delivery_progress_until_execution_settles(session, phase):
+    from src.orchestration.delivery_progress import node_progress
+    from tests.orchestration.test_progress_projection import execution
+
+    base = fixtures.base_proposal()
+    compiled = await persist_legacy_plan(session, base, fixtures.approval())
+    story = await _node(session, compiled.flow_id, "story-a")
+    story.state, story.attempts = "running", 1
+    row = await execution(session, story, accepted_plan_version=1, status="blocked", block_code="human_input_required")
+    await session.commit()
+    await amend_plan(session, flow_id=compiled.flow_id, proposal=fixtures.amended_proposal(extra_gate=False), actor=fixtures.amender())
+    story.state, row.phase = "passed", phase
+    await session.commit()
+
+    pairs = await preserved_execution_pairs(session, org_id=base.org_id, flow_ids=[compiled.flow_id])
+    assert pairs == [(story.id, 1)]
+    await session.refresh(row)
+    kwargs = dict(node=story, binding=None, dispatch={}, result={}, execution=row, policy_enabled=True, plan_version=2)
+    progress = node_progress(**kwargs, preserved_execution=(story.id, 1) in pairs)
+    assert progress.stage == phase and progress.blocker == "human_input_required"
+    assert node_progress(**kwargs, preserved_execution=False).blocker == "execution_stale"
+
+    row.status = "concluded"
+    await session.commit()
+    assert await preserved_execution_pairs(session, org_id=base.org_id, flow_ids=[compiled.flow_id]) == []
+    assert node_progress(**kwargs, preserved_execution=False).stage == "complete"
+
+
 async def test_completed_history_cannot_exhaust_live_display_lineage_bound(session):
     from src.orchestration.models import OrchestrationExecution
     from src.orchestration.repository import OrchestrationRepository

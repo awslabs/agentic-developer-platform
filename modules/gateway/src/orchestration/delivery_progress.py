@@ -348,7 +348,9 @@ def node_progress(
         )
     if node.kind != "story":
         return None
-    if node.state == "passed":
+    from .deployment_authority import DELIVERY_PHASES
+
+    if node.state == "passed" and (execution is None or execution.status in TERMINAL_EXECUTION_STATUSES or execution.phase not in DELIVERY_PHASES):
         return DeliveryProgress(
             stage="complete", actor="none", detail="Delivery evidence was accepted.", automation="not_applicable", observed_at=observed_at
         )

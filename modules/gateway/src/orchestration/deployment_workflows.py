@@ -323,7 +323,7 @@ class WorkflowServices:
                     user_credential_id=resolved.credential_id,
                     aws_role_arn=resolved.role_arn,
                 ),
-                context.identity.accepted_plan_version,
+                auth.in_force_plan_version,
             )
             if not decision.permitted:
                 raise CycleBlockedError("deployment_authority_denied:" + decision.reason.value, BlockCode.AUTHORITY_UNVERIFIABLE)

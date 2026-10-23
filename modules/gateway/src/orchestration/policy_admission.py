@@ -710,15 +710,20 @@ async def authorize_node_dispatch(
         scope = CredentialScope.SCOPED if policy_github_permissions(inputs.policy, action) is not None else CredentialScope.UNSCOPABLE
 
     # A continuation uses its initialized provider accumulator even before the
-    # first asynchronous usage row arrives. Fresh admissions also reconcile the
-    # settled ledger's completed-node holds.
+    # first asynchronous usage row arrives. Both admission paths reconcile the
+    # settled ledger's completed-node holds, so a waiting reviewer does not
+    # retain finished siblings' reservations until another fresh story arrives.
     if continuing_node:
         from .flow_meter import reconcile_flow_meter
 
         if node.state != NodeState.RUNNING.value:
             return Decision.block(DenyReason.WORK_NOT_OWNED, "continuation no longer belongs to a running node")
         meter = await reconcile_flow_meter(session, org_id=node.org_id, flow_id=node.flow_id, policy=inputs.policy)
-        spend = SpendObservation(total_usd=meter.total_usd if meter is not None else None)
+        settled = await _observed_spend(session, org_id=node.org_id, flow_slug=flow_slug, nodes=flow_nodes, policy=inputs.policy)
+        spend = SpendObservation(
+            total_usd=max(meter.total_usd, settled.total_usd or Decimal(0)) if meter is not None else None,
+            settled_node_ids=settled.settled_node_ids,
+        )
     else:
         spend = await _observed_spend(session, org_id=node.org_id, flow_slug=flow_slug, nodes=flow_nodes, policy=inputs.policy)
 

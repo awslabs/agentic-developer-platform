@@ -803,6 +803,7 @@ async def release_work(
     # Recheck after taking the claim lock. A handoff can commit while recovery
     # is reading Kubernetes, and an older observation must not release it.
     # Superseded generations must not hold a replacement owner's claim.
+    from .delivery_claim import unfinished_delivery
     from .handoff import outstanding_continuation
 
     pending = await outstanding_continuation(session, org_id=org_id, claim_id=claim.id, claim_generation=claim.generation)
@@ -812,6 +813,7 @@ async def release_work(
     if (
         pending is not None
         or (reason is ReleaseReason.COMPLETED and await _unfinished_bound_review(session, claim))
+        or (reason is ReleaseReason.COMPLETED and await unfinished_delivery(session, claim))
         or (reason is ReleaseReason.FAILED and await _unfinished_committed_reviewer(session, claim))
     ):
         return ClaimReceipt(

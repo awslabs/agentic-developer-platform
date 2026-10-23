@@ -141,17 +141,24 @@ async def legacy_stall_provenance(session, node, execution, claim, *, lock=False
 
 
 async def current(session, *, org_id, node_id, request, actor_id, lock=False):
+    delivery = request.mode == "resume_delivery"
     identity = await identity_for_attempt(session, org_id=org_id, node_id=node_id, attempt=request.expected_attempt)
     require(identity is not None, "current_execution_changed")
     loaded = await load_execution(session, identity=identity, for_update=lock, released_failure_run_id=request.expected_run_id)
     require(loaded is not None and loaded.kind is OutcomeKind.APPLIED and loaded.record is not None, "current_execution_changed")
     execution = loaded.record
-    require(execution.phase == "merge_ready" and execution.status == "runnable", "merge_settlement_phase_changed")
+    require(
+        execution.phase == ("deployment_pending" if delivery else "merge_ready") and execution.status == "runnable",
+        "merge_settlement_phase_changed",
+    )
     require(execution.pending_action_key is None, "pending_effect_requires_reconciliation")
     query = select(OrchestrationNode).where(OrchestrationNode.org_id == org_id, OrchestrationNode.id == node_id)
     node = await session.scalar((query.with_for_update() if lock else query).execution_options(populate_existing=True))
     require(
-        node is not None and node.kind == "story" and node.state in {"running", "awaiting_merge", "failed"} and node.attempts == identity.cycle,
+        node is not None
+        and node.kind == "story"
+        and node.state in ({"passed"} if delivery else {"running", "awaiting_merge", "failed"})
+        and node.attempts == identity.cycle,
         "merge_settlement_story_not_current",
     )
     flow = await session.get(OrchestrationFlow, node.flow_id, populate_existing=True)
@@ -190,7 +197,12 @@ async def current(session, *, org_id, node_id, request, actor_id, lock=False):
         inputs.policy.org_id == org_id and binding.repo in inputs.policy.repository_ids and inputs.policy.permits(Action.MERGE),
         "code_delivery_policy_not_authorized",
     )
-    require(await code_only_delivery(session, context, node), "code_only_settlement_required")
+    require(
+        await code_only_delivery(session, context, node) is not delivery,
+        "full_delivery_recovery_required" if delivery else "code_only_settlement_required",
+    )
+    if delivery:
+        require(inputs.policy.permits(Action.DEPLOY), "deployment_policy_not_authorized")
     plan = await session.scalar(
         select(OrchestrationAcceptedPlan)
         .where(
@@ -211,7 +223,47 @@ async def current(session, *, org_id, node_id, request, actor_id, lock=False):
         .limit(101)
     )
     actions = list(await session.scalars((query.with_for_update() if lock else query).execution_options(populate_existing=True)))
-    require(len(actions) <= 100 and all(row.kind != MERGE_KIND for row in actions), "merge_action_requires_reconciliation")
+    require(len(actions) <= 100, "merge_action_requires_reconciliation")
+    merge_actions = [row for row in actions if row.kind == MERGE_KIND]
+    if delivery:
+        from dataclasses import asdict
+
+        from .merge_controller import MergeReceipt
+
+        require(len(merge_actions) == 1, "existing_merge_receipt_required")
+        prior = merge_actions[0]
+        try:
+            merge = MergeReceipt.model_validate((prior.detail or {}).get("merge_receipt"))
+        except (ValueError, TypeError):
+            raise CycleBlockedError("existing_merge_receipt_required") from None
+        require(
+            prior.status == "succeeded"
+            and merge.operation_key == prior.operation_key
+            and all(getattr(merge, key) == value for key, value in asdict(identity).items())
+            and (
+                merge.execution_id,
+                merge.flow_id,
+                merge.repo,
+                merge.pr_number,
+                merge.provider_repository_id,
+                merge.provider_pr_node_id,
+                merge.reviewed_head_sha,
+            )
+            == (
+                execution.id,
+                node.flow_id,
+                binding.repo,
+                binding.pr_number,
+                binding.provider_repository_id,
+                binding.provider_pr_node_id,
+                binding.head_sha,
+            ),
+            "existing_merge_binding_changed",
+        )
+        allowed = {MERGE_KIND, DISPATCH_KIND, "review_evidence", "notify_execution_block", "merge_repair_request"}
+        require(all(row.kind in allowed for row in actions), "delivery_effect_requires_reconciliation")
+    else:
+        require(not merge_actions, "merge_action_requires_reconciliation")
     require(all(row.status in {"succeeded", "failed"} for row in actions), "pending_effect_requires_reconciliation")
     dispatches = [row for row in actions if row.kind == DISPATCH_KIND]
     require(
@@ -286,8 +338,10 @@ async def current(session, *, org_id, node_id, request, actor_id, lock=False):
             [dict(id=r.id, kind=r.kind, status=r.status, artifact_ref=r.artifact_ref, receipt_ref=r.receipt_ref, detail=r.detail) for r in actions]
         ),
         dispatch_digest=digest(saved),
-        code_only=True,
+        code_only=not delivery,
     )
+    if delivery:
+        data["existing_merge_receipt"] = merge.model_dump(mode="json")
     return data, node, context, binding, saved
 
 

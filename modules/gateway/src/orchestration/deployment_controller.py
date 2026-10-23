@@ -298,7 +298,7 @@ class DeploymentServices(WorkflowServices):
                     user_credential_id=credential_id,
                     aws_role_arn=role_arn,
                 ),
-                context.identity.accepted_plan_version,
+                auth.in_force_plan_version,
             )
             if not decision.permitted:
                 raise CycleBlockedError("deployment_runtime_authority_denied:" + decision.reason.value, BlockCode.AUTHORITY_UNVERIFIABLE)
