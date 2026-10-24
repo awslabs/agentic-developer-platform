@@ -42,6 +42,19 @@ describe('organization selector', () => {
     expect(screen.getByRole('combobox')).not.toBeDisabled();
   });
 
+  // #8246: the list read is refused, not failing, once this actor's membership
+  // of the current tenant has been revoked. Saying "Could not load
+  // organizations" and offering a reload described a permanent refusal as a
+  // transient one, and was the only message a revoked actor saw anywhere.
+  it('reports a refused membership list without offering a futile reload', async () => {
+    vi.mocked(listWorkspaces).mockRejectedValueOnce({ status: 403, detail: { error: 'tenant_membership_revoked' } });
+    render(<WorkspaceSelector />);
+    expect(await screen.findByText('Your access to this organization is no longer available.')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Reload organizations' })).not.toBeInTheDocument();
+    expect(screen.getByRole('combobox', { name: 'Organization' })).toBeDisabled();
+  });
+
   it('reloads after a membership-list failure', async () => {
     vi.mocked(listWorkspaces).mockRejectedValueOnce(new Error('Offline'));
     render(<WorkspaceSelector />);
