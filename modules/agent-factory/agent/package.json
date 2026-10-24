@@ -34,7 +34,7 @@
     "@smithy/hash-node": "^4.2.14",
     "@smithy/signature-v4": "^5.3.14",
     "jsonwebtoken": "^9.0.0",
-    "zod": "^4.0.0"
+    "zod": "^4.6.6"
   },
   "devDependencies": {
     "@types/jest": "^30.0.0",
@@ -57,7 +57,7 @@
     "@modelcontextprotocol/sdk": ">=1.31.0 <2",
     "@hono/node-server": ">=2.0.10 <3",
     "@babel/core": ">=7.29.6 <8",
-    "body-parser": ">=2.3.0 <3",
+    "body-parser": ">=2.4.0 <3",
     "proxy-addr": ">=2.0.8 <3"
   },
   "engines": {

@@ -148,13 +148,13 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ inputs.product_source_revision || github.sha }}
+          fetch-depth: 0
 
       - name: Require selected Product source on reviewed main
         if: inputs.product_source_revision != ''
         run: |
           set -euo pipefail
-          git fetch --no-tags origin "$GITHUB_SHA"
-          git merge-base --is-ancestor HEAD FETCH_HEAD
+          git merge-base --is-ancestor HEAD "$GITHUB_SHA"
 
       # Use the browser fixture identity before SSM and Secrets Manager reads.
       - name: Establish trusted browser checks identity

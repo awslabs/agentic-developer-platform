@@ -189,7 +189,7 @@ def test_b03_fixed_engine_and_correlated_workflow_binding():
         for step in browser["jobs"]["e2e-new-ui"]["steps"]
         if step.get("name") == "Require selected Product source on reviewed main"
     )
-    assert "git merge-base --is-ancestor HEAD FETCH_HEAD" in ancestor["run"]
+    assert 'git merge-base --is-ancestor HEAD "$GITHUB_SHA"' in ancestor["run"]
     assert "!inputs.product_scope" in next(
         step["if"]
         for step in browser["jobs"]["e2e-new-ui"]["steps"]
