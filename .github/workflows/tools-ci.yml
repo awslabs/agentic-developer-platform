@@ -99,7 +99,7 @@ jobs:
         if: steps.packages.outputs.adapters == 'true'
         working-directory: modules/tools/adapters
         run: |
-          python -m pip install uv==0.12.23
+          python -m pip install uv==0.13.4
           env -u PYTHONPATH uv run --frozen --group dev ruff check tool_adapters tests k8s scripts ../adp_tools/adapter_contracts.py
           env -u PYTHONPATH uv run --frozen --group dev ruff format --check tool_adapters tests k8s scripts ../adp_tools/adapter_contracts.py
           env -u PYTHONPATH uv run --frozen --group dev pytest -q

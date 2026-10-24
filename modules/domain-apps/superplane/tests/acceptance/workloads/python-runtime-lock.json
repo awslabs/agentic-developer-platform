@@ -166,6 +166,30 @@
         "version": "2025.8.3",
         "build_string": "pyhd8ed1ab_0"
       }
+    },
+    {
+      "name": "pip",
+      "version": "26.2.2",
+      "build": "pyh8b19718_0",
+      "fn": "pip-26.2.2-pyh8b19718_0.conda",
+      "url": "https://conda.anaconda.org/conda-forge/noarch/pip-26.2.2-pyh8b19718_0.conda",
+      "sha256": "83babe5e3c4021b061275164a7c28bd62d183cc77b4c2260ae80f19fcb0a98dd",
+      "before": {
+        "version": "25.1.1",
+        "build_string": "pyh8b19718_0"
+      }
+    },
+    {
+      "name": "brotli-python",
+      "version": "1.2.1",
+      "build": "py311heb3be6f_0",
+      "fn": "brotli-python-1.2.1-py311heb3be6f_0.conda",
+      "url": "https://conda.anaconda.org/conda-forge/linux-64/brotli-python-1.2.1-py311heb3be6f_0.conda",
+      "sha256": "8dd147ac02fbf7d6213e5e1859096bb606265bce24dab6696c34c543ff93b97f",
+      "before": {
+        "version": "1.1.0",
+        "build_string": "py311hfdbb021_3"
+      }
     }
   ]
 }

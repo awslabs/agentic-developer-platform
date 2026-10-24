@@ -54,6 +54,7 @@ COPY modules/domain-apps/superplane /build/modules/domain-apps/superplane
 # bootstrap assets into their own distributions. No API package is installed.
 RUN bash modules/domain-apps/superplane/src/superplane-api/scripts/stage-domain-auth.sh
 RUN python -m venv /opt/executor && /opt/executor/bin/pip install --no-cache-dir \
+    pip==26.2.2 \
     --constraint /build/modules/domain-apps/superplane/executor/runtime-constraints.txt \
     /build/modules/domain-apps/superplane/src/superplane-api/vendor/harness-jobs \
     /build/modules/domain-apps/superplane/src/superplane-api/vendor/superplane-contracts \
@@ -66,6 +67,9 @@ RUN /opt/executor/bin/python -c \
     'from pathlib import Path; import workspace_provisioning; root=Path(workspace_provisioning.__file__).parent / "_data"; assert (root / "workspaces/.terraform.lock.hcl").is_file(); assert (root / "workspaces/scripts/apply_workspace_plan.py").is_file(); assert (root / "crds.yaml").is_file()'
 
 FROM ${PYTHON_IMAGE} AS runtime
+ADD --checksum=sha256:fd7f4dfa8190e014013b9f08f3e973f4e4c26ffd179a204895533a7254813a70 https://files.pythonhosted.org/packages/3f/06/3e4420302363fbb71be3c7f35ce042f54bfca330e3e66b3a2e3c4cca579f/pip-26.2.2-py3-none-any.whl /tmp/pip-26.2.2-py3-none-any.whl
+RUN --network=none python -m pip install --no-index --no-deps --no-cache-dir /tmp/pip-26.2.2-py3-none-any.whl \
+    && rm /tmp/pip-26.2.2-py3-none-any.whl
 COPY --from=build /opt/executor /opt/executor
 COPY --from=terraform-builder /out/terraform /usr/local/bin/terraform
 COPY --from=terraform-builder /src/LICENSE /usr/share/licenses/superplane-terraform/LICENSE

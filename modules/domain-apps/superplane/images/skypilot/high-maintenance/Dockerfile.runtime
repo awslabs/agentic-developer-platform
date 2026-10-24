@@ -1,5 +1,5 @@
 # Refresh the current qualified release without rebuilding its provider environment.
-ARG BASE_IMAGE=879318057152.dkr.ecr.us-east-1.amazonaws.com/adp-superplane-skypilot@sha256:7ec95594bb097c251c39066179b31918053e4feff42662904c08563b9599bdc4
+ARG BASE_IMAGE=879318057152.dkr.ecr.us-east-1.amazonaws.com/adp-superplane-skypilot@sha256:1c759ad92f46a2db57797d111685e06ed66036e76fc0fe4f454da039907cf6a6
 ARG MAINTENANCE_IMAGE=879318057152.dkr.ecr.us-east-1.amazonaws.com/adp-superplane-skypilot@sha256:9d1a95225d2d1f1b3a581873335d78b0033b5985cc78fbd0cacc87de8dccbb40
 FROM ${MAINTENANCE_IMAGE} AS maintenance
 FROM ${BASE_IMAGE}
