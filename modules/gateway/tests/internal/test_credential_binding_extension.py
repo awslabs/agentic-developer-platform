@@ -102,6 +102,7 @@ async def db(engine) -> AsyncSession:
 
         # Seed credentials for alice.
         bearer_cred = UserCredential(
+            agent_consent=True,
             id="cred-ext-bearer",
             org_id="org-binding-ext",
             user_id=_USER_ALICE_ID,
@@ -111,6 +112,7 @@ async def db(engine) -> AsyncSession:
             secret_arn="arn:aws:secretsmanager:us-east-1:123:secret:ext-bearer",
         )
         ssh_cred = UserCredential(
+            agent_consent=True,
             id="cred-ext-ssh",
             org_id="org-binding-ext",
             user_id=_USER_ALICE_ID,

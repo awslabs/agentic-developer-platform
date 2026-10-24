@@ -844,6 +844,16 @@ def _get_neptune_signed_headers(method: str, url: str, body: str | None = None) 
     return headers
 
 
+def _gremlin_string(value: Any) -> str:
+    """Encode data as a complete string literal for Neptune's Gremlin grammar.
+
+    Neptune's HTTP API uses ANTLR, not Groovy, and does not support bindings.
+    JSON string escaping handles quotes, backslashes, control characters and
+    Unicode without allowing repository text to become traversal syntax.
+    """
+    return json.dumps(str(value), ensure_ascii=True)
+
+
 def _clear_repo_structural_graph(org_repo: str) -> bool:
     """Delete all code-index-sourced entities and relationships for a repo.
 
@@ -851,7 +861,7 @@ def _clear_repo_structural_graph(org_repo: str) -> bool:
     wiki entities (source='wiki') in the same graph.
     """
     neptune_url = f"https://{NEPTUNE_ENDPOINT}:{NEPTUNE_PORT}/gremlin"
-    query = f"g.V().has('repo', '{org_repo}').has('source', 'code-index').drop()"
+    query = f"g.V().has('repo', {_gremlin_string(org_repo)}).has('source', 'code-index').drop()"
     body = json.dumps({"gremlin": query})
     headers = _get_neptune_signed_headers("POST", neptune_url, body)
     try:
@@ -877,13 +887,13 @@ def _write_to_neptune(entities: list[dict], relationships: list[dict], org_repo:
         for ent in entities:
             props = {k: v for k, v in ent.items() if v and isinstance(v, (str, int, float))}
             prop_steps = "".join(
-                f".property('{k}', '{str(v).replace(chr(39), chr(92) + chr(39))}')"
+                f".property({_gremlin_string(k)}, {_gremlin_string(v)})"
                 for k, v in props.items()
                 if k != "entity_id"
             )
             query = (
-                f"g.V().has('entity_id', '{ent['entity_id']}').fold()"
-                f".coalesce(unfold(), addV('entity').property('entity_id', '{ent['entity_id']}'))"
+                f"g.V().has('entity_id', {_gremlin_string(ent['entity_id'])}).fold()"
+                f".coalesce(unfold(), addV('entity').property('entity_id', {_gremlin_string(ent['entity_id'])}))"
                 f"{prop_steps}"
             )
             body = json.dumps({"gremlin": query})
@@ -909,11 +919,11 @@ def _write_to_neptune(entities: list[dict], relationships: list[dict], org_repo:
             to_id = rel.get("to", "")
             rel_type = rel.get("type", "related_to")
             query = (
-                f"g.V().has('entity_id', '{from_id}').as('a')"
-                f".V().has('entity_id', '{to_id}').as('b')"
+                f"g.V().has('entity_id', {_gremlin_string(from_id)}).as('a')"
+                f".V().has('entity_id', {_gremlin_string(to_id)}).as('b')"
                 f".select('a').coalesce("
-                f"  outE('{rel_type}').where(inV().as('b')),"
-                f"  addE('{rel_type}').to('b')"
+                f"  outE({_gremlin_string(rel_type)}).where(inV().as('b')),"
+                f"  addE({_gremlin_string(rel_type)}).to('b')"
                 f")"
             )
             body = json.dumps({"gremlin": query})

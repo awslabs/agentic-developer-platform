@@ -10,6 +10,8 @@ import logging
 
 from botocore.exceptions import BotoCoreError, ClientError
 from fastapi import HTTPException, Request
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
 
 from src.agentauth.adapter import CREDENTIAL_HEADER
@@ -19,6 +21,7 @@ from src.agentauth.run_credential import CredentialError
 from src.agentauth.store import AuthorityStoreError
 from src.agentauth.workload import WORKLOAD_HEADER, WorkloadRefusedError
 from src.internal.credential_authorization import BROKER_CAPABILITIES, require_broker_capability
+from src.shared.models.vault import UserCredential
 
 BROKER_PATHS = frozenset({*BROKER_CAPABILITIES, "/internal/v1/github-installation-token"})
 logger = logging.getLogger(__name__)
@@ -159,8 +162,15 @@ async def verify_broker_worker(request: Request) -> None:
         raise HTTPException(503, "agent authority unavailable") from None
 
 
-async def verify_selected_user_credential(request: Request, credential, *, revalidate: bool = False) -> None:
+async def verify_selected_user_credential(request: Request, credential, *, db: AsyncSession, revalidate: bool = False) -> None:
     """Bind the endpoint's actual selection and repeat live checks before effects."""
+    # Personal vault consent applies to every agent authority, including webhook
+    # and service-policy runs without an accepted engine policy. Shared credentials
+    # retain their existing owner-scope policy; the personal consent endpoint cannot
+    # manage team, organization, or domain-app credentials.
+    if credential.user_id is not None and getattr(credential, "agent_consent", False) is not True:
+        raise HTTPException(403, {"error": "not_consented"})
+
     tools_authority = getattr(request.state, "agent_tools_credential_authority", None)
     if tools_authority is not None and revalidate:
         from src.internal.tools_credential_auth import verify_tools_credential_request
@@ -176,16 +186,29 @@ async def verify_selected_user_credential(request: Request, credential, *, reval
             or credential.user_id != tools_authority.user_id
         ):
             raise HTTPException(403, {"error": "not_consented"})
-        return
-
-    authority = getattr(request.state, "agent_user_credential_authority", None)
-    if authority is None:
-        return
-    if revalidate:
-        await verify_broker_worker(request)
+    else:
+        had_policy_authority = getattr(request.state, "agent_user_credential_authority", None) is not None
+        if revalidate and (had_policy_authority or getattr(request.state, "agent_broker_grant", None) is not None):
+            await verify_broker_worker(request)
         authority = getattr(request.state, "agent_user_credential_authority", None)
-    if authority is None or authority.credential_id != credential.id or authority.credential_secret_arn != credential.secret_arn:
-        raise HTTPException(404, "not found")
+        if authority is None and had_policy_authority:
+            raise HTTPException(404, "not found")
+        if authority is not None and (authority.credential_id != credential.id or authority.credential_secret_arn != credential.secret_arn):
+            raise HTTPException(404, "not found")
+
+    if credential.user_id is not None and revalidate:
+        # Select the column after the asynchronous authority checks, not the ORM
+        # object: its identity-map snapshot may predate revocation during an effect.
+        consent = await db.scalar(
+            select(UserCredential.agent_consent).where(
+                UserCredential.id == credential.id,
+                UserCredential.user_id == credential.user_id,
+                UserCredential.org_id == credential.org_id,
+                UserCredential.secret_arn == credential.secret_arn,
+            )
+        )
+        if consent is not True:
+            raise HTTPException(403, {"error": "not_consented"})
 
 
 def user_credential_audit(request: Request) -> dict:

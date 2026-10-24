@@ -78,6 +78,7 @@ async def broker(session, assignment, monkeypatch):
     from src.internal import assume_role_routes, credential_routes, task_credentials
 
     cred = UserCredential(
+        agent_consent=True,
         id="approved-key",
         org_id=ORG_A,
         user_id=APPROVER,
@@ -207,6 +208,15 @@ async def test_raw_key_rotation_and_audit_use_approved_provider_permissions(brok
     assert len(logs) == 2
     assert all(row.details["credential_permission_mode"] == "user_configured" and row.details["accepted_plan_version"] == 1 for row in logs)
     assert "first-key" not in str([row.details for row in logs])
+
+
+async def test_accepted_plan_cannot_replace_personal_agent_consent(broker):
+    broker.cred.agent_consent = False
+    await broker.db.commit()
+    response = broker.client.post("/internal/v1/credential-raw-read", json=broker.body, headers=broker.headers)
+    assert response.status_code == 403, response.text
+    assert response.json()["detail"]["error"] == "not_consented"
+    broker.sm.get_secret.assert_not_called()
 
 
 @pytest.mark.parametrize(
@@ -418,6 +428,7 @@ async def test_policy_removal_never_reopens_old_worker_access_but_legacy_still_w
 async def test_metadata_contains_only_selected_credentials_without_secret_references(broker):
     broker.db.add(
         UserCredential(
+            agent_consent=True,
             id="not-approved",
             org_id=ORG_A,
             user_id=APPROVER,
