@@ -45,6 +45,9 @@ def measure():
     report['quarantine'] = json.loads(quarantine.read_text()) if quarantine.exists() else {}
     token = json.loads(Path('/run/adp/crew-host/model-token/token.json').read_text())
     report['token_ttl_before'] = token['expires_at'] - time.time()
+    # Count adapter failures only during this probe: the first minutes after boot carry Kiro Crew's own
+    # probe/background traffic (dev 2026-10-24, gen 44: a healthy box failed the idle check on boot noise).
+    probe_started = time.strftime('%Y-%m-%d %H:%M:%S', time.gmtime())
     environment = model_environment()
     base, secret = environment['ANTHROPIC_BASE_URL'], environment['ANTHROPIC_API_KEY']
     report['model'] = request(base, secret, '/v1/messages', {
@@ -52,7 +55,7 @@ def measure():
         'messages': [{'role': 'user', 'content': 'ping'}]})
     report['tools'] = request(base, secret, '/tools')
     report['token_ttl_after'] = json.loads(Path('/run/adp/crew-host/model-token/token.json').read_text())['expires_at'] - time.time()
-    journal = subprocess.run(['journalctl', '-u', 'adp-crew', '--since', '-3 minutes', '--no-pager'],
+    journal = subprocess.run(['journalctl', '-u', 'adp-crew', '--since', probe_started, '--utc', '--no-pager'],
                              capture_output=True, text=True, check=False)
     report['adapter_failures'] = journal.stdout.count('crew_model_adapter_failure')
     return report

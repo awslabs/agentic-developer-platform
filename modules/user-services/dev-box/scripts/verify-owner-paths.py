@@ -239,6 +239,13 @@ def run(http, aws, *, box_id, deployment_id, region, expected_revision, no_repla
         sleep(max(0, 90 - (clock() - observed_at)))
         current_check = 'host_probe'
         report, instance = host_report(aws, box_id, running['machine_generation'], deployment_id, region, wait)
+        # AC-02 needs an *expired* pushed token. Kiro Crew's own boot-time traffic can keep it fresh past the
+        # 90 s mark (dev 2026-10-24, gen 44), so wait out up to three more token lifetimes before judging.
+        for _ in range(3):
+            if report['token_ttl_before'] < 0:
+                break
+            sleep(65)
+            report, instance = host_report(aws, box_id, running['machine_generation'], deployment_id, region, wait)
         evidence['instance_id'] = instance
         record('model_after_idle', lambda: report['token_ttl_before'] < 0 and report['model']['status'] == 200 and
                report['token_ttl_after'] > 0 and report['adapter_failures'] == 0)
