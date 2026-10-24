@@ -107,3 +107,24 @@ implementation tests, paid provider run or Context reuse is claimed. Normal desi
 approval, registry mapping, delegated service/broker integration, native code
 source access, Context receipt/read/invalidation and private live targets remain
 with the owners listed in the architecture.
+
+## Published checkpoint
+
+[Ready design PR #8725](https://github.com/aws-e/adp/pull/8725) targets `main` from
+`agent/issue-8682`. The canonical architecture/contracts revision is
+`181951c6b3e18d074ab50787030407f02497ca0a`; subsequent evidence-only commits do not
+silently change that governing design. Approval is pending, not assumed.
+
+Both epics (#8150/#8682) and all 16 native Security children now link that immutable
+revision. [Issue alignment receipts](issue-alignment.json) record each public
+issue's before/after body hash, size, acceptance identities, format result and
+successful publication readback. Every original Validation section is byte-for-byte
+preserved; all bodies remain under 8 KiB. Native Security child membership and
+its parent-epic link are verified independently of body text. No story was closed,
+no label changed and no implementation agent dispatched.
+
+Validation uses PyYAML 6.0.3, jsonschema 4.26.0 and openapi-spec-validator 0.9.0 in
+an isolated local environment. The inventory/contract checks are rerun with this
+evidence-only update. GitHub initially reported its Superplane selection check
+passed and core check running; that is not a completed CI or design approval claim.
+The PR's current Checks/Review tabs remain the authority for subsequent status.
