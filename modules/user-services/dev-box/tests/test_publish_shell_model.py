@@ -26,9 +26,10 @@ def host(tmp_path):
 
 
 def publish(host, payload=PAYLOAD):
-    root, directory, _ = host
+    root, directory, home = host
+    home.mkdir(exist_ok=True)
     publisher.publish(payload, root=root, directory=directory, owner_uid=os.getuid(),
-                      owner_gid=os.getgid(), trusted_uid=os.getuid())
+                      owner_gid=os.getgid(), trusted_uid=os.getuid(), home=home)
 
 
 def test_publishes_only_private_runtime_and_removes_on_shutdown(host):
@@ -41,7 +42,9 @@ def test_publishes_only_private_runtime_and_removes_on_shutdown(host):
     assert secret.stat().st_uid == os.getuid()
     assert secret.read_text() == ("ANTHROPIC_BASE_URL=http://127.0.0.1:12345\nANTHROPIC_API_KEY=" + "a" * 64 +
                                   "\nANTHROPIC_MODEL=approved-model\nADP_CREW_RUN_ID=" + RUN + "\n")
-    assert not list(home.iterdir())
+    # The home holds only Claude Code's own state file (#8719); the full key never leaves tmpfs.
+    assert [path.name for path in home.iterdir()] == [".claude.json"]
+    assert "a" * 64 not in (home / ".claude.json").read_text()
     publisher.remove(directory=directory, owner_uid=os.getuid(), owner_gid=os.getgid())
     assert not secret.exists()
     publisher.remove(directory=directory, owner_uid=os.getuid(), owner_gid=os.getgid())
@@ -84,3 +87,30 @@ def test_image_installs_only_a_restricted_root_helper_and_cleans_up_on_stop():
     assert "sudo install -m 0700 -o root -g root /tmp/adp-publish-shell-model.py" in base
     assert "agent ALL=(root) NOPASSWD: /usr/bin/python3 -I /opt/adp/crew/publish_shell_model.py" in shell
     assert "ExecStopPost=+/usr/bin/python3 -I /opt/adp/crew/publish_shell_model.py --remove" in INSTALLER.UNIT
+
+
+def test_publish_seeds_claude_onboarding_and_approves_this_boots_key(host):
+    # #8719: interactive `claude` in the owner shell showed the login wizard; the state file must say
+    # onboarding is done and approve the per-boot adapter key (last 20 chars), keeping MCP servers.
+    root, directory, home = host
+    home.mkdir()
+    state = home / ".claude.json"
+    state.write_text(json.dumps({"mcpServers": {"adp-tools": {"command": "x"}}, "theme": "light",
+                                 "customApiKeyResponses": {"approved": [], "rejected": [PAYLOAD["secret"][-20:]]}}))
+    publish(host)
+    seeded = json.loads(state.read_text())
+    assert seeded["hasCompletedOnboarding"] is True and seeded["theme"] == "light"
+    assert seeded["customApiKeyResponses"] == {"approved": [PAYLOAD["secret"][-20:]], "rejected": []}
+    assert seeded["mcpServers"] == {"adp-tools": {"command": "x"}}
+    assert stat.S_IMODE(state.stat().st_mode) == 0o600
+    publish(host)  # idempotent
+    assert json.loads(state.read_text()) == seeded
+
+
+def test_publish_refuses_a_symlinked_claude_state_file(host):
+    root, directory, home = host
+    home.mkdir()
+    (home / "elsewhere.json").write_text("{}")
+    (home / ".claude.json").symlink_to(home / "elsewhere.json")
+    with pytest.raises(ValueError, match="untrusted Claude state file"):
+        publish(host)

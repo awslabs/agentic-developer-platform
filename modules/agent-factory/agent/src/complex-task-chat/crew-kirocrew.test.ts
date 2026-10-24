@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawn, type ChildProcess } from 'node:child_process';
-import { ADP_TOOLS_AUTO_APPROVE, CREW_MODEL_SHA256, KIRO_CLI_SETUP_MARKER, consolidateKiroCrew, renderCrewConfig, renderCrewToolsServer, startKiroCrew } from './crew-kirocrew';
+import { ADP_TOOLS_AUTO_APPROVE, CREW_MODEL_SHA256, KIRO_CLI_SETUP_MARKER, consolidateKiroCrew, renderCrewConfig, renderCrewToolsServer, startKiroCrew, withClaudeOnboarding } from './crew-kirocrew';
 import { crewHostToolsServer, crewToolsServer } from './crew-tools';
 import { crewHostModelClient } from './crew-host-model-client';
 import { startCrewModelAdapter } from './crew-model-adapter';
@@ -251,7 +251,10 @@ test('registers the bundled ADP shim for Claude and Crew while preserving existi
   await renderCrewConfig(home, 'approved-model', model, modelSha256, defaults, undefined, shim);
   const claude = JSON.parse(readFileSync(join(home, '.claude.json'), 'utf8'));
   const crew = JSON.parse(readFileSync(join(home, '.kiro', 'agents', 'kirocrew.json'), 'utf8'));
-  expect(claude).toEqual({ theme: 'dark', mcpServers: { other: { command: 'other' }, 'adp-tools': shim } });
+  // #8719: interactive `claude` must open at the prompt — onboarding complete, the adapter key approved.
+  expect(claude).toEqual({ theme: 'dark', hasCompletedOnboarding: true,
+    customApiKeyResponses: { approved: [shim.env.ADP_CREW_TOOLS_TOKEN.slice(-20)], rejected: [] },
+    mcpServers: { other: { command: 'other' }, 'adp-tools': shim } });
   expect(crew.mcpServers).toEqual({ other: { command: 'other' }, 'adp-tools': shim });
   expect(crew.tools).toEqual(['@kirocrew-core', '@adp-tools']);
   expect(crew.allowedTools).toEqual(['@adp-tools']);
@@ -351,7 +354,10 @@ test('a Dev Box registers the bundled shim on its configured home without touchi
   await renderCrewToolsServer(home, shim);
   const claude = JSON.parse(readFileSync(join(home, '.claude.json'), 'utf8'));
   const crew = JSON.parse(readFileSync(join(home, '.kiro', 'agents', 'kirocrew.json'), 'utf8'));
-  expect(claude).toEqual({ theme: 'dark', mcpServers: { other: { command: 'other' }, 'adp-tools': shim } });
+  // #8719: interactive `claude` must open at the prompt — onboarding complete, the adapter key approved.
+  expect(claude).toEqual({ theme: 'dark', hasCompletedOnboarding: true,
+    customApiKeyResponses: { approved: [shim.env.ADP_CREW_TOOLS_TOKEN.slice(-20)], rejected: [] },
+    mcpServers: { other: { command: 'other' }, 'adp-tools': shim } });
   expect(crew).toEqual({ name: 'kirocrew', model: 'approved-model', tools: ['@kirocrew-core', '@adp-tools'],
     mcpServers: { other: { command: 'other' }, 'adp-tools': shim }, allowedTools: ['@adp-tools'] });
   expect(JSON.parse(readFileSync(join(home, 'config.json'), 'utf8'))).toEqual({ agent: { model: 'approved-model' } });
@@ -433,4 +439,13 @@ test('auto-approves only the ADP tools server in Kiro Crew and keeps the owner\'
   await renderCrewConfig(home, 'approved-model', model, modelSha256, defaults);
   expect(JSON.parse(readFileSync(join(home, 'config.json'), 'utf8')).hooks.auto_approve_tools)
     .toEqual(['@kirocrew-computer/*', ...ADP_TOOLS_AUTO_APPROVE]);
+});
+
+
+test('a rejected adapter key is approved again on the next render and the owner theme is kept (#8719)', () => {
+  const secret = 'k'.repeat(64);
+  const seeded = withClaudeOnboarding({ theme: 'light', customApiKeyResponses: { approved: ['old-key-digest-xxxxx'], rejected: [secret.slice(-20)] },
+    mcpServers: { 'adp-tools': { command: 'x' } } }, secret);
+  expect(seeded).toEqual({ theme: 'light', hasCompletedOnboarding: true,
+    customApiKeyResponses: { approved: ['old-key-digest-xxxxx', secret.slice(-20)], rejected: [] }, mcpServers: { 'adp-tools': { command: 'x' } } });
 });

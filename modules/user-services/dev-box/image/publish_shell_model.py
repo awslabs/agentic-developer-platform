@@ -1,4 +1,4 @@
-"""Publish the running adapter's key to the owner on tmpfs, never in the home."""
+"""Publish the running adapter's key to the owner on tmpfs (never in the home) and seed Claude Code's onboarding state."""
 
 from __future__ import annotations
 
@@ -46,8 +46,67 @@ def owner_directory(directory: Path, uid: int, group: int, create: bool = False)
     return True
 
 
+def seed_claude_onboarding(home: Path, secret: str, *, owner_uid: int, owner_gid: int) -> None:
+    """Let interactive `claude` open at the prompt: onboarding complete, this boot's adapter key approved.
+
+    Claude Code runs its first-run wizard (theme, login method) unless ``~/.claude.json`` says
+    ``hasCompletedOnboarding``; it asks whether to trust a custom key unless the key's last 20
+    characters are in ``customApiKeyResponses.approved`` (its own rule). The key rotates per boot,
+    so this is re-seeded on every publish and a stale rejection of the same key is dropped (#8719).
+    Existing content (MCP servers, migrations) is merged, never replaced. The file is the owner's,
+    mode 0600, written atomically; a symlink or a foreign owner is refused.
+    """
+    path = home / ".claude.json"
+    current: dict = {}
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        info = None
+    if info is not None:
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != owner_uid:
+            raise ValueError("untrusted Claude state file")
+        try:
+            loaded = json.loads(path.read_text())
+            current = loaded if isinstance(loaded, dict) else {}
+        except (ValueError, OSError):
+            current = {}
+    digest = secret.strip()[-20:]
+    responses = current.get("customApiKeyResponses") if isinstance(current.get("customApiKeyResponses"), dict) else {}
+    strings = lambda value: [item for item in value if isinstance(item, str)] if isinstance(value, list) else []  # noqa: E731
+    approved = strings(responses.get("approved"))
+    seeded = {
+        **current,
+        "hasCompletedOnboarding": True,
+        "theme": current.get("theme") if isinstance(current.get("theme"), str) else "dark",
+        "customApiKeyResponses": {
+            "approved": approved + ([digest] if digest not in approved else []),
+            "rejected": [item for item in strings(responses.get("rejected")) if item != digest],
+        },
+    }
+    descriptor = os.open(home, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        file_descriptor = os.open(".claude.json.tmp", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=descriptor)
+        try:
+            os.fchown(file_descriptor, owner_uid, owner_gid)
+            with os.fdopen(file_descriptor, "w") as destination:
+                file_descriptor = -1
+                json.dump(seeded, destination, indent=2)
+                destination.flush()
+                os.fsync(destination.fileno())
+            os.rename(".claude.json.tmp", ".claude.json", src_dir_fd=descriptor, dst_dir_fd=descriptor)
+        finally:
+            if file_descriptor >= 0:
+                os.close(file_descriptor)
+            try:
+                os.unlink(".claude.json.tmp", dir_fd=descriptor)
+            except FileNotFoundError:
+                pass
+    finally:
+        os.close(descriptor)
+
+
 def publish(payload: dict, *, root: Path = Path("/run/adp"), directory: Path = Path("/run/adp-dev-box-shell"),
-            owner_uid: int, owner_gid: int, trusted_uid: int = 0) -> None:
+            owner_uid: int, owner_gid: int, trusted_uid: int = 0, home: Path | None = Path("/home/ec2-user")) -> None:
     parent = root.lstat()
     if not stat.S_ISDIR(parent.st_mode) or parent.st_uid != trusted_uid or parent.st_mode & 0o022:
         raise ValueError("untrusted host runtime directory")
@@ -84,6 +143,8 @@ def publish(payload: dict, *, root: Path = Path("/run/adp"), directory: Path = P
                 pass
     finally:
         os.close(descriptor)
+    if home is not None and home.is_dir():
+        seed_claude_onboarding(home, payload["secret"], owner_uid=owner_uid, owner_gid=owner_gid)
 
 
 def remove(*, directory: Path = Path("/run/adp-dev-box-shell"), owner_uid: int, owner_gid: int) -> None:

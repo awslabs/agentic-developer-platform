@@ -164,10 +164,34 @@ function withToolsServer(agent: Record<string, unknown>, shim: CrewToolsServer):
     allowedTools: [...new Set([...(Array.isArray(agent.allowedTools) ? agent.allowedTools as unknown[] : []), '@adp-tools'])] };
 }
 
+/**
+ * Claude Code's first interactive start runs its onboarding (theme, then a login-method choice) unless
+ * `~/.claude.json` says onboarding is complete, and it asks whether to trust a custom API key unless the
+ * key's last 20 characters are in `customApiKeyResponses.approved` (its own rule). The adapter secret
+ * rotates per boot, so the approval is re-seeded on every render and a stale rejection of the same key
+ * is dropped. Dev 2026-10-23 (#8719): the Kiro Crew terminal and the owner shell showed the login wizard
+ * although the adapter key was already in the environment.
+ */
+export function withClaudeOnboarding(claude: Record<string, unknown>, secret: string): Record<string, unknown> {
+  const digest = secret.trim().slice(-20);
+  const strings = (value: unknown) => (Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []);
+  const responses = section(claude.customApiKeyResponses);
+  return {
+    ...claude,
+    hasCompletedOnboarding: true,
+    theme: typeof claude.theme === 'string' ? claude.theme : 'dark',
+    customApiKeyResponses: {
+      approved: [...new Set([...strings(responses.approved), digest])],
+      rejected: strings(responses.rejected).filter(item => item !== digest),
+    },
+  };
+}
+
 async function writeClaudeToolsServer(home: string, shim: CrewToolsServer): Promise<void> {
   const claudeFile = join(home, '.claude.json');
   const claude = await readConfig(claudeFile, {});
-  await writeConfig(claudeFile, { ...claude, mcpServers: { ...section(claude.mcpServers), 'adp-tools': shim } });
+  await writeConfig(claudeFile, withClaudeOnboarding(
+    { ...claude, mcpServers: { ...section(claude.mcpServers), 'adp-tools': shim } }, shim.env.ADP_CREW_TOOLS_TOKEN));
 }
 
 /**
