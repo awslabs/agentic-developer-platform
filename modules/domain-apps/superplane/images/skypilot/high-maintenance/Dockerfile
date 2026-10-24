@@ -17,8 +17,10 @@ RUN bash .github/workflows/wheels-dependencies.sh
 ADD --checksum=sha256:cdcd1ba258178f7356d74170c9a81ba4eab6a5d55748bc402a5a2a6fe6be3510 https://files.pythonhosted.org/packages/ce/a4/9cc30690a394a8305e8be4c9036aa16d0dfddadd09079860b582f562496d/pillow-13.0.0.tar.gz /inputs/pillow-13.0.0.tar.gz
 ADD --checksum=sha256:98d35d11a78dc453aebb7d10c3748f3f73ff78c8267c0dc697b8631f67bf7e8f https://codeload.github.com/google/brotli/tar.gz/refs/tags/v1.2.1 /inputs/brotli-1.2.1.tar.gz
 RUN mkdir /brotli-fixed && tar -xzf /inputs/brotli-1.2.1.tar.gz --strip-components=1 -C /brotli-fixed \
-    && cmake -S /brotli-fixed -B /brotli-fixed/build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr/local \
-    && cmake --build /brotli-fixed/build --parallel 4 && cmake --install /brotli-fixed/build
+    && cmake -S /brotli-fixed -B /brotli-fixed/build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr/local -DCMAKE_INSTALL_LIBDIR=/usr/local/lib \
+    && cmake --build /brotli-fixed/build --parallel 4 && cmake --install /brotli-fixed/build \
+    && ldconfig \
+    && python3 -c 'import ctypes; d=ctypes.CDLL("/usr/local/lib/libbrotlidec.so.1"); d.BrotliDecoderVersion.restype=ctypes.c_uint32; assert d.BrotliDecoderVersion() == 0x01002001'
 RUN /opt/python/cp311-cp311/bin/python -m pip install setuptools==84.0.0 pybind11==3.0.4 \
     && /opt/python/cp313-cp313/bin/python -m pip install setuptools==84.0.0 pybind11==3.0.4
 COPY pillow/source-lock.json pillow/build.py /build-tools/
