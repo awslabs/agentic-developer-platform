@@ -13,6 +13,9 @@ from moto import mock_aws
 from src.orchestration.provider_quotes import ProviderQuote, TrustedUsage
 from src.usage.metering_journal import ImmutableMeteringJournal
 
+# These tests assert evidence semantics, not Moto/thread-pool latency on CI.
+_JOURNAL_TEST_TIMEOUT_SECONDS = 10
+
 
 @pytest.fixture
 def s3_journal():
@@ -52,7 +55,7 @@ async def admit(journal, quote):
         owner_id="user-1",
         quote=quote,
         submitted_sha256="b" * 64,
-        deadline=asyncio.get_running_loop().time() + 1,
+        deadline=asyncio.get_running_loop().time() + _JOURNAL_TEST_TIMEOUT_SECONDS,
     )
 
 
@@ -73,7 +76,7 @@ async def test_admission_is_immutable_and_contains_only_binding_evidence(s3_jour
             owner_id="user-2",
             quote=quote,
             submitted_sha256="b" * 64,
-            deadline=asyncio.get_running_loop().time() + 1,
+            deadline=asyncio.get_running_loop().time() + _JOURNAL_TEST_TIMEOUT_SECONDS,
         )
     versions = client.list_object_versions(Bucket="metering-test", Prefix=admission.key)["Versions"]
     assert len(versions) == 1
@@ -82,7 +85,7 @@ async def test_admission_is_immutable_and_contains_only_binding_evidence(s3_jour
 async def test_final_usage_requires_trusted_evidence_and_cannot_overwrite(s3_journal, quote):
     client, journal = s3_journal
     admission = await admit(journal, quote)
-    deadline = asyncio.get_running_loop().time() + 1
+    deadline = asyncio.get_running_loop().time() + _JOURNAL_TEST_TIMEOUT_SECONDS
     with pytest.raises(ValueError, match="trusted measured usage"):
         await journal.write_final(
             admission=admission,
@@ -149,7 +152,7 @@ async def test_unversioned_admission_is_not_acknowledged(s3_journal, quote):
 async def test_recovery_discovers_only_the_exact_versioned_final_object(s3_journal, quote):
     _client, journal = s3_journal
     admission = await admit(journal, quote)
-    deadline = asyncio.get_running_loop().time() + 3
+    deadline = asyncio.get_running_loop().time() + _JOURNAL_TEST_TIMEOUT_SECONDS
     assert await journal.discover_final(admission, deadline=deadline) is None
     final = await journal.write_final(
         admission=admission,
@@ -169,7 +172,7 @@ async def test_admission_read_requires_exact_versioned_owned_evidence(s3_journal
 
     _, journal = s3_journal
     admission = await admit(journal, quote)
-    deadline = asyncio.get_running_loop().time() + 2
+    deadline = asyncio.get_running_loop().time() + _JOURNAL_TEST_TIMEOUT_SECONDS
     payload = await journal.read_admission(admission, deadline=deadline)
     assert payload["request_id"] == admission.request_id
     assert payload["submitted_sha256"] == "b" * 64
@@ -184,7 +187,7 @@ async def test_admission_read_requires_exact_versioned_owned_evidence(s3_journal
 async def test_proven_unsent_receipt_is_immutable_and_bound_to_admission(s3_journal, quote):
     client, journal = s3_journal
     admission = await admit(journal, quote)
-    deadline = asyncio.get_running_loop().time() + 3
+    deadline = asyncio.get_running_loop().time() + _JOURNAL_TEST_TIMEOUT_SECONDS
     arguments = {
         "revision": 3,
         "producer_epoch": 1,
@@ -211,7 +214,7 @@ async def test_proven_unsent_receipt_is_immutable_and_bound_to_admission(s3_jour
 async def test_lost_unsent_write_ack_can_be_discovered(s3_journal, quote):
     client, journal = s3_journal
     admission = await admit(journal, quote)
-    deadline = asyncio.get_running_loop().time() + 3
+    deadline = asyncio.get_running_loop().time() + _JOURNAL_TEST_TIMEOUT_SECONDS
 
     class LostAck:
         def put_object(self, **kwargs):
