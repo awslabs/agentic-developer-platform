@@ -1,5 +1,6 @@
 """Disconnect retains metadata-only revocation work and never promotes legacy Jira."""
 
+import json
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -15,7 +16,7 @@ session = connection_fixtures.session
 
 
 @pytest.mark.asyncio
-async def test_disconnect_queues_each_grant_generation_without_identity_tokens(api, session):
+async def test_disconnect_queues_each_grant_generation_without_identity_tokens(api, session, record_property):
     client, _, identity = api
     credential = UserCredential(
         id="v2-credential",
@@ -78,9 +79,25 @@ async def test_disconnect_queues_each_grant_generation_without_identity_tokens(a
     assert len((await session.scalars(select(OAuthGrantRevocation))).all()) == 2
     identity.complete_resource_token_auth.assert_not_called()
 
+    record_property(
+        "identity_observation",
+        json.dumps(
+            {
+                "owner": binding.user_id,
+                "tenant": binding.org_id,
+                "generations": sorted(job.grant_revision for job in jobs),
+                "pending": len(jobs),
+                "wrong_revision_status": wrong.status_code,
+                "disconnect_status": response.status_code,
+                "provider_calls": identity.complete_resource_token_auth.call_count,
+                "token_persisted": any("opaque-session" in str(job.__dict__) for job in jobs),
+            }
+        ),
+    )
+
 
 @pytest.mark.asyncio
-async def test_cancel_v2_migration_keeps_legacy_credential_and_binding(api, session):
+async def test_cancel_v2_migration_keeps_legacy_credential_and_binding(api, session, record_property):
     client, _, identity = api
     legacy = UserCredential(
         id="legacy-jira",
@@ -131,3 +148,16 @@ async def test_cancel_v2_migration_keeps_legacy_credential_and_binding(api, sess
     assert len((await session.scalars(select(UserCredential).where(UserCredential.service == "jira"))).all()) == 1
     assert (await session.scalars(select(UserCredential).where(UserCredential.service == "atlassian-mcp"))).all() == []
     identity.complete_resource_token_auth.assert_not_called()
+    record_property(
+        "identity_observation",
+        json.dumps(
+            {
+                "legacy_revision": (await session.get(OAuthConnectionBinding, legacy.id)).revision,
+                "legacy_consent": (await session.get(UserCredential, legacy.id)).agent_consent,
+                "v2_jobs": len(jobs),
+                "v2_generation": jobs[0].grant_revision,
+                "disconnect_status": response.status_code,
+                "provider_calls": identity.complete_resource_token_auth.call_count,
+            }
+        ),
+    )

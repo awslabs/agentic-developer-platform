@@ -1,6 +1,7 @@
 """Actual PostgreSQL row locks fence consent that finishes after newer consent starts."""
 
 import asyncio
+import json
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -22,7 +23,7 @@ from tests.migrations.conftest_postgres import pg_server, pg_url, to_async_url, 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("retry_completed_attempt", [False, True])
-async def test_older_observation_cannot_publish_after_new_attempt_starts(pg_url, monkeypatch, retry_completed_attempt):  # noqa: F811
+async def test_older_observation_cannot_publish_after_new_attempt_starts(pg_url, monkeypatch, retry_completed_attempt, record_property):  # noqa: F811
     upgrade(pg_url)
     engine = create_async_engine(to_async_url(pg_url))
     sessions = async_sessionmaker(engine, expire_on_commit=False)
@@ -160,5 +161,20 @@ async def test_older_observation_cannot_publish_after_new_attempt_starts(pg_url,
                 credentials = (await db.scalars(select(UserCredential).where(UserCredential.service == "atlassian-mcp"))).all()
                 assert len(credentials) == 1 and credentials[0].user_id == "user-alice"
                 assert "workload-sentinel" not in str(binding.__dict__) + str(credentials)
+                record_property(
+                    "identity_observation",
+                    json.dumps(
+                        {
+                            "retried": retry_completed_attempt,
+                            "old_attempt": first.json()["attempt_id"],
+                            "new_attempt": second.json()["attempt_id"],
+                            "stale_status": denied.status_code,
+                            "current_status": current.status_code,
+                            "identity_completions": identity.complete_resource_token_auth.call_count,
+                            "owner": binding.user_id,
+                            "token_persisted": "workload-sentinel" in str(binding.__dict__) + str(credentials),
+                        }
+                    ),
+                )
     finally:
         await engine.dispose()

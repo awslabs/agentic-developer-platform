@@ -1,6 +1,7 @@
 """Identity consent is bound to a signed-in ADP owner, not a caller-supplied ID."""
 
 import hashlib
+import json
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
@@ -119,7 +120,7 @@ async def test_atlassian_mcp_status_requires_current_human_and_never_changes_set
 
 
 @pytest.mark.asyncio
-async def test_atlassian_mcp_consent_is_isolated_from_legacy_and_requires_observation(api, session, monkeypatch):
+async def test_atlassian_mcp_consent_is_isolated_from_legacy_and_requires_observation(api, session, monkeypatch, record_property):
     client, app, identity = api
     from src.shared.identity.oauth_setup import get_oauth_setup
 
@@ -215,11 +216,26 @@ async def test_atlassian_mcp_consent_is_isolated_from_legacy_and_requires_observ
     assert "opaque-session" not in str(rows) + str(binding.__dict__)
     assert client.post("/auth/connections/atlassian-mcp/start", json={"capability_set": "reads"}).status_code == 409
     assert client.post("/auth/connections/atlassian-mcp/start", json={"capability_set": "jira-writes"}).status_code == 409
+    record_property(
+        "identity_observation",
+        json.dumps(
+            {
+                "owner": binding.user_id,
+                "tenant": binding.org_id,
+                "attempt": started.json()["attempt_id"],
+                "site": binding.selected_site_id,
+                "provider_calls": identity.complete_resource_token_auth.call_count,
+                "token_persisted": "opaque-session" in str(rows) + str(binding.__dict__),
+                "foreign_site_status": 403,
+                "stale_site_status": 409,
+            }
+        ),
+    )
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("fault", ("foreign_owner", "foreign_tenant", "changed_site", "callback_site", "wrong_session"))
-async def test_atlassian_mcp_binding_denials_before_identity_or_provider(api, session, monkeypatch, fault):
+async def test_atlassian_mcp_binding_denials_before_identity_or_provider(api, session, monkeypatch, fault, record_property):
     from src.internal.github_oauth import credential_digest
     from src.shared.identity.oauth_setup import get_oauth_setup
 
@@ -323,10 +339,27 @@ async def test_atlassian_mcp_binding_denials_before_identity_or_provider(api, se
     assert (await session.execute(select(UserCredential).where(UserCredential.service == "atlassian-mcp"))).scalars().all() == (
         [credential] if fault == "changed_site" else []
     )
+    record_property(
+        "identity_observation",
+        json.dumps(
+            {
+                "fault": fault,
+                "status": refused.status_code,
+                "provider_calls_before": before,
+                "provider_calls_after": (
+                    identity.get_workload_access_token_for_user_id.call_count,
+                    identity.get_resource_oauth2_token.call_count,
+                    identity.complete_resource_token_auth.call_count,
+                ),
+                "observation_calls": observation.await_count,
+                "attempt": attempt.state_digest,
+            }
+        ),
+    )
 
 
 @pytest.mark.asyncio
-async def test_atlassian_mcp_adapter_observation_serializes_and_verifies_real_routes(api, session, monkeypatch):
+async def test_atlassian_mcp_adapter_observation_serializes_and_verifies_real_routes(api, session, monkeypatch, record_property):
     import hashlib
     import hmac
     import json
@@ -602,6 +635,22 @@ async def test_atlassian_mcp_adapter_observation_serializes_and_verifies_real_ro
         denied = adapter_client.post("/internal/v1/tool-adapters/observe", json=forged, headers=private_headers)
         assert denied.status_code == 403
     assert len(sdk_calls) == 4
+    record_property(
+        "identity_observation",
+        json.dumps(
+            {
+                "owner_count": len(credentials),
+                "owners": sorted(row.user_id for row in credentials),
+                "site": (await session.get(OAuthConnectionBinding, result.json()["id"])).selected_site_id,
+                "replay_status": replay.status_code,
+                "forged_status": denied.status_code,
+                "provider_calls_after_denial": len(sdk_calls),
+                "attempt": signed_requests[0]["attempt_id"],
+                "generation": release["group_generation"],
+                "token_persisted": "bob-token-sentinel" in str(bob_binding.__dict__) + str(credentials),
+            }
+        ),
+    )
 
 
 @pytest.mark.asyncio

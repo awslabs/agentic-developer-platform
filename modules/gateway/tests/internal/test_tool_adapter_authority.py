@@ -601,7 +601,7 @@ async def test_disconnect_fences_fresh_admission_and_existing_dispatch_even_with
 
 
 @pytest.mark.asyncio
-async def test_two_user_callback_replay_and_release_fence_through_real_admission_routes(authority, monkeypatch):
+async def test_two_user_callback_replay_and_release_fence_through_real_admission_routes(authority, monkeypatch, record_property):
     from unittest.mock import AsyncMock
 
     from src.auth.middleware import get_current_user_context
@@ -707,3 +707,21 @@ async def test_two_user_callback_replay_and_release_fence_through_real_admission
     )
     identity.complete_resource_token_auth.assert_called_once()
     observation.assert_awaited_once()
+    record_property(
+        "identity_observation",
+        json.dumps(
+            {
+                "owner": "alice",
+                "foreign_status": foreign.status_code,
+                "callback_status": completed.status_code,
+                "replay_status": replay.status_code,
+                "old_dispatch_status": stale.status_code,
+                "fenced_dispatch_status": refused.status_code,
+                "fresh_admission_status": fresh.status_code,
+                "fenced_admission_status": 403,
+                "old_attempt": start.json()["attempt_id"],
+                "generation": RELEASE["group_generation"],
+                "provider_calls": identity.complete_resource_token_auth.call_count,
+            }
+        ),
+    )

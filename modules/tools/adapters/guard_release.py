@@ -53,6 +53,8 @@ def authorize(environment, opener=None, *, publication_digest=None, settlement=F
     require(workflow == WORKFLOW or (publication_digest is None and not settlement))
     require(not settlement or publication_digest is not None)
     require(publication_digest is None or re.fullmatch(r"sha256:[0-9a-f]{64}", publication_digest))
+    contract_digest = environment.get("ADP_IDENTITY_CONTRACT_DIGEST", "")
+    require(not contract_digest or re.fullmatch(r"[0-9a-f]{64}", contract_digest))
     require(
         environment.get("GITHUB_ACTIONS") == "true"
         and environment.get("GITHUB_REF") == "refs/heads/main"
@@ -133,6 +135,7 @@ def authorize(environment, opener=None, *, publication_digest=None, settlement=F
             "workflow": workflow,
             "mutation_role_arn": mutation_role,
             "role_arn": role,
+            **({"contract_digest": contract_digest} if contract_digest else {}),
             **({"image_digest": publication_digest} if publication_digest is not None else {}),
         },
     )

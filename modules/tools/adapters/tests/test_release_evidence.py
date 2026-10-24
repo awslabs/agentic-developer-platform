@@ -4,6 +4,8 @@ import copy
 import hashlib
 import importlib.util
 import json
+import os
+import re
 import stat
 import sys
 from pathlib import Path
@@ -95,6 +97,51 @@ def test_actual_observation_becomes_bounded_release_and_context(producer, docume
     assert "verified" not in release and "pods" not in release
 
 
+def test_identity_context_uses_accepted_generic_target_and_transport_digest(producer, document_inputs):
+    state = document_inputs
+    state.env.update(ADP_IDENTITY_CONTRACT_DIGEST="f" * 64)
+    state.inputs.update(mode="identity", adp_contract_digest="f" * 64)
+    release, context = produce(producer, state)
+    assert release["resource_id"] == context["resource_id"] == "example-cluster/adp-tools"
+    assert context["resource_kind"] == "eks-namespace"
+    assert context["inputs"]["adp_contract_digest"] == "f" * 64
+    assert "identity_gateway_revision" not in context["inputs"]
+    state.inputs["adp_contract_digest"] = "e" * 64
+    with pytest.raises(ValueError):
+        produce(producer, state)
+
+
+def test_identity_release_accepts_only_byte_identical_ancestor_definition(
+    producer, document_inputs, tmp_path, monkeypatch
+):
+    import subprocess
+
+    monkeypatch.chdir(tmp_path)
+    workflow = tmp_path / ".github/workflows/tools-platform-deploy.yml"
+    workflow.parent.mkdir(parents=True)
+
+    def git(*arguments):
+        return subprocess.check_output(["git", *arguments], text=True).strip()
+
+    git("init", "-b", "main")
+    workflow.write_text("name: identity\n")
+    git("add", ".")
+    git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-m", "approved")
+    approved = git("rev-parse", "HEAD")
+    git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-m", "later")
+    actual = git("rev-parse", "HEAD")
+    state = document_inputs
+    state.inputs.update(mode="identity", adp_contract_digest="f" * 64, adp_definition_revision=approved)
+    state.env.update(ADP_IDENTITY_CONTRACT_DIGEST="f" * 64, ADP_DEFINITION_REVISION=actual, GITHUB_WORKFLOW_SHA=actual)
+    assert produce(producer, state)[1]["workflow_revision"] == actual
+    workflow.write_text("name: changed\n")
+    git("add", ".")
+    git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-m", "changed")
+    state.env.update(ADP_DEFINITION_REVISION=git("rev-parse", "HEAD"), GITHUB_WORKFLOW_SHA=git("rev-parse", "HEAD"))
+    with pytest.raises(ValueError):
+        produce(producer, state)
+
+
 @pytest.mark.parametrize(
     "section,key,value",
     [
@@ -141,6 +188,65 @@ def test_cli_writes_new_private_documents_only(producer, document_inputs, tmp_pa
     for name in ("release.json", "deployment-context.json"):
         assert stat.S_IMODE((output / name).stat().st_mode) == 0o600
         assert json.loads((output / name).read_text())["source_revision"] == "a" * 40
+    with pytest.raises(FileExistsError):
+        producer.main()
+
+
+def test_identity_original_context_then_native_receipt_use_actual_workflow_paths(
+    producer, document_inputs, tmp_path, monkeypatch
+):
+    import identity_dispatch_context as dispatch
+
+    state = document_inputs
+    state.inputs.update(mode="identity", adp_contract_digest="f" * 64)
+    state.env.update(ADP_IDENTITY_CONTRACT_DIGEST="f" * 64)
+    for name, value in state.env.items():
+        monkeypatch.setenv(name, value)
+    for suffix, value, key in (
+        ("config", state.configuration.model_dump(mode="json"), "ADP_TOOLS_ADAPTER_CONFIG_FILE"),
+        ("publication", state.publication, "ADP_TOOLS_ADAPTER_PUBLICATION_FILE"),
+        ("observation", state.observation, "ADP_TOOLS_ADAPTER_EVIDENCE_FILE"),
+    ):
+        path = tmp_path / (suffix + ".json")
+        path.write_text(json.dumps(value))
+        monkeypatch.setenv(key, str(path))
+    monkeypatch.setenv("ADP_TOOLS_ADAPTER_WORKFLOW_INPUTS_JSON", json.dumps(state.inputs))
+    output = tmp_path / "release"
+    monkeypatch.setenv("ADP_TOOLS_ADAPTER_RELEASE_DIR", str(output))
+
+    class Deployment:
+        def __init__(self, env):
+            self.account = env["ADP_TOOLS_ACCOUNT_ID"]
+            self.source = env["ADP_SOURCE_REVISION"]
+            self.role = f"arn:aws:iam::{self.account}:role/test-deployment"
+
+        def aws(self, *args):
+            assert args == ("sts", "get-caller-identity")
+            return {"Account": self.account, "Arn": f"arn:aws:sts::{self.account}:assumed-role/test-deployment/run"}
+
+        def run(self, args):
+            if args == ["git", "rev-parse", "HEAD"]:
+                return self.source
+            if args[:2] == ["git", "show"]:
+                return "name: identity\n"
+            assert args[:3] == ["git", "merge-base", "--is-ancestor"]
+            return ""
+
+    monkeypatch.setattr(dispatch, "Deployment", Deployment)
+    command = (ROOT / "deploy.sh").read_text().split("  dispatch-context)\n", 1)[1].split(";;", 1)[0]
+    path_expression = re.search(r'--output "([^"]+)"', command).group(1)
+    workflow = (ROOT.parents[2] / ".github/workflows/tools-platform-deploy.yml").read_text()
+    publisher = workflow.split("- name: Publish signed original dispatch context\n", 1)[1].split("- name:", 1)[0]
+    assert f'"{path_expression}"' in publisher
+    original_path = Path(os.path.expandvars(path_expression))
+    monkeypatch.setattr(sys, "argv", ["identity_dispatch_context.py", "--output", str(original_path)])
+    dispatch.main()
+    original = original_path.read_bytes()
+    monkeypatch.setattr(sys, "argv", ["release_evidence.py", "--output", str(output)])
+    producer.main()
+    assert original_path.read_bytes() == original
+    assert json.loads(original) == json.loads((output / "deployment-context.json").read_bytes())
+    assert stat.S_IMODE(original_path.stat().st_mode) == 0o600
     with pytest.raises(FileExistsError):
         producer.main()
 

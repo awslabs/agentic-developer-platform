@@ -158,3 +158,43 @@ Docker/AWS command responses and are not evidence of a deployed image run.
 After merge and prerequisite integration, w03b operations owns the actual
 protected-stage execution and cleanup evidence. Coordinated cutover and final
 provider-live acceptance remain with #8453 and #8454 respectively.
+
+### Identity stage handoff (#8723)
+
+The proposed repository target `tool-adapters-identity` is an accepted-plan
+`operational_release_binding` with a [generic v2 delivery contract](../../../docs/delivery-flow/generic-delivery-contract.md),
+not a new infrastructure account or a second provider proxy. Set its workflow to
+`.github/workflows/tools-platform-deploy.yml`, required jobs to `guard` and
+`adapter-identity`, and business inputs to `mode=identity`, `stage=tool-adapters`,
+`environment=dev`. The gateway revision comes from the same approved
+`adp_source_revision` used for the adapter; no separate gateway input exists.
+Select the **same reviewed source revision** for the native gateway operations
+release and Identity adapter release. The guard checks the reviewed source
+against main ancestry; the driver compares its ECR source tag with the
+running gateway image digest and pod image IDs. Do not select the old mutable
+foundation gateway variable. Set `resource_kind=eks-namespace` and
+`resource_id=<cluster>/<adapter namespace>` in the accepted delivery contract.
+The existing protected cluster and namespace settings supply the runtime values;
+the reader compares them with native readback. Do not place their real identities
+in this public document.
+
+Set `required_checks` to `8448.AC-01`, `8448.AC-02`, `8448.AC-03`, `8448.AC-04`
+and `identity-fixtures-clean`; set `cleanup_required=true`,
+`evidence_artifact=delivery-evidence`, and pin the accepted contract's
+`baseline_revision` and `definition_revision`. The engine supplies
+`adp_contract_digest`, correlation and source/definition transport inputs.
+The protected Identity job publishes a signed original-dispatch context before
+publishing or applying images, so a terminal failed attempt can be reconciled
+without accepting its unqualified result. The reviewed definition input can
+precede the running main commit only when the workflow bytes are identical.
+Successful protected runs publish the independent list-style four-row summary
+as `atlassian-identity-<run_id>-<attempt>/atlassian-stage-summary.json`, the
+generic `delivery-evidence-<attempt>/delivery.json`, and a separately signed
+private `atlassian-identity` repository artifact. The repository evaluator must
+require the Identity job, artifact and provenance; it must not treat the old
+foundation archive as Identity proof. The existing generic job guard needs a
+v2-aware server-side authorization for the selected release and held lease before
+Identity can dispatch; never remove the client guard to work around it.
+`uv run --frozen --group dev pytest -q tests/test_identity.py tests/test_identity_dispatch_context.py` checks the reader and dispatch context
+without cloud access; only operations can run the protected image qualification,
+and the coordinator owns correlated w04 evaluation after the enabling merge.

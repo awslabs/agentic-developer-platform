@@ -11,6 +11,7 @@ import hashlib
 import json
 import os
 import re
+import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -98,17 +99,45 @@ def documents(env, configuration, publication, observation, effective_inputs):
     # compares the non-adp values with the actual dispatched workflow definition.
     for name, expected in {
         "adp_source_revision": source,
-        "adp_definition_revision": revision,
         "adp_correlation": correlation,
     }.items():
         require(effective_inputs.get(name, "") in {"", expected}, "dispatch_identity_mismatch")
-    inputs = {name: value for name, value in effective_inputs.items() if not name.startswith("adp_")}
+    identity_stage = effective_inputs.get("mode") == "identity"
+    if not identity_stage:
+        require(effective_inputs.get("adp_definition_revision", "") in {"", revision}, "dispatch_identity_mismatch")
+    inputs = {
+        name: value
+        for name, value in effective_inputs.items()
+        if not name.startswith("adp_") or (identity_stage and name == "adp_contract_digest")
+    }
     require(
         inputs.get("environment") == environment
-        and inputs.get("mode") == "release"
+        and inputs.get("mode") in ({"release", "identity"} if identity_stage else {"release"})
         and inputs.get("manual_source_revision", "") in {"", source},
         "workflow_inputs_mismatch",
     )
+    if identity_stage:
+        approved = effective_inputs.get("adp_definition_revision", "")
+        require(re.fullmatch(r"[0-9a-f]{40}", approved), "identity_definition_invalid")
+        if approved != revision:
+            try:
+                subprocess.run(["git", "merge-base", "--is-ancestor", approved, revision],
+                               check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                approved_workflow = subprocess.check_output(
+                    ["git", "show", f"{approved}:{WORKFLOW}"], stderr=subprocess.DEVNULL
+                )
+                actual_workflow = subprocess.check_output(
+                    ["git", "show", f"{revision}:{WORKFLOW}"], stderr=subprocess.DEVNULL
+                )
+                require(approved_workflow == actual_workflow, "identity_definition_changed")
+            except subprocess.CalledProcessError:
+                require(False, "identity_definition_changed")
+        require(
+            inputs.get("stage") == "tool-adapters"
+            and inputs.get("adp_contract_digest") == env.get("ADP_IDENTITY_CONTRACT_DIGEST")
+            and re.fullmatch(r"[0-9a-f]{64}", inputs["adp_contract_digest"]),
+            "identity_contract_mismatch",
+        )
     require(
         configuration is not None
         and configuration.release.source_revision == source
@@ -171,7 +200,12 @@ def documents(env, configuration, publication, observation, effective_inputs):
         "adapter_contract": contract,
         "produced_at": datetime.now(UTC).isoformat(),
     }
-    context = {**common, "resource_kind": "eks-namespace", "inputs": inputs, "correlation": correlation}
+    context = {
+        **common,
+        "resource_kind": "eks-namespace",
+        "inputs": inputs,
+        "correlation": correlation,
+    }
     require(all(len(encoded(value)) + 1 <= MAX_DOCUMENT for value in (release, context)), "output_size")
     return release, context
 

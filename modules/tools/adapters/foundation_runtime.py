@@ -28,6 +28,7 @@ GATEWAY_FILES = [
     "src/shared/models/oauth_setup.py",
 ]
 ADAPTER_FILES = ["tool_adapters/server.py", "tool_adapters/config.py"]
+ADAPTER_TEST_DEPENDENCIES = {"pytest", "pluggy", "iniconfig", "packaging", "pygments"}
 
 
 def run(args, *, timeout=60, check=True, input=None):
@@ -60,6 +61,26 @@ print(json.dumps({'import':module.__file__,'sha256':digest,'distributions':distr
 
 
 def execute(env, directory):
+    stage = env.get("ADP_QUALIFICATION_STAGE", "foundation")
+    require(stage in {"foundation", "identity"})
+    if stage == "identity":
+        from identity_contract import (
+            ADAPTER_FILES as adapter_files,
+        )
+        from identity_contract import (
+            ADAPTER_TESTS as adapter_tests,
+        )
+        from identity_contract import (
+            GATEWAY_FILES as gateway_files,
+        )
+        from identity_contract import (
+            TESTS as tests,
+        )
+
+        gateway_import = "src.auth.atlassian_mcp_routes"
+    else:
+        adapter_files, gateway_files, tests = ADAPTER_FILES, GATEWAY_FILES, TESTS
+        gateway_import = "src.shared.identity.oauth_setup"
     source, gateway_source = env["ADP_SOURCE_SHA"], env["ADP_FOUNDATION_GATEWAY_REVISION"]
     gateway_image, adapter_image = env["ADP_FOUNDATION_GATEWAY_IMAGE"], env["ADP_FOUNDATION_ADAPTER_IMAGE"]
     account, region, environment = env["ACCOUNT_ID"], env["AWS_REGION"], env["ADP_TOOLS_ENVIRONMENT"]
@@ -90,6 +111,7 @@ def execute(env, directory):
     containers = {name: owner + "-" + name for name in ("gateway", "adapter", "postgres")}
     report = {
         "schema_version": 1,
+        "stage_id": stage,
         "source_revision": source,
         "gateway_revision": gateway_source,
         "gateway_image": gateway_image,
@@ -185,6 +207,20 @@ def execute(env, directory):
             "BG_TEST_POSTGRES_URI=" + f"postgresql://postgres:{owner}@{containers['postgres']}:5432/postgres",
             "-e",
             "AWS_EC2_METADATA_DISABLED=true",
+            *(
+                [
+                    "-e",
+                    "AWS_CONFIG_FILE=/dev/null",
+                    "-e",
+                    "AWS_SHARED_CREDENTIALS_FILE=/dev/null",
+                    "-e",
+                    "AWS_ACCESS_KEY_ID=fixture",
+                    "-e",
+                    "AWS_SECRET_ACCESS_KEY=fixture",
+                ]
+                if stage == "identity"
+                else []
+            ),
             "-e",
             "PYTHONDONTWRITEBYTECODE=1",
             "-e",
@@ -195,7 +231,7 @@ def execute(env, directory):
             "-c",
             "import time; time.sleep(1800)",
         )
-        gateway = image_observation(containers["gateway"], GATEWAY_FILES, "src.shared.identity.oauth_setup")
+        gateway = image_observation(containers["gateway"], gateway_files, gateway_import)
         report.update(gateway_import=gateway["import"], gateway_source_sha256=gateway["sha256"])
         locked = tomllib.loads((ROOT / "modules/gateway/uv.lock").read_text())
         requirements = [
@@ -204,7 +240,17 @@ def execute(env, directory):
             if package["name"] in DEPENDENCIES and package["name"] not in gateway["distributions"]
         ]
         require(len({requirement.split("==")[0] for requirement in requirements}) == len(requirements))
-        if requirements:
+        # The adapter has its own environment. A package already shipped in the
+        # gateway can still be missing from the adapter's offline test mount.
+        download_requirements = sorted(
+            set(requirements)
+            | {
+                f"{package['name']}=={package['version']}"
+                for package in locked["package"]
+                if stage == "identity" and package["name"] in ADAPTER_TEST_DEPENDENCIES
+            }
+        )
+        if download_requirements:
             run(
                 [
                     sys.executable,
@@ -223,10 +269,11 @@ def execute(env, directory):
                     "cp313",
                     "--dest",
                     str(wheels),
-                    *requirements,
+                    *download_requirements,
                 ],
                 timeout=300,
             )
+        if requirements:
             docker(
                 "exec",
                 containers["gateway"],
@@ -256,7 +303,7 @@ def execute(env, directory):
                     "--junitxml=/tmp/foundation.xml",
                     "-p",
                     "no:cacheprovider",
-                    *TESTS,
+                    *tests,
                 ]
             )
             + "))"
@@ -281,12 +328,78 @@ def execute(env, directory):
             *common,
             "-v",
             f"{configuration}:/configuration.json:ro",
+            *(
+                [
+                    "--tmpfs",
+                    "/testdeps:rw,exec,nosuid,nodev,mode=1777",
+                    "-v",
+                    f"{ROOT / 'modules/tools/adapters/tests'}:/image_tests:ro",
+                    "-v",
+                    f"{wheels}:/wheels:ro",
+                    "-e",
+                    "PYTHONPATH=/testdeps",
+                ]
+                if stage == "identity"
+                else []
+            ),
             "-e",
             "ADP_TOOL_ADAPTER_CONFIG=/configuration.json",
             adapter_image,
         )
-        adapter = image_observation(containers["adapter"], ADAPTER_FILES, "tool_adapters.server")
+        adapter = image_observation(containers["adapter"], adapter_files, "tool_adapters.server")
         report.update(adapter_import=adapter["import"], adapter_source_sha256=adapter["sha256"])
+        if stage == "identity":
+            requirements = sorted(ADAPTER_TEST_DEPENDENCIES)
+            docker(
+                "exec",
+                containers["adapter"],
+                "/usr/local/bin/python",
+                "-m",
+                "pip",
+                "install",
+                "--no-index",
+                "--no-deps",
+                "--find-links",
+                "/wheels",
+                "--target",
+                "/testdeps",
+                *requirements,
+                timeout=120,
+            )
+            adapter_script = (
+                "import pytest; raise SystemExit(pytest.main("
+                + repr(
+                    [
+                        "-q",
+                        "-o",
+                        "junit_family=xunit1",
+                        "--junitxml=/tmp/adapter-identity.xml",
+                        "-p",
+                        "no:cacheprovider",
+                        *adapter_tests,
+                    ]
+                )
+                + "))"
+            )
+            adapter_result = docker(
+                "exec",
+                "-w",
+                "/opt/adapter-venv",
+                containers["adapter"],
+                "python",
+                "-c",
+                adapter_script,
+                timeout=150,
+                check=False,
+            )
+            report["adapter_test_exit"] = adapter_result.returncode
+            report["adapter_junit"] = docker(
+                "exec",
+                containers["adapter"],
+                "python",
+                "-c",
+                "from pathlib import Path; print(Path('/tmp/adapter-identity.xml').read_text())",
+            ).stdout.decode()
         script = (
             "import importlib.util,json; "
             "names=['src','sqlalchemy','alembic','asyncpg','psycopg2']; "
@@ -334,14 +447,22 @@ print(json.dumps(statuses))
             except (OSError, ValueError, subprocess.TimeoutExpired):
                 pass
         (directory / "result.json").write_text(json.dumps(report, sort_keys=True))
-    qualified(
-        report,
-        source=source,
-        gateway_source=gateway_source,
-        gateway_image=gateway_image,
-        adapter_image=adapter_image,
-        build_id=build_id,
-    )
+    if stage == "identity":
+        from identity_contract import adapter_observations, observations
+
+        require(report["test_exit"] == 0 and report["remaining_containers"] == report["remaining_networks"] == [])
+        observations(report["junit"])
+        require(report["adapter_test_exit"] == 0)
+        adapter_observations(report["adapter_junit"])
+    else:
+        qualified(
+            report,
+            source=source,
+            gateway_source=gateway_source,
+            gateway_image=gateway_image,
+            adapter_image=adapter_image,
+            build_id=build_id,
+        )
     return report
 
 

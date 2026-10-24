@@ -33,7 +33,12 @@ TOOLS_PLATFORM_GUARD = "Verify source belongs to reviewed main history"
 
 def tools_platform_source_guards():
     document = workflow("tools-platform-deploy.yml")
-    return [(name, step) for name, job in document["jobs"].items() for step in job.get("steps", []) if step.get("name") == TOOLS_PLATFORM_GUARD]
+    return [
+        (name, step)
+        for name, job in document["jobs"].items()
+        for step in job.get("steps", [])
+        if step.get("name") in {TOOLS_PLATFORM_GUARD, "Verify reviewed source and protected Identity driver"}
+    ]
 
 
 def test_tools_platform_source_guards_never_depend_on_repository_credentials():
@@ -54,7 +59,7 @@ def test_tools_platform_source_guards_never_depend_on_repository_credentials():
                 assert " origin" not in fetch, fetch
                 fetches += 1
     guards = tools_platform_source_guards()
-    assert fetches == len(guards) == 3
+    assert fetches == len(guards) == 4
     for _, step in guards:
         assert "git merge-base --is-ancestor HEAD FETCH_HEAD" in step["run"]
         assert "secrets." not in json.dumps(step.get("env", {}))
@@ -66,7 +71,13 @@ def reviewed_history(tmp_path):
     import re
 
     guards = dict(tools_platform_source_guards())
-    guarded = re.search(r"for file in (.+?); do", guards["adapter-foundation"]["run"], re.S).group(1).split()
+    guarded = sorted(
+        {
+            path
+            for job in ("adapter-foundation", "adapter-identity")
+            for path in re.search(r"for file in (.+?); do", guards[job]["run"], re.S).group(1).split()
+        }
+    )
     env = {
         **os.environ,
         "GIT_CONFIG_GLOBAL": "/dev/null",
@@ -132,7 +143,7 @@ def reviewed_history(tmp_path):
     return runner, execute, source, dispatched, divergent, guarded
 
 
-GUARDED_JOBS = ["adapter-foundation", "release", "drift"]
+GUARDED_JOBS = ["adapter-foundation", "adapter-identity", "release", "drift"]
 
 
 @pytest.mark.parametrize("job", GUARDED_JOBS)

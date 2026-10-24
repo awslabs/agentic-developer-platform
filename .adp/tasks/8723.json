@@ -1,0 +1,382 @@
+{
+  "version": 2,
+  "issue": 8723,
+  "updated_at": "2026-10-24T09:04:22.906Z",
+  "node_address": "atlassian-adapters-8445-parallel/epic-8445/w04-identity/identity-evidence-8723",
+  "flow_id": "902b4409-f0a6-4b16-82ce-bd878cc45ad3",
+  "plan": [
+    {
+      "id": "identity-runtime",
+      "title": "Prove Identity behavior in shipped images",
+      "status": "blocked",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-t1",
+        "AC-01-t2"
+      ],
+      "completed": 2,
+      "total": 3
+    },
+    {
+      "id": "truthful-evidence",
+      "title": "Reject false stage evidence",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "safe-recovery",
+      "title": "Recover interrupted qualification safely",
+      "status": "blocked",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t2"
+      ],
+      "completed": 2,
+      "total": 3
+    },
+    {
+      "id": "correlated-gate",
+      "title": "Connect proof to the real gate",
+      "status": "in_progress",
+      "taskIds": [
+        "AC-04-c-wire",
+        "AC-04-t1",
+        "AC-04-t2",
+        "AC-04-t3",
+        "CI-shard8-t1"
+      ],
+      "completed": 3,
+      "total": 5
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Probe pinned gateway and adapter images with generated Identity fixtures",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/tools/adapters/identity_release.py",
+        "modules/tools/adapters/foundation_runtime.py"
+      ],
+      "note": "Previously inspected implementation preserved unchanged by this test-only repair. No deployed run claimed.",
+      "planStep": {
+        "id": "identity-runtime",
+        "title": "Prove Identity behavior in shipped images"
+      },
+      "commits": [
+        "b77bc6a"
+      ],
+      "started_at": "2026-10-24T07:57:19.112Z",
+      "finished_at": "2026-10-24T07:57:19.112Z",
+      "run_id": "orch:24b46726-36dc-5062-be1a-a4ccab625d83",
+      "attempt": 1,
+      "checkpoint_note": "Previously inspected implementation preserved unchanged by this test-only repair. No deployed run claimed."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run adapter unit and gateway route/worker fixture probes",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "modules/tools/adapters/tests/test_identity.py",
+        "modules/gateway/tests/auth/test_connections_routes.py"
+      ],
+      "note": "Prior validation retained: 459 adapter tests passed, one Docker-image test skipped; gateway probes passed within the 305-test run. Not rerun for this isolated pricing-test repair.",
+      "planStep": {
+        "id": "identity-runtime",
+        "title": "Prove Identity behavior in shipped images"
+      },
+      "started_at": "2026-10-24T07:57:19.112Z",
+      "finished_at": "2026-10-24T07:57:19.112Z",
+      "run_id": "orch:24b46726-36dc-5062-be1a-a4ccab625d83",
+      "attempt": 1,
+      "checkpoint_note": "Prior validation retained: 459 adapter tests passed, one Docker-image test skipped; gateway probes passed within the 305-test run. Not rerun for this isolated pricing-test repair."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Verify all four criteria against the same deployed image digests",
+      "status": "blocked",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [],
+      "note": "Operations owns compatible deployment and controlled runtime evidence after merge and the prerequisite generic repair. Not performed here.",
+      "planStep": {
+        "id": "identity-runtime",
+        "title": "Prove Identity behavior in shipped images"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Operations owns compatible deployment and controlled runtime evidence after merge and the prerequisite generic repair. Not performed here."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Reject unmeasured, misbound, or incomplete Identity summaries",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/tools/adapters/identity_contract.py"
+      ],
+      "note": "Previously verified independent reader preserved unchanged.",
+      "planStep": {
+        "id": "truthful-evidence",
+        "title": "Reject false stage evidence"
+      },
+      "started_at": "2026-10-24T07:57:19.112Z",
+      "finished_at": "2026-10-24T07:57:19.112Z",
+      "run_id": "orch:24b46726-36dc-5062-be1a-a4ccab625d83",
+      "attempt": 1,
+      "checkpoint_note": "Previously verified independent reader preserved unchanged."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run reader tests for missing, failed, and forged observations",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/tools/adapters/tests/test_identity.py"
+      ],
+      "note": "Prior passing adapter-suite evidence retained; unaffected by this repair.",
+      "planStep": {
+        "id": "truthful-evidence",
+        "title": "Reject false stage evidence"
+      },
+      "started_at": "2026-10-24T07:57:19.112Z",
+      "finished_at": "2026-10-24T07:57:19.112Z",
+      "run_id": "orch:24b46726-36dc-5062-be1a-a4ccab625d83",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing adapter-suite evidence retained; unaffected by this repair."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Reject changed workflow, digest, dispatch, and cleanup bindings",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/tools/adapters/tests/test_identity_dispatch_context.py",
+        "modules/tools/adapters/tests/test_release_evidence.py"
+      ],
+      "note": "Prior passing entry-point and workflow-contract evidence retained; unaffected by this repair.",
+      "planStep": {
+        "id": "truthful-evidence",
+        "title": "Reject false stage evidence"
+      },
+      "started_at": "2026-10-24T07:57:19.112Z",
+      "finished_at": "2026-10-24T07:57:19.112Z",
+      "run_id": "orch:24b46726-36dc-5062-be1a-a4ccab625d83",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing entry-point and workflow-contract evidence retained; unaffected by this repair."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Preserve attempt results and independently verify owned-fixture cleanup",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/tools/adapters/foundation_runtime.py",
+        "modules/tools/adapters/identity_contract.py"
+      ],
+      "note": "Existing implementation and prior local recovery verification preserved.",
+      "planStep": {
+        "id": "safe-recovery",
+        "title": "Recover interrupted qualification safely"
+      },
+      "started_at": "2026-10-24T07:57:19.112Z",
+      "finished_at": "2026-10-24T07:57:19.112Z",
+      "run_id": "orch:24b46726-36dc-5062-be1a-a4ccab625d83",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation and prior local recovery verification preserved."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run local interruption, packaged-worker repair, and cleanup tests",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/migrations/test_136_grant_revocation_worker.py",
+        "modules/tools/adapters/tests/test_identity.py"
+      ],
+      "note": "Prior passing adapter and Python 3.12/PostgreSQL verification retained; unaffected by this repair.",
+      "planStep": {
+        "id": "safe-recovery",
+        "title": "Recover interrupted qualification safely"
+      },
+      "started_at": "2026-10-24T07:57:19.112Z",
+      "finished_at": "2026-10-24T07:57:19.112Z",
+      "run_id": "orch:24b46726-36dc-5062-be1a-a4ccab625d83",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing adapter and Python 3.12/PostgreSQL verification retained; unaffected by this repair."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Interrupt a controlled run and confirm reconciliation and cleanup readback",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Operations owns deployed interruption, restart and independent owned-resource readback. Not performed here.",
+      "planStep": {
+        "id": "safe-recovery",
+        "title": "Recover interrupted qualification safely"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Operations owns deployed interruption, restart and independent owned-resource readback. Not performed here."
+    },
+    {
+      "id": "AC-04-c-wire",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Bind protected Identity dispatch to signed context and generic delivery",
+      "status": "done",
+      "covers": [],
+      "files": [
+        ".github/workflows/tools-platform-deploy.yml",
+        "modules/tools/adapters/identity_dispatch_context.py",
+        "modules/tools/adapters/identity_delivery.py"
+      ],
+      "note": "Previously inspected dispatch-context, release-path and source-guard wiring preserved unchanged.",
+      "planStep": {
+        "id": "correlated-gate",
+        "title": "Connect proof to the real gate"
+      },
+      "commits": [
+        "9aa5e1c",
+        "82236db"
+      ],
+      "started_at": "2026-10-24T07:57:19.112Z",
+      "finished_at": "2026-10-24T07:57:19.112Z",
+      "run_id": "orch:24b46726-36dc-5062-be1a-a4ccab625d83",
+      "attempt": 1,
+      "checkpoint_note": "Previously inspected dispatch-context, release-path and source-guard wiring preserved unchanged."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run protected workflow, source-guard, and evidence transport tests",
+      "status": "done",
+      "covers": [
+        "AC-04-c-wire"
+      ],
+      "files": [
+        "modules/tools/platform/tests/test_dispatch_guard.py",
+        "modules/gateway/tests/orchestration/test_deployment_workflow_contract.py"
+      ],
+      "note": "Prior evidence retained: 13 platform tests plus five subtests passed; workflow and evidence-store tests passed within the 305-test gateway run.",
+      "planStep": {
+        "id": "correlated-gate",
+        "title": "Connect proof to the real gate"
+      },
+      "started_at": "2026-10-24T07:57:19.112Z",
+      "finished_at": "2026-10-24T07:57:19.112Z",
+      "run_id": "orch:24b46726-36dc-5062-be1a-a4ccab625d83",
+      "attempt": 1,
+      "checkpoint_note": "Prior evidence retained: 13 platform tests plus five subtests passed; workflow and evidence-store tests passed within the 305-test gateway run."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Confirm private artifact readback and correlated w04 gate decision",
+      "status": "blocked",
+      "covers": [
+        "AC-04-c-wire"
+      ],
+      "files": [],
+      "note": "Coordinator owns accepted-plan wiring and gate verification after deployment and operations evidence. Not performed here.",
+      "planStep": {
+        "id": "correlated-gate",
+        "title": "Connect proof to the real gate"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Coordinator owns accepted-plan wiring and gate verification after deployment and operations evidence. Not performed here."
+    },
+    {
+      "id": "AC-04-t3",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Confirm ready-PR review and required CI before merge",
+      "status": "in_progress",
+      "covers": [
+        "AC-04-c-wire"
+      ],
+      "files": [],
+      "note": "Reported shard-8 timing failure repaired and focused validation passed. Controller-owned publication, independent inspection, required CI, prerequisite integration and merge remain pending.",
+      "planStep": {
+        "id": "correlated-gate",
+        "title": "Connect proof to the real gate"
+      },
+      "started_at": "2026-10-24T08:26:22.713Z",
+      "finished_at": null,
+      "run_id": "145132fd-2910-5520-b32b-c40b6a5aab7b",
+      "attempt": 1,
+      "checkpoint_note": "Reported shard-8 timing failure repaired and focused validation passed. Controller-owned publication, independent inspection, required CI, prerequisite integration and merge remain pending."
+    },
+    {
+      "id": "CI-shard8-t1",
+      "kind": "test",
+      "criterion": "Required current-head CI",
+      "title": "Remove the accidental one-second pricing-test synchronization deadline",
+      "status": "done",
+      "covers": [
+        "AC-04-t3"
+      ],
+      "files": [
+        "modules/gateway/tests/proxy/test_metered_transport.py"
+      ],
+      "note": "Mechanical test-only repair. Controlled delayed handoff reproduced the original TimeoutError; after repair, all 16 focused tests passed serially and with four workers plus coverage. Pricing assertions and production deadlines are unchanged.",
+      "planStep": {
+        "id": "correlated-gate",
+        "title": "Connect proof to the real gate"
+      },
+      "started_at": "2026-10-24T09:04:22.906Z",
+      "finished_at": "2026-10-24T09:04:22.906Z",
+      "run_id": "145132fd-2910-5520-b32b-c40b6a5aab7b",
+      "attempt": 1,
+      "checkpoint_note": "Mechanical test-only repair. Controlled delayed handoff reproduced the original TimeoutError; after repair, all 16 focused tests passed serially and with four workers plus coverage. Pricing assertions and production deadlines are unchanged."
+    }
+  ]
+}
