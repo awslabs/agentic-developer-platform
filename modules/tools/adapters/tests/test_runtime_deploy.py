@@ -488,9 +488,7 @@ def test_published_source_tag_reuses_original_artifact_without_rebuilding(
     assert any(call[:2] == ("s3api", "get-object") for call in backend.calls)
     # History discovery reads the whole group, bounded to this exact revision.
     discovery = [
-        call
-        for call in backend.calls
-        if call[:2] == ("logs", "filter-log-events") and "--log-stream-names" not in call
+        call for call in backend.calls if call[:2] == ("logs", "filter-log-events") and "--log-stream-names" not in call
     ]
     assert discovery
     for call in discovery:
@@ -753,9 +751,7 @@ def test_conflicting_published_tag_reports_the_immutable_conflict(backend, deplo
 
 def test_uncertain_publication_is_never_narrowed_to_a_definite_code(backend, deploy_module, monkeypatch, tmp_path):
     def refuse(*args, **kwargs):
-        raise deploy_module.registry_upload.RegistryUploadError(
-            "immutable_image_conflict", publication_uncertain=True
-        )
+        raise deploy_module.registry_upload.RegistryUploadError("immutable_image_conflict", publication_uncertain=True)
 
     monkeypatch.setattr(deploy_module.registry_upload, "publish_archive", refuse)
     with pytest.raises(deploy_module.DeploymentError) as error:
