@@ -147,14 +147,18 @@ jobs:
         uses: actions/checkout@v7
         with:
           persist-credentials: false
-          ref: ${{ inputs.product_source_revision || github.sha }}
+          # Browser code has its own recorded revision. A test repair must be
+          # usable against the separately pinned, already deployed application.
+          ref: ${{ github.sha }}
           fetch-depth: 0
 
       - name: Require selected Product source on reviewed main
         if: inputs.product_source_revision != ''
         run: |
           set -euo pipefail
-          git merge-base --is-ancestor HEAD "$GITHUB_SHA"
+          [[ "$PRODUCT_EXPECTED_REVISION" =~ ^[a-f0-9]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git merge-base --is-ancestor "$PRODUCT_EXPECTED_REVISION" HEAD
 
       # Use the browser fixture identity before SSM and Secrets Manager reads.
       - name: Establish trusted browser checks identity

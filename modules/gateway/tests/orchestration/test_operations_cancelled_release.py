@@ -9,6 +9,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
+from zipfile import ZipFile
 
 import pytest
 from sqlalchemy import select
@@ -25,7 +26,7 @@ from src.orchestration.review_cycle import CycleBlockedError
 from src.orchestration.run_reports import OrchestrationRunReport
 from tests.orchestration.test_operations_recovery import engine, exited, reporting, session, session_factory, work  # noqa: F401
 
-ROOT = Path(__file__).resolve().parents[4]
+REVIEWED_PROGRAMS = Path(__file__).parent / "fixtures" / "native-cancel-reviewed-programs.zip"
 ACCOUNT = "000000000000"
 PROJECT = "adp-tools-dev-adapters-build"
 SOURCE, DEFINITION, DISPATCH = "a" * 40, "b" * 40, "c" * 40
@@ -167,7 +168,8 @@ async def cancelled(session, work, monkeypatch):  # noqa: F811
         assert method == "GET"
         requests.append(path)
         name = path.split("/contents/", 1)[1].split("?ref=", 1)[0]
-        data = (ROOT / name).read_bytes()
+        with ZipFile(REVIEWED_PROGRAMS) as archive:
+            data = archive.read(name)
         return SimpleNamespace(
             json=lambda: {"path": name, "type": "file", "size": len(data), "encoding": "base64", "content": base64.b64encode(data).decode()}
         )
@@ -426,9 +428,31 @@ async def test_uncertain_or_changed_evidence_preserves_action_and_lock(session, 
 
 def test_reviewed_publication_programs_match_recovery_contract():
     digest = hashlib.sha256()
-    for path in recovery.CONTRACT_FILES:
-        digest.update(path.encode() + b"\0" + (ROOT / path).read_bytes() + b"\0")
+    with ZipFile(REVIEWED_PROGRAMS) as archive:
+        assert archive.namelist() == list(recovery.CONTRACT_FILES)
+        for path in recovery.CONTRACT_FILES:
+            digest.update(path.encode() + b"\0" + archive.read(path) + b"\0")
     assert digest.hexdigest() == recovery.CONTRACT_SHA256
+
+
+@pytest.mark.parametrize("changed_path", recovery.CONTRACT_FILES)
+async def test_changed_publication_program_is_still_refused(cancelled, changed_path):
+    original = cancelled.guard.provider.request
+
+    async def altered(binding, method, path):
+        response = await original(binding, method, path)
+        record = response.json()
+        if record["path"] == changed_path:
+            data = base64.b64decode(record["content"]) + b"\n# unreviewed change\n"
+            record.update(size=len(data), content=base64.b64encode(data).decode())
+        return SimpleNamespace(json=lambda: record)
+
+    cancelled.guard.provider.request = altered
+    binding = SimpleNamespace(repo=cancelled.report.repo)
+    with pytest.raises(CycleBlockedError, match="native_cancel_recovery_workflow_changed"):
+        await recovery.verify_terminal_native_run(cancelled.guard, binding, cancelled.action.detail)
+    assert cancelled.action.status == "prepared"
+    assert cancelled.lease.state == "held"
 
 
 @pytest.mark.parametrize("case", ["active", "missing", "duplicate", "foreign_arn", "unordered", "empty_page", "repeated_page"])

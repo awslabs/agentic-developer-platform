@@ -96,10 +96,8 @@ class Page:
         self.viewport.append(viewport["width"])
 
     def get_by_role(self, *args, **kwargs):
-        return self
-
-    def get_by_label(self, label):
-        assert label == "Name"
+        if args == ("textbox",):
+            assert kwargs == {"name": "Name", "exact": True}
         return self
 
     def focus(self):

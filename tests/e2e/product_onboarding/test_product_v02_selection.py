@@ -103,3 +103,47 @@ def test_b02_command_outputs_selectors_and_rejects_absent_inventory(tmp_path, ca
     assert capsys.readouterr().out.splitlines() == list(REVIEWED)
     with pytest.raises(FileNotFoundError):
         main(["--inventory", str(tmp_path / "missing.json")])
+
+
+def test_browser_harness_can_advance_without_changing_the_deployed_release(tmp_path):
+    steps = yaml.safe_load(WORKFLOW.read_text())["jobs"]["e2e-new-ui"]["steps"]
+    checkout = next(step for step in steps if step.get("name") == "Checkout")
+    assert checkout["with"]["ref"] == "${{ github.sha }}"
+    assert checkout["with"]["fetch-depth"] == 0
+    script = next(step["run"] for step in steps if step.get("name") == "Require selected Product source on reviewed main")
+
+    def git(*args):
+        return subprocess.run(
+            ["git", "-c", "user.name=Browser test", "-c", "user.email=browser@example.test",
+             "-c", "commit.gpgsign=false", *args], cwd=tmp_path, check=True, capture_output=True, text=True,
+        ).stdout.strip()
+
+    git("init", "-b", "main")
+    (tmp_path / "application").write_text("deployed application")
+    git("add", "application")
+    git("commit", "-m", "application release")
+    released = git("rev-parse", "HEAD")
+    (tmp_path / "browser").write_text("reviewed browser repair")
+    git("add", "browser")
+    git("commit", "-m", "browser repair")
+    harness = git("rev-parse", "HEAD")
+    git("checkout", "-b", "unmerged", released)
+    (tmp_path / "unmerged").write_text("not a released ancestor")
+    git("add", "unmerged")
+    git("commit", "-m", "unmerged source")
+    unmerged = git("rev-parse", "HEAD")
+    git("checkout", "main")
+
+    def guard(source):
+        return subprocess.run(
+            ["bash", "-c", script], cwd=tmp_path, capture_output=True, text=True,
+            env={**os.environ, "PRODUCT_EXPECTED_REVISION": source, "GITHUB_SHA": harness},
+        ).returncode
+
+    assert guard(released) == 0
+    assert guard(harness) == 0
+    assert guard(unmerged) != 0
+    assert guard("0" * 40) != 0
+    assert guard("HEAD") != 0
+    git("checkout", released)
+    assert guard(released) != 0, "A stale checkout cannot claim the new browser-code revision"

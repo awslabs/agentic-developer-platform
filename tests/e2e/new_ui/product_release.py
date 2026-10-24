@@ -76,7 +76,7 @@ def capture_product_viewports(page, directory, run_id, heading, *, trace=False):
             page.set_viewport_size({"width": width, "height": 900})
             expect(page.get_by_role("heading", name=heading)).to_be_visible()
             assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"), "Product workspace overflows viewport"
-            page.get_by_label("Name").focus()
+            page.get_by_role("textbox", name="Name", exact=True).focus()
             page.keyboard.press("Tab")
             assert page.evaluate("document.activeElement.id") == "product-edit-purpose", "Keyboard focus did not reach the next field"
             path = directory / f"{run_id}-{width}.png"

@@ -256,9 +256,10 @@ def test_product_create(page, base_url, deployed_features, product_case_evidence
         assert receipt == {"product_id": product_id, "project_id": project_id}, "Browser destination differs from persisted Product receipt"
         page.reload(wait_until="domcontentloaded")
         expect(page.get_by_role("heading", name=run_name)).to_be_visible()
-        expect(page.get_by_label("Information")).to_contain_text(purpose)
-        expect(page.get_by_label("Information")).to_contain_text(users[0])
-        assert page.get_by_label(re.compile("project", re.I)).count() == 0
+        information = page.get_by_role("region", name="Information", exact=True)
+        expect(information).to_contain_text(purpose)
+        expect(information).to_contain_text(users[0])
+        expect(page.get_by_role("combobox", name="Delivery scope", exact=True)).to_have_count(0)
         profile = assert_saved_profile(
             product_api(request, base_url, cognito_tokens, "/products/" + product_id + "/projects/" + project_id),
             product_id, project_id, run_name, purpose, users,
@@ -429,7 +430,7 @@ def test_product_evidence(page, base_url, deployed_features, product_case_eviden
         expect(page.get_by_role("heading", name=name)).to_be_visible()
         page.reload(wait_until="domcontentloaded")
         expect(page.get_by_role("heading", name=name)).to_be_visible()
-        expect(page.get_by_label("Information")).to_contain_text(purpose)
+        expect(page.get_by_role("region", name="Information", exact=True)).to_contain_text(purpose)
         assert_saved_profile(product_api(request, base_url, owner, path),
                              fixture["product_id"], fixture["project_id"], name, purpose, users)
         directory = private_capture_directory(os.environ["E2E_SCREENSHOT_DIR"])
