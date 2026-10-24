@@ -124,6 +124,22 @@ The provider reads only the environment's fixed Secrets Manager entry
   dispatch overrides or public fixture values. The runner creates and retires
   only its own Product and delivery scopes through the existing protected APIs.
 
+`tests/e2e/new_ui/product_fixture_bootstrap.py` is the read-only preflight for
+exactly those contents. A fresh B02 run evaluates it before the fixture claim,
+before any membership change and before any browser: an unpublished or partial
+configuration reports the refused read and the complete list of documented keys
+instead of a raw client error or a `KeyError` during fixture construction, and
+the protected `backend_release` must equal the pairing selected for the run
+(`PRODUCT_BACKEND_RELEASE_RUN_ID`, `_ATTEMPT`, `_WORKFLOW_REVISION`) so a
+repaired source is only ever qualified against the API release deployed for it.
+No run identity is pinned in portable code. The preflight creates, deletes and
+mutates nothing - no user, workspace, membership, password or secret version -
+so it needs no authority beyond the browser checks identity's existing
+`GetSecretValue`; live identity and login proof, run claims, interrupted-run
+recovery and always-run teardown stay with the provider. Recovery, B03 and V11
+are excluded: recovery constructs the provider in order to restore a temporarily
+revoked owner, and those inventories carry their own fixture contracts.
+
 The fixture owner provisions these dedicated identities and the protected
 configuration. The deployment owner supplies a matched backend containing the
 V01 retirement route and its exact-role/account authorization, plus the selected

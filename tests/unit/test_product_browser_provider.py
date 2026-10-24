@@ -627,3 +627,189 @@ def test_package_fixture_runs_all_three_cases_through_signed_cleanup_and_collect
     assert len(api.products) == 3 and all(product["retired"] for product in api.products.values())
     assert closed == [True]
     assert selected.state.read(selected.state.lock_key)[0] == {"run_id": None}
+
+
+# Issue #8246: the documented protected configuration had never been published
+# (the entry existed with no version), so a missing or partial configuration
+# surfaced as a raw client error or a KeyError in the middle of fixture
+# construction. These cover the read-only preflight that now states the
+# required contents, keeps release pairing dynamic, and is taken by a fresh B02
+# run only - recovery must still construct the provider in order to restore a
+# temporarily revoked owner.
+
+
+@pytest.fixture
+def bootstrap():
+    from tests.e2e.new_ui import product_fixture_bootstrap as module
+
+    return module
+
+
+def test_fixture_preflight_accepts_the_documented_configuration_without_changing_it(builder, bootstrap):
+    module, environment, config, _, _, api, s3, calls = builder
+    original = deepcopy(config)
+    proof = bootstrap.preflight(config, base_url=config["base_url"], environment=environment)
+    assert proof["configuration"] == "complete"
+    assert proof["tenant_id"] == BINDING["tenant_id"] and proof["nonmember_tenant_id"] == BINDING["nonmember_tenant_id"]
+    assert proof["backend_release"] == config["backend_release"]
+    assert config == original and s3.writes == [] and api.events == [] and not api.products
+
+
+@pytest.mark.parametrize("missing", ["credentials", "backend_release", "state_kms_key_id", "nonmember_subject"])
+def test_fixture_preflight_names_each_missing_documented_key(builder, bootstrap, missing):
+    module, environment, config, *_ = builder
+    config.pop(missing)
+    with pytest.raises(ValueError, match="missing documented keys: " + missing):
+        bootstrap.preflight(config, base_url=config["base_url"], environment=environment)
+
+
+@pytest.mark.parametrize("partial", [
+    {},
+    {"username": "nonmember"},
+    {"username": "nonmember", "password": "", "cognito_user_pool_id": "pool", "cognito_client_id": "client"},
+])
+def test_fixture_preflight_rejects_unusable_peer_credentials(builder, bootstrap, partial):
+    module, environment, config, *_ = builder
+    config["credentials"] = {**config["credentials"], "nonmember": partial}
+    with pytest.raises(ValueError, match="credentials are unusable for peer: nonmember"):
+        bootstrap.preflight(config, base_url=config["base_url"], environment=environment)
+
+
+@pytest.mark.parametrize("shared", ["tenant_id", "actor_id", "owner_subject"])
+def test_fixture_preflight_rejects_peers_that_are_not_distinct_people(builder, bootstrap, shared):
+    module, environment, config, *_ = builder
+    counterpart = {"tenant_id": "nonmember_tenant_id", "actor_id": "nonmember_id", "owner_subject": "nonmember_subject"}
+    config[counterpart[shared]] = config[shared]
+    with pytest.raises(ValueError, match="distinct ordinary identities"):
+        bootstrap.preflight(config, base_url=config["base_url"], environment=environment)
+
+
+@pytest.mark.parametrize("blank", ["retirement_role", "internal_invoke_url", "tenant_id"])
+def test_fixture_preflight_rejects_an_empty_documented_value(builder, bootstrap, blank):
+    module, environment, config, *_ = builder
+    config[blank] = ""
+    with pytest.raises(ValueError, match="value is empty: " + blank):
+        bootstrap.preflight(config, base_url=config["base_url"], environment=environment)
+
+
+def test_fixture_preflight_rejects_another_origin(builder, bootstrap):
+    module, environment, config, *_ = builder
+    with pytest.raises(ValueError, match="another origin or run"):
+        bootstrap.preflight(config, base_url="https://unselected.example", environment=environment)
+
+
+@pytest.mark.parametrize("code", ["ResourceNotFoundException", "AccessDeniedException"])
+def test_unpublished_fixture_configuration_states_the_required_contents(bootstrap, code):
+    def get_secret_value(**kwargs):
+        assert kwargs["SecretId"] == "adp/dev/gateway/product-browser-fixtures"
+        raise client_error(code)
+
+    with pytest.raises(ValueError) as error:
+        bootstrap.read_configuration(SimpleNamespace(get_secret_value=get_secret_value), "dev")
+    reported = str(error.value)
+    assert code in reported and "adp/dev/gateway/product-browser-fixtures" in reported
+    assert all(key in reported for key in bootstrap.DOCUMENTED_KEYS)
+
+
+def test_unrelated_configuration_read_failures_are_not_reinterpreted(bootstrap):
+    def get_secret_value(**kwargs):
+        raise client_error("ThrottlingException")
+
+    with pytest.raises(ClientError):
+        bootstrap.read_configuration(SimpleNamespace(get_secret_value=get_secret_value), "dev")
+
+
+@pytest.mark.parametrize("body", ["", None, json.dumps([BINDING]), "x" * 65537])
+def test_fixture_configuration_must_be_a_bounded_json_object(bootstrap, body):
+    client = SimpleNamespace(get_secret_value=lambda **kwargs: {"SecretString": body})
+    with pytest.raises(ValueError):
+        bootstrap.read_configuration(client, "dev")
+
+
+@pytest.mark.parametrize("selected,accepted", [
+    ({}, True),
+    ({"run_id": "11", "attempt": "1", "workflow_revision": "c" * 40}, True),
+    ({"run_id": "12", "attempt": "1", "workflow_revision": "c" * 40}, False),
+    ({"run_id": "11", "attempt": "1", "workflow_revision": "d" * 40}, False),
+])
+def test_fixture_preflight_requires_the_release_pairing_selected_for_this_run(builder, bootstrap, selected, accepted):
+    module, environment, config, _, backend, *_ = builder
+    for key, value in selected.items():
+        environment["PRODUCT_BACKEND_RELEASE_" + key.upper()] = value
+    if accepted:
+        proof = bootstrap.preflight(config, base_url=config["base_url"], environment=environment)
+        assert str(proof["backend_release"]["run_id"]) == str(backend["run_id"])
+    else:
+        with pytest.raises(ValueError, match="not the pairing selected for this run"):
+            bootstrap.preflight(config, base_url=config["base_url"], environment=environment)
+
+
+@pytest.mark.parametrize("selected", [
+    {"run_id": "11"},
+    {"run_id": "11", "attempt": "1", "workflow_revision": "not-a-commit"},
+    {"run_id": "0", "attempt": "1", "workflow_revision": "c" * 40},
+])
+def test_a_partial_release_selection_cannot_stand_in_for_a_pairing(builder, bootstrap, selected):
+    module, environment, config, *_ = builder
+    for key, value in selected.items():
+        environment["PRODUCT_BACKEND_RELEASE_" + key.upper()] = value
+    with pytest.raises(ValueError, match="incomplete or malformed"):
+        bootstrap.preflight(config, base_url=config["base_url"], environment=environment)
+
+
+@pytest.mark.parametrize("release", [
+    {"run_id": 11, "attempt": 1},
+    {"run_id": 11, "attempt": 1, "workflow_revision": "c" * 40, "extra": 1},
+    {"run_id": "", "attempt": 1, "workflow_revision": "c" * 40},
+    {"run_id": 11, "attempt": True, "workflow_revision": "c" * 40},
+    {"run_id": 11, "attempt": 1, "workflow_revision": "C" * 40},
+])
+def test_a_malformed_protected_release_identity_is_refused(builder, bootstrap, release):
+    module, environment, config, *_ = builder
+    config["backend_release"] = release
+    with pytest.raises(ValueError, match="paired API release"):
+        bootstrap.preflight(config, base_url=config["base_url"], environment=environment)
+
+
+def test_configuration_preflight_runs_before_any_claim_or_product_mutation(builder):
+    module, environment, config, _, _, api, s3, calls = builder
+    config["credentials"]["nonmember"].pop("password")
+    with pytest.raises(ValueError, match="credentials are unusable for peer: nonmember"):
+        module.build_provider(environment, config["base_url"], api, {"access_token": "control"})
+    assert s3.writes == [] and api.events == [] and not api.products
+    assert not [event for event in calls if event[0] == "assume"]
+
+
+@pytest.mark.parametrize("mode,taken", [
+    ({}, True),
+    ({"recovery_run_id": "product-41-1"}, False),
+    ({"scope_editor_enabled": True}, False),
+    ({"onboarding_enabled": True}, False),
+])
+def test_only_a_fresh_b02_run_takes_the_configuration_preflight(builder, monkeypatch, mode, taken):
+    from contextlib import suppress
+
+    module, environment, config, _, _, api, s3, calls = builder
+    seen = []
+    monkeypatch.setattr(module, "preflight", lambda config, **kwargs: seen.append(kwargs))
+    # Recovery exists to restore a temporarily revoked owner, and the B03/V11
+    # inventories keep their own fixture contracts, so only the preflight
+    # selection is asserted here - not those contracts' own outcomes.
+    with suppress(Exception):
+        module.build_provider(environment, config["base_url"], api, {"access_token": "control"}, **mode)
+    assert bool(seen) is taken
+    if taken:
+        assert seen[0]["base_url"] == config["base_url"]
+
+
+def test_a_configuration_missing_its_origin_is_refused_as_configuration(builder):
+    # The origin comparison reads the documented key defensively: a published
+    # configuration that omits base_url entirely is an unusable fixture, and it
+    # must be reported as one before any claim or mutation, not surface as a
+    # KeyError from the binding step.
+    module, environment, config, _, _, api, s3, calls = builder
+    base_url = config.pop("base_url")
+    with pytest.raises(ValueError, match="another origin or run"):
+        module.build_provider(environment, base_url, api, {"access_token": "control"})
+    assert s3.writes == [] and api.events == [] and not api.products
+    assert not [event for event in calls if event[0] == "assume"]

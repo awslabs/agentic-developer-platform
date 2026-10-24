@@ -12,6 +12,7 @@ from urllib.parse import quote
 from uuid import uuid4
 
 from tests.e2e.chat.helpers import TestCredentials, get_cognito_tokens
+from tests.e2e.new_ui.product_fixture_bootstrap import preflight, read_configuration
 from tests.e2e.new_ui.product_fixture_ports import Membership, ProtectedRetirement, checked_json
 from tests.e2e.new_ui.product_fixture_state import BrowserRunState, FixtureStore
 from tests.e2e.new_ui.product_live_release import selection_from_environment, verified_frontend_release
@@ -306,13 +307,23 @@ def build_provider(environment, base_url, request, control, *, recovery_run_id=N
     session = boto3.Session(region_name=selection["region"])
     frontend = verified_frontend_release(selection=selection, base_url=base_url, sts=session.client("sts"),
                                          ssm=session.client("ssm"), cloudfront=session.client("cloudfront"))
-    secret = session.client("secretsmanager").get_secret_value(SecretId=f"adp/{selection['environment']}/gateway/product-browser-fixtures")
-    if len(secret["SecretString"]) > 65536:
-        raise ValueError("protected fixture configuration exceeds its bound")
-    config = json.loads(secret["SecretString"])
+    config = read_configuration(session.client("secretsmanager"), selection["environment"])
     run_id = recovery_run_id or f"product-{environment['GITHUB_RUN_ID']}-{environment['GITHUB_RUN_ATTEMPT']}"
-    if config["base_url"] != base_url or not re.fullmatch(r"product-[1-9][0-9]{0,19}-[1-9][0-9]{0,5}", run_id):
+    if config.get("base_url") != base_url or not re.fullmatch(r"product-[1-9][0-9]{0,19}-[1-9][0-9]{0,5}", run_id):
         raise ValueError("protected fixture configuration targets another origin or run")
+    # Issue #8246: the documented configuration was never published, so a
+    # missing or partial one surfaced as a raw client error or a KeyError in the
+    # middle of fixture construction. For a FRESH B02 run, prove the private
+    # contents are complete and usable and that the protected API release
+    # pairing is the pairing selected for this run, before the claim, any
+    # membership change or any browser. Read-only.
+    #
+    # Recovery is excluded deliberately: it constructs the provider in order to
+    # restore a temporarily revoked owner, so an ordinary-baseline expectation
+    # here would block the mandatory recovery path. The B03 and V11 inventories
+    # keep their own fixture contracts and extra protected sections.
+    if not (recovery_run_id or scope_editor_enabled or onboarding_enabled):
+        preflight(config, base_url=base_url, environment=environment)
     binding = {key: config[key] for key in ("tenant_id", "actor_id", "owner_subject", "nonmember_id", "nonmember_subject", "nonmember_tenant_id")}
     if (not all(isinstance(value, str) and value for value in binding.values())
             or binding["tenant_id"] == binding["nonmember_tenant_id"] or binding["actor_id"] == binding["nonmember_id"]
