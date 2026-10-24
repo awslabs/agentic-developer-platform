@@ -248,6 +248,35 @@ class BrowserFixtureProvider:
         return {"run_id": self.run_id, "cases": receipts}
 
 
+PAIRING_IDENTITY = (
+    "source_revision", "component", "run_id", "run_attempt", "workflow_revision", "workflow_path",
+    "region", "product_profile_enabled", "product_onboarding_enabled", "product_profile_schema_version",
+)
+
+
+def pairing_differences(artifact, expected):
+    """Name every field in which the signed API release is not the pairing this run selected.
+
+    Issue #8246: the pairing comparison was a single ``any(...)`` raising one opaque message, so a
+    maintained ``backend_release`` naming an older API release surfaced as identical setup errors
+    that named neither the differing field nor either revision, and the actual mismatch could only
+    be established by reading protected secret metadata out of band. Reporting the difference
+    weakens no check - the pairing must still be exact - and the fixture owner is told precisely
+    what to maintain. Values are quoted only for the release identity above; account and repository
+    identifiers are reported as differing without echoing them.
+    """
+    differences = []
+    for key, value in expected.items():
+        actual = getattr(artifact, key)
+        if actual == value:
+            continue
+        if key in PAIRING_IDENTITY:
+            differences.append(f"{key}={actual!r}, this run requires {value!r}")
+        else:
+            differences.append(f"{key} differs from this run's target")
+    return differences
+
+
 def deployment_context(selection, frontend, config, session, request, base_url, directory, *, onboarding_enabled=False):
     from modules.gateway.deployment_evidence.store import EvidenceStore
     from src.orchestration.deployment_runtime_contract import ReleaseArtifact
@@ -264,8 +293,16 @@ def deployment_context(selection, frontend, config, session, request, base_url, 
         attempt=selected["attempt"], kind="release", name="gateway-backend",
         workflow_path=".github/workflows/gateway-deploy.yml", workflow_revision=selected["workflow_revision"],
     )
+    identity = (
+        f"the maintained backend_release names gateway-deploy run {selected['run_id']} attempt "
+        f"{selected['attempt']} at workflow revision {selected['workflow_revision']}"
+    )
     if signed is None:
-        raise ValueError("signed Product backend release is missing")
+        raise ValueError(
+            "signed Product backend release is missing: " + identity
+            + ", and the evidence store holds no signed gateway-backend release for it; this run selected "
+            + f"source {source}. The maintained pairing must name the API release deployed for this source."
+        )
     payload, digest, reference = signed
     artifact = ReleaseArtifact.model_validate_json(payload)
     expected = {"source_revision": source, "component": "gateway-backend", "account_id": frontend["release"]["account_id"],
@@ -273,8 +310,12 @@ def deployment_context(selection, frontend, config, session, request, base_url, 
                 "workflow_revision": selected["workflow_revision"], "repository_id": selection["repository_id"],
                 "workflow_path": ".github/workflows/gateway-deploy.yml", "product_profile_enabled": True,
                 "product_onboarding_enabled": onboarding_enabled, "product_profile_schema_version": "1.0"}
-    if any(getattr(artifact, key) != value for key, value in expected.items()):
-        raise ValueError("Product backend release differs from the selected fixture source")
+    differences = pairing_differences(artifact, expected)
+    if differences:
+        raise ValueError(
+            "Product backend release differs from the selected fixture source: " + identity
+            + f", while this run selected source {source}; differing fields: " + "; ".join(differences)
+        )
     cluster, namespace = artifact.resource_id.split("/")
     description = session.client("eks").describe_cluster(name=cluster)["cluster"]
     reader = PilotRuntimeReader(kubernetes=partial(KubernetesRuntime, proof_invoke_url=config["internal_invoke_url"]))

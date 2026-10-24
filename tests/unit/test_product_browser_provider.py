@@ -12,7 +12,7 @@ import pytest
 
 from tests.e2e.new_ui.conftest import product_case_evidence, product_provider, product_run_fixture
 from tests.e2e.new_ui.product_fixture_ports import ProtectedRetirement
-from tests.e2e.new_ui.product_fixture_provider import BrowserFixtureProvider
+from tests.e2e.new_ui.product_fixture_provider import BrowserFixtureProvider, pairing_differences
 from tests.e2e.new_ui.product_fixture_state import BrowserRunState
 from tests.e2e.new_ui.product_recovery import dispatch_owned_product
 from tests.e2e.new_ui.test_product_profile import assert_revoked_read, validate_conflict_fixture
@@ -813,3 +813,34 @@ def test_a_configuration_missing_its_origin_is_refused_as_configuration(builder)
         module.build_provider(environment, base_url, api, {"access_token": "control"})
     assert s3.writes == [] and api.events == [] and not api.products
     assert not [event for event in calls if event[0] == "assume"]
+
+
+def test_a_pairing_mismatch_names_the_differing_field_and_both_revisions():
+    # Issue #8246: a maintained backend_release naming an older API release raised one opaque
+    # message per browser case, so the actual mismatch could only be established by reading
+    # protected secret metadata out of band. The pairing stays exact; the refusal now names the
+    # field and both revisions, which is what the fixture owner has to maintain.
+    expected = {"source_revision": "a" * 40, "component": "gateway-backend", "run_id": 11,
+                "run_attempt": 1, "product_profile_enabled": True}
+    artifact = SimpleNamespace(source_revision="b" * 40, component="gateway-backend", run_id=11,
+                               run_attempt=1, product_profile_enabled=True)
+    differences = pairing_differences(artifact, expected)
+    assert len(differences) == 1
+    assert "source_revision" in differences[0]
+    assert "b" * 40 in differences[0] and "a" * 40 in differences[0]
+
+
+def test_a_matching_pairing_reports_no_difference():
+    expected = {"source_revision": "a" * 40, "run_id": 11, "run_attempt": 1,
+                "product_profile_enabled": True, "product_onboarding_enabled": False}
+    artifact = SimpleNamespace(**expected)
+    assert pairing_differences(artifact, expected) == []
+
+
+def test_an_unselected_release_flag_is_named_without_echoing_private_identifiers():
+    expected = {"product_profile_enabled": True, "account_id": "111122223333", "repository_id": 7}
+    artifact = SimpleNamespace(product_profile_enabled=False, account_id="444455556666", repository_id=8)
+    reported = "; ".join(pairing_differences(artifact, expected))
+    assert "product_profile_enabled=False" in reported and "requires True" in reported
+    assert "account_id differs" in reported and "repository_id differs" in reported
+    assert "111122223333" not in reported and "444455556666" not in reported
