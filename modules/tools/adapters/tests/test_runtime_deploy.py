@@ -446,13 +446,14 @@ def test_publication_uses_versioned_qualification_then_daemonless_upload(backend
     assert reads and builds and reads[0] < builds[0]
 
 
-def reuse_report(backend, image_digest, **changed):
+def reuse_report(backend, expected_digest, **changed):
+    """A reuse report for the published tag, with any field overridden."""
     return {
         "source_revision": backend.deployment.source,
         "repository": backend.deployment.repository,
         "archive_sha256": backend.reference["artifact_sha256"],
         "config_digest": backend.reference["config_digest"],
-        "image_digest": image_digest,
+        "image_digest": expected_digest,
         "reused": True,
         **changed,
     }
@@ -710,6 +711,56 @@ def test_mismatched_download_refuses_registry_before_helper(backend, deploy_modu
     with pytest.raises(deploy_module.DeploymentError, match="publication_archive_mismatch"):
         backend.deployment.publish(tmp_path)
     assert not invoked
+
+
+@pytest.mark.parametrize(
+    "reason,expected",
+    [
+        ("immutable_image_conflict", "adapter_registry_immutable_image_conflict"),
+        ("config_digest_mismatch", "adapter_registry_config_digest_mismatch"),
+        ("authority_refused", "adapter_registry_authority_refused"),
+        ("request_failed", "adapter_registry_publication_refused"),
+        ("archive_or_response_invalid", "adapter_registry_publication_refused"),
+    ],
+)
+def test_definite_registry_refusal_keeps_its_precise_sanitized_code(
+    backend, deploy_module, monkeypatch, tmp_path, reason, expected
+):
+    def refuse(*args, **kwargs):
+        raise deploy_module.registry_upload.RegistryUploadError(reason)
+
+    monkeypatch.setattr(deploy_module.registry_upload, "publish_archive", refuse)
+    with pytest.raises(deploy_module.DeploymentError) as error:
+        backend.deployment.publish(tmp_path)
+    assert str(error.value) == expected
+    assert str(error.value).islower() and " " not in str(error.value)
+
+
+def test_conflicting_published_tag_reports_the_immutable_conflict(backend, deploy_module, monkeypatch, tmp_path):
+    """A tag already holding a different manifest must say so, read-only."""
+    reuse(backend, deploy_module)
+
+    def refuse(archive, **kwargs):
+        # registry_upload compares the existing tag read-only, before PutImage.
+        raise deploy_module.registry_upload.RegistryUploadError("immutable_image_conflict")
+
+    monkeypatch.setattr(deploy_module.registry_upload, "publish_archive", refuse)
+    with pytest.raises(deploy_module.DeploymentError) as error:
+        backend.deployment.publish(tmp_path)
+    assert str(error.value) == "adapter_registry_immutable_image_conflict"
+    assert not any(call[:2] == ("codebuild", "start-build") for call in backend.calls)
+
+
+def test_uncertain_publication_is_never_narrowed_to_a_definite_code(backend, deploy_module, monkeypatch, tmp_path):
+    def refuse(*args, **kwargs):
+        raise deploy_module.registry_upload.RegistryUploadError(
+            "immutable_image_conflict", publication_uncertain=True
+        )
+
+    monkeypatch.setattr(deploy_module.registry_upload, "publish_archive", refuse)
+    with pytest.raises(deploy_module.DeploymentError) as error:
+        backend.deployment.publish(tmp_path)
+    assert str(error.value) == "adapter_registry_publication_uncertain"
 
 
 def test_uncertain_registry_reply_never_retries_or_writes_receipt(backend, deploy_module, monkeypatch, tmp_path):

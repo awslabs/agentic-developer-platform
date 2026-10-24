@@ -32,6 +32,22 @@ MARKER = "ADP_ADAPTER_PUBLICATION_V1 "
 MAX_LOG_PAGES = 20
 MAX_RECORDS = 50
 MAX_MANIFEST = 65536
+# Definite registry refusals whose typed reason is a fixed local code, never
+# provider text. They are kept verbatim so a refusal stays diagnosable; any
+# other definite refusal collapses to the generic sanitized code.
+REGISTRY_REFUSALS = frozenset(
+    {
+        "immutable_image_conflict",
+        "image_tag_mismatch",
+        "image_config_mismatch",
+        "config_digest_mismatch",
+        "archive_checksum_mismatch",
+        "layer_digest_mismatch",
+        "repository_mismatch",
+        "authority_refused",
+        "publication_intent_refused",
+    }
+)
 
 
 class DeploymentError(RuntimeError):
@@ -612,11 +628,15 @@ class Deployment:
                 settle=lambda digest: guard_release.authorize(self.env, publication_digest=digest, settlement=True),
             )
         except registry_upload.RegistryUploadError as error:
-            reason = (
-                "adapter_registry_publication_uncertain"
-                if error.publication_uncertain else "adapter_registry_publication_refused"
-            )
-            raise DeploymentError(reason) from None
+            # An uncertain publication is never narrowed to a definite refusal.
+            if error.publication_uncertain:
+                raise DeploymentError("adapter_registry_publication_uncertain") from None
+            typed = str(error).removeprefix("adapter_registry_")
+            raise DeploymentError(
+                "adapter_registry_" + typed
+                if typed in REGISTRY_REFUSALS
+                else "adapter_registry_publication_refused"
+            ) from None
         require(
             report.get("source_revision") == self.source
             and report.get("repository") == self.repository
