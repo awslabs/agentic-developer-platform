@@ -51,7 +51,7 @@ def publish_archive(env, path, name, *, aws, request_token):
         ):
             raise ValueError("Identity proof publication context mismatch")
         subprocess.check_call(["git", "merge-base", "--is-ancestor", source, checkout])
-    elif name == "atlassian-foundation":
+    elif name in {"atlassian-foundation", "atlassian-identity"}:
         if (
             re.fullmatch(r"[0-9a-f]{40}", source) is None
             or checkout != source
@@ -62,17 +62,29 @@ def publish_archive(env, path, name, *, aws, request_token):
             or not path.is_file()
             or path.name != "atlassian-stage-summary.json"
         ):
-            raise ValueError("Foundation publication context mismatch")
+            raise ValueError("Stage publication context mismatch")
         subprocess.check_call(["git", "merge-base", "--is-ancestor", source, env["ADP_WORKFLOW_REVISION"]])
         report = json.loads(path.read_text())
         if (
-            report.get("stage_id") != "foundation"
+            report.get("stage_id") != ("identity" if name == "atlassian-identity" else "foundation")
             or report.get("source_revision") != source
             or report.get("workflow_revision") != env["ADP_WORKFLOW_REVISION"]
             or report.get("run_id") != env["GITHUB_RUN_ID"]
             or report.get("run_attempt") != "1"
+            or (name == "atlassian-identity" and (
+                report.get("correlation") != env.get("ADP_CORRELATION")
+                or report.get("criteria") != [
+                    {"criterion_id": f"8448.AC-{index:02}", "phase_status": "pass", "evidence_verified": True}
+                    for index in range(1, 5)
+                ]
+                or report.get("cleanup_status") != "confirmed"
+                or report.get("runtime_verified") is not True
+                or report.get("independent_verification") != "confirmed"
+                or report.get("unresolved_operations") != []
+                or json.loads(env.get("ADP_TOOLS_ADAPTER_WORKFLOW_INPUTS_JSON", "{}" )).get("mode") != "identity"
+            ))
         ):
-            raise ValueError("Foundation summary provenance mismatch")
+            raise ValueError("Stage summary provenance mismatch")
     elif checkout != source:
         raise ValueError("repository evidence checkout mismatch")
     bucket = bucket_name(env["ACCOUNT_ID"], env["ENVIRONMENT"])

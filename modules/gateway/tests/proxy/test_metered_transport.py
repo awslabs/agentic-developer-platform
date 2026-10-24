@@ -231,7 +231,8 @@ async def test_pricing_publication_before_handoff_refuses_without_sending(monkey
 
 
 @pytest.mark.asyncio
-async def test_pricing_publication_after_handoff_does_not_reprice(monkeypatch):
+@pytest.mark.parametrize("handoff_delay", [0, 1.1], ids=["immediate-handoff", "delayed-handoff"])
+async def test_pricing_publication_after_handoff_does_not_reprice(monkeypatch, handoff_delay):
     revision = ["published-revision"]
     monkeypatch.setattr(
         "src.proxy.metered_transport.adapter_for",
@@ -240,15 +241,22 @@ async def test_pricing_publication_after_handoff_does_not_reprice(monkeypatch):
     async with loopback() as (url, received, arrived, release):
         release.clear()
         transport = MeteredHTTPTransport()
+        connect_tcp = transport._pool._network_backend.connect_tcp
+
+        async def delayed_connect(*args, **kwargs):
+            await asyncio.sleep(handoff_delay)
+            return await connect_tcp(*args, **kwargs)
+
+        monkeypatch.setattr(transport._pool._network_backend, "connect_tcp", delayed_connect)
         async with httpx.AsyncClient(transport=transport, trust_env=False) as client:
             permit = Permit()
             sent = asyncio.create_task(
                 transport.dispatch_once(client, client.build_request("POST", url, content=b"historical"), permit, model="test", stream=False)
             )
-            await asyncio.wait_for(arrived.wait(), 1)
+            await asyncio.wait_for(arrived.wait(), 10)
             revision[0] = "new-generation"
             release.set()
-            assert (await asyncio.wait_for(sent, 1)).status_code == 200
+            assert (await asyncio.wait_for(sent, 10)).status_code == 200
             assert permit.calls[0]["pricing_revision"] == "published-revision"
             assert received == [b"historical"]
 

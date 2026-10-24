@@ -565,6 +565,79 @@ def test_foundation_publisher_rejects_unbound_context_before_signing(tmp_path, m
         )
 
 
+@pytest.mark.parametrize(
+    "change",
+    [
+        "workflow",
+        "attempt",
+        "mode",
+        "correlation",
+        "failed",
+        "missing",
+        "duplicate",
+        "cleanup",
+        "source",
+    ],
+)
+def test_identity_publisher_rejects_unbound_or_incomplete_summary_before_signing(tmp_path, monkeypatch, change):
+    env = dict(
+        GITHUB_WORKFLOW_REF="org/repo/.github/workflows/tools-platform-deploy.yml@refs/heads/main",
+        GITHUB_REPOSITORY="org/repo",
+        GITHUB_EVENT_NAME="workflow_dispatch",
+        GITHUB_RUN_ATTEMPT="1",
+        GITHUB_RUN_ID="42",
+        ENVIRONMENT="dev",
+        ADP_FOUNDATION_EVIDENCE_STORE="s3-oidc-v1",
+        EXPECTED_SOURCE_REVISION="b" * 40,
+        ADP_WORKFLOW_REVISION="a" * 40,
+        ADP_CORRELATION="orch:00000000-0000-4000-8000-000000000001",
+        ADP_TOOLS_ADAPTER_WORKFLOW_INPUTS_JSON='{"mode":"identity"}',
+    )
+    report = dict(
+        stage_id="identity",
+        source_revision="b" * 40,
+        workflow_revision="a" * 40,
+        run_id="42",
+        run_attempt="1",
+        correlation=env["ADP_CORRELATION"],
+        criteria=[{"criterion_id": f"8448.AC-{index:02}", "phase_status": "pass", "evidence_verified": True} for index in range(1, 5)],
+        cleanup_status="confirmed",
+        runtime_verified=True,
+        independent_verification="confirmed",
+        unresolved_operations=[],
+    )
+    if change == "workflow":
+        env["GITHUB_WORKFLOW_REF"] = "org/repo/.github/workflows/gateway-deploy.yml@refs/heads/main"
+    elif change == "attempt":
+        env["GITHUB_RUN_ATTEMPT"] = "2"
+    elif change == "mode":
+        env["ADP_TOOLS_ADAPTER_WORKFLOW_INPUTS_JSON"] = '{"mode":"release"}'
+    elif change == "correlation":
+        report["correlation"] = "wrong"
+    elif change == "failed":
+        report["criteria"][0]["phase_status"] = "failed"
+    elif change == "missing":
+        report["criteria"].pop()
+    elif change == "duplicate":
+        report["criteria"].append(report["criteria"][0])
+    elif change == "cleanup":
+        report["cleanup_status"] = "unconfirmed"
+    else:
+        report["source_revision"] = "c" * 40
+    monkeypatch.setattr(publisher.subprocess, "check_output", lambda *args, **kwargs: "b" * 40)
+    monkeypatch.setattr(publisher.subprocess, "check_call", lambda *args, **kwargs: None)
+    path = tmp_path / "atlassian-stage-summary.json"
+    path.write_text(json.dumps(report))
+    with pytest.raises(ValueError):
+        publisher.publish_archive(
+            env,
+            path,
+            "atlassian-identity",
+            aws=lambda _: pytest.fail("must not upload"),
+            request_token=lambda _: pytest.fail("must not sign"),
+        )
+
+
 def test_knowledge_door_context_and_release_keys_are_supported():
     """#7829: the first S3-backed door run (2026-10-15 22:28Z, run 38817312505) failed at
     "Publish knowledge-door deployment context to S3" with `unsupported context workflow`

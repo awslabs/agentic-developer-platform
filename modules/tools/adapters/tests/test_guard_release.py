@@ -102,6 +102,21 @@ def test_publication_intent_uses_same_signed_job_with_expected_digest(guard, env
 
 
 @pytest.mark.parametrize(
+    "digest,settlement", [(None, False), ("sha256:" + "b" * 64, False), ("sha256:" + "b" * 64, True)]
+)
+def test_identity_guard_carries_exact_generic_digest_on_each_protected_call(guard, environment, digest, settlement):
+    environment["ADP_IDENTITY_CONTRACT_DIGEST"] = "f" * 64
+    opener = Opener(decision={"settled": True} if settlement else {"recorded": True} if digest else None)
+    if not digest:
+        opener = Opener()
+    guard.authorize(environment, opener, publication_digest=digest, settlement=settlement)
+    assert json.loads(opener.calls[-1].data)["contract_digest"] == "f" * 64
+    environment["ADP_IDENTITY_CONTRACT_DIGEST"] = "not-a-digest"
+    with pytest.raises(guard.GuardRefused):
+        guard.authorize(environment, Opener(), publication_digest=digest, settlement=settlement)
+
+
+@pytest.mark.parametrize(
     ("key", "value"),
     [
         ("GITHUB_EVENT_NAME", "push"),

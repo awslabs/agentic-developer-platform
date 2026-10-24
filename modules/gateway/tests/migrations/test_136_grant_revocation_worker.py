@@ -183,7 +183,7 @@ async def test_revocation_worker_retries_outage_and_unsupported_api_after_restar
 
 
 @pytest.mark.asyncio
-async def test_packaged_restart_retries_cancelled_migration_after_failed_retirement(pg_url, tmp_path):
+async def test_packaged_restart_retries_cancelled_migration_after_failed_retirement(pg_url, tmp_path, record_property):
     upgrade(pg_url)
     engine = create_async_engine(to_async_url(pg_url))
     sessions = async_sessionmaker(engine, expire_on_commit=False)
@@ -296,5 +296,21 @@ async def test_packaged_restart_retries_cancelled_migration_after_failed_retirem
         assert json.loads(idle.stdout) == {"status": "idle"}
         assert len(json.loads(ledger_path.read_text())["calls"]) == 2
         assert "opaque-v2-session" not in repaired.stdout + repaired.stderr
+        record_property(
+            "identity_observation",
+            json.dumps(
+                {
+                    "job": job_id,
+                    "generation": finished.grant_revision,
+                    "failed_repair_exit": failed.returncode,
+                    "restart_exit": repaired.returncode,
+                    "worker_state": finished.state,
+                    "attempts": finished.attempts,
+                    "ledger": json.loads(ledger_path.read_text()),
+                    "legacy_revision": "legacy-revision",
+                    "cancel_status": cancelled.status_code,
+                }
+            ),
+        )
     finally:
         await engine.dispose()

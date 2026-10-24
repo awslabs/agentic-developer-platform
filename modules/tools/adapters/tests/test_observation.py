@@ -19,7 +19,7 @@ from tool_adapters.config import AdapterConfiguration
 from tool_adapters.server import create_app
 
 
-def test_provider_observation_requires_pinned_schemas_and_two_real_method_replies():
+def test_provider_observation_requires_pinned_schemas_and_two_real_method_replies(record_property):
     methods = []
     schema_hash = hashlib.sha256(b"{}").hexdigest()
 
@@ -70,13 +70,25 @@ def test_provider_observation_requires_pinned_schemas_and_two_real_method_replie
         "tools/call",
         "tools/call",
     ]
+    first_methods = [method for method, _ in methods]
     settings.sites_schema_sha256 = "a" * 64
 
     with pytest.raises(ValueError, match="unverified provider schema"):
         collect_observation("transient-token-sentinel", settings, transport_factory=Transport)
+    record_property(
+        "identity_observation",
+        json.dumps(
+            {
+                "methods": first_methods,
+                "site_count": len(sites),
+                "subject": subject,
+                "schema_rejected": True,
+            }
+        ),
+    )
 
 
-def test_adapter_rejects_forged_role_and_purpose_before_identity(configuration, release, monkeypatch):
+def test_adapter_rejects_forged_role_and_purpose_before_identity(configuration, release, monkeypatch, record_property):
     import tool_adapters.observation as observation
 
     monitor = MagicMock()
@@ -126,10 +138,22 @@ def test_adapter_rejects_forged_role_and_purpose_before_identity(configuration, 
         refused = client.post("/internal/v1/tool-adapters/observe", json=body, headers=wrong_role)
         assert refused.status_code in {403, 422}
     monitor.get_workload_access_token_for_user_id.assert_not_called()
+    record_property(
+        "identity_observation",
+        json.dumps(
+            {
+                "forged_role_status": 403,
+                "wrong_purpose_status": refused.status_code,
+                "identity_calls": monitor.get_workload_access_token_for_user_id.call_count,
+            }
+        ),
+    )
 
 
 @pytest.mark.parametrize("change", ["unchanged", "reconnect", "disconnect", "substituted"])
-def test_observation_rechecks_owner_after_identity_refresh_before_provider(monkeypatch, release, change):
+def test_observation_rechecks_owner_after_identity_refresh_before_provider(
+    monkeypatch, release, change, record_property
+):
     core_url = "https://core.example.test/internal/v1/tool-adapters/authorize"
     core_role = "arn:aws:iam::123456789012:role/adp-core"
     key = "arn:aws:kms:us-east-1:123456789012:key/11111111-1111-1111-1111-111111111111"
@@ -299,3 +323,19 @@ def test_observation_rechecks_owner_after_identity_refresh_before_provider(monke
     else:
         assert result.status_code == (403 if change == "substituted" else 503), result.text
         provider.assert_not_awaited()
+    record_property(
+        "identity_observation",
+        json.dumps(
+            {
+                "change": change,
+                "status": result.status_code,
+                "owner": claims["user_id"],
+                "attempt": body["attempt_id"],
+                "generation": release["group_generation"],
+                "core_checks": len(core_calls),
+                "identity_refreshes": identity.get_resource_oauth2_token.call_count,
+                "provider_calls": provider.await_count,
+                "token_reflected": "sentinel" in result.text,
+            }
+        ),
+    )

@@ -2,8 +2,8 @@
 # Called by the native release workflow after its server-authorized job guard.
 # Keep the adapter's renderer dependencies out of the gateway and host Python.
 set -euo pipefail
-[[ $# == 1 && "$1" =~ ^(publish|apply|verify|configure|receipt|foundation)$ ]] || {
-  echo 'Usage: modules/tools/adapters/deploy.sh publish|apply|verify|configure|receipt|foundation' >&2
+[[ $# == 1 && "$1" =~ ^(publish|apply|verify|configure|receipt|foundation|identity|dispatch-context)$ ]] || {
+  echo 'Usage: modules/tools/adapters/deploy.sh publish|apply|verify|configure|receipt|foundation|identity|dispatch-context' >&2
   exit 2
 }
 adapter_root=$(cd "$(dirname "$0")" && pwd)
@@ -18,6 +18,13 @@ export UV_PROJECT_ENVIRONMENT="$adapter_temp/runtime"
 case "$1" in
   foundation)
     "$adapter_temp/runtime/bin/python" "$adapter_root/foundation_release.py"
+    ;;
+  identity)
+    "$adapter_temp/runtime/bin/python" "$adapter_root/identity_release.py"
+    ;;
+  dispatch-context)
+    "$adapter_temp/runtime/bin/python" "$adapter_root/identity_dispatch_context.py" \
+      --output "$ADP_TOOLS_ADAPTER_RELEASE_DIR.dispatch-context.json"
     ;;
   configure)
     "$adapter_temp/runtime/bin/python" "$adapter_root/stage_configuration.py" \

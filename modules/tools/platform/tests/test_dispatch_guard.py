@@ -62,6 +62,53 @@ class DispatchGuardTests(unittest.TestCase):
             self.env.update(ADP_CORRELATION="", ADP_SOURCE="", ADP_DEFINITION="", ADP_MANUAL_SOURCE="a" * 40)
             self.assertEqual(self.guard("definition", directory).returncode, 0)
 
+    def test_identity_definition_requires_digest_and_protected_target(self):
+        with tempfile.TemporaryDirectory() as directory:
+            git, reviewed, _ = self._definition_repo(directory)
+            self.env.update(
+                ADP_DEFINITION=reviewed, ACTUAL_DEFINITION=reviewed,
+                ADP_SOURCE=reviewed,
+                ADP_CORRELATION="orch:12345678-1234-5234-9234-123456789abc",
+                ADP_TOOLS_MODE="identity", ADP_TOOLS_STAGE="tool-adapters",
+                ADP_TOOLS_ENVIRONMENT="dev", ADP_CONTRACT_DIGEST="a" * 64,
+            )
+            self.assertEqual(self.guard("definition", directory).returncode, 0)
+            for key, value in (
+                ("ADP_CONTRACT_DIGEST", ""), ("ADP_TOOLS_STAGE", "platform"),
+                ("ADP_TOOLS_ENVIRONMENT", "prod"),
+                ("ADP_MANUAL_SOURCE", reviewed),
+            ):
+                old = self.env[key]
+                self.env[key] = value
+                self.assertNotEqual(self.guard("definition", directory).returncode, 0, key)
+                self.env[key] = old
+            self.env["ADP_TOOLS_MODE"] = "release"
+            self.assertNotEqual(self.guard("definition", directory).returncode, 0)
+
+    def test_identity_producer_has_distinct_required_job_and_both_artifacts(self):
+        workflow = yaml.safe_load(WORKFLOW.read_text())
+        inputs = workflow[True]["workflow_dispatch"]["inputs"]
+        assert {"identity", "release", "drift"} == set(inputs["mode"]["options"])
+        assert "adp_contract_digest" in inputs
+        assert "identity_gateway_revision" not in inputs
+        job = workflow["jobs"]["adapter-identity"]
+        assert job["needs"] == "guard" and job["environment"] == "adp-tools-deploy-dev"
+        assert "inputs.mode == 'identity'" in job["if"]
+        runs = [step.get("run", "") for step in job["steps"]]
+        context = next(index for index, run in enumerate(runs) if "deploy.sh dispatch-context" in run)
+        signed = next(index for index, run in enumerate(runs) if "context tools-platform-deploy.yml" in run)
+        publication = next(index for index, run in enumerate(runs) if "deploy.sh publish" in run)
+        applied = next(index for index, run in enumerate(runs) if "deploy.sh apply" in run)
+        assert context < signed < publication < applied
+        assert job["env"]["ADP_TOOLS_FOUNDATION_GATEWAY_REVISION"] == "${{ inputs.adp_source_revision }}"
+        assert any("deploy.sh identity" in run for run in runs)
+        assert any("repository-artifact atlassian-identity" in run for run in runs)
+        assert any("identity_delivery.py" in run for run in runs)
+        names = {step.get("with", {}).get("name") for step in job["steps"]}
+        assert "atlassian-identity-${{ github.run_id }}-${{ github.run_attempt }}" in names
+        assert "delivery-evidence-${{ github.run_attempt }}" in names
+        assert workflow["jobs"]["adapter-foundation"]["if"].find("inputs.mode == 'release'") != -1
+
     def test_definition_rule_applies_to_the_named_workflow_file(self):
         """Sibling deploy workflows reuse the guard by naming their own file."""
         with tempfile.TemporaryDirectory() as directory:

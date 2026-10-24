@@ -22,7 +22,7 @@ on:
         required: true
         type: choice
         default: release
-        options: [release, drift]
+        options: [release, drift, identity]
       adp_correlation:
         description: Engine delivery correlation (64 hex characters)
         required: false
@@ -35,6 +35,11 @@ on:
         default: ''
       adp_definition_revision:
         description: Expected workflow definition commit
+        required: false
+        type: string
+        default: ''
+      adp_contract_digest:
+        description: Accepted generic delivery contract digest for Identity
         required: false
         type: string
         default: ''
@@ -77,6 +82,8 @@ jobs:
         env:
           ADP_TOOLS_MODE: ${{ github.event_name == 'schedule' && 'drift' || inputs.mode || 'release' }}
           ADP_TOOLS_ENVIRONMENT: ${{ inputs.environment || 'dev' }}
+          ADP_TOOLS_STAGE: ${{ inputs.stage || 'platform' }}
+          ADP_CONTRACT_DIGEST: ${{ inputs.adp_contract_digest }}
           ADP_CORRELATION: ${{ inputs.adp_correlation }}
           ADP_SOURCE: ${{ inputs.adp_source_revision }}
           ADP_DEFINITION: ${{ inputs.adp_definition_revision }}
@@ -368,6 +375,137 @@ jobs:
           EXPECTED_SOURCE_REVISION: ${{ inputs.adp_source_revision }}
           AWS_REGION: ${{ vars.ADP_TOOLS_REGION || 'us-east-1' }}
         run: python3 "$RUNNER_TEMP/adp-deployment-evidence/scripts/publish-deployment-evidence.py" repository-artifact atlassian-foundation "$ADP_TOOLS_ADAPTER_RELEASE_DIR/atlassian-stage-summary.json"
+      - name: Remove private stage inputs
+        if: always()
+        shell: bash
+        run: rm -rf -- "$RUNNER_TEMP/adp-adapter-stage"
+  adapter-identity:
+    needs: guard
+    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && github.run_attempt == 1 && inputs.mode == 'identity' && inputs.environment == 'dev' && inputs.stage == 'tool-adapters' && inputs.adp_correlation != '' && inputs.adp_source_revision != '' && inputs.adp_definition_revision != '' && inputs.adp_contract_digest != ''
+    runs-on: arc-runner-org
+    timeout-minutes: 55
+    environment: adp-tools-deploy-dev
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      ADP_SOURCE_REVISION: ${{ inputs.adp_source_revision }}
+      ADP_DEFINITION_REVISION: ${{ github.workflow_sha }}
+      ADP_CORRELATION: ${{ inputs.adp_correlation }}
+      ADP_TOOLS_ACCOUNT_ID: ${{ vars.ADP_TOOLS_ACCOUNT_ID }}
+      ADP_TOOLS_AWS_REGION: ${{ vars.ADP_TOOLS_REGION || 'us-east-1' }}
+      ADP_TOOLS_ENVIRONMENT: dev
+      ADP_TOOLS_STATE_BUCKET: ${{ vars.ADP_TOOLS_STATE_BUCKET }}
+      ADP_TOOLS_DEPLOY_ROLE_ARN: ${{ vars.ADP_DEPLOY_ROLE_ARN }}
+      ADP_TOOLS_ADAPTER_CONNECTION_ROLE_ARN: ${{ vars.ADP_TOOLS_ADAPTER_CONNECTION_ROLE_ARN }}
+      ADP_TOOLS_ADAPTER_NAMESPACE: ${{ vars.ADP_TOOLS_ADAPTER_NAMESPACE }}
+      ADP_TOOLS_ADAPTER_ROLE_ARN: ${{ vars.ADP_TOOLS_ADAPTER_ROLE_ARN }}
+      ADP_TOOLS_EKS_CLUSTER_NAME: ${{ vars.ADP_TOOLS_EKS_CLUSTER_NAME }}
+      ADP_TOOLS_ADAPTER_GROUP_GENERATION: ${{ vars.ADP_TOOLS_ADAPTER_GROUP_GENERATION }}
+      ADP_TOOLS_ADAPTER_BACKEND_GENERATION: ${{ vars.ADP_TOOLS_ADAPTER_BACKEND_GENERATION }}
+      ADP_TOOLS_EVAL_GATEWAY_URL: ${{ vars.ADP_TOOLS_EVAL_GATEWAY_URL }}
+      ADP_TOOLS_ADAPTER_WORKFLOW_INPUTS_JSON: ${{ toJSON(inputs) }}
+      ADP_TOOLS_FOUNDATION_GATEWAY_REVISION: ${{ inputs.adp_source_revision }}
+      ADP_FOUNDATION_EVIDENCE_STORE: s3-oidc-v1
+      ADP_IDENTITY_CONTRACT_DIGEST: ${{ inputs.adp_contract_digest }}
+    steps:
+      - name: Set private adapter paths after runner allocation
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir "$RUNNER_TEMP/adp-adapter-stage"
+          printf 'ADP_TOOLS_ADAPTER_PUBLICATION_FILE=%s/adp-adapter-stage/publication.json\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+          printf 'ADP_TOOLS_ADAPTER_CONFIG_FILE=%s/adp-adapter-stage/configuration.json\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+          printf 'ADP_TOOLS_ADAPTER_EVIDENCE_FILE=%s/adp-adapter-stage/runtime-verified.json\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+          printf 'ADP_TOOLS_ADAPTER_RELEASE_DIR=%s/adp-adapter-stage/release\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.adp_source_revision }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify source belongs to reviewed main history
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$ADP_SOURCE_REVISION"
+          git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main
+          git fetch --no-tags . "$GITHUB_SHA"
+          git merge-base --is-ancestor HEAD FETCH_HEAD
+          for file in modules/tools/adapters/deploy.sh modules/tools/adapters/deploy.py modules/tools/adapters/guard_release.py modules/tools/adapters/stage_configuration.py modules/tools/adapters/release_evidence.py modules/tools/adapters/foundation_release.py modules/tools/adapters/foundation_runtime.py modules/tools/adapters/foundation_contract.py modules/tools/adapters/identity_release.py modules/tools/adapters/identity_contract.py modules/tools/adapters/identity_delivery.py modules/tools/adapters/identity_dispatch_context.py modules/tools/adapters/tests/test_observation.py codebuild/bs-tools-adapters-foundation-check.yml modules/gateway/tests/auth/test_connections_routes.py modules/gateway/tests/auth/test_atlassian_mcp_reconnect_postgres.py modules/gateway/tests/auth/test_atlassian_mcp_revocation.py modules/gateway/tests/internal/test_tool_adapter_authority.py modules/gateway/tests/migrations/test_136_grant_revocation_worker.py modules/gateway/scripts/publish-deployment-evidence.py modules/gateway/deployment_evidence/store.py; do
+            git show "$ADP_DEFINITION_REVISION:$file" | cmp - "$file"
+          done
+      - name: Assume protected workflow mutation role
+        uses: ./.github/actions/trusted-deployment
+        with:
+          role_arn: ${{ vars.ADP_DEPLOY_ROLE_ARN }}
+          region: ${{ vars.ADP_TOOLS_REGION || 'us-east-1' }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Stage protected deployment evidence publisher
+        shell: bash
+        run: |
+          set -euo pipefail
+          for file in scripts/publish-deployment-evidence.py deployment_evidence/__init__.py deployment_evidence/store.py; do
+            mkdir -p "$RUNNER_TEMP/adp-deployment-evidence/$(dirname "$file")"
+            git show "$ADP_DEFINITION_REVISION:modules/gateway/$file" > "$RUNNER_TEMP/adp-deployment-evidence/$file"
+          done
+      - name: Record original dispatch context before any release mutation
+        run: bash modules/tools/adapters/deploy.sh dispatch-context
+      - name: Publish signed original dispatch context
+        env:
+          ADP_WORKFLOW_REVISION: ${{ github.workflow_sha }}
+          ACCOUNT_ID: ${{ vars.ADP_TOOLS_ACCOUNT_ID }}
+          ENVIRONMENT: dev
+          AWS_REGION: ${{ vars.ADP_TOOLS_REGION || 'us-east-1' }}
+        run: python3 "$RUNNER_TEMP/adp-deployment-evidence/scripts/publish-deployment-evidence.py" context tools-platform-deploy.yml "$ADP_TOOLS_ADAPTER_RELEASE_DIR.dispatch-context.json"
+      - name: Publish qualified immutable image under current native lease
+        run: bash modules/tools/adapters/deploy.sh publish
+      - name: Bind published image to reviewed generations without connector cutover
+        run: bash modules/tools/adapters/deploy.sh configure
+      - name: Apply standalone adapter in its isolated namespace
+        run: ADP_TOOLS_ADAPTER_EVIDENCE_FILE="$RUNNER_TEMP/adp-adapter-stage/runtime-applied.json" bash modules/tools/adapters/deploy.sh apply
+      - name: Independently observe deployed adapter runtime
+        run: bash modules/tools/adapters/deploy.sh verify
+      - name: Produce bounded native release and workflow-context documents
+        run: bash modules/tools/adapters/deploy.sh receipt
+      - name: Qualify deployed images with generated Identity fixtures
+        run: bash modules/tools/adapters/deploy.sh identity
+      - name: Publish signed native adapter release
+        env:
+          ADP_WORKFLOW_REVISION: ${{ github.workflow_sha }}
+          ACCOUNT_ID: ${{ vars.ADP_TOOLS_ACCOUNT_ID }}
+          ENVIRONMENT: dev
+          AWS_REGION: ${{ vars.ADP_TOOLS_REGION || 'us-east-1' }}
+        run: python3 "$RUNNER_TEMP/adp-deployment-evidence/scripts/publish-deployment-evidence.py" release tool-adapters "$ADP_TOOLS_ADAPTER_RELEASE_DIR/release.json"
+      - name: Publish independently verified Identity summary
+        env:
+          ADP_WORKFLOW_REVISION: ${{ github.workflow_sha }}
+          ACCOUNT_ID: ${{ vars.ADP_TOOLS_ACCOUNT_ID }}
+          ENVIRONMENT: dev
+          EXPECTED_SOURCE_REVISION: ${{ inputs.adp_source_revision }}
+          AWS_REGION: ${{ vars.ADP_TOOLS_REGION || 'us-east-1' }}
+        run: python3 "$RUNNER_TEMP/adp-deployment-evidence/scripts/publish-deployment-evidence.py" repository-artifact atlassian-identity "$ADP_TOOLS_ADAPTER_RELEASE_DIR/atlassian-stage-summary.json" > "$RUNNER_TEMP/adp-adapter-stage/identity-receipt.json"
+      - name: Read back Identity evidence and prepare generic delivery receipt
+        env:
+          ACCOUNT_ID: ${{ vars.ADP_TOOLS_ACCOUNT_ID }}
+          AWS_REGION: ${{ vars.ADP_TOOLS_REGION || 'us-east-1' }}
+        run: python3 modules/tools/adapters/identity_delivery.py --summary "$ADP_TOOLS_ADAPTER_RELEASE_DIR/atlassian-stage-summary.json" --receipt "$RUNNER_TEMP/adp-adapter-stage/identity-receipt.json" --output "$RUNNER_TEMP/adp-adapter-stage/delivery.json"
+      - name: Publish independently verified Identity summary for the repository gate
+        uses: actions/upload-artifact@v4
+        with:
+          name: atlassian-identity-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/adp-adapter-stage/release/atlassian-stage-summary.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: Publish correlated generic delivery evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: delivery-evidence-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/adp-adapter-stage/delivery.json
+          if-no-files-found: error
+          retention-days: 7
       - name: Remove private stage inputs
         if: always()
         shell: bash

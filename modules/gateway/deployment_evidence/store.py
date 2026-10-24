@@ -58,6 +58,7 @@ REPOSITORY_ARTIFACT_WORKFLOWS = {
     "reconciliation": ".github/workflows/security-scan.yml",
     "identity-proof": ".github/workflows/gateway-deploy.yml",
     "atlassian-foundation": ".github/workflows/tools-platform-deploy.yml",
+    "atlassian-identity": ".github/workflows/tools-platform-deploy.yml",
 }
 
 

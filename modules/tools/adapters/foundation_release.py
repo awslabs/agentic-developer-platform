@@ -223,45 +223,67 @@ class FoundationCheck(Deployment):
         return json.loads(path.read_text())
 
     def qualify(self, work):
+        stage = self.env.get("ADP_QUALIFICATION_STAGE", "foundation")
+        require(stage in {"foundation", "identity"}, "qualification_stage_invalid")
         self.preflight("foundation")
         gateway_source = self.env.get("ADP_TOOLS_FOUNDATION_GATEWAY_REVISION", "")
         require(
             self.environment == "dev" and re.fullmatch(r"[0-9a-f]{40}", gateway_source),
             "foundation_gateway_revision_required",
         )
+        if stage == "identity":
+            require(gateway_source == self.source, "identity_gateway_source_mismatch")
         self.run(["git", "merge-base", "--is-ancestor", gateway_source, "refs/remotes/origin/main"])
         before = self.readback(work, gateway_source)
         adapter_image = self.registry + "/" + self.repository + "@" + before["adapter"]["publication"]["image_digest"]
+        if stage == "identity":
+            from identity_contract import ADAPTER_FILES as adapter_files
+            from identity_contract import GATEWAY_FILES as gateway_files
+        else:
+            adapter_files, gateway_files = ADAPTER_FILES, GATEWAY_FILES
         expected = {
             "ADP_SOURCE_SHA": self.source,
+            "ADP_QUALIFICATION_STAGE": stage,
             "ADP_FOUNDATION_GATEWAY_REVISION": gateway_source,
             "ADP_FOUNDATION_GATEWAY_IMAGE": before["gateway_image"],
             "ADP_FOUNDATION_ADAPTER_IMAGE": adapter_image,
-            "ADP_FOUNDATION_GATEWAY_HASH": self.source_hash(gateway_source, "modules/gateway", GATEWAY_FILES),
-            "ADP_FOUNDATION_ADAPTER_HASH": self.source_hash(self.source, "modules/tools/adapters", ADAPTER_FILES),
+            "ADP_FOUNDATION_GATEWAY_HASH": self.source_hash(gateway_source, "modules/gateway", gateway_files),
+            "ADP_FOUNDATION_ADAPTER_HASH": self.source_hash(self.source, "modules/tools/adapters", adapter_files),
             "ADP_FOUNDATION_ARTIFACT_BUCKET": self.bucket,
         }
         archive = work / "foundation-source.zip"
         self.run(["git", "archive", "--format=zip", "-o", str(archive), self.source])
         checksum = base64.b64encode(hashlib.sha256(archive.read_bytes()).digest()).decode()
-        key = f"codebuild/src/{self.project}/{self.source}-{uuid.uuid4().hex}.zip"
-        uploaded = self.aws(
-            "s3api",
-            "put-object",
-            "--bucket",
-            self.bucket,
-            "--key",
-            key,
-            "--body",
-            str(archive),
-            "--if-none-match",
-            "*",
-            "--checksum-algorithm",
-            "SHA256",
-            "--checksum-sha256",
-            checksum,
-            timeout=300,
-        )
+        if stage == "identity":
+            run_id = self.env["GITHUB_RUN_ID"]
+            require(re.fullmatch(r"[1-9][0-9]{0,19}", run_id), "identity_run_invalid")
+            key = f"codebuild/src/{self.project}/identity-{run_id}-{self.source}.zip"
+        else:
+            key = f"codebuild/src/{self.project}/{self.source}-{uuid.uuid4().hex}.zip"
+        try:
+            uploaded = self.aws(
+                "s3api",
+                "put-object",
+                "--bucket",
+                self.bucket,
+                "--key",
+                key,
+                "--body",
+                str(archive),
+                "--if-none-match",
+                "*",
+                "--checksum-algorithm",
+                "SHA256",
+                "--checksum-sha256",
+                checksum,
+                timeout=300,
+            )
+        except Exception:
+            if stage != "identity":
+                raise
+            uploaded = self.aws(
+                "s3api", "head-object", "--bucket", self.bucket, "--key", key, "--checksum-mode", "ENABLED"
+            )
         require(
             uploaded.get("VersionId") not in (None, "", "null") and uploaded.get("ChecksumSHA256") == checksum,
             "foundation_source_unversioned",
@@ -279,6 +301,14 @@ class FoundationCheck(Deployment):
             uploaded["VersionId"],
             "--environment-variables-override",
             json.dumps([{"name": name, "value": value, "type": "PLAINTEXT"} for name, value in expected.items()]),
+            *(
+                [
+                    "--idempotency-token",
+                    hashlib.sha256(f"identity:{run_id}:{self.source}:{uploaded['VersionId']}".encode()).hexdigest(),
+                ]
+                if stage == "identity"
+                else []
+            ),
         )
         build_id = started["build"]["id"]
         finished = False
@@ -305,7 +335,11 @@ class FoundationCheck(Deployment):
         )
         after = self.readback(work, gateway_source)
         self.guard()
-        return summary(
+        if stage == "identity":
+            from identity_contract import summary as stage_summary
+        else:
+            stage_summary = summary
+        return stage_summary(
             report,
             source=self.source,
             gateway_source=gateway_source,
@@ -319,6 +353,7 @@ class FoundationCheck(Deployment):
                 "workflow_revision": self.env["ADP_DEFINITION_REVISION"],
                 "run_id": int(self.env["GITHUB_RUN_ID"]),
                 "run_attempt": int(self.env["GITHUB_RUN_ATTEMPT"]),
+                "correlation": self.env.get("ADP_CORRELATION", ""),
             },
         )
 
