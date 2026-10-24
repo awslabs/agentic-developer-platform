@@ -21,8 +21,14 @@ from src.auth.vault_evidence import read_credential_evidence
 from src.crew.checkpoint_routes import helper_identity, restore_identity
 from src.internal.auth_deps import verify_internal_or_irsa
 from src.internal.route_authority_manifest import INLINE_VERIFIERS, classify_internal_route
+from src.internal.tool_adapter_authority import router as tool_adapter_router
 from src.internal.vault_evidence_routes import EvidenceBody
 from tests.internal.test_vault_evidence_routes import engine, metadata_client, session_factory, sm  # noqa: F401
+
+
+def test_adapter_observation_authorize_has_registered_iam_verifier():
+    route = next(route for route in tool_adapter_router.routes if route.path.endswith("/authorize"))
+    assert classify_internal_route(route).verifier == "registered_iam"
 
 
 @pytest.mark.parametrize("indexing_enabled", [False, True])

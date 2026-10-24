@@ -62,7 +62,13 @@ def observations(junit):
     require(setup["first"] == setup["second"] and setup["first"]["callback_url"] != setup["first"]["return_url"])
     require(
         readiness["regular_status"] == readiness["blocked_status"] == 403
-        and readiness["callback_statuses"] == [404, 404]
+        and readiness["callback_statuses"] == [303, 303, 405]
+    )
+    require(
+        readiness["callback_locations"]
+        == ["/settings/connections?oauth_consent=returned", "/settings/connections?oauth_consent=error", None]
+        and readiness["callback_payload_reflected"] is False
+        and readiness["callback_effect_calls"] == 0
     )
     require(readiness["provider_registrations"] == 1 and readiness["policy"]["status"] == "policy_blocked")
     require(readiness["policy"]["owner"] == "atlassian_organization_admin")

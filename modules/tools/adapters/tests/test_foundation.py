@@ -37,7 +37,14 @@ def junit(contract, values=None):
         "readiness": {
             "regular_status": 403,
             "blocked_status": 403,
-            "callback_statuses": [404, 404],
+            "callback_statuses": [303, 303, 405],
+            "callback_locations": [
+                "/settings/connections?oauth_consent=returned",
+                "/settings/connections?oauth_consent=error",
+                None,
+            ],
+            "callback_payload_reflected": False,
+            "callback_effect_calls": 0,
             "provider_registrations": 1,
             "policy": {"status": "policy_blocked", "owner": "atlassian_organization_admin"},
         },
@@ -151,7 +158,21 @@ def test_unverified_runtime_or_cleanup_never_emits_pass(modules, candidate, fiel
 
 
 @pytest.mark.parametrize(
-    "change", ["skip", "duplicate", "missing", "unmeasured", "registration", "recovery", "isolation", "ledger"]
+    "change",
+    [
+        "skip",
+        "duplicate",
+        "missing",
+        "unmeasured",
+        "registration",
+        "recovery",
+        "isolation",
+        "ledger",
+        "callback_status",
+        "callback_redirect",
+        "callback_effect",
+        "callback_reflection",
+    ],
 )
 def test_junit_pass_counts_cannot_substitute_for_independent_observations(modules, candidate, change):
     root = ElementTree.fromstring(candidate["junit"])
@@ -170,6 +191,10 @@ def test_junit_pass_counts_cannot_substitute_for_independent_observations(module
             "registration": (0, "provider_registrations", 2),
             "recovery": (2, "job_state", "leased"),
             "isolation": (3, "fixture_two", "isolated-one"),
+            "callback_status": (1, "callback_statuses", [404, 404]),
+            "callback_redirect": (1, "callback_locations", ["https://example.invalid/", None, None]),
+            "callback_effect": (1, "callback_effect_calls", 1),
+            "callback_reflection": (1, "callback_payload_reflected", True),
         }[change]
         prop = root[position][0][0]
         prop.set("value", json.dumps({**json.loads(prop.get("value")), key: value}))

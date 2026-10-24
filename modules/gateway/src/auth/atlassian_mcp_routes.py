@@ -1,18 +1,472 @@
-"""User-visible deployment readiness for the separate Atlassian MCP connection."""
+"""Owner-bound Identity consent and metadata for the separate Atlassian MCP connection."""
 
-from datetime import UTC, datetime
+import hashlib
+import secrets
+from datetime import UTC, datetime, timedelta
+from typing import Literal
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import RedirectResponse
+from pydantic import BaseModel, ConfigDict
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
 
-from src.auth.connections_routes import _human_caller
+from src.auth.connections_routes import _human_caller, get_identity_client
 from src.auth.middleware import get_current_user_context
+from src.internal.github_oauth import credential_digest
+from src.internal.tool_adapter_observation import observe_connection
 from src.shared.database import get_db
-from src.shared.identity.oauth_setup import get_oauth_setup
+from src.shared.identity.oauth_grant_revocation import enqueue_revocation
+from src.shared.identity.oauth_setup import atlassian_mcp_config, get_oauth_setup
 from src.shared.identity.oauth_setup_store import read_tenant_policy_observation
+from src.shared.models.audit import AuditLog
+from src.shared.models.base import new_uuid
+from src.shared.models.oauth_setup import OAuthGrantRevocation
+from src.shared.models.organization import User
+from src.shared.models.vault import OAuthConnectionAttempt, OAuthConnectionBinding, UserCredential
+
+SERVICE = "atlassian-mcp"
+SCOPES = (
+    "read:me",
+    "read:account",
+    "read:jira:agent-interface",
+    "search:jira:agent-interface",
+    "read:confluence:agent-interface",
+    "search:confluence:agent-interface",
+    "offline_access",
+)
 
 router = APIRouter(prefix="/auth/connections/atlassian-mcp", tags=["connections"])
+
+
+class StartConsent(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    capability_set: Literal["reads", "jira-writes"] = "reads"
+    reconnect_revision: str | None = None
+
+
+class CompleteConsent(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    state: str
+    session_uri: str
+
+
+class SelectSite(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    connection_revision: str
+    site_id: str
+
+
+class DisconnectConsent(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    connection_revision: str | None = None
+
+
+async def _ready(db, caller, setup):
+    policy = await read_tenant_policy_observation(db, setup_key=SERVICE, tenant_id=caller.org_id, now=datetime.now(UTC))
+    try:
+        status = await run_in_threadpool(setup.atlassian_mcp_status, policy_result=policy)
+        if status.get("status") == "ready" and setup.settings.atlassian_identity_compatibility_verified is True:
+            return atlassian_mcp_config(setup.settings, setup.secret_store)
+    except Exception:
+        pass
+    raise HTTPException(503, detail={"error": "atlassian_mcp_unavailable"})
+
+
+async def _lock_owner(db, caller):
+    owner = await db.scalar(select(User).where(User.id == caller.user_id, User.org_id == caller.org_id).with_for_update())
+    if owner is None:
+        raise HTTPException(403, detail={"error": "human_required"})
+
+
+async def _connection(db, caller, *, lock=False):
+    query = select(UserCredential).where(
+        UserCredential.org_id == caller.org_id,
+        UserCredential.user_id == caller.user_id,
+        UserCredential.service == SERVICE,
+        UserCredential.provider == "agentcore-identity",
+    )
+    return await db.scalar(query.with_for_update() if lock else query)
+
+
+async def _assert_snapshot(db, caller, attempt, plan):
+    existing = await _connection(db, caller, lock=True)
+    previous = await db.get(OAuthConnectionBinding, existing.id) if existing else None
+    if attempt.connection_snapshot != {
+        "credential_sha256": credential_digest(existing) if existing else None,
+        "binding_revision": previous.revision if previous else None,
+        "config_revision": plan["metadata_sha256"],
+    }:
+        raise HTTPException(409, detail={"error": "connection_changed"})
+    return existing, previous
+
+
+@router.post("/start")
+async def start_connection(
+    body: StartConsent,
+    caller=Depends(get_current_user_context),
+    db: AsyncSession = Depends(get_db),
+    setup=Depends(get_oauth_setup),
+    identity=Depends(get_identity_client),
+):
+    caller = await _human_caller(caller, db)
+    plan = await _ready(db, caller, setup)
+    await _lock_owner(db, caller)
+    existing = await _connection(db, caller)
+    previous = await db.get(OAuthConnectionBinding, existing.id) if existing else None
+    if existing and (previous is None or previous.revision != body.reconnect_revision):
+        raise HTTPException(409, detail={"error": "connection_changed"})
+    if not existing and body.reconnect_revision is not None:
+        raise HTTPException(409, detail={"error": "connection_changed"})
+    if body.capability_set == "jira-writes":
+        raise HTTPException(503, detail={"error": "write_consent_unavailable"})
+    state = secrets.token_urlsafe(32)
+    workload = f"{setup.settings.oauth_workload_name.removesuffix('-oauth-user')}-atlassian-mcp-oauth-user"
+    provider = f"{setup.settings.oauth_workload_name.removesuffix('-oauth-user')}-atlassian-mcp-user"
+    try:
+        user_token = await run_in_threadpool(identity.get_workload_access_token_for_user_id, workloadName=workload, userId=caller.user_id)
+        response = await run_in_threadpool(
+            identity.get_resource_oauth2_token,
+            workloadIdentityToken=user_token["workloadAccessToken"],
+            resourceCredentialProviderName=provider,
+            scopes=list(SCOPES),
+            resources=["https://mcp.atlassian.com/v2/mcp"],
+            oauth2Flow="USER_FEDERATION",
+            forceAuthentication=True,
+            resourceOauth2ReturnUrl=plan["return_url"],
+            customState=state,
+        )
+        if response.get("sessionStatus") != "IN_PROGRESS" or not response.get("authorizationUrl") or not response.get("sessionUri"):
+            raise ValueError("Identity session unavailable")
+    except Exception:
+        raise HTTPException(502, detail={"error": "identity_unavailable"}) from None
+    pending = (
+        await db.scalars(
+            select(OAuthConnectionAttempt)
+            .where(
+                OAuthConnectionAttempt.org_id == caller.org_id,
+                OAuthConnectionAttempt.user_id == caller.user_id,
+                OAuthConnectionAttempt.provider == SERVICE,
+                OAuthConnectionAttempt.consumed_at.is_(None),
+                OAuthConnectionAttempt.superseded_at.is_(None),
+            )
+            .with_for_update()
+        )
+    ).all()
+    for older in pending:
+        older.superseded_at = datetime.now(UTC)
+    attempt = OAuthConnectionAttempt(
+        state_digest=hashlib.sha256(state.encode()).hexdigest(),
+        org_id=caller.org_id,
+        user_id=caller.user_id,
+        provider=SERVICE,
+        session_uri=response["sessionUri"],
+        requested_scopes=list(SCOPES),
+        connection_snapshot={
+            "credential_sha256": credential_digest(existing) if existing else None,
+            "binding_revision": previous.revision if previous else None,
+            "config_revision": plan["metadata_sha256"],
+        },
+        expires_at=datetime.now(UTC) + timedelta(minutes=10),
+    )
+    db.add(attempt)
+    await db.commit()
+    return {
+        "attempt_id": attempt.state_digest,
+        "state": state,
+        "session_uri": response["sessionUri"],
+        "authorization_url": response["authorizationUrl"],
+    }
+
+
+@router.get("/return")
+async def consent_return(request: Request):
+    result = "error" if request.query_params.get("error") else "returned"
+    return RedirectResponse(f"/settings/connections?oauth_consent={result}", status_code=303)
+
+
+@router.post("/complete", status_code=201)
+async def complete_connection(
+    body: CompleteConsent,
+    caller=Depends(get_current_user_context),
+    db: AsyncSession = Depends(get_db),
+    setup=Depends(get_oauth_setup),
+    identity=Depends(get_identity_client),
+):
+    caller = await _human_caller(caller, db)
+    plan = await _ready(db, caller, setup)
+    await _lock_owner(db, caller)
+    attempt = await db.scalar(
+        select(OAuthConnectionAttempt)
+        .where(
+            OAuthConnectionAttempt.state_digest == hashlib.sha256(body.state.encode()).hexdigest(),
+            OAuthConnectionAttempt.org_id == caller.org_id,
+            OAuthConnectionAttempt.user_id == caller.user_id,
+            OAuthConnectionAttempt.provider == SERVICE,
+        )
+        .with_for_update()
+    )
+    if (
+        attempt is None
+        or attempt.consumed_at is not None
+        or attempt.superseded_at is not None
+        or attempt.expires_at.replace(tzinfo=UTC) <= datetime.now(UTC)
+        or not secrets.compare_digest(attempt.session_uri, body.session_uri)
+        or attempt.requested_scopes != list(SCOPES)
+        or not isinstance(attempt.connection_snapshot, dict)
+        or attempt.connection_snapshot.get("config_revision") != plan["metadata_sha256"]
+    ):
+        raise HTTPException(403, detail={"error": "invalid_consent"})
+    await _assert_snapshot(db, caller, attempt, plan)
+    if attempt.identity_completed_at is None:
+        if attempt.identity_completion_started_at is not None:
+            raise HTTPException(409, detail={"error": "reconnect_required"})
+        attempt.identity_completion_started_at = datetime.now(UTC)
+        await db.commit()
+        db.expire_all()
+        await _lock_owner(db, caller)
+        attempt = await db.scalar(
+            select(OAuthConnectionAttempt)
+            .where(
+                OAuthConnectionAttempt.state_digest == hashlib.sha256(body.state.encode()).hexdigest(),
+                OAuthConnectionAttempt.org_id == caller.org_id,
+                OAuthConnectionAttempt.user_id == caller.user_id,
+                OAuthConnectionAttempt.provider == SERVICE,
+            )
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if (
+            attempt is None
+            or attempt.consumed_at is not None
+            or attempt.superseded_at is not None
+            or attempt.identity_completed_at is not None
+            or attempt.expires_at.replace(tzinfo=UTC) <= datetime.now(UTC)
+        ):
+            raise HTTPException(409, detail={"error": "connection_changed"})
+        await _assert_snapshot(db, caller, attempt, plan)
+        try:
+            await run_in_threadpool(identity.complete_resource_token_auth, userIdentifier={"userId": caller.user_id}, sessionUri=attempt.session_uri)
+        except Exception:
+            raise HTTPException(502, detail={"error": "identity_unavailable"}) from None
+        attempt.identity_completed_at = datetime.now(UTC)
+    # Release locks for adapter admission on both initial completion and retries.
+    await db.commit()
+    observation = await observe_connection(attempt=attempt, user_id=caller.user_id, tenant_id=caller.org_id)
+    db.expire_all()
+    await _lock_owner(db, caller)
+    attempt = await db.scalar(
+        select(OAuthConnectionAttempt)
+        .where(
+            OAuthConnectionAttempt.state_digest == hashlib.sha256(body.state.encode()).hexdigest(),
+            OAuthConnectionAttempt.org_id == caller.org_id,
+            OAuthConnectionAttempt.user_id == caller.user_id,
+            OAuthConnectionAttempt.provider == SERVICE,
+        )
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if (
+        attempt is None
+        or attempt.consumed_at is not None
+        or attempt.superseded_at is not None
+        or attempt.identity_completed_at is None
+        or attempt.expires_at.replace(tzinfo=UTC) <= datetime.now(UTC)
+    ):
+        raise HTTPException(409, detail={"error": "connection_changed"})
+    existing, previous = await _assert_snapshot(db, caller, attempt, plan)
+    if (
+        observation.attempt_id != attempt.state_digest
+        or observation.config_revision != plan["metadata_sha256"]
+        or observation.purpose != "connection_observe"
+        or not observation.provider_user_id
+        or not observation.sites
+        or len({site.site_id for site in observation.sites}) != len(observation.sites)
+        or any(not site.site_id or len(site.site_id) > 512 for site in observation.sites)
+        or any(not set(site.scopes) <= set(observation.granted_scopes) for site in observation.sites)
+        or not {"read:me", "read:account"} <= set(observation.granted_scopes) <= set(SCOPES)
+        or not any(scope in SCOPES and scope.endswith(":agent-interface") for site in observation.sites for scope in site.scopes)
+        or previous is not None
+        and previous.provider_account_id != observation.provider_user_id
+    ):
+        raise HTTPException(403, detail={"error": "observation_mismatch"})
+    workload = f"{setup.settings.oauth_workload_name.removesuffix('-oauth-user')}-atlassian-mcp-oauth-user"
+    credential = UserCredential(
+        id=existing.id if existing else new_uuid(),
+        org_id=caller.org_id,
+        user_id=caller.user_id,
+        service=SERVICE,
+        credential_type="oauth_token",
+        provider="agentcore-identity",
+        label="Atlassian MCP OAuth",
+        secret_arn=f"agentcore-identity:{workload}:{SERVICE}",
+        scopes={"oauth_scopes": list(SCOPES)},
+        strict=True,
+        agent_consent=True,
+    )
+    if existing:
+        existing.scopes = credential.scopes
+        credential = existing
+    else:
+        db.add(credential)
+        await db.flush()
+    binding = OAuthConnectionBinding(
+        credential_id=credential.id,
+        org_id=caller.org_id,
+        user_id=caller.user_id,
+        provider=SERVICE,
+        revision=new_uuid(),
+        credential_digest=credential_digest(credential),
+        provider_account_id=observation.provider_user_id,
+        observed_scopes=list(observation.granted_scopes),
+        observed_resources=[{"site_id": site.site_id, "scopes": list(site.scopes)} for site in observation.sites],
+        selected_site_id=observation.sites[0].site_id if len(observation.sites) == 1 else None,
+        verified_at=datetime.now(UTC),
+    )
+    if previous:
+        for field in ("revision", "credential_digest", "observed_scopes", "observed_resources", "selected_site_id", "verified_at"):
+            setattr(previous, field, getattr(binding, field))
+    else:
+        db.add(binding)
+    attempt.consumed_at = datetime.now(UTC)
+    await db.commit()
+    return {"id": credential.id, "revision": binding.revision, "service": SERVICE, "provider": "agentcore-identity"}
+
+
+@router.post("/select-site")
+async def select_site(
+    body: SelectSite,
+    caller=Depends(get_current_user_context),
+    db: AsyncSession = Depends(get_db),
+):
+    caller = await _human_caller(caller, db)
+    await _lock_owner(db, caller)
+    credential = await _connection(db, caller, lock=True)
+    binding = await db.get(OAuthConnectionBinding, credential.id) if credential else None
+    if (
+        binding is None
+        or binding.provider != SERVICE
+        or binding.org_id != caller.org_id
+        or binding.user_id != caller.user_id
+        or binding.credential_digest != credential_digest(credential)
+        or credential.agent_consent is not True
+    ):
+        raise HTTPException(403, detail={"error": "not_connected"})
+    if binding.revision != body.connection_revision:
+        raise HTTPException(409, detail={"error": "connection_changed"})
+    site = (
+        next(
+            (site for site in binding.observed_resources if isinstance(site, dict) and site.get("site_id") == body.site_id),
+            None,
+        )
+        if isinstance(binding.observed_resources, list)
+        else None
+    )
+    granted = binding.observed_scopes if isinstance(binding.observed_scopes, list) else ()
+    requested = credential.scopes.get("oauth_scopes", ()) if isinstance(credential.scopes, dict) else ()
+    if (
+        site is None
+        or not isinstance(site.get("scopes"), list)
+        or not any(scope in SCOPES and scope.endswith(":agent-interface") and scope in granted and scope in requested for scope in site["scopes"])
+    ):
+        raise HTTPException(403, detail={"error": "site_not_observed"})
+    binding.selected_site_id = body.site_id
+    binding.revision = new_uuid()
+    await db.commit()
+    return {"id": credential.id, "revision": binding.revision, "selected_site_id": body.site_id}
+
+
+@router.delete("")
+async def disconnect_connection(
+    body: DisconnectConsent | None = None,
+    caller=Depends(get_current_user_context),
+    db: AsyncSession = Depends(get_db),
+):
+    caller = await _human_caller(caller, db)
+    await _lock_owner(db, caller)
+    credential = await _connection(db, caller, lock=True)
+    binding = await db.get(OAuthConnectionBinding, credential.id) if credential else None
+    if credential and (binding is None or binding.revision != (body.connection_revision if body else None)):
+        raise HTTPException(409, detail={"error": "connection_changed"})
+    attempts = (
+        await db.scalars(
+            select(OAuthConnectionAttempt)
+            .where(
+                OAuthConnectionAttempt.org_id == caller.org_id,
+                OAuthConnectionAttempt.user_id == caller.user_id,
+                OAuthConnectionAttempt.provider == SERVICE,
+                OAuthConnectionAttempt.consumed_at.is_(None),
+                OAuthConnectionAttempt.superseded_at.is_(None),
+            )
+            .with_for_update()
+        )
+    ).all()
+    now = datetime.now(UTC)
+    for attempt in attempts:
+        attempt.superseded_at = now
+        await enqueue_revocation(
+            db,
+            tenant_id=caller.org_id,
+            owner_ref=caller.user_id,
+            grant_revision=attempt.state_digest,
+            source_kind="attempt",
+            connection_id=None,
+            provider_account_id=None,
+            now=now,
+        )
+    if credential:
+        await enqueue_revocation(
+            db,
+            tenant_id=caller.org_id,
+            owner_ref=caller.user_id,
+            grant_revision=binding.revision,
+            source_kind="binding",
+            connection_id=credential.id,
+            provider_account_id=binding.provider_account_id,
+            now=now,
+        )
+        await db.delete(binding)
+        await db.delete(credential)
+    pending = await db.scalar(
+        select(OAuthGrantRevocation.id)
+        .where(
+            OAuthGrantRevocation.tenant_id == caller.org_id,
+            OAuthGrantRevocation.owner_ref == caller.user_id,
+            OAuthGrantRevocation.state != "done",
+        )
+        .limit(1)
+    )
+    if credential or attempts:
+        db.add(
+            AuditLog(
+                org_id=caller.org_id,
+                actor_id=caller.user_id,
+                event_type="oauth_connection_disconnected" if credential else "oauth_connection_cancelled",
+                details={
+                    "service": SERVICE,
+                    "provider": "agentcore-identity",
+                    "user_id": caller.user_id,
+                    "connection_id": credential.id if credential else None,
+                    "identity_token_revoked": False,
+                    "provider_token_revocation": "not_attempted",
+                    "revocation_complete": False,
+                    "revocation_pending": pending is not None,
+                },
+            )
+        )
+    await db.commit()
+    return {
+        "status": "disconnected",
+        "identity_token_revoked": False,
+        "provider_token_revocation": "not_attempted",
+        "revocation_complete": False,
+        "revocation_pending": pending is not None,
+    }
 
 
 @router.get("/status")
@@ -24,6 +478,23 @@ async def atlassian_mcp_status(
     await _human_caller(caller, db)
     try:
         policy_result = await read_tenant_policy_observation(db, setup_key="atlassian-mcp", tenant_id=caller.org_id, now=datetime.now(UTC))
-        return await run_in_threadpool(setup.atlassian_mcp_status, policy_result=policy_result)
+        status = dict(await run_in_threadpool(setup.atlassian_mcp_status, policy_result=policy_result))
+        status.pop("connection", None)
+        credential = await _connection(db, caller)
+        binding = await db.get(OAuthConnectionBinding, credential.id) if credential else None
+        if (
+            binding
+            and binding.provider == SERVICE
+            and binding.org_id == caller.org_id
+            and binding.user_id == caller.user_id
+            and binding.credential_digest == credential_digest(credential)
+        ):
+            status["connection"] = {
+                "id": credential.id,
+                "revision": binding.revision,
+                "selected_site_id": binding.selected_site_id,
+                "sites": [site["site_id"] for site in binding.observed_resources or []],
+            }
+        return status
     except Exception:
         return {"status": "unavailable", "owner": "platform_admin", "action": "Ask a platform administrator to check deployment setup."}

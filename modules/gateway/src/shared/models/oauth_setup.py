@@ -55,3 +55,28 @@ class OAuthTenantPolicyObservation(Base):
     policy_result: Mapped[str] = mapped_column(String(32), nullable=False)
     evidence_digest: Mapped[str] = mapped_column(String(64), nullable=False)
     observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class OAuthGrantRevocation(Base):
+    """Retained, owner-bound grant cleanup intent; never stores Identity tokens."""
+
+    __tablename__ = "oauth_grant_revocations"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "owner_ref", "grant_revision", name="uq_oauth_grant_revocation_generation"),
+        Index("ix_oauth_grant_revocation_due", "state", "due_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
+    tenant_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    owner_ref: Mapped[str] = mapped_column(String(255), nullable=False)
+    grant_revision: Mapped[str] = mapped_column(String(64), nullable=False)
+    source_kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    connection_id: Mapped[str | None] = mapped_column(String(36))
+    provider_account_id: Mapped[str | None] = mapped_column(String(255))
+    state: Mapped[str] = mapped_column(String(32), nullable=False)
+    due_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    lease_owner: Mapped[str | None] = mapped_column(String(128))
+    lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    last_error_category: Mapped[str | None] = mapped_column(String(64))
+    terminal_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

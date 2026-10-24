@@ -25,6 +25,7 @@ from src.internal.mcp_params import operation_params
 from src.internal.tools_dynamic_catalogue import publish_catalogue
 from src.internal.tools_human_authority import current_tools_human
 from src.internal.tools_knowledge import check_fresh, check_policy, current_binding, require_transport, verify_facade
+from src.internal.tools_legacy_fence import require_legacy_generation
 from src.shared.database import get_session_factory
 from src.shared.models.vault import OAuthToolReceipt
 
@@ -48,6 +49,7 @@ TOOLS = [
 async def current_authority(claims, runtime):
     async with get_session_factory()() as db:
         await check_policy(claims, "get_issue", db, runtime, namespace="jira")
+        await require_legacy_generation(db, claims)
         user = await current_tools_human(db, claims["principal"])
         credential, binding, _ = await selected_jira_connection(db, user_id=user.id, tenant_id=user.org_id, expected=claims["jira_connection"])
         check_fresh(claims)
