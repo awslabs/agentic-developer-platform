@@ -1189,7 +1189,8 @@ PYENGINE
     "aws_ssm_parameter.chat_worker_service_account=/adp/${ENVIRONMENT}/gateway/chat-worker-service-account" \
     "aws_ssm_parameter.chat_persistent_executor=/adp/${ENVIRONMENT}/gateway/chat-persistent-executor" \
     "aws_ssm_parameter.model_root_bindings=/adp/${ENVIRONMENT}/gateway/model-root-bindings" \
-    "aws_ssm_parameter.chat_data_enabled=/adp/${ENVIRONMENT}/gateway/chat-data-enabled"; do
+    "aws_ssm_parameter.chat_data_enabled=/adp/${ENVIRONMENT}/gateway/chat-data-enabled" \
+    "aws_ssm_parameter.github_user_access_enabled=/adp/${ENVIRONMENT}/gateway/github-user-access-enabled"; do
     tf_adopt_existing "${pair%%=*}" "${pair#*=}" \
       aws ssm get-parameter --name "${pair#*=}" --region "$AWS_REGION" \
       -- -var-file="$GATEWAY_ADOPT_VAR_FILE" -var "orchestration_tick_image_digest=$GATEWAY_INITIAL_ENGINE_DIGEST"
@@ -1417,6 +1418,8 @@ print(value[0]["address"] if isinstance(value, list) and value else value or "lo
   [[ "$CREW_PROXY_MAX_CONN_PER_USER" =~ ^[0-9]+$ ]] || CREW_PROXY_MAX_CONN_PER_USER="64"
   ADP_CREW_CHECKPOINTS_ENABLED=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/crew-checkpoints-enabled" "false")
   [ "$ADP_CREW_CHECKPOINTS_ENABLED" = "true" ] || ADP_CREW_CHECKPOINTS_ENABLED="false"
+  ADP_GITHUB_USER_ACCESS_ENABLED=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/github-user-access-enabled" "false")
+  [ "$ADP_GITHUB_USER_ACCESS_ENABLED" = "true" ] || ADP_GITHUB_USER_ACCESS_ENABLED="false"
   # The Dev Box controller reads the Crew dashboard switch and edge origin from this
   # ConfigMap (it has no Deployment env of its own); same parameters as the Deployment
   # render later in this step (#8223 cause 20).
@@ -1728,6 +1731,7 @@ print(json.dumps(v, separators=(",", ":")))')
       -e "s|__FEATURE_CREW_DASHBOARD__|${FEATURE_CREW_DASHBOARD}|g" \
       -e "s|__CREW_DASHBOARD_ORIGIN__|${CREW_DASHBOARD_ORIGIN}|g" \
       -e "s|__ADP_CREW_CHECKPOINTS_ENABLED__|${ADP_CREW_CHECKPOINTS_ENABLED}|g" \
+      -e "s|__ADP_GITHUB_USER_ACCESS_ENABLED__|${ADP_GITHUB_USER_ACCESS_ENABLED}|g" \
       -e "s|__ADP_CREW_CHECKPOINT_BUCKET__|${ADP_CREW_CHECKPOINT_BUCKET}|g" \
       -e "s|__ADP_CREW_CHECKPOINT_RETENTION_SECONDS__|${ADP_CREW_CHECKPOINT_RETENTION_SECONDS}|g" \
       -e "s|__ADP_TOOLS_CONSENT_DEFAULT__|${ADP_TOOLS_CONSENT_DEFAULT}|g" \

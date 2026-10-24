@@ -205,7 +205,7 @@ function sdkFailure(error: unknown, phase: 'request' | 'invoke'): SdkFailure {
 }
 
 /** One structured stderr line per failed gateway call (the adp-crew journal); never a body or a secret. */
-function logFailure(route: 'messages' | 'tools' | 'responses', error: unknown, failure: SdkFailure, startedAt: number, report = defaultReport): void {
+function logFailure(route: 'messages' | 'tools' | 'responses' | 'github', error: unknown, failure: SdkFailure, startedAt: number, report = defaultReport): void {
   report(JSON.stringify({
     event: 'crew_model_adapter_failure', route, status: failure.status,
     error_class: error instanceof Error ? error.name : typeof error,
@@ -220,6 +220,29 @@ function logFailure(route: 'messages' | 'tools' | 'responses', error: unknown, f
 }
 
 const defaultReport = (line: string) => { process.stderr.write(`${line}\n`); };
+
+/** A served GitHub token is reused until this close to the gateway's horizon, then minted again (#8555). */
+export const GITHUB_TOKEN_REFRESH_MARGIN_SECONDS = 300;
+
+type GithubTokenMint = { requestGithubToken?: () => Promise<{ token: string; login: string; expires_at: number }> };
+
+/**
+ * The step that fixes a refused GitHub token, in the words the box's `gh`/`git` print (#8555).
+ * The gateway's status is the discriminator; the texts are constants and never carry a body.
+ */
+function githubFailure(error: unknown): SdkFailure {
+  if (error instanceof ChatDataError && error.status !== undefined) {
+    const named: Record<number, string> = {
+      404: 'GitHub not connected: connect your GitHub account with repository access in ADP Settings → Connections',
+      403: 'GitHub consent required: grant repository access and allow agents to use the account in ADP Settings → Connections',
+      409: 'GitHub reconnect required: reconnect GitHub in ADP Settings → Connections (or this box\'s lease ended)',
+      503: 'GitHub access for Dev Boxes is not enabled on this deployment',
+    };
+    const message = named[error.status];
+    if (message) return { status: error.status, type: 'api_error', message, headers: {} };
+  }
+  return sdkFailure(error, 'invoke');
+}
 
 async function readBody(request: IncomingMessage, maxBytes: number): Promise<unknown> {
   // Bounded single buffer: the body is parsed once, never copied; the bound is the caller's limit
@@ -293,6 +316,7 @@ export async function startCrewModelAdapter(client: ChatDataClient, modelId: str
   const secret = randomBytes(32).toString('hex');
   const wireModelId = modelId;
   let gatewayError: ChatDataError | undefined;
+  let githubToken: { token: string; login: string; expires_at: number } | undefined;
   let scope = { client, modelId, signal, deliverResponse };
   let scopeCancellation = new AbortController();
   const bindTurn = (client: ChatDataClient, modelId: string, signal: AbortSignal, deliverResponse = true) => {
@@ -310,6 +334,34 @@ export async function startCrewModelAdapter(client: ChatDataClient, modelId: str
     if (request.method === 'HEAD' && request.url === '/api/hello') {
       response.writeHead(204);
       response.end();
+      return;
+    }
+    if (request.method === 'GET' && request.url === '/github/token') {
+      // #8555: the box's `gh` wrapper and git credential helper ask here; the owner's token is
+      // minted through the signed host route, kept in memory only and reused inside its horizon.
+      const current = scope;
+      const startedAt = Date.now();
+      try {
+        current.signal?.throwIfAborted();
+        const mint = (current.client as unknown as GithubTokenMint).requestGithubToken;
+        if (!mint) {
+          respond(response, 503, 'GitHub access is unavailable on this host', 'api_error');
+          return;
+        }
+        if (!githubToken || githubToken.expires_at - Math.floor(Date.now() / 1000) < GITHUB_TOKEN_REFRESH_MARGIN_SECONDS) {
+          const minted = await mint.call(current.client);
+          current.signal?.throwIfAborted();
+          if (current !== scope || scopeCancellation.signal.aborted) throw new ChatDataError('scope_mismatch');
+          githubToken = minted;
+        }
+        response.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+        response.end(JSON.stringify(githubToken));
+      } catch (error) {
+        githubToken = undefined;
+        const failure = githubFailure(error);
+        logFailure('github', error, failure, startedAt, report);
+        respond(response, failure.status, failure.message, failure.type, failure.headers);
+      }
       return;
     }
     if ((request.method === 'GET' || request.method === 'POST') && /^\/tools(?:[/?]|$)/.test(request.url ?? '')) {
@@ -467,9 +519,10 @@ export async function startCrewModelAdapter(client: ChatDataClient, modelId: str
   return { baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, secret,
     get gatewayError() { return gatewayError; },
     bindTurn,
-    suspend: () => { scopeCancellation.abort(); },
+    suspend: () => { scopeCancellation.abort(); githubToken = undefined; },
     close: () => {
       scopeCancellation.abort();
+      githubToken = undefined;
       return new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
     } };
 }

@@ -67,6 +67,7 @@ UNIT_MODULES = [
     "src.crew.proxy",
     "src.crew.checkpoint_routes",
     "src.crew.host_tools",  # #8380: Dev Box Crew tools under the host's signed model identity.
+    "src.crew.host_github",  # #8555: the owner's GitHub token for the Dev Box's gh/git, same host proof.
     "src.agentauth.installation_ui",
     "src.agentauth.chat_cancellation",
     "src.agentauth.work_routes",  # Producer signature and protected invocation; no worker-selected ownership.

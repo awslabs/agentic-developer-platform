@@ -117,6 +117,69 @@ export async function invokeCrewHostTools(options: CrewHostRouteOptions, method:
 }
 
 
+const githubTokenReplySchema = z.object({
+  token: z.string().min(1).max(16384).regex(/^\S+$/),
+  login: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/),
+  expires_at: z.number().int().positive(),
+}).strict();
+
+export type CrewGithubToken = z.infer<typeof githubTokenReplySchema>;
+
+/**
+ * The owner's GitHub token for this box's `gh` and `git` (#8555): same signed host proof as a
+ * model call — instance-role SigV4 plus the current gateway-minted model token — against the
+ * gateway's `/agent/crew/github-token`, which answers only for the owner's current host run and
+ * only from the owner's consented GitHub connection. A refusal is a route error with the gateway's
+ * status (404 not connected, 403 consent missing, 409 reconnect/fenced, 503 disabled).
+ */
+export async function invokeCrewHostGithubToken(options: CrewHostRouteOptions, signal?: AbortSignal): Promise<CrewGithubToken> {
+  signal?.throwIfAborted();
+  const url = approvedHostRoute(options);
+  const credentials = await options.credentials();
+  if (!credentials.sessionToken || options.currentRun() !== options.runId) {
+    throw new Error('Current Crew host identity unavailable');
+  }
+  const signer = new SignatureV4({ credentials, region: options.region, service: 'execute-api',
+    sha256: Hash.bind(null, 'sha256') });
+  const stage = url.pathname.replace(/\/$/, '');
+  if (!(await deliveredTokenIsFresh(options))) {
+    const refreshPath = `${stage}/agent/crew/model-token/refresh`;
+    const refresh = await signer.sign({ method: 'POST', protocol: 'https:', hostname: url.hostname,
+      path: refreshPath, body: '{}',
+      headers: { host: url.hostname, 'content-type': 'application/json', 'x-agent-runid': options.runId } });
+    if (options.currentRun() !== options.runId) throw new Error('Crew host run was fenced');
+    const delivered = await (options.send ?? fetch)(`${url.origin}${refreshPath}`, {
+      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(15_000), headers: refresh.headers, body: '{}',
+    });
+    await delivered.body?.cancel();
+    if (delivered.status !== 204) throw new CrewHostModelRouteError(delivered.status);
+  }
+  const token = await options.modelToken();
+  if (!token || !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(token) || options.currentRun() !== options.runId) {
+    throw new Error('Current Crew host identity unavailable');
+  }
+  const path = `${stage}/agent/crew/github-token`;
+  const signed = await signer.sign({ method: 'POST', protocol: 'https:', hostname: url.hostname, path, body: '',
+    headers: { host: url.hostname, 'x-agent-runid': options.runId, 'x-adp-crew-model-token': token } });
+  if (options.currentRun() !== options.runId) throw new Error('Crew host run was fenced');
+  const response = await (options.send ?? fetch)(`${url.origin}${path}`, {
+    method: 'POST', redirect: 'error', signal: AbortSignal.any([AbortSignal.timeout(30_000), ...(signal ? [signal] : [])]), headers: signed.headers,
+  });
+  if (!response.ok) {
+    await response.body?.cancel();
+    throw new CrewHostModelRouteError(response.status);
+  }
+  if (options.currentRun() !== options.runId) {
+    await response.body?.cancel();
+    throw new Error('Crew host run was fenced');
+  }
+  const reply = githubTokenReplySchema.parse(await response.json());
+  signal?.throwIfAborted();
+  if (options.currentRun() !== options.runId) throw new Error('Crew host run was fenced');
+  return reply;
+}
+
+
 /**
  * Run a pre-call (token refresh, busy mark) again once when it failed on transport or a 5xx: one
  * slow or dropped answer must not fail the owner's turn (#8223 cause 48). A refusal (4xx) or a

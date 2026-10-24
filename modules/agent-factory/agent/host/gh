@@ -1,0 +1,18 @@
+#!/bin/bash
+# `gh` as the Dev Box owner (#8555): the real GitHub CLI with GH_TOKEN served per call by the
+# loopback adapter from the owner's consented ADP GitHub connection. Nothing is written to
+# ~/.config/gh; a refused token prints the one step that fixes it and runs gh unauthenticated,
+# so `gh auth status` reports "not logged in" with the reason above it.
+set -u
+real=/usr/bin/gh
+if [ ! -x "$real" ]; then
+  printf '%s\n' 'gh is not installed on this Dev Box image' >&2
+  exit 127
+fi
+if [ -n "${GH_TOKEN:-}${GITHUB_TOKEN:-}" ]; then
+  exec "$real" "$@"
+fi
+if token=$("$(dirname -- "$(readlink -f -- "$0")")/adp-github-token"); then
+  GH_TOKEN="$token" exec "$real" "$@"
+fi
+exec "$real" "$@"

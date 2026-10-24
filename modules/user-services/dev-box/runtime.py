@@ -212,6 +212,8 @@ def _iam(manifest: dict, outputs: dict, iam) -> None:
                         f"{gateway_arn}/POST/agent/crew/tools",
                         f"{gateway_arn}/POST/agent/crew/host-checkpoint/begin",
                         f"{gateway_arn}/POST/agent/crew/host-checkpoint/complete",
+                        # #8555: the owner's GitHub token for the box's gh/git, same host proof as the model route.
+                        f"{gateway_arn}/POST/agent/crew/github-token",
                     ],
                 }
             ],

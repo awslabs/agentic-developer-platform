@@ -201,10 +201,15 @@ export default function Connections() {
       .finally(() => setOauthBusy(null));
   }, [loadOauthCredentials, loadOAuthProviders, searchParams, setSearchParams, toast]);
 
-  const handleOAuthConnect = async (provider: string, service: string, chatWrite = false, reconnect = false) => {
+  // #8555: GitHub repository access for the owner's own tools (Dev Box gh/git, adp github token).
+  const [githubRepositoryAccess, setGithubRepositoryAccess] = useState(false);
+
+  const handleOAuthConnect = async (provider: string, service: string, chatWrite = false, reconnect = false, repositoryAccess = false) => {
     setOauthBusy(service);
     try {
-      const started = reconnect ? await startOAuthConnection(provider, chatWrite, true) : chatWrite ? await startOAuthConnection(provider, true) : await startOAuthConnection(provider);
+      const started = repositoryAccess
+        ? await startOAuthConnection(provider, false, reconnect, true)
+        : reconnect ? await startOAuthConnection(provider, chatWrite, true) : chatWrite ? await startOAuthConnection(provider, true) : await startOAuthConnection(provider);
       if (!started.authorization_url.startsWith("https://") || !started.state || !started.session_uri) {
         throw new Error("Consent could not be started. Please try again.");
       }
@@ -524,9 +529,14 @@ export default function Connections() {
           <span>{credential ? reconnectRequired ? "Reconnect required" : readiness?.connection_status === "verified" ? "Account verified" : "Connected" : providersLoading ? "Checking setup…" : needsSetup ? "Setup required" : registered ? "Not connected" : "Unavailable"}</span>
         </div>
         {!credential && registered && <p className="mt-2 text-sm text-gray-600 dark:text-gray-400">Connect lets ADP agents use this account with the permissions you approve. You can pause access here.</p>}
+        {!credential && registered && provider === "github" && <label className="mt-2 flex items-start gap-2 text-sm text-gray-600 dark:text-gray-300">
+          <input type="checkbox" checked={githubRepositoryAccess} disabled={oauthBusy !== null}
+            onChange={(event) => setGithubRepositoryAccess(event.target.checked)} aria-label="Include repository access" />
+          <span>Include repository access, so <code>gh</code> and <code>git</code> on your Dev Box and <code>adp github token</code> on any machine act as you. You can grant it later too.</span>
+        </label>}
         {(credential || registered) && <button type="button" disabled={oauthBusy !== null} onClick={() => credential
           ? handleOAuthDisconnect(provider, service)
-          : handleOAuthConnect(provider, service)}
+          : handleOAuthConnect(provider, service, false, false, provider === "github" && githubRepositoryAccess)}
           className="mt-2 rounded border px-3 py-1 text-sm disabled:opacity-50"
         >
           {oauthBusy === service ? "Working…" : credential ? `Disconnect ${name}` : `Connect ${name}`}
@@ -562,6 +572,19 @@ export default function Connections() {
             Requests optional chat:write permission. Posting remains restricted to an approved test channel and is not enabled by consent alone.
           </p>
         </div>}
+        {provider === "github" && credential && (Array.isArray(scopes) && scopes.includes("repo")
+          ? <p className="mt-2 text-sm text-gray-600 dark:text-gray-300">Repository access granted: <code>gh</code> and <code>git</code> on your Dev Box and <code>adp github token</code> act as you.</p>
+          : <div className="mt-2">
+            <button type="button" disabled={oauthBusy !== null || !registered || !credential.agent_consent}
+              onClick={() => handleOAuthConnect(provider, service, false, false, true)}
+              className="rounded border px-3 py-1 text-sm disabled:opacity-50"
+            >
+              {oauthBusy === service ? "Working…" : "Grant repository access"}
+            </button>
+            <p className="mt-1 text-sm text-gray-600 dark:text-gray-300">
+              Asks GitHub for repository and workflow permission so your Dev Box and <code>adp github token</code> can push as you.{!credential.agent_consent && " Allow agents to use this account first."}
+            </p>
+          </div>)}
         <p className="text-sm text-gray-600 dark:text-gray-300">
           Scopes: {credential && Array.isArray(scopes) ? scopes.join(", ") : "None granted"}
         </p>

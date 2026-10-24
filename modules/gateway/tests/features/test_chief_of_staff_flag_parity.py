@@ -20,6 +20,7 @@ INFRA = REPO_ROOT / "modules/gateway/infra/chief-of-staff-flags.tf"
 CREW_CHECKPOINTS_INFRA = REPO_ROOT / "modules/gateway/infra/crew-checkpoints.tf"
 AGENTCORE_MEMORY_INFRA = REPO_ROOT / "modules/gateway/infra/agentcore-memory.tf"
 TOOLS_CONSENT_INFRA = REPO_ROOT / "modules/gateway/infra/tools-consent.tf"
+GITHUB_USER_ACCESS_INFRA = REPO_ROOT / "modules/gateway/infra/github-user-access.tf"
 CREW_DASHBOARD_INFRA = REPO_ROOT / "modules/gateway/infra/crew-dashboard.tf"
 DEV_TFVARS = REPO_ROOT / "environments/dev/modules/gateway.tfvars"
 MODEL_PROBE_INFRA = REPO_ROOT / "modules/gateway/infra/model-probe.tf"
@@ -87,6 +88,8 @@ CONFIGMAP_VALUES = {
     "ADP_AGENTCORE_MEMORY_STRATEGY_ID": ("agentcore-memory-strategy-id", AGENTCORE_MEMORY_INFRA),
     "ADP_AGENTCORE_MEMORY_REGION": ("agentcore-memory-region", AGENTCORE_MEMORY_INFRA),
     "ADP_TOOLS_CONSENT_DEFAULT": ("tools-consent-default", TOOLS_CONSENT_INFRA),
+    # #8555: Dev Box gh/git and `adp github token` as the owner; off unless the environment says so.
+    "ADP_GITHUB_USER_ACCESS_ENABLED": ("github-user-access-enabled", GITHUB_USER_ACCESS_INFRA),
 }
 
 MEMORY_ENV = ("ADP_AGENTCORE_MEMORY_ID", "ADP_AGENTCORE_MEMORY_STRATEGY_ID", "ADP_AGENTCORE_MEMORY_REGION", "ADP_AGENTCORE_NAMESPACE_KEY")
@@ -115,6 +118,7 @@ def test_both_renderers_apply_the_same_defaults_when_a_parameter_is_absent(rende
     assert '/gateway/crew-proxy-keepalive-seconds" "25")' in source
     assert '/gateway/crew-proxy-max-conn-per-user" "64")' in source
     assert '/gateway/crew-checkpoints-enabled" "false")' in source
+    assert '/gateway/github-user-access-enabled" "false")' in source
     # #8223 cause 20: dashboard switch off and no origin unless gateway infra published them.
     assert '/gateway/feature-crew-dashboard" "false")' in source
     assert '/gateway/crew-dashboard-origin" "")' in source

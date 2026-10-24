@@ -944,6 +944,32 @@ is 0700. Finally, stop/start the box, reconnect, and confirm the old `sleep`
 process is gone. This is a live procedure, not a result established by the
 offline image tests. Do not share transcripts containing private box identifiers.
 
+### GitHub as the owner: `gh` and `git` on the box (#8555)
+
+A box has no GitHub credential of its own. The owner connects GitHub once in
+Settings → Connections (AgentCore Identity holds the provider token; ADP keeps the
+pointer and the observed account, as for the GitHub tool) and ticks "Include
+repository access" (or "Grant repository access" later). The same connection
+serves people who never use a box: `adp github token` on a laptop asks
+`POST /auth/connections/oauth/github/token` with the owner's session.
+
+On the box the path is the one the model and tools already use:
+
+| Piece | What it does |
+|---|---|
+| `POST /agent/crew/github-token` (`src/crew/host_github.py`) | Same host proof as `/crew/tools` (instance identity + current host run + model token). Resolves the owner's consented GitHub connection with the repository grant (`src/crew/github_access.py`), fetches the token from AgentCore Identity, re-observes the account, writes `crew_github_token_minted` to the audit log and answers `{token, login, expires_at}` with `expires_at` one hour out. Refusals: 404 `github_not_connected`, 403 `github_consent_required` / `github_repository_consent_required`, 409 `github_reconnect_required` or `lease_fenced`, 503 `github_user_access_disabled` while `ADP_GITHUB_USER_ACCESS_ENABLED` is not `true`. |
+| Guest role `approved-model-route-only` + `runtime.py` | The route is in the guest policy and the stage verifier's expected list. |
+| Adapter `GET /github/token` (`crew-model-adapter.ts`) | Mints through the signed route, keeps the token in memory until five minutes before its horizon, clears it on suspend/close, and turns a refusal into the sentence the box prints. |
+| `host/adp-github-token`, `host/gh`, `host/git-credential-adp` (bundle `host/`, first on PATH) | `gh` is the real GitHub CLI with `GH_TOKEN` served per call; the git credential helper answers `get` for `https://github.com` and stores nothing. The owner shell's helper reads the adapter address from the private `/run/adp-dev-box-shell/model.env` when the shell has not called `adp_dev_box_model` yet. |
+| Image (`prepare_shell.sh`) | Installs `git` and `gh` (GitHub's RPM repository) and sets the system `credential.https://github.com.helper`. |
+| Checkpoints | `hosts.yml` and `.git-credentials` are already refused by the allowlist; nothing on the box writes a token anyway. |
+
+Fencing is inherited: stop, Replace or release ends the lease, and the next mint
+is refused like a model call. Disconnecting GitHub or pausing "Allow agents to
+use this account" stops new mints within the hour. Operator setup is the existing
+one for the GitHub OAuth app in Settings → Connections (platform admin registers
+the app's client id and secret; the app's callback is AgentCore's).
+
 ## Crew image pipeline
 
 Nothing in the repository is downloaded without a pin, and nothing in the image

@@ -2006,6 +2006,13 @@ Connect to your own Dev Box without AWS credentials:
                           Write a deployment-pinned SSH alias for IDEs and Kiro Crew
 
 Connect a repository (uses the platform's GitHub App — you supply no secrets):
+    github token [--json]
+                          Your GitHub token with repository access, from the
+                          account connected in Settings → Connections
+    github credential-helper get
+                          git credential helper for github.com (configure with
+                          git config --global credential.https://github.com.helper
+                          '!adp github credential-helper')
     github connect --repo owner/name
                           Authorize a repository you have access to on GitHub
     github disconnect --installation ID --dry-run|--yes

@@ -234,7 +234,8 @@ jobs:
             "aws_ssm_parameter.feature_assistant_ui=/adp/${TF_VAR_environment:-dev}/gateway/feature-assistant-ui" \
             "aws_ssm_parameter.feature_crew_dashboard=/adp/${TF_VAR_environment:-dev}/gateway/feature-crew-dashboard" \
             "aws_ssm_parameter.crew_proxy_enabled=/adp/${TF_VAR_environment:-dev}/gateway/crew-proxy-enabled" \
-            "aws_ssm_parameter.chat_authority_worker_images=/adp/${TF_VAR_environment:-dev}/gateway/chat-authority-worker-images"; do
+            "aws_ssm_parameter.chat_authority_worker_images=/adp/${TF_VAR_environment:-dev}/gateway/chat-authority-worker-images" \
+            "aws_ssm_parameter.github_user_access_enabled=/adp/${TF_VAR_environment:-dev}/gateway/github-user-access-enabled"; do
             ADDR="${pair%%=*}"; PARAM="${pair#*=}"
             if ! terraform state show "$ADDR" >/dev/null 2>&1 && aws ssm get-parameter --name "$PARAM" --region "$AWS_REGION" >/dev/null 2>&1; then
               echo "Importing existing $PARAM into $ADDR..."

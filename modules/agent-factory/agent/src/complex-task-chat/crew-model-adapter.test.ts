@@ -713,3 +713,67 @@ describe('SDK-facing failure statuses (#8223 cause 48)', () => {
     } finally { await streaming.close(); }
   });
 });
+
+describe("the owner's GitHub token for the box's gh/git (#8555)", () => {
+  const model = 'us.anthropic.example-v1:0';
+  const minted = { token: 'gho_fixture_owner', login: 'owner', expires_at: Math.floor(Date.now() / 1000) + 3600 };
+
+  it('serves the token from the signed mint, reuses it inside its horizon and never writes it anywhere', async () => {
+    const requestGithubToken = jest.fn().mockResolvedValue(minted);
+    const adapter = await startCrewModelAdapter({ invokeModel: jest.fn(), requestGithubToken } as unknown as ChatDataClient, model);
+    try {
+      const first = await fetch(`${adapter.baseUrl}/github/token`, { headers: { 'x-api-key': adapter.secret } });
+      expect(first.status).toBe(200);
+      expect(first.headers.get('cache-control')).toBe('no-store');
+      expect(await first.json()).toEqual(minted);
+      const second = await fetch(`${adapter.baseUrl}/github/token`, { headers: { 'x-api-key': adapter.secret } });
+      expect(await second.json()).toEqual(minted);
+      expect(requestGithubToken).toHaveBeenCalledTimes(1);
+      // Without the per-boot key nothing is served; a POST is not this route.
+      expect((await fetch(`${adapter.baseUrl}/github/token`)).status).toBe(401);
+      expect((await fetch(`${adapter.baseUrl}/github/token`, { method: 'POST', headers: { 'x-api-key': adapter.secret } })).status).not.toBe(200);
+    } finally { await adapter.close(); }
+  });
+
+  it('mints again when the served token nears its horizon', async () => {
+    const nearly = { ...minted, expires_at: Math.floor(Date.now() / 1000) + 60 };
+    const requestGithubToken = jest.fn().mockResolvedValueOnce(nearly).mockResolvedValueOnce(minted);
+    const adapter = await startCrewModelAdapter({ invokeModel: jest.fn(), requestGithubToken } as unknown as ChatDataClient, model);
+    try {
+      expect(await (await fetch(`${adapter.baseUrl}/github/token`, { headers: { 'x-api-key': adapter.secret } })).json()).toEqual(nearly);
+      expect(await (await fetch(`${adapter.baseUrl}/github/token`, { headers: { 'x-api-key': adapter.secret } })).json()).toEqual(minted);
+      expect(requestGithubToken).toHaveBeenCalledTimes(2);
+    } finally { await adapter.close(); }
+  });
+
+  it.each([
+    [404, 'GitHub not connected'],
+    [403, 'GitHub consent required'],
+    [409, 'GitHub reconnect required'],
+    [503, 'not enabled on this deployment'],
+  ])('names the step behind a gateway %s refusal and keeps nothing cached', async (status, text) => {
+    const lines: string[] = [];
+    const requestGithubToken = jest.fn().mockRejectedValueOnce(new ChatDataError(status === 409 ? 'scope_mismatch' : status >= 500 ? 'unavailable' : 'denied', status))
+      .mockResolvedValueOnce(minted);
+    const adapter = await startCrewModelAdapter({ invokeModel: jest.fn(), requestGithubToken } as unknown as ChatDataClient, model,
+      undefined, true, HOST_MODEL_REQUEST_LIMITS, line => lines.push(line));
+    try {
+      const refused = await fetch(`${adapter.baseUrl}/github/token`, { headers: { 'x-api-key': adapter.secret } });
+      expect(refused.status).toBe(status);
+      const body = (await refused.json()) as { error: { message: string } };
+      expect(body.error.message).toContain(text);
+      expect(JSON.stringify(body)).not.toContain('gho_');
+      expect(lines.map(line => JSON.parse(line))).toEqual([expect.objectContaining({ event: 'crew_model_adapter_failure', route: 'github', status, gateway_status: status })]);
+      expect((await fetch(`${adapter.baseUrl}/github/token`, { headers: { 'x-api-key': adapter.secret } })).status).toBe(200);
+    } finally { await adapter.close(); }
+  });
+
+  it('answers 503 when the client has no GitHub mint (a sandbox client), without crashing the adapter', async () => {
+    const adapter = await startCrewModelAdapter({ invokeModel: jest.fn() } as unknown as ChatDataClient, model);
+    try {
+      const response = await fetch(`${adapter.baseUrl}/github/token`, { headers: { 'x-api-key': adapter.secret } });
+      expect(response.status).toBe(503);
+      expect(((await response.json()) as { error: { message: string } }).error.message).toContain('unavailable on this host');
+    } finally { await adapter.close(); }
+  });
+});

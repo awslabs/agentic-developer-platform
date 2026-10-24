@@ -3017,6 +3017,70 @@
       ]
     },
     {
+      "command": "adp github token",
+      "helper": "adp-github.py",
+      "status": "shipped",
+      "mutates": false,
+      "operation": "github.connection.read",
+      "flags": [
+        "--json"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "POST"
+        ],
+        "paths": [
+          "/auth/connections/oauth/github/token"
+        ],
+        "schema": "helper parser and server route schemas"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "bare token, or the adp_common JSON envelope with --json"
+      },
+      "tests": [
+        "tests/cli/test_adp_github.py",
+        "tests/cli/test_command_manifest.py"
+      ],
+      "required_capabilities": [
+        "github.connection.read"
+      ]
+    },
+    {
+      "command": "adp github credential-helper",
+      "helper": "adp-github.py",
+      "status": "shipped",
+      "mutates": false,
+      "operation": "github.connection.read",
+      "flags": [],
+      "arguments": [
+        "action"
+      ],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "POST"
+        ],
+        "paths": [
+          "/auth/connections/oauth/github/token"
+        ],
+        "schema": "helper parser and server route schemas"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "git credential protocol username/password lines, or nothing"
+      },
+      "tests": [
+        "tests/cli/test_adp_github.py",
+        "tests/cli/test_command_manifest.py"
+      ],
+      "required_capabilities": [
+        "github.connection.read"
+      ]
+    },
+    {
       "command": "adp hermes",
       "helper": "adp",
       "status": "shipped",

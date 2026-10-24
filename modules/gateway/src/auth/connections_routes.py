@@ -19,7 +19,7 @@ from starlette.concurrency import run_in_threadpool
 
 from src.shared.config import get_settings
 from src.shared.database import get_db
-from src.shared.identity.oauth_providers import PROVIDER_SCOPES
+from src.shared.identity.oauth_providers import GITHUB_REPOSITORY_SCOPES, PROVIDER_SCOPES
 from src.shared.identity.oauth_setup import get_oauth_setup
 from src.shared.models.audit import AuditLog
 from src.shared.models.base import new_uuid
@@ -66,6 +66,9 @@ class StartConsent(BaseModel):
 
     chat_write: bool = False
     reconnect: bool = False
+    # #8555: GitHub only. Asks GitHub for `repo` and `workflow` as well as the profile so
+    # the owner's Dev Box (`gh`, `git`) and `adp github token` can act as the owner.
+    repository_access: bool = False
 
 
 class CompleteConsent(BaseModel):
@@ -126,9 +129,16 @@ async def start_connection(
     wants_write = body is not None and body.chat_write
     if wants_write and provider != "slack":
         raise HTTPException(status_code=400, detail={"error": "unsupported_write_consent"})
+    wants_repository = body is not None and body.repository_access
+    if wants_repository and provider != "github":
+        raise HTTPException(status_code=400, detail={"error": "unsupported_repository_consent"})
     if wants_write and os.environ.get("ADP_TOOLS_SLACK_MEDIATOR_ENABLED") != "true":
         raise HTTPException(status_code=503, detail={"error": "oauth_unavailable"})
-    scopes = _scope_snapshot((["users:read", "chat:write"] if wants_write else ["users:read"]) if provider == "slack" else configured_scopes)
+    scopes = _scope_snapshot(
+        (["users:read", "chat:write"] if wants_write else ["users:read"])
+        if provider == "slack"
+        else (list(GITHUB_REPOSITORY_SCOPES) if wants_repository else configured_scopes)
+    )
     if scopes is None:
         raise HTTPException(status_code=503, detail={"error": "oauth_unavailable"})
     existing = await db.scalar(
@@ -140,7 +150,7 @@ async def start_connection(
         )
     )
     reconnect = body is not None and body.reconnect
-    if existing and not (wants_write or reconnect):
+    if existing and not (wants_write or wants_repository or reconnect):
         raise HTTPException(status_code=409, detail={"error": "already_connected"})
     snapshot = None
     if existing:
@@ -153,6 +163,8 @@ async def start_connection(
         # An ordinary reconnect retains optional permissions previously granted.
         if provider == "slack" and "chat:write" in (existing.scopes or {}).get("oauth_scopes", []):
             scopes = ["users:read", "chat:write"]
+        if provider == "github" and "repo" in (existing.scopes or {}).get("oauth_scopes", []):
+            scopes = list(GITHUB_REPOSITORY_SCOPES)
     if provider == "slack" and "chat:write" in scopes and os.environ.get("ADP_TOOLS_SLACK_MEDIATOR_ENABLED") != "true":
         raise HTTPException(status_code=503, detail={"error": "oauth_unavailable"})
     state = secrets.token_urlsafe(32)
@@ -231,6 +243,8 @@ async def complete_connection(
         raise HTTPException(status_code=403, detail={"error": "invalid_consent"})
     write_consent = attempt.provider == "slack" and scopes == ["users:read", "chat:write"]
     if attempt.provider == "slack" and scopes not in (["users:read"], ["users:read", "chat:write"]):
+        raise HTTPException(status_code=403, detail={"error": "invalid_consent"})
+    if attempt.provider == "github" and scopes not in (["read:user"], list(GITHUB_REPOSITORY_SCOPES)):
         raise HTTPException(status_code=403, detail={"error": "invalid_consent"})
     if write_consent and os.environ.get("ADP_TOOLS_SLACK_MEDIATOR_ENABLED") != "true":
         raise HTTPException(status_code=503, detail={"error": "oauth_unavailable"})
@@ -320,6 +334,40 @@ async def complete_connection(
     )
     await db.commit()
     return {"id": credential.id, "service": service, "provider": "agentcore-identity"}
+
+
+@router.post("/github/token")
+async def owner_github_repository_token(
+    caller=Depends(get_current_user_context),
+    db: AsyncSession = Depends(get_db),
+    identity=Depends(get_identity_client),
+):
+    """The signed-in owner's own GitHub token with repository access (#8555).
+
+    For consumers that are not a Dev Box: ``adp github token`` and the CLI's git credential
+    helper on any machine. Same qualification as the Dev Box route, under the owner's own
+    session; the token is returned once, never stored by ADP, and every issue is audited.
+    """
+    from datetime import datetime as _datetime
+
+    from src.crew.github_access import NO_STORE, enabled, owner_github_token
+
+    enabled()
+    caller = await _human_caller(caller, db)
+    now = int(_datetime.now(UTC).timestamp())
+    minted = await owner_github_token(db, org_id=caller.org_id, user_id=caller.user_id, identity=identity, now=now)
+    db.add(
+        AuditLog(
+            org_id=caller.org_id,
+            actor_id=caller.user_id,
+            event_type="github_token_issued",
+            details={"connection_id": minted.credential_id, "login": minted.login, "expires_at": minted.expires_at, "consumer": "owner_session"},
+        )
+    )
+    await db.commit()
+    from fastapi.responses import JSONResponse
+
+    return JSONResponse({"token": minted.token, "login": minted.login, "expires_at": minted.expires_at}, headers=NO_STORE)
 
 
 @router.delete("/{provider}")

@@ -37,7 +37,13 @@ async def observe_connection(credential, provider, token):
     if provider == "github":
         from src.internal.github_oauth import new_github_binding, observe_github_user
 
-        return new_github_binding(credential, await observe_github_user(token))
+        observation = await observe_github_user(token)
+        # #8555: repository access is only real when GitHub granted every requested
+        # scope; an owner who unticks `repo` on GitHub's screen gets a profile-only
+        # connection refused here rather than a connection that silently cannot push.
+        if not set(credential.scopes["oauth_scopes"]) <= set(observation.scopes):
+            raise HTTPException(403, detail={"error": "requested_scope_not_granted"})
+        return new_github_binding(credential, observation)
     if provider == "slack":
         from src.internal.slack_oauth import new_slack_binding
         from src.internal.slack_reader import observe_slack_identity

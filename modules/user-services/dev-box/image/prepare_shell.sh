@@ -1,8 +1,23 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-dnf install -y tmux
-rpm -q tmux >/dev/null
+dnf install -y tmux git
+rpm -q tmux git >/dev/null
+
+# GitHub CLI from GitHub's own RPM repository (AL2023 ships no gh package). The bundle's host/gh
+# wrapper serves GH_TOKEN per call from the owner's ADP GitHub connection (#8555); nothing here
+# signs in or writes ~/.config/gh.
+dnf install -y 'dnf-command(config-manager)'
+dnf config-manager --add-repo https://cli.github.com/packages/rpm/gh-cli.repo
+dnf install -y gh
+rpm -q gh >/dev/null
+gh --version >/dev/null
+
+# git on the box authenticates to github.com as the owner through the bundle's credential helper
+# (#8555): system-wide so Kiro Crew, Claude Code, Codex and the owner shell all use it, no token
+# ever lands in ~/.git-credentials. useHttpPath=false: one owner token covers every repository.
+git config --system credential.https://github.com.helper /opt/adp/crew/current/host/git-credential-adp
+git config --system credential.https://github.com.useHttpPath false
 
 tmux_config=/home/ec2-user/.tmux.conf
 install -m 0600 -o ec2-user -g ec2-user /dev/null "$tmux_config"

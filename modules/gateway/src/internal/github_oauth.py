@@ -14,11 +14,28 @@ from fastapi import HTTPException
 from sqlalchemy import select
 
 from src.shared.config import get_settings
+from src.shared.identity.oauth_providers import GITHUB_REPOSITORY_SCOPES
 from src.shared.models.base import new_uuid
 from src.shared.models.vault import OAuthConnectionBinding, UserCredential
 
 GITHUB_USER_URL = "https://api.github.com/user"
 MAX_RESPONSE = 65536
+# The two consent snapshots an owned GitHub connection may carry: profile only (the
+# original tools connection) or profile plus repository access (#8555). Anything else
+# is an unreviewed grant and disqualifies the connection.
+GITHUB_SCOPE_SNAPSHOTS = ({"oauth_scopes": ["read:user"]}, {"oauth_scopes": list(GITHUB_REPOSITORY_SCOPES)})
+
+
+def grants_repository_access(credential, binding) -> bool:
+    """True when the owner asked for repository access AND GitHub granted it (#8555).
+
+    Both sides are required: the consent snapshot says what the owner approved; the
+    observed scopes say what the provider actually issued. A snapshot without the
+    grant (the owner unticked `repo` on GitHub's screen) must not read as access.
+    """
+    requested = credential.scopes.get("oauth_scopes") if isinstance(credential.scopes, dict) else None
+    observed = binding.observed_scopes if isinstance(binding.observed_scopes, list) else []
+    return requested == list(GITHUB_REPOSITORY_SCOPES) and {"repo", "workflow"} <= set(observed)
 
 
 def canonical(value):
@@ -165,7 +182,7 @@ async def selected_github_connection(db, *, user_id, tenant_id, expected=None):
         or credential.domain_app_id is not None
         or credential.credential_type != "oauth_token"
         or credential.agent_consent is not True
-        or credential.scopes != {"oauth_scopes": ["read:user"]}
+        or credential.scopes not in GITHUB_SCOPE_SNAPSHOTS
         or not workload.endswith("-oauth-user")
         or credential.secret_arn != f"agentcore-identity:{workload}:github"
         or credential.expires_at is not None

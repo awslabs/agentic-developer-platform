@@ -39,11 +39,28 @@ export interface OAuthStartResponse {
   session_uri: string;
 }
 
-export function startOAuthConnection(provider: string, chatWrite = false, reconnect = false): Promise<OAuthStartResponse> {
+// repositoryAccess (#8555, GitHub only): also ask GitHub for `repo` and `workflow`, so the
+// owner's Dev Box (`gh`, `git`) and `adp github token` can act as the owner. Off by default.
+export function startOAuthConnection(provider: string, chatWrite = false, reconnect = false, repositoryAccess = false): Promise<OAuthStartResponse> {
   const url = `/auth/connections/oauth/${encodeURIComponent(provider)}/start`;
-  return chatWrite || reconnect
-    ? apiClient.post<OAuthStartResponse>(url, { ...(chatWrite ? { chat_write: true } : {}), ...(reconnect ? { reconnect: true } : {}) })
+  return chatWrite || reconnect || repositoryAccess
+    ? apiClient.post<OAuthStartResponse>(url, {
+      ...(chatWrite ? { chat_write: true } : {}),
+      ...(reconnect ? { reconnect: true } : {}),
+      ...(repositoryAccess ? { repository_access: true } : {}),
+    })
     : apiClient.post<OAuthStartResponse>(url);
+}
+
+export interface OwnerGithubToken {
+  token: string;
+  login: string;
+  expires_at: number;
+}
+
+/** The signed-in owner's own GitHub token with repository access (#8555); never stored by the browser. */
+export function issueOwnerGithubToken(): Promise<OwnerGithubToken> {
+  return apiClient.post<OwnerGithubToken>('/auth/connections/oauth/github/token');
 }
 
 export function completeOAuthConnection(state: string, sessionUri: string): Promise<void> {

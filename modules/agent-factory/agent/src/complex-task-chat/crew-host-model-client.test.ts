@@ -193,3 +193,37 @@ it.each([
     if (fencedPath === '/model-token/refresh') expect(send).toHaveBeenCalledTimes(1);
   } finally { await adapter.close(); }
 });
+
+it("mints the owner's GitHub token through the signed host route and maps the gateway's refusal (#8555)", async () => {
+  const send = jest.fn(async (url: string | URL | Request, init?: RequestInit) => {
+    if (String(url).endsWith('/model-token/refresh')) return new Response(null, { status: 204 });
+    expect(String(url)).toBe(`${gatewayUrl}/agent/crew/github-token`);
+    expect(init?.method).toBe('POST');
+    expect(init?.body).toBeUndefined();
+    const headers = init?.headers as Record<string, string>;
+    expect(headers['x-agent-runid']).toBe(runId);
+    expect(headers['x-adp-crew-model-token']).toBe('eyJ0ZXN0IjoidG9rZW4ifQ.signature');
+    expect(headers.authorization).toMatch(/^AWS4-HMAC-SHA256 /);
+    expect(headers['x-amz-security-token']).toBe('synthetic-session');
+    return new Response(JSON.stringify({ token: 'gho_fixture_owner', login: 'owner', expires_at: 1_800_000_000 }), { status: 200 });
+  });
+  const adapter = await startCrewModelAdapter(crewHostModelClient({ gatewayUrl, region: 'us-east-1', modelId,
+    runId, credentials, modelToken, currentRun: () => runId, send }), modelId);
+  try {
+    const response = await fetch(`${adapter.baseUrl}/github/token`, { headers: { 'x-api-key': adapter.secret } });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ token: 'gho_fixture_owner', login: 'owner', expires_at: 1_800_000_000 });
+    expect(send).toHaveBeenCalledTimes(2);
+  } finally { await adapter.close(); }
+
+  const refusing = jest.fn(async (url: string | URL | Request) => String(url).endsWith('/model-token/refresh')
+    ? new Response(null, { status: 204 })
+    : new Response(JSON.stringify({ detail: { error: 'github_not_connected' } }), { status: 404 }));
+  const refused = await startCrewModelAdapter(crewHostModelClient({ gatewayUrl, region: 'us-east-1', modelId,
+    runId, credentials, modelToken, currentRun: () => runId, send: refusing }), modelId);
+  try {
+    const response = await fetch(`${refused.baseUrl}/github/token`, { headers: { 'x-api-key': refused.secret } });
+    expect(response.status).toBe(404);
+    expect(((await response.json()) as { error: { message: string } }).error.message).toContain('GitHub not connected');
+  } finally { await refused.close(); }
+});

@@ -146,10 +146,30 @@ See [connect a repository](github.md#connect-your-repository).
 |---|---|---|
 | `adp github connect` | `--repo OWNER/REPOSITORY` | `--org ORG`, `--no-browser`, `--yes`, `--dry-run`, `--json` |
 | `adp github status` | None | `--repo OWNER/REPOSITORY`, `--org ORG`, `--json` |
+| `adp github token` | None | `--json` |
+| `adp github credential-helper` | `get`, `store` or `erase` (git supplies it) | None |
 
 `--org` narrows the results to an ADP organization you belong to. Repository
 selection and approvals happen on GitHub. Rerun `connect` after approval to
 resume. There is no `adp github disconnect` command in this build.
+
+`adp github token` prints your own GitHub token with repository access, from the
+GitHub account you connected in Settings → Connections with "Include repository
+access" (or "Grant repository access" on an existing connection). It works on any
+machine where you ran `adp login`; a Dev Box does not need it because its `gh` and
+`git` already act as you. The bare token is printed so it pipes, for example
+`gh auth login --with-token < <(adp github token)`; `--json` adds `login` and
+`expires_at`, the time after which you should ask again. Nothing is stored
+locally. To let `git` use it, configure the helper once:
+
+```bash
+git config --global credential.https://github.com.helper '!adp github credential-helper'
+```
+
+A refusal names the one step that fixes it: connect GitHub, grant repository
+access, allow agents to use the account, or reconnect. A platform administrator
+enables the feature per deployment (`ADP_GITHUB_USER_ACCESS_ENABLED=true` on the
+gateway).
 
 ## Administrator GitHub configuration
 

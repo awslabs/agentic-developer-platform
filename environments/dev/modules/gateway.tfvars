@@ -176,6 +176,8 @@ crew_dashboard_edge    = "cloudfront"
 # gateway grant and /adp/dev/gateway/crew-checkpoint-bucket. Off until the
 # Deployment renders ADP_CREW_CHECKPOINT_* from SSM.
 crew_checkpoints_enabled = true
+# #8555: Dev Box gh/git and `adp github token` act as the owner via the connected GitHub account.
+github_user_access_enabled = true
 # The chat worker image served by adp-gateway-agents/chat-agent-worker.
 chat_authority_worker_images = ["sha256:58e3b93bb4d6bbaba6733b01a767a97b6b6ca94772315145c0f107ccc6548ed6"]
 

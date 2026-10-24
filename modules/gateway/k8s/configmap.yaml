@@ -611,6 +611,9 @@ data:
   ADP_CREW_CHECKPOINTS_ENABLED: "__ADP_CREW_CHECKPOINTS_ENABLED__"
   ADP_CREW_CHECKPOINT_BUCKET: "__ADP_CREW_CHECKPOINT_BUCKET__"
   ADP_CREW_CHECKPOINT_RETENTION_SECONDS: "__ADP_CREW_CHECKPOINT_RETENTION_SECONDS__"
+  # #8555: the owner's Dev Box gh/git and `adp github token` act as the owner through
+  # their connected GitHub account. SSM github-user-access-enabled (gateway infra).
+  ADP_GITHUB_USER_ACCESS_ENABLED: "__ADP_GITHUB_USER_ACCESS_ENABLED__"
 
   # Tools consent posture (#8387): written by modules/gateway/infra/tools-consent.tf
   # as tools-consent-default. "granted" lets every tenant-entitled tool be allowed and

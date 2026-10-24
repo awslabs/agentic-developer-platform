@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { ChatDataError, type ChatDataClient } from './gateway/chat-data-client';
 import { modelOutputBlock, type ChatModelRequest } from './gateway/chat-model-contract';
-import { CrewHostModelRouteError, invokeCrewHostModel, invokeCrewHostModelStream, invokeCrewHostTools } from './crew-host-model-route';
+import { CrewHostModelRouteError, invokeCrewHostGithubToken, invokeCrewHostModel, invokeCrewHostModelStream, invokeCrewHostTools } from './crew-host-model-route';
 
 const replySchema = z.object({
   content: z.array(modelOutputBlock).max(64),
@@ -31,6 +31,20 @@ export function crewHostModelClient(route: Route, signal?: AbortSignal): ChatDat
       if (!/^\/tools(?:[/?]|$)/.test(path)) throw new ChatDataError('invalid_request');
       try {
         const reply = await invokeCrewHostTools(route, method, path, body, signal);
+        signal?.throwIfAborted();
+        return reply;
+      } catch (error) {
+        if (error instanceof ChatDataError) throw error;
+        if (error instanceof CrewHostModelRouteError) throw routeFailure(error);
+        throw unavailable(error);
+      }
+    },
+    // #8555: the box's `gh`/`git` ask the adapter for the owner's GitHub token; it rides the same
+    // signed host identity. The gateway's refusal status is kept so the adapter can name the step.
+    requestGithubToken: async () => {
+      signal?.throwIfAborted();
+      try {
+        const reply = await invokeCrewHostGithubToken(route, signal);
         signal?.throwIfAborted();
         return reply;
       } catch (error) {

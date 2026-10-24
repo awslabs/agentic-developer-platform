@@ -15,6 +15,8 @@
 #   host/node              bin/node from the pinned Node 22 LTS tarball
 #   host/crew-host-*.js    npm run build:host-model / build:host-dashboard /
 #                          build:host-bootstrap in modules/agent-factory/agent
+#   host/gh, host/git-credential-adp, host/adp-github-token
+#                          `gh`/`git` as the owner through the loopback adapter (#8555)
 #   host/adp/*.py          the ADP tools MCP shim (modules/gateway/cli/adp-mcp.py and the
 #                          modules it imports), run by venv/bin/python3 (#8380)
 #   models/*.gguf          the pinned embedding model
@@ -277,6 +279,12 @@ done
 mkdir -p "$STAGE/host/adp"
 for helper in adp-mcp.py adp_common.py adp_native_test.py adp_native_credential_handoff.py; do
   install -m 0644 "$REPO_ROOT/modules/gateway/cli/$helper" "$STAGE/host/adp/$helper"
+done
+# #8555: `gh` and `git` as the owner. host/ is first on PATH for Kiro Crew, Claude Code and the
+# owner shell, so the wrapper shadows /usr/bin/gh; the credential helper is wired system-wide by
+# the image (prepare_shell.sh). Both fetch the token from the loopback adapter per call.
+for helper in adp-github-token gh git-credential-adp; do
+  install -m 0755 "$REPO_ROOT/$AGENT_DIR/host/$helper" "$STAGE/host/$helper"
 done
 # The agent's node_modules (~0.5 GB) and the Node distribution are build-time
 # only; free the scratch before the model lands so nothing is kept twice.

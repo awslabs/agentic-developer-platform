@@ -1210,3 +1210,87 @@ async def test_atlassian_status_reads_only_matching_tenant_policy(api, session):
     state.config_digest = "d" * 64
     await session.commit()
     assert client.get("/auth/connections/atlassian-mcp/status").json() == {"status": "setup_required"}
+
+
+# ---------------------------------------------------------------------------
+# #8555: repository access for the owner's own tools (Dev Box gh/git, `adp github token`)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_github_repository_consent_records_the_grant_and_issues_the_owner_token(api, session, monkeypatch):
+    from src.crew import github_access
+    from src.internal import credential_routes, github_oauth
+    from src.shared.identity.oauth_providers import GITHUB_REPOSITORY_SCOPES
+
+    monkeypatch.setenv(github_access.SWITCH, "true")
+    monkeypatch.setattr(github_oauth, "get_settings", lambda: SimpleNamespace(oauth_workload_name="adp-tools-dev-oauth-user"))
+    monkeypatch.setattr(credential_routes, "_identity_access_token", AsyncMock(return_value="gho_fixture_owner_token"))
+    granted = github_oauth.GithubObservation("213", ("read:user", "repo", "workflow"), {"id": 213, "login": "alice-gh"})
+    monkeypatch.setattr(github_oauth, "observe_github_user", AsyncMock(return_value=granted))
+    client, _, identity = api
+    started = client.post("/auth/connections/oauth/github/start", json={"repository_access": True})
+    assert started.status_code == 200, started.text
+    assert identity.get_resource_oauth2_token.call_args.kwargs["scopes"] == GITHUB_REPOSITORY_SCOPES
+    attempt = (await session.execute(select(OAuthConnectionAttempt))).scalar_one()
+    assert attempt.requested_scopes == GITHUB_REPOSITORY_SCOPES
+    connected = client.post("/auth/connections/oauth/return", json={"state": started.json()["state"], "session_uri": started.json()["session_uri"]})
+    assert connected.status_code == 201, connected.text
+    credential = (await session.execute(select(UserCredential))).scalar_one()
+    binding = (await session.execute(select(OAuthConnectionBinding))).scalar_one()
+    assert credential.scopes == {"oauth_scopes": GITHUB_REPOSITORY_SCOPES} and credential.agent_consent is True
+    assert binding.observed_scopes == ["read:user", "repo", "workflow"]
+    # The owner's own machine (no Dev Box) asks for the token with their session.
+    issued = client.post("/auth/connections/oauth/github/token")
+    assert issued.status_code == 200, issued.text
+    assert issued.json()["token"] == "gho_fixture_owner_token" and issued.json()["login"] == "alice-gh"
+    assert issued.headers["cache-control"] == "no-store"
+    events = [row.event_type for row in (await session.execute(select(AuditLog))).scalars().all()]
+    assert events == ["oauth_connection_created", "github_token_issued"]
+    audit = (await session.execute(select(AuditLog).where(AuditLog.event_type == "github_token_issued"))).scalar_one()
+    assert audit.actor_id == "user-alice" and audit.details["login"] == "alice-gh" and "gho_" not in str(audit.details)
+    # Reconnecting keeps the repository grant without asking for it again.
+    session.expire_all()
+    restarted = client.post("/auth/connections/oauth/github/start", json={"reconnect": True})
+    assert restarted.status_code == 200, restarted.text
+    assert identity.get_resource_oauth2_token.call_args.kwargs["scopes"] == GITHUB_REPOSITORY_SCOPES
+    monkeypatch.delenv(github_access.SWITCH)
+    disabled = client.post("/auth/connections/oauth/github/token")
+    assert disabled.status_code == 503 and disabled.json()["detail"]["error"] == "github_user_access_disabled"
+
+
+@pytest.mark.asyncio
+async def test_github_repository_consent_is_refused_when_github_grants_less(api, session, monkeypatch):
+    from src.internal import credential_routes, github_oauth
+
+    monkeypatch.setattr(credential_routes, "_identity_access_token", AsyncMock(return_value="gho_fixture_owner_token"))
+    # The owner unticked `repo` on GitHub's screen: profile-only grant for a repository request.
+    profile_only = github_oauth.GithubObservation("213", ("read:user",), {"id": 213})
+    monkeypatch.setattr(github_oauth, "observe_github_user", AsyncMock(return_value=profile_only))
+    client, _, _ = api
+    started = client.post("/auth/connections/oauth/github/start", json={"repository_access": True}).json()
+    connected = client.post("/auth/connections/oauth/return", json={"state": started["state"], "session_uri": started["session_uri"]})
+    assert connected.status_code == 403 and connected.json()["detail"]["error"] == "requested_scope_not_granted"
+    assert (await session.execute(select(UserCredential))).scalars().all() == []
+    assert (await session.execute(select(OAuthConnectionBinding))).scalars().all() == []
+
+
+@pytest.mark.asyncio
+async def test_owner_token_without_repository_consent_names_the_missing_step(api, session, monkeypatch):
+    from src.crew import github_access
+    from src.internal import credential_routes, github_oauth
+
+    monkeypatch.setenv(github_access.SWITCH, "true")
+    monkeypatch.setattr(github_oauth, "get_settings", lambda: SimpleNamespace(oauth_workload_name="adp-tools-dev-oauth-user"))
+    monkeypatch.setattr(credential_routes, "_identity_access_token", AsyncMock(return_value="gho_fixture_owner_token"))
+    client, _, _ = api
+    missing = client.post("/auth/connections/oauth/github/token")
+    assert missing.status_code == 404 and missing.json()["detail"]["error"] == "github_not_connected"
+    started = client.post("/auth/connections/oauth/github/start").json()
+    assert client.post("/auth/connections/oauth/return", json={"state": started["state"], "session_uri": started["session_uri"]}).status_code == 201
+    profile_only = client.post("/auth/connections/oauth/github/token")
+    assert profile_only.status_code == 403 and profile_only.json()["detail"]["error"] == "github_repository_consent_required"
+    assert "gho_" not in profile_only.text
+    # Repository access is GitHub-only; other providers refuse the request shape.
+    assert client.post("/auth/connections/oauth/slack/start", json={"repository_access": True}).status_code == 400
+    assert [row.event_type for row in (await session.execute(select(AuditLog))).scalars().all()] == ["oauth_connection_created"]

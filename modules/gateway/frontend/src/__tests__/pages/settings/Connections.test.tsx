@@ -284,6 +284,45 @@ describe('Connections Page', () => {
       expect(deleteCredential).not.toHaveBeenCalled();
     });
 
+    it('connects GitHub with repository access only when the owner ticks it (#8555)', async () => {
+      const locationSpy = vi.spyOn(window, 'location', 'get');
+      const location = { ...window.location, href: '' };
+      locationSpy.mockReturnValue(location as Location);
+      vi.mocked(startOAuthConnection).mockResolvedValue({
+        authorization_url: 'https://github.example.test/authorize', state: 'nonce', session_uri: 'opaque',
+      });
+      renderConnections();
+      await userEvent.click(await screen.findByText('Personal account access (optional)'));
+      await userEvent.click(await screen.findByRole('checkbox', { name: 'Include repository access' }));
+      await userEvent.click(screen.getByRole('button', { name: 'Connect GitHub' }));
+      expect(startOAuthConnection).toHaveBeenCalledExactlyOnceWith('github', false, false, true);
+      expect(location.href).toBe('https://github.example.test/authorize');
+      locationSpy.mockRestore();
+    });
+
+    it('offers to grant repository access to a connected GitHub account and reports it once granted (#8555)', async () => {
+      const connected = { ...pointer, service: 'github', scopes: { oauth_scopes: ['read:user'] } };
+      vi.mocked(listCredentials).mockResolvedValue([connected] as never);
+      vi.mocked(startOAuthConnection).mockResolvedValue({
+        authorization_url: 'https://github.example.test/authorize', state: 'nonce', session_uri: 'opaque',
+      });
+      const locationSpy = vi.spyOn(window, 'location', 'get');
+      locationSpy.mockReturnValue({ ...window.location, href: '' } as Location);
+      const { unmount } = renderConnections();
+      await userEvent.click(await screen.findByText('Personal account access (optional)'));
+      await userEvent.click(await screen.findByText('Connection details'));
+      await userEvent.click(await screen.findByRole('button', { name: 'Grant repository access' }));
+      expect(startOAuthConnection).toHaveBeenCalledExactlyOnceWith('github', false, false, true);
+      unmount();
+      vi.mocked(listCredentials).mockResolvedValue([{ ...connected, scopes: { oauth_scopes: ['read:user', 'repo', 'workflow'] } }] as never);
+      renderConnections();
+      await userEvent.click(await screen.findByText('Personal account access (optional)'));
+      await userEvent.click(await screen.findByText('Connection details'));
+      expect(await screen.findByText(/Repository access granted/)).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Grant repository access' })).not.toBeInTheDocument();
+      locationSpy.mockRestore();
+    });
+
     it('starts provider consent and keeps the opaque session in this browser tab', async () => {
       const locationSpy = vi.spyOn(window, 'location', 'get');
       const location = { ...window.location, href: '' };

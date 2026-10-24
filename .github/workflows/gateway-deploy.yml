@@ -778,6 +778,8 @@ jobs:
           [[ "$CREW_PROXY_MAX_CONN_PER_USER" =~ ^[0-9]+$ ]] || CREW_PROXY_MAX_CONN_PER_USER="64"
           ADP_CREW_CHECKPOINTS_ENABLED=$(get_ssm "/adp/${ENVIRONMENT}/gateway/crew-checkpoints-enabled" "false")
           [ "$ADP_CREW_CHECKPOINTS_ENABLED" = "true" ] || ADP_CREW_CHECKPOINTS_ENABLED="false"
+          ADP_GITHUB_USER_ACCESS_ENABLED=$(get_ssm "/adp/${ENVIRONMENT}/gateway/github-user-access-enabled" "false")
+          [ "$ADP_GITHUB_USER_ACCESS_ENABLED" = "true" ] || ADP_GITHUB_USER_ACCESS_ENABLED="false"
           # The Dev Box controller reads the Crew dashboard switch and edge origin from this
           # ConfigMap (it has no Deployment env of its own); same parameters as the Deployment
           # render below (#8223 cause 20).
@@ -924,6 +926,7 @@ jobs:
               -e "s|__FEATURE_CREW_DASHBOARD__|${FEATURE_CREW_DASHBOARD}|g" \
               -e "s|__CREW_DASHBOARD_ORIGIN__|${CREW_DASHBOARD_ORIGIN}|g" \
               -e "s|__ADP_CREW_CHECKPOINTS_ENABLED__|${ADP_CREW_CHECKPOINTS_ENABLED}|g" \
+              -e "s|__ADP_GITHUB_USER_ACCESS_ENABLED__|${ADP_GITHUB_USER_ACCESS_ENABLED}|g" \
               -e "s|__ADP_CREW_CHECKPOINT_BUCKET__|${ADP_CREW_CHECKPOINT_BUCKET}|g" \
               -e "s|__ADP_CREW_CHECKPOINT_RETENTION_SECONDS__|${ADP_CREW_CHECKPOINT_RETENTION_SECONDS}|g" \
               -e "s|__ADP_TOOLS_CONSENT_DEFAULT__|${ADP_TOOLS_CONSENT_DEFAULT}|g" \
