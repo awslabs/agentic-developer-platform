@@ -85,6 +85,48 @@ def is_build(raw):
     )
 
 
+def recoverable_build(raw):
+    """Legacy develop nodes may acquire an attributed boundary after verified merge.
+
+    Empty legacy metadata is not an implicit code-only declaration. Only this
+    recovery path accepts it; declared evidence or criteria cannot be discarded.
+    Fresh code-only plans still require the explicit verified-merge contract.
+    """
+    node = ProposedNode.model_validate(raw)
+    return is_build(raw) or bool(
+        node.kind == "story"
+        and node.executor is not None
+        and node.executor.kind == "agent"
+        and node.executor.role == "develop"
+        and node.delivery_mode is None
+        and not node.evidence_expectations
+        and not node.criteria
+    )
+
+
+def require_delivery_acceptance(accept, deploy, policy):
+    require(accept["kind"] == "eval", "delivery_acceptance_required")
+    mode = policy.evaluation_acceptance.get(accept["address"])
+    if mode == "human":
+        return
+    require(mode == "machine" and Action.EVALUATE in policy.allowed_actions, "delivery_acceptance_required")
+    from .repository_evaluation_contract import RepositoryEvaluationSpecification
+
+    try:
+        spec = RepositoryEvaluationSpecification.model_validate(accept.get("evaluation"))
+    except ValueError:
+        raise BuildCompletionError("machine_delivery_acceptance_required") from None
+    # Keep an executable acceptance contract tied to the retained operations
+    # result, not merely another code check or a caller-authored status value.
+    require(
+        any(
+            workflow.source.predecessor == deploy["address"] and all(artifact.bind_workflow_provenance for artifact in workflow.artifacts)
+            for workflow in spec.workflows
+        ),
+        "machine_delivery_acceptance_required",
+    )
+
+
 def reachable(document, source, target):
     outgoing = {}
     for edge in document.get("edges", []):
@@ -113,11 +155,11 @@ async def retained_scope(session, *, plan, flow, node, deployment_id, acceptance
     require(len(rows) == 3 and all(row.state != "superseded" for row in rows), "retained_delivery_nodes_missing")
     definitions = {row.id: definition(plan, flow, row) for row in rows}
     build, deploy, accept = (definitions[key] for key in (node.id, deployment_id, acceptance_id))
-    require(is_build(build), "verified_merge_build_required")
+    require(recoverable_build(build), "verified_merge_build_required")
     executor = deploy.get("executor") or {}
     require(deploy["kind"] == "story" and executor.get("kind") == "agent" and executor.get("role") == "operate", "separate_operations_node_required")
     policy = ExecutionPolicy.model_validate(plan.plan_document["execution_policy"])
-    require(accept["kind"] == "eval" and policy.evaluation_acceptance.get(accept["address"]) == "human", "human_delivery_acceptance_required")
+    require_delivery_acceptance(accept, deploy, policy)
     require(
         reachable(plan.plan_document, build["address"], deploy["address"]) and reachable(plan.plan_document, deploy["address"], accept["address"]),
         "delivery_dependency_path_required",
@@ -343,7 +385,9 @@ async def preview_build_completion(session, *, flow_id, actor, request, lock=Fal
         content=content,
         worker_plan_version_unchanged=plan.version,
         budget_meter_unchanged=True,
-        human_acceptance_preserved=True,
+        acceptance_preserved=True,
+        acceptance_mode=admission.policy.evaluation_acceptance[scope["acceptance"]["address"]].value,
+        human_acceptance_preserved=admission.policy.evaluation_acceptance[scope["acceptance"]["address"]] == "human",
     )
 
 

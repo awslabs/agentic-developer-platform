@@ -142,6 +142,149 @@ async def action_snapshot(ctx):
         return {(row.id, row.kind, row.status) for row in rows}
 
 
+def machine_acceptance():
+    return dict(
+        schema_version=1,
+        acceptance_mode="machine",
+        evidence_schema="repository-evaluation/v1",
+        runner=dict(adapter="engine-repository-evidence-v1", repository="org/repo", repository_id=123, harness_sha256="c" * 64),
+        predecessors=[dict(address="cycle/E1/W2/deploy", required_checks=[])],
+        workflows=[
+            dict(
+                criterion_id="release",
+                path=".github/workflows/release.yml",
+                source=dict(predecessor="cycle/E1/W2/deploy"),
+                definition=dict(predecessor="cycle/E1/W2/deploy"),
+                required_jobs=["acceptance"],
+                artifacts=[
+                    dict(
+                        name="acceptance-{run_id}-{run_attempt}",
+                        path="observations.json",
+                        bind_workflow_provenance=True,
+                        predicates=[dict(criterion_id="acceptance", pointer="/verified", operation="equals", expected=True)],
+                    )
+                ],
+            )
+        ],
+    )
+
+
+async def configure_recovery(ctx, *, expectations, acceptance="machine", alter=None):
+    async with ctx.factory() as db:
+        plan = await db.get(OrchestrationAcceptedPlan, ctx.plan.id)
+        document = deepcopy(plan.plan_document)
+        document["nodes"][0]["evidence_expectations"] = expectations
+        if acceptance == "machine":
+            document["execution_policy"]["allowed_actions"].append("evaluate")
+            document["execution_policy"]["evaluation_acceptance"]["cycle/E1/W2/accept"] = acceptance
+            document["nodes"][2]["evaluation"] = machine_acceptance()
+        if alter is not None:
+            alter(document)
+        plan.plan_document = document
+        plan.plan_hash = digest(document)
+        ctx.saved_plan = deepcopy(document)
+        ctx.completion_request = ctx.completion_request.model_copy(update={"expected_plan_hash": plan.plan_hash})
+        await db.commit()
+
+
+@pytest.mark.parametrize("cycle", [{"delivery": True}], indirect=True)
+@pytest.mark.parametrize("expectations,acceptance", [([], "human"), ([], "machine"), (["verified-merge"], "machine")])
+async def test_recovery_retains_legacy_build_and_machine_delivery_obligations(mixed, expectations, acceptance):
+    await configure_recovery(mixed, expectations=expectations, acceptance=acceptance)
+    await merged_and_paused(mixed)
+    before = await action_snapshot(mixed)
+    async with mixed.factory() as db:
+        result, request = await accept_boundary(mixed, db)
+        await db.commit()
+        assert result["acceptance_preserved"] and result["acceptance_mode"] == acceptance
+        assert result["human_acceptance_preserved"] == (acceptance == "human")
+        assert result["content"]["deployment_verified"] is False
+        assert result["content"]["acceptance_granted"] is False
+        assert await explicit_code_only(
+            db, plan=await db.get(OrchestrationAcceptedPlan, mixed.plan.id), node=await db.get(OrchestrationNode, mixed.node.id)
+        )
+    services = WorkflowServices(mixed.factory)
+
+    async def never_deploy(*args, **kwargs):
+        raise AssertionError("retained operations must own deployment")
+
+    services.snapshot = never_deploy
+    report = await run_execution_runner(
+        mixed.factory,
+        handlers={ExecutionPhase.DEPLOYMENT_PENDING: DeploymentWorkflows(mixed.factory, services)},
+        config=RunnerConfig(enabled=True, max_attempts=8, io_timeout_seconds=10),
+    )
+    assert report.errors == 0 and report.effects_attempted == 0
+    execution, _, node, _ = await state(mixed)
+    assert execution.status == "concluded" and node.state == "passed"
+    assert await action_snapshot(mixed) == before
+    async with mixed.factory() as db:
+        assert (await db.get(OrchestrationAcceptedPlan, mixed.plan.id)).plan_document == mixed.saved_plan
+        assert (await db.get(OrchestrationNode, mixed.deploy_id)).state == "pending"
+        assert (await db.get(OrchestrationNode, mixed.accept_id)).state == "pending"
+        replay = await accept_build_completion(db, flow_id=mixed.flow.id, actor=mixed.actor, request=request)
+        assert not replay["created"] and replay["decision_id"] == result["decision_id"]
+
+
+@pytest.mark.parametrize("cycle", [{"delivery": True}], indirect=True)
+@pytest.mark.parametrize("obstruction", ["missing_spec", "checks_only", "unbound_source", "unbound_artifact", "human_spec"])
+async def test_machine_recovery_requires_executable_acceptance_of_operations(mixed, obstruction):
+    def alter(document):
+        accept = document["nodes"][2]
+        spec = accept["evaluation"]
+        if obstruction == "missing_spec":
+            accept["evaluation"] = None
+        elif obstruction == "checks_only":
+            spec["workflows"] = []
+        elif obstruction == "unbound_source":
+            spec["workflows"][0]["source"] = dict(revision="a" * 40)
+        elif obstruction == "unbound_artifact":
+            spec["workflows"][0]["artifacts"][0]["bind_workflow_provenance"] = False
+        else:
+            spec["acceptance_mode"] = "human"
+
+    await configure_recovery(mixed, expectations=[], alter=alter)
+    await merged_and_paused(mixed)
+    async with mixed.factory() as db:
+        with pytest.raises(BuildCompletionError, match="machine_delivery_acceptance_required"):
+            await preview_build_completion(db, flow_id=mixed.flow.id, actor=mixed.actor, request=mixed.completion_request)
+        assert await db.scalar(select(OrchestrationDecision.id).where(OrchestrationDecision.kind == KIND)) is None
+
+
+@pytest.mark.parametrize("cycle", [{"delivery": True}], indirect=True)
+@pytest.mark.parametrize("obligation", ["evidence", "criteria"])
+async def test_legacy_recovery_cannot_discard_declared_build_obligations(mixed, obligation):
+    def alter(document):
+        build = document["nodes"][0]
+        if obligation == "evidence":
+            build["evidence_expectations"] = ["verified-merge", "runtime_verified:service"]
+        else:
+            build["criteria"] = ["Observe the deployed service before completing this node"]
+
+    await configure_recovery(mixed, expectations=[], alter=alter)
+    await merged_and_paused(mixed)
+    async with mixed.factory() as db:
+        with pytest.raises(BuildCompletionError, match="verified_merge_build_required"):
+            await preview_build_completion(db, flow_id=mixed.flow.id, actor=mixed.actor, request=mixed.completion_request)
+        assert await db.scalar(select(OrchestrationDecision.id).where(OrchestrationDecision.kind == KIND)) is None
+
+
+@pytest.mark.parametrize("cycle", [{"delivery": True}], indirect=True)
+async def test_machine_recovery_cannot_reinterpret_retained_acceptance(mixed):
+    await configure_recovery(mixed, expectations=[])
+    await merged_and_paused(mixed)
+    async with mixed.factory() as db:
+        await accept_boundary(mixed, db)
+        await db.commit()
+        plan = await db.get(OrchestrationAcceptedPlan, mixed.plan.id)
+        document = deepcopy(plan.plan_document)
+        document["nodes"][2]["evaluation"]["workflows"][0]["artifacts"][0]["predicates"][0]["expected"] = False
+        plan.plan_document = document
+        await db.commit()
+        with pytest.raises(CycleBlockedError, match="build_completion_contract_changed"):
+            await explicit_code_only(db, plan=plan, node=await db.get(OrchestrationNode, mixed.node.id))
+
+
 @pytest.mark.parametrize("cycle", [{"delivery": True}], indirect=True)
 async def test_explicit_plan_build_completes_at_merge_in_mixed_flow(mixed):
     async with mixed.factory() as db:
@@ -225,7 +368,7 @@ async def test_recovery_fences_observations_and_concludes_only_verified_build(mi
         ("missing_merge", "verified_merge_receipt_unavailable"),
         ("missing_path", "delivery_dependency_path_required"),
         ("graph_path", "delivery_graph_path_changed"),
-        ("machine_acceptance", "human_delivery_acceptance_required"),
+        ("machine_acceptance", "delivery_acceptance_required"),
         ("other_tenant", "flow_not_found"),
         ("service_actor", "human_plan_approver_required"),
     ],
