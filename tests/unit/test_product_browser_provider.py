@@ -800,3 +800,16 @@ def test_only_a_fresh_b02_run_takes_the_configuration_preflight(builder, monkeyp
     assert bool(seen) is taken
     if taken:
         assert seen[0]["base_url"] == config["base_url"]
+
+
+def test_a_configuration_missing_its_origin_is_refused_as_configuration(builder):
+    # The origin comparison reads the documented key defensively: a published
+    # configuration that omits base_url entirely is an unusable fixture, and it
+    # must be reported as one before any claim or mutation, not surface as a
+    # KeyError from the binding step.
+    module, environment, config, _, _, api, s3, calls = builder
+    base_url = config.pop("base_url")
+    with pytest.raises(ValueError, match="another origin or run"):
+        module.build_provider(environment, base_url, api, {"access_token": "control"})
+    assert s3.writes == [] and api.events == [] and not api.products
+    assert not [event for event in calls if event[0] == "assume"]
