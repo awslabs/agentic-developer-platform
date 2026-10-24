@@ -52,8 +52,10 @@ the context envelope also accommodates the four engine transport fields.
 
 The current provider resolves account and region through a registered AWS role.
 The accepted configuration supplies the resource boundary; the workflow checks
-its deployed state. Version 2 consumes GitHub Actions artifacts. Legacy contracts
-retain their existing S3 evidence support.
+its deployed state. Version 2 consumes GitHub Actions release artifacts, even
+when the separately authenticated dispatch context uses S3. A missing or invalid
+GitHub release artifact never falls back to S3. Legacy contracts retain their
+existing S3 release evidence support.
 
 ## Workflow interface
 
@@ -83,6 +85,30 @@ Missing, failed or skipped required checks, failed required cleanup, mismatched 
 attempt, and expired evidence prevent acceptance.
 Additional checks are informational; the receipt records the configured required
 checks, and the original artifact retains all results.
+
+## Optional workflow job authorization
+
+A workflow that checks current delivery ownership before its effects can set
+`job_mutation_role_arn` in the accepted version-2 contract. This pins the workflow's
+AWS mutation role separately from the registered connection role. Omitting it
+preserves existing contract serialization and digests.
+
+The existing `/orchestration/operations-release-job/check` endpoint accepts a
+GitHub OIDC token for audience `adp-operations-release-job-v1` and the usual job
+identity fields plus `contract_digest`. The server requires the exact accepted
+digest, roles, source and workflow, the app-dispatched provider run, current
+execution/claim, and the held physical-target lease. A changed owner, paused
+flow, stale run or released target is refused. No application or cluster probe
+is added to the engine.
+
+The sibling `publication-intent` and `publication-observed` endpoints accept
+the same identity plus `image_digest`. They retain an authenticated, idempotent
+same-digest journal. The workflow must independently read back the immutable
+publication before reporting it observed. These acknowledgements neither mark
+deployment successful nor release the target. Only the ordinary verified
+workflow outcome, required checks and cleanup can do that. A retry requires the
+existing authenticated terminal-run reconciliation and a fresh reservation.
+Legacy grouped jobs continue to use their original guard and publication path.
 
 ## Recovery and compatibility
 

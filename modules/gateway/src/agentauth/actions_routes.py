@@ -425,7 +425,7 @@ async def _perform(
                     if delivery is not None
                     else defaults.get("environment"),
                     initial=run_id is None and continuation_context is None,
-                    dispatch_revision=dispatch_head if run_id is None else None,
+                    dispatch_revision=dispatch_head if run_id is None else run.get("head_sha") if delivery is not None else None,
                     continuation_context=continuation_context,
                     **({"run_id": run_id, "run_attempt": run.get("run_attempt")} if delivery is not None and run_id is not None else {}),
                 )
@@ -625,6 +625,7 @@ async def _require_shared_release_admission(
                 execution=execution,
                 run_id=run_id,
                 run_attempt=run_attempt,
+                dispatch_revision=dispatch_revision,
             )
             await session.commit()
             return reservation

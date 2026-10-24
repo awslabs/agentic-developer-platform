@@ -1,0 +1,303 @@
+"""Real target leases fence authenticated generic workflow jobs and publication."""
+
+import asyncio
+import hashlib
+import json
+from copy import deepcopy
+from datetime import UTC, datetime
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import pytest
+from fastapi import HTTPException
+from sqlalchemy import select
+
+from src.orchestration import generic_delivery_dispatch as dispatch
+from src.orchestration import generic_delivery_job as generic
+from src.orchestration import operations_release_job as jobs
+from src.orchestration.delivery_contract import DeliveryContract
+from src.orchestration.deployment_manifest import PhysicalTarget, TargetEvidence
+from src.orchestration.models import OrchestrationAction, OrchestrationEnvironmentLease, OrchestrationFlow, OrchestrationWorkClaim
+from src.orchestration.proposal import OperationalReleaseBinding
+from src.orchestration.run_reports import OrchestrationRunReport
+from tests.orchestration.test_operations_release_job import job  # noqa: F401
+from tests.orchestration.test_operations_release_job_postgres import retained_job  # noqa: F401
+from tests.orchestration.test_review_cycle import cycle, pg_server, pg_url, store  # noqa: F401
+
+pytestmark = pytest.mark.integration
+
+
+@pytest.fixture
+async def generic_job(retained_job, monkeypatch):  # noqa: F811
+    ctx, prepared, body, guard = retained_job
+    delivery = DeliveryContract(
+        schema_version=2,
+        connection_id="delivery-connection",
+        resource_kind="service",
+        resource_id="preview/payments",
+        definition_revision=prepared.pins.return_value["definition_revision"],
+        baseline_revision=body.source_revision,
+        workflow_inputs={"environment": "test"},
+        required_checks=["checkout"],
+        cleanup_required=True,
+        job_mutation_role_arn="arn:aws:iam::123456789012:role/payments-workflow",
+    )
+    release = OperationalReleaseBinding(
+        repository=ctx.binding.repo,
+        target="payments-test",
+        component="payments-api",
+        workflows=[body.workflow],
+        default_branch="main",
+        predecessors=[{"address": "flow/epic/build/implementation", "receipt_kind": "verified_merge"}],
+        build_prerequisites=["flow/epic/build/implementation"],
+        delivery_contract=delivery,
+    )
+    prepared.contract.node.operational_release_binding = release
+    prepared.contract.node.evidence_expectations = ["runtime_verified:payments-api"]
+    monkeypatch.setattr(generic, "accepted_node_contract", AsyncMock(return_value=prepared.contract))
+    physical = PhysicalTarget(
+        "aws",
+        "123456789012",
+        "us-east-1",
+        "service",
+        "preview/payments",
+        TargetEvidence("registered-aws-role:delivery-connection", datetime.now(UTC).isoformat()),
+    )
+
+    async def resolve(session, *, authorize_scope, **kwargs):
+        # Generic job authorization never requests an application-specific probe.
+        assert "inspect_target" not in kwargs
+        assert kwargs["entry"].verification_adapter == "workflow-evidence-v2"
+        authorize_scope("delivery-connection", body.role_arn)
+        return SimpleNamespace(physical=physical, role_arn=body.role_arn)
+
+    prepared.targets.resolve.side_effect = resolve
+    monkeypatch.setattr(dispatch, "DeploymentTargetResolver", lambda: prepared.targets)
+    monkeypatch.setattr(dispatch, "ReviewCycleServices", lambda _: ctx.service)
+    guard.manifest_loader = lambda: pytest.fail("generic job cannot read the legacy manifest")
+    async with ctx.factory() as session:
+        report = await session.get(OrchestrationRunReport, ctx.root)
+        metadata = deepcopy(report.dispatch_metadata)
+        record = metadata["orchestration"]["release_binding"]
+        record.update(
+            target=release.target,
+            component=release.component,
+            delivery_contract_digest=delivery.digest,
+            resource_kind=delivery.resource_kind,
+            resource_id=delivery.resource_id,
+            receipts=[{"address": "flow/epic/build/implementation"}],
+        )
+        metadata["handoff_expect"] = {
+            "execution_id": ctx.execution.id,
+            "accepted_plan_version": 1,
+            "claim_id": ctx.identity.claim_id,
+            "claim_generation": ctx.identity.claim_generation,
+        }
+        report.dispatch_metadata = metadata
+        recorded = await session.scalar(select(OrchestrationAction).where(OrchestrationAction.operation_key == "operations-release:1"))
+        recorded.detail = deepcopy(record)
+        await session.commit()
+        protected = {"invocation_id": {"S": ctx.root}, **{key: {"S": value} for key, value in record["pins"].items()}}
+        reservation = await dispatch.reserve_dispatch(
+            session,
+            factory=ctx.factory,
+            node=ctx.node,
+            flow=ctx.flow,
+            contract=prepared.contract,
+            entry=delivery.manifest(release).entry(release.target),
+            binding=ctx.binding,
+            execution=protected,
+            dispatch_revision=body.dispatch_revision,
+        )
+        await session.commit()
+    prepared.run["created_at"] = datetime.now(UTC).isoformat()
+    body = body.model_copy(update={"contract_digest": delivery.digest, "mutation_role_arn": delivery.job_mutation_role_arn})
+    return SimpleNamespace(ctx=ctx, prepared=prepared, body=body, guard=guard, reservation=reservation, delivery=delivery, protected=protected)
+
+
+def test_optional_job_authority_preserves_existing_delivery_digest():
+    document = dict(
+        schema_version=2,
+        connection_id="connection",
+        resource_kind="service",
+        resource_id="test/api",
+        definition_revision="a" * 40,
+        baseline_revision="b" * 40,
+        workflow_inputs={},
+        required_checks=["api"],
+        cleanup_required=False,
+        evidence_artifact="delivery-evidence",
+    )
+    contract = DeliveryContract.model_validate(document)
+    assert contract.model_dump(mode="json") == document
+    assert contract.digest == hashlib.sha256(json.dumps(document, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    assert contract.model_copy(update={"job_mutation_role_arn": "arn:aws:iam::123456789012:role/build"}).digest != contract.digest
+
+
+@pytest.mark.parametrize("cycle", [{"delivery": True, "missing_handoff": True}], indirect=True)
+async def test_generic_job_replays_authority_and_publication_without_accepting_deployment(generic_job):
+    scenario = generic_job
+    await scenario.guard.authorize(scenario.body, scenario.prepared.claims)
+    await scenario.guard.authorize(scenario.body, scenario.prepared.claims)
+    publication = jobs.NativePublicationRequest(**scenario.body.model_dump(), image_digest="sha256:" + "f" * 64)
+    with pytest.raises(HTTPException):
+        await scenario.guard.settle_publication(publication, scenario.prepared.claims)
+    await scenario.guard.mark_publication(publication, scenario.prepared.claims)
+    await scenario.guard.mark_publication(publication, scenario.prepared.claims)
+    await scenario.guard.settle_publication(publication, scenario.prepared.claims)
+    await scenario.guard.settle_publication(publication, scenario.prepared.claims)
+    await scenario.guard.mark_publication(publication, scenario.prepared.claims)
+    with pytest.raises(HTTPException):
+        await scenario.guard.mark_publication(publication.model_copy(update={"image_digest": "sha256:" + "e" * 64}), scenario.prepared.claims)
+    async with scenario.ctx.factory() as session:
+        action = await session.get(OrchestrationAction, scenario.reservation["id"])
+        assert action.detail["release_job"] == {"run_id": "42", "run_attempt": "1"}
+        assert action.detail["publication"]["state"] == "observed"
+        assert action.status == "prepared"
+        assert "deployment_receipt" not in action.detail
+        lease = await session.scalar(
+            select(OrchestrationEnvironmentLease).where(OrchestrationEnvironmentLease.owner_action_id == f"delivery:{scenario.ctx.execution.id}")
+        )
+        assert lease.state == "held"
+
+
+@pytest.mark.parametrize("cycle", [{"delivery": True, "missing_handoff": True}], indirect=True)
+@pytest.mark.parametrize(
+    "change",
+    [
+        "digest",
+        "role",
+        "mutation_role",
+        "source",
+        "definition",
+        "actor",
+        "repository",
+        "workflow",
+        "attempt",
+        "paused",
+        "generation",
+        "lease",
+        "record",
+        "terminal",
+    ],
+)
+async def test_generic_job_refuses_changed_authority(generic_job, change):
+    scenario = generic_job
+    body, claims = scenario.body, dict(scenario.prepared.claims)
+    if change in {"digest", "role", "mutation_role", "source", "definition"}:
+        field, value = {
+            "digest": ("contract_digest", "0" * 64),
+            "role": ("role_arn", "arn:aws:iam::123456789012:role/other"),
+            "mutation_role": ("mutation_role_arn", "arn:aws:iam::123456789012:role/other"),
+            "source": ("source_revision", "0" * 40),
+            "definition": ("dispatch_revision", "0" * 40),
+        }[change]
+        body = body.model_copy(update={field: value})
+    elif change in {"actor", "repository", "workflow", "attempt"}:
+        field, value = {
+            "actor": ("actor_id", "99"),
+            "repository": ("repository", "foreign/project"),
+            "workflow": ("workflow_ref", "foreign/ship.yml@refs/heads/main"),
+            "attempt": ("run_attempt", "2"),
+        }[change]
+        claims[field] = value
+    else:
+        async with scenario.ctx.factory() as session:
+            if change == "paused":
+                flow = await session.get(OrchestrationFlow, scenario.ctx.flow.id)
+                flow.execution_paused = True
+            elif change == "generation":
+                claim = await session.get(OrchestrationWorkClaim, scenario.ctx.identity.claim_id)
+                claim.generation += 1
+            elif change == "lease":
+                lease = await session.scalar(
+                    select(OrchestrationEnvironmentLease).where(
+                        OrchestrationEnvironmentLease.owner_action_id == f"delivery:{scenario.ctx.execution.id}"
+                    )
+                )
+                lease.owner_generation += 1
+            elif change == "record":
+                report = await session.get(OrchestrationRunReport, scenario.ctx.root)
+                report.dispatch_metadata = {}
+            else:
+                action = await session.get(OrchestrationAction, scenario.reservation["id"])
+                action.detail = {**action.detail, "terminal_run": {"run_id": 42, "run_attempt": 1, "conclusion": "failure"}}
+            await session.commit()
+    with pytest.raises(HTTPException) as error:
+        await scenario.guard.authorize(body, claims)
+    assert error.value.status_code == 403
+
+
+@pytest.mark.parametrize("cycle", [{"delivery": True, "missing_handoff": True}], indirect=True)
+async def test_competing_generic_jobs_pin_only_one_provider_run(generic_job):
+    scenario = generic_job
+    arrived, ready = [], asyncio.Event()
+
+    async def verify(claims, binding, body):
+        arrived.append(claims["run_id"])
+        if len(arrived) == 2:
+            ready.set()
+        await asyncio.wait_for(ready.wait(), timeout=10)
+        return datetime.fromisoformat(scenario.prepared.run["created_at"])
+
+    scenario.guard.verify_run = verify
+    results = await asyncio.gather(
+        scenario.guard.authorize(scenario.body, scenario.prepared.claims),
+        scenario.guard.authorize(scenario.body, {**scenario.prepared.claims, "run_id": "43"}),
+        return_exceptions=True,
+    )
+    assert sum(result is None for result in results) == 1
+    assert sum(isinstance(result, HTTPException) and result.status_code == 403 for result in results) == 1
+
+
+@pytest.mark.parametrize("cycle", [{"delivery": True, "missing_handoff": True}], indirect=True)
+async def test_generic_job_rerun_requires_reconciled_reservation_and_attempt_start(generic_job):
+    from src.orchestration.environment_leases import LeaseHolder, ReleaseReason, release_lease
+    from src.orchestration.review_cycle import CycleBlockedError
+
+    scenario = generic_job
+    await scenario.guard.authorize(scenario.body, scenario.prepared.claims)
+    await dispatch.settle_dispatch(scenario.ctx.factory, scenario.reservation, org_id=scenario.ctx.node.org_id, succeeded=True)
+    arguments = dict(
+        factory=scenario.ctx.factory,
+        node=scenario.ctx.node,
+        flow=scenario.ctx.flow,
+        contract=scenario.prepared.contract,
+        entry=scenario.delivery.manifest(scenario.prepared.contract.node.operational_release_binding).entries[0],
+        binding=scenario.ctx.binding,
+        execution=scenario.protected,
+        dispatch_revision=scenario.body.dispatch_revision,
+        run_id=42,
+        run_attempt=1,
+    )
+    async with scenario.ctx.factory() as session:
+        with pytest.raises(CycleBlockedError, match="delivery_dispatch_reconciliation_required"):
+            await dispatch.reserve_dispatch(session, **arguments)
+        await session.rollback()
+        # Reproduce the durable result of authenticated terminal reconciliation.
+        action = await session.get(OrchestrationAction, scenario.reservation["id"])
+        action.detail = {**action.detail, "terminal_run": {"run_id": 42, "run_attempt": 1, "conclusion": "failure"}}
+        lease = await session.scalar(
+            select(OrchestrationEnvironmentLease).where(OrchestrationEnvironmentLease.owner_action_id == f"delivery:{scenario.ctx.execution.id}")
+        )
+        assert (
+            await release_lease(
+                session,
+                canonical_target_key=lease.canonical_target_key,
+                holder=LeaseHolder(scenario.ctx.node.org_id, lease.owner_action_id, scenario.ctx.identity.claim_generation),
+                reason=ReleaseReason.FAILED,
+                terminal_evidence="github/actions/runs/42/attempts/1",
+            )
+        ).applied
+        await session.commit()
+        reservation = await dispatch.reserve_dispatch(session, **arguments)
+        assert reservation["already_dispatched"] is False
+        await session.commit()
+    with pytest.raises(HTTPException):
+        await scenario.guard.authorize(scenario.body, scenario.prepared.claims)
+    scenario.prepared.run.update(run_attempt=2, run_started_at=datetime.now(UTC).isoformat())
+    claims = {**scenario.prepared.claims, "run_attempt": "2"}
+    await scenario.guard.authorize(scenario.body, claims)
+    async with scenario.ctx.factory() as session:
+        action = await session.get(OrchestrationAction, reservation["id"])
+        assert action.detail["release_job"] == {"run_id": "42", "run_attempt": "2"}

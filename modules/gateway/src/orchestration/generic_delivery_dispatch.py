@@ -15,7 +15,9 @@ from .review_cycle import CycleBlockedError
 from .review_cycle_dispatch import ReviewCycleServices
 
 
-async def reserve_dispatch(session, *, factory, node, flow, contract, entry, binding, execution, run_id=None, run_attempt=None):
+async def reserve_dispatch(
+    session, *, factory, node, flow, contract, entry, binding, execution, run_id=None, run_attempt=None, dispatch_revision=None
+):
     row = await session.scalar(
         select(OrchestrationExecution)
         .where(
@@ -89,6 +91,17 @@ async def reserve_dispatch(session, *, factory, node, flow, contract, entry, bin
     target = await DeploymentTargetResolver().resolve(
         session, entry=entry, policy=admission.policy, principal_user_id=principal, execution_id=row.id, authorize_scope=authorize_scope
     )
+    delivery = contract.node.operational_release_binding.delivery_contract
+    if delivery.job_mutation_role_arn is not None:
+        import re
+
+        if (
+            not isinstance(dispatch_revision, str)
+            or re.fullmatch(r"[0-9a-f]{40}", dispatch_revision) is None
+            or not getattr(target, "role_arn", None)
+            or delivery.job_mutation_role_arn.split(":")[4] != target.physical.account_id
+        ):
+            raise CycleBlockedError("delivery_job_authority_unbound")
     outcome = await acquire_lease(
         session,
         target=target.physical,
@@ -113,6 +126,14 @@ async def reserve_dispatch(session, *, factory, node, flow, contract, entry, bin
             "source_revision": execution["source_revision"]["S"],
             "run_id": run_id,
             "run_attempt": run_attempt,
+            "repo": binding.repo,
+            "provider_repository_id": binding.provider_repository_id,
+            "dispatch_revision": dispatch_revision,
+            "definition_revision": execution["definition_revision"]["S"],
+            "branch": execution["default_branch"]["S"],
+            "role_arn": getattr(target, "role_arn", None),
+            "claim_id": row.claim_id,
+            "claim_generation": row.claim_generation,
         },
     )
     session.add(action)

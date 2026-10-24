@@ -31,9 +31,10 @@ class ReleaseProvider(WorkflowProvider):
     async def release(self, binding, run, component, *, delivery_contract=None):
         context = run.context
         evidence_type = WorkflowDeliveryEvidence if delivery_contract is not None else ReleaseArtifact
-        if delivery_contract is not None and getattr(run, "artifact_ref", None) is not None:
-            raise CycleBlockedError("delivery_evidence_transport_unsupported")
-        if getattr(run, "artifact_ref", None) is not None:
+        # The authenticated context's transport does not select the release
+        # transport. Generic delivery always verifies its GitHub artifact;
+        # legacy releases retain the context-selected S3 path.
+        if delivery_contract is None and getattr(run, "artifact_ref", None) is not None:
             result = await self.s3_evidence(
                 account=context.account_id,
                 environment=context.inputs.get("environment") or "dev",
