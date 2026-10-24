@@ -1166,7 +1166,7 @@ class TestPerTickCap:
 
 
 class TestUnconfigured:
-    @pytest.mark.parametrize("overrides", [{"queue_url": ""}, {"repo": ""}])
+    @pytest.mark.parametrize("overrides", [{"queue_url": ""}])
     async def test_an_unconfigured_pass_dispatches_nothing(self, session, overrides):
         _flow, node, _decision = await _ready_story(session)
         report = await run_dispatch_pass(session, _config(**overrides))
@@ -1177,6 +1177,39 @@ class TestUnconfigured:
         assert node.attempts == 0
         assert report.enabled is bool(overrides.get("queue_url", "present"))
         assert report.undispatchable == 1, "ready nodes must be counted, so an unwired env is not mistaken for an idle one"
+
+    async def test_missing_repository_records_actionable_refusal_without_consuming_attempt(self, session):
+        from src.orchestration.delivery_progress import node_progress
+        from src.orchestration.models import OrchestrationExecution, OrchestrationWorkClaim
+
+        flow, node, _decision = await _ready_story(session)
+        await _accept_execution_policy(session, flow)
+        for _ in range(2):
+            report = await run_dispatch_pass(session, _config(repo=""))
+            assert report.admission_refused == 1 and report.dispatched == 0
+            assert report.pending == []
+        assert (node.state, node.attempts) == (NodeState.READY.value, 0)
+        assert (await session.scalars(select(OrchestrationExecution))).all() == []
+        assert (await session.scalars(select(OrchestrationWorkClaim))).all() == []
+        assert await _decisions_of_kind(session, DecisionKind.NODE_DISPATCHED) == []
+        decisions = await _decisions_of_kind(session, DecisionKind.TRANSITION_REJECTED)
+        assert len(decisions) == 2
+        refusals = [json.loads(decision.rejection_reason) for decision in decisions]
+        assert all(item["block_code"] == "repository_binding_missing" for item in refusals)
+        refusal = refusals[-1]
+        progress = node_progress(
+            node=node,
+            binding=None,
+            dispatch={},
+            result={},
+            policy_enabled=True,
+            plan_version=refusal["accepted_plan_version"],
+            policy_hash=refusal["policy_hash"],
+            admission_refusal=refusal,
+        )
+        assert progress.automation == "blocked"
+        assert "no repository configured" in progress.detail
+        assert "Set the story repository" in progress.next_action
 
     async def test_an_unconfigured_pass_leaves_nodes_ready(self, session):
         _flow, node, _decision = await _ready_story(session)

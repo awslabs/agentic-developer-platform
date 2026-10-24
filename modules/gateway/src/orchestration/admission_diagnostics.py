@@ -8,6 +8,11 @@ ACTOR = "system:orchestration-dispatch"
 # Descriptions deliberately exclude exception text, credential references and
 # provider payloads. A refusal records only its typed reason and current scope.
 _DESCRIPTIONS = {
+    "repository_binding_missing": (
+        "flow-owner",
+        "This story has no repository configured, so no agent can start.",
+        "Set the story repository in the flow plan. The engine will recheck without consuming an attempt.",
+    ),
     "operations_release_unverified": (
         "platform-operator",
         "The operational release evidence could not be verified; no deployment worker has started.",

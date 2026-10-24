@@ -800,8 +800,14 @@ async def _dispatch_one_unclaimed(
     if correction is not None and (source := correction.detail.get("source_authorization")) is not None:
         config = replace(config, repo=source["repository"])
     if not config.repo:
-        report.record(node.org_id, "undispatchable")
-        return
+        raise _AdmissionRefusedError(
+            _admission_refused(
+                "repository_binding_missing",
+                owner="flow-owner",
+                required_input="set the story repository in the accepted plan",
+                detail="the accepted story has no repository target",
+            )
+        )
     org_id = node.org_id
     observed_attempts = node.attempts
 
@@ -1822,8 +1828,14 @@ async def _dispatch_one_attempt(session, node, *, config, report, scope) -> None
         # create an operations worker while it is waiting for genuine evidence.
         return
     if not config.repo:
-        report.record(node.org_id, "undispatchable")
-        return
+        raise _AdmissionRefusedError(
+            _admission_refused(
+                "repository_binding_missing",
+                owner="flow-owner",
+                required_input="set the story repository in the accepted plan",
+                detail="the accepted story has no repository target",
+            )
+        )
     if not config.configured:
         await _dispatch_one_unclaimed(session, node, config=config, report=report)
         return
