@@ -17,6 +17,7 @@
 #                          build:host-bootstrap in modules/agent-factory/agent
 #   host/gh, host/git-credential-adp, host/adp-github-token
 #                          `gh`/`git` as the owner through the loopback adapter (#8555)
+#   host/gh-cli/gh         the pinned GitHub CLI release binary the wrapper execs
 #   host/adp/*.py          the ADP tools MCP shim (modules/gateway/cli/adp-mcp.py and the
 #                          modules it imports), run by venv/bin/python3 (#8380)
 #   models/*.gguf          the pinned embedding model
@@ -95,7 +96,7 @@ done
 source "$PINS_FILE"
 for pin in CREW_VERSION KIROCREW_WHEEL_URL KIROCREW_WHEEL_SHA256 AWSCLI_VERSION EMBEDDING_MODEL_URL EMBEDDING_MODEL_SHA256 \
            EMBEDDING_MODEL_FILE NODE_VERSION NODE_TARBALL_URL NODE_TARBALL_SHA256 PYTHON_VERSION PYTHON_TARBALL_URL \
-           PYTHON_TARBALL_SHA256 CLIENTS_DIR AGENT_DIR INSTALL_PREFIX; do
+           PYTHON_TARBALL_SHA256 GH_VERSION GH_TARBALL_URL GH_TARBALL_SHA256 CLIENTS_DIR AGENT_DIR INSTALL_PREFIX; do
   [ -n "${!pin:-}" ] || usage_error "$pin is not pinned in $PINS_FILE"
 done
 
@@ -286,6 +287,14 @@ done
 for helper in adp-github-token gh git-credential-adp; do
   install -m 0755 "$REPO_ROOT/$AGENT_DIR/host/$helper" "$STAGE/host/$helper"
 done
+# The real GitHub CLI the wrapper execs (host/gh-cli/gh): the build instance cannot reach
+# cli.github.com's RPM repository, so the pinned release binary ships in the bundle.
+fetch "$GH_TARBALL_URL" "$GH_TARBALL_SHA256" "$DOWNLOADS/gh_${GH_VERSION}_linux_amd64.tar.gz"
+mkdir -p "$STAGE/host/gh-cli"
+tar -xzf "$DOWNLOADS/gh_${GH_VERSION}_linux_amd64.tar.gz" -C "$STAGE/host/gh-cli" --strip-components=2 "gh_${GH_VERSION}_linux_amd64/bin/gh"
+[ -x "$STAGE/host/gh-cli/gh" ] || fail "the gh tarball does not contain bin/gh"
+chmod 0755 "$STAGE/host/gh-cli/gh"
+rm -f "$DOWNLOADS/gh_${GH_VERSION}_linux_amd64.tar.gz"
 # The agent's node_modules (~0.5 GB) and the Node distribution are build-time
 # only; free the scratch before the model lands so nothing is kept twice.
 rm -rf "$WORK_DIR/agent" "$WORK_DIR/node"

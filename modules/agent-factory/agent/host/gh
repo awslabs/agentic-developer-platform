@@ -4,15 +4,16 @@
 # ~/.config/gh; a refused token prints the one step that fixes it and runs gh unauthenticated,
 # so `gh auth status` reports "not logged in" with the reason above it.
 set -u
-real=/usr/bin/gh
+here="$(dirname -- "$(readlink -f -- "$0")")"
+real="$here/gh-cli/gh"
 if [ ! -x "$real" ]; then
-  printf '%s\n' 'gh is not installed on this Dev Box image' >&2
+  printf '%s\n' 'gh is not installed in this Dev Box Crew bundle' >&2
   exit 127
 fi
 if [ -n "${GH_TOKEN:-}${GITHUB_TOKEN:-}" ]; then
   exec "$real" "$@"
 fi
-if token=$("$(dirname -- "$(readlink -f -- "$0")")/adp-github-token"); then
+if token=$("$here/adp-github-token"); then
   GH_TOKEN="$token" exec "$real" "$@"
 fi
 exec "$real" "$@"

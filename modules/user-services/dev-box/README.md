@@ -961,7 +961,7 @@ On the box the path is the one the model and tools already use:
 | Guest role `approved-model-route-only` + `runtime.py` | The route is in the guest policy and the stage verifier's expected list. |
 | Adapter `GET /github/token` (`crew-model-adapter.ts`) | Mints through the signed route, keeps the token in memory until five minutes before its horizon, clears it on suspend/close, and turns a refusal into the sentence the box prints. |
 | `host/adp-github-token`, `host/gh`, `host/git-credential-adp` (bundle `host/`, first on PATH) | `gh` is the real GitHub CLI with `GH_TOKEN` served per call; the git credential helper answers `get` for `https://github.com` and stores nothing. The owner shell's helper reads the adapter address from the private `/run/adp-dev-box-shell/model.env` when the shell has not called `adp_dev_box_model` yet. |
-| Image (`prepare_shell.sh`) | Installs `git` and `gh` (GitHub's RPM repository) and sets the system `credential.https://github.com.helper`. |
+| Image (`prepare_shell.sh`) + bundle pins | The image installs `git` and sets the system `credential.https://github.com.helper`; the bundle carries the pinned GitHub CLI release as `host/gh-cli/gh` (the build instance has no egress to cli.github.com). |
 | Checkpoints | `hosts.yml` and `.git-credentials` are already refused by the allowlist; nothing on the box writes a token anyway. |
 
 Fencing is inherited: stop, Replace or release ends the lease, and the next mint
