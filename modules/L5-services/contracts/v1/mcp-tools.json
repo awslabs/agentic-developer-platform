@@ -1,0 +1,2053 @@
+[
+  {
+    "name": "l5___list_services",
+    "description": "Available services",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "product_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "project_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "cursor": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048
+        }
+      },
+      "required": [
+        "product_id",
+        "project_id"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false
+    },
+    "x-http-operation": "listServices"
+  },
+  {
+    "name": "l5___get_configuration",
+    "description": "Configuration",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "product_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "project_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "service_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        }
+      },
+      "required": [
+        "product_id",
+        "project_id",
+        "service_id"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false
+    },
+    "x-http-operation": "getConfiguration"
+  },
+  {
+    "name": "l5___list_configuration_versions",
+    "description": "Configuration history",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "product_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "project_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "service_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "cursor": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048
+        }
+      },
+      "required": [
+        "product_id",
+        "project_id",
+        "service_id"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false
+    },
+    "x-http-operation": "listConfigurationVersions"
+  },
+  {
+    "name": "l5___get_configuration_version",
+    "description": "Pinned configuration version",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "product_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "project_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "service_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "revision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        }
+      },
+      "required": [
+        "product_id",
+        "project_id",
+        "service_id",
+        "revision"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false
+    },
+    "x-http-operation": "getConfigurationVersion"
+  },
+  {
+    "name": "l5___save_configuration",
+    "description": "Save / enable / disable / triggers",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "product_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "project_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "service_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "input": {
+          "$ref": "#/$defs/ConfigurationInput"
+        },
+        "idempotency_key": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "if_match": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "create_only": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "product_id",
+        "project_id",
+        "service_id",
+        "input",
+        "idempotency_key"
+      ],
+      "$defs": {
+        "ConfigurationInput": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "profile_ref": {
+              "$ref": "#/$defs/RecordRef"
+            },
+            "source_refs": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/RecordRef"
+              },
+              "maxItems": 100
+            },
+            "connection_ref": {
+              "$ref": "#/$defs/RecordRef"
+            },
+            "region": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "capabilities": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Capability"
+              },
+              "maxItems": 2,
+              "minItems": 1,
+              "uniqueItems": true
+            },
+            "enabled": {
+              "type": "boolean"
+            },
+            "visibility": {
+              "$ref": "#/$defs/Visibility"
+            },
+            "exclusions": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1024
+              },
+              "maxItems": 100
+            },
+            "overrides": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Override"
+              },
+              "maxItems": 100
+            },
+            "triggers": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Trigger"
+              },
+              "maxItems": 20
+            },
+            "limits": {
+              "$ref": "#/$defs/Limits"
+            },
+            "purpose": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 10000
+            },
+            "classification": {
+              "type": "string",
+              "enum": [
+                "public",
+                "internal",
+                "confidential",
+                "restricted"
+              ]
+            }
+          },
+          "required": [
+            "profile_ref",
+            "source_refs",
+            "capabilities",
+            "enabled",
+            "visibility",
+            "exclusions",
+            "overrides",
+            "triggers"
+          ]
+        },
+        "Limits": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "deadline_seconds": {
+              "type": "integer",
+              "minimum": 60,
+              "maximum": 86400
+            },
+            "max_provider_attempts": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10
+            },
+            "max_polls": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2880
+            },
+            "concurrency": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10
+            },
+            "max_cost": {
+              "type": "string",
+              "pattern": "^[0-9]+(\\.[0-9]{1,6})?$"
+            },
+            "currency": {
+              "type": "string",
+              "enum": [
+                "USD"
+              ]
+            },
+            "policy_ref": {
+              "$ref": "#/$defs/RecordRef"
+            }
+          },
+          "required": [
+            "deadline_seconds",
+            "max_provider_attempts",
+            "max_polls",
+            "concurrency",
+            "max_cost",
+            "currency",
+            "policy_ref"
+          ]
+        },
+        "RecordRef": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "tenant_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "project_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "source_connection_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_type": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_revision": {
+              "$ref": "#/$defs/Revision"
+            }
+          },
+          "required": [
+            "tenant_id",
+            "project_id",
+            "source_connection_id",
+            "record_type",
+            "record_id",
+            "record_revision"
+          ]
+        },
+        "Revision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512,
+          "not": {
+            "enum": [
+              "latest",
+              "null",
+              "HEAD"
+            ]
+          }
+        },
+        "Id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "Trigger": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "trigger_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "manual",
+                "pull_request",
+                "document_revision",
+                "schedule"
+              ]
+            },
+            "enabled": {
+              "type": "boolean"
+            },
+            "source_refs": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/RecordRef"
+              },
+              "maxItems": 100
+            },
+            "schedule": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "debounce_seconds": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 300
+            }
+          },
+          "required": [
+            "trigger_id",
+            "kind",
+            "enabled",
+            "source_refs",
+            "debounce_seconds"
+          ]
+        },
+        "Override": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "field": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 255
+            },
+            "reason": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000
+            },
+            "value": {
+              "oneOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 10000
+                },
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/RecordRef"
+                  },
+                  "maxItems": 100
+                },
+                {
+                  "$ref": "#/$defs/RecordRef"
+                }
+              ]
+            }
+          },
+          "required": [
+            "field",
+            "reason",
+            "value"
+          ]
+        },
+        "Visibility": {
+          "type": "string",
+          "enum": [
+            "only_me",
+            "product_team"
+          ]
+        },
+        "Capability": {
+          "type": "string",
+          "enum": [
+            "threat_model",
+            "code_review"
+          ]
+        }
+      }
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false
+    },
+    "x-http-operation": "saveConfiguration"
+  },
+  {
+    "name": "l5___get_options",
+    "description": "Authorized choices",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "product_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "project_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "service_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        }
+      },
+      "required": [
+        "product_id",
+        "project_id",
+        "service_id"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false
+    },
+    "x-http-operation": "getOptions"
+  },
+  {
+    "name": "l5___refresh_configuration",
+    "description": "Refresh inherited values",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "product_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "project_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "service_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "input": {
+          "$ref": "#/$defs/RefreshInput"
+        },
+        "idempotency_key": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "if_match": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "required": [
+        "product_id",
+        "project_id",
+        "service_id",
+        "input",
+        "idempotency_key"
+      ],
+      "$defs": {
+        "RefreshInput": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "profile_ref": {
+              "$ref": "#/$defs/RecordRef"
+            }
+          },
+          "required": [
+            "profile_ref"
+          ]
+        },
+        "RecordRef": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "tenant_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "project_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "source_connection_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_type": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_revision": {
+              "$ref": "#/$defs/Revision"
+            }
+          },
+          "required": [
+            "tenant_id",
+            "project_id",
+            "source_connection_id",
+            "record_type",
+            "record_id",
+            "record_revision"
+          ]
+        },
+        "Revision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512,
+          "not": {
+            "enum": [
+              "latest",
+              "null",
+              "HEAD"
+            ]
+          }
+        },
+        "Id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        }
+      }
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false
+    },
+    "x-http-operation": "refreshConfiguration"
+  },
+  {
+    "name": "l5___check_configuration",
+    "description": "Check configuration only",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "product_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "project_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "service_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        }
+      },
+      "required": [
+        "product_id",
+        "project_id",
+        "service_id"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false
+    },
+    "x-http-operation": "checkConfiguration"
+  },
+  {
+    "name": "l5___list_bindings",
+    "description": "Bindings",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "product_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "project_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "service_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "cursor": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048
+        }
+      },
+      "required": [
+        "product_id",
+        "project_id",
+        "service_id"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false
+    },
+    "x-http-operation": "listBindings"
+  },
+  {
+    "name": "l5___get_binding",
+    "description": "Binding detail",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "product_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "project_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "service_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "binding_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        }
+      },
+      "required": [
+        "product_id",
+        "project_id",
+        "service_id",
+        "binding_id"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false
+    },
+    "x-http-operation": "getBinding"
+  },
+  {
+    "name": "l5___start_binding_operation",
+    "description": "Create / link / verify / update / suspend / resume / unlink / owned cleanup",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "product_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "project_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "service_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "input": {
+          "$ref": "#/$defs/BindingInput"
+        },
+        "idempotency_key": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "if_match": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "required": [
+        "product_id",
+        "project_id",
+        "service_id",
+        "input",
+        "idempotency_key"
+      ],
+      "$defs": {
+        "BindingInput": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "action": {
+              "$ref": "#/$defs/BindingAction"
+            },
+            "configuration_revision": {
+              "$ref": "#/$defs/Version"
+            },
+            "binding_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "native_resource_ref": {
+              "$ref": "#/$defs/RecordRef"
+            },
+            "owned_cleanup_confirmed": {
+              "const": true
+            }
+          },
+          "required": [
+            "action",
+            "configuration_revision"
+          ],
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "action": {
+                    "const": "link"
+                  }
+                }
+              },
+              "then": {
+                "required": [
+                  "native_resource_ref"
+                ]
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "action": {
+                    "enum": [
+                      "check",
+                      "update",
+                      "suspend",
+                      "resume",
+                      "unlink",
+                      "cleanup"
+                    ]
+                  }
+                }
+              },
+              "then": {
+                "required": [
+                  "binding_id"
+                ]
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "action": {
+                    "const": "cleanup"
+                  }
+                }
+              },
+              "then": {
+                "required": [
+                  "owned_cleanup_confirmed"
+                ]
+              }
+            }
+          ]
+        },
+        "RecordRef": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "tenant_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "project_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "source_connection_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_type": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_revision": {
+              "$ref": "#/$defs/Revision"
+            }
+          },
+          "required": [
+            "tenant_id",
+            "project_id",
+            "source_connection_id",
+            "record_type",
+            "record_id",
+            "record_revision"
+          ]
+        },
+        "Revision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512,
+          "not": {
+            "enum": [
+              "latest",
+              "null",
+              "HEAD"
+            ]
+          }
+        },
+        "Id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "Version": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "BindingAction": {
+          "type": "string",
+          "enum": [
+            "create",
+            "link",
+            "check",
+            "update",
+            "suspend",
+            "resume",
+            "unlink",
+            "cleanup"
+          ]
+        }
+      }
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true
+    },
+    "x-http-operation": "startBindingOperation"
+  },
+  {
+    "name": "l5___get_binding_operation",
+    "description": "Setup progress and uncertain outcome",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "product_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "project_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "service_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "operation_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        }
+      },
+      "required": [
+        "product_id",
+        "project_id",
+        "service_id",
+        "operation_id"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false
+    },
+    "x-http-operation": "getBindingOperation"
+  },
+  {
+    "name": "l5___reconcile_binding_operation",
+    "description": "Reconcile original setup without another create",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "product_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "project_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "service_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "operation_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "input": {
+          "$ref": "#/$defs/Reason"
+        },
+        "idempotency_key": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        }
+      },
+      "required": [
+        "product_id",
+        "project_id",
+        "service_id",
+        "operation_id",
+        "input",
+        "idempotency_key"
+      ],
+      "$defs": {
+        "Reason": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "reason": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000
+            }
+          },
+          "required": [
+            "reason"
+          ]
+        }
+      }
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false
+    },
+    "x-http-operation": "reconcileBindingOperation"
+  },
+  {
+    "name": "l5___submit_run",
+    "description": "Run selected revision",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "product_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "project_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "service_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "input": {
+          "$ref": "#/$defs/RunInput"
+        },
+        "idempotency_key": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        }
+      },
+      "required": [
+        "product_id",
+        "project_id",
+        "service_id",
+        "input",
+        "idempotency_key"
+      ],
+      "$defs": {
+        "RunInput": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "configuration_revision": {
+              "$ref": "#/$defs/Version"
+            },
+            "binding_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "capability": {
+              "$ref": "#/$defs/Capability"
+            },
+            "sources": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/RecordRef"
+              },
+              "maxItems": 100,
+              "minItems": 1
+            },
+            "pr_base": {
+              "$ref": "#/$defs/Revision"
+            },
+            "pr_head": {
+              "$ref": "#/$defs/Revision"
+            },
+            "parent_task_ref": {
+              "$ref": "#/$defs/RecordRef"
+            }
+          },
+          "required": [
+            "configuration_revision",
+            "binding_id",
+            "capability",
+            "sources"
+          ],
+          "dependentRequired": {
+            "pr_base": [
+              "pr_head"
+            ],
+            "pr_head": [
+              "pr_base"
+            ]
+          }
+        },
+        "RecordRef": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "tenant_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "project_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "source_connection_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_type": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_revision": {
+              "$ref": "#/$defs/Revision"
+            }
+          },
+          "required": [
+            "tenant_id",
+            "project_id",
+            "source_connection_id",
+            "record_type",
+            "record_id",
+            "record_revision"
+          ]
+        },
+        "Revision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512,
+          "not": {
+            "enum": [
+              "latest",
+              "null",
+              "HEAD"
+            ]
+          }
+        },
+        "Id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "Capability": {
+          "type": "string",
+          "enum": [
+            "threat_model",
+            "code_review"
+          ]
+        },
+        "Version": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false
+    },
+    "x-http-operation": "submitRun"
+  },
+  {
+    "name": "l5___list_runs",
+    "description": "Run history",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "product_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "project_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "service_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "cursor": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048
+        }
+      },
+      "required": [
+        "product_id",
+        "project_id",
+        "service_id"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false
+    },
+    "x-http-operation": "listRuns"
+  },
+  {
+    "name": "l5___get_run",
+    "description": "Run detail",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "product_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "project_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "service_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "assessment_ref": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        }
+      },
+      "required": [
+        "product_id",
+        "project_id",
+        "service_id",
+        "assessment_ref"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false
+    },
+    "x-http-operation": "getRun"
+  },
+  {
+    "name": "l5___cancel_run",
+    "description": "Request cancellation",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "product_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "project_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "service_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "assessment_ref": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "input": {
+          "$ref": "#/$defs/Reason"
+        },
+        "idempotency_key": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        }
+      },
+      "required": [
+        "product_id",
+        "project_id",
+        "service_id",
+        "assessment_ref",
+        "input",
+        "idempotency_key"
+      ],
+      "$defs": {
+        "Reason": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "reason": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000
+            }
+          },
+          "required": [
+            "reason"
+          ]
+        }
+      }
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true
+    },
+    "x-http-operation": "cancelRun"
+  },
+  {
+    "name": "l5___reconcile_run",
+    "description": "Recover uncertain outcome",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "product_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "project_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "service_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "assessment_ref": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "input": {
+          "$ref": "#/$defs/Reason"
+        },
+        "idempotency_key": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        }
+      },
+      "required": [
+        "product_id",
+        "project_id",
+        "service_id",
+        "assessment_ref",
+        "input",
+        "idempotency_key"
+      ],
+      "$defs": {
+        "Reason": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "reason": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000
+            }
+          },
+          "required": [
+            "reason"
+          ]
+        }
+      }
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false
+    },
+    "x-http-operation": "reconcileRun"
+  },
+  {
+    "name": "l5___retry_run",
+    "description": "New retry only after no-effect proof",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "product_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "project_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "service_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "assessment_ref": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "input": {
+          "$ref": "#/$defs/Reason"
+        },
+        "idempotency_key": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        }
+      },
+      "required": [
+        "product_id",
+        "project_id",
+        "service_id",
+        "assessment_ref",
+        "input",
+        "idempotency_key"
+      ],
+      "$defs": {
+        "Reason": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "reason": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000
+            }
+          },
+          "required": [
+            "reason"
+          ]
+        }
+      }
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false
+    },
+    "x-http-operation": "retryRun"
+  },
+  {
+    "name": "l5___list_results",
+    "description": "Results",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "product_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "project_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "service_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "cursor": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048
+        }
+      },
+      "required": [
+        "product_id",
+        "project_id",
+        "service_id"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false
+    },
+    "x-http-operation": "listResults"
+  },
+  {
+    "name": "l5___get_result",
+    "description": "Result detail and coverage",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "product_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "project_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "service_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "result_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        }
+      },
+      "required": [
+        "product_id",
+        "project_id",
+        "service_id",
+        "result_id"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false
+    },
+    "x-http-operation": "getResult"
+  },
+  {
+    "name": "l5___list_findings",
+    "description": "Findings",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "product_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "project_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "service_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "result_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "cursor": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048
+        }
+      },
+      "required": [
+        "product_id",
+        "project_id",
+        "service_id",
+        "result_id"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false
+    },
+    "x-http-operation": "listFindings"
+  },
+  {
+    "name": "l5___set_triage",
+    "description": "Human triage",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "product_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "project_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "service_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "result_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "finding_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "input": {
+          "$ref": "#/$defs/TriageInput"
+        },
+        "idempotency_key": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "if_match": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "required": [
+        "product_id",
+        "project_id",
+        "service_id",
+        "result_id",
+        "finding_id",
+        "input",
+        "idempotency_key"
+      ],
+      "$defs": {
+        "TriageInput": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "decision": {
+              "type": "string",
+              "enum": [
+                "open",
+                "accepted_risk",
+                "false_positive",
+                "resolved"
+              ]
+            },
+            "reason": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2000
+            }
+          },
+          "required": [
+            "decision",
+            "reason"
+          ]
+        }
+      }
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false
+    },
+    "x-http-operation": "setTriage"
+  },
+  {
+    "name": "l5___list_triage",
+    "description": "Triage history",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "product_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "project_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "service_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "result_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "finding_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "cursor": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048
+        }
+      },
+      "required": [
+        "product_id",
+        "project_id",
+        "service_id",
+        "result_id",
+        "finding_id"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false
+    },
+    "x-http-operation": "listTriage"
+  },
+  {
+    "name": "l5___compare_results",
+    "description": "Compare compatible results",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "product_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "project_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "service_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "input": {
+          "$ref": "#/$defs/ComparisonInput"
+        }
+      },
+      "required": [
+        "product_id",
+        "project_id",
+        "service_id",
+        "input"
+      ],
+      "$defs": {
+        "ComparisonInput": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "baseline_result_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "candidate_result_id": {
+              "$ref": "#/$defs/Id"
+            }
+          },
+          "required": [
+            "baseline_result_id",
+            "candidate_result_id"
+          ]
+        },
+        "Id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        }
+      }
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false
+    },
+    "x-http-operation": "compareResults"
+  },
+  {
+    "name": "l5___get_publication",
+    "description": "Publication status",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "product_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "project_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "service_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "publication_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        }
+      },
+      "required": [
+        "product_id",
+        "project_id",
+        "service_id",
+        "publication_id"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false
+    },
+    "x-http-operation": "getPublication"
+  },
+  {
+    "name": "l5___retry_publication",
+    "description": "Retry publication only",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "product_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "project_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "service_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "publication_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "input": {
+          "$ref": "#/$defs/Reason"
+        },
+        "idempotency_key": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        }
+      },
+      "required": [
+        "product_id",
+        "project_id",
+        "service_id",
+        "publication_id",
+        "input",
+        "idempotency_key"
+      ],
+      "$defs": {
+        "Reason": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "reason": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000
+            }
+          },
+          "required": [
+            "reason"
+          ]
+        }
+      }
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false
+    },
+    "x-http-operation": "retryPublication"
+  },
+  {
+    "name": "l5___get_artifact_access",
+    "description": "Authorized artifact download",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "product_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "project_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "service_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "artifact_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        }
+      },
+      "required": [
+        "product_id",
+        "project_id",
+        "service_id",
+        "artifact_id"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false
+    },
+    "x-http-operation": "getArtifactAccess"
+  },
+  {
+    "name": "l5___download_artifact",
+    "description": "Download with current authorization",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "product_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "project_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "service_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "artifact_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        }
+      },
+      "required": [
+        "product_id",
+        "project_id",
+        "service_id",
+        "artifact_id"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false
+    },
+    "x-http-operation": "downloadArtifact"
+  }
+]

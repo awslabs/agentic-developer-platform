@@ -1,0 +1,234 @@
+# Security implementation backlog
+
+This is the implementation map for the **existing** 16 native children of
+[Security #8682](https://github.com/aws-e/adp/issues/8682). No issue is closed or
+dispatched by publishing this plan. PranavSharma1000 assigns implementers and
+owns integration/acceptance. The [canonical architecture](architecture.md) is the
+single behavioral authority; summaries here allocate work, not alternate designs.
+Paths below are **proposed** unless identified as existing host integration points.
+
+## Sequencing and ownership
+
+```mermaid
+flowchart TD
+  SA01[SA01 contracts] --> SA02[SA02 delegation]
+  SA02 --> SA03[SA03 configuration]
+  SA03 --> SA05[SA05 admission]
+  SA05 --> SA06[SA06 durable Lambda]
+  SA06 --> SA04[SA04 persistent binding]
+  SA04 --> SA07[SA07 threat models]
+  SA04 --> SA08[SA08 code review]
+  SA06 --> SA09[SA09 triggers]
+  SA06 --> SA10[SA10 findings]
+  SA10 --> SA11[SA11 Context publication]
+  SA07 --> SA11
+  SA08 --> SA11
+  SA03 --> Clients[SA12 UI / SA13 CLI / SA14 MCP]
+  SA06 --> SA15[SA15 deployment]
+  SA11 --> SA16[SA16 live acceptance and defect closure]
+  Clients --> SA16
+  SA09 --> SA16
+  SA15 --> SA16
+```
+
+The graph shows the main sequence, not every dependency; each slice lists its
+complete dependencies below. SA04 depends on SA06 execution machinery, not a
+ready assessment binding. SA06 depends on SA05 admission contracts, not a working
+Security provider. Frozen fixtures permit parallel implementation; real integration
+waits for interface checkpoints, not whole Profile/Context epic closure.
+Shared-file conflicts are coordinated by the delivery owner: SA02 owns Product
+resolver/broker verification, SA12 frontend, SA13 CLI manifest/installer, SA14 tool
+catalogue, SA15 build/infra/migration-runner glue. Domain changes stay in L5.
+
+## SA01 contracts
+
+[Story #8683](https://github.com/aws-e/adp/issues/8683), EC-01; AC-01–03 / SCN-01–03.
+Own this module README, architecture, `contracts/v1/`, audit and mappings. Input:
+Profile/Task/connection contracts and both Security spikes. Output: strict API,
+input/provider/visibility/recovery contracts and executable fixtures. Validate
+unknown fields, cross-scope references, unsupported capabilities and lifecycle
+separation. Record SDK candidate and source-access gaps rather than inventing
+qualified availability. Dependencies: none; publish contract checkpoint first.
+This PR supplies the architecture portion; normal review acceptance remains open.
+
+## SA02 Product delegation
+
+[Story #8684](https://github.com/aws-e/adp/issues/8684), EC-02; AC-01–03 / SCN-01–03.
+Own proposed `src/l5_services/product_client.py` and gateway integration in existing
+`src/shared/identity/product_scope.py`, `src/internal/` authority/broker transport.
+Input: verified registered service plus stored scoped delegation. Output: filtered
+Product current/revision/source reads and short-lived selected connection sessions.
+Preserve human behavior/410 expiry; test forged tenant/root-human selectors,
+revocation, mismatched role and source permissions. No direct Profile SQL or
+ambient provider credentials. Depends on SA01 and concrete #8148/#7245 interfaces.
+
+## SA03 configuration
+
+[Story #8685](https://github.com/aws-e/adp/issues/8685), EC-01; AC-01–03 / SCN-01–03.
+Own proposed `src/l5_services/api/configuration.py`, `models/configuration.py`,
+L5 configuration/version migrations and Profile handoff adapter. Input: authorized
+Profile refs and explicit user choices. Output: immutable versions/readiness,
+conditional saves, options/check/refresh and recoverable configuration_ref handoff.
+Assert provider-call count zero for save/refresh, override preservation, no implicit
+scope widening, one winner in ETag races and saved-state retention during outage.
+Depends on SA01/SA02 and #8141 conditional configuration API, not whole epic closure.
+
+## SA04 provider binding
+
+[Story #8686](https://github.com/aws-e/adp/issues/8686), EC-02; AC-01–03 / SCN-01–03.
+Own proposed `api/bindings.py`, `models/binding.py`, `adapters/security/binding.py`
+under `src/l5_services/` and setup/binding migrations. Input: config revision,
+authorized connection and explicit create/link/check/update/suspend/resume/unlink/
+cleanup action. Output: durable setup receipt, generation-fenced persistent binding,
+native readiness and ownership. Setup is possible before assessment readiness.
+Prove uncertain creation reconciliation, no duplicate space, linked-resource
+preservation and owned-only cleanup. Qualify source/role registration jointly with
+SA08. Depends on SA01/SA02/SA03/SA06.
+
+## SA05 execution API
+
+[Story #8687](https://github.com/aws-e/adp/issues/8687), EC-03; AC-01–03 / SCN-01–03.
+Own proposed `api/runs.py`, `admission.py`, `models/run.py`, receipt/work migrations.
+Input: enabled config, ready binding, exact source revisions and current scope.
+Output: atomic immutable admission snapshot + run + idempotency receipt + work
+intent. Implement get/list/cancel/reconcile/retry; retry only after definitive
+no-effect proof, with a new linked run. Verify lost-response replay, SQL rollback,
+410 source expiry, denied target, stable PR base/head and no provider call at
+admission. Depends on SA01/SA02/SA03.
+
+## SA06 Lambda recovery
+
+[Story #8688](https://github.com/aws-e/adp/issues/8688), EC-03; AC-01–03 / SCN-01–03.
+Own proposed `workers/execution.py`, `workers/relay.py`, `workers/recovery.py`,
+`adapters/protocol.py` and fenced work storage. Input: opaque SQL work identity
+delivered by SQS. Output: one bounded transition, durable next work/native identity,
+immutable materialized manifest and eventual stored result. Test duplicate delivery,
+worker death before/after submit, lost provider response, acknowledged-but-owed
+work, failed repair tick, stale lease and cancellation/deadline/revocation. No sleep
+loop, duplicate paid submission or Task-table reuse. Depends on SA01/SA02/SA05.
+
+## SA07 threat models
+
+[Story #8689](https://github.com/aws-e/adp/issues/8689), EC-04; AC-01–03 / SCN-01–03.
+Own proposed `adapters/security/threat_model.py` and provider-specific tests. Input:
+sealed pinned architecture documents, ready space/model and scoped session. Output:
+native job/threat readback, complete page coverage, candidate claims/citations and
+validation uncertainty. Package spike mechanics without local state/git-history
+imports or prior fixture grants. Preserve persistent models and confirmed human
+constraints. Qualify document path first; code path unavailable until demonstrated.
+Depends on SA01/SA04/SA06.
+
+## SA08 code review
+
+[Story #8690](https://github.com/aws-e/adp/issues/8690), EC-05; AC-01–03 / SCN-01–03.
+Own proposed `adapters/security/code_review.py`, `source_archive.py` and static
+invariant tests. Input: exact repository native ID/commit and PR base/head, sealed
+ZIP/manifest and source-ready binding. Output: native job-scoped findings and
+truthful full-snapshot/selected-file coverage. Port protocol/normalization from
+nightly without changing its profile, workflow or role ownership. Assert both
+provider modes remain DISABLED. Resolve #8022 native source access with SA04;
+policy simulation alone is not proof. Depends on SA01/SA04/SA06.
+
+## SA09 triggers
+
+[Story #8691](https://github.com/aws-e/adp/issues/8691), EC-03; AC-01–03 / SCN-01–03.
+Own proposed `events/` adapters/event storage plus bounded existing webhook/feed
+integration. Input: authenticated PR/document/schedule/manual identity and enabled
+policy/delegation. Output: semantic event receipt and SA05 admission (or explicit
+disabled/stale/superseded outcome). Preserve exact source order/pins, default no
+coalescing, opt-in bounded debounce and Context causal loop prevention. Missing
+revision feeds advertise unavailable. Tests assert one semantic run, not one SQS
+delivery. Depends on SA01/SA03/SA05/SA06.
+
+## SA10 findings
+
+[Story #8692](https://github.com/aws-e/adp/issues/8692), EC-06; AC-01–03 / SCN-01–03.
+Own proposed `api/results.py`, `findings.py`, `triage.py`, result/finding/triage
+migrations and artifact integration. Input: complete/partial provider result and
+sealed manifest. Output: scoped lists/detail/artifacts, append-only human triage
+and compatible comparison. Independently assert filtering before counts/pagination,
+current source revocation, private visibility, unknown-cost preservation and no
+fixed finding claim from unscanned files. Depends on SA01/SA05/SA06.
+
+## SA11 Context publication
+
+[Story #8693](https://github.com/aws-e/adp/issues/8693), EC-07; AC-01–03 / SCN-01–03.
+Own proposed `publication/`, contribution schema and publication-work migrations.
+Input: immutable stored result, visibility/source lineage and consumer contract.
+Output: idempotent contribution + durable receipt, retry or explicit unavailable;
+invalidation propagates current source revocation. Assert publication outage does
+not delete results or repeat assessment; restart repairs owed publication; later
+authorized retrieval cites exact evidence. Do not reuse Insights test-result
+admission for findings. Depends on SA01/SA07/SA08/SA10 and #8149 receipt/read/
+invalidation interface. Consumer availability blocks live reuse, not producer fixtures.
+
+## SA12 UI
+
+[Story #8694](https://github.com/aws-e/adp/issues/8694), EC-08; AC-01–03 / SCN-01–03.
+Own gateway frontend Product workspace integration and typed API client only.
+Input: same operation matrix and server-derived availability/choices. Output:
+Services/Security configuration, lifecycle, source selection, runs, results,
+triage, comparison, publication recovery and owned-cleanup controls. Display
+configured/operational/completed independently. Exercise the served UI, accessibility,
+wrong-scope denial and UI/CLI ETag conflict; hidden controls are not security.
+Depends on SA01/SA03/SA04/SA05/SA10.
+
+## SA13 CLI
+
+[Story #8695](https://github.com/aws-e/adp/issues/8695), EC-08; AC-01–03 / SCN-01–03.
+Own proposed `modules/gateway/cli/adp-service.py` plus existing `adp`,
+`command-manifest.json` and installer integration. Input: noninteractive explicit
+scope, JSON files, ETag/idempotency key. Output: every matrix operation, stable
+exit codes and bounded wait returning the existing receipt. Test installed CLI,
+quoted/newline input, missing choices, old-server unavailability, retry after
+lost response and cross-client round trips. Depends on SA01/SA03/SA04/SA05/SA10.
+
+## SA14 MCP
+
+[Story #8696](https://github.com/aws-e/adp/issues/8696), EC-08; AC-01–03 / SCN-01–03.
+Own L5 thin gateway/tool integration and the existing shared tool catalogue/Task
+transport registration, not a second backend. Input: authenticated tool caller and
+strict arguments. Output: **all** matrix operations, including binding update,
+suspend/resume/unlink/owned cleanup, reconciliation, triage and publication retry.
+Read/mutation annotations must match HTTP semantics. Test actual discovery/dispatch,
+forged authority arguments, revoked artifact access, bounded results, same-key
+replay and unsupported-server advertisement. Depends on SA01/SA02/SA03/SA04/SA05/SA10.
+
+## SA15 deployment
+
+[Story #8698](https://github.com/aws-e/adp/issues/8698), EC-09; AC-01–03 / SCN-01–03.
+Own module `infra/`, packaging, migration integration and the exact host/launcher/
+release change matrix in [the audit](audit.md#deployment-change-matrix). Input:
+reviewed wheel/dependency digest and protected target/role configuration. Output:
+compatible gateway/Lambda artifacts, additive migrations, durable queue/repair,
+scoped identity, alarms and disabled-by-default admission. Test L5-only path
+detection and isolated package imports pre-merge; actual queued Lambda invocation,
+recovery across rollback and privilege-expansion rejection are live checks.
+Keep module-owned infra and migrations; do not put domain code in gateway.
+Depends on SA01/SA02/SA03/SA05/SA06; SA16 supplies combined provider qualification.
+
+## SA16 live qualification
+
+[Story #8699](https://github.com/aws-e/adp/issues/8699), EC-04/05/07/08/09;
+AC-01–04 / SCN-01–04. Own proposed `tests/live/` plus cross-client evaluation and
+in-scope defect closure. Input: deployed compatible revisions, authorized private
+two-tenant/Product fixtures, current provider access, spend/deadline/attempt limits
+and Context consumer. Output: EC → child AC/scenario → revisions → all attempts,
+native source/job/result evidence and cleanup/retention record. Run both real
+capabilities; inspect all findings if fewer than three, otherwise at least three
+using a recorded independent rubric. Zero findings still needs completed source
+coverage and known controls. A later agent must actually reuse one real Context
+contribution. Blocked cases remain incomplete. Depends on SA04/SA07/SA08/SA09/
+SA10/SA11/SA12/SA13/SA14/SA15.
+
+## Catalog and acceptance boundaries
+
+Module/Feature IDs remain unmapped pending authoritative registry read/admission by
+SA01 and PranavSharma1000 before implementation dispatch. Source inspection found
+Portfolio/Initiative catalog records, not a verified L5 Module/Feature registration.
+Do not substitute `modules/L5-services/`, GitHub Project number or invented IDs.
+
+Every existing AC/SCN identity and native parent link must survive issue refinement.
+The issue-format check is an authoring check, not scope, approval or live acceptance.
+Tests named in the issues remain planned until implemented/executed. The design
+fixtures cover contracts, not the host/infrastructure/provider assertions above.

@@ -1,0 +1,598 @@
+# L5 Services architecture — v1 proposal
+
+## Status and decisions
+
+This is the canonical **proposed** architecture for [Security #8682](https://github.com/aws-e/adp/issues/8682)
+and its shared foundation in [L5 #8150](https://github.com/aws-e/adp/issues/8150).
+It is ready for design review, not evidence of an implemented or approved service.
+The governing revision is the immutable design commit linked from those issues.
+After normal repository review, the delivery owner records the accepted commit and
+actual review URL in their Design sections; until then, no “Approved design” claim
+is valid. No extra approval process is introduced. This assignment does not deploy,
+run paid assessments, dispatch implementers or close implementation stories.
+
+Security initially supports architecture-document threat modeling and static code
+review. Later services reuse the foundation, not Security-specific fields. No
+pentest, automatic fix, Step Functions, general scheduler, permissions engine,
+billing engine, replacement nightly scan or implementation of other providers.
+
+| Decision | Choice and reason |
+|---|---|
+| D1 Ownership | `modules/L5-services/`; Python `l5_services`. One domain package prevents gateway/Lambda drift. Shared clients stay in their hosts. |
+| D2 Hosting | Gateway mounts the installed domain router; orchestration runs in bounded Lambdas. No additional public load balancer or server. |
+| D3 State | L5-owned relational tables in existing PostgreSQL; S3 for large immutable artifacts. Transactional admission needs stronger coupling than existing Task DynamoDB dispatch. |
+| D4 Delivery | SQL work-intent outbox, SQS standard queue, bounded execution Lambda and periodic repair Lambda on existing EventBridge infrastructure. Not a new scheduling service. |
+| D5 Authority | Verified platform service identity **and** current scoped delegation; attribution alone never grants access. Product reads always use Product APIs. |
+| D6 Inputs | Resolve immutable source identities at admission; workers only materialize those identities and seal the manifest before provider calls. |
+| D7 Lifecycle | Persistent configuration/bindings/models are distinct from setup operations, assessment runs and publication. |
+| D8 Clients | One OpenAPI and complete lifecycle matrix for UI, installed CLI and MCP. Thin clients never submit provider jobs directly. |
+
+## Evidence baseline
+
+Repository audit baseline: `31148f8edfda23f162cf4b4705b7820710621a66` (fetched main,
+2026-10-24). [The audit](audit.md) enumerates every tracked artifact, workflow,
+build/deployment entry and gateway migration, not a representative sample.
+References below are source observations at that revision, not live-state claims.
+
+- Profile references already include tenant, Project, connection, record type,
+  native identity and immutable revision; `CapabilitySelection.configuration_ref`
+  exists in `modules/gateway/src/products/configuration.py:37` and `:133`.
+- Product routes expose current/revision/change reads, but L5 peer requests return
+  unavailable: `modules/gateway/src/products/routes.py:51`, `:934`, `:1009`.
+  `modules/gateway/src/shared/identity/product_scope.py:12` rejects nonhuman accounts.
+- Verified internal IAM identity and service-operation entitlements exist in
+  `modules/gateway/src/internal/auth_deps.py:34` and `service_authorization.py:6`.
+  The reusable final STS delivery function is `assume_bound_role` in
+  `modules/gateway/src/internal/assume_role_routes.py:189`; current worker binding
+  validation is not an L5 delegation contract.
+- SQL fenced leases exist in `modules/gateway/src/products/verification_operations.py:71`;
+  durable publication storage exists in `modules/gateway/alembic/versions/126_tracker_publication_outbox.py:17`.
+  Neither is an arbitrary paid-job dispatcher. Reuse their techniques, not foreign tables.
+- Task access/artifact integrations exist in `modules/gateway/src/tasks/routes.py:43`,
+  `artifacts.py:1`, `internal_artifacts.py:1`. Task lineage is not execution authority.
+- The nightly driver documents ZIP archives, space role/bucket registration ordering,
+  native job scoping and static-only settings in `.github/scripts/code_review_request.py:1`.
+  Its fixed nightly profile and role-name restrictions must **not** become Product defaults.
+- [Threat-model spike PR #7984](https://github.com/aws-e/adp/pull/7984), revision
+  `499eade9a8e1376a3f5bcfdcd61c16aa0bbf835d`, reports a completed document assessment.
+  [Code-review spike PR #8022](https://github.com/aws-e/adp/pull/8022), revision
+  `24338ad0eb533613df3354bf65e342bd5c12d2b9`, reports source-access failure. Both
+  remain open. This run inspected source/reports; it did not independently repeat
+  provider execution. Historical grants, targets and spend allowances are not renewed.
+- [Profile design](../../../docs/product-onboarding/design/architecture.md),
+  [Context model](../../../docs/product-context/README.md), and
+  [scope #8148](https://github.com/aws-e/adp/issues/8148) constrain integration.
+  Context snapshot schema is not a deployed contribution API.
+
+## Components and hosting
+
+```mermaid
+flowchart LR
+  UI[Product workspace UI] --> API[Gateway host: installed l5_services router]
+  CLI[Installed adp CLI] --> API
+  MCP[Existing authenticated MCP/tool transport] --> API
+  Events[Verified webhook / revision feed / schedule] --> API
+  API --> Product[Product APIs and current scope resolver]
+  API --> DB[(PostgreSQL: L5 tables and outbox)]
+  Relay[Repair / relay Lambda] --> DB
+  Relay --> Queue[SQS work queue and DLQ]
+  Queue --> Worker[Bounded L5 execution Lambda]
+  Worker --> API
+  Worker --> Broker[Existing connection broker with L5 delegation verifier]
+  Broker --> STS[Selected provider-account role]
+  Worker --> Provider[AWS Security Agent]
+  Worker --> Artifacts[Private versioned S3 artifacts]
+  Worker --> DB
+  Worker --> Context[Peer-owned Context contribution API]
+```
+
+The gateway's public origin/prefix remains unchanged; routes below are relative
+to its configured API base. `src/app.py` currently discovers modules from its
+`UNIT_MODULES` list; add a bounded `src/l5_integration.py` shim that imports the
+installed package and injects platform dependencies. It owns no domain models.
+Package `adp-l5-services` supplies `api`, `models`, `migrations`, `workers`,
+`adapters/security`, `product_client`, and contracts. Gateway supplies database
+session, current principal/scope resolution, broker and artifact adapters through
+explicit protocols, not imports back into checkout-relative `src`.
+
+Workers use the same wheel digest, their own narrowly scoped DB role, and the
+Product API client. Do not give the worker SELECT on Product/Profile tables.
+Task/flow references are optional validated links to existing native records;
+a standalone manual run needs no invented story or agent Task. When a Task exists,
+emit idempotent status/artifact references through the existing Task owner rather
+than modifying its DynamoDB records directly.
+
+## Configuration and Profile handoff
+
+Identity is `(tenant_id, product_id, project_id, service_id)`. V1 has one current
+configuration per identity; Security capabilities are `threat_model` and
+`code_review`. Multiple persistent bindings can exist, but every run selects one
+explicit binding. Product is the user-facing container; tenant/Project remain
+authority boundaries. Resolve the Product–Project relationship via APIs.
+
+Configuration stores immutable Profile/source references, inherited field values,
+explicit overrides, selected sources/exclusions, connection references, Region,
+capabilities, trigger policies, visibility and limits. No credentials or mutable
+Product registry copy. Options derive only from currently authorized sources;
+multiple valid choices remain unresolved, never “first account/space wins.”
+
+Refresh creates a proposed next version from a pinned Profile revision. Inherited
+fields update; explicit overrides survive. Changed inherited scope or conflicts
+make readiness `needs_input` until acknowledged. Refresh cannot silently add a
+repository, broaden source paths, enable a trigger or activate a provider. Every
+effective save appends a version and updates current revision by compare-and-swap.
+
+Profile owns `selected_capabilities` and the `configuration_ref`; L5 owns the
+referenced record. SA03 adds an idempotent handoff using Profile's conditional
+configuration API, not SQL. Save L5 first, then link Profile using its ETag; a
+conflict leaves a visible `handoff_pending` receipt and retries only that link.
+The reference uses the existing six-field RecordRef with the authorized platform
+source-connection identity supplied by Product APIs, not an invented connection.
+Unlink the handoff explicitly; never erase unrelated capability selections.
+Profile's current unavailable peer response remains until this integration is
+deployed. Configuration state and provider readiness remain separate.
+Coordinate that adapter with [Product handoff story #8266](https://github.com/aws-e/adp/issues/8266),
+which explicitly depends on available Context/L5 interfaces rather than whole epic closure.
+
+## API and client contract
+
+[OpenAPI](../contracts/v1/openapi.json), [strict schemas](../contracts/v1/schemas.json)
+and [the complete operation matrix](../contracts/v1/operations.tsv) are normative
+alongside this document. All route shapes are proposed. No internal delegation or
+tenant authority can be supplied as a public tool argument.
+
+- Scope prefix: `/v1/products/{product_id}/projects/{project_id}/services/{service_id}`.
+- GET returns a strong ETag for mutable resources. PUT and mutation POST require
+  `Idempotency-Key`; changing existing configuration/binding/triage also requires
+  `If-Match`. First configuration PUT uses `If-None-Match: *`.
+- Idempotency scope is current authenticated tenant + Product/Project + service +
+  operation + principal + key. Canonical JSON (RFC 8785) request hash includes
+  the precondition. Same key/body returns the original receipt; changed body is
+  `409 idempotency_conflict`. Reauthorize even a replay. Keep tombstoned keys for
+  at least resource retention; never silently reuse an expired uncertain key.
+- `202` means durable accepted intent, **not** provider success. Read-only checks
+  of configuration do not call providers; binding verification is explicit queued
+  setup work. Errors use `{code,message,retryable,request_id}` plus optional
+  `operation_ref`; never include secret/provider debug output.
+- `401` authentication; non-enumerating `404` unknown or inaccessible target;
+  `403` forbidden action on an already authorized resource; `409` state/scope/
+  idempotency conflict; `410` expired pinned revision; `412` stale ETag; `422`
+  malformed/unsupported choice; `429` bounded admission; `503` peer/capability
+  unavailable. A binding not ready is `409 binding_not_ready`, not a queued run.
+- Lists use opaque authenticated cursors bound to filters, principal and scope,
+  limit 1–100 (default 25). Current visibility filters apply **before** counts,
+  ordering and pagination. No public provider-native ID lookup endpoint.
+- CLI prefix is proposed `adp service`; always specify Product, Project and service
+  (or an explicitly selected workspace). `--json`, `--idempotency-key`,
+  `--if-match`, `--file` and bounded `--wait-seconds` are shared conventions.
+  Exit 0 means successful read/write acceptance, 2 invalid input, 3 denied,
+  4 conflict, 5 unavailable, 6 failed terminal operation, 7 bounded wait elapsed
+  with the durable operation reference. A timeout never resubmits.
+- MCP tools use `l5___` + snake-case operation ID and the same strict schemas; binding action
+  variants include **create, link, check, update, suspend, resume, unlink, cleanup**.
+  This explicitly closes SA14's narrower original enumeration. Read-only versus
+  mutation annotations are in the matrix; annotations are not access controls.
+  This matches `modules/tools/facade/tools_facade/server.py:48`. The installed
+  `modules/gateway/cli/adp-mcp.py:175` rejects top-level `run_id` authority
+  arguments, so tools use `assessment_ref` as a target handle mapped to the
+  authorized HTTP run path. Do not weaken that global guard. Tool input includes
+  explicit scope selectors, typed `input`, idempotency key and conditional-write
+  metadata; none confers authority. [MCP schemas](../contracts/v1/mcp-tools.json)
+  enumerate every tool and its HTTP mapping. Binary downloads return bounded
+  artifact chunks/refs over MCP rather than base64-embedding entire reports.
+
+UI mounts a Services area in the existing Product workspace, with Security as the
+only available tab. It exposes every matrix operation, including recovery,
+unlink and separately confirmed owned cleanup. Show inherited/overridden values,
+exact source revision, binding readiness, run state, provider state and publication
+state independently. Reuse host accessibility/layout and denied-workspace behavior;
+do not treat a hidden button as authorization. CLI/UI edits conflict via the same
+ETag. Discovery reports unavailable future services rather than fabricated tabs.
+
+## State machines
+
+All transitions append an audit event and increment row version with a fenced
+compare-and-swap. Terminal data is not overwritten by late worker responses.
+
+| Entity | States and transition owner |
+|---|---|
+| Configuration | API: `draft → needs_input / ready`; save/refresh recomputes readiness; explicit disable → `disabled`; re-enable revalidates to `ready / needs_input`. Version history immutable. |
+| Binding | setup worker: `unconfigured → checking / provisioning → ready / blocked / outcome_unknown`; explicit lifecycle API fences generation before `suspended / unlinking`; worker → `unlinked`; owned cleanup → `cleanup_pending → cleaned / cleanup_failed`. Resume rechecks, never directly trusts old readiness. |
+| Setup operation | API inserts `accepted`; worker lease → `running`; → `waiting / succeeded / blocked / failed / outcome_unknown`; reconciler alone recovers unknown to waiting/terminal after native readback. No ready binding prerequisite for setup. |
+| Assessment | API inserts `admitted`; worker → `materializing → queued → submitting → running → collecting → succeeded / partial / failed`; cancellation/deadline/revocation fences effects and yields `cancel_requested → cancelled / outcome_unknown`, or `expired / blocked`. Unknown submit is never a failed-no-effect assumption. |
+| Publication | result transaction inserts `pending`; publisher → `publishing → published / retry_wait / unavailable`; invalidation → `invalidated`; receipt required for published. Retrying publication never re-enters assessment states. |
+
+```mermaid
+stateDiagram-v2
+  [*] --> admitted
+  admitted --> materializing
+  materializing --> queued: immutable manifest sealed
+  queued --> submitting: durable attempt recorded
+  submitting --> running: native identity persisted
+  submitting --> outcome_unknown: response lost
+  outcome_unknown --> running: unique native match
+  running --> collecting
+  collecting --> succeeded: results and publication intent committed
+  running --> cancel_requested
+  cancel_requested --> cancelled: native stopped evidence
+  cancel_requested --> outcome_unknown: unsupported or unconfirmed stop
+```
+
+`provider_state` (`not_started`, `running`, `stopped`, `completed`, `unknown`) is
+separate from local terminal state. Deadline expiry stops new work but can leave
+remote status unknown. Reconciliation can append observations after termination,
+not silently change source/config pins. Client retry of a proven failed-no-effect
+run creates a **new** run with `retry_of`; unknown-submit recovery keeps the original.
+Changing inputs always creates a new explicit assessment.
+
+Suspend fences new effects by binding generation; it does not assert remote jobs
+stopped. Unlink preserves linked customer assets and result history. Cleanup is a
+separate authorized operation over recorded ADP-owned resources, refused while
+remote use is unresolved. Prove native absence before marking cleaned. Never
+delete by a broad account prefix or by ownership tags alone; match the creation
+receipt, native ID, selected account/role and current authorization.
+
+## Storage and concurrency
+
+All proposed tables are L5-owned. Use UUID identifiers, UTC timestamps, `tenant_id`
+(not new `org_id` columns), composite same-scope foreign keys, row revisions and
+append-only event history. No migration reads Profile rows to infer ownership.
+
+| Table | Keys, relationships and retained content |
+|---|---|
+| `l5_service_configurations` | PK tenant/id; unique tenant/Product/Project/service; current version FK, readiness, enabled, owner/visibility, Profile handoff receipt. |
+| `l5_service_config_versions` | PK tenant/config/version; immutable payload, Profile ref, field provenance/overrides, policy refs and canonical hash. |
+| `l5_service_bindings` | PK tenant/id; configuration FK; native account/Region/resource refs, selected connection, ownership receipt, state, generation, last verified sources. Unique live native resource per scope. |
+| `l5_service_setup_operations` | PK tenant/id; optional binding FK (create starts without one), configuration-version FK, action, intent hash, attempt/native refs, lease/fence/deadline, outcome. |
+| `l5_service_runs` | PK tenant/id; configuration-version and binding FKs/generation; admission snapshot, manifest ref/hash, capability, event identity, delegation ref, Task/flow refs, deadline, provider/local state, retry_of. |
+| `l5_service_results` | PK tenant/id; unique tenant/run/result-version; normalized envelope, immutable report/artifact refs, observed coverage, validation and costs. Large findings live in artifacts plus indexed finding rows. |
+| `l5_service_findings` / `l5_service_triage` | Finding PK tenant/result/native ID; triage append-only PK tenant/finding/revision. Provider severity immutable; human decision/actor/reason/current ETag separate. |
+| `l5_service_publications` | PK tenant/id; unique result/version/destination/schema; contribution hash, receipt, attempts, next due, invalidation watermark. |
+| `l5_service_work` | PK tenant/id; unique entity/kind/generation/step; payload ref, due_at, lease_owner/until, fence, attempts, completion and last error. Authoritative outbox and repair index. |
+| `l5_service_receipts` | PK scoped idempotency tuple; request hash, resource ref, outcome and expiry/tombstone. Same SQL transaction as accepted effect intent. |
+| `l5_service_events` | Unique tenant/source/event ID/trigger; immutable source ordering, causal origin, cursor, superseded-by, admission or rejection receipt. |
+
+Current gateway migrations have branches/merges; [the inventory](migrations.tsv)
+orders the complete DAG. Never allocate a numeric migration against a guessed
+head. Add a separate named `l5_services` Alembic branch/version location in the
+wheel, after the inspected host head, and register its metadata explicitly with
+the shared runner. A dedicated L5 metadata collection avoids importing gateway
+models. The host migration runner upgrades `heads` under its existing deployment
+serialization before either host or workers roll forward. Keep L5 table ownership
+in the package; gateway changes only runner registration/version-location glue.
+The first L5 revision uses `down_revision=None`, `branch_labels=("l5_services",)`
+and `depends_on` the reviewed host head (currently
+`133_merge_dev_box_conversations`); subsequent L5 revisions link within that
+branch. Use globally unique L5 revision IDs, not a guessed next gateway number.
+Deployment readers/proof checks that assume one Alembic head must be made
+multi-head aware as part of SA15, not only the migration command itself.
+
+SQL is selected over Task DynamoDB because configuration, run, receipt and work
+intent must commit together. Task tables remain owned by Task service. No new
+Secrets Manager namespace stores L5 credential copies. Private artifact objects
+reuse the platform artifact access layer and bucket policy conventions, with an
+L5-specific prefix and narrowly scoped KMS/S3 grants. Artifact references carry
+opaque ID, version, media type, size and SHA-256; raw S3 URLs are never authority.
+
+## Admission and immutable inputs
+
+```mermaid
+sequenceDiagram
+  participant Client
+  participant API as L5 API
+  participant Product as Product / source APIs
+  participant DB as L5 SQL
+  participant Worker
+  participant Provider
+  Client->>API: submit + idempotency key + config revision + exact target refs
+  API->>Product: current scope, pinned Profile/relationship/source revisions
+  Product-->>API: authorized immutable refs or denial/410
+  API->>DB: commit run, pins, receipt, work intent atomically
+  API-->>Client: 202 stable run reference
+  Worker->>DB: claim fenced work
+  Worker->>Product: reauthorize and materialize the pinned refs
+  Worker->>DB: seal manifest hash + immutable artifact refs
+  Worker->>Product: recheck current grant/binding generation
+  Worker->>DB: persist submit attempt/token
+  Worker->>Provider: exact sealed inputs
+  Provider-->>Worker: native identity or uncertain response
+  Worker->>DB: native identity/unknown + durable next work
+```
+
+At admission pin: authenticated scope/relationship revision, immutable configuration
+version, capability, binding generation, selected connection revision, delegation
+ID/version, exact repository native ID and commit (PR base/head), exact document
+revision, explicit includes/excludes, visibility/classification, trigger/event
+identity, lineage, adapter/schema revision and deadline/cost/attempt ceilings.
+Reject moving aliases (`latest`, branch-only target, unversioned document) rather
+than deferring their resolution to Lambda. The API may resolve a branch/PR once
+through a source API, but its **response and stored admission** contain the exact
+resolved revisions, never the unresolved alias.
+
+If a connector cannot later fetch a stable revision, capture its authorized bytes
+and hash before admission completes, or return `422 immutable_source_required`.
+Workers may download, normalize and ZIP pinned bytes; they cannot repin to newer
+content. The final immutable manifest includes per-file/document hashes, archive
+hash, exclusions with reasons, provider coverage mode, source relationships and
+materializer version. Seal it before *any* provider create/update/start that
+consumes assessment sources. Failed hash/revision validation blocks submission.
+Source archives exclude secrets, generated/dependency output and unsafe paths;
+symlinks/submodules/LFS require an explicit qualified materializer or exclusion.
+
+## Durable dispatch and recovery
+
+API admission and every worker transition commit next-work intent in the same SQL
+transaction. A relay claims due rows using `FOR UPDATE SKIP LOCKED`, bounded leases
+and incrementing fence tokens, and sends only opaque work ID/generation to SQS.
+No credentials, source text or caller assertions in queue messages. A lost send
+response may duplicate delivery; it cannot duplicate the logical work row.
+
+The execution Lambda re-reads and claims SQL state. SQS is transport, not truth.
+Use partial batch failure reporting, small batches and visibility timeout greater
+than invocation timeout plus bounded request margin. Acknowledge only after a
+durable terminal or next-work transaction; stale fences cannot commit. Delays up
+to SQS's limit may accelerate delivery, but SQL `due_at` and repair remain the
+authoritative schedule for longer polls. No Lambda sleeps awaiting provider work.
+
+A repair Lambda, invoked once per minute using the existing EventBridge pattern
+(`modules/agent-factory/webhook-ingress/infra/task-recovery.tf:1`), scans due/unleased
+work and expired leases, including rows whose messages were acknowledged, lost or
+dead-lettered. It retries transient repair errors on the next tick. DLQ alarms
+and bounded re-drive retain the work identity; poison work becomes explicit
+`blocked` with an operator action, not an infinite retry loop. Fair per-tenant
+batching and configuration concurrency ceilings prevent one stuck run monopolizing
+workers. Index `due_at`, lease expiry and incomplete status; measure oldest owed work.
+
+Before submit persist an attempt and provider idempotency token **if supported**.
+On timeout or crash, reconcile by token or unique native resource/job identity
+and attempt time/input identity. Ambiguous or unavailable enumeration stays
+`outcome_unknown`, blocks new submissions, and requires readback/owner repair.
+Do not claim exactly-once provider execution where provider APIs cannot prove it.
+`retry` is allowed only after definitive no-effect/failure classification and
+fresh authority/budget; `reconcile` never blindly calls start again.
+
+## Delegation, visibility and credential transport
+
+SA02 extends the existing Product authorization resolver with a **separate verified
+service branch**; preserve current human behavior. Authentication is existing
+SigV4 → identity-verifying API edge → registered service principal. Never trust
+an arbitrary `X-Caller-Identity`, shared API key, root human ID, queue payload or
+requested tenant. The internal routes must be covered by the existing route
+authority manifest and edge provenance checks.
+
+The shared Lambda may process several tenants, but must not receive the generic
+`internal:cross-tenant` entitlement. The existing `service_tenant` helper binds
+ordinary services to one registry tenant. SA02 adds a dedicated verified L5
+delegation resolver: first authenticate the registered service; then resolve a
+stored grant whose service ID matches, derive its tenant/Product/Project, and
+check the requested resource/operation against that grant and current Product
+authority. Never infer tenant from a queue field or accept an arbitrary requested
+tenant. Keep the generic helper and ingress-only cross-tenant grant unchanged.
+
+Reuse the platform's credential-delegation owner/storage, extending its bounded
+grant with: service principal, tenant/Product/Project, permitted operations and
+capabilities, source/connection allowlist, visibility ceiling, expiry/revocation
+version, binding generation and (for assessment) run/attempt. No new general
+permissions engine. A human grants setup and/or trigger execution explicitly;
+enabling a schedule stores this delegation, not the human's reusable access token.
+
+The existing `credential_workspace_delegations` migration
+(`modules/gateway/alembic/versions/066_credential_evidence_and_delegation.py:43`)
+only binds credential to workspace; it is insufficient by itself. SA02 adds an
+identity-owned companion `credential_service_delegations` table, keyed by
+tenant/delegation UUID with credential FK, registered service ID, Product/Project,
+operation/source/capability allowlists, visibility ceiling, creator, expiry,
+revoked_at and monotonic revision. Unique active grant identity plus ETag protects
+updates; connection ownership/workspace delegation remain necessary upstream
+checks. The connection/identity owner implements and reviews this bounded grant
+extension, not a new L5 policy engine. Source/operation and lifecycle references
+are revalidated, never trusted merely because a row exists.
+The identity owner mints an operation-bound grant for an explicitly authorized
+setup/run action, and a bounded renewable trigger grant only for explicit trigger
+enablement with disclosed scope/expiry. Generic configuration save/refresh does
+not mint one. Renewal rechecks the current grantor/connection/source rights;
+disabling the trigger revokes its grant revision. UI confirmation and CLI/MCP
+enablement express the same intent; caller-selected grant IDs cannot widen scope.
+
+Transport contract: Lambda authenticates with its registered execution role and
+requests a short-lived credential session from a new L5-scoped broker route under
+`/internal/v1/l5/credential-session`. SA02's verifier resolves the stored grant and
+run/setup operation, rechecks Product/source/connection rights, then calls the
+existing `assume_bound_role` delivery function. Public APIs never return that
+session. Session credentials stay in memory and are scoped to the selected
+connection; verify STS account **and exact role**, supported Region and source
+registration. Do not give Lambda direct secret-store access or fall back to its
+hosting-account credentials for provider work. Refresh via the same verifier.
+This is proposed integration, not a claim the current worker-only binding route
+already accepts Lambda. Register a distinct service identity; do not impersonate
+an agent run to satisfy its checks.
+
+Hosting account, selected provider account and workload/source accounts are
+separate. The platform role gets only queue, L5 DB/artifact, logging and internal
+invoke rights; the selected provider role gets capability-specific resources.
+Resource-scoped IAM includes S3/KMS and provider resource policies, plus exact
+`iam:PassRole` service constraints where required. If a provider action requires
+wildcard resource scope, SA04 must document that API limitation and bounded
+conditions before eligibility; do not silently substitute account-wide grants.
+
+Every effect and every read checks current rights, not only admission-time rights.
+Pinned historical references prove what was assessed, not continuing access.
+`Only me` is owner-only; `Product team` uses current Product membership plus source
+entitlements. Do not invent an admin bypass. Scope defaults to `Only me`; widening
+requires explicit current sharing permission and cannot exceed source classification.
+The #8148 owner must confirm the common resolver contract before integration.
+List/count/export/artifact/comparison paths and Context-derived answers enforce
+the same rules. Recheck access at artifact download, not merely link issuance;
+prefer authenticated streaming for revocable material over long-lived presigned URLs.
+If revocation prevents remote cancellation, report remote unknown and require an
+authorized operator; revocation never justifies recovering a former credential.
+
+## Provider adapter and Security qualification
+
+Adapter protocol is service-neutral: `capabilities`, `check_binding`,
+`prepare_binding`, `reconcile_setup`, `materialize_inputs`, `submit`,
+`reconcile_submit`, `observe`, `collect`, `cancel`, `cleanup_owned`.
+Inputs are typed configuration version, scoped credential session, binding,
+sealed manifest and effect attempt. Outputs are typed native references,
+readiness/gaps, coverage, next-poll time, cancellation support and structured
+outcomes (`accepted`, `definitive_failure`, `outcome_unknown`). No local journal,
+sleep loop, hidden provider client construction or git-history import is allowed
+in the deployed adapter. Unsupported operations are advertised explicitly.
+
+Security adapter qualifications:
+
+1. Pin a boto3/botocore pair whose `securityagent` model actually contains every
+   used operation/member. Gateway's current boto3 pin does not prove that. Build
+   records SDK/service-model hash; a package test asserts required shape names.
+   Spike dependency declarations are evidence to inspect, not an automatic upgrade.
+   The inspected code-review spike pins `boto3==1.43.114` and `PyYAML==6.0.3`;
+   gateway currently pins boto3 `1.43.111`. Use `1.43.114` as the initial adapter
+   compatibility-test candidate, with its resolved botocore version/model digest
+   locked by SA07/SA08. No provider call or package-install test here establishes
+   that candidate as live-qualified. The spike only verified `us-east-1`;
+   advertise other Regions unavailable pending qualification.
+2. Setup verifies provider eligibility, account, role and Region from the selected
+   connection. Link a compatible authorized space or explicitly create one with
+   a durable ownership receipt. Organization-wide requirements are a separate
+   provider authority; linking a space cannot overwrite them.
+3. Threat-model document path uses persistent space/artifact/model, bounded
+   `start_threat_model_job`, complete native job/threat pagination and job-scoped
+   evidence. Reuse spike mechanics only after removing fixed target/budget
+   assumptions. Repository-based threat modeling is unavailable until qualified.
+4. Code review uses a ZIP of the exact admitted source. Register the supported
+   service role and staging bucket through `UpdateAgentSpace` **before**
+   `CreateCodeReview`; preserve required existing name. Then start/observe the
+   job with its space identity. Existing nightly protocol describes these
+   requirements; the Product spike still failed source access. SA04/SA08 must
+   establish native role registration, S3 object/KMS access and actual source
+   consumption using a current authorized fixture before marking eligible.
+   PR #8022 reports acknowledged create-time source-access validation failures,
+   **no submitted review job**. Its time-conditioned role boundary is a reported
+   hypothesis, not a proven cause; policy simulation success did not prove native
+   source consumption. Do not remove boundaries to manufacture a passing check.
+5. `validationMode=DISABLED` and `codeRemediationStrategy=DISABLED` are fixed
+   adapter invariants. Reject caller overrides. No endpoint probing/pentesting
+   or fix PR creation. PR-triggered snapshot review is labeled `full_snapshot`,
+   not diff-only; subset review reports the selected files and exclusions.
+6. Bound invocation requests, polls, wall-clock deadline, concurrency and provider
+   attempts. Admission requires an authorized cost ceiling and fresh estimate or
+   explicit policy permission for unknown cost. AWS billing need not support a
+   hard in-flight cap: stopping local polling does not stop provider charges.
+   Record estimate, observed charge or unknown separately and reserve cleanup time.
+7. Cancellation support is discovered per capability. Unsupported or unconfirmed
+   cancel remains remote unknown/running; do not fabricate success. Collect all
+   pages after provider completion, recording page completeness and partial errors.
+
+## Results, triage and Context
+
+Results preserve run/native job/source/config/manifest revisions, adapter/model
+version, observation time, native finding identity, provider severity, location,
+candidate claim, citations, assumptions, mitigation, coverage and uncertainty.
+`candidate`, `supported`, `contradicted`, `unverified` validation is separate from
+human triage (`open`, `accepted_risk`, `false_positive`, `resolved`). Threats are
+not confirmed vulnerabilities. Normalization reuses nightly field handling but
+adds tenant/Product/Project/run scoping; native IDs remain primary identity.
+
+Comparisons require compatible capability, provider/rule version, repository native
+identity, source selection and completed coverage. Changed/unscanned files produce
+`incomparable` or `partial`, never “fixed.” Zero findings only describes completed
+submitted coverage; an independent known-control check is required for live
+qualification. Results survive publication failure and remain readable subject
+to current authorization.
+
+The [contribution schema](../contracts/v1/schemas.json) is an L5 producer envelope,
+not a replacement for Context's snapshot schema. SA11 and #8149 agree the concrete
+consumer endpoint/receipt before integration; the exact proposed interface is
+in [peer contracts](../contracts/v1/peer-contracts.md). Submit idempotently by
+`tenant/result/version/destination/schema`, preserve producer/source IDs, scope,
+classification, visibility, candidate status, causal origin and evidence refs.
+The consumer returns durable receipt ID, admitted schema, record IDs and revision;
+transport 200 without that receipt is not `published`.
+
+Invalidation uses a monotonic source-access watermark and original contribution
+identity; Context acknowledgments must cover affected derived records and reads.
+Until consumer invalidation is available, no publication of revocable private
+source content is enabled. Producer retries publication/invalidation from SQL;
+it never re-runs the assessment. A later authorized Context/Door query must return
+the attributable contribution (and omit it after revocation) to satisfy EC-07.
+The existing Context Door alone is not proof of this contract. Insights #7295
+requires its own admitted event adapter; never label findings as passed tests.
+The inspected Context snapshot v1 record enum does not include Security findings;
+its `contribution` means business Initiative × Product × Project, not this producer
+payload. #8149 must admit a versioned security-assessment/claim representation
+without coercing evidence into that business record. Until then return unavailable.
+
+## Events and ordering
+
+SA09 adapters all call the same admission function: authenticated PR open/update,
+selected document/security-strategy revision, configured schedule and manual.
+Native source event IDs plus trigger identity are durable semantic dedup keys;
+config version and exact source pins are preserved in the admission receipt.
+Schedule identity is trigger ID + scheduled UTC instant, not arrival time.
+Retain source cursors/order only where provider-defined; otherwise re-read exact
+revision and store an explicit incomparable ordering marker.
+
+V1 defaults to no coalescing. Optional configured debounce may replace only
+not-yet-admitted events from the same trigger/source; retain all receipts and
+`superseded_by`. Never alter an admitted PR base/head or silently drop required
+scope. Disabled/revoked policies fence future effects. Profile changes refresh
+configuration only; an assessment requires an enabled matching policy and grant.
+Unavailable connector revision feeds remain unavailable; use explicitly enabled
+bounded revision reconciliation through existing scheduling, not an invented
+universal document webhook. Ignore own Context causal lineage to prevent loops.
+
+## Deployment and compatibility
+
+See [the entry-by-entry change matrix](audit.md#deployment-change-matrix) and
+[SA15 backlog](backlog.md#sa15-deployment). Proposed L5 infrastructure is a child
+Terraform module sourced by gateway infra, not gateway-owned resource definitions.
+It owns worker/relay functions, SQS/DLQ, EventBridge repair rule, roles, alarms,
+artifact prefix grants, VPC/subnet/DB connectivity and private API/broker egress.
+Keep admissions disabled by default. Provider setup is **not** infrastructure deployment.
+
+Build one wheel once, record SHA-256 and dependency lock; stage that exact wheel
+into gateway's existing module-local Docker context and the Lambda artifact.
+Do not change every build to repository-root context. CI must test isolated wheel
+installation outside the checkout for both consumers, include migrations/contracts,
+and prove an L5-only diff selects backend/worker/migration release paths. SDK pin
+compatibility is tested independently for both packages. Workers can use a
+container artifact if qualified source packaging exceeds ZIP limits; SA15 must
+freeze the selected packaging before rollout, not improvise a runtime download.
+V1 preferred worker packaging is a ZIP plus locked dependencies and the shared wheel.
+Keep Security SDK dependencies in the wheel's worker-only `security` extra;
+gateway imports API/core without eagerly importing provider adapters. This avoids
+forcing the spike's boto3 candidate over the gateway's different existing pin.
+Both consume the same L5 wheel digest with separately recorded host/worker locks;
+SA07/SA08 qualify the worker SDK pair and SA15 tests both installation layouts.
+
+Rollout order: (1) contract/host authorization support with flag off; (2) additive
+L5 migrations; (3) manual reviewed infra apply; (4) deploy same-digest workers/relay
+with dispatch disabled and verify identity/imports; (5) gateway/CLI and separate
+frontend/MCP host publication; (6) synthetic recovery qualification; (7) explicit
+current target/delegation/budget checks; (8) enable one fixture and run SA16.
+Follow the existing deployment guide and protected target authority. No main-only
+live evaluation is a precondition for reviewing its enabling code PR.
+
+Rollback: disable admissions/triggers first; preserve leases/receipts, observe or
+cancel authorized remote work, drain/retain owed work, then roll back to a reader
+compatible with additive tables and queue schema v1. Keep compatible repair and
+publication consumers running. Do not drop tables while work/results remain or
+delete linked provider assets. Destructive schema contraction is a separately
+reviewed later migration after retention/drain; code revert alone is not data rollback.
+
+## Prerequisites and completion
+
+| Prerequisite | Owner and affected phase |
+|---|---|
+| Actual review approval and canonical accepted revision | PranavSharma1000 + normal repository reviewer; design acceptance, not claimed here. |
+| Real Module/Feature registry IDs | SA01 + PranavSharma1000 before implementation dispatch. No authoritative L5 registration was found in source; live registry was not queried. Directory names are not IDs. |
+| Product delegated reads/current visibility and broker verifier | SA02 with #8148/#7245 owners; host integration before real setup/run. |
+| Profile configuration handoff source reference | SA03 + #8141 owner; link integration. Save must still work with pending handoff. |
+| Security SDK/eligibility/source registration and cancellation qualification | SA04/SA07/SA08; before affected provider capability is enabled. Code-review source access remains unproven. |
+| Context consumer receipt/read/invalidation endpoint | SA11 + #8149 owner; publication/private reuse and EC-07. Frozen producer fixtures permit independent work. |
+| Selected hosting/provider targets, role grants, fixture owner, limits and current spend authority | SA15/SA16 + integrator; live deployment/assessment only, private configuration. |
+
+The [backlog](backlog.md) and [verification plan](verification.md) map every story
+and EC-01–09. The design review can complete before live prerequisites; the
+implementation epic cannot. Security live success does not accept DevOps,
+Well-Architected, FinOps or Transform in the parent L5 epic.

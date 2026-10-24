@@ -1,0 +1,109 @@
+# Consistency and verification record
+
+This design is a proposal. Offline checks establish document/contract consistency,
+not provider acceptance, implementation completeness or live deployment. The
+governing source baseline is recorded in [the audit](audit.md); actual review and
+publication evidence is recorded after the design commit is published.
+
+## Cross-story consistency review
+
+| Contradiction or ambiguity | Resolution and affected slices |
+|---|---|
+| Pinning in worker versus at admission | SA05 resolves immutable identities before acceptance; SA06 only materializes/hashes those identities and seals the manifest before provider effects. |
+| Setup requires ready binding | Setup operation has optional binding ID and its own lifecycle; SA04 can create/check before run eligibility. SA06 provides generic bounded execution. |
+| MCP narrower than CLI/binding lifecycle | SA14 covers the full operation matrix, including update/suspend/resume/unlink/cleanup, reconcile/triage and publication recovery. |
+| Proposed MCP names and run IDs conflict with existing host guards | Use existing `l5___snake_case` namespace convention and `assessment_ref` target parameter; keep the global authority-argument rejection intact. |
+| Completion versus publication | SA10 stores result and SA11 publication intent atomically; retry never repeats assessment. |
+| Persistent spaces versus run cleanup | SA04 owns persistent assets; run cancellation never deletes them; separate owned-only cleanup requires authorization/readback. |
+| Gateway filters versus new module | SA15 updates both workflow trigger filters and internal change detection, wheel staging, migration search and explicit Lambda jobs. |
+| Profile reference versus duplicate Product storage | SA03 stores immutable references/provenance and conditional handoff; SA02 is the sole delegated Product API boundary. No direct Profile SQL. |
+| Human attribution versus service authority | SA02 requires registered verified service identity and current scope/operation delegation; root-human IDs do not grant access. |
+| Scope history versus current revocation | All slices recheck current source/visibility for reads and effects, including aggregate/artifact/Context paths. |
+| Document spike success versus code-review source failure | SA07 starts from reported document proof; SA04/SA08 must qualify source access. Neither open PR is assumed merged. |
+| Claiming exactly-once despite uncertain native response | SQL dedup gives semantic admission, not provider omniscience. Unknown submits stay blocked from new starts until reconciled. |
+| Shared L5 epic versus Security completion | #8150 references the reusable design but keeps other service deliverables and acceptance open. |
+| Review-ready design versus live-only evaluation | Pre-merge contracts/fixtures do not require paid/live checks; SA15/SA16 retain deployment/live rows and incomplete prerequisites. |
+
+## Acceptance coverage
+
+| Epic criterion | Existing story acceptance / scenarios | Required independent verification |
+|---|---|---|
+| EC-01 configuration | SA01 AC-01–03; SA03 AC-01–03 / corresponding SCN-01–03 | Real API/version readback, stale edit race, zero provider calls on save/refresh; contract fixture validation. |
+| EC-02 scope and binding | SA02/SA04 AC-01–03 / SCN-01–03 | Two-tenant/Product denial, current service/human rights, native linked/owned resource readback and lost-create reconciliation. |
+| EC-03 execution/recovery | SA05/SA06/SA09 AC-01–03 / SCN-01–03 | SQL transaction faults, real SQS redelivery/ack loss, failed repair tick, source order, deadline/revoke/cancel and no second native job. |
+| EC-04 threat model | SA07 AC-01–03; SA16 AC-02 / corresponding scenarios | Real native job plus exact consumed documents and independent claim rubric. |
+| EC-05 static review | SA08 AC-01–03; SA16 AC-02 / corresponding scenarios | Exact ZIP/manifest, native job/source consumption, both static-only mode fields, complete/partial coverage and independent controls. |
+| EC-06 findings | SA10 AC-01–03 / SCN-01–03 | Native IDs/uncertainty, current list/count/artifact visibility, human triage history and compatible comparison or explicit incomparable result. |
+| EC-07 Context reuse | SA11 AC-01–03; SA16 AC-04 / corresponding scenarios | Stored result survives failure; durable consumer receipt; later authorized agent retrieval and revocation invalidation, without duplicate provider work. |
+| EC-08 clients | SA12/SA13/SA14 AC-01–03; SA16 AC-01 / corresponding scenarios | Served UI, installed CLI and actual MCP discovery/dispatch read the same revisions; stale-client conflicts and replay recover original receipt. |
+| EC-09 delivery | SA15 AC-01–03; SA16 AC-03 / corresponding scenarios | L5-only release selection, same wheel digest, queued Lambda invocation, rollback/repair, effective privilege rejection and owned-only cleanup. |
+
+All original issue AC/SCN identities remain authoritative; this table groups them,
+not renumbers them. Every attempt must retain source/package/schema revisions,
+fixture identity, selected scope, input hashes, outcome and evidence. Keep private
+deployment identities and raw evidence out of this public repository.
+
+## Test boundaries
+
+1. **Design/offline:** strict JSON Schema and OpenAPI validation, valid/invalid
+   examples, client matrix parity, link/anchor checks, deterministic inventory,
+   six-section issue-format checks and identity preservation. Cross-scope/state
+   fixtures are specification examples, not tests of real handlers.
+2. **Module pre-merge:** use deterministic clock, isolated tenant/Product data,
+   controlled transport faults, fixed source bytes and recorded native mock pages.
+   Independent assertions inspect stored versions/work/receipts and provider call
+   counts, rather than comparing two serializers from the same implementation.
+3. **Host pre-merge:** exercise real auth/router/broker boundaries and installer/tool
+   transports; SQL rollback/lease races; artifact revocation and Profile compatibility.
+   Build/import the wheel outside the checkout in gateway and Lambda layouts.
+4. **Live SA15/SA16:** explicitly authorized private fixtures and spend/time/attempt
+   limits; real queue/provider/source readback; all findings if fewer than three,
+   otherwise at least three independently assessed; cleanup and retained resources
+   listed. A mock, source inspection or successful deployment workflow is not this proof.
+
+## Reproduction
+
+From `/work/repo` (or the checkout root), Python 3.12+:
+
+```sh
+python3 -m venv /tmp/l5-design-venv
+/tmp/l5-design-venv/bin/pip install PyYAML jsonschema openapi-spec-validator
+/tmp/l5-design-venv/bin/python modules/L5-services/docs/audit_inventory.py --check
+/tmp/l5-design-venv/bin/python modules/L5-services/contracts/v1/validate.py
+python3 scripts/check-public-docs.py
+git diff --check
+```
+
+The inventory requires the pinned main Git object. Run the existing issue checker
+against each prepared/current body with
+`python3 modules/insights/authoring/validate_issue.py BODY --stage draft`.
+Draft is the truthful authoring stage while registry mappings/live prerequisites
+are unresolved; a ready **design PR** does not imply dispatch-ready implementation
+issues. Verify native parent links separately using GitHub's sub-issue API.
+
+## Execution record
+
+Pre-publication checks completed in `/work/repo`:
+
+- 58 JSON Schema definitions, OpenAPI 3.1 and 29 API/MCP operation mappings pass.
+- Nine positive/negative schema fixtures and 15 specification scenarios pass;
+  these are not real-handler/provider tests.
+- 32 local Markdown links/anchors pass; 47 inline baseline source paths and all
+  13 changed paths in the two pinned spike PR heads were checked separately.
+- Full pinned-tree inventory regeneration matches: 12,019 artifacts, 2,651 entry
+  artifacts, 155 workflows, 148 migrations and 2,004 Terraform declarations.
+- Repository public-doc checker passes (1,686 files, zero findings). Its default
+  scope excludes this module, so the contract validator additionally applies the
+  same pattern scanner to all 22 L5 artifact files; zero findings.
+- All 18 proposed issue bodies pass draft-format/8 KiB checks; original Validation
+  sections and acceptance/scenario identities are preserved. Native child and
+  parent-epic relationships were independently read from GitHub.
+- Reading main's branch-protection configuration returned HTTP 403, “Resource not
+  accessible by integration.” This limits visibility into repository review rules;
+  it does not authorize bypass. The PR remains subject to normal review/checks.
+
+Publication/readback evidence is added after execution. No deployment, runtime
+implementation tests, paid provider run or Context reuse is claimed. Normal design
+approval, registry mapping, delegated service/broker integration, native code
+source access, Context receipt/read/invalidation and private live targets remain
+with the owners listed in the architecture.
