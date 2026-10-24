@@ -28,7 +28,7 @@ def test_catalog_migration_extends_single_head():
     [
         ("114_catalog_portfolios", "Catalog history and receipts must be retained on rollback"),
         ("119_metering_binding_fence", "Metering identity and membership fences must survive rollback"),
-        ("head", "Retain legacy migration decisions and expanded schema during rollback"),
+        ("head", "Retain adapter activation and group generation during rollback"),
     ],
 )
 def test_catalog_postgres_upgrade_and_rollback_retention(pg_url, target_revision, barrier):

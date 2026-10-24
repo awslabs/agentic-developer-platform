@@ -14,13 +14,14 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from starlette.concurrency import run_in_threadpool
 
 from src.shared.database import get_session_factory
+from src.shared.identity.oauth_grant_worker import process_revocation_once
 from src.shared.identity.oauth_setup import atlassian_mcp_config, get_oauth_setup
 from src.shared.identity.oauth_setup_store import claim_due_setup, has_setup_lease, retire_setup, retry_setup
 from src.shared.models.oauth_setup import OAuthRecoveryJob, OAuthSetupState
 
 
 async def process_setup_once(
-    sessions: async_sessionmaker[AsyncSession], *, setup, owner: str, now: datetime, clock: Callable[[], datetime] | None = None
+    sessions: async_sessionmaker[AsyncSession], *, setup=None, owner: str, now: datetime, clock: Callable[[], datetime] | None = None
 ) -> str:
     clock = clock or (lambda: datetime.now(UTC))
     async with sessions() as db:
@@ -38,6 +39,7 @@ async def process_setup_once(
                 async with repair.begin():
                     await retry_setup(repair, job_id=job_id, owner=owner, now=clock(), category="uncertain")
             return "blocked"
+    setup = setup if setup is not None else get_oauth_setup()
 
     async def check_lease() -> None:
         async with sessions() as db:
@@ -88,11 +90,14 @@ async def process_setup_once(
 
 async def _run() -> str:
     owner = f"{socket.gethostname()}-{secrets.token_hex(8)}"
-    return await process_setup_once(get_session_factory(), setup=get_oauth_setup(), owner=owner, now=datetime.now(UTC))
+    result = await process_setup_once(get_session_factory(), owner=owner, now=datetime.now(UTC))
+    if result != "idle":
+        return result
+    return await process_revocation_once(get_session_factory(), owner=owner, now=datetime.now(UTC))
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Reconcile one due Atlassian MCP setup job")
+    parser = argparse.ArgumentParser(description="Reconcile one due Atlassian MCP setup or grant job")
     parser.add_argument("--once", action="store_true", required=True)
     parser.parse_args()
     print(json.dumps({"status": asyncio.run(_run())}))

@@ -6,7 +6,7 @@ Issue #134: Vault Phase 1 — schema + secret-store substrate
 from datetime import datetime
 from enum import StrEnum
 
-from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Index, Integer, String, false
+from sqlalchemy import JSON, Boolean, CheckConstraint, DateTime, ForeignKey, Index, Integer, String, false
 from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
 
 from src.shared.identity.providers import SUPPORTED_PROVIDERS, IdentityProvider
@@ -478,6 +478,9 @@ class OAuthConnectionAttempt(Base, TenantMixin):
     requested_scopes: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
     connection_snapshot: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    identity_completion_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    identity_completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    superseded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
@@ -494,13 +497,27 @@ class OAuthConnectionBinding(Base, TenantMixin):
     provider_account_id: Mapped[str] = mapped_column(String(255), nullable=False)
     observed_scopes: Mapped[list[str]] = mapped_column(JSON, nullable=False)
     observed_resources: Mapped[list[dict] | None] = mapped_column(JSON, nullable=True)
+    selected_site_id: Mapped[str | None] = mapped_column(String(512), nullable=True)
     verified_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
 class OAuthToolReceipt(Base):
-    """Durable one-use identity-bound vendor dispatch receipt."""
+    """Durable one-use vendor receipt or short-lived adapter admission."""
 
     __tablename__ = "oauth_tool_receipts"
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    authorization: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class ToolAdapterActivation(Base):
+    """Durable release fence; absent groups never authorize tool execution."""
+
+    __tablename__ = "tool_adapter_activations"
+    __table_args__ = (CheckConstraint("status IN ('legacy','fenced','active')", name="ck_tool_adapter_activation_status"),)
+
+    group: Mapped[str] = mapped_column(String(64), primary_key=True)
+    status: Mapped[str] = mapped_column(String(16), nullable=False)
+    release: Mapped[dict] = mapped_column(JSON, nullable=False)

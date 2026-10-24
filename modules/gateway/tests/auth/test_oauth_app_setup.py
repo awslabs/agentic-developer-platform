@@ -245,7 +245,7 @@ def test_atlassian_automatic_setup_retains_single_provider_after_restart(mcp_reg
 
 
 @pytest.mark.asyncio
-async def test_atlassian_admin_readiness_isolated_role_policy_and_forged_callback(mcp_http_matrix, record_property):
+async def test_atlassian_admin_readiness_isolated_role_policy_and_forged_callback(mcp_http_matrix, record_property, monkeypatch):
     client, actors, actor_state, policy_state, _, ledger_path = mcp_http_matrix
     status_path = "/auth/connections/atlassian-mcp/status"
     prepare_path = "/admin/connections/atlassian-mcp/prepare"
@@ -266,13 +266,33 @@ async def test_atlassian_admin_readiness_isolated_role_policy_and_forged_callbac
     }
     blocked_status = client.post(prepare_path).status_code
     assert blocked_status == 403
-    callback_statuses = []
-    for request in (
-        client.get("/auth/connections/atlassian-mcp/return?code=forged&state=forged"),
-        client.post("/auth/connections/atlassian-mcp/return", json={"state": "forged", "code": "forged"}),
-    ):
-        assert request.status_code == 404
-        callback_statuses.append(request.status_code)
+    # Browser return is navigation only. Inspect the first response: following
+    # the redirect would hide it behind this fixture's missing settings page.
+    forbidden = MagicMock(side_effect=AssertionError("Browser return accessed a consent/provider dependency"))
+    for dependency in (get_db, atlassian_mcp_routes.get_identity_client, atlassian_mcp_routes.get_oauth_setup):
+        client.app.dependency_overrides[dependency] = forbidden
+    monkeypatch.setattr(atlassian_mcp_routes, "observe_connection", forbidden)
+    sentinel = "forged-callback-value-must-not-be-echoed"
+    callback_responses = [
+        client.get(
+            "/auth/connections/atlassian-mcp/return",
+            params={"code": sentinel, "state": sentinel, "redirect_uri": "https://example.invalid/" + sentinel},
+            follow_redirects=False,
+        ),
+        client.get(
+            "/auth/connections/atlassian-mcp/return",
+            params={"error": sentinel, "error_description": sentinel},
+            follow_redirects=False,
+        ),
+        client.post("/auth/connections/atlassian-mcp/return", json={"state": sentinel, "code": sentinel}, follow_redirects=False),
+    ]
+    callback_statuses = [response.status_code for response in callback_responses]
+    callback_locations = [response.headers.get("location") for response in callback_responses]
+    callback_payload_reflected = any(sentinel in response.text + str(response.headers) for response in callback_responses)
+    assert callback_statuses == [303, 303, 405]
+    assert callback_locations == ["/settings/connections?oauth_consent=returned", "/settings/connections?oauth_consent=error", None]
+    assert callback_payload_reflected is False
+    forbidden.assert_not_called()
     assert "fixture-user-token-sentinel" not in blocked.text
     assert "fixture-user-token-sentinel" not in json.dumps(json.loads(ledger_path.read_text()))
     assert len(json.loads(ledger_path.read_text())) == 1
@@ -284,6 +304,9 @@ async def test_atlassian_admin_readiness_isolated_role_policy_and_forged_callbac
                 "blocked_status": blocked_status,
                 "policy": blocked.json(),
                 "callback_statuses": callback_statuses,
+                "callback_locations": callback_locations,
+                "callback_payload_reflected": callback_payload_reflected,
+                "callback_effect_calls": forbidden.call_count,
                 "provider_registrations": len(json.loads(ledger_path.read_text())),
             }
         ),

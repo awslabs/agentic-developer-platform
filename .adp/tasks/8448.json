@@ -1,0 +1,886 @@
+{
+  "version": 2,
+  "issue": 8448,
+  "updated_at": "2026-10-24T06:39:55.431Z",
+  "node_address": "atlassian-adapters-8445-parallel/epic-8445/w04-identity/story-8448",
+  "flow_id": "902b4409-f0a6-4b16-82ce-bd878cc45ad3",
+  "plan": [
+    {
+      "id": "connection",
+      "title": "Give each user one connection to their chosen Atlassian site",
+      "status": "blocked",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-t-live",
+        "AC-01-t2",
+        "AC-01-c2",
+        "AC-01-t3"
+      ],
+      "completed": 6,
+      "total": 7
+    },
+    {
+      "id": "authority",
+      "title": "Reject substituted, stale or repeated tool authority",
+      "status": "blocked",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-c-wire",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3",
+        "R2-c1",
+        "R2-t1"
+      ],
+      "completed": 3,
+      "total": 7
+    },
+    {
+      "id": "refresh",
+      "title": "Keep valid grants usable without losing connection ownership",
+      "status": "blocked",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-c2",
+        "AC-03-t1",
+        "AC-03-t-live",
+        "AC-03-t2",
+        "R1-c1",
+        "R1-t1"
+      ],
+      "completed": 6,
+      "total": 7
+    },
+    {
+      "id": "disconnect",
+      "title": "Stop access immediately and recover unfinished revocation",
+      "status": "blocked",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-c2",
+        "AC-04-t1",
+        "AC-04-t2",
+        "AC-04-t-live"
+      ],
+      "completed": 4,
+      "total": 5
+    },
+    {
+      "id": "scenarios",
+      "title": "Demonstrate the lifecycle through production entry points",
+      "status": "done",
+      "taskIds": [
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "SCN-03-c1",
+        "SCN-03-t1",
+        "SCN-04-c1",
+        "SCN-04-t1"
+      ],
+      "completed": 8,
+      "total": 8
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Complete owner-bound consent and persist one metadata-only v2 connection",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained.",
+      "planStep": {
+        "id": "connection",
+        "title": "Give each user one connection to their chosen Atlassian site"
+      },
+      "commits": [
+        "a89612c",
+        "df53a37"
+      ],
+      "started_at": "2026-10-24T03:24:19.471Z",
+      "finished_at": "2026-10-24T03:32:07.232Z",
+      "run_id": "orch:16772dca-81f9-572a-95d7-1570c2e6706e",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Connect completed core attempts to adapter provider observations",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior controlled verification retained; live compatibility remains unverified.",
+      "planStep": {
+        "id": "connection",
+        "title": "Give each user one connection to their chosen Atlassian site"
+      },
+      "commits": [
+        "2f816ed",
+        "8b6ada1"
+      ],
+      "started_at": "2026-10-24T03:32:07.232Z",
+      "finished_at": "2026-10-24T03:46:29.664Z",
+      "run_id": "orch:16772dca-81f9-572a-95d7-1570c2e6706e",
+      "attempt": 1,
+      "checkpoint_note": "Prior controlled verification retained; live compatibility remains unverified."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run owner/site consent route fixture for core metadata binding",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [],
+      "note": "Prior passing result retained; not rerun this pass.",
+      "planStep": {
+        "id": "connection",
+        "title": "Give each user one connection to their chosen Atlassian site"
+      },
+      "commits": [
+        "d2bbb13"
+      ],
+      "started_at": "2026-10-24T03:32:07.232Z",
+      "finished_at": "2026-10-24T03:32:07.232Z",
+      "run_id": "orch:16772dca-81f9-572a-95d7-1570c2e6706e",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing result retained; not rerun this pass."
+    },
+    {
+      "id": "AC-01-t-live",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Verify consenting user, provider oracle and token-sentinel evidence on deployed target",
+      "status": "blocked",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "#8454 owns live acceptance after #8453 deployment; not performed.",
+      "planStep": {
+        "id": "connection",
+        "title": "Give each user one connection to their chosen Atlassian site"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "#8454 owns live acceptance after #8453 deployment; not performed."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Authorize only current owner, purpose, binding and active release generation",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; callback evidence incompatibility is recorded separately.",
+      "planStep": {
+        "id": "authority",
+        "title": "Reject substituted, stale or repeated tool authority"
+      },
+      "commits": [
+        "07b843f"
+      ],
+      "started_at": "2026-10-24T03:46:29.664Z",
+      "finished_at": "2026-10-24T04:11:50.037Z",
+      "run_id": "orch:16772dca-81f9-572a-95d7-1570c2e6706e",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; callback evidence incompatibility is recorded separately."
+    },
+    {
+      "id": "AC-02-c-wire",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Wire one-time dispatch receipts and activation fences into adapter and legacy paths",
+      "status": "blocked",
+      "covers": [],
+      "files": [],
+      "note": "#8449 owns the absent vendor-tool execution route; final receipt consumption is not coupled to a provider effect.",
+      "planStep": {
+        "id": "authority",
+        "title": "Reject substituted, stale or repeated tool authority"
+      },
+      "commits": [
+        "004254f"
+      ],
+      "started_at": "2026-10-24T04:11:50.037Z",
+      "finished_at": null,
+      "run_id": "orch:16772dca-81f9-572a-95d7-1570c2e6706e",
+      "attempt": 1,
+      "checkpoint_note": "#8449 owns the absent vendor-tool execution route; final receipt consumption is not coupled to a provider effect."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run service-route role, purpose, contract, owner and site denial matrix",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Prior core authority passing result retained.",
+      "planStep": {
+        "id": "authority",
+        "title": "Reject substituted, stale or repeated tool authority"
+      },
+      "commits": [
+        "b4c18d1"
+      ],
+      "started_at": "2026-10-24T04:11:50.037Z",
+      "finished_at": "2026-10-24T04:11:50.037Z",
+      "run_id": "orch:16772dca-81f9-572a-95d7-1570c2e6706e",
+      "attempt": 1,
+      "checkpoint_note": "Prior core authority passing result retained."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Reject changed callback owner/site without Identity or provider calls",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Prior connection callback-denial passing result retained. The separate setup/foundation test mismatch remains open.",
+      "planStep": {
+        "id": "authority",
+        "title": "Reject substituted, stale or repeated tool authority"
+      },
+      "commits": [
+        "26615fc"
+      ],
+      "started_at": "2026-10-24T04:33:04.975Z",
+      "finished_at": "2026-10-24T04:35:08.969Z",
+      "run_id": "orch:16772dca-81f9-572a-95d7-1570c2e6706e",
+      "attempt": 1,
+      "checkpoint_note": "Prior connection callback-denial passing result retained. The separate setup/foundation test mismatch remains open."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Reject fenced generations and reused admissions on both dispatch paths",
+      "status": "blocked",
+      "covers": [
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "Prior core/legacy results retained; final adapter pre-effect verification depends on #8449.",
+      "planStep": {
+        "id": "authority",
+        "title": "Reject substituted, stale or repeated tool authority"
+      },
+      "commits": [
+        "0ca7380"
+      ],
+      "started_at": "2026-10-24T04:27:15.769Z",
+      "finished_at": null,
+      "run_id": "orch:16772dca-81f9-572a-95d7-1570c2e6706e",
+      "attempt": 1,
+      "checkpoint_note": "Prior core/legacy results retained; final adapter pre-effect verification depends on #8449."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Retrieve access through Identity only after current admission",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; vendor-tool integration remains with #8449.",
+      "planStep": {
+        "id": "refresh",
+        "title": "Keep valid grants usable without losing connection ownership"
+      },
+      "commits": [
+        "c30bf3f"
+      ],
+      "started_at": "2026-10-24T04:35:08.969Z",
+      "finished_at": "2026-10-24T04:39:12.411Z",
+      "run_id": "orch:16772dca-81f9-572a-95d7-1570c2e6706e",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; vendor-tool integration remains with #8449."
+    },
+    {
+      "id": "AC-03-c2",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Fence late completion and reconnect against newer binding generations",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior PostgreSQL fresh/resumed observation verification retained.",
+      "planStep": {
+        "id": "refresh",
+        "title": "Keep valid grants usable without losing connection ownership"
+      },
+      "commits": [
+        "a1782d2"
+      ],
+      "started_at": "2026-10-24T04:39:12.411Z",
+      "finished_at": "2026-10-24T04:49:16.445Z",
+      "run_id": "orch:16772dca-81f9-572a-95d7-1570c2e6706e",
+      "attempt": 1,
+      "checkpoint_note": "Prior PostgreSQL fresh/resumed observation verification retained."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run admitted Identity retrieval and invalid-grant fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Prior passing result with synthetic transports retained.",
+      "planStep": {
+        "id": "refresh",
+        "title": "Keep valid grants usable without losing connection ownership"
+      },
+      "commits": [
+        "9946047"
+      ],
+      "started_at": "2026-10-24T04:39:12.411Z",
+      "finished_at": "2026-10-24T04:39:12.411Z",
+      "run_id": "orch:16772dca-81f9-572a-95d7-1570c2e6706e",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing result with synthetic transports retained."
+    },
+    {
+      "id": "AC-03-t-live",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Prove managed refresh and provider effect with live Identity grant",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "#8446/#8454 own live managed-refresh proof; not performed.",
+      "planStep": {
+        "id": "refresh",
+        "title": "Keep valid grants usable without losing connection ownership"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "#8446/#8454 own live managed-refresh proof; not performed."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Fence disconnected connections before returning local success",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained.",
+      "planStep": {
+        "id": "disconnect",
+        "title": "Stop access immediately and recover unfinished revocation"
+      },
+      "commits": [
+        "254b625"
+      ],
+      "started_at": "2026-10-24T04:49:16.445Z",
+      "finished_at": "2026-10-24T04:55:11.568Z",
+      "run_id": "orch:16772dca-81f9-572a-95d7-1570c2e6706e",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained."
+    },
+    {
+      "id": "AC-04-c2",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Persist revocation retries and preserve legacy binding on cancelled migration",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; unsupported production revocation jobs remain pending.",
+      "planStep": {
+        "id": "disconnect",
+        "title": "Stop access immediately and recover unfinished revocation"
+      },
+      "commits": [
+        "9f822d6"
+      ],
+      "started_at": "2026-10-24T04:55:11.568Z",
+      "finished_at": "2026-10-24T05:00:56.053Z",
+      "run_id": "orch:16772dca-81f9-572a-95d7-1570c2e6706e",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; unsupported production revocation jobs remain pending."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run outage/restart revocation ledger and migration fixtures",
+      "status": "done",
+      "covers": [
+        "AC-04-c1",
+        "AC-04-c2"
+      ],
+      "files": [],
+      "note": "Prior controlled passing results retained; provider effects were substituted.",
+      "planStep": {
+        "id": "disconnect",
+        "title": "Stop access immediately and recover unfinished revocation"
+      },
+      "commits": [
+        "d51ac9b"
+      ],
+      "started_at": "2026-10-24T05:00:56.053Z",
+      "finished_at": "2026-10-24T05:00:56.053Z",
+      "run_id": "orch:16772dca-81f9-572a-95d7-1570c2e6706e",
+      "attempt": 1,
+      "checkpoint_note": "Prior controlled passing results retained; provider effects were substituted."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Reject fresh calls after reported disconnect despite provider outage",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [],
+      "note": "Prior controlled passing result retained.",
+      "planStep": {
+        "id": "disconnect",
+        "title": "Stop access immediately and recover unfinished revocation"
+      },
+      "commits": [
+        "09a72fc"
+      ],
+      "started_at": "2026-10-24T04:55:11.568Z",
+      "finished_at": "2026-10-24T04:55:11.568Z",
+      "run_id": "orch:16772dca-81f9-572a-95d7-1570c2e6706e",
+      "attempt": 1,
+      "checkpoint_note": "Prior controlled passing result retained."
+    },
+    {
+      "id": "AC-04-t-live",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Confirm provider-side revocation, expiry lag and retries on deployed target",
+      "status": "blocked",
+      "covers": [
+        "AC-04-c2"
+      ],
+      "files": [],
+      "note": "#8454 owns provider-side acceptance; exact-grant semantics and effects remain unproven.",
+      "planStep": {
+        "id": "disconnect",
+        "title": "Stop access immediately and recover unfinished revocation"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "#8454 owns provider-side acceptance; exact-grant semantics and effects remain unproven."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Expose start, complete and site selection through the connection API",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/auth/atlassian_mcp_routes.py"
+      ],
+      "note": "Prior completion retained.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Demonstrate the lifecycle through production entry points"
+      },
+      "commits": [
+        "1d430cb"
+      ],
+      "started_at": "2026-10-24T05:00:56.053Z",
+      "finished_at": "2026-10-24T05:05:36.545Z",
+      "run_id": "orch:16772dca-81f9-572a-95d7-1570c2e6706e",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run two-site isolated-user consent integration scenario",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/auth/test_connections_routes.py"
+      ],
+      "note": "Prior controlled passing result retained.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Demonstrate the lifecycle through production entry points"
+      },
+      "commits": [
+        "8964a6d"
+      ],
+      "started_at": "2026-10-24T05:05:36.545Z",
+      "finished_at": "2026-10-24T05:05:36.545Z",
+      "run_id": "orch:16772dca-81f9-572a-95d7-1570c2e6706e",
+      "attempt": 1,
+      "checkpoint_note": "Prior controlled passing result retained."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Enforce the same owner and generation policy across real admission routes",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/internal/tool_adapter_authority.py"
+      ],
+      "note": "Prior completion retained.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Demonstrate the lifecycle through production entry points"
+      },
+      "commits": [
+        "c663a43"
+      ],
+      "started_at": "2026-10-24T05:05:36.545Z",
+      "finished_at": "2026-10-24T05:14:13.485Z",
+      "run_id": "orch:16772dca-81f9-572a-95d7-1570c2e6706e",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run two-user callback replay and fenced dispatch route scenario",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/internal/test_tool_adapter_authority.py"
+      ],
+      "note": "Prior controlled passing result retained.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Demonstrate the lifecycle through production entry points"
+      },
+      "commits": [
+        "544500e"
+      ],
+      "started_at": "2026-10-24T05:14:13.485Z",
+      "finished_at": "2026-10-24T05:14:13.485Z",
+      "run_id": "orch:16772dca-81f9-572a-95d7-1570c2e6706e",
+      "attempt": 1,
+      "checkpoint_note": "Prior controlled passing result retained."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Preserve connection generation during concurrent refresh and recovery",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/tools/adapters/tool_adapters/observation.py"
+      ],
+      "note": "Prior completion retained; admission is rechecked after Identity retrieval.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Demonstrate the lifecycle through production entry points"
+      },
+      "commits": [
+        "2b6494b"
+      ],
+      "started_at": "2026-10-24T05:14:13.485Z",
+      "finished_at": "2026-10-24T05:20:08.797Z",
+      "run_id": "orch:16772dca-81f9-572a-95d7-1570c2e6706e",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; admission is rechecked after Identity retrieval."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run refresh/reconnect barrier and forbidden-direct-egress scenario",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "modules/tools/adapters/tests/test_observation.py"
+      ],
+      "note": "Prior synthetic passing result retained; no live refresh proof.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Demonstrate the lifecycle through production entry points"
+      },
+      "commits": [
+        "583c41c"
+      ],
+      "started_at": "2026-10-24T05:20:08.797Z",
+      "finished_at": "2026-10-24T05:20:08.797Z",
+      "run_id": "orch:16772dca-81f9-572a-95d7-1570c2e6706e",
+      "attempt": 1,
+      "checkpoint_note": "Prior synthetic passing result retained; no live refresh proof."
+    },
+    {
+      "id": "SCN-04-c1",
+      "kind": "code",
+      "criterion": "SCN-04",
+      "title": "Recover pending revocations without promoting a cancelled legacy grant",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/shared/identity/oauth_setup_worker.py"
+      ],
+      "note": "Prior completion retained.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Demonstrate the lifecycle through production entry points"
+      },
+      "commits": [
+        "2291ef6"
+      ],
+      "started_at": "2026-10-24T05:20:08.797Z",
+      "finished_at": "2026-10-24T05:25:17.621Z",
+      "run_id": "orch:16772dca-81f9-572a-95d7-1570c2e6706e",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained."
+    },
+    {
+      "id": "SCN-04-t1",
+      "kind": "test",
+      "criterion": "SCN-04",
+      "title": "Run packaged restart, failed repair and cancelled migration scenario",
+      "status": "done",
+      "covers": [
+        "SCN-04-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/migrations/test_136_grant_revocation_worker.py"
+      ],
+      "note": "Prior passing results retained; exact-grant provider effects remain simulated.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Demonstrate the lifecycle through production entry points"
+      },
+      "commits": [
+        "84219b8"
+      ],
+      "started_at": "2026-10-24T05:25:17.621Z",
+      "finished_at": "2026-10-24T05:25:17.621Z",
+      "run_id": "orch:16772dca-81f9-572a-95d7-1570c2e6706e",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing results retained; exact-grant provider effects remain simulated."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run authenticated adapter-observation integration fixture",
+      "status": "done",
+      "covers": [
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Prior controlled passing result retained; external transports were substituted.",
+      "planStep": {
+        "id": "connection",
+        "title": "Give each user one connection to their chosen Atlassian site"
+      },
+      "commits": [
+        "8992b21"
+      ],
+      "started_at": "2026-10-24T03:46:29.664Z",
+      "finished_at": "2026-10-24T03:46:29.664Z",
+      "run_id": "orch:16772dca-81f9-572a-95d7-1570c2e6706e",
+      "attempt": 1,
+      "checkpoint_note": "Prior controlled passing result retained; external transports were substituted."
+    },
+    {
+      "id": "AC-01-c2",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Keep observation signing off the event loop and inside its deadline",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained.",
+      "planStep": {
+        "id": "connection",
+        "title": "Give each user one connection to their chosen Atlassian site"
+      },
+      "commits": [
+        "85c5838"
+      ],
+      "started_at": "2026-10-24T04:33:04.975Z",
+      "finished_at": "2026-10-24T04:33:04.975Z",
+      "run_id": "orch:16772dca-81f9-572a-95d7-1570c2e6706e",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained."
+    },
+    {
+      "id": "AC-01-t3",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run slow-signing nonblocking and deadline-denial observation fixture",
+      "status": "done",
+      "covers": [
+        "AC-01-c2"
+      ],
+      "files": [],
+      "note": "Prior passing result retained; not rerun this pass.",
+      "planStep": {
+        "id": "connection",
+        "title": "Give each user one connection to their chosen Atlassian site"
+      },
+      "commits": [
+        "897368d"
+      ],
+      "started_at": "2026-10-24T04:33:04.975Z",
+      "finished_at": "2026-10-24T04:33:04.975Z",
+      "run_id": "orch:16772dca-81f9-572a-95d7-1570c2e6706e",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing result retained; not rerun this pass."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run concurrent reconnect and failure-recovery fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c2"
+      ],
+      "files": [],
+      "note": "Prior passing result retained; post-commit lost-reply recovery remains unproven.",
+      "planStep": {
+        "id": "refresh",
+        "title": "Keep valid grants usable without losing connection ownership"
+      },
+      "commits": [
+        "5d23f22"
+      ],
+      "started_at": "2026-10-24T04:49:16.445Z",
+      "finished_at": "2026-10-24T04:49:16.445Z",
+      "run_id": "orch:16772dca-81f9-572a-95d7-1570c2e6706e",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing result retained; post-commit lost-reply recovery remains unproven."
+    },
+    {
+      "id": "R1-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Release completed-consent locks before retrying adapter observation",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/auth/atlassian_mcp_routes.py"
+      ],
+      "note": "Prior verification of the published correction retained; no new edit.",
+      "planStep": {
+        "id": "refresh",
+        "title": "Keep valid grants usable without losing connection ownership"
+      },
+      "started_at": "2026-10-24T06:07:55.854Z",
+      "finished_at": "2026-10-24T06:07:55.854Z",
+      "run_id": "63f93027-298d-500a-bfa4-d7cd20f8739f",
+      "attempt": 1,
+      "checkpoint_note": "Prior verification of the published correction retained; no new edit."
+    },
+    {
+      "id": "R1-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Verify resumed observation releases locks without repeating Identity completion",
+      "status": "done",
+      "covers": [
+        "R1-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/auth/test_atlassian_mcp_reconnect_postgres.py"
+      ],
+      "note": "Prior PostgreSQL regression results retained; not rerun this pass.",
+      "planStep": {
+        "id": "refresh",
+        "title": "Keep valid grants usable without losing connection ownership"
+      },
+      "started_at": "2026-10-24T06:07:55.854Z",
+      "finished_at": "2026-10-24T06:07:55.854Z",
+      "run_id": "63f93027-298d-500a-bfa4-d7cd20f8739f",
+      "attempt": 1,
+      "checkpoint_note": "Prior PostgreSQL regression results retained; not rerun this pass."
+    },
+    {
+      "id": "R2-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Align forged-callback evidence with the existing return-route contract",
+      "status": "blocked",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/auth/test_oauth_app_setup.py",
+        "modules/tools/adapters/foundation_contract.py",
+        "modules/tools/adapters/tests/test_foundation.py"
+      ],
+      "note": "Mechanical correction required. Failure reproduced; the evidence reader also rejects actual route statuses. Explicit read-only restriction applies, and the coordinator is preparing the three-file correction separately.",
+      "planStep": {
+        "id": "authority",
+        "title": "Reject substituted, stale or repeated tool authority"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Mechanical correction required. Failure reproduced; the evidence reader also rejects actual route statuses. Explicit read-only restriction applies, and the coordinator is preparing the three-file correction separately."
+    },
+    {
+      "id": "R2-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Verify corrected callback evidence preserves exact responses and prevents consent side effects",
+      "status": "blocked",
+      "covers": [
+        "R2-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/auth/test_oauth_app_setup.py",
+        "modules/tools/adapters/tests/test_foundation.py"
+      ],
+      "note": "Awaiting the coordinated correction. Current gateway test fails; 56 existing foundation tests pass against stale fixtures. Direct route probes confirm 303 fixed redirects, POST 405, no query echo and zero guarded dependency calls, but do not verify an unpublished repair.",
+      "planStep": {
+        "id": "authority",
+        "title": "Reject substituted, stale or repeated tool authority"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Awaiting the coordinated correction. Current gateway test fails; 56 existing foundation tests pass against stale fixtures. Direct route probes confirm 303 fixed redirects, POST 405, no query echo and zero guarded dependency calls, but do not verify an unpublished repair."
+    }
+  ]
+}

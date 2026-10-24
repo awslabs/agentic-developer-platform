@@ -119,6 +119,492 @@ async def test_atlassian_mcp_status_requires_current_human_and_never_changes_set
 
 
 @pytest.mark.asyncio
+async def test_atlassian_mcp_consent_is_isolated_from_legacy_and_requires_observation(api, session, monkeypatch):
+    client, app, identity = api
+    from src.shared.identity.oauth_setup import get_oauth_setup
+
+    setup = MagicMock()
+    setup.settings = SimpleNamespace(
+        oauth_workload_name="adp-tools-dev-oauth-user",
+        atlassian_identity_compatibility_verified=True,
+    )
+    setup.atlassian_mcp_status.return_value = {"status": "ready"}
+    app.dependency_overrides[get_oauth_setup] = lambda: setup
+    monkeypatch.setattr(atlassian_mcp_routes, "read_tenant_policy_observation", AsyncMock(return_value="allowed"))
+    monkeypatch.setattr(
+        atlassian_mcp_routes,
+        "atlassian_mcp_config",
+        lambda settings, secret_store: {"return_url": "https://example.test/api/auth/connections/atlassian-mcp/return", "metadata_sha256": "a" * 64},
+    )
+    legacy = client.post("/auth/connections/oauth/atlassian/start").json()
+    assert client.post("/auth/connections/oauth/return", json={"state": legacy["state"], "session_uri": legacy["session_uri"]}).status_code == 201
+    identity.complete_resource_token_auth.reset_mock()
+    identity.get_resource_oauth2_token.return_value = {
+        "sessionStatus": "IN_PROGRESS",
+        "authorizationUrl": "https://example.test/authorize",
+        "sessionUri": "opaque-session",
+    }
+
+    started = client.post("/auth/connections/atlassian-mcp/start", json={"capability_set": "reads"})
+    assert started.status_code == 200, started.text
+    params = identity.get_resource_oauth2_token.call_args.kwargs
+    assert params["resourceCredentialProviderName"] == "adp-tools-dev-atlassian-mcp-user"
+    assert params["resources"] == ["https://mcp.atlassian.com/v2/mcp"]
+    assert params["resourceOauth2ReturnUrl"].endswith("/atlassian-mcp/return")
+    assert "read:jira-work" not in params["scopes"]
+    assert "write:jira:agent-interface" not in params["scopes"]
+    callback = {"state": started.json()["state"], "session_uri": started.json()["session_uri"]}
+    assert client.post("/auth/connections/atlassian-mcp/complete", json={**callback, "session_uri": "other-session"}).status_code == 403
+    app.dependency_overrides[get_current_user_context] = lambda: caller(user_id="user-bob")
+    assert client.post("/auth/connections/atlassian-mcp/complete", json=callback).status_code == 403
+    app.dependency_overrides[get_current_user_context] = lambda: caller()
+    assert client.post("/auth/connections/atlassian-mcp/complete", json=callback).status_code == 503
+    assert (await session.execute(select(UserCredential).where(UserCredential.service == "atlassian-mcp"))).scalars().all() == []
+    attempt = await session.get(OAuthConnectionAttempt, started.json()["attempt_id"])
+    assert attempt.identity_completed_at is not None and attempt.consumed_at is None
+    identity.complete_resource_token_auth.assert_called_once_with(userIdentifier={"userId": "user-alice"}, sessionUri="opaque-session")
+
+    async def observed(*, attempt, user_id, tenant_id):
+        assert user_id == "user-alice" and tenant_id == "org-acme"
+        assert attempt.state_digest == started.json()["attempt_id"]
+        return SimpleNamespace(
+            attempt_id=attempt.state_digest,
+            config_revision="a" * 64,
+            purpose="connection_observe",
+            provider_user_id="atlassian-user-1",
+            sites=(
+                SimpleNamespace(site_id="site-1", scopes=("read:jira:agent-interface",)),
+                SimpleNamespace(site_id="site-2", scopes=("read:confluence:agent-interface",)),
+            ),
+            granted_scopes=tuple(atlassian_mcp_routes.SCOPES),
+        )
+
+    monkeypatch.setattr(atlassian_mcp_routes, "observe_connection", observed)
+    completed = client.post("/auth/connections/atlassian-mcp/complete", json=callback)
+    assert completed.status_code == 201, completed.text
+    identity.complete_resource_token_auth.assert_called_once()
+    assert completed.json()["provider"] == "agentcore-identity"
+    assert client.post("/auth/connections/atlassian-mcp/complete", json=callback).status_code == 403
+    rows = (await session.execute(select(UserCredential).where(UserCredential.user_id == "user-alice"))).scalars().all()
+    assert {row.service for row in rows} == {"jira", "atlassian-mcp"}
+    binding = await session.get(OAuthConnectionBinding, completed.json()["id"])
+    assert binding.provider_account_id == "atlassian-user-1"
+    assert binding.observed_resources == [
+        {"site_id": "site-1", "scopes": ["read:jira:agent-interface"]},
+        {"site_id": "site-2", "scopes": ["read:confluence:agent-interface"]},
+    ]
+    assert binding.selected_site_id is None
+    chosen = client.post("/auth/connections/atlassian-mcp/select-site", json={"connection_revision": binding.revision, "site_id": "site-2"})
+    assert chosen.status_code == 200, chosen.text
+    assert chosen.json()["selected_site_id"] == "site-2"
+    assert chosen.json()["revision"] != completed.json()["revision"]
+    assert client.get("/auth/connections/atlassian-mcp/status").json()["connection"]["selected_site_id"] == "site-2"
+    app.dependency_overrides[get_current_user_context] = lambda: caller(user_id="user-bob")
+    bob_site = {"connection_revision": chosen.json()["revision"], "site_id": "site-2"}
+    assert client.post("/auth/connections/atlassian-mcp/select-site", json=bob_site).status_code == 403
+    app.dependency_overrides[get_current_user_context] = lambda: caller()
+    stale = {"connection_revision": completed.json()["revision"], "site_id": "site-1"}
+    unknown = {"connection_revision": chosen.json()["revision"], "site_id": "site-3"}
+    assert client.post("/auth/connections/atlassian-mcp/select-site", json=stale).status_code == 409
+    assert client.post("/auth/connections/atlassian-mcp/select-site", json=unknown).status_code == 403
+    binding.observed_resources = [*binding.observed_resources, {"site_id": "site-unscoped", "scopes": []}]
+    await session.commit()
+    unscoped = {"connection_revision": chosen.json()["revision"], "site_id": "site-unscoped"}
+    assert client.post("/auth/connections/atlassian-mcp/select-site", json=unscoped).status_code == 403
+    assert binding.selected_site_id == "site-2"
+    assert "opaque-session" not in str(rows) + str(binding.__dict__)
+    assert client.post("/auth/connections/atlassian-mcp/start", json={"capability_set": "reads"}).status_code == 409
+    assert client.post("/auth/connections/atlassian-mcp/start", json={"capability_set": "jira-writes"}).status_code == 409
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fault", ("foreign_owner", "foreign_tenant", "changed_site", "callback_site", "wrong_session"))
+async def test_atlassian_mcp_binding_denials_before_identity_or_provider(api, session, monkeypatch, fault):
+    from src.internal.github_oauth import credential_digest
+    from src.shared.identity.oauth_setup import get_oauth_setup
+
+    client, app, identity = api
+    setup = MagicMock()
+    setup.settings = SimpleNamespace(
+        oauth_workload_name="adp-tools-dev-oauth-user",
+        atlassian_identity_compatibility_verified=True,
+    )
+    setup.atlassian_mcp_status.return_value = {"status": "ready"}
+    app.dependency_overrides[get_oauth_setup] = lambda: setup
+    monkeypatch.setattr(atlassian_mcp_routes, "read_tenant_policy_observation", AsyncMock(return_value="allowed"))
+    monkeypatch.setattr(
+        atlassian_mcp_routes,
+        "atlassian_mcp_config",
+        lambda settings, secret_store: {
+            "return_url": "https://example.test/api/auth/connections/atlassian-mcp/return",
+            "metadata_sha256": "a" * 64,
+        },
+    )
+    observation = AsyncMock(side_effect=AssertionError("callback must not reach the adapter"))
+    monkeypatch.setattr(atlassian_mcp_routes, "observe_connection", observation)
+    identity.get_resource_oauth2_token.return_value = {
+        "sessionStatus": "IN_PROGRESS",
+        "authorizationUrl": "https://example.test/authorize",
+        "sessionUri": "opaque-session",
+    }
+    reconnect_revision = None
+    if fault == "changed_site":
+        credential = UserCredential(
+            id="owned-atlassian",
+            org_id="org-acme",
+            user_id="user-alice",
+            service="atlassian-mcp",
+            provider="agentcore-identity",
+            credential_type="oauth_token",
+            label="Atlassian MCP OAuth",
+            secret_arn="agentcore-identity:adp-tools-dev-atlassian-mcp-oauth-user:atlassian-mcp",
+            scopes={"oauth_scopes": list(atlassian_mcp_routes.SCOPES)},
+            strict=True,
+            agent_consent=True,
+        )
+        session.add(credential)
+        await session.flush()
+        binding = OAuthConnectionBinding(
+            credential_id=credential.id,
+            org_id="org-acme",
+            user_id="user-alice",
+            provider="atlassian-mcp",
+            revision="initial-revision",
+            credential_digest=credential_digest(credential),
+            provider_account_id="subject-alice",
+            observed_scopes=list(atlassian_mcp_routes.SCOPES),
+            observed_resources=[
+                {"site_id": "site-1", "scopes": ["read:jira:agent-interface"]},
+                {"site_id": "site-2", "scopes": ["read:confluence:agent-interface"]},
+            ],
+            selected_site_id="site-1",
+            verified_at=datetime.now(UTC),
+        )
+        session.add(binding)
+        await session.commit()
+        reconnect_revision = binding.revision
+
+    started = client.post(
+        "/auth/connections/atlassian-mcp/start",
+        json={"capability_set": "reads", **({"reconnect_revision": reconnect_revision} if reconnect_revision else {})},
+    )
+    assert started.status_code == 200, started.text
+    attempt = (await session.execute(select(OAuthConnectionAttempt).where(OAuthConnectionAttempt.provider == "atlassian-mcp"))).scalar_one()
+    callback = {"state": started.json()["state"], "session_uri": started.json()["session_uri"]}
+    before = (
+        identity.get_workload_access_token_for_user_id.call_count,
+        identity.get_resource_oauth2_token.call_count,
+        identity.complete_resource_token_auth.call_count,
+    )
+    if fault == "foreign_owner":
+        app.dependency_overrides[get_current_user_context] = lambda: caller("user-bob")
+    elif fault == "foreign_tenant":
+        app.dependency_overrides[get_current_user_context] = lambda: caller(org_id="another-tenant")
+    elif fault == "changed_site":
+        changed = client.post(
+            "/auth/connections/atlassian-mcp/select-site",
+            json={"connection_revision": reconnect_revision, "site_id": "site-2"},
+        )
+        assert changed.status_code == 200, changed.text
+        assert changed.json()["revision"] != reconnect_revision
+    elif fault == "callback_site":
+        callback["site_id"] = "site-2"
+    else:
+        callback["session_uri"] = "another-session"
+    refused = client.post("/auth/connections/atlassian-mcp/complete", json=callback)
+    assert refused.status_code == {"changed_site": 409, "callback_site": 422}.get(fault, 403), refused.text
+    assert (
+        identity.get_workload_access_token_for_user_id.call_count,
+        identity.get_resource_oauth2_token.call_count,
+        identity.complete_resource_token_auth.call_count,
+    ) == before
+    observation.assert_not_awaited()
+    assert attempt.identity_completed_at is None and attempt.consumed_at is None
+    assert (await session.execute(select(UserCredential).where(UserCredential.service == "atlassian-mcp"))).scalars().all() == (
+        [credential] if fault == "changed_site" else []
+    )
+
+
+@pytest.mark.asyncio
+async def test_atlassian_mcp_adapter_observation_serializes_and_verifies_real_routes(api, session, monkeypatch):
+    import hashlib
+    import hmac
+    import json
+    from pathlib import Path
+
+    import httpx
+    from fastapi import Request
+
+    root = Path(__file__).resolve().parents[4]
+    monkeypatch.syspath_prepend(str(root / "modules/tools/adapters"))
+    monkeypatch.syspath_prepend(str(root / "modules/tools"))
+    from adp_tools.adapter_contracts import ObserveRequest
+    from tool_adapters import atlassian_observe, observation
+    from tool_adapters.config import AdapterConfiguration
+    from tool_adapters.server import create_app
+
+    from src.internal import tool_adapter_authority, tool_adapter_observation
+    from src.internal.auth_deps import verify_internal_or_irsa
+    from src.shared.identity.oauth_setup import get_oauth_setup
+
+    client, app, identity = api
+    app.include_router(tool_adapter_authority.router)
+    release = {
+        "contract_version": "1.0",
+        "source_revision": "a" * 40,
+        "image_digest": "sha256:" + "b" * 64,
+        "group": "atlassian-foundation",
+        "group_generation": 1,
+        "backend_generation": 1,
+    }
+    config_revision = "c" * 64
+    key = "arn:aws:kms:us-east-1:123456789012:key/11111111-1111-1111-1111-111111111111"
+    core_role = "arn:aws:iam::123456789012:role/adp-core"
+    adapter_role = "arn:aws:iam::123456789012:role/adp-adapter"
+    adapter_url = "https://adapter.example.test/internal/v1/tool-adapters/observe"
+    core_url = "https://core.example.test/internal/v1/tool-adapters/authorize"
+    tool_schema = hashlib.sha256(b"{}").hexdigest()
+    configured = AdapterConfiguration.model_validate(
+        {
+            "schema_version": "1.0",
+            "mode": "observation",
+            "release": release,
+            "observation": {
+                "core_authorize_url": core_url,
+                "core_role_arn": core_role,
+                "assertion_key_arn": key,
+                "edge_provenance_sha256": hashlib.sha256(b"edge-fixture").hexdigest(),
+                "identity_workload": "adp-tools-dev-atlassian-mcp-oauth-user",
+                "identity_provider": "adp-tools-dev-atlassian-mcp-user",
+                "config_revision": config_revision,
+                "subject_schema_sha256": tool_schema,
+                "sites_schema_sha256": tool_schema,
+            },
+        }
+    )
+    adapter_app = create_app(configured, source_revision="a" * 40)
+    setup = MagicMock()
+    setup.settings = SimpleNamespace(
+        oauth_workload_name="adp-tools-dev-oauth-user",
+        atlassian_identity_compatibility_verified=True,
+    )
+    setup.atlassian_mcp_status.return_value = {"status": "ready"}
+    app.dependency_overrides[get_oauth_setup] = lambda: setup
+    monkeypatch.setattr(atlassian_mcp_routes, "read_tenant_policy_observation", AsyncMock(return_value="allowed"))
+    monkeypatch.setattr(
+        atlassian_mcp_routes,
+        "atlassian_mcp_config",
+        lambda settings, secret_store: {
+            "return_url": "https://example.test/api/auth/connections/atlassian-mcp/return",
+            "metadata_sha256": config_revision,
+        },
+    )
+    monkeypatch.setattr(
+        tool_adapter_authority,
+        "get_settings",
+        lambda: SimpleNamespace(
+            atlassian_identity_compatibility_verified=True,
+            oauth_workload_name="adp-tools-dev-oauth-user",
+        ),
+    )
+    monkeypatch.setattr(tool_adapter_observation, "get_settings", lambda: SimpleNamespace(aws_region="us-east-1"))
+    monkeypatch.setattr(
+        tool_adapter_authority,
+        "verified_caller_identity",
+        lambda request: "arn:aws:sts::123456789012:assumed-role/adp-adapter/fixture",
+    )
+
+    async def authorized_adapter(request: Request):
+        request.state.token_context = SimpleNamespace(
+            auth_source="iam",
+            user_id="adapter",
+            scope="internal",
+            org_id="__adapter__",
+            credential_scopes={"tools:adapter:observe", "internal:cross-tenant"},
+        )
+
+    app.dependency_overrides[verify_internal_or_irsa] = authorized_adapter
+    monkeypatch.setenv("ADP_TOOL_ADAPTER_OBSERVE_URL", adapter_url)
+    monkeypatch.setenv("ADP_TOOL_ADAPTER_ASSERTION_KEY_ARN", key)
+    monkeypatch.setenv("ADP_TOOL_ADAPTER_CORE_ROLE_ARN", core_role)
+    monkeypatch.setenv("ADP_TOOL_ADAPTER_ADAPTER_ROLE_ARN", adapter_role)
+    monkeypatch.setenv("ADP_TOOL_ADAPTER_RELEASE", json.dumps(release))
+    monkeypatch.setenv("AWS_REGION", "us-east-1")
+
+    class KMS:
+        def sign(self, **kwargs):
+            assert kwargs["KeyId"] == key and kwargs["MessageType"] == "RAW"
+            assert kwargs["SigningAlgorithm"] == "RSASSA_PSS_SHA_256"
+            return {"Signature": hmac.digest(b"local-fixture", kwargs["Message"], "sha256")}
+
+        def verify(self, **kwargs):
+            return {
+                "SignatureValid": kwargs["KeyId"] == key
+                and hmac.compare_digest(kwargs["Signature"], hmac.digest(b"local-fixture", kwargs["Message"], "sha256")),
+            }
+
+    def sdk_client(service, **kwargs):
+        if service == "kms" and "config" in kwargs:
+            assert kwargs["config"].retries["total_max_attempts"] == 1
+            assert 0 < kwargs["config"].connect_timeout <= 2
+            assert 0 < kwargs["config"].read_timeout <= 5
+        return {"kms": KMS(), "bedrock-agentcore": identity}[service]
+
+    monkeypatch.setattr(tool_adapter_observation.boto3, "client", sdk_client)
+    sdk_calls = []
+
+    def resource_token(**kwargs):
+        sdk_calls.append(kwargs)
+        if kwargs.get("forceAuthentication"):
+            return {"sessionStatus": "IN_PROGRESS", "sessionUri": "isolated-session", "authorizationUrl": "https://example.test/consent"}
+        return {
+            "sessionStatus": "COMPLETED",
+            "accessToken": ("bob-token-sentinel" if kwargs["workloadIdentityToken"] == "workload-user-bob" else "transient-token-sentinel"),
+        }
+
+    identity.get_resource_oauth2_token.side_effect = resource_token
+    identity.get_workload_access_token_for_user_id.side_effect = lambda **kwargs: {"workloadAccessToken": "workload-" + kwargs["userId"]}
+    methods = []
+
+    class Provider:
+        def __init__(self, *, deadline):
+            pass
+
+        def send(self, method, params, token):
+            assert token in {"transient-token-sentinel", "bob-token-sentinel"}
+            methods.append(method)
+            if method == "initialize":
+                return {"result": {"protocolVersion": "2025-03-26"}}
+            if method == "notifications/initialized":
+                return None
+            if method == "tools/list":
+                return {
+                    "result": {
+                        "tools": [
+                            {"name": "atlassianUserInfo", "inputSchema": {}},
+                            {"name": "getAccessibleAtlassianResources", "inputSchema": {}},
+                        ]
+                    }
+                }
+            if params["name"] == "atlassianUserInfo":
+                return {
+                    "result": {
+                        "structuredContent": {
+                            "accountId": "subject-bob" if token == "bob-token-sentinel" else "subject-1",
+                        }
+                    }
+                }
+            resources = [{"id": "site-2", "scopes": ["read:confluence:agent-interface", "search:confluence:agent-interface"]}]
+            if token != "bob-token-sentinel":
+                resources.append({"id": "site-1", "scopes": ["read:jira:agent-interface", "search:jira:agent-interface"]})
+            return {"result": {"structuredContent": {"resources": resources}}}
+
+    async def provider(token, settings):
+        return atlassian_observe.collect_observation(token, settings, transport_factory=Provider)
+
+    monkeypatch.setattr(observation, "observe_provider", provider)
+    native_post = httpx.AsyncClient.post
+    signed_requests = []
+
+    async def private_post(self, url, *, content, headers):
+        if url == adapter_url:
+            payload = ObserveRequest.model_validate_json(content)
+            assert payload.binding.release == configured.release
+            signed_requests.append(json.loads(content))
+            target = adapter_app
+            headers = {**headers, "x-adp-edge-provenance": "edge-fixture", "x-caller-identity": core_role}
+        else:
+            assert url == core_url
+            target = app
+            headers = {**headers, "x-caller-identity": adapter_role}
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=target), base_url=url) as private:
+            return await native_post(private, url, content=content, headers=headers)
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", private_post)
+    started = client.post("/auth/connections/atlassian-mcp/start", json={"capability_set": "reads"})
+    assert started.status_code == 200, started.text
+    result = client.post(
+        "/auth/connections/atlassian-mcp/complete",
+        json={
+            "state": started.json()["state"],
+            "session_uri": started.json()["session_uri"],
+        },
+    )
+    assert result.status_code == 201, result.text
+    assert len(sdk_calls) == 2
+    assert sdk_calls[1]["resourceCredentialProviderName"] == "adp-tools-dev-atlassian-mcp-user"
+    assert methods == ["initialize", "notifications/initialized", "tools/list", "tools/call", "tools/call"]
+    binding = await session.get(OAuthConnectionBinding, result.json()["id"])
+    assert binding.provider_account_id == "subject-1" and binding.selected_site_id is None
+    assert {item["site_id"] for item in binding.observed_resources} == {"site-1", "site-2"}
+    assert "transient-token-sentinel" not in str(binding.__dict__) + str((await session.execute(select(UserCredential))).scalars().all())
+    alice_status = client.get("/auth/connections/atlassian-mcp/status").json()["connection"]
+    assert alice_status["selected_site_id"] is None and set(alice_status["sites"]) == {"site-1", "site-2"}
+    assert "connection" not in setup.atlassian_mcp_status.return_value
+    selected = client.post(
+        "/auth/connections/atlassian-mcp/select-site",
+        json={
+            "connection_revision": result.json()["revision"],
+            "site_id": "site-1",
+        },
+    )
+    assert selected.status_code == 200, selected.text
+    assert selected.json()["revision"] != result.json()["revision"]
+    app.dependency_overrides[get_current_user_context] = lambda: caller(user_id="user-bob")
+    assert "connection" not in client.get("/auth/connections/atlassian-mcp/status").json()
+    bob_start = client.post("/auth/connections/atlassian-mcp/start", json={"capability_set": "reads"})
+    assert bob_start.status_code == 200, bob_start.text
+    bob_result = client.post(
+        "/auth/connections/atlassian-mcp/complete",
+        json={
+            "state": bob_start.json()["state"],
+            "session_uri": bob_start.json()["session_uri"],
+        },
+    )
+    assert bob_result.status_code == 201, bob_result.text
+    bob_binding = await session.get(OAuthConnectionBinding, bob_result.json()["id"])
+    assert bob_binding.provider_account_id == "subject-bob" and bob_binding.selected_site_id == "site-2"
+    assert set(bob_binding.observed_scopes) == {
+        "read:me",
+        "read:account",
+        "read:confluence:agent-interface",
+        "search:confluence:agent-interface",
+    }
+    assert bob_binding.observed_resources == [
+        {
+            "site_id": "site-2",
+            "scopes": ["read:confluence:agent-interface", "search:confluence:agent-interface"],
+        }
+    ]
+    assert (
+        client.post(
+            "/auth/connections/atlassian-mcp/select-site",
+            json={
+                "connection_revision": bob_result.json()["revision"],
+                "site_id": "site-1",
+            },
+        ).status_code
+        == 403
+    )
+    assert client.get("/auth/connections/atlassian-mcp/status").json()["connection"]["sites"] == ["site-2"]
+    app.dependency_overrides[get_current_user_context] = lambda: caller()
+    assert client.get("/auth/connections/atlassian-mcp/status").json()["connection"]["selected_site_id"] == "site-1"
+    assert (await session.get(OAuthConnectionBinding, result.json()["id"])).provider_account_id == "subject-1"
+    credentials = (await session.scalars(select(UserCredential).where(UserCredential.service == "atlassian-mcp"))).all()
+    assert {row.user_id for row in credentials} == {"user-alice", "user-bob"} and len(credentials) == 2
+    assert len(sdk_calls) == 4 and sdk_calls[3]["workloadIdentityToken"] == "workload-user-bob"
+    assert "bob-token-sentinel" not in str(bob_binding.__dict__) + str((await session.execute(select(UserCredential))).scalars().all())
+    private_headers = {"x-adp-edge-provenance": "edge-fixture", "x-caller-identity": core_role}
+    with TestClient(adapter_app, raise_server_exceptions=False) as adapter_client:
+        replay = adapter_client.post("/internal/v1/tool-adapters/observe", json=signed_requests[0], headers=private_headers)
+        assert replay.status_code == 503
+        forged = {**signed_requests[0], "attempt_id": "another-attempt"}
+        denied = adapter_client.post("/internal/v1/tool-adapters/observe", json=forged, headers=private_headers)
+        assert denied.status_code == 403
+    assert len(sdk_calls) == 4
+
+
+@pytest.mark.asyncio
 async def test_atlassian_admin_prepare_http_role_boundary(api, monkeypatch):
     from src.shared.identity.oauth_setup import get_oauth_setup
 

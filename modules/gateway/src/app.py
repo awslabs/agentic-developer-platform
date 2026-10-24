@@ -37,7 +37,7 @@ UNIT_MODULES = [
     "src.auth.native_credentials",  # Private native recipient delivery; default-off until configured.
     "src.auth.vault_routes",  # Issue #135: vault credential + identity CRUD
     "src.auth.connections_routes",  # OAuth consent and Identity-owned vault pointers
-    "src.auth.atlassian_mcp_routes",  # Read-only deployment readiness for Atlassian MCP
+    "src.auth.atlassian_mcp_routes",  # Owner-bound Atlassian MCP Identity connection
     "src.auth.vault_authority_routes",  # Workspace delegation and independent validation
     "src.auth.aws_connect_routes",  # Issue #562: self-serve AWS account connect
     "src.internal.routes",  # Issue #446: internal service-to-service endpoints
@@ -81,6 +81,7 @@ UNIT_MODULES = [
     "src.internal.tools_github",
     "src.internal.tools_slack",
     "src.internal.tools_jira",
+    "src.internal.tool_adapter_authority",
     "src.agentauth.task_routes",
     # #5796: the publication protocol's claim/settle/sweep adapters. Separate
     # from task_routes because these serve the platform's own publisher and

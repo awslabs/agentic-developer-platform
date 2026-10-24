@@ -15,7 +15,7 @@ def test_both_upgrade_paths_preserve_native_links_and_atlassian_recovery(pg_url,
     engine = sa.create_engine(pg_url)
     try:
         with engine.begin() as connection:
-            assert connection.scalar(sa.text("SELECT version_num FROM alembic_version")) == "133_merge_dev_box_conversations"
+            assert connection.scalar(sa.text("SELECT version_num FROM alembic_version")) == "136_tool_adapter_activation"
             assert {"parent_repository_id", "parent_issue_id", "link_confirmed_at"} <= {
                 column["name"] for column in sa.inspect(connection).get_columns("orchestration_amendment_issue_bindings")
             }
@@ -32,10 +32,10 @@ def test_both_upgrade_paths_preserve_native_links_and_atlassian_recovery(pg_url,
             )
         rejected = run_alembic(pg_url, "downgrade", "127_authoring_assignment")
         assert rejected.returncode != 0
-        assert "Retain legacy migration decisions and expanded schema during rollback" in rejected.stderr
+        assert "Retain adapter activation and group generation during rollback" in rejected.stderr
         with engine.connect() as connection:
             assert connection.scalar(sa.text("SELECT count(*) FROM oauth_setup_states WHERE deployment_key='setup'")) == 1
-            assert connection.scalar(sa.text("SELECT version_num FROM alembic_version")) == "133_merge_dev_box_conversations"
+            assert connection.scalar(sa.text("SELECT version_num FROM alembic_version")) == "136_tool_adapter_activation"
     finally:
         engine.dispose()
 
@@ -47,7 +47,7 @@ def test_both_branch_parents_converge_to_one_head():
     config = Config(str(root / "alembic.ini"))
     config.set_main_option("script_location", str(root / "alembic"))
     scripts = ScriptDirectory.from_config(config)
-    assert scripts.get_heads() == ["133_merge_dev_box_conversations"]
+    assert scripts.get_heads() == ["136_tool_adapter_activation"]
     assert set(scripts.get_revision("129_merge_native_epic_atlassian").down_revision) == {
         "128_native_epic_issue_links",
         "128_atlassian_setup_recovery",

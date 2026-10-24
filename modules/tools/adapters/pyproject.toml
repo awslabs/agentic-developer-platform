@@ -7,10 +7,10 @@ name = "adp-tool-adapters"
 version = "0.1.0"
 description = "Independent ADP connector adapter service"
 requires-python = ">=3.12,<3.14"
-dependencies = ["adp-tools-shared==0.1.0", "fastapi>=0.115,<1", "uvicorn>=0.30,<1"]
+dependencies = ["adp-tools-shared==0.1.0", "fastapi>=0.115,<1", "httpx>=0.27,<1", "uvicorn>=0.30,<1"]
 
 [dependency-groups]
-dev = ["httpx>=0.27,<1", "pytest>=8,<10", "ruff==0.9.6"]
+dev = ["pytest>=8,<10", "ruff==0.9.6"]
 
 [tool.uv]
 build-constraint-dependencies = ["setuptools==80.9.0", "wheel==0.45.1"]

@@ -352,7 +352,7 @@ async def locked_human_identity(principal):
 async def check_policy(claims, operation, db, runtime, *, namespace="knowledge"):
     check_fresh(claims)
     principal = claims["principal"]
-    if namespace not in {"knowledge", "github", "jira", "slack"}:
+    if namespace not in {"knowledge", "github", "jira", "slack", "atlassian"}:
         raise HTTPException(403, "unsupported private authority")
     permission = namespace + "." + operation
     policy = await asyncio.to_thread(
