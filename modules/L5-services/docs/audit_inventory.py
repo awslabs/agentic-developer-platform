@@ -110,7 +110,7 @@ def roles(path, text, executable):
 
 def table(rows):
     output = io.StringIO()
-    csv.writer(output, delimiter="\t", lineterminator="\n").writerows(rows)
+    csv.writer(output, delimiter="\t", lineterminator="\n").writerows([[value if value != "" else "-" for value in row] for row in rows])
     return output.getvalue()
 
 
