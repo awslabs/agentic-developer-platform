@@ -62,6 +62,11 @@ async def retry_context(session, node, previous_attempt):
     expected_outcome = "complete" if runtime_unverified else "failed"
     execution = await session.get(OrchestrationExecution, failure["failed_execution_id"])
     report = await session.get(OrchestrationRunReport, run_id)
+    from .lost_operations_worker import settled_lost_worker
+
+    lost = not runtime_unverified and await settled_lost_worker(
+        session, node=node, execution=execution, report=report, attempt=previous_attempt, check_released_claim=False
+    )
     if (
         execution is None
         or (execution.org_id, execution.flow_id, execution.node_id, execution.cycle) != (node.org_id, node.flow_id, node.id, previous_attempt)
@@ -71,17 +76,26 @@ async def retry_context(session, node, previous_attempt):
         or report is None
         or (report.org_id, report.flow_id, report.node_id, report.attempt) != (node.org_id, node.flow_id, node.id, previous_attempt)
         or report.persona not in OPERATIONS_PERSONAS
-        or (report.terminal_receipt or {}).get("outcome") != expected_outcome
-        or (report.terminal_receipt or {}).get("run_id") != run_id
-        or (report.terminal_receipt or {}).get("attempt") != previous_attempt
+        or (
+            not lost
+            and (
+                (report.terminal_receipt or {}).get("outcome") != expected_outcome
+                or (report.terminal_receipt or {}).get("run_id") != run_id
+                or (report.terminal_receipt or {}).get("attempt") != previous_attempt
+            )
+        )
     ):
         return None
     details = (report.terminal_receipt or {}).get("failure") or {}
-    if not runtime_unverified and (
-        not isinstance(details, dict)
-        or details.get("category") in {"policy", "provider_refusal", "contract", "cancelled"}
-        or details.get("retryable") is False
-        or (report.block_code and not report.retryable)
+    if (
+        not runtime_unverified
+        and not lost
+        and (
+            not isinstance(details, dict)
+            or details.get("category") in {"policy", "provider_refusal", "contract", "cancelled"}
+            or details.get("retryable") is False
+            or (report.block_code and not report.retryable)
+        )
     ):
         return None
     return {

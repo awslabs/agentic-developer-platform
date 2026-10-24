@@ -1076,6 +1076,15 @@ async def _dispatch_one_unclaimed(
                 )
             ) from None
 
+    recovery = None
+    if observed_attempts:
+        from .developer_recovery import retry_context
+
+        # Read the authorized failed->ready edge before dispatch appends its own
+        # ready->running decision and increments the attempt. In particular, a
+        # human resume must remain visible in the replacement worker's context.
+        recovery = await retry_context(session, node, observed_attempts)
+
     outcome = await dispatch_node(session, node, genesis)
 
     if outcome.status is DispatchStatus.REJECTED:
@@ -1116,13 +1125,9 @@ async def _dispatch_one_unclaimed(
                 for item in contract.node.required_inputs
                 if item.source.startswith("deployment_workflow:")
             ]
-    if observed_attempts:
-        from .developer_recovery import retry_context
-
-        recovery = await retry_context(session, node, observed_attempts)
-        if recovery is not None:
-            key = "operations_recovery" if recovery.get("reason") in {"operations_runtime_unverified", "operations_failed"} else "developer_recovery"
-            envelope["orchestration"][key] = recovery
+    if recovery is not None:
+        key = "operations_recovery" if recovery.get("reason") in {"operations_runtime_unverified", "operations_failed"} else "developer_recovery"
+        envelope["orchestration"][key] = recovery
 
     if correction is not None:
         detail = correction.detail

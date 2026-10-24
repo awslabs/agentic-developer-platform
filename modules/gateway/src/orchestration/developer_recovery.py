@@ -159,6 +159,14 @@ async def recover_developer(session, node, *, now):
         current_version=inputs.plan_version,
     ):
         return "execution_not_settled"
+    assignment = await session.get(OrchestrationRunReport, run_id)
+    from .lost_operations_worker import settled_lost_worker
+
+    lost = (
+        not stall
+        and not runtime_unverified
+        and await settled_lost_worker(session, node=node, execution=execution, report=assignment, attempt=node.attempts)
+    )
     claim = await session.scalar(
         select(OrchestrationWorkClaim)
         .where(
@@ -174,7 +182,8 @@ async def recover_developer(session, node, *, now):
         # The operations retry settles a run that finished cleanly but left no
         # verifiable runtime evidence; its worker released the claim as completed,
         # and that release still names the run as the last owner (#7826).
-        or claim.release_reason not in (({"failed", "abandoned"} if released else {"failed"}) | ({"completed"} if runtime_unverified else set()))
+        or claim.release_reason
+        not in (({"failed", "abandoned"} if released or lost else {"failed"}) | ({"completed"} if runtime_unverified else set()))
         or claim.active_run_id is not None
         or claim.claim_event_id != run_id
         or claim.owner_kind != "engine_flow"
@@ -232,14 +241,15 @@ async def recover_developer(session, node, *, now):
     started = await flow_started_at(session, org_id=node.org_id, flow_id=node.flow_id)
     if started is not None and (now - aware(started)).total_seconds() >= policy.limits.max_wall_clock_seconds:
         return "flow_deadline_exhausted"
-    assignment = await session.get(OrchestrationRunReport, run_id)
     operations = assignment is not None and assignment.persona in OPERATIONS_PERSONAS
     if runtime_unverified and not operations:
         return "not_a_failed_developer"
     if stall and (operations or (assignment is not None and (assignment.worker_receipt or assignment.terminal_receipt))):
         return "worker_exit_unverified"
     details = {}
-    if released:
+    if lost:
+        terminal = {"status": "failed", "terminal_outcome": "failed", "persona": assignment.persona}
+    elif released:
         if operations or (assignment is not None and assignment.persona not in DEVELOPER_PERSONAS):
             return "not_a_failed_developer"
         persona = assignment.persona if assignment is not None else await dispatched_persona(session, node, run_id)
@@ -257,7 +267,7 @@ async def recover_developer(session, node, *, now):
         ):
             return "failure_requires_operator"
         terminal = await run_result_for_assignment(session, node=node, dispatch={"run_id": run_id, "attempt": node.attempts})
-    if released:
+    if released or lost:
         pass
     elif stall:
         from src.agentauth.engine import get_engine_authority_writer
