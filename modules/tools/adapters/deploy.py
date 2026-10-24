@@ -29,6 +29,25 @@ from tool_adapters.config import load_configuration
 ROOT = Path(__file__).resolve().parents[3]
 BUILDSPEC = "codebuild/bs-tools-adapters-build.yml"
 MARKER = "ADP_ADAPTER_PUBLICATION_V1 "
+MAX_LOG_PAGES = 20
+MAX_RECORDS = 50
+MAX_MANIFEST = 65536
+# Definite registry refusals whose typed reason is a fixed local code, never
+# provider text. They are kept verbatim so a refusal stays diagnosable; any
+# other definite refusal collapses to the generic sanitized code.
+REGISTRY_REFUSALS = frozenset(
+    {
+        "immutable_image_conflict",
+        "image_tag_mismatch",
+        "image_config_mismatch",
+        "config_digest_mismatch",
+        "archive_checksum_mismatch",
+        "layer_digest_mismatch",
+        "repository_mismatch",
+        "authority_refused",
+        "publication_intent_refused",
+    }
+)
 
 
 class DeploymentError(RuntimeError):
@@ -205,6 +224,185 @@ class Deployment:
         )
         return values[0]
 
+    def publication_records(self, group, *, stream=None, pattern='"ADP_ADAPTER_PUBLICATION_V1"'):
+        """Read ADP_ADAPTER_PUBLICATION_V1 records under a bounded page/record cap.
+
+        Returns the records and any unconsumed pagination token so each caller
+        keeps its own precise refusal for an exhausted or ambiguous history.
+        """
+        records, token = [], None
+        for _ in range(MAX_LOG_PAGES):
+            args = [
+                "logs",
+                "filter-log-events",
+                "--log-group-name",
+                group,
+                "--filter-pattern",
+                pattern,
+                "--limit",
+                "100",
+                "--no-paginate",
+            ]
+            if stream is not None:
+                args += ["--log-stream-names", stream]
+            if token:
+                args += ["--next-token", token]
+            page = self.aws(*args)
+            for event in page.get("events", []):
+                line = event.get("message", "").strip()
+                if line.startswith(MARKER):
+                    require(len(line) <= 4096, "publication_record_limit")
+                    require(len(records) < MAX_RECORDS, "publication_history_limit")
+                    records.append(json.loads(line[len(MARKER) :]))
+            token = page.get("nextToken")
+            if not token:
+                break
+        return records, token
+
+    def published_image(self):
+        """Read the immutable image already carried by this source tag, if any.
+
+        The source tag is immutable, so an existing image is the only publishable
+        content for this revision; it is read, never rebuilt or overwritten.
+        """
+        result = self.aws(
+            "ecr",
+            "batch-get-image",
+            "--repository-name",
+            self.repository,
+            "--image-ids",
+            f"imageTag={self.source}",
+            "--accepted-media-types",
+            registry_upload.MANIFEST_TYPE,
+        )
+        images, failures = result.get("images", []), result.get("failures", [])
+        if not images:
+            require(
+                len(failures) == 1
+                and failures[0].get("failureCode") == "ImageNotFound"
+                and failures[0].get("imageId") == {"imageTag": self.source},
+                "published_image_read_failed",
+            )
+            return None
+        require(len(images) == 1 and not failures, "published_image_read_failed")
+        observed = images[0]
+        manifest = observed.get("imageManifest")
+        image_digest = observed.get("imageId", {}).get("imageDigest")
+        require(
+            observed.get("registryId") == self.account
+            and observed.get("repositoryName") == self.repository
+            and observed.get("imageId", {}).get("imageTag") == self.source
+            and isinstance(manifest, str)
+            and 0 < len(manifest) <= MAX_MANIFEST
+            and isinstance(image_digest, str)
+            and re.fullmatch(r"sha256:[0-9a-f]{64}", image_digest)
+            and registry_upload.digest(manifest.encode()) == image_digest,
+            "published_image_invalid",
+        )
+        try:
+            descriptor = json.loads(manifest)
+        except ValueError:
+            raise DeploymentError("adapter_published_image_invalid") from None
+        config = descriptor.get("config") if isinstance(descriptor, dict) else None
+        require(
+            isinstance(descriptor, dict)
+            and descriptor.get("schemaVersion") == 2
+            and descriptor.get("mediaType") == registry_upload.MANIFEST_TYPE
+            and isinstance(config, dict)
+            and config.get("mediaType") == registry_upload.CONFIG_TYPE
+            and isinstance(config.get("digest"), str)
+            and re.fullmatch(r"sha256:[0-9a-f]{64}", config["digest"])
+            and isinstance(descriptor.get("layers"), list)
+            and 1 <= len(descriptor["layers"]) <= 100,
+            "published_image_invalid",
+        )
+        return {"image_digest": image_digest, "config_digest": config["digest"]}
+
+    def original(self, published):
+        """Select the qualified build whose artifact produced the published image.
+
+        Several builds may have qualified this revision; the exact published
+        config digest identifies the one original artifact that may be reused.
+        """
+        # Narrow the group-wide read to this revision so unrelated releases
+        # cannot exhaust the bounded history.
+        records, token = self.publication_records(
+            f"/aws/codebuild/{self.project}", pattern=f'"ADP_ADAPTER_PUBLICATION_V1" "{self.source}"'
+        )
+        require(not token, "publication_history_limit")
+        selected = []
+        for record in records:
+            if (
+                isinstance(record, dict)
+                and record.get("source_revision") == self.source
+                and record.get("repository") == self.repository
+                and record.get("config_digest") == published["config_digest"]
+            ):
+                candidate = json.dumps(record, sort_keys=True, separators=(",", ":"))
+                if candidate not in selected:
+                    selected.append(candidate)
+        require(selected, "published_image_unqualified")
+        require(len(selected) == 1, "publication_history_ambiguous")
+        record = json.loads(selected[0])
+        prefix = f"codebuild/artifacts/{self.project}/{self.source}-"
+        artifact_key = record.get("artifact_key")
+        require(
+            isinstance(artifact_key, str)
+            and artifact_key.startswith(prefix)
+            and artifact_key.endswith(".tar")
+            and re.fullmatch(r"[0-9a-f-]{36}", artifact_key[len(prefix) : -len(".tar")]),
+            "publication_archive_mismatch",
+        )
+        build_id = f"{self.project}:{artifact_key[len(prefix) : -len('.tar')]}"
+        build = self.build(build_id)
+        location = build.get("source", {}).get("location", "")
+        version = build.get("sourceVersion")
+        require(isinstance(location, str) and location.startswith(self.bucket + "/"), "build_binding_mismatch")
+        require(
+            isinstance(version, str) and 0 < len(version) <= 1024 and version != "null",
+            "publication_version_invalid",
+        )
+        head = self.aws(
+            "s3api",
+            "head-object",
+            "--bucket",
+            self.bucket,
+            "--key",
+            location[len(self.bucket) + 1 :],
+            "--version-id",
+            version,
+            "--checksum-mode",
+            "ENABLED",
+        )
+        checksum = head.get("ChecksumSHA256")
+        require(isinstance(checksum, str) and len(checksum) == 44, "source_archive_mismatch")
+        try:
+            archive_sha256 = base64.b64decode(checksum, validate=True).hex()
+        except ValueError:
+            raise DeploymentError("adapter_source_archive_mismatch") from None
+        require(re.fullmatch(r"[0-9a-f]{64}", archive_sha256), "source_archive_mismatch")
+        reference = self.publication(
+            {
+                "schema_version": "1.0",
+                "source_revision": self.source,
+                "build_id": build_id,
+                "source_key": location[len(self.bucket) + 1 :],
+                "source_version": version,
+                "source_archive_sha256": archive_sha256,
+                "image_digest": published["image_digest"],
+                "artifact_key": artifact_key,
+                "artifact_version": record.get("artifact_version"),
+                "artifact_sha256": record.get("artifact_sha256"),
+                "config_digest": record.get("config_digest"),
+            }
+        )
+        require(
+            reference["config_digest"] == published["config_digest"]
+            and reference["image_digest"] == published["image_digest"],
+            "publication_digest_mismatch",
+        )
+        return reference
+
     def publication(self, reference):
         archive_fields = {"artifact_key", "artifact_version", "artifact_sha256", "config_digest"}
         base_fields = {
@@ -266,32 +464,7 @@ class Deployment:
             and 0 < len(logs["streamName"]) <= 512,
             "publication_logs_invalid",
         )
-        records, token = [], None
-        for _ in range(20):
-            args = [
-                "logs",
-                "filter-log-events",
-                "--log-group-name",
-                logs["groupName"],
-                "--log-stream-names",
-                logs["streamName"],
-                "--filter-pattern",
-                '"ADP_ADAPTER_PUBLICATION_V1"',
-                "--limit",
-                "100",
-                "--no-paginate",
-            ]
-            if token:
-                args += ["--next-token", token]
-            page = self.aws(*args)
-            for event in page.get("events", []):
-                line = event.get("message", "").strip()
-                if line.startswith(MARKER):
-                    require(len(line) <= 4096, "publication_record_limit")
-                    records.append(json.loads(line[len(MARKER) :]))
-            token = page.get("nextToken")
-            if not token:
-                break
+        records, token = self.publication_records(logs["groupName"], stream=logs["streamName"])
         require(not token and len(records) == 1, "publication_record_missing")
         record = records[0]
         require(
@@ -372,7 +545,8 @@ class Deployment:
             )
         return {**reference, **{field: record[field] for field in archive_fields}}
 
-    def publish(self, work):
+    def qualify(self, work):
+        """Build and qualify a new artifact for a source tag that has no image."""
         archive = work / "source.zip"
         self.run(["git", "archive", "--format=zip", "-o", str(archive), self.source])
         with archive.open("rb") as stream:
@@ -418,6 +592,16 @@ class Deployment:
                 if str(error) != "adapter_publication_record_missing" or attempt == 5:
                     raise
                 time.sleep(5)
+        return reference
+
+    def publish(self, work):
+        """Publish the one qualified artifact that belongs to this source tag.
+
+        An already published immutable tag is reused from its original qualified
+        artifact; rebuilding it would offer a conflicting image for the same tag.
+        """
+        published = self.published_image()
+        reference = self.qualify(work) if published is None else self.original(published)
         image_archive = work / "qualified-image.tar"
         self.guard()
         downloaded = self.aws(
@@ -444,16 +628,27 @@ class Deployment:
                 settle=lambda digest: guard_release.authorize(self.env, publication_digest=digest, settlement=True),
             )
         except registry_upload.RegistryUploadError as error:
-            reason = (
-                "adapter_registry_publication_uncertain"
-                if error.publication_uncertain else "adapter_registry_publication_refused"
-            )
-            raise DeploymentError(reason) from None
+            # An uncertain publication is never narrowed to a definite refusal.
+            if error.publication_uncertain:
+                raise DeploymentError("adapter_registry_publication_uncertain") from None
+            typed = str(error).removeprefix("adapter_registry_")
+            raise DeploymentError(
+                "adapter_registry_" + typed
+                if typed in REGISTRY_REFUSALS
+                else "adapter_registry_publication_refused"
+            ) from None
         require(
             report.get("source_revision") == self.source
             and report.get("repository") == self.repository
             and report.get("archive_sha256") == reference["artifact_sha256"]
-            and report.get("config_digest") == reference["config_digest"],
+            and report.get("config_digest") == reference["config_digest"]
+            and (
+                published is None
+                or (
+                    report.get("reused") is True
+                    and report.get("image_digest") == published["image_digest"]
+                )
+            ),
             "registry_publication_mismatch",
         )
         self.guard()
