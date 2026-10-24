@@ -67,7 +67,8 @@ class NativeJobRequest(BaseModel):
     dispatch_revision: str = Field(pattern=r"^[0-9a-f]{40}$")
     workflow: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]*\.ya?ml$")
     role_arn: str = Field(pattern=r"^arn:(?:aws|aws-us-gov|aws-cn):iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]+$")
-    mutation_role_arn: str = Field(pattern=r"^arn:aws:iam::[0-9]{12}:role/adp-[a-z0-9-]+-trusted-deployment$")
+    mutation_role_arn: str = Field(pattern=r"^arn:(?:aws|aws-us-gov|aws-cn):iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]+$")
+    contract_digest: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
 
 
 class NativePublicationRequest(NativeJobRequest):
@@ -376,7 +377,7 @@ class NativeReleaseJob:
         require(isinstance(run, dict))
         require(
             run.get("id") == int(claims["run_id"])
-            and run.get("run_attempt") == 1
+            and run.get("run_attempt") == (int(claims["run_attempt"]) if getattr(body, "contract_digest", None) else 1)
             and run.get("event") == "workflow_dispatch"
             and (
                 (
@@ -401,7 +402,8 @@ class NativeReleaseJob:
             and str(run["triggering_actor"].get("id")) == (str(bot["id"]) if terminal else claims["actor_id"]),
         )
         try:
-            started_at = datetime.fromisoformat(run["created_at"].replace("Z", "+00:00"))
+            timestamp = "run_started_at" if getattr(body, "contract_digest", None) and int(claims["run_attempt"]) > 1 else "created_at"
+            started_at = datetime.fromisoformat(run[timestamp].replace("Z", "+00:00"))
         except (KeyError, ValueError, AttributeError):
             require(False)
         require(started_at.tzinfo is not None and started_at <= datetime.now(UTC))
@@ -661,9 +663,19 @@ class NativeReleaseJob:
         return action_id
 
     async def authorize(self, body, claims):
+        if body.contract_digest is not None:
+            from .generic_delivery_job import authorize_job
+
+            await authorize_job(self, body, claims)
+            return
         await self._authorized_action(body, claims)
 
     async def _publication(self, body, claims, *, settled):
+        if body.contract_digest is not None:
+            from .generic_delivery_job import authorize_job
+
+            await authorize_job(self, body, claims, publication="observed" if settled else "pending")
+            return
         action_id = await self._authorized_action(body, claims, publication_digest=body.image_digest if settled else None)
         async with self.factory() as session:
             action = await session.get(OrchestrationAction, action_id, with_for_update=True)

@@ -87,7 +87,8 @@ def evidence_for(component, delivery, context):
 
 
 @pytest.mark.parametrize("repo,component,workflow,check", PRODUCTS)
-async def test_provider_artifact_is_authenticated_and_generic(repo, component, workflow, check):
+@pytest.mark.parametrize("context_reference", [None, "s3://evidence/context?versionId=verified-context-version"])
+async def test_provider_artifact_is_authenticated_and_generic(repo, component, workflow, check, context_reference):
     delivery = config(check)
     context = context_for(component, workflow, delivery)
     payload = evidence_for(component, delivery, context)
@@ -99,7 +100,8 @@ async def test_provider_artifact_is_authenticated_and_generic(repo, component, w
     provider = ReleaseProvider()
     provider.pages = AsyncMock(return_value=[{"id": 88, "name": "delivery-evidence-1", "size_in_bytes": len(content), "digest": "sha256:" + digest}])
     provider.request = AsyncMock(return_value=SimpleNamespace(content=content))
-    run = SimpleNamespace(context=context, run_id=42, run_attempt=1)
+    provider.s3_evidence = AsyncMock(side_effect=AssertionError("Generic release evidence must come from GitHub"))
+    run = SimpleNamespace(context=context, run_id=42, run_attempt=1, artifact_ref=context_reference)
     artifact, actual_hash, reference = await provider.release(SimpleNamespace(repo=repo), run, component, delivery_contract=delivery)
     verified = verify_delivery_evidence(artifact, contract=delivery, context=context, component=component, digest=actual_hash, reference=reference)
     assert verified.component == component and verified.checks[0].id == check
@@ -107,6 +109,10 @@ async def test_provider_artifact_is_authenticated_and_generic(repo, component, w
     provider.pages.return_value[0]["digest"] = "sha256:" + "0" * 64
     with pytest.raises(CycleBlockedError, match="digest_mismatch"):
         await provider.release(SimpleNamespace(repo=repo), run, component, delivery_contract=delivery)
+    provider.pages.return_value = []
+    with pytest.raises(CycleBlockedError, match="artifact_missing_or_ambiguous"):
+        await provider.release(SimpleNamespace(repo=repo), run, component, delivery_contract=delivery)
+    provider.s3_evidence.assert_not_awaited()
 
 
 @pytest.mark.parametrize(

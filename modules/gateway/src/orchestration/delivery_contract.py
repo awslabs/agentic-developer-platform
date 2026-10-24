@@ -9,7 +9,7 @@ import json
 from datetime import datetime
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_serializer, model_validator
 
 Identifier = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")]
 Sha = Annotated[str, Field(pattern=r"^[0-9a-f]{40}$")]
@@ -34,6 +34,14 @@ class DeliveryContract(StrictModel):
     required_checks: list[Identifier] = Field(min_length=1, max_length=64)
     cleanup_required: bool = False
     evidence_artifact: Identifier = "delivery-evidence"
+    job_mutation_role_arn: str | None = Field(default=None, pattern=r"^arn:(?:aws|aws-us-gov|aws-cn):iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]+$")
+
+    @model_serializer(mode="wrap")
+    def preserve_existing_contract(self, handler):
+        document = handler(self)
+        if self.job_mutation_role_arn is None:
+            document.pop("job_mutation_role_arn", None)
+        return document
 
     @model_validator(mode="after")
     def bounded_configuration(self):
