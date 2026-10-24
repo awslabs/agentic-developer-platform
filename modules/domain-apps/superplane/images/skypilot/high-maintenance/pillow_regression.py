@@ -65,8 +65,13 @@ def jpeg_components():
     Image.new("CMYK", (16, 16)).save(data, format="JPEG")
     try:
         Image.frombytes("RGBA", (16, 16), data.getvalue(), "jpeg", "LA", "")
-    except OSError as exc:
-        assert "broken data stream" in str(exc)
+    except (OSError, ValueError) as exc:
+        # Image.frombytes reports the native BROKEN status as ValueError on
+        # 12.x; ImageFile.load and newer APIs may raise OSError instead.
+        assert str(exc) in {
+            "cannot decode image data",
+            "broken data stream when reading image file",
+        }
     else:
         raise AssertionError(
             "JPEG accepted four components into a two-component buffer"
