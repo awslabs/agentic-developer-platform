@@ -2,7 +2,7 @@
 # image by digest. The resulting image must also be used by its digest in the
 # approved batch profile. No build or workload is triggered by this fixture.
 ARG PYTORCH_IMAGE
-ARG PILLOW_SECURITY_IMAGE
+ARG PILLOW_SECURITY_IMAGE=879318057152.dkr.ecr.us-east-1.amazonaws.com/adp-superplane-skypilot@sha256:7b3df072a13b928bddbf70d71735fdc8572006442048868914627ebc8e635b68
 FROM ${PILLOW_SECURITY_IMAGE} AS pillow-security
 FROM ${PYTORCH_IMAGE}
 USER root

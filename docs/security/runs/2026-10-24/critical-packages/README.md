@@ -31,6 +31,15 @@ and multi-frame storage regressions. Candidate acceptance exercises these paths,
 codec round trips, actual Brotli decoder identity, trusted/untrusted loopback TLS,
 pip/uv wheel installation, virtualenv seeds and requests Brotli responses.
 DeepWiki acceptance calls Next's image optimizer with SVG and normal raster input.
+The PKCS7 check accounts for unauthenticated CBC: valid padding can occur after
+tampering, so it checks that the original plaintext is never recovered and that
+observed failures have consistent errors. It does not treat padding as authenticity.
+
+The final library scans have no Critical matches in browser, ingestion or PyTorch.
+SkyPilot retains five Pillow version matches; DeepWiki retains one Next.js version
+match, with the dispositions below. See `validation.json` for exact image IDs,
+checks and scan hashes. The Pillow receipt's `native_dependencies` records the
+upstream build recipe; actual enabled codec versions are checked at runtime.
 
 Version-only scanners continue to match Pillow 12.x despite the exact backports,
 and Next.js 15.5.24 despite its documented sharp workaround. Preserve these raw

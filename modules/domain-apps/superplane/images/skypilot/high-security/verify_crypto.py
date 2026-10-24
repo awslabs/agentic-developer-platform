@@ -1,21 +1,20 @@
 """Exercise provider cryptography with the system OpenSSL maintenance build."""
 
 import datetime
-from cryptography import x509
-from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.serialization import pkcs7
-from cryptography.x509.oid import NameOID
-import json
 import importlib.metadata
+import json
 import ssl
 import subprocess
-from cryptography import __version__
+
+import cryptography.hazmat.bindings._rust as rust
+from cryptography import __version__, x509
 from cryptography.exceptions import InvalidSignature
 from cryptography.fernet import Fernet, InvalidToken
 from cryptography.hazmat.backends.openssl.backend import backend
-from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec, padding, rsa
-import cryptography.hazmat.bindings._rust as rust
+from cryptography.hazmat.primitives.serialization import pkcs7
+from cryptography.x509.oid import NameOID
 
 assert __version__ == "46.0.7+adp1"
 assert importlib.metadata.version("cryptography") == __version__
