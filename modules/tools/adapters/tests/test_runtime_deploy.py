@@ -16,6 +16,35 @@ import pytest
 ROOT = Path(__file__).parents[1]
 
 
+def published_image(deploy_module, deployment, config_digest):
+    """An immutable tag already carrying the manifest of a qualified artifact."""
+    registry = deploy_module.registry_upload
+    manifest = json.dumps(
+        {
+            "schemaVersion": 2,
+            "mediaType": registry.MANIFEST_TYPE,
+            "config": {"mediaType": registry.CONFIG_TYPE, "size": 13, "digest": config_digest},
+            "layers": [{"mediaType": registry.LAYER_TYPE, "size": 21, "digest": "sha256:" + "e" * 64}],
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    return {
+        "registryId": deployment.account,
+        "repositoryName": deployment.repository,
+        "imageId": {"imageTag": deployment.source, "imageDigest": registry.digest(manifest.encode())},
+        "imageManifest": manifest,
+    }
+
+
+def reuse(backend, deploy_module, config_digest=None):
+    """Point the fixture at an already published tag and return its digest."""
+    image = published_image(deploy_module, backend.deployment, config_digest or backend.reference["config_digest"])
+    backend.published = image
+    backend.image_digest = image["imageId"]["imageDigest"]
+    return backend.image_digest
+
+
 @pytest.fixture
 def deploy_module(monkeypatch):
     monkeypatch.syspath_prepend(str(ROOT))
@@ -121,6 +150,11 @@ def backend(deploy_module, environment, monkeypatch, tmp_path):
         dirty=False,
         immutable=True,
         records=1,
+        history=None,
+        log_pages=1,
+        published=None,
+        tag_read=None,
+        image_digest=reference["image_digest"],
         version="version-1",
         wrong_cluster=False,
         fail_observation=False,
@@ -136,9 +170,23 @@ def backend(deploy_module, environment, monkeypatch, tmp_path):
         if args[:2] == ("codebuild", "batch-get-builds"):
             return {"builds": [copy.deepcopy(build)]}
         if args[:2] == ("logs", "filter-log-events"):
-            return {"events": [{"message": deploy_module.MARKER + json.dumps(record)}] * state.records}
+            # Only the whole-group read discovers history; a build stream read
+            # still returns exactly that build's own publication record.
+            grouped = "--log-stream-names" not in args
+            items = state.history if grouped and state.history is not None else [record] * state.records
+            page = {"events": [{"message": deploy_module.MARKER + json.dumps(item)} for item in items]}
+            consumed = args.count("--next-token")
+            if grouped and consumed + 1 < state.log_pages:
+                page["nextToken"] = f"token-{consumed + 1}"
+            return page
+        if args[:2] == ("ecr", "batch-get-image"):
+            if state.tag_read is not None:
+                return state.tag_read
+            if state.published is None:
+                return {"failures": [{"failureCode": "ImageNotFound", "imageId": {"imageTag": deployment.source}}]}
+            return {"images": [state.published]}
         if args[:2] == ("ecr", "describe-images"):
-            return {"imageDetails": [{"imageDigest": "sha256:" + "b" * 64}]}
+            return {"imageDetails": [{"imageDigest": state.image_digest}]}
         if args[:2] == ("ecr", "describe-repositories"):
             return {"repositories": [{"imageTagMutability": "IMMUTABLE" if state.immutable else "MUTABLE"}]}
         if args[:2] == ("s3api", "head-object"):
@@ -392,6 +440,227 @@ def test_publication_uses_versioned_qualification_then_daemonless_upload(backend
     start = next(call for call in backend.calls if call[:2] == ("codebuild", "start-build"))
     assert start[start.index("--source-version") + 1] == backend.reference["source_version"]
     assert any(call[:2] == ("s3api", "get-object") for call in backend.calls)
+    # An unpublished tag is only built after the tag itself is read.
+    reads = [index for index, call in enumerate(backend.calls) if call[:2] == ("ecr", "batch-get-image")]
+    builds = [index for index, call in enumerate(backend.calls) if call[:2] == ("codebuild", "start-build")]
+    assert reads and builds and reads[0] < builds[0]
+
+
+def reuse_report(backend, image_digest, **changed):
+    return {
+        "source_revision": backend.deployment.source,
+        "repository": backend.deployment.repository,
+        "archive_sha256": backend.reference["artifact_sha256"],
+        "config_digest": backend.reference["config_digest"],
+        "image_digest": image_digest,
+        "reused": True,
+        **changed,
+    }
+
+
+def test_published_source_tag_reuses_original_artifact_without_rebuilding(
+    backend, deploy_module, monkeypatch, tmp_path
+):
+    image_digest = reuse(backend, deploy_module)
+    invoked = []
+
+    def publish(archive, **kwargs):
+        invoked.append(kwargs)
+        assert archive.read_bytes() == b"image-archive"
+        assert kwargs["archive_sha256"] == backend.reference["artifact_sha256"]
+        assert kwargs["config_digest"] == backend.reference["config_digest"]
+        return reuse_report(backend, image_digest)
+
+    monkeypatch.setattr(deploy_module.registry_upload, "publish_archive", publish)
+    result = backend.deployment.publish(tmp_path)
+    assert len(invoked) == 1
+    assert result["image_digest"] == image_digest
+    assert result["build_id"] == backend.reference["build_id"]
+    assert result["artifact_version"] == backend.reference["artifact_version"]
+    assert result["artifact_sha256"] == backend.reference["artifact_sha256"]
+    # The immutable tag is reused from its original artifact: no rebuild, no new
+    # source upload and no second qualification of the same revision.
+    assert not any(call[0] == "git" and call[1] == "archive" for call in backend.calls)
+    assert not any(call[:2] == ("codebuild", "start-build") for call in backend.calls)
+    assert not any(call[:2] == ("s3api", "put-object") for call in backend.calls)
+    assert any(call[:2] == ("ecr", "batch-get-image") for call in backend.calls)
+    assert any(call[:2] == ("s3api", "get-object") for call in backend.calls)
+    # History discovery reads the whole group, bounded to this exact revision.
+    discovery = [
+        call
+        for call in backend.calls
+        if call[:2] == ("logs", "filter-log-events") and "--log-stream-names" not in call
+    ]
+    assert discovery
+    for call in discovery:
+        pattern = call[call.index("--filter-pattern") + 1]
+        assert "ADP_ADAPTER_PUBLICATION_V1" in pattern and backend.deployment.source in pattern
+
+
+@pytest.mark.parametrize(
+    "changed", [{"reused": False}, {"image_digest": "sha256:" + "f" * 64}, {"config_digest": "sha256:" + "d" * 64}]
+)
+def test_reuse_requires_the_registry_to_confirm_the_published_image(
+    backend, deploy_module, monkeypatch, tmp_path, changed
+):
+    image_digest = reuse(backend, deploy_module)
+    monkeypatch.setattr(
+        deploy_module.registry_upload,
+        "publish_archive",
+        lambda archive, **kwargs: reuse_report(backend, image_digest, **changed),
+    )
+    with pytest.raises(deploy_module.DeploymentError, match="registry_publication_mismatch"):
+        backend.deployment.publish(tmp_path)
+
+
+def test_published_image_without_qualified_history_is_never_rebuilt(backend, deploy_module, monkeypatch, tmp_path):
+    reuse(backend, deploy_module, config_digest="sha256:" + "d" * 64)
+    invoked = []
+    monkeypatch.setattr(deploy_module.registry_upload, "publish_archive", lambda *a, **kwargs: invoked.append(a))
+    with pytest.raises(deploy_module.DeploymentError, match="published_image_unqualified"):
+        backend.deployment.publish(tmp_path)
+    assert not invoked
+    assert not any(call[:2] == ("codebuild", "start-build") for call in backend.calls)
+
+
+def test_multiple_qualified_builds_select_the_published_artifact(backend, deploy_module, monkeypatch, tmp_path):
+    image_digest = reuse(backend, deploy_module)
+    rebuilt = {
+        **backend.record,
+        "artifact_key": backend.record["artifact_key"].replace("000000000001", "000000000002"),
+        "artifact_version": "image-version-2",
+        "artifact_sha256": hashlib.sha256(b"rebuilt-archive").hexdigest(),
+        "config_digest": "sha256:" + "d" * 64,
+    }
+    backend.history = [rebuilt, backend.record, rebuilt]
+    monkeypatch.setattr(
+        deploy_module.registry_upload,
+        "publish_archive",
+        lambda archive, **kwargs: reuse_report(backend, image_digest),
+    )
+    result = backend.deployment.publish(tmp_path)
+    assert result["build_id"] == backend.reference["build_id"]
+    assert result["artifact_sha256"] == backend.reference["artifact_sha256"]
+    assert not any(call[:2] == ("codebuild", "start-build") for call in backend.calls)
+    reads = [call for call in backend.calls if call[:2] == ("codebuild", "batch-get-builds")]
+    assert reads and all(backend.reference["build_id"] in call for call in reads)
+
+
+def test_ambiguous_history_for_one_published_digest_is_refused(backend, deploy_module, tmp_path):
+    reuse(backend, deploy_module)
+    backend.history = [backend.record, {**backend.record, "artifact_version": "image-version-2"}]
+    with pytest.raises(deploy_module.DeploymentError, match="publication_history_ambiguous"):
+        backend.deployment.publish(tmp_path)
+
+
+@pytest.mark.parametrize("pages,records", [(25, 1), (20, 3)])
+def test_unbounded_publication_history_is_refused(backend, deploy_module, tmp_path, pages, records):
+    reuse(backend, deploy_module)
+    backend.log_pages = pages
+    backend.records = records
+    with pytest.raises(deploy_module.DeploymentError, match="publication_history_limit"):
+        backend.deployment.publish(tmp_path)
+    assert not any(call[:2] == ("codebuild", "start-build") for call in backend.calls)
+
+
+def test_lost_lease_during_reuse_refuses_download_and_publication(backend, deploy_module, monkeypatch, tmp_path):
+    reuse(backend, deploy_module)
+    selected = backend.deployment.original
+
+    def discover(published):
+        result = selected(published)
+
+        def deny():
+            raise deploy_module.DeploymentError("adapter_native_release_guard_refused")
+
+        monkeypatch.setattr(backend.deployment, "guard", deny)
+        return result
+
+    monkeypatch.setattr(backend.deployment, "original", discover)
+    invoked = []
+    monkeypatch.setattr(deploy_module.registry_upload, "publish_archive", lambda *a, **kwargs: invoked.append(a))
+    with pytest.raises(deploy_module.DeploymentError, match="native_release_guard_refused"):
+        backend.deployment.publish(tmp_path)
+    assert not invoked
+    assert not any(call[:2] == ("s3api", "get-object") for call in backend.calls)
+
+
+@pytest.mark.parametrize(
+    "fault,reason",
+    [
+        ("replaced_manifest_digest", "published_image_invalid"),
+        ("foreign_repository", "published_image_invalid"),
+        ("foreign_registry", "published_image_invalid"),
+        ("other_tag", "published_image_invalid"),
+        ("unparsable_manifest", "published_image_invalid"),
+        ("untyped_manifest", "published_image_invalid"),
+        ("ambiguous_read", "published_image_read_failed"),
+        ("unknown_failure", "published_image_read_failed"),
+    ],
+)
+def test_published_tag_read_binds_exact_manifest_and_identity(backend, deploy_module, tmp_path, fault, reason):
+    reuse(backend, deploy_module)
+    image, registry = backend.published, deploy_module.registry_upload
+    if fault == "replaced_manifest_digest":
+        image["imageId"]["imageDigest"] = "sha256:" + "9" * 64
+    elif fault == "foreign_repository":
+        image["repositoryName"] = "other-repository"
+    elif fault == "foreign_registry":
+        image["registryId"] = "999999999999"
+    elif fault == "other_tag":
+        image["imageId"]["imageTag"] = "f" * 40
+    elif fault == "unparsable_manifest":
+        image["imageManifest"] = "not-json"
+        image["imageId"]["imageDigest"] = registry.digest(b"not-json")
+    elif fault == "untyped_manifest":
+        descriptor = json.loads(image["imageManifest"])
+        descriptor.pop("mediaType")
+        manifest = json.dumps(descriptor, sort_keys=True, separators=(",", ":"))
+        image["imageManifest"] = manifest
+        image["imageId"]["imageDigest"] = registry.digest(manifest.encode())
+    elif fault == "ambiguous_read":
+        backend.tag_read = {"images": [image, image]}
+    elif fault == "unknown_failure":
+        backend.tag_read = {"failures": [{"failureCode": "InvalidImageTag", "imageId": {"imageTag": "a" * 40}}]}
+    with pytest.raises(deploy_module.DeploymentError, match=reason):
+        backend.deployment.publish(tmp_path)
+    assert not any(call[:2] == ("codebuild", "start-build") for call in backend.calls)
+
+
+@pytest.mark.parametrize(
+    "fault,reason",
+    [
+        ("foreign_artifact_key", "publication_archive_mismatch"),
+        ("mismatched_artifact_version", "publication_archive_mismatch"),
+        ("mismatched_artifact_checksum", "publication_archive_mismatch"),
+        ("foreign_bucket", "build_binding_mismatch"),
+        ("unversioned_source", "publication_version_invalid"),
+        ("unreadable_source_checksum", "source_archive_mismatch"),
+        ("replaced_tag_digest", "publication_digest_mismatch"),
+        ("mutable", "immutable_repository_required"),
+    ],
+)
+def test_reused_publication_must_bind_original_provenance(backend, deploy_module, tmp_path, fault, reason):
+    reuse(backend, deploy_module)
+    if fault == "foreign_artifact_key":
+        backend.history = [{**backend.record, "artifact_key": "codebuild/artifacts/other/object.tar"}]
+    elif fault == "mismatched_artifact_version":
+        backend.history = [{**backend.record, "artifact_version": "image-version-9"}]
+    elif fault == "mismatched_artifact_checksum":
+        backend.artifact_checksum = "different-checksum"
+    elif fault == "foreign_bucket":
+        backend.build["source"]["location"] = "other-bucket/" + backend.reference["source_key"]
+    elif fault == "unversioned_source":
+        backend.build["sourceVersion"] = "null"
+    elif fault == "unreadable_source_checksum":
+        backend.checksum = "not-base64"
+    elif fault == "replaced_tag_digest":
+        backend.image_digest = "sha256:" + "9" * 64
+    elif fault == "mutable":
+        backend.immutable = False
+    with pytest.raises(deploy_module.DeploymentError, match=reason):
+        backend.deployment.publish(tmp_path)
+    assert not any(call[:2] == ("codebuild", "start-build") for call in backend.calls)
 
 
 def test_unversioned_source_never_starts_qualification(backend, deploy_module, tmp_path):
