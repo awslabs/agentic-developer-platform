@@ -457,3 +457,13 @@ async def test_real_authorization_chain_refuses_unentitled_cleanup(test_client, 
     assert response.status_code == 403, response.text
     assert await db_session.scalar(select(func.count()).select_from(ProductChange)) == 2
     assert (await db_session.scalar(select(Product).where(Product.id == manifest["product_id"]))).archived_at is None
+
+
+@pytest.mark.asyncio
+async def test_protected_route_refuses_connected_mode_without_owned_scope(test_client, owned):
+    manifest, _, _ = owned
+    response = await test_client.post(PATH, json={**manifest, "scope_fixture_mode": "connected_scope"}, headers=HEADERS)
+    assert response.status_code == 409
+    assert "ownership" in response.json()["detail"].lower()
+    invalid = await test_client.post(PATH, json={**manifest, "scope_fixture_mode": "unsupported"}, headers=HEADERS)
+    assert invalid.status_code == 422

@@ -2,6 +2,7 @@
 
 import os
 import re
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict
@@ -32,6 +33,7 @@ class OwnedProductManifest(BaseModel):
     product_id: str | None = None
     project_id: str | None = None
     scope: dict | None = None
+    scope_fixture_mode: Literal["connected_scope"] | None = None
 
 
 @router.post("/retire")

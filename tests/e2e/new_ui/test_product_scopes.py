@@ -23,8 +23,8 @@ def assert_scope_fixture_inputs(fixture):
         reference = repositories[0]
         assert reference["tenant_id"] == fixture["tenant_id"]
         assert reference["project_id"] == scope["project_id"]
-        assert reference["source_connection_id"] and reference["record_revision"]
-        references.append(reference["source_connection_id"])
+        assert reference["source_connection_id"] and reference["record_id"] and reference["record_revision"]
+        references.append((reference["source_connection_id"], reference["record_id"]))
         plan_dates.append(configuration["financials"]["release_target_date"])
         assert isinstance(scope["progress"], dict)
     assert len(set(references)) == len(set(plan_dates)) == 2

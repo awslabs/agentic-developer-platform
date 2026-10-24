@@ -337,6 +337,7 @@ def test_terminated_instance_recovers_only_the_original_product(
         "region": "us-east-1",
         "expected_revision": SOURCE,
         "internal_invoke_url": "https://private.execute-api.us-east-1.amazonaws.com/dev",
+        "sts_endpoint": "https://sts.us-east-1.amazonaws.com",
     }
     instance_id = "i-00000001"
     workspace_id = (
@@ -347,6 +348,7 @@ def test_terminated_instance_recovers_only_the_original_product(
         ]
     )
     actor_id = "owned-actor"
+    actor_row_id = "owned-actor-row"
     manifest = cleanup.Manifest(
         tmp_path / "manifest.json",
         EVALUATION_ID,
@@ -359,7 +361,7 @@ def test_terminated_instance_recovers_only_the_original_product(
         region=cfg["region"],
     )
     if failure != "missing_actor":
-        manifest.record("adp_user", workspace_id + "/" + actor_id)
+        manifest.record("adp_user", workspace_id + "/" + actor_row_id)
     manifest.record(
         "product_fixture",
         RUN_ID,
@@ -368,6 +370,7 @@ def test_terminated_instance_recovers_only_the_original_product(
             if failure == "wrong_workspace"
             else workspace_id,
             "actor_id": actor_id,
+            "actor_row_id": actor_row_id,
             "source_revision": SOURCE,
             "idempotency_key": "product-create-"
             + hashlib.sha256((RUN_ID + ":" + EVALUATION_ID).encode()).hexdigest(),

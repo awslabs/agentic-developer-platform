@@ -176,7 +176,7 @@ def product_run_fixture(request, product_provider):
 
 @pytest.fixture(scope="package")
 def product_scope_fixture(product_provider, request):
-    from .product_scope_fixture import load_scope_fixture, prepare_scope_fixture
+    from .product_scope_fixture import load_scope_fixture, prepare_scope_fixture, verify_scope_sources
     from tests.e2e.product_onboarding.product_v02_record import CaseEvidence
 
     if os.environ.get("PRODUCT_B03_MODE") != "true" or product_provider.scope_inputs is None:
@@ -184,6 +184,11 @@ def product_scope_fixture(product_provider, request):
     record = CaseEvidence()
     with product_provider.fixture("scope", record) as owned:
         path = Path("test-results/product-scope-fixture.json").resolve()
+        verify_scope_sources(
+            product_provider.request, product_provider.base_url, product_provider.owner,
+            {"product_id": owned["product_id"], "project_id": owned["project_id"]},
+            product_provider.scope_inputs,
+        )
         prepare_scope_fixture(
             product_provider.state, product_provider.request, product_provider.base_url,
             product_provider.owner,

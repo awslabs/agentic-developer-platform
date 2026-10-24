@@ -119,7 +119,8 @@ The provider reads only the environment's fixed Secrets Manager entry
 - For selected B03 scope checks only, `scope_editor` identifies a separate ordinary
   team member (`actor_id`, `subject`, `team_id`) with matching
   `credentials.editor`. `scope_inputs` holds exactly two distinct authorized
-  GitHub-installation repository selections, each with `record_revision` and
+  GitHub-installation repository selections (two repositories on the same
+  installation are valid), each with `record_revision` and
   `release_target_date`. They are protected configuration, never workflow
   dispatch overrides or public fixture values. The runner creates and retires
   only its own Product and delivery scopes through the existing protected APIs.
@@ -136,9 +137,91 @@ No run identity is pinned in portable code. The preflight creates, deletes and
 mutates nothing - no user, workspace, membership, password or secret version -
 so it needs no authority beyond the browser checks identity's existing
 `GetSecretValue`; live identity and login proof, run claims, interrupted-run
-recovery and always-run teardown stay with the provider. Recovery, B03 and V11
-are excluded: recovery constructs the provider in order to restore a temporarily
-revoked owner, and those inventories carry their own fixture contracts.
+recovery and always-run teardown stay with the provider. Fresh B03 runs also
+preflight their editor and two scope inputs before claiming state; recovery
+deliberately does not require fresh source inputs so it can restore a revoked
+owner using the original durable claim. V11 retains its own fixture contract.
+
+### B03 fixture setup and correlated run
+
+B02 keeps its isolated `eval-regression-` workspace and defaults. For B03,
+the fixture owner must either use an isolated workspace with a genuinely
+authorized GitHub installation, or select `scope_fixture_mode=connected_scope`
+in the protected configuration for an existing, connected fixture tenant. The
+connected option does not create a GitHub App or transfer a connection from
+another tenant. It is limited to dedicated ordinary owner and editor logins
+(`eval-regression-` prefix), an independent nonmember in another tenant, and
+run-owned Product, Projects, source associations and reversible memberships.
+Never use a customer identity or a tenant whose membership cannot be restored.
+
+1. Through the existing administrator identity APIs, read the chosen tenant at
+   `/api/api/admin/identity/organizations/{tenant_id}`, its users at
+   `/api/api/admin/identity/organizations/{tenant_id}/users`, and the distinct
+   nonmember tenant. Confirm the owner and editor's canonical actor IDs, Cognito
+   subjects, ordinary `member` roles and dedicated logins; confirm both
+   members share the dedicated B03 team and record their original membership
+   state. Do not create or modify other tenant users. If a dedicated fixture
+   login does not exist, use the existing ordinary identity provisioning
+   process; do not repurpose a shared user. The
+   supported creation route is `POST /api/api/admin/identity/organizations/{tenant_id}/users`;
+   pass `role=member` and the dedicated `team_id` explicitly in
+   `UserCreateRequest`, then use the existing Cognito provisioning and repeat
+   the readback. In an older connected tenant, omitting `team_id` may select a
+   nonexistent synthesized default team and return 404. Discover the actual
+   team through the paginated
+   `GET /api/admin/organizations/{tenant_id}/departments/{department_id}/teams`
+   route; direct `GET /api/admin/organizations/{tenant_id}/teams/{team_id}`
+   is not a supported lookup. This is explicit fixture-owner preparation, not
+   an automatic browser-run mutation. Once created, do not recreate identities.
+2. Authenticate as the ordinary owner. On an owned Product and Project, check
+   `GET /api/v1/products/{product_id}/projects/{project_id}/sources` with
+   `connection_kind=github_installation`, the selected `connection_id` and
+   bounded pagination. Confirm both repositories are actually discoverable on
+   that tenant's installation, not merely configured in another tenant. Select
+   two different repository `native_id` values and two different ISO calendar
+   dates. Do not fabricate a selection, register an App as hidden setup, or
+   weaken source authorization. The browser provider repeats this discovery
+   before writing source bindings.
+3. In the existing private Secrets Manager entry, supply the above actor,
+   subject and team bindings, their private `credentials.owner`, `.editor` and
+   `.nonmember`, `scope_inputs` (two `selection` objects with `kind=repository`,
+   `provider=github`, `connection_ref={kind: github_installation, id: ...}`,
+   `namespace`, `native_id`, `record_revision`, `release_target_date`), and
+   `scope_fixture_mode=connected_scope` only for the connected option.
+   Retain the existing base URL, encryption store, retirement role, plan and
+   requirements revisions. Never publish the secret, credentials, tenant IDs,
+   repository IDs or actual release receipts in this public document.
+4. After the reviewed B03 repair is merged, use the existing
+   `gateway-deploy.yml` GitHub Actions workflow to publish that exact main
+   ancestor to dev, not an older B02 image: in Actions select Gateway Deploy,
+   Run workflow on `main`, `environment=dev`, and
+   `manual_source_revision=<reviewed-main-commit>` (leave Product API case
+   selection at its default). Verify its signed backend receipt, schema head
+   and independently observed API artifact. Update only the
+   protected `backend_release` pairing (`run_id`, `attempt`,
+   `workflow_revision`) to this verified `gateway-deploy.yml` receipt; do not
+   substitute a workflow run number or the checkout SHA for a receipt.
+   In Actions select Gateway Frontend Deploy on `main` through the accepted
+   correlated dev release: `environment=dev`,
+   `adp_source_revision=<same-reviewed-main-commit>`,
+   `adp_definition_revision=<reviewed-workflow-commit>`,
+   `adp_correlation=<accepted-run-correlation>`, and
+   `product_cases=live_scope_isolation,live_scope_denials,live_scope_history_cleanup`.
+   Use the already accepted binding, not invented input values. Keep its source,
+   definition revision and correlation bound to that release;
+   this workflow publishes the frontend and calls the maintained
+   `e2e-new-ui-playwright.yml` with its own run, attempt and workflow revision.
+   Do not independently dispatch browsers or override the fixed inventory.
+5. Inspect the three separate API, installed-CLI and served-browser outcomes,
+   the signed backend/frontend and served-byte observations, original create
+   and compensation intents, membership restoration and protected retirement
+   receipt. A missing, skipped, failed or uncleaned case prevents the private
+   B03 packet from completing. On interruption, use the existing
+   `product_recovery_run_id` with the original run and protected source and
+   target; reconcile before another fresh claim. Retain prior attempts and
+   encrypted documents. The later verification owner publishes the private
+   packet and the human reviews its exact revision; code-only tests or PR
+   publication are not live acceptance.
 
 The fixture owner provisions these dedicated identities and the protected
 configuration. The deployment owner supplies a matched backend containing the

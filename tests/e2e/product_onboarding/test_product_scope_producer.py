@@ -2,7 +2,7 @@
 
 from copy import deepcopy
 from types import SimpleNamespace
-from urllib.parse import unquote, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 import pytest
 
@@ -13,6 +13,7 @@ from tests.e2e.new_ui.product_scope_cleanup import (
 from tests.e2e.new_ui.product_scope_fixture import (
     load_scope_fixture,
     prepare_scope_fixture,
+    verify_scope_sources,
 )
 
 
@@ -194,6 +195,105 @@ def test_producer_creates_two_authorized_scope_inputs_and_private_fixture(setup)
         )
     with pytest.raises(ValueError, match="protected browser run"):
         load_scope_fixture(path, {**state.binding, "actor_id": "different"})
+
+
+def test_two_repositories_on_one_installation_remain_isolated(setup):
+    state, api, owner, product, inputs, path = setup
+    inputs[1]["selection"]["connection_ref"] = deepcopy(
+        inputs[0]["selection"]["connection_ref"]
+    )
+    result = produce(setup)
+    assert len({scope["project_id"] for scope in result["scopes"]}) == 2
+    assert {
+        scope["configuration"]["basic"]["repositories"][0]["record_id"]
+        for scope in result["scopes"]
+    } == {item["selection"]["native_id"] for item in inputs}
+    assert {
+        scope["configuration"]["basic"]["repositories"][0]["source_connection_id"]
+        for scope in result["scopes"]
+    } == {"1"}
+    assert produce(setup) == result and api.mutations == 5
+
+
+@pytest.mark.parametrize("duplicate", ["repository", "plan"])
+def test_same_installation_rejects_duplicate_scope_inputs(setup, duplicate):
+    state, api, owner, product, inputs, path = setup
+    inputs[1]["selection"]["connection_ref"] = deepcopy(
+        inputs[0]["selection"]["connection_ref"]
+    )
+    if duplicate == "repository":
+        inputs[1]["selection"]["native_id"] = inputs[0]["selection"]["native_id"]
+    else:
+        inputs[1]["release_target_date"] = inputs[0]["release_target_date"]
+    with pytest.raises(ValueError, match="distinct"):
+        produce(setup)
+    assert api.mutations == 0 and state.document["cases"] == {}
+
+
+class SourceDiscovery(ProductAPI):
+    def __init__(self, inputs):
+        super().__init__()
+        self.inputs = inputs
+        self.response_status = 200
+        self.coverage = "complete"
+        self.foreign_repository = False
+        self.paginated = False
+        self.reads = []
+
+    def get(self, url, **kwargs):
+        if not urlsplit(url).path.endswith("/sources"):
+            return super().get(url, **kwargs)
+        self.reads.append((url, kwargs))
+        assert kwargs["headers"] == {"Authorization": "Bearer example-token"}
+        if self.response_status != 200:
+            return Response({}, self.response_status)
+        query = parse_qs(urlsplit(url).query)
+        connection = query["connection_id"][0]
+        cursor = query.get("resource_cursor", [None])[0]
+        if self.paginated and cursor is None:
+            resources = []
+            next_cursor = "2"
+        else:
+            resources = [
+                {"kind": "repository", "namespace": item["selection"]["namespace"],
+                 "native_id": item["selection"]["native_id"]}
+                for item in self.inputs if item["selection"]["connection_ref"]["id"] == connection
+            ]
+            next_cursor = None
+        if self.foreign_repository:
+            resources = [{"kind": "repository", "namespace": "foreign-tenant", "native_id": "other"}]
+        source = {"provider": "github", "coverage": self.coverage,
+                  "connection_ref": {"kind": "github_installation", "id": connection},
+                  "resources": resources}
+        if next_cursor:
+            source["resource_cursor"] = next_cursor
+        return Response({"items": [source], "next_cursor": None})
+
+
+@pytest.mark.parametrize("shared_installation", [False, True])
+def test_scope_sources_require_ordinary_owned_repository_discovery(setup, shared_installation):
+    state, _, owner, product, inputs, path = setup
+    if shared_installation:
+        inputs[1]["selection"]["connection_ref"] = deepcopy(inputs[0]["selection"]["connection_ref"])
+    api = SourceDiscovery(inputs)
+    api.paginated = True
+    verify_scope_sources(api, "https://example.invalid", owner, product, inputs)
+    assert len(api.reads) == 4 and api.mutations == 0 and state.document["cases"] == {} and not path.exists()
+
+
+@pytest.mark.parametrize("failure", ["denied", "unavailable", "foreign"])
+def test_scope_sources_refuse_unverified_tenant_connection(setup, failure):
+    state, _, owner, product, inputs, path = setup
+    api = SourceDiscovery(inputs)
+    if failure == "denied":
+        api.response_status = 404
+    elif failure == "unavailable":
+        api.coverage = "unavailable"
+    else:
+        api.foreign_repository = True
+    with pytest.raises(ValueError, match="not authorized|did not verify|not accessible"):
+        verify_scope_sources(api, "https://example.invalid", owner, product, inputs)
+    assert api.mutations == 0 and state.document["cases"] == {} and not path.exists()
 
 
 @pytest.mark.parametrize("lost_at", [1, 2, 3, 4, 5])
@@ -453,3 +553,21 @@ def test_scope_retirement_restores_editor_before_owner_or_refuses_cleanup(
         provider.state.document["cases"]["create"]["manifest"]["scope"]["retire_key"]
         == scope["retire_key"]
     )
+
+
+def test_connected_scope_compensation_requires_pinned_fixture_mode(pending_retirement):
+    provider, restored = pending_retirement
+    provider.state.binding = {**provider.state.binding, "scope_fixture_mode": "connected_scope"}
+    provider.state.save({**provider.state.document, "binding": provider.state.binding})
+    prepare_scope_retirement(provider, "create")
+    manifest = provider.state.document["cases"]["create"]["manifest"]
+    assert manifest["scope_fixture_mode"] == "connected_scope"
+    assert restored == ["owner"]
+    prepare_scope_retirement(provider, "create")
+    assert provider.state.document["cases"]["create"]["manifest"] == manifest
+    tampered = deepcopy(provider.state.document)
+    tampered["cases"]["create"]["manifest"].pop("scope_fixture_mode")
+    provider.state.save(tampered)
+    with pytest.raises(ValueError, match="protected fixture mode"):
+        prepare_scope_retirement(provider, "create")
+    assert provider.state.document["scope"]["cleanup_pending"] is True

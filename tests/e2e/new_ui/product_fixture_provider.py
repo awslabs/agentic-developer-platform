@@ -12,7 +12,7 @@ from urllib.parse import quote
 from uuid import uuid4
 
 from tests.e2e.chat.helpers import TestCredentials, get_cognito_tokens
-from tests.e2e.new_ui.product_fixture_bootstrap import preflight, read_configuration
+from tests.e2e.new_ui.product_fixture_bootstrap import preflight, preflight_b03, read_configuration
 from tests.e2e.new_ui.product_fixture_ports import Membership, ProtectedRetirement, checked_json
 from tests.e2e.new_ui.product_fixture_state import BrowserRunState, FixtureStore
 from tests.e2e.new_ui.product_live_release import selection_from_environment, verified_frontend_release
@@ -35,7 +35,10 @@ class BrowserFixtureProvider:
         self.run_id = self.binding["run_id"]
         self.frontend, self.evidence_context = frontend, evidence_context
         self.scope_inputs = None
-        self.membership = Membership(request, base_url, control, self.binding)
+        self.membership = Membership(
+            request, base_url, control, self.binding,
+            expected_team_id=self.binding["editor_team_id"] if self.binding.get("scope_fixture_mode") == "connected_scope" else "",
+        )
         admin = checked_json(request.get(base_url + "/api/auth/cli/admin-session",
                                         headers=self.headers(control), timeout=30_000))
         if admin.get("verified") is not True or admin.get("role") != "platform_admin":
@@ -45,8 +48,14 @@ class BrowserFixtureProvider:
             base_url + "/api/api/admin/identity/organizations/" + quote(self.binding["tenant_id"], safe=""),
             headers=self.headers(control), timeout=30_000,
         ))
-        if tenant.get("id") != self.binding["tenant_id"] or not tenant.get("name", "").startswith("eval-regression-"):
+        connected_scope = self.binding.get("scope_fixture_mode") == "connected_scope"
+        if (tenant.get("id") != self.binding["tenant_id"] or not isinstance(tenant.get("name"), str)
+                or not tenant["name"] or not (connected_scope or tenant["name"].startswith("eval-regression-"))):
             raise ValueError("browser fixture is not an isolated evaluation workspace")
+        if connected_scope and not all(
+            credentials[peer]["username"].startswith("eval-regression-") for peer in ("owner", "editor")
+        ):
+            raise ValueError("connected scope requires dedicated ordinary fixture logins")
         peers = [
             ("owner", self.binding["actor_id"], self.binding["owner_subject"], self.binding["tenant_id"]),
             ("nonmember", self.binding["nonmember_id"], self.binding["nonmember_subject"], self.binding["nonmember_tenant_id"]),
@@ -59,7 +68,10 @@ class BrowserFixtureProvider:
                 headers=self.headers(control), timeout=30_000,
             ))
             users = listing.get("users")
-            if not isinstance(users, list) or len(users) > 100 or (tenant_id == self.binding["tenant_id"] and len(users) != (2 if "editor_id" in self.binding else 1)):
+            if (not isinstance(users, list) or len(users) > (1000 if connected_scope else 100)
+                    or (connected_scope and tenant_id == self.binding["tenant_id"] and listing.get("total") != len(users))
+                    or (not connected_scope and tenant_id == self.binding["tenant_id"]
+                        and len(users) != (2 if "editor_id" in self.binding else 1))):
                 raise ValueError("fixture identity inventory is not bounded and isolated")
             matching = [user for user in users if user.get("id") == actor and user.get("org_id") == tenant_id
                         and user.get("cognito_sub") == subject and user.get("cognito_username") == credentials[label]["username"]
@@ -348,8 +360,11 @@ def build_provider(environment, base_url, request, control, *, recovery_run_id=N
     session = boto3.Session(region_name=selection["region"])
     frontend = verified_frontend_release(selection=selection, base_url=base_url, sts=session.client("sts"),
                                          ssm=session.client("ssm"), cloudfront=session.client("cloudfront"))
-    config = read_configuration(session.client("secretsmanager"), selection["environment"])
+    config = read_configuration(session.client("secretsmanager"), selection["environment"],
+                                scope_editor_enabled=scope_editor_enabled and not recovery_run_id)
     run_id = recovery_run_id or f"product-{environment['GITHUB_RUN_ID']}-{environment['GITHUB_RUN_ATTEMPT']}"
+    if scope_editor_enabled and not recovery_run_id:
+        preflight_b03(config, base_url=base_url, environment=environment)
     if config.get("base_url") != base_url or not re.fullmatch(r"product-[1-9][0-9]{0,19}-[1-9][0-9]{0,5}", run_id):
         raise ValueError("protected fixture configuration targets another origin or run")
     # Issue #8246: the documented configuration was never published, so a
@@ -376,7 +391,8 @@ def build_provider(environment, base_url, request, control, *, recovery_run_id=N
         from tests.e2e.new_ui.product_scope_fixture import _inputs_valid
 
         scope_inputs = config.get("scope_inputs")
-        _inputs_valid(scope_inputs)
+        if not recovery_run_id:
+            _inputs_valid(scope_inputs)
         editor = config.get("scope_editor")
         if (not isinstance(editor, dict) or set(editor) != {"actor_id", "subject", "team_id"}
                 or any(not isinstance(value, str) or not value for value in editor.values())
@@ -384,6 +400,8 @@ def build_provider(environment, base_url, request, control, *, recovery_run_id=N
                 or editor["subject"] in {binding["owner_subject"], binding["nonmember_subject"]}
                 or not isinstance(config.get("credentials", {}).get("editor"), dict)):
             raise ValueError("B03 requires a distinct protected ordinary editor and team")
+        if config.get("scope_fixture_mode") == "connected_scope":
+            binding["scope_fixture_mode"] = "connected_scope"
         binding.update(editor_id=editor["actor_id"], editor_subject=editor["subject"],
                        editor_team_id=editor["team_id"])
     state = BrowserRunState(session.client("s3"), config["state_bucket"], config["state_kms_key_id"], binding)
@@ -403,7 +421,7 @@ def build_provider(environment, base_url, request, control, *, recovery_run_id=N
         request, base_url, control, state=state, retire=retire, frontend=frontend, evidence_context=context,
         credentials=config["credentials"], recover=bool(recovery_run_id),
     )
-    provider.scope_inputs = scope_inputs if scope_editor_enabled else None
+    provider.scope_inputs = scope_inputs if scope_editor_enabled and not recovery_run_id else None
     return provider
 
 

@@ -261,7 +261,14 @@ def test_b03_scope_fixture_invokes_protected_producer_and_restores_on_exit(
         assert args[5] == provider.scope_inputs
         calls.append(("produce", "scope"))
 
+    def discover(*args):
+        assert args[1] == provider.base_url
+        assert args[3] == {"product_id": "owned", "project_id": "first"}
+        assert args[4] == provider.scope_inputs
+        calls.append(("discover", "scope"))
+
     monkeypatch.setattr(provider_module, "prepare_scope_fixture", produce)
+    monkeypatch.setattr(provider_module, "verify_scope_sources", discover)
     monkeypatch.setattr(
         provider_module,
         "load_scope_fixture",
@@ -276,7 +283,7 @@ def test_b03_scope_fixture_invokes_protected_producer_and_restores_on_exit(
     assert next(iterator) == {"product_id": "owned"}
     with pytest.raises(StopIteration):
         next(iterator)
-    assert calls == [("open", "scope"), ("produce", "scope"), ("cleanup", "scope")]
+    assert calls == [("open", "scope"), ("discover", "scope"), ("produce", "scope"), ("cleanup", "scope")]
 
 
 @pytest.mark.parametrize(

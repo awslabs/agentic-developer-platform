@@ -207,15 +207,16 @@ def test_other_scope_connection_plan_or_progress_never_matches_expected_scope(fi
         assert_scope_profile(profiles[1], fixture, scopes[1])
 
 
-@pytest.mark.parametrize("field", ["connection_project", "same_connection", "same_plan", "same_progress"])
+@pytest.mark.parametrize("field", ["connection_project", "same_repository", "same_plan", "same_progress"])
 def test_incomplete_or_crossed_scope_fixtures_cannot_start_browser_case(field):
     fixture, scopes, _ = scoped_fixture()
     fixture["scopes"] = scopes
     if field == "connection_project":
         scopes[1]["configuration"]["basic"]["repositories"][0]["project_id"] = scopes[0]["project_id"]
-    elif field == "same_connection":
-        scopes[1]["configuration"]["basic"]["repositories"][0]["source_connection_id"] = (
-            scopes[0]["configuration"]["basic"]["repositories"][0]["source_connection_id"]
+    elif field == "same_repository":
+        scopes[1]["configuration"]["basic"]["repositories"][0].update(
+            {key: scopes[0]["configuration"]["basic"]["repositories"][0][key]
+             for key in ("source_connection_id", "record_id")}
         )
     elif field == "same_plan":
         scopes[1]["configuration"]["financials"]["release_target_date"] = (
@@ -225,3 +226,12 @@ def test_incomplete_or_crossed_scope_fixtures_cannot_start_browser_case(field):
         scopes[1]["progress"] = deepcopy(scopes[0]["progress"])
     with pytest.raises(AssertionError):
         assert_scope_fixture_inputs(fixture)
+
+
+def test_distinct_repositories_on_one_connection_are_valid_browser_inputs():
+    fixture, scopes, _ = scoped_fixture()
+    fixture["scopes"] = scopes
+    scopes[1]["configuration"]["basic"]["repositories"][0]["source_connection_id"] = (
+        scopes[0]["configuration"]["basic"]["repositories"][0]["source_connection_id"]
+    )
+    assert_scope_fixture_inputs(fixture)

@@ -57,7 +57,7 @@ REVISION = re.compile(r"[a-f0-9]{40}")
 MAX_CONFIG = 65536
 
 
-def read_configuration(secretsmanager, environment):
+def read_configuration(secretsmanager, environment, *, scope_editor_enabled=False):
     """Read the maintained private entry, naming what is missing when it is."""
     secret_id = SECRET_NAME.format(environment=environment)
     try:
@@ -65,9 +65,10 @@ def read_configuration(secretsmanager, environment):
     except Exception as error:  # noqa: BLE001 - re-raised unless it is actionable setup guidance
         code = (getattr(error, "response", None) or {}).get("Error", {}).get("Code")
         if code in ("ResourceNotFoundException", "AccessDeniedException", "InvalidRequestException"):
+            required = DOCUMENTED_KEYS + (("scope_editor", "scope_inputs", "credentials.editor") if scope_editor_enabled else ())
             raise ValueError(
                 f"protected fixture configuration is unavailable ({code}) at {secret_id}: the fixture owner must "
-                "publish a current version of the documented configuration holding " + ", ".join(DOCUMENTED_KEYS)
+                "publish a current version of the documented configuration holding " + ", ".join(required)
             ) from error
         raise
     body = secret.get("SecretString")
@@ -166,3 +167,42 @@ def preflight(config, *, base_url, environment):
         "nonmember_tenant_id": config["nonmember_tenant_id"],
         "backend_release": check_release_pairing(config, environment),
     }
+
+def preflight_b03(config, *, base_url, environment):
+    """Refuse incomplete scope setup before any run-owned state is claimed."""
+    from tests.e2e.new_ui.product_scope_fixture import _inputs_valid
+
+    missing = [key for key in DOCUMENTED_KEYS + ("scope_editor", "scope_inputs") if key not in config]
+    editor = config.get("scope_editor")
+    if isinstance(editor, dict):
+        missing.extend("scope_editor." + key for key in ("actor_id", "subject", "team_id") if not editor.get(key))
+    credentials = config.get("credentials")
+    if isinstance(credentials, dict):
+        editor_credentials = credentials.get("editor")
+        if not isinstance(editor_credentials, dict):
+            missing.append("credentials.editor")
+        else:
+            missing.extend("credentials.editor." + key for key in CREDENTIAL_KEYS if not editor_credentials.get(key))
+    else:
+        missing.append("credentials.editor")
+    if missing:
+        raise ValueError("B03 protected fixture configuration is missing: " + ", ".join(missing))
+    proof = preflight(config, base_url=base_url, environment=environment)
+    if not isinstance(editor, dict) or set(editor) != {"actor_id", "subject", "team_id"} or any(
+        not isinstance(value, str) or not value for value in editor.values()
+    ) or editor["actor_id"] in {config["actor_id"], config["nonmember_id"]} or editor["subject"] in {
+        config["owner_subject"], config["nonmember_subject"]
+    }:
+        raise ValueError("B03 requires a distinct protected ordinary editor and team")
+    for key in CREDENTIAL_KEYS:
+        if not isinstance(credentials["editor"][key], str):
+            raise ValueError("B03 fixture credentials are unusable for peer: editor")
+    _inputs_valid(config["scope_inputs"])
+    mode = config.get("scope_fixture_mode", "isolated")
+    if mode not in ("isolated", "connected_scope"):
+        raise ValueError("B03 requires an explicit supported scope fixture mode")
+    if mode == "connected_scope" and not all(
+        credentials[peer]["username"].startswith("eval-regression-") for peer in ("owner", "editor")
+    ):
+        raise ValueError("B03 connected scope requires dedicated ordinary fixture logins")
+    return proof

@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.products.models import Product, ProductChange, ProductOnboardingSession, ProductOperation, ProductProjectBinding, Project
 from src.shared.models.base import new_uuid, utcnow
-from src.shared.models.organization import Organization
+from src.shared.models.organization import Organization, Team, User
 
 
 class FixtureOwnershipError(ValueError):
@@ -62,7 +62,39 @@ async def retire_run_product(db: AsyncSession, manifest: dict) -> dict:
         "Product fixture requires a pinned run, actor and original create key",
     )
     tenant = await db.scalar(select(Organization).where(Organization.id == tenant_id))
-    require(tenant is not None and tenant.name.startswith("eval-regression-"), "Product fixture tenant is not an evaluation workspace")
+    connected_scope = manifest.get("scope_fixture_mode") == "connected_scope"
+    require(manifest.get("scope_fixture_mode") in (None, "connected_scope"), "Unsupported Product fixture mode")
+    require(tenant is not None and isinstance(tenant.name, str) and tenant.name, "Product fixture tenant is not an evaluation workspace")
+    if connected_scope:
+        scope = manifest.get("scope")
+        require(
+            isinstance(scope, dict)
+            and re.fullmatch(r"product-[1-9][0-9]{0,19}-[1-9][0-9]{0,5}", run_id)
+            and isinstance(scope.get("editor_id"), str)
+            and scope["editor_id"] != actor_id,
+            "Connected scope requires the original B03 run and editor",
+        )
+        team_id = None
+        for user_id in (actor_id, scope["editor_id"]):
+            user = await db.scalar(select(User).where(User.id == user_id, User.org_id == tenant_id))
+            require(
+                user is not None
+                and user.role == "member"
+                and user.user_kind == "human"
+                and not user.is_shadow
+                and isinstance(user.cognito_sub, str)
+                and user.cognito_sub
+                and isinstance(user.cognito_username, str)
+                and user.cognito_username.startswith("eval-regression-"),
+                "Connected scope requires dedicated ordinary tenant members",
+            )
+            if team_id is None:
+                team_id = user.team_id
+            require(user.team_id == team_id and team_id, "Connected scope members must share the dedicated team")
+        team = await db.scalar(select(Team).where(Team.id == team_id, Team.org_id == tenant_id))
+        require(team is not None, "Connected scope team must belong to its fixture tenant")
+    else:
+        require(tenant.name.startswith("eval-regression-"), "Product fixture tenant is not an evaluation workspace")
     key_hash = hashlib.sha256(key.encode()).hexdigest()
     create = await db.scalar(
         select(ProductOperation).where(
@@ -91,7 +123,13 @@ async def retire_run_product(db: AsyncSession, manifest: dict) -> dict:
     )
     require(
         isinstance(body, dict)
-        and (body.get("name") in (f"eval-product-{run_id}", f"Owned Product {run_id}") or resume_fixture or guidance_starting_point)
+        and (
+            body.get("name") in (f"eval-product-{run_id}", f"Owned Product {run_id}")
+            or resume_fixture
+            or guidance_starting_point
+            or (manifest.get("scope") is not None and body.get("name") == f"eval-product-{run_id}-scope")
+        )
+        and (not connected_scope or body.get("name") == f"eval-product-{run_id}-scope")
         and body.get("starting_point") == "idea"
         and body.get("project") == {"mode": "create"}
         and create.request_hash == hashlib.sha256(json.dumps(body, sort_keys=True, separators=(",", ":")).encode()).hexdigest(),

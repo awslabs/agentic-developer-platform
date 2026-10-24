@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 from tests.e2e.new_ui.product_fixture_provider import BrowserFixtureProvider
+from tests.e2e.new_ui.product_fixture_bootstrap import preflight_b03
 from tests.e2e.new_ui.product_scope_actors import (
     restore_scope_owner_role,
     share_scope_team,
@@ -235,8 +236,9 @@ def test_mismatched_or_unverified_editor_cannot_share_product(prepared):
 
 
 class EditorMembershipAPI(API):
-    def __init__(self):
+    def __init__(self, *, connected=False):
         super().__init__()
+        self.connected = connected
         self.editor_status = "active"
         self.editor_role = "member"
         self.editor_team = "editor-team"
@@ -245,6 +247,9 @@ class EditorMembershipAPI(API):
     def member(self):
         value = super().member()
         value["resource"]["role"] = getattr(self, "owner_role", "member")
+        if self.connected:
+            value["resource"]["team_id"] = getattr(self, "owner_team", "editor-team")
+            value["resource"]["teams"] = [{"team_id": "editor-team", "role": "member", "is_primary": True}]
         return value
 
     def put(self, url, headers, data, **kwargs):
@@ -261,11 +266,18 @@ class EditorMembershipAPI(API):
                     "id": "editor",
                     "org_id": "owned-workspace",
                     "cognito_sub": self.editor_subject,
-                    "cognito_username": "editor",
+                    "cognito_username": "eval-regression-editor" if self.connected else "editor",
                     "role": self.editor_role,
                 }
             )
+            if self.connected:
+                response.value["users"][0]["cognito_username"] = getattr(self, "owner_login", "eval-regression-owner")
+                response.value["users"][1]["cognito_username"] = getattr(self, "editor_login", "eval-regression-editor")
+                response.value["users"].append({"id": "existing-tenant-user", "org_id": "owned-workspace"})
+                response.value["total"] = 4 if getattr(self, "missing_inventory", False) else 3
             return response
+        if self.connected and url.endswith("/api/api/admin/identity/organizations/owned-workspace"):
+            return BrowserResponse(200, {"id": "owned-workspace", "name": "connected-fixture-tenant"})
         if url.endswith("/hierarchy/member/editor"):
             return BrowserResponse(
                 200,
@@ -318,16 +330,17 @@ class EditorMembershipAPI(API):
         return super().post(url, **kwargs)
 
 
-def protected_editor(api, bucket, *, recover=False):
+def protected_editor(api, bucket, *, recover=False, connected=False):
     binding = {
         **BINDING,
+        **({"scope_fixture_mode": "connected_scope"} if connected else {}),
         "editor_id": "editor",
         "editor_subject": "editor-sub",
         "editor_team_id": "editor-team",
     }
     credentials = {
         name: {
-            "username": name,
+            "username": "eval-regression-" + name if connected and name != "nonmember" else name,
             "password": "synthetic",
             "cognito_user_pool_id": "pool",
             "cognito_client_id": "client",
@@ -344,7 +357,7 @@ def protected_editor(api, bucket, *, recover=False):
         evidence_context={"plan_revision": SOURCE},
         credentials=credentials,
         recover=recover,
-        authenticate=lambda value: {"access_token": value.username},
+        authenticate=lambda value: {"access_token": value.username.removeprefix("eval-regression-")},
     )
 
 
@@ -370,6 +383,24 @@ def test_protected_editor_uses_real_ordinary_identity_and_recovers_membership():
         and resumed.state.document["scope_editor_restore_required"] is False
     )
     assert resumed.editor["actor_id"] == "editor"
+
+
+def test_missing_fresh_scope_inputs_do_not_erase_interrupted_editor_restoration():
+    api, bucket = EditorMembershipAPI(), S3()
+    selected = protected_editor(api, bucket)
+    selected.state.save({**selected.state.document, "scope": {
+        "cleanup_pending": True, "intents": {"original": "retained"},
+    }})
+    selected.editor_membership.revoke(selected.state)
+    with pytest.raises(ValueError, match="scope_inputs"):
+        preflight_b03({"scope_editor": {"actor_id": "editor"}}, base_url=ORIGIN, environment={})
+    assert api.editor_status == "revoked"
+    resumed = protected_editor(api, bucket, recover=True)
+    assert api.editor_status == "active"
+    assert resumed.state.document["scope"]["intents"] == {"original": "retained"}
+    assert resumed.state.document["scope_editor_restore_required"] is False
+    with pytest.raises(ValueError, match="scope fixture cleanup"):
+        resumed.state.release()
 
 
 @pytest.mark.parametrize(
@@ -437,3 +468,37 @@ def test_scope_cleanup_retains_claim_after_editor_restoration():
     with pytest.raises(ValueError, match="scope associations"):
         selected.cleanup("create", api)
     assert selected.state.document["scope"]["cleanup_pending"] is True
+
+
+def test_connected_scope_verifies_dedicated_members_before_claim_and_recovers():
+    api, bucket = EditorMembershipAPI(connected=True), S3()
+    selected = protected_editor(api, bucket, connected=True)
+    assert selected.editor["actor_id"] == "editor"
+    assert selected.state.document["binding"]["scope_fixture_mode"] == "connected_scope"
+    selected.state.save({**selected.state.document, "scope": {"cleanup_pending": True, "intents": {"original": "retained"}}})
+    selected.editor_membership.revoke(selected.state)
+    assert selected.state.document["scope_editor_restore_required"] is True
+    resumed = protected_editor(api, bucket, recover=True, connected=True)
+    assert api.editor_status == "active"
+    assert resumed.state.document["scope_editor_restore_required"] is False
+    assert resumed.state.document["scope"]["intents"] == {"original": "retained"}
+    with pytest.raises(ValueError, match="scope fixture cleanup"):
+        resumed.state.release()
+
+
+@pytest.mark.parametrize("corruption", ["owner_login", "editor_login", "editor_role", "owner_team", "incomplete_inventory"])
+def test_connected_scope_refuses_unverified_members_without_a_claim(corruption):
+    api, bucket = EditorMembershipAPI(connected=True), S3()
+    if corruption == "owner_login":
+        api.owner_login = "shared-owner"
+    elif corruption == "editor_login":
+        api.editor_login = "shared-editor"
+    elif corruption == "editor_role":
+        api.editor_role = "org_admin"
+    elif corruption == "owner_team":
+        api.owner_team = "foreign-team"
+    else:
+        api.missing_inventory = True
+    with pytest.raises(ValueError, match="canonical actor|inventory|ordinary team baseline"):
+        protected_editor(api, bucket, connected=True)
+    assert bucket.objects == {}

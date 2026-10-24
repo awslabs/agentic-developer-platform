@@ -521,6 +521,8 @@ def test_production_builder_binds_verified_releases_and_authenticated_fixture(bu
 def test_scope_builder_rejects_missing_or_untrusted_protected_inputs_before_mutation(builder, inputs):
     module, environment, config, _, _, api, s3, calls = builder
     config["scope_inputs"] = inputs
+    config["scope_editor"] = {"actor_id": "other-editor", "subject": "other-subject", "team_id": "team"}
+    config["credentials"]["editor"] = dict(config["credentials"]["owner"], username="other-editor")
     with pytest.raises(ValueError, match="two scope|Scope inputs"):
         module.build_provider(environment, config["base_url"], api, {"access_token": "control"},
                               scope_editor_enabled=True)
@@ -711,6 +713,16 @@ def test_unpublished_fixture_configuration_states_the_required_contents(bootstra
     assert all(key in reported for key in bootstrap.DOCUMENTED_KEYS)
 
 
+def test_unpublished_b03_configuration_names_extra_fixture_inputs(bootstrap):
+    def unavailable(**kwargs):
+        raise client_error("ResourceNotFoundException")
+
+    with pytest.raises(ValueError) as error:
+        bootstrap.read_configuration(SimpleNamespace(get_secret_value=unavailable), "dev", scope_editor_enabled=True)
+    for field in ("scope_editor", "scope_inputs", "credentials.editor"):
+        assert field in str(error.value)
+
+
 def test_unrelated_configuration_read_failures_are_not_reinterpreted(bootstrap):
     def get_secret_value(**kwargs):
         raise client_error("ThrottlingException")
@@ -802,6 +814,66 @@ def test_only_a_fresh_b02_run_takes_the_configuration_preflight(builder, monkeyp
         assert seen[0]["base_url"] == config["base_url"]
 
 
+def test_b03_preflight_names_all_missing_fields_before_any_claim(builder):
+    module, environment, config, _, _, api, s3, calls = builder
+    with pytest.raises(ValueError) as error:
+        module.build_provider(environment, config["base_url"], api,
+                              {"access_token": "control"}, scope_editor_enabled=True)
+    for field in ("scope_editor", "scope_inputs", "credentials.editor"):
+        assert field in str(error.value)
+    assert s3.writes == [] and api.events == [] and not api.products
+    assert not [event for event in calls if event[0] == "assume"]
+
+
+def test_b03_preflight_rejects_partial_editor_credentials_before_claim(builder):
+    module, environment, config, _, _, api, s3, calls = builder
+    config["scope_editor"] = {"actor_id": "other-editor", "subject": "other-subject", "team_id": "team"}
+    config["scope_inputs"] = [
+        {"selection": {"kind": "repository", "provider": "github",
+                       "connection_ref": {"kind": "github_installation", "id": "11"},
+                       "namespace": "example-org", "native_id": str(index + 10)},
+         "record_revision": "b" * 40, "release_target_date": f"202{index + 7}-12-01"}
+        for index in range(2)
+    ]
+    config["credentials"]["editor"] = {"username": "other-editor"}
+    with pytest.raises(ValueError, match="credentials.editor.password"):
+        module.build_provider(environment, config["base_url"], api,
+                              {"access_token": "control"}, scope_editor_enabled=True)
+    assert s3.writes == [] and api.events == [] and not api.products
+    assert not [event for event in calls if event[0] == "assume"]
+
+
+def test_b03_preflight_accepts_two_repositories_on_one_installation(builder, bootstrap):
+    module, environment, config, _, _, api, s3, calls = builder
+    config["scope_editor"] = {"actor_id": "other-editor", "subject": "other-subject", "team_id": "team"}
+    config["credentials"]["editor"] = dict(config["credentials"]["owner"], username="other-editor")
+    config["scope_inputs"] = [
+        {"selection": {"kind": "repository", "provider": "github",
+                       "connection_ref": {"kind": "github_installation", "id": "11"},
+                       "namespace": "example-org", "native_id": str(index + 10)},
+         "record_revision": "b" * 40, "release_target_date": f"202{index + 7}-12-01"}
+        for index in range(2)
+    ]
+    original = deepcopy(config)
+    assert bootstrap.preflight_b03(config, base_url=config["base_url"], environment=environment)["configuration"] == "complete"
+    assert config == original and s3.writes == [] and api.events == [] and not api.products
+
+
+def test_b03_recovery_uses_pinned_editor_without_fresh_source_inputs(builder, monkeypatch):
+    module, environment, config, _, _, api, s3, calls = builder
+    config["scope_editor"] = {"actor_id": "editor", "subject": "editor-sub", "team_id": "editor-team"}
+    config["credentials"]["editor"] = dict(config["credentials"]["owner"], username="editor")
+    original = deepcopy(config)
+    monkeypatch.setattr(module, "BrowserFixtureProvider", lambda *args, **kwargs: SimpleNamespace(
+        binding=kwargs["state"].binding, recover=kwargs["recover"],
+    ))
+    resumed = module.build_provider(environment, config["base_url"], api, {"access_token": "control"},
+                                    scope_editor_enabled=True, recovery_run_id="product-42-1")
+    assert resumed.recover and resumed.scope_inputs is None
+    assert resumed.binding["editor_id"] == "editor" and config == original
+    assert not s3.writes and not api.events and not api.products
+
+
 def test_a_configuration_missing_its_origin_is_refused_as_configuration(builder):
     # The origin comparison reads the documented key defensively: a published
     # configuration that omits base_url entirely is an unusable fixture, and it
@@ -844,3 +916,31 @@ def test_an_unselected_release_flag_is_named_without_echoing_private_identifiers
     assert "product_profile_enabled=False" in reported and "requires True" in reported
     assert "account_id differs" in reported and "repository_id differs" in reported
     assert "111122223333" not in reported and "444455556666" not in reported
+
+
+@pytest.mark.parametrize("fault", [None, "owner_login", "editor_login", "unsupported_mode"])
+def test_b03_connected_scope_preflight_rejects_bad_mode_or_nonfixture_logins(builder, bootstrap, fault):
+    _, environment, config, _, _, api, s3, _ = builder
+    config["scope_fixture_mode"] = "connected_scope"
+    config["scope_editor"] = {"actor_id": "other-editor", "subject": "other-subject", "team_id": "team"}
+    config["credentials"]["editor"] = dict(config["credentials"]["owner"], username="eval-regression-editor")
+    config["credentials"]["owner"]["username"] = "eval-regression-owner"
+    config["scope_inputs"] = [
+        {"selection": {"kind": "repository", "provider": "github",
+                       "connection_ref": {"kind": "github_installation", "id": "11"},
+                       "namespace": "example-org", "native_id": str(index + 10)},
+         "record_revision": "b" * 40, "release_target_date": f"202{index + 7}-12-01"}
+        for index in range(2)
+    ]
+    if fault == "owner_login":
+        config["credentials"]["owner"]["username"] = "shared-owner"
+    elif fault == "editor_login":
+        config["credentials"]["editor"]["username"] = "shared-editor"
+    elif fault == "unsupported_mode":
+        config["scope_fixture_mode"] = "unknown"
+    if fault is None:
+        assert bootstrap.preflight_b03(config, base_url=config["base_url"], environment=environment)["configuration"] == "complete"
+    else:
+        with pytest.raises(ValueError, match="supported scope fixture mode|dedicated ordinary fixture logins"):
+            bootstrap.preflight_b03(config, base_url=config["base_url"], environment=environment)
+    assert s3.writes == [] and api.events == [] and not api.products

@@ -32,7 +32,7 @@ def load_scope_fixture(path: Path, binding: dict) -> dict:
 def _inputs_valid(inputs):
     if not isinstance(inputs, list) or len(inputs) != 2:
         raise ValueError("Exactly two scope source selections are required")
-    connection_ids, native_ids, dates = [], [], []
+    native_ids, dates = [], []
     for item in inputs:
         if not isinstance(item, dict) or set(item) != {
             "selection",
@@ -68,16 +68,55 @@ def _inputs_valid(inputs):
             dates.append(date.fromisoformat(item["release_target_date"]).isoformat())
         except (TypeError, ValueError) as error:
             raise ValueError("Scope plans require pinned calendar dates") from error
-        connection_ids.append(selection["connection_ref"]["id"])
         native_ids.append(selection["native_id"])
     if (
-        len(set(connection_ids)) != 2
-        or len(set(native_ids)) != 2
+        len(set(native_ids)) != 2
         or len(set(dates)) != 2
     ):
         raise ValueError(
-            "Scope connection, repository and plan inputs must be distinct"
+            "Scope repository and plan inputs must be distinct"
         )
+
+
+def verify_scope_sources(request, base_url, owner, product, inputs):
+    """Require ordinary owner visibility of each repository on its tenant connection."""
+    _inputs_valid(inputs)
+    if not owner.get("access_token") or not product.get("product_id") or not product.get("project_id"):
+        raise ValueError("B03 source discovery requires the authenticated owned Product")
+    root = (
+        base_url + "/api/v1/products/" + quote(product["product_id"], safe="")
+        + "/projects/" + quote(product["project_id"], safe="") + "/sources"
+    )
+    for item in inputs:
+        selection = item["selection"]
+        connection = selection["connection_ref"]["id"]
+        cursor = None
+        for _ in range(100):
+            url = root + "?connection_kind=github_installation&connection_id=" + quote(connection, safe="") + "&limit=100"
+            if cursor is not None:
+                url += "&resource_cursor=" + quote(cursor, safe="")
+            response = request.get(url, headers={"Authorization": "Bearer " + owner["access_token"]}, timeout=30_000)
+            if response.status != 200:
+                raise ValueError("B03 source connection is not authorized to the fixture owner")
+            body = response.json()
+            sources = body.get("items") if isinstance(body, dict) else None
+            if not isinstance(sources, list) or len(sources) != 1:
+                raise ValueError("B03 source discovery did not return the selected connection")
+            source = sources[0]
+            if (not isinstance(source, dict) or source.get("connection_ref") != selection["connection_ref"]
+                    or source.get("provider") != "github" or source.get("coverage") not in {"complete", "partial"}
+                    or not isinstance(source.get("resources"), list)):
+                raise ValueError("B03 source discovery did not verify the tenant-owned connection")
+            if any(resource.get("kind") == "repository" and resource.get("namespace") == selection["namespace"]
+                   and resource.get("native_id") == selection["native_id"] for resource in source["resources"]
+                   if isinstance(resource, dict)):
+                break
+            next_cursor = source.get("resource_cursor")
+            if not isinstance(next_cursor, str) or not next_cursor or next_cursor == cursor:
+                raise ValueError("B03 repository is not accessible on the tenant-owned installation")
+            cursor = next_cursor
+        else:
+            raise ValueError("B03 repository discovery exceeded the bounded installation inventory")
 
 
 def prepare_scope_fixture(

@@ -225,7 +225,33 @@ def test_scope_fixture_runs_cli_before_retirement_only_after_browser_cases(
         events.append("retire")
 
     provider.fixture = owned
-    provider.scope_inputs = [{"selection": "protected"}]
+    provider.scope_inputs = [
+        {"selection": {"kind": "repository", "provider": "github",
+                       "connection_ref": {"kind": "github_installation", "id": scope["configuration"]["basic"]["repositories"][0]["source_connection_id"]},
+                       "namespace": "example-org", "native_id": scope["configuration"]["basic"]["repositories"][0]["record_id"]},
+         "record_revision": "b" * 40,
+         "release_target_date": scope["configuration"]["financials"]["release_target_date"]}
+        for scope in fixture["scopes"]
+    ]
+
+    def authorized_source(url, **kwargs):
+        if "/sources?" in url:
+            from urllib.parse import parse_qs, urlsplit
+
+            connection_id = parse_qs(urlsplit(url).query)["connection_id"][0]
+            selections = [item["selection"] for item in provider.scope_inputs
+                          if item["selection"]["connection_ref"]["id"] == connection_id]
+            assert kwargs["headers"]["Authorization"] == "Bearer owner-secret"
+            return SimpleNamespace(status=200, json=lambda: {"items": [
+                {"connection_ref": selection["connection_ref"], "provider": "github",
+                 "coverage": "complete", "resources": [{"kind": "repository", "namespace": selection["namespace"],
+                                                "native_id": selection["native_id"]}]}
+                for selection in selections
+            ]})
+        return original_get(url, **kwargs)
+
+    original_get = provider.request.get
+    provider.request.get = authorized_source
     provider.run_id = fixture["run_id"]
     provider.state = SimpleNamespace()
     provider.binding = {"run_id": fixture["run_id"]}

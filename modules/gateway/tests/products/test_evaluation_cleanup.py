@@ -3,20 +3,28 @@
 import hashlib
 import json
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import func, select
 
 from src.product_onboarding.routes import fingerprint
 from src.products.evaluation_cleanup import FixtureOwnershipError, retire_run_product
+from src.products.evaluation_cleanup_routes import CAPABILITY, EVALUATOR_REGISTRY_ID
 from src.products.models import Product, ProductChange, ProductOperation, ProductProjectBinding, ProductSourceBinding, Project
-from src.shared.models.organization import Organization, User
+from src.shared.models.organization import Organization, Team, User
 
 RUN = "test-run-0001"
 TENANT = "evaluation-tenant"
 ACTOR = "fixture-owner"
 KEY = "product_eval_create_001"
 SOURCE = "a" * 40
+TEST_ROLE = "arn:aws:iam::123456789012:role/product-evaluator-retirement"
+TEST_HEADERS = {
+    "X-Caller-Identity": "arn:aws:sts::123456789012:assumed-role/product-evaluator-retirement/evaluation",
+    "X-Adp-Edge-Provenance": "controlled-edge-proof",
+}
+RETIRE_PATH = "/internal/v1/product-evaluation/retire"
 PRODUCT = "owned-product-id"
 PROJECT = "owned-project-id"
 
@@ -355,8 +363,8 @@ async def test_run_owned_second_scope_requires_explicit_retirement_proof(db_sess
         await retire_run_product(db_session, manifest)
 
 
-async def scope_fixture(db_session):
-    manifest = await fixture(db_session)
+async def scope_fixture(db_session, *, name=None):
+    manifest = await fixture(db_session, name=name)
     second = "eval-scope-" + RUN
     db_session.add_all(
         [
@@ -692,3 +700,132 @@ async def test_scope_retirement_refuses_interrupted_unbind(db_session):
     with pytest.raises(FixtureOwnershipError, match="binding"):
         await retire_run_product(db_session, manifest)
     assert (await db_session.get(Product, (TENANT, PRODUCT))).archived_at is None
+
+
+async def connected_scope_fixture(db_session, monkeypatch):
+    monkeypatch.setitem(globals(), "RUN", "product-42-1")
+    manifest = await scope_fixture(db_session, name=f"eval-product-{RUN}-scope")
+    tenant = await db_session.get(Organization, TENANT)
+    tenant.name = "connected-fixture-tenant"
+    db_session.add_all(
+        [
+            Team(id="fixture-team", org_id=TENANT, department_id="fixture-department", name="B03 fixture team"),
+            User(
+                id=ACTOR,
+                org_id=TENANT,
+                team_id="fixture-team",
+                email="owner@example.test",
+                role="member",
+                cognito_sub="owner-sub",
+                cognito_username="eval-regression-owner",
+                user_kind="human",
+            ),
+            User(
+                id="fixture-editor",
+                org_id=TENANT,
+                team_id="fixture-team",
+                email="editor@example.test",
+                role="member",
+                cognito_sub="editor-sub",
+                cognito_username="eval-regression-editor",
+                user_kind="human",
+            ),
+            Project(tenant_id=TENANT, id="original-project", name="Untouched", owner_user_id="other", configuration={}, provenance=[]),
+        ]
+    )
+    manifest["scope"]["editor_id"] = "fixture-editor"
+    manifest["scope_fixture_mode"] = "connected_scope"
+    await db_session.commit()
+    return manifest
+
+
+@pytest.mark.asyncio
+async def test_connected_scope_retires_only_dedicated_original_fixture(db_session, monkeypatch):
+    manifest = await connected_scope_fixture(db_session, monkeypatch)
+    receipt = await retire_run_product(db_session, manifest)
+    await db_session.commit()
+    assert receipt["fixture_removed"] is True
+    assert await retire_run_product(db_session, manifest) == receipt
+    assert (await db_session.get(Project, (TENANT, "original-project"))).archived_at is None
+    assert (await db_session.get(User, "fixture-editor")).role == "member"
+    assert all(source.unlinked_at is not None for source in (await db_session.scalars(select(ProductSourceBinding))).all())
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "corruption,reason",
+    [
+        ("no_mode", "evaluation workspace"),
+        ("missing_scope", "original B03 run"),
+        ("wrong_run", "original B03 run"),
+        ("wrong_owner", "dedicated ordinary"),
+        ("wrong_editor", "dedicated ordinary"),
+        ("admin_editor", "dedicated ordinary"),
+        ("foreign_editor", "dedicated ordinary"),
+        ("wrong_team", "share the dedicated team"),
+        ("foreign_team", "must belong to its fixture tenant"),
+        ("foreign_project", "receipt differs|Scope retirement"),
+        ("unknown_mode", "Unsupported Product fixture mode"),
+    ],
+)
+async def test_connected_scope_refuses_unowned_actors_and_assets(db_session, monkeypatch, corruption, reason):
+    manifest = await connected_scope_fixture(db_session, monkeypatch)
+    if corruption == "no_mode":
+        manifest.pop("scope_fixture_mode")
+    elif corruption == "missing_scope":
+        manifest.pop("scope")
+    elif corruption == "wrong_run":
+        manifest["run_id"] = "another-run"
+    elif corruption == "wrong_owner":
+        owner = await db_session.get(User, ACTOR)
+        owner.cognito_username = "ordinary-owner"
+    elif corruption == "wrong_editor":
+        editor = await db_session.get(User, "fixture-editor")
+        editor.cognito_username = "shared-editor"
+    elif corruption == "admin_editor":
+        editor = await db_session.get(User, "fixture-editor")
+        editor.role = "org_admin"
+    elif corruption == "foreign_editor":
+        editor = await db_session.get(User, "fixture-editor")
+        editor.org_id = "foreign-tenant"
+    elif corruption == "wrong_team":
+        editor = await db_session.get(User, "fixture-editor")
+        editor.team_id = "other-team"
+    elif corruption == "foreign_team":
+        team = await db_session.get(Team, "fixture-team")
+        team.org_id = "foreign-tenant"
+    elif corruption == "foreign_project":
+        manifest["scope"]["project_id"] = "original-project"
+    elif corruption == "unknown_mode":
+        manifest["scope_fixture_mode"] = "untrusted"
+    await db_session.flush()
+    with pytest.raises(FixtureOwnershipError, match=reason):
+        await retire_run_product(db_session, manifest)
+    await db_session.rollback()
+    assert (await db_session.get(Product, (TENANT, PRODUCT))).archived_at is None
+
+
+@pytest.mark.asyncio
+async def test_connected_scope_protected_route_retires_only_original_associations(test_client, db_session, monkeypatch):
+    monkeypatch.setenv("ADP_PRODUCT_EVALUATOR_ROLE_ARN", TEST_ROLE)
+    monkeypatch.setenv("BG_TRUST_APIGW_HEADERS", "true")
+    monkeypatch.setenv("BG_APIGW_PROVENANCE_SECRET", "controlled-edge-proof")
+    entry = {
+        "agent_id": EVALUATOR_REGISTRY_ID,
+        "agent_name": "Product fixture evaluator",
+        "scope": "internal",
+        "org_id": "__platform__",
+        "team_id": "evaluators",
+        "role_arn": TEST_ROLE,
+        "credential_scopes": [CAPABILITY],
+    }
+    monkeypatch.setattr("src.auth.agent_registry.get_agent_registry_service", lambda: SimpleNamespace(get_agent_by_role_arn=lambda role: entry))
+    manifest = await connected_scope_fixture(db_session, monkeypatch)
+    response = await test_client.post(RETIRE_PATH, json=manifest, headers=TEST_HEADERS)
+    assert response.status_code == 200, response.text
+    receipt = response.json()
+    assert receipt["fixture_removed"] is True
+    assert (await test_client.post(RETIRE_PATH, json=manifest, headers=TEST_HEADERS)).json() == receipt
+    assert (await db_session.get(Project, (TENANT, "original-project"))).archived_at is None
+    assert (await db_session.get(User, "fixture-editor")).role == "member"
+    assert (await db_session.get(Organization, TENANT)).name == "connected-fixture-tenant"

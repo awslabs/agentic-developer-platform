@@ -102,13 +102,17 @@ def prepare_scope_retirement(provider, case):
         "retire_key": saved["retire_key"],
     }
     if manifest.get("scope") not in (None, expected):
-        raise ValueError(
-            "Scope retirement differs from its durable compensation intent"
-        )
+        raise ValueError("Scope retirement differs from its durable compensation intent")
+    mode = state.binding.get("scope_fixture_mode")
+    if manifest.get("scope_fixture_mode") not in (None, mode) or (
+        manifest.get("scope") is not None and manifest.get("scope_fixture_mode") != mode
+    ):
+        raise ValueError("Scope retirement differs from its protected fixture mode")
     if manifest.get("scope") is None:
-        provider.run(case, document).store.save(
-            state.binding["run_id"], document, {**manifest, "scope": expected}
-        )
+        retirement = {**manifest, "scope": expected}
+        if mode == "connected_scope":
+            retirement["scope_fixture_mode"] = mode
+        provider.run(case, document).store.save(state.binding["run_id"], document, retirement)
 
 
 def confirm_scope_retirement(provider, receipt):
