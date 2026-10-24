@@ -208,6 +208,36 @@ test("continuation prompt names the next task and asks for its covering test whe
   assert.match(prompt, /Next task: AC1-c2 \(code, AC1\): code AC1-c2\. Take it to done together with the test task that covers it/);
 });
 
+test("blocked acceptance tasks end the checkpoint loop without claiming completion", async () => {
+  const tasks = [t("AC1-c1", "code", "done"), t("AC1-t1", "test", "done", ["AC1-c1"]),
+    t("AC1-live", "test", "blocked", ["AC1-c1"], "deployed-target: release verification owner")];
+  const remainingWork = ["AC1-live: release verification owner must run the deployed checks"];
+  const runs = fakeRuns([
+    outcome({ outcome: "complete", tasks, remainingWork }),
+    outcome({ outcome: "blocked", tasks, remainingWork, pullRequestUrl: "https://github.com/example/product/pull/1" }),
+  ]);
+  const result = await runDeveloperTurns("start", runs.runTurn, {
+    budget: new ModelExecutionBudget(3_600_000), maxTurns: 4,
+  });
+  assert.equal(result.turns, 2);
+  assert.equal(result.exhausted, false);
+  assert.equal(result.outcome.outcome, "blocked");
+  assert.deepEqual(result.outcome.tasks.map(task => task.status), ["done", "done", "blocked"]);
+  assert.deepEqual(result.outcome.remainingWork, remainingWork);
+  assert.equal(result.outcome.pullRequestUrl, "https://github.com/example/product/pull/1");
+  assert.match(runs.prompts[1]!, /No runnable tasks remain; tasks AC1-live are blocked/);
+  assert.match(runs.prompts[1]!, /return blocked with the concrete dependency and next owner\/action/);
+  assert.doesNotMatch(runs.prompts[1]!, /Every task is done and covered|Run the full relevant suites now/);
+});
+
+test("blocked tasks do not stop other runnable work", () => {
+  const prompt = continuationPrompt({ outcome: "checkpoint", summary: "s", remainingWork: ["AC1-live", "AC2-c1"], pullRequestUrl: "",
+    tasks: [t("AC1-live", "test", "blocked", ["AC1-c1"], "deployed-target: verification owner"),
+      t("AC1-c1", "code", "done"), t("AC1-t1", "test", "done", ["AC1-c1"]), t("AC2-c1", "code", "open")] });
+  assert.match(prompt, /Next task: AC2-c1/);
+  assert.doesNotMatch(prompt, /No runnable tasks remain/);
+});
+
 test("a process that comes online with an existing board resumes it instead of re-planning", () => {
   const note = resumeNote([t("AC1-c1", "code", "done"), t("AC1-t1", "test", "open", ["AC1-c1"])]);
   assert.match(note, /already exists from a previous process/);

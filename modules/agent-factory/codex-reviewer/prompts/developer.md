@@ -56,6 +56,10 @@ checkpoint is a save point, never a reason to stop early or shrink scope. Use
 `complete` only when every task is done, covered and verified by the full
 suites. Use `blocked` only when a concrete external dependency or an
 unresolvable product decision stops all remaining work; say exactly what.
+When only blocked tasks remain, recheck their stated dependencies and return
+`blocked` if they still apply. Preserve the ready PR and completed evidence;
+do not repeat passed suites just to produce another checkpoint. A published
+PR can be handed over while blocked acceptance tasks remain honestly open.
 `remainingWork` lists each open task id with one line. The runtime publishes
 the board to the issue and the PR; keep it truthful.
 
