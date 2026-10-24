@@ -11,6 +11,7 @@ import pytest
 from sqlalchemy import select
 
 import tests.orchestration.test_operations_release_resolution as release_fixtures
+from src.orchestration.delivery_contract import DeliveryContract
 from src.orchestration.deployment_runtime_contract import DeploymentReceipt
 from src.orchestration.models import OrchestrationAction, OrchestrationDecision, OrchestrationExecution, OrchestrationNode
 from src.orchestration.operations_workflow_evidence import CorrelatedWorkflowReceipt
@@ -288,6 +289,7 @@ async def _deployed(session, flow, child, plan, manifest, provider, invalid):
     return manifest
 
 
+@pytest.mark.parametrize("generic_child", [False, True])
 @pytest.mark.parametrize(
     "invalid",
     [
@@ -313,12 +315,36 @@ async def _deployed(session, flow, child, plan, manifest, provider, invalid):
         "wrong_connection",
     ],
 )
-async def test_next_agent_uses_accepted_operations_release(session, monkeypatch, governed_work_ownership, invalid):
+async def test_next_agent_uses_accepted_operations_release(session, monkeypatch, governed_work_ownership, invalid, generic_child):
     valid = invalid in {None, "definition_from_operations", "frontend_after_backend"}
 
     async def prepare(*args):
         manifest = await _deployed(session, *args, invalid)
         monkeypatch.setattr("src.orchestration.operations_release_predecessor.load_packaged_manifest", lambda: manifest)
+        if generic_child:
+            plan = args[2]
+            document = copy.deepcopy(plan.plan_document)
+            child = document["nodes"][-1]
+            delivery = DeliveryContract(
+                schema_version=2,
+                connection_id="conn-1",
+                resource_kind="service",
+                resource_id="test/consumer",
+                baseline_revision=BASELINE,
+                definition_revision=DEFINITION,
+                required_checks=["consumer-smoke"],
+            )
+            child["operational_release_binding"].update(
+                target="consumer",
+                component="consumer",
+                workflows=["ship-consumer.yml"],
+                delivery_contract=delivery.model_dump(mode="json"),
+            )
+            child["required_inputs"][0]["source"] = "deployment_workflow:ship-consumer.yml"
+            child["evidence_expectations"] = ["runtime_verified:consumer"]
+            assert manifest.entry(child["operational_release_binding"]["target"]) is None
+            assert manifest.entry(document["nodes"][-2]["operational_release_binding"]["target"]) is not None
+            plan.plan_document = document
         return manifest
 
     fixture = await _dispatched_release(session, monkeypatch, prepare_release=prepare, expected_dispatched=int(valid))
@@ -330,6 +356,9 @@ async def test_next_agent_uses_accepted_operations_release(session, monkeypatch,
         assert (await session.get(OrchestrationNode, fixture.node.id)).attempts == 0
         return
     envelope = fixture.first_pass.pending[0].envelope["orchestration"]
+    if generic_child:
+        assert envelope["release_binding"]["target"] == "consumer"
+        assert envelope["release_binding"]["resource_id"] == "test/consumer"
     assert envelope["deployment_revisions"] == {
         "source_revision": REPAIRED,
         "definition_revision": REPAIRED if invalid == "definition_from_operations" else DEFINITION,

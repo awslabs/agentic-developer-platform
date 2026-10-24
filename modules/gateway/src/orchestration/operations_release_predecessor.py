@@ -39,7 +39,7 @@ def _document(raw):
 
 
 async def verified_operations_release_predecessor(
-    session, node, contract, address, *, repository_id=None, installation_id=None, plan=None, flow=None, manifest=None
+    session, node, contract, address, *, repository_id=None, installation_id=None, plan=None, flow=None, manifest_loader=None
 ):
     release = contract.node.operational_release_binding
     if plan is None or flow is None:
@@ -65,7 +65,9 @@ async def verified_operations_release_predecessor(
     source_release = accepted.node.operational_release_binding if accepted is not None else None
     require(source_release is not None and source_release.repository == release.repository)
     try:
-        entry = release_manifest(source_release, lambda: manifest or load_packaged_manifest()).entry(source_release.target)
+        # A rendered child contract contains only that child's target. Resolve
+        # the predecessor against its own contract or the legacy manifest.
+        entry = release_manifest(source_release, manifest_loader or load_packaged_manifest).entry(source_release.target)
     except ManifestError:
         raise CycleBlockedError("operations_release_manifest_unavailable") from None
     require(

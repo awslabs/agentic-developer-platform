@@ -36,7 +36,7 @@ class ReleaseSource:
     provenance: dict
 
 
-async def _release_source(session, node, contract, predecessor, *, repository_id, installation_id, plan, flow, manifest):
+async def _release_source(session, node, contract, predecessor, *, repository_id, installation_id, plan, flow, manifest_loader):
     if predecessor.receipt_kind == "verified_operations_release":
         from .operations_release_predecessor import verified_operations_release_predecessor
 
@@ -49,7 +49,7 @@ async def _release_source(session, node, contract, predecessor, *, repository_id
             installation_id=installation_id,
             plan=plan,
             flow=flow,
-            manifest=manifest,
+            manifest_loader=manifest_loader,
         )
     action, receipt = await verified_release_predecessor(
         session, node, contract, predecessor.address, repository_id=repository_id, plan=plan, flow=flow
@@ -320,7 +320,7 @@ async def resolve_operations_release(session, node, *, installation_id, reposito
             installation_id=installation_id,
             plan=plan,
             flow=flow,
-            manifest=manifest,
+            manifest_loader=manifest_loader or load_packaged_manifest,
         )
         for predecessor in release.predecessors
     }

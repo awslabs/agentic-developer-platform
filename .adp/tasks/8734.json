@@ -1,0 +1,352 @@
+{
+  "version": 2,
+  "issue": 8734,
+  "updated_at": "2026-10-24T22:34:07.509Z",
+  "node_address": "atlassian-adapters-8445-parallel/epic-8445/w04-identity/predecessor-repair-8734",
+  "flow_id": "902b4409-f0a6-4b16-82ce-bd878cc45ad3",
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Dispatch from a verified predecessor without mixing deployment targets",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "SCN-01-c1",
+        "SCN-01-t1"
+      ],
+      "completed": 5,
+      "total": 5
+    },
+    {
+      "id": "P2",
+      "title": "Reject invalid predecessor evidence before binding or dispatch",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "SCN-02-c1",
+        "SCN-02-t1"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "P3",
+      "title": "Retain established release and retry behavior",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "SCN-03-c1",
+        "SCN-03-t1"
+      ],
+      "completed": 4,
+      "total": 4
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Resolve the completed predecessor through its own accepted delivery contract",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/operations_release_predecessor.py"
+      ],
+      "note": "Revalidated on the prepared merge: predecessor configuration comes from its own accepted contract, with legacy-loader fallback.",
+      "planStep": {
+        "id": "P1",
+        "title": "Dispatch from a verified predecessor without mixing deployment targets"
+      },
+      "commits": [
+        "21a20d0"
+      ],
+      "started_at": "2026-10-24T21:55:25.498Z",
+      "finished_at": "2026-10-24T21:59:03.231Z",
+      "run_id": "orch:8a58ed97-4973-572b-bdb3-7f7ee58c6a96",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated on the prepared merge: predecessor configuration comes from its own accepted contract, with legacy-loader fallback."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Pass legacy manifest loading through release resolution into real dispatch",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/operations_release_resolution.py"
+      ],
+      "note": "Loader propagation remains intact after the base merge; real-dispatch tests pass.",
+      "planStep": {
+        "id": "P1",
+        "title": "Dispatch from a verified predecessor without mixing deployment targets"
+      },
+      "commits": [
+        "21a20d0"
+      ],
+      "started_at": "2026-10-24T21:59:03.231Z",
+      "finished_at": "2026-10-24T21:59:03.231Z",
+      "run_id": "orch:8a58ed97-4973-572b-bdb3-7f7ee58c6a96",
+      "attempt": 1,
+      "checkpoint_note": "Loader propagation remains intact after the base merge; real-dispatch tests pass."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run generic-consumer and legacy-producer dispatch integration cases",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_operations_release_predecessor.py"
+      ],
+      "note": "All six positive dispatch variants pass on the prepared merge.",
+      "planStep": {
+        "id": "P1",
+        "title": "Dispatch from a verified predecessor without mixing deployment targets"
+      },
+      "commits": [
+        "47d426a",
+        "21a20d0"
+      ],
+      "started_at": "2026-10-24T21:59:03.231Z",
+      "finished_at": "2026-10-24T21:59:03.231Z",
+      "run_id": "orch:8a58ed97-4973-572b-bdb3-7f7ee58c6a96",
+      "attempt": 1,
+      "checkpoint_note": "All six positive dispatch variants pass on the prepared merge."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Preserve rejection of mismatched predecessor identity and evidence",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/operations_release_predecessor.py"
+      ],
+      "note": "Inspected retained identity, authorization, report, workflow, target and completion checks; negative cases pass.",
+      "planStep": {
+        "id": "P2",
+        "title": "Reject invalid predecessor evidence before binding or dispatch"
+      },
+      "started_at": "2026-10-24T21:59:03.231Z",
+      "finished_at": "2026-10-24T22:07:18.490Z",
+      "run_id": "orch:8a58ed97-4973-572b-bdb3-7f7ee58c6a96",
+      "attempt": 1,
+      "checkpoint_note": "Inspected retained identity, authorization, report, workflow, target and completion checks; negative cases pass."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run invalid-target, connection, source, claim, report, workflow and completion integration cases",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_operations_release_predecessor.py"
+      ],
+      "note": "All 34 invalid variants pass, asserting zero dispatches, no release binding and zero consumer attempts.",
+      "planStep": {
+        "id": "P2",
+        "title": "Reject invalid predecessor evidence before binding or dispatch"
+      },
+      "started_at": "2026-10-24T22:07:18.490Z",
+      "finished_at": "2026-10-24T22:07:18.490Z",
+      "run_id": "orch:8a58ed97-4973-572b-bdb3-7f7ee58c6a96",
+      "attempt": 1,
+      "checkpoint_note": "All 34 invalid variants pass, asserting zero dispatches, no release binding and zero consumer attempts."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Keep legacy release verification and immutable retry pins compatible",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/operations_release_resolution.py"
+      ],
+      "note": "Existing release and retry paths remain intact; targeted compatibility tests pass.",
+      "planStep": {
+        "id": "P3",
+        "title": "Retain established release and retry behavior"
+      },
+      "started_at": "2026-10-24T22:07:18.490Z",
+      "finished_at": "2026-10-24T22:07:18.490Z",
+      "run_id": "orch:8a58ed97-4973-572b-bdb3-7f7ee58c6a96",
+      "attempt": 1,
+      "checkpoint_note": "Existing release and retry paths remain intact; targeted compatibility tests pass."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run four targeted release, predecessor, job and evaluation suites",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_operations_release_predecessor.py",
+        "modules/gateway/tests/orchestration/test_operations_release_resolution.py",
+        "modules/gateway/tests/orchestration/test_operations_release_job.py",
+        "modules/gateway/tests/orchestration/test_evaluation_operations_predecessor.py"
+      ],
+      "note": "Prepared merge: 293 passed, 11 deprecation warnings. Ruff and whitespace checks pass; controller-owned CI remains pending.",
+      "planStep": {
+        "id": "P3",
+        "title": "Retain established release and retry behavior"
+      },
+      "started_at": "2026-10-24T22:07:18.490Z",
+      "finished_at": "2026-10-24T22:07:18.490Z",
+      "run_id": "orch:8a58ed97-4973-572b-bdb3-7f7ee58c6a96",
+      "attempt": 1,
+      "checkpoint_note": "Prepared merge: 293 passed, 11 deprecation warnings. Ruff and whitespace checks pass; controller-owned CI remains pending."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Connect distinct accepted producer and consumer targets to actual dispatch",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/operations_release_resolution.py"
+      ],
+      "note": "Actual dispatch preserves the consumer target and verified producer revision.",
+      "planStep": {
+        "id": "P1",
+        "title": "Dispatch from a verified predecessor without mixing deployment targets"
+      },
+      "started_at": "2026-10-24T22:07:18.490Z",
+      "finished_at": "2026-10-24T22:07:18.490Z",
+      "run_id": "orch:8a58ed97-4973-572b-bdb3-7f7ee58c6a96",
+      "attempt": 1,
+      "checkpoint_note": "Actual dispatch preserves the consumer target and verified producer revision."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run isolated positive generic-consumer real-dispatch fixtures",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_operations_release_predecessor.py"
+      ],
+      "note": "Distinct-target positive fixtures pass with exactly one dispatch.",
+      "planStep": {
+        "id": "P1",
+        "title": "Dispatch from a verified predecessor without mixing deployment targets"
+      },
+      "started_at": "2026-10-24T22:07:18.490Z",
+      "finished_at": "2026-10-24T22:07:18.490Z",
+      "run_id": "orch:8a58ed97-4973-572b-bdb3-7f7ee58c6a96",
+      "attempt": 1,
+      "checkpoint_note": "Distinct-target positive fixtures pass with exactly one dispatch."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Keep single-fault receipts from starting a consumer attempt",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/operations_release_predecessor.py"
+      ],
+      "note": "Retained rejection behavior is verified by isolated invalid-receipt dispatch cases.",
+      "planStep": {
+        "id": "P2",
+        "title": "Reject invalid predecessor evidence before binding or dispatch"
+      },
+      "started_at": "2026-10-24T22:07:18.490Z",
+      "finished_at": "2026-10-24T22:07:18.490Z",
+      "run_id": "orch:8a58ed97-4973-572b-bdb3-7f7ee58c6a96",
+      "attempt": 1,
+      "checkpoint_note": "Retained rejection behavior is verified by isolated invalid-receipt dispatch cases."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run isolated invalid-receipt real-dispatch fixtures",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_operations_release_predecessor.py"
+      ],
+      "note": "Invalid fixtures pass for both legacy and generic consumers on the prepared merge.",
+      "planStep": {
+        "id": "P2",
+        "title": "Reject invalid predecessor evidence before binding or dispatch"
+      },
+      "started_at": "2026-10-24T22:07:18.490Z",
+      "finished_at": "2026-10-24T22:07:18.490Z",
+      "run_id": "orch:8a58ed97-4973-572b-bdb3-7f7ee58c6a96",
+      "attempt": 1,
+      "checkpoint_note": "Invalid fixtures pass for both legacy and generic consumers on the prepared merge."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Maintain existing release, retry, job and evaluation integration",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/operations_release_resolution.py"
+      ],
+      "note": "Affected integration behavior is verified by the four passing suites.",
+      "planStep": {
+        "id": "P3",
+        "title": "Retain established release and retry behavior"
+      },
+      "started_at": "2026-10-24T22:07:18.490Z",
+      "finished_at": "2026-10-24T22:07:18.490Z",
+      "run_id": "orch:8a58ed97-4973-572b-bdb3-7f7ee58c6a96",
+      "attempt": 1,
+      "checkpoint_note": "Affected integration behavior is verified by the four passing suites."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run isolated compatibility fixtures across four orchestration suites",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_operations_release_resolution.py",
+        "modules/gateway/tests/orchestration/test_operations_release_job.py",
+        "modules/gateway/tests/orchestration/test_evaluation_operations_predecessor.py"
+      ],
+      "note": "Compatibility fixtures pass within the 293-test run using locked dependencies and isolated test configuration.",
+      "planStep": {
+        "id": "P3",
+        "title": "Retain established release and retry behavior"
+      },
+      "started_at": "2026-10-24T22:07:18.490Z",
+      "finished_at": "2026-10-24T22:07:18.490Z",
+      "run_id": "orch:8a58ed97-4973-572b-bdb3-7f7ee58c6a96",
+      "attempt": 1,
+      "checkpoint_note": "Compatibility fixtures pass within the 293-test run using locked dependencies and isolated test configuration."
+    }
+  ]
+}
