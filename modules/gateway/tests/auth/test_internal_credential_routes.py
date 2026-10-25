@@ -236,6 +236,7 @@ async def _seed_credential(
     secret_arn: str = "arn:aws:secretsmanager:us-east-1:123:secret:adp/users/alice/github-abc123",
 ) -> UserCredential:
     cred = UserCredential(
+        agent_consent=True,
         id=cred_id,
         org_id="org-test",
         user_id="user-alice",

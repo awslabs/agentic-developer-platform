@@ -1,4 +1,5 @@
 import { withPmIssueAuthoring } from './pm-issue-authoring';
+import { runCommand } from './lib/command';
 import { CommentAuthorityCache } from './utils/comment-authority';
 import { fetchApprovalComments } from './services/posted-approval';
 import { hasPmReassessmentEvidence, resolvePmTriggerComment, selectPmDecision } from './utils/pm-comment-decisions';
@@ -722,9 +723,7 @@ async function getFreshToken(useAppToken: boolean): Promise<string> {
   return getLocalToken(useAppToken);
 }
 
-async function execCommand(command: string, useAppToken: boolean = true): Promise<string> {
-  const { execSync } = await import('child_process');
-
+async function execCommand(command: string | readonly string[], useAppToken: boolean = true): Promise<string> {
   // Check for repeated errors before even trying
   const errorCheck = await checkForRepeatedErrors(5);
   if (errorCheck?.shouldFail) {
@@ -735,7 +734,7 @@ async function execCommand(command: string, useAppToken: boolean = true): Promis
   const token = await getFreshToken(useAppToken);
 
   try {
-    const result = execSync(command, {
+    const result = runCommand(command, {
       cwd: CWD,
       encoding: 'utf-8',
       env: { ...process.env, GH_TOKEN: token, GITHUB_TOKEN: token },
@@ -759,11 +758,10 @@ async function execCommand(command: string, useAppToken: boolean = true): Promis
     if (repeatedErrorCheck?.shouldFail) {
       // Post the diagnosis to the issue before failing
       try {
-        const { execSync: execSyncDirect } = await import('child_process');
         const diagnosisFile = `/tmp/error-diagnosis-${Date.now()}.md`;
         const fsModule = await import('fs');
         fsModule.writeFileSync(diagnosisFile, repeatedErrorCheck.diagnosis);
-        execSyncDirect(`gh issue comment ${ISSUE_NUMBER} --body-file "${diagnosisFile}"`, {
+        runCommand(['gh', 'issue', 'comment', String(ISSUE_NUMBER), '--body-file', diagnosisFile], {
           cwd: CWD,
           encoding: 'utf-8',
           env: { ...process.env, GH_TOKEN: GH_APP_TOKEN || GITHUB_TOKEN },
@@ -781,7 +779,7 @@ async function execCommand(command: string, useAppToken: boolean = true): Promis
       log('WARN', 'Got 401, forcing token refresh and retry...');
       try {
         const freshToken = await forceRefresh();
-        const result = execSync(command, {
+        const result = runCommand(command, {
           cwd: CWD,
           encoding: 'utf-8',
           env: { ...process.env, GH_TOKEN: freshToken, GITHUB_TOKEN: freshToken },
@@ -799,13 +797,13 @@ async function execCommand(command: string, useAppToken: boolean = true): Promis
       }
     }
 
-    log('ERROR', `Command failed: ${command.substring(0, 100)}`, { error: errorMessage });
+    log('ERROR', `Command failed: ${typeof command === 'string' ? command.substring(0, 100) : command[0]}`, { error: errorMessage });
     throw error;
   }
 }
 
-async function gh(args: string, useAppToken: boolean = true): Promise<string> {
-  return execCommand(`gh ${args}`, useAppToken);
+async function gh(args: readonly string[], useAppToken: boolean = true): Promise<string> {
+  return execCommand(['gh', ...args], useAppToken);
 }
 
 interface Issue {
@@ -816,7 +814,7 @@ interface Issue {
 }
 
 async function getIssue(): Promise<Issue> {
-  const json = await gh(`issue view ${ISSUE_NUMBER} --json number,title,body,labels`);
+  const json = await gh(['issue', 'view', String(ISSUE_NUMBER), '--json', 'number,title,body,labels']);
   const data = JSON.parse(json);
   return {
     number: data.number,
@@ -832,7 +830,7 @@ async function postComment(body: string): Promise<void> {
     const tmpFile = `/tmp/comment-${Date.now()}.md`;
     fs.writeFileSync(tmpFile, body);
     try {
-      await gh(`issue comment ${ISSUE_NUMBER} --body-file "${tmpFile}"`);
+      await gh(['issue', 'comment', String(ISSUE_NUMBER), '--body-file', tmpFile]);
     } finally {
       try { fs.unlinkSync(tmpFile); } catch {}
     }
@@ -973,7 +971,7 @@ async function checkoutAIDLCBranchIfExists(): Promise<{ found: boolean; branch: 
 
     // Find matching branch
     const branches = remoteBranches.split('\n').map(b => b.trim());
-    const aidlcBranch = branches.find(b => b.includes(branchPattern));
+    const aidlcBranch = branches.find(b => b.startsWith(`origin/${branchPattern}`));
 
     if (aidlcBranch) {
       // Extract branch name (remove 'origin/' prefix)
@@ -990,10 +988,10 @@ async function checkoutAIDLCBranchIfExists(): Promise<{ found: boolean; branch: 
       // Checkout the AIDLC branch
       try {
         // First try to checkout existing local branch
-        await execCommand(`git checkout ${branchName}`);
+        await execCommand(['git', 'checkout', branchName, '--']);
       } catch {
         // If local branch doesn't exist, create from remote
-        await execCommand(`git checkout -b ${branchName} origin/${branchName}`);
+        await execCommand(['git', 'checkout', '-b', branchName, `origin/${branchName}`, '--']);
       }
 
       log('INFO', `Checked out AIDLC branch: ${branchName}`);
@@ -1027,8 +1025,8 @@ async function getLatestCommit(): Promise<{ sha: string; message: string } | nul
     const branch = await getCurrentBranch();
 
     // Get latest commit info
-    const sha = await execCommand(`git rev-parse origin/${branch}`);
-    const message = await execCommand(`git log -1 --format=%s origin/${branch}`);
+    const sha = await execCommand(['git', 'rev-parse', '--verify', `refs/remotes/origin/${branch}`]);
+    const message = await execCommand(['git', 'log', '-1', '--format=%s', `refs/remotes/origin/${branch}`, '--']);
 
     return { sha, message };
   } catch (err) {
@@ -1040,7 +1038,7 @@ async function getLatestCommit(): Promise<{ sha: string; message: string } | nul
 async function pullLatestChanges(): Promise<boolean> {
   try {
     const branch = await getCurrentBranch();
-    const result = await execCommand(`git pull --rebase origin ${branch}`);
+    const result = await execCommand(['git', 'pull', '--rebase', 'origin', branch]);
     log('INFO', `Pulled latest changes: ${result.substring(0, 100)}`);
     return true;
   } catch (err) {
@@ -1636,7 +1634,7 @@ async function checkForReassessment(
       // Try to find project from issue labels or body
       try {
         const projectSearch = await execCommand(
-          `gh project list --owner ${REPO_OWNER} --format json --limit 20`
+          ['gh', 'project', 'list', '--owner', REPO_OWNER, '--format', 'json', '--limit', '20']
         );
         const projects = JSON.parse(projectSearch || '{"projects":[]}');
         // Look for a project that might be related to this issue
@@ -1683,7 +1681,7 @@ async function checkForReassessment(
     let artifacts: AIDLCArtifacts | null = null;
     try {
       const childIssuesJson = await execCommand(
-        `gh issue list --repo ${REPO_OWNER}/${REPO_NAME} --search "Parent: #${ISSUE_NUMBER} in:body" --json number,title,labels --limit 50`
+        ['gh', 'issue', 'list', '--repo', `${REPO_OWNER}/${REPO_NAME}`, '--search', `Parent: #${ISSUE_NUMBER} in:body`, '--json', 'number,title,labels', '--limit', '50']
       );
       const childIssues = JSON.parse(childIssuesJson || '[]');
 
@@ -1716,7 +1714,7 @@ async function checkForReassessment(
       const prsMerged: { number: number; title: string }[] = [];
       try {
         const prsJson = await execCommand(
-          `gh pr list --repo ${REPO_OWNER}/${REPO_NAME} --search "${ISSUE_NUMBER}" --json number,title,state --limit 20`
+          ['gh', 'pr', 'list', '--repo', `${REPO_OWNER}/${REPO_NAME}`, '--search', String(ISSUE_NUMBER), '--json', 'number,title,state', '--limit', '20']
         );
         const prs = JSON.parse(prsJson || '[]');
         for (const pr of prs) {
@@ -2124,7 +2122,7 @@ async function shouldEnterMonitoringMode(existingState: AIDLCState | null): Prom
   // Check if there are tasks assigned to other agents
   try {
     const projectItems = await execCommand(
-      `gh project item-list ${existingState.projectNumber} --owner ${REPO_OWNER} --format json --limit 100`
+      ['gh', 'project', 'item-list', String(existingState.projectNumber), '--owner', REPO_OWNER, '--format', 'json', '--limit', '100']
     );
     const items = JSON.parse(projectItems || '{"items":[]}');
 
@@ -2160,7 +2158,7 @@ async function runMonitoringMode(
   if (existingState.projectNumber) {
     try {
       const projectJson = await execCommand(
-        `gh api graphql -f query='query($org: String!, $num: Int!) { organization(login: $org) { projectV2(number: $num) { id } } }' -f org="${REPO_OWNER}" -F num=${existingState.projectNumber} --jq '.data.organization.projectV2.id'`
+        ['gh', 'api', 'graphql', '-f', 'query=query($org: String!, $num: Int!) { organization(login: $org) { projectV2(number: $num) { id } } }', '-f', `org=${REPO_OWNER}`, '-F', `num=${existingState.projectNumber}`, '--jq', '.data.organization.projectV2.id']
       );
       projectId = projectJson.trim();
     } catch (e) {
@@ -2238,7 +2236,7 @@ I'm now actively monitoring all triggered agents for issue #${issue.number}.
         // Re-add the agent label to trigger workflow
         try {
           await execCommand(
-            `gh issue edit ${issueNum} --add-label "agent-${agent.agentType}"`
+            ['gh', 'issue', 'edit', String(issueNum), '--add-label', `agent-${agent.agentType}`]
           );
           await postComment(`Retrying @agent-${agent.agentType} on issue #${issueNum}...`);
         } catch (error) {
@@ -2613,7 +2611,7 @@ This task is straightforward enough to skip full AIDLC planning.
 Triggering @agent-${agent} directly...`);
 
   // Add the agent label to trigger the workflow
-  await gh(`issue edit ${issue.number} --add-label "agent-${agent}"`);
+  await gh(['issue', 'edit', String(issue.number), '--add-label', `agent-${agent}`]);
 
   log('INFO', `Routed to @agent-${agent}`);
 }

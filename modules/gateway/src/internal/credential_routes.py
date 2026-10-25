@@ -599,7 +599,7 @@ async def proxy_request(
             raise denied from exc
         raise
     try:
-        await verify_selected_user_credential(request, cred)
+        await verify_selected_user_credential(request, cred, db=db)
     except HTTPException as exc:
         if isinstance(exc.detail, dict) and exc.detail.get("error") == "not_consented":
             await _audit_denial(exc, user=user)
@@ -621,7 +621,7 @@ async def proxy_request(
         raise
 
     try:
-        await verify_selected_user_credential(request, cred, revalidate=True)
+        await verify_selected_user_credential(request, cred, db=db, revalidate=True)
     except HTTPException as exc:
         if isinstance(exc.detail, dict) and exc.detail.get("error") == "not_consented":
             await _audit_denial(exc, user=user)
@@ -636,7 +636,7 @@ async def proxy_request(
     else:
         secret_value = await _fetch_secret(cred.secret_arn, sm)
     try:
-        await verify_selected_user_credential(request, cred, revalidate=True)
+        await verify_selected_user_credential(request, cred, db=db, revalidate=True)
     except HTTPException as exc:
         if isinstance(exc.detail, dict) and exc.detail.get("error") == "not_consented":
             await _audit_denial(exc, user=user)
@@ -718,7 +718,7 @@ async def proxy_request(
             },
         ) from None
 
-    await verify_selected_user_credential(request, cred, revalidate=True)
+    await verify_selected_user_credential(request, cred, db=db, revalidate=True)
     assert_tools_credential_fresh(request)
 
     # Update last_used_at and write audit log.
@@ -754,7 +754,7 @@ async def proxy_request(
         response.status_code,
     )
     response_headers, response_body = sanitize_proxy_response(cred.credential_type, secret_value, response_headers, response_body)
-    await verify_selected_user_credential(request, cred, revalidate=True)
+    await verify_selected_user_credential(request, cred, db=db, revalidate=True)
     assert_tools_credential_fresh(request)
     return ProxyResponse(
         status=response.status_code,
@@ -812,7 +812,7 @@ async def credential_materialize(
         user_id=user.id,
         team_id=user.team_id,
     )
-    await verify_selected_user_credential(request, cred)
+    await verify_selected_user_credential(request, cred, db=db)
 
     # Only file-type credentials are allowed through this path.
     if cred.credential_type not in FILE_CREDENTIAL_TYPES:
@@ -896,12 +896,12 @@ async def credential_raw_read(
         user_id=user.id,
         team_id=user.team_id,
     )
-    await verify_selected_user_credential(request, cred)
+    await verify_selected_user_credential(request, cred, db=db)
     if await github_pat_retired(db, cred, grace_days=settings.github_pat_grace_days):
         raise HTTPException(status_code=403, detail={"error": "github_pat_retired", "message": "Connect GitHub in Settings > Credentials."})
 
     secret_value = await _fetch_secret(cred.secret_arn, sm)
-    await verify_selected_user_credential(request, cred, revalidate=True)
+    await verify_selected_user_credential(request, cred, db=db, revalidate=True)
 
     await _touch_last_used(cred.id, db)
     await _write_audit(
@@ -935,7 +935,7 @@ async def credential_raw_read(
         body.agent_id,
         binding.from_registry,
     )
-    await verify_selected_user_credential(request, cred, revalidate=True)
+    await verify_selected_user_credential(request, cred, db=db, revalidate=True)
     return RawReadResponse(
         value=secret_value,
         credential_type=cred.credential_type,
