@@ -1,0 +1,82 @@
+{
+  "schema_version": 1,
+  "kind": "delivery_wave_plan",
+  "status": "planned_not_registered",
+  "epic": "https://github.com/aws-e/adp/issues/8682",
+  "human_wave_checkpoints": [],
+  "wave_evaluation": "machine",
+  "development_completion": "reviewed_verified_merge_and_phase_checks",
+  "gateway_frontend_auto_deployments": "continue_without_blocking_code_wave_progression",
+  "planned_coordinated_l5_releases": 1,
+  "repair_releases": "affected_components_only_when_required",
+  "waves": [
+    {
+      "wave": 1,
+      "name": "Shared foundation",
+      "build": ["SA01", "SA02", "SA03", "SA05", "SA06"],
+      "sequence": ["SA01", "SA02", "SA03", "SA05", "SA06"],
+      "runtime_barrier": false
+    },
+    {
+      "wave": 2,
+      "name": "Security lifecycle and release preparation",
+      "build": ["SA04", "SA09", "SA10", "SA15"],
+      "parallel": ["SA04", "SA09", "SA10", "SA15"],
+      "runtime_barrier": false
+    },
+    {
+      "wave": 3,
+      "name": "Assessments and clients",
+      "build": ["SA07", "SA08", "SA12", "SA13", "SA14", "SA11"],
+      "parallel": ["SA07", "SA08", "SA12", "SA13", "SA14"],
+      "joins": [{"story": "SA11", "after": ["SA07", "SA08", "SA10"]}],
+      "runtime_barrier": false
+    },
+    {
+      "wave": 4,
+      "name": "Assemble and release once",
+      "build": ["SA16"],
+      "build_phase": "live_harness_preparation_and_combined_candidate_checks",
+      "operations": ["SA15"],
+      "operations_phase": "coordinated_release_and_readiness",
+      "order": ["SA16_harness_preparation", "SA15_release_readiness"],
+      "runtime_barrier": true,
+      "retain_release_owner_through_wave": 5
+    },
+    {
+      "wave": 5,
+      "name": "Live qualification and completion",
+      "build": [],
+      "qualification": ["SA16"],
+      "release_recovery_owner": "SA15",
+      "runtime_barrier": true,
+      "required_epic_criteria": ["EC-01", "EC-02", "EC-03", "EC-04", "EC-05", "EC-06", "EC-07", "EC-08", "EC-09"]
+    }
+  ],
+  "stories": {
+    "SA01": {"issue": 8683, "depends_on": []},
+    "SA02": {"issue": 8684, "depends_on": ["SA01"]},
+    "SA03": {"issue": 8685, "depends_on": ["SA01", "SA02"]},
+    "SA04": {"issue": 8686, "depends_on": ["SA01", "SA02", "SA03", "SA06"]},
+    "SA05": {"issue": 8687, "depends_on": ["SA01", "SA02", "SA03"]},
+    "SA06": {"issue": 8688, "depends_on": ["SA01", "SA02", "SA05"]},
+    "SA07": {"issue": 8689, "depends_on": ["SA01", "SA04", "SA06"]},
+    "SA08": {"issue": 8690, "depends_on": ["SA01", "SA04", "SA06"]},
+    "SA09": {"issue": 8691, "depends_on": ["SA01", "SA03", "SA05", "SA06"]},
+    "SA10": {"issue": 8692, "depends_on": ["SA01", "SA05", "SA06"]},
+    "SA11": {"issue": 8693, "depends_on": ["SA01", "SA07", "SA08", "SA10"]},
+    "SA12": {"issue": 8694, "depends_on": ["SA01", "SA03", "SA04", "SA05", "SA10"]},
+    "SA13": {"issue": 8695, "depends_on": ["SA01", "SA03", "SA04", "SA05", "SA10"]},
+    "SA14": {"issue": 8696, "depends_on": ["SA01", "SA02", "SA03", "SA04", "SA05", "SA10"]},
+    "SA15": {"issue": 8698, "depends_on": ["SA01", "SA02", "SA03", "SA05", "SA06"]},
+    "SA16": {"issue": 8699, "depends_on": ["SA04", "SA07", "SA08", "SA09", "SA10", "SA11", "SA12", "SA13", "SA14", "SA15"]}
+  },
+  "phase_rules": {
+    "engine_wave_mapping": "logical_waves_1_2_3_map_individually; logical_waves_4_5_share_one_final_operations_wave_and_machine_evaluation",
+    "final_operations_order": "SA16_harness_verified_merge -> SA15_release_and_SA16_live_procedure_execution -> machine_acceptance; readiness_is_progress_not_node_completion",
+    "dependency_edges": "construction_requires_predecessor_construction_evidence; live_qualification_also_requires_runtime_readiness",
+    "SA15": "construction_wave_2; release_readiness_wave_4; retain_recovery_ownership_until_wave_5_acceptance",
+    "SA16": "harness_and_combined_checks_wave_4_before_release; real_qualification_and_completion_wave_5",
+    "issue_closure": "only_after_all_required_live_and_cleanup_evidence"
+  }
+}
