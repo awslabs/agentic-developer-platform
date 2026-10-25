@@ -124,6 +124,10 @@ The provider reads only the environment's fixed Secrets Manager entry
   `release_target_date`. They are protected configuration, never workflow
   dispatch overrides or public fixture values. The runner creates and retires
   only its own Product and delivery scopes through the existing protected APIs.
+  The scope case creates its Product under the plain `eval-product-<run_id>`
+  name, because the reviewed V01 create guard accepts a fixed set of case
+  suffixes and that guard is not relaxed for B03. The `scope` case key, state
+  document and cleanup receipts are unchanged.
 
 `tests/e2e/new_ui/product_fixture_bootstrap.py` is the read-only preflight for
 exactly those contents. A fresh B02 run evaluates it before the fixture claim,
