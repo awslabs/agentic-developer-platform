@@ -83,13 +83,16 @@ def admission_for(pg_url, journal, *, max_open_per_scope=1000):
 
 
 async def prepare(admission, caller, request_id):
+    # Creating real SQL and journal state is setup, not a five-second latency
+    # assertion. Keep it bounded while tolerating contended CI workers; expiry
+    # scenarios set their own clocks/deadlines after the attempt is prepared.
     return await admission.prepare(
         context=caller,
         request_id=request_id,
         model=MODEL,
         original=BODY,
         submitted=BODY,
-        deadline=asyncio.get_running_loop().time() + 5,
+        deadline=asyncio.get_running_loop().time() + 30,
     )
 
 
@@ -131,8 +134,9 @@ async def test_competing_admissions_respect_settled_spend_and_open_hold(metering
             prepare(admission, context(), "competitor-2"),
             return_exceptions=True,
         )
-        assert sum(isinstance(result, MeteringBudgetExceededError) for result in results) == 1
-        assert sum(not isinstance(result, Exception) for result in results) == 1
+        outcomes = [type(result).__name__ for result in results]
+        assert sum(isinstance(result, MeteringBudgetExceededError) for result in results) == 1, outcomes
+        assert sum(not isinstance(result, Exception) for result in results) == 1, outcomes
         assert counts(metering_db, "tenant-1") == (1, 3, Decimal("0.018000"))
         with psycopg2.connect(metering_db) as connection, connection.cursor() as cursor:
             cursor.execute("SELECT total_cost_usd FROM budget_usage WHERE org_id='tenant-1'")
