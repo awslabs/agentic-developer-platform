@@ -159,6 +159,10 @@ class BrowserFixtureProvider:
         return {**receipt, "shared_unchanged": True}
 
     def run(self, case, document):
+        # Issue #8250: the B03 scope case owns the plain run-named Product. The
+        # reviewed V01 create guard in product_recovery.ProductRun accepts a
+        # fixed set of case suffixes and "-scope" is not one of them, so the
+        # scope case keeps the unsuffixed name instead of relaxing that guard.
         return ProductRun(
             FixtureStore(self.state, case), lambda manifest: self.protected_retire(case, manifest),
             run_id=self.run_id, tenant_id=self.binding["tenant_id"], actor_id=self.binding["actor_id"],
