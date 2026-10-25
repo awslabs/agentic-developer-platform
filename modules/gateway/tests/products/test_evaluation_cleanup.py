@@ -702,9 +702,9 @@ async def test_scope_retirement_refuses_interrupted_unbind(db_session):
     assert (await db_session.get(Product, (TENANT, PRODUCT))).archived_at is None
 
 
-async def connected_scope_fixture(db_session, monkeypatch):
+async def connected_scope_fixture(db_session, monkeypatch, *, name_suffix="-scope"):
     monkeypatch.setitem(globals(), "RUN", "product-42-1")
-    manifest = await scope_fixture(db_session, name=f"eval-product-{RUN}-scope")
+    manifest = await scope_fixture(db_session, name=f"eval-product-{RUN}{name_suffix}")
     tenant = await db_session.get(Organization, TENANT)
     tenant.name = "connected-fixture-tenant"
     db_session.add_all(
@@ -740,8 +740,11 @@ async def connected_scope_fixture(db_session, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_connected_scope_retires_only_dedicated_original_fixture(db_session, monkeypatch):
-    manifest = await connected_scope_fixture(db_session, monkeypatch)
+@pytest.mark.parametrize("name_suffix", ["", "-scope"], ids=["plain_run_name", "legacy_scope_name"])
+async def test_connected_scope_retires_only_dedicated_original_fixture(db_session, monkeypatch, name_suffix):
+    # Issue #8250: the browser fixture provider creates the plain run-named
+    # Product for the connected-scope case, so both names must retire.
+    manifest = await connected_scope_fixture(db_session, monkeypatch, name_suffix=name_suffix)
     receipt = await retire_run_product(db_session, manifest)
     await db_session.commit()
     assert receipt["fixture_removed"] is True
