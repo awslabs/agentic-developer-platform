@@ -146,7 +146,7 @@ def test_v11_release_regressions(page, base_url, deployed_features, product_resu
     record = CaseEvidence()
     record.phases = {"setup": "failed", "call": "failed", "teardown": "failed"}
     with product_resume_provider.fixture("v11_release", record) as fixture:
-        validate_conflict_fixture(fixture, fixture["owner"], os.environ["PRODUCT_EXPECTED_REVISION"])
+        validate_conflict_fixture(fixture, fixture["owner"], os.environ["PRODUCT_EXPECTED_REVISION"], name_suffix="-v11_release")
         check_served_assets(product_resume_provider.request, base_url, fixture["frontend_release"], fixture["source_revision"])
         request = record.request(product_resume_provider.request)
         path = product_path(fixture["product_id"], fixture["project_id"])
@@ -322,7 +322,7 @@ def assert_revoked_read(response, fields):
 
 
 
-def validate_conflict_fixture(fixture, browser_tokens, source_revision):
+def validate_conflict_fixture(fixture, browser_tokens, source_revision, *, name_suffix=""):
     assert isinstance(fixture, dict), "Owned editor fixture must be a protected record"
     for key in ("run_id", "tenant_id", "actor_id", "source_revision", "product_id", "project_id", "intent_key"):
         assert isinstance(fixture.get(key), str) and fixture[key], "Editor ownership record is incomplete"
@@ -349,7 +349,7 @@ def validate_conflict_fixture(fixture, browser_tokens, source_revision):
     run = ProductRun(store, fixture["protected_cleanup"], run_id=fixture["run_id"],
                      tenant_id=fixture["tenant_id"], actor_id=fixture["actor_id"],
                      source_revision=source_revision, owner_token=owner["access_token"],
-                     request_body=document["request"])
+                     request_body=document["request"], name_suffix=name_suffix)
     run._read()
     assert document["idempotency_key"] == fixture["intent_key"] and document.get("receipt") == {
         "product_id": fixture["product_id"], "project_id": fixture["project_id"]
