@@ -4,14 +4,14 @@ import { FlowExecutionControl } from '@/components/orchestration/FlowExecutionCo
 import { FlowArchiveControl } from '@/components/orchestration/FlowArchiveControl';
 import { openGates, shortTime } from '@/utils/openGates';
 /** Delivery flow: BOLTs contain their engine phases; other waves retain their cards. */
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { useFlowGraph } from '@/hooks/useFlowGraph';
 import { useFlowActivity } from '@/hooks/useFlowActivity';
 import { useFlowExecution } from '@/hooks/useFlowExecution';
 import { countByDisplayState } from '@/utils/nodeState';
 import { countStories } from '@/utils/storyCounts';
-import { groupIntoEpics } from '@/utils/flowLayout';
+import { groupIntoEpics, type WaveGroup } from '@/utils/flowLayout';
 import { RollupBar } from '@/components/orchestration/RollupBar';
 import { PlanSummary } from '@/components/orchestration/PlanSummary';
 import { NodeChip } from '@/components/orchestration/NodeChip';
@@ -27,9 +27,10 @@ import { Alert, Spinner } from '@/components/ui';
 export function GraphView() {
   const { flowId } = useParams<{ flowId: string }>();
   const [expandedWaves, setExpandedWaves] = useState<Record<string, boolean>>({});
+  const [historyFlowId, setHistoryFlowId] = useState<string>();
   const { data, isPending, isError, error, dataUpdatedAt, isFetching, refetch } = useFlowGraph(flowId);
-  const activeGraphNodes = data?.nodes.filter((node) => node.state !== 'superseded') ?? [];
-  const epics = data ? groupIntoEpics({ ...data, nodes: activeGraphNodes }) : [];
+  const activeGraphNodes = useMemo(() => data?.nodes.filter((node) => node.state !== 'superseded') ?? [], [data]);
+  const epics = useMemo(() => data ? groupIntoEpics({ ...data, nodes: activeGraphNodes }) : [], [data, activeGraphNodes]);
   const waves = epics.flatMap((epic) => epic.waves.map((wave) => ({ epicRef: epic.epicRef, wave })));
   const boltCount = waves.filter(({ wave }) => wave.phases).length;
   const standaloneWaveCount = waves.length - boltCount;
@@ -103,8 +104,16 @@ export function GraphView() {
         : node;
     }),
   } : data;
+  // Activity changes node details, never dependency order. Reuse the layout
+  // instead of traversing the dependency graph again for every activity batch.
+  const displayById = new Map(displayGraph.nodes.map((node) => [node.id, node]));
+  const displayNodes = (nodes: typeof activeNodes) => nodes.map((node) => displayById.get(node.id) ?? node);
+  const displayWave = (wave: WaveGroup): WaveGroup => ({
+    ...wave, nodes: displayNodes(wave.nodes), stages: wave.stages.map(displayNodes),
+    unordered: displayNodes(wave.unordered), phases: wave.phases?.map(displayWave),
+  });
   const displayEpics = data.activity_included === false
-    ? groupIntoEpics({ ...displayGraph, nodes: displayGraph.nodes.filter((node) => node.state !== 'superseded') }) : epics;
+    ? epics.map((epic) => ({ ...epic, waves: epic.waves.map(displayWave) })) : epics;
   // Rendered only once the ledger read has returned. Before that the journey shows
   // exactly what it shows today: an absence panel here would claim "no execution
   // record" — which means the flow predates the ledger — about a flow whose record
@@ -158,10 +167,10 @@ export function GraphView() {
           </div>
         </div>
 
-        <ExecutionWindowControl key={flowId} flowId={flowId!} window={data.execution_window} />
+        <ExecutionWindowControl key={`window-${flowId}`} flowId={flowId!} window={data.execution_window} />
         {!data.archived_at && <FlowExecutionControl flowId={flowId!} paused={data.execution_paused} />}
         <FlowArchiveControl flowId={flowId!} archived={Boolean(data.archived_at)} />
-        <BudgetEnforcementControl key={flowId} flowId={flowId} />
+        <BudgetEnforcementControl key={`budget-${flowId}`} flowId={flowId} />
 
         <PlanSummary
           stories={stories.implementation}
@@ -283,15 +292,17 @@ export function GraphView() {
         </section>
       ))}
       {historicalNodes.length > 0 && (
-        <details className="rounded-lg border border-gray-200 p-4 dark:border-gray-700">
+        <details key={`history-${flowId}`} onToggle={(event) => {
+          if (event.currentTarget.open) setHistoryFlowId(flowId);
+        }} className="rounded-lg border border-gray-200 p-4 dark:border-gray-700">
           <summary className="cursor-pointer text-sm text-gray-600 dark:text-gray-400">
             Superseded steps ({historicalNodes.length}) — history, excluded from the current plan
           </summary>
-          <ul className="mt-3 space-y-2">
+          {historyFlowId === flowId && <ul className="mt-3 space-y-2">
             {historicalNodes.map((node) => (
               <NodeChip key={node.id} node={node} execution={renderExecution?.(node)} />
             ))}
-          </ul>
+          </ul>}
         </details>
       )}
       <AmendmentReviewPanel flow={data} />

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useAuth } from '@/hooks/useAuth';
 import { listWorkspaces, switchWorkspace, type Workspace } from '@/services/workspaces';
+import { getAccessStatus } from '@/services/onboarding';
 
 /**
  * A refused membership list is not a loading problem — #8246.
@@ -29,14 +30,32 @@ export function WorkspaceSelector() {
     setLoading(true);
     setError(null);
     setRefused(false);
-    listWorkspaces(controller.signal)
-      .then((items) => { if (!controller.signal.aborted) setWorkspaces(items); })
-      .catch((err: unknown) => {
-        if (controller.signal.aborted) return;
+    const onFailure = (err: unknown, refreshing = false) => {
+      if (controller.signal.aborted) return;
+      if (isMembershipRefused(err)) {
         setWorkspaces([]);
-        if (isMembershipRefused(err)) setRefused(true);
-        else setError('Could not load organizations.');
+        setRefused(true);
+      } else {
+        if (!refreshing) setWorkspaces([]);
+        setError(refreshing ? 'Could not refresh organizations.' : 'Could not load organizations.');
+      }
+    };
+    const showWorkspaces = (items: Workspace[]) => {
+      if (!controller.signal.aborted) setWorkspaces(items);
+    };
+    listWorkspaces(controller.signal)
+      .then((items) => {
+        showWorkspaces(items);
+        if (controller.signal.aborted) return;
+        // Existing organizations are usable immediately. Keep login-time
+        // discovery of newly connected organizations, without gating the page
+        // or holding the selector disabled while Cognito/GitHub respond.
+        void getAccessStatus(true, controller.signal).then((status) => {
+          if (controller.signal.aborted || status.status !== 'registered') return;
+          return listWorkspaces(controller.signal).then(showWorkspaces).catch((err: unknown) => onFailure(err, true));
+        }).catch(() => { /* Discovery is best-effort; existing access is unchanged. */ });
       })
+      .catch(onFailure)
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
   }, [user?.id, user?.orgId, attempt]);

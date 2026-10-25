@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.concurrency import run_in_threadpool
 
 from src.admin.access_control import AccessControl
 from src.admin.audit_operation import AuditedAdminRoute, current_operation, mark_admin_effects
@@ -280,7 +281,7 @@ async def _find_matching_tenants_for_user(
     if not candidates:
         return []
 
-    app_id, private_key = _get_github_app_credentials()
+    app_id, private_key = await run_in_threadpool(_get_github_app_credentials)
     if not app_id or not private_key:
         logger.warning("GitHub App credentials not configured; cannot verify org membership")
         return []
@@ -351,7 +352,7 @@ async def _determine_role_for_matched_user(
     if not re.fullmatch(r"[0-9]+", github_id):
         return "member"
     try:
-        app_id, private_key = _get_github_app_credentials()
+        app_id, private_key = await run_in_threadpool(_get_github_app_credentials)
         if not app_id or not private_key:
             return "member"
         client = GitHubAppClient(app_id=app_id, private_key_pem=private_key)
@@ -684,12 +685,16 @@ async def get_access_status(
     current_user: TokenContext = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
     target_tenant: str | None = None,
+    sync_memberships: bool = True,
 ) -> AccessStatusResponse:
     """Check if the caller has a user row (registered) or needs to onboard.
 
     Issue #3017: For registered users, also syncs org-tenant memberships —
     creates TenantMembership rows for any org tenants the user belongs to
     (via GitHub org membership) that were created after their initial onboarding.
+    The browser requests sync_memberships=false for its route guard, then runs
+    discovery separately after loading existing workspaces. This flag skips only
+    discovery, never the authenticated user or tenant-membership checks.
     """
     cognito_sub = current_user.user_id
     if target_tenant is not None:
@@ -722,6 +727,8 @@ async def get_access_status(
     result = await db.execute(stmt)
     user = result.scalar_one_or_none()
     if user is not None:
+        if not sync_memberships:
+            return AccessStatusResponse(status="registered")
         # Issue #3017: Sync memberships for org tenants created post-onboarding.
         # Extract GitHub login from JWT claims first; fall back to Cognito lookup.
         # Access tokens don't carry custom:github_username (pre-token-gen Lambda
@@ -735,7 +742,7 @@ async def get_access_status(
             # self-writable ``name`` fallback; routing it through
             # resolve_trusted_github_identity means the trust decision cannot differ
             # between here and the access-request route.
-            identity = resolve_trusted_github_identity(claims, cognito_sub)
+            identity = await run_in_threadpool(resolve_trusted_github_identity, claims, cognito_sub)
             if identity.linked:
                 await sync_memberships_on_login(db, user, identity.login, github_id=identity.numeric_id, resolved_for_sub=cognito_sub)
             else:

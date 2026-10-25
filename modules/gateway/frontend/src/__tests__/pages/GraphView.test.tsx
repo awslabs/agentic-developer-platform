@@ -518,7 +518,7 @@ it('AC-01 renders core and controls before activity and excludes collapsed wave 
   expect(screen.getByTestId('activity-loading-id-story-a')).toBeInTheDocument();
   await waitFor(() => expect(mockGetFlowActivity).toHaveBeenCalledTimes(1));
   expect(mockGetFlowActivity.mock.calls[0][1]).toEqual(['id-story-a']);
-  expect(screen.getByTestId('activity-loading-id-story-b')).not.toBeVisible();
+  expect(screen.queryByTestId('activity-loading-id-story-b')).not.toBeInTheDocument();
 });
 
 it('AC-01 runs at most one 20-story batch at a time for an expanded wave', async () => {
@@ -1320,6 +1320,9 @@ it('counts Task API evaluation issues as stories and keeps checkpoints and histo
     expect(within(wave).getByRole('heading')).toHaveTextContent('1 evaluation story');
     expect(within(wave).getByRole('heading')).not.toHaveTextContent('0 stories');
     expect(wave).toHaveTextContent(`${i === 1 ? 1 : 0} of 1 stories complete`);
+    if (within(wave).getByRole('button').getAttribute('aria-expanded') === 'false') {
+      fireEvent.click(within(wave).getByRole('button'));
+    }
     expect(within(wave).getByText('Evaluation story')).toBeInTheDocument();
   }
 });
@@ -1355,7 +1358,7 @@ it('separates stories from controls and explains a persisted change request', as
   expect(changeRequest).toHaveTextContent('does not start an agent to revise the plan');
   expect(screen.getByTestId('gate-feedback')).toHaveTextContent('Clarify the migration plan');
   expect(screen.getByTestId('gate-feedback')).not.toHaveTextContent('input-path');
-  expect(screen.getByTestId('node-old-story')).not.toBeVisible();
+  expect(screen.queryByTestId('node-old-story')).not.toBeInTheDocument();
   expect(screen.getByText(/Superseded steps \(1\)/)).toBeVisible();
 });
 
@@ -1383,7 +1386,7 @@ it('opens the first unfinished wave and supports collapse and expand all', async
   expect(within(done).getByRole('button')).toHaveAttribute('aria-expanded', 'false');
   expect(within(current).getByRole('button')).toHaveAttribute('aria-expanded', 'true');
   expect(within(future).getByRole('button')).toHaveAttribute('aria-expanded', 'false');
-  expect(screen.getByTestId('node-future')).not.toBeVisible();
+  expect(screen.queryByTestId('node-future')).not.toBeInTheDocument();
   fireEvent.click(within(current).getByRole('button'));
   expect(screen.getByTestId('node-current')).not.toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: 'Expand all waves' }));
@@ -1500,11 +1503,11 @@ describe('one expandable card per BOLT', () => {
     renderGraph();
     expect(await screen.findByTestId('plan-summary')).toHaveTextContent('2 stories across 2 BOLTs');
     expect(document.querySelectorAll('[data-container="bolt"]')).toHaveLength(2);
-    expect(document.querySelectorAll('[data-container="phase"]')).toHaveLength(4);
+    expect(document.querySelectorAll('[data-container="phase"]')).toHaveLength(2);
     expect(screen.getAllByRole('button', { name: /^B01/ })).toHaveLength(1);
     expect(screen.queryByRole('button', { name: /^B01: Build/ })).not.toBeInTheDocument();
     expect(screen.getByTestId('node-b01-run')).toBeVisible();
-    expect(screen.getByTestId('node-b02-run')).not.toBeVisible();
+    expect(screen.queryByTestId('node-b02-run')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /^B01/ }));
     expect(screen.getByTestId('node-b01-run')).not.toBeVisible();
     fireEvent.click(screen.getByRole('button', { name: 'Expand all groups' }));
@@ -1525,4 +1528,18 @@ describe('one expandable card per BOLT', () => {
     const ids = [...document.querySelectorAll('[id]')].map((element) => element.id);
     expect(new Set(ids).size).toBe(ids.length);
   });
+});
+
+it('mounts superseded history only when opened, and uses the latest graph', async () => {
+  const graph = makeGraph({ nodes: [makeNode(), makeNode({ node_ref: 'old', state: 'superseded', title: 'Old plan' })] });
+  mockGetFlowGraph.mockResolvedValue(graph);
+  const { client } = renderGraph();
+  const summary = await screen.findByText(/Superseded steps \(1\)/);
+  expect(screen.queryByTestId('node-old')).not.toBeInTheDocument();
+  mockGetFlowGraph.mockResolvedValue({ ...graph, nodes: [graph.nodes[0], { ...graph.nodes[1], title: 'Updated history' }] });
+  await act(async () => { await client.refetchQueries({ queryKey: ['orchestration', 'flow-graph'] }); });
+  const history = summary.closest('details')!;
+  history.open = true;
+  fireEvent(history, new Event('toggle'));
+  expect(await screen.findByTestId('node-old')).toHaveTextContent('Updated history');
 });

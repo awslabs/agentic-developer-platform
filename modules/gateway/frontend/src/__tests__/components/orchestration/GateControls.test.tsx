@@ -480,3 +480,28 @@ describe('Product assignment before initial approval', () => {
     expect(mockApprove).not.toHaveBeenCalled();
   });
 });
+
+it('preserves entered gate feedback through wave collapse and reopen', async () => {
+  const { useState } = await import('react');
+  const { WaveCard } = await import('@/components/orchestration/WaveCard');
+  const node = makeNode('awaiting_gate');
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  function ReviewWave() {
+    const [expanded, setExpanded] = useState(true);
+    return <WaveCard epicRef="epic-1" wave={{ waveRef: 'wave-1', nodes: [node], stages: [[node]], unordered: [], dependsOn: [] }}
+      graph={{ flow_id: 'flow-1', nodes: [node], edges: [] } as import('@/types/orchestration').FlowGraph}
+      expanded={expanded} onToggle={() => setExpanded(value => !value)} />;
+  }
+  render(<QueryClientProvider client={client}><ReviewWave /></QueryClientProvider>);
+  const user = userEvent.setup();
+  const note = await screen.findByPlaceholderText('Decision note (required to request changes)');
+  await user.type(note, 'Keep the migration reversible');
+  const toggle = screen.getByRole('button', { name: /^Wave 1/ });
+  await user.click(toggle);
+  expect(note).not.toBeVisible();
+  await user.click(toggle);
+  expect(note).toBeVisible();
+  expect(note).toHaveValue('Keep the migration reversible');
+  expect(mockApprove).not.toHaveBeenCalled();
+  expect(mockReject).not.toHaveBeenCalled();
+});

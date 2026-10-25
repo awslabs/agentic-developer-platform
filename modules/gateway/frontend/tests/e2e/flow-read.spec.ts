@@ -36,6 +36,9 @@ async function installAuthAndRoutes(page: Page, core = graph) {
   await page.route('**/api/**', route => {
     const path = new URL(route.request().url()).pathname;
     if (path.endsWith(`/orchestration/flows/${flowId}`)) return route.fulfill({ json: core });
+    if (path.endsWith('/execution')) return route.fulfill({ json: {
+      flow_id: core.flow_id, server_time: '2026-01-01T00:00:00Z', legacy: true, executions: [],
+    } });
     if (path.endsWith('/features')) return route.fulfill({ json: { features: { orchestration_engine: true } } });
     if (path.endsWith('/access/status')) return route.fulfill({ json: { status: 'registered' } });
     if (path.endsWith('/auth/workspaces')) {
@@ -113,4 +116,51 @@ test('a foreign graph identity cannot satisfy the expected-content check', async
   const coreResponse = page.waitForResponse(response => new URL(response.url()).pathname.endsWith(`/orchestration/flows/${flowId}`)).then(response => response.json());
   await page.goto(`/flows/${flowId}`);
   expect(await meaningfulGraph(page, coreResponse, 5_000)).toBe(false);
+});
+
+for (const route of ['/flows', `/flows/${flowId}`]) {
+  test(`${route} renders while membership discovery is still pending`, async ({ page }) => {
+    await installAuthAndRoutes(page);
+    await page.route('**/api/orchestration/flows?*', request => request.fulfill({ json: {
+      flows: [{ id: flowId, slug: flowId, title: graph.title, status: 'queued', total_nodes: 2,
+        waves: [], wave_count: 0, current_wave_ref: null,
+        display_counts: { queued: 2, in_progress: 0, gate: 0, stalled: 0, complete: 0 },
+        delivery_cost: { status: 'unknown', reason: 'no_usage_rows' } }],
+      total: 1, limit: 25, offset: 0, status_counts: { queued: 1 },
+    } }));
+    let fastReads = 0;
+    let syncStarted!: () => void;
+    let release!: () => void;
+    const started = new Promise<void>(resolve => { syncStarted = resolve; });
+    const discovery = new Promise<void>(resolve => { release = resolve; });
+    await page.route('**/api/access/status*', async request => {
+      if (new URL(request.request().url()).searchParams.get('sync_memberships') === 'false') {
+        fastReads++;
+      } else {
+        syncStarted();
+        await discovery;
+      }
+      await request.fulfill({ json: { status: 'registered' } }).catch(() => {});
+    });
+    try {
+      await page.goto(route);
+      await expect(page.getByTestId(route === '/flows' ? `flow-card-${flowId}` : 'node-story-a')).toBeVisible();
+      await started;
+      expect(fastReads).toBe(1);
+      await expect(page.getByRole('combobox', { name: 'Organization' })).toBeEnabled();
+    } finally { release(); }
+  });
+}
+
+test('unopened waves do not mount story components', async ({ page }) => {
+  const core = { ...graph, nodes: Array.from({ length: 80 }, (_, i) => ({
+    ...graph.nodes[0], id: `story-${i}`, node_ref: `story-${i}`, wave_ref: `wave-${i}`,
+  })), edges: [] };
+  await installAuthAndRoutes(page, core);
+  await page.goto(`/flows/${flowId}`);
+  await expect(page.getByTestId('node-story-0')).toBeVisible();
+  await expect(page.locator('[data-container="wave"]')).toHaveCount(80);
+  await expect(page.locator('[data-node-kind]')).toHaveCount(1);
+  await page.getByRole('button', { name: 'Expand all waves' }).click();
+  await expect(page.locator('[data-node-kind]')).toHaveCount(80);
 });

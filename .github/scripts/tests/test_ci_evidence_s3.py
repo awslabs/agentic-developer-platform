@@ -234,6 +234,8 @@ def test_ordinary_ci_uploads_use_s3_and_handoffs_remain_explicit():
     # Remove an exception only together with its reader migration and rollout.
     # Identity also publishes correlated GitHub handoffs for the repository
     # evaluator and generic delivery reader (modules/tools/adapters/README.md).
+    # Product manifests, engine evidence and standalone operator results use the
+    # named handoffs in docs/product-onboarding/delivery/product-regression-operations.md.
     handoffs = {
         'dev-box-deploy.yml': {
             'adp-deployment-context-dev-box-deploy.yml-${{ github.run_attempt }}',
@@ -253,6 +255,16 @@ def test_ordinary_ci_uploads_use_s3_and_handoffs_remain_explicit():
         'orchestration-live-tests.yml': {
             'orchestration-evaluation-${{ github.run_id }}-${{ github.run_attempt }}',
             'qualification-${{ github.event.inputs.mode }}-${{ github.run_id }}',
+        },
+        'product-profile-regression-standalone.yml': {
+            'product-regression-${{ github.run_id }}-${{ github.run_attempt }}',
+        },
+        'product-profile-regression.yml': {
+            'adp-deployment-context-product-profile-regression.yml-${{ github.run_attempt }}',
+            'delivery-evidence-${{ github.run_attempt }}',
+        },
+        'product-profile-release.yml': {
+            'product-profile-release-${{ github.run_id }}-${{ github.run_attempt }}',
         },
         'tools-platform-deploy.yml': {
             'atlassian-identity-${{ github.run_id }}-${{ github.run_attempt }}',

@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import type { FlowGraph, GraphNode } from '@/types/orchestration';
 import { nodeDependencies, type WaveGroup } from '@/utils/flowLayout';
 import { countByDisplayState } from '@/utils/nodeState';
@@ -29,6 +30,10 @@ interface WaveCardProps {
 }
 
 export function WaveCard({ epicRef, wave, graph, expanded, onToggle, renderExecution, renderActivityStatus, interactive = true, embedded = false }: WaveCardProps) {
+  // Defer unopened waves, then retain mounted controls so collapsing a wave
+  // cannot discard a reviewer's draft feedback or an in-flight decision.
+  const [hasExpanded, setHasExpanded] = useState(expanded);
+  useEffect(() => { if (expanded) setHasExpanded(true); }, [expanded]);
   const dependencyLabel = (epic: string, ref: string) => graph.wave_metadata?.find((item) => item.epic_ref === epic && item.wave_ref === ref)?.title || waveLabel(ref);
   const counts = countByDisplayState(wave.nodes);
   const stories = countStories(wave.nodes, Boolean(wave.phases));
@@ -111,6 +116,7 @@ export function WaveCard({ epicRef, wave, graph, expanded, onToggle, renderExecu
       </Heading>
 
       <div id={bodyId} hidden={!expanded} className={embedded ? 'pt-4' : 'border-t border-gray-200 p-4 dark:border-gray-700'}>
+        {(expanded || hasExpanded) && <>
         {wave.phases ? <div className="space-y-6">
           {wave.phases.map((phase) => <WaveCard
             key={phase.waveRef} epicRef={epicRef}
@@ -151,6 +157,7 @@ export function WaveCard({ epicRef, wave, graph, expanded, onToggle, renderExecu
             <ul className="space-y-3">{wave.unordered.map(renderNode)}</ul>
           </div>
         )}
+        </>}
         </>}
       </div>
     </section>
