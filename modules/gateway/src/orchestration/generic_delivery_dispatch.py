@@ -16,7 +16,20 @@ from .review_cycle_dispatch import ReviewCycleServices
 
 
 async def reserve_dispatch(
-    session, *, factory, node, flow, contract, entry, binding, execution, run_id=None, run_attempt=None, dispatch_revision=None
+    session,
+    *,
+    factory,
+    node,
+    flow,
+    contract,
+    entry,
+    binding,
+    execution,
+    run_id=None,
+    run_attempt=None,
+    dispatch_revision=None,
+    provider=None,
+    token=None,
 ):
     row = await session.scalar(
         select(OrchestrationExecution)
@@ -102,6 +115,12 @@ async def reserve_dispatch(
             or delivery.job_mutation_role_arn.split(":")[4] != target.physical.account_id
         ):
             raise CycleBlockedError("delivery_job_authority_unbound")
+    if provider is not None:
+        from .generic_delivery_recovery import reconcile_failed_dispatches
+
+        await reconcile_failed_dispatches(
+            session, binding=binding, node_id=node.id, provider=provider, token=token, target_key=target.physical.canonical_key
+        )
     outcome = await acquire_lease(
         session,
         target=target.physical,

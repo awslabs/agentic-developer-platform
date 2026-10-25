@@ -56,7 +56,7 @@ async def test_actions_observation_reconciles_failed_generic_workflow(monkeypatc
     reconcile, verify, diagnosis = AsyncMock(return_value=recovery), AsyncMock(), AsyncMock()
     if isinstance(recovery, str):
         reconcile.side_effect = CycleBlockedError(recovery)
-    monkeypatch.setattr(generic_delivery_recovery, "reconcile_failed_dispatch", reconcile)
+    monkeypatch.setattr(generic_delivery_recovery, "reconcile_failed_dispatches", reconcile)
     monkeypatch.setattr(operations_runtime_evidence, "verify_operations_runtime", verify)
     monkeypatch.setattr(validation_diagnostics, "record_runtime_validation", diagnosis)
 
@@ -73,11 +73,13 @@ async def test_actions_observation_reconciles_failed_generic_workflow(monkeypatc
     assert result["runtime_evidence_id"] is None
     assert result["runtime_hold_reason"] == expected_code
     reconcile.assert_awaited_once()
-    assert reconcile.await_args.kwargs["context_action_id"] == "context-id"
+    assert reconcile.await_args.kwargs["node_id"] == "node-1"
+    provider.context.assert_not_awaited()
+    operations_workflow_evidence.record_correlated_workflow.assert_not_awaited()
     assert diagnosis.await_args.kwargs["code"] == expected_code
     verify.assert_not_awaited()
 
-    # Neither an active run nor missing authenticated context can release a lock.
+    # An active run cannot release a lock; a failed run needs no success artifact.
     reconcile.reset_mock()
     assert (
         await actions_routes._capture_correlated_run(
@@ -85,6 +87,9 @@ async def test_actions_observation_reconciles_failed_generic_workflow(monkeypatc
         )
         is None
     )
-    provider.context.return_value = None
-    assert await actions_routes._capture_correlated_run(None, None, execution=execution, binding=binding, raw=raw, provider=provider) is None
     reconcile.assert_not_awaited()
+    provider.context.return_value = None
+    result = await actions_routes._capture_correlated_run(None, None, execution=execution, binding=binding, raw=raw, provider=provider)
+    assert result["dispatch_reconciled"] is (recovery is True)
+    reconcile.assert_awaited_once()
+    provider.context.assert_not_awaited()
