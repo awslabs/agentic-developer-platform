@@ -25,7 +25,7 @@ def parser():
         if name in ("start", "step", "guide"):
             command.add_argument("--input")
         if name == "guide":
-            command.add_argument("--mode", choices=("deterministic", "model"))
+            command.add_argument("--mode", choices=("deterministic", "model", "financial"))
         if name == "step":
             command.add_argument("--section", required=True, choices=("information", "basic", "advanced", "financials"))
     return root

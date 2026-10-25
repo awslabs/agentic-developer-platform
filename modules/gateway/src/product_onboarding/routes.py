@@ -336,11 +336,15 @@ async def guide_onboarding(
     preconditions(idempotency_key, expected_revision)
     if session.state not in ("open", "waiting_external"):
         raise HTTPException(409, detail={"code": "session_closed"})
+    if request.mode == "financial":
+        from src.product_onboarding.financial_documents import import_suggestions
+
+        result = await import_suggestions(db, actor, member, product, project, session, request, expected_revision, idempotency_key)
+        headers(response, result["revision"])
+        return result
     if product.revision != expected_revision:
         raise HTTPException(412, detail={"code": "stale_revision"})
     snapshot = await session_view(db, session, product, project, actor)
-    if request.mode == "financial":
-        raise HTTPException(503, detail={"code": "dependency_unavailable", "dependency": "financial_document_adapter"})
     hints = deterministic_hints(product, snapshot["progress"])
     result = None
     proposals = []
