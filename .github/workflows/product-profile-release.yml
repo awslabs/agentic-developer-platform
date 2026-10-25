@@ -74,7 +74,11 @@ jobs:
           # dropped its credentials, so compare the pinned source against the
           # observed main head locally instead of refetching unauthenticated.
           main_head="$(git rev-parse --verify refs/remotes/origin/main)"
-          test "$(git rev-parse HEAD)" = "$main_head"
+          pinned="$(git rev-parse HEAD)"
+          if [ "$pinned" != "$main_head" ]; then
+            echo "::error::Pinned source $pinned is not the reviewed main head $main_head"
+            exit 1
+          fi
       - name: Choose matching artifacts for reuse
         run: |
           set -euo pipefail
