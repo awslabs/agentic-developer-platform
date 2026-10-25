@@ -40,6 +40,15 @@ def main():
         if key == "commonName"
     }
     assert "emSign ECC Root CA - G3" not in pip_names and len(pip_names) > 100
+    system_context = ssl.create_default_context()
+    system_names = {
+        value
+        for cert in system_context.get_ca_certs()
+        for rdn in cert["subject"]
+        for key, value in rdn
+        if key == "commonName"
+    }
+    assert "emSign ECC Root CA - G3" not in system_names and len(system_names) > 100
     with tempfile.TemporaryDirectory(prefix="critical tls ") as tmp:
         root = Path(tmp)
         cert, key = root / "cert.pem", root / "key.pem"
@@ -151,24 +160,27 @@ def main():
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
-            connection = http.client.HTTPSConnection(
-                "localhost", server.server_port, context=context, timeout=5
-            )
-            try:
+            for trust in (context, system_context):
+                connection = http.client.HTTPSConnection(
+                    "localhost", server.server_port, context=trust, timeout=5
+                )
+                try:
+                    connection.request("GET", "/")
+                except ssl.SSLCertVerificationError:
+                    pass
+                else:
+                    raise AssertionError(
+                        "TLS context accepted an untrusted certificate"
+                    )
+                finally:
+                    connection.close()
+                trust.load_verify_locations(cafile=str(ca))
+                connection = http.client.HTTPSConnection(
+                    "localhost", server.server_port, context=trust, timeout=5
+                )
                 connection.request("GET", "/")
-            except ssl.SSLCertVerificationError:
-                pass
-            else:
-                raise AssertionError("certifi accepted an untrusted certificate")
-            finally:
+                assert connection.getresponse().status == 200
                 connection.close()
-            context.load_verify_locations(cafile=str(ca))
-            connection = http.client.HTTPSConnection(
-                "localhost", server.server_port, context=context, timeout=5
-            )
-            connection.request("GET", "/")
-            assert connection.getresponse().status == 200
-            connection.close()
             pip_env = root / "pip-venv"
             subprocess.run(
                 [sys.executable, "-m", "venv", "--without-pip", str(pip_env)],
@@ -282,6 +294,7 @@ def main():
                 "certifi": certifi.__version__,
                 "removed_root_absent": True,
                 "certifi_tls": "untrusted rejected; trusted accepted",
+                "system_tls": "untrusted rejected; trusted accepted",
                 "pip": pip.__version__,
                 "pip_tls": "untrusted rejected; trusted wheel installed",
                 "uv_tls": uv_result,

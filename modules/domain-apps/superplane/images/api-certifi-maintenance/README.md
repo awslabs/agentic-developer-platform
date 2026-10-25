@@ -5,6 +5,12 @@ bundle. This overlay installs checksum-pinned certifi 2026.10.23 and pip 26.2.2
 without resolving other dependencies. Future source builds enforce the patched
 certifi floor in the API's `pyproject.toml`.
 
+The overlay also removes the exact compromised root from the system CA store,
+which pip's system trust integration can consult. It checks the DER fingerprint,
+persists the Debian exclusion, refreshes the bundle and hashed directory, and
+requires every unrelated root to remain present. Build with the repository root
+as context and this Dockerfile selected with `-f`.
+
 Use this overlay when an installed API or transport image needs the trust-store
 repair before a separately reviewed application/schema upgrade. Supply the
 observed immutable image as `BASE`, its original non-root `Config.User` as
