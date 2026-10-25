@@ -944,3 +944,43 @@ def test_b03_connected_scope_preflight_rejects_bad_mode_or_nonfixture_logins(bui
         with pytest.raises(ValueError, match="supported scope fixture mode|dedicated ordinary fixture logins"):
             bootstrap.preflight_b03(config, base_url=config["base_url"], environment=environment)
     assert s3.writes == [] and api.events == [] and not api.products
+
+
+def test_scope_producer_isolation_uses_real_progress_rules(tmp_path):
+    # Issue #8250: two distinct repositories and plan dates legitimately complete
+    # the same share of their selected checks, so the scope producer's isolation
+    # proof has to rest on a real applicability difference computed by the
+    # deployed profile rules, not on a synthetic progress payload that carries
+    # the Project ID.
+    from src.product_onboarding.progress import profile_progress
+    from src.products.models import Product, Project
+    from tests.e2e.new_ui.product_scope_fixture import prepare_scope_fixture
+    from tests.e2e.product_onboarding.test_product_scope_producer import ProductAPI, Response as ScopeResponse, setup
+
+    class RealProgressAPI(ProductAPI):
+        def get(self, url, **kwargs):
+            response = super().get(url, **kwargs)
+            if response.status != 200:
+                return response
+            value = response.json()
+            product = Product(tenant_id=value["tenant_id"], name="Owned Product", purpose="Verify scope isolation",
+                              intended_users=["Maintainers"], owner_user_id="example-owner", starting_point="idea")
+            project = Project(tenant_id=value["tenant_id"], id=value["project_id"],
+                              configuration=value["configuration"], provenance=[])
+            value["progress"] = profile_progress(product, project)
+            return ScopeResponse(value)
+
+    state, _, owner, product, inputs, path = setup.__wrapped__(tmp_path)
+    api = RealProgressAPI()
+    fixture = prepare_scope_fixture(state, api, "https://example.invalid", owner, product, inputs, path)
+    scopes = fixture["scopes"]
+    checks = [{check["id"]: check["status"] for check in scope["progress"]["checks"]} for scope in scopes]
+    assert [check["financials"] for check in checks] == ["missing", "later"]
+    assert [scope["progress"]["percentage"] for scope in scopes] == [50, 50]
+    assert scopes[0]["progress"] != scopes[1]["progress"]
+    assert "applicability" not in scopes[0]["configuration"]
+    assert scopes[1]["configuration"]["applicability"] == [
+        {"check_id": "financials", "state": "later", "reason": "Review this scope's financial plan later."}
+    ]
+    assert prepare_scope_fixture(state, api, "https://example.invalid", owner, product, inputs, path) == fixture
+    assert api.mutations == 5
