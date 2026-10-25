@@ -178,6 +178,7 @@ async def selective_confirmation(financial_fixture, test_client, db_session, rec
         gateway,
     )
     assert cli_read["detail"]["proposals"][0]["remaining_paths"] == candidate["remaining_paths"][:2]
+
     async def unavailable_document(*args, **kwargs):
         from fastapi import HTTPException
 

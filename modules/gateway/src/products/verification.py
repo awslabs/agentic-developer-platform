@@ -42,10 +42,17 @@ async def observe_binding(
         except (TimeoutError, httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError):
             return unavailable("document_unavailable")
         observed_at = now or datetime.now(UTC)
-        return {"coverage": "complete", "status": "healthy", "observed": {
-            "observed_at": observed_at.isoformat(), "stale_after": (observed_at + OBSERVATION_LIFETIME).isoformat(),
-            "source_revision": revision, "native_id": binding.native_id, "namespace": binding.namespace,
-        }}
+        return {
+            "coverage": "complete",
+            "status": "healthy",
+            "observed": {
+                "observed_at": observed_at.isoformat(),
+                "stale_after": (observed_at + OBSERVATION_LIFETIME).isoformat(),
+                "source_revision": revision,
+                "native_id": binding.native_id,
+                "namespace": binding.namespace,
+            },
+        }
     if binding.kind != "repository" or binding.provider != "github" or binding.installation_id is None:
         return unavailable("unsupported_adapter")
     if (
