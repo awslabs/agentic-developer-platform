@@ -3,6 +3,7 @@
 import json
 import re
 import runpy
+import unittest
 from pathlib import Path
 
 from jsonschema import Draft202012Validator, FormatChecker
@@ -49,6 +50,9 @@ def main():
     for tool in tools:
         assert re.fullmatch(r"[a-z][a-z0-9_]{0,63}___[a-z][a-z0-9_]{0,63}", tool["name"])
         Draft202012Validator.check_schema(tool["inputSchema"])
+        Draft202012Validator.check_schema(tool["outputSchema"])
+        for direction in ("inputSchema", "outputSchema"):
+            walk_refs(tool[direction], tool[direction].get("$defs", {}))
         assert not ({"tenant_id", "root_human_id", "run_id", "user_id", "adp_assertion"} & tool["inputSchema"]["properties"].keys())
     assert set(definitions["BindingAction"]["enum"]) == {"create", "link", "check", "update", "suspend", "resume", "unlink", "cleanup"}
     scenarios = json.loads((HOME / "scenarios.json").read_text())
@@ -83,6 +87,10 @@ def main():
                 assert fragment in anchors, f"Broken anchor {document}: {target}"
             checked_links += 1
     print(f"Validated {len(definitions)} schemas, {len(names)} operations, {len(examples)} schema fixtures, {len(scenarios)} specification scenarios and {checked_links} local links")
+    from test_contracts import ReviewContractChecks
+
+    result = unittest.TextTestRunner(verbosity=1).run(unittest.defaultTestLoader.loadTestsFromTestCase(ReviewContractChecks))
+    assert result.wasSuccessful(), "Contract review regression examples failed"
     root = module.parents[1]
     scanner = runpy.run_path(str(root / "scripts/check-public-docs.py"))["findings"]
     checked_files = 0

@@ -73,11 +73,13 @@ flowchart LR
   MCP[Existing authenticated MCP/tool transport] --> API
   Events[Verified webhook / revision feed / schedule] --> API
   API --> Product[Product APIs and current scope resolver]
+  API --> Sources[Product-owned pinned source API / connectors]
   API --> DB[(PostgreSQL: L5 tables and outbox)]
   Relay[Repair / relay Lambda] --> DB
   Relay --> Queue[SQS work queue and DLQ]
   Queue --> Worker[Bounded L5 execution Lambda]
   Worker --> API
+  Worker --> Sources
   Worker --> Broker[Existing connection broker with L5 delegation verifier]
   Broker --> STS[Selected provider-account role]
   Worker --> Provider[AWS Security Agent]
@@ -115,6 +117,15 @@ explicit overrides, selected sources/exclusions, connection references, Region,
 capabilities, trigger policies, visibility and limits. No credentials or mutable
 Product registry copy. Options derive only from currently authorized sources;
 multiple valid choices remain unresolved, never “first account/space wins.”
+
+Each enabled saved trigger names one `capability` and one `binding_id`; both must
+be present together. Disabled drafts may omit both until setup completes. Save
+checks capability membership, binding ownership by this configuration and source
+selection compatibility. Enabled policies require at least one selected source.
+The configuration can be saved with triggers disabled before any binding exists;
+enabling requires a ready compatible binding and current execution delegation.
+Schedules require a schedule expression. Run admission rechecks readiness and
+authority; it never chooses a different binding when the selected one is unavailable.
 
 Refresh creates a proposed next version from a pinned Profile revision. Inherited
 fields update; explicit overrides survive. Changed inherited scope or conflicts
@@ -179,7 +190,25 @@ tenant authority can be supplied as a public tool argument.
   explicit scope selectors, typed `input`, idempotency key and conditional-write
   metadata; none confers authority. [MCP schemas](../contracts/v1/mcp-tools.json)
   enumerate every tool and its HTTP mapping. Binary downloads return bounded
-  artifact chunks/refs over MCP rather than base64-embedding entire reports.
+  `ArtifactRef` metadata over MCP; use artifact access/download for bytes.
+
+MCP success returns `structuredContent = {data, http_status, etag?}` matching each
+tool's `outputSchema`, plus a text content block containing the same JSON for
+existing JSON-only clients. The gateway adapter copies the HTTP ETag header
+**verbatim**, including quotes, into `etag`; clients never derive it from revision.
+ETag is required on Configuration, Binding, Triage and TriageList replies and any
+corresponding HTTP response. An absent required token is a transport contract
+failure, not an invitation to perform an unconditional edit. Other replies copy
+the header when present. The token refers to the returned resource; an Operation
+token cannot update its binding. Read `getBinding` before an existing binding edit.
+`listTriage` returns the token of the current triage head, independent of page/cursor,
+including an empty head before the first decision. First triage PUT uses that
+token. New configuration alone uses `create_only=true` / `If-None-Match: *`.
+Errors return `isError=true` with the same JSON text/structured content of
+`McpError {http_status,error}`; error envelopes do not use the success output schema.
+SA14 preserves this envelope through shared MCP/CLI transports; SA12/SA13 use the
+same HTTP tokens. A stale edit returns 412 and requires a fresh read and explicit
+new edit/key; the client must not silently overwrite after conflict.
 
 UI mounts a Services area in the existing Product workspace, with Security as the
 only available tab. It exposes every matrix operation, including recovery,
@@ -225,6 +254,12 @@ not silently change source/config pins. Client retry of a proven failed-no-effec
 run creates a **new** run with `retry_of`; unknown-submit recovery keeps the original.
 Changing inputs always creates a new explicit assessment.
 
+Setup execution uses the immutable [SetupIntent handoff](../contracts/v1/peer-contracts.md#durable-setup-intent),
+not `Operation` status. SA04 persists the original request, selected native resource,
+configuration revision, effective binding generation and verified authorization;
+SA06 supplies that intent and current attempt to adapters. Recovery retains the
+same target. Cleanup additionally carries the original ADP creation receipt.
+
 Suspend fences new effects by binding generation; it does not assert remote jobs
 stopped. Unlink preserves linked customer assets and result history. Cleanup is a
 separate authorized operation over recorded ADP-owned resources, refused while
@@ -243,7 +278,7 @@ append-only event history. No migration reads Profile rows to infer ownership.
 | `l5_service_configurations` | PK tenant/id; unique tenant/Product/Project/service; current version FK, readiness, enabled, owner/visibility, Profile handoff receipt. |
 | `l5_service_config_versions` | PK tenant/config/version; immutable payload, Profile ref, field provenance/overrides, policy refs and canonical hash. |
 | `l5_service_bindings` | PK tenant/id; configuration FK; native account/Region/resource refs, selected connection, ownership receipt, state, generation, last verified sources. Unique live native resource per scope. |
-| `l5_service_setup_operations` | PK tenant/id; optional binding FK (create starts without one), configuration-version FK, action, intent hash, attempt/native refs, lease/fence/deadline, outcome. |
+| `l5_service_setup_operations` | PK tenant/id; optional binding FK (create starts without one), configuration-version FK, immutable `SetupIntent` including original request/authorization/cleanup receipt and its hash; separate attempt/native refs, lease/fence/deadline, public `Operation` outcome. |
 | `l5_service_runs` | PK tenant/id; configuration-version and binding FKs/generation; admission snapshot, manifest ref/hash, capability, event identity, delegation ref, Task/flow refs, deadline, provider/local state, retry_of. |
 | `l5_service_results` | PK tenant/id; unique tenant/run/result-version; normalized envelope, immutable report/artifact refs, observed coverage, validation and costs. Large findings live in artifacts plus indexed finding rows. |
 | `l5_service_findings` / `l5_service_triage` | Finding PK tenant/result/native ID; triage append-only PK tenant/finding/revision. Provider severity immutable; human decision/actor/reason/current ETag separate. |
@@ -280,17 +315,20 @@ opaque ID, version, media type, size and SHA-256; raw S3 URLs are never authorit
 sequenceDiagram
   participant Client
   participant API as L5 API
-  participant Product as Product / source APIs
+  participant Product as Product APIs
+  participant Sources as Product pinned source API
   participant DB as L5 SQL
   participant Worker
   participant Provider
   Client->>API: submit + idempotency key + config revision + exact target refs
   API->>Product: current scope, pinned Profile/relationship/source revisions
   Product-->>API: authorized immutable refs or denial/410
+  API->>Sources: pin_source exact refs, exclusions and bounded retention
+  Sources-->>API: captured SourceSnapshot receipts with content/manifest hashes
   API->>DB: commit run, pins, receipt, work intent atomically
   API-->>Client: 202 stable run reference
   Worker->>DB: claim fenced work
-  Worker->>Product: reauthorize and materialize the pinned refs
+  Worker->>Sources: reauthorize and read captured content/manifest by snapshot ID
   Worker->>DB: seal manifest hash + immutable artifact refs
   Worker->>Product: recheck current grant/binding generation
   Worker->>DB: persist submit attempt/token
@@ -305,12 +343,19 @@ ID/version, exact repository native ID and commit (PR base/head), exact document
 revision, explicit includes/excludes, visibility/classification, trigger/event
 identity, lineage, adapter/schema revision and deadline/cost/attempt ceilings.
 Reject moving aliases (`latest`, branch-only target, unversioned document) rather
-than deferring their resolution to Lambda. The API may resolve a branch/PR once
-through a source API, but its **response and stored admission** contain the exact
-resolved revisions, never the unresolved alias.
-
-If a connector cannot later fetch a stable revision, capture its authorized bytes
-and hash before admission completes, or return `422 immutable_source_required`.
+than deferring their resolution to Lambda. Source selection resolves a branch/PR
+before submission; admission and the pinned-content interface accept only exact
+revisions. Product's existing Profile/source-selection routes do not serve bytes.
+SA02 implements the proposed Product-owned `source-snapshots` interface defined
+in [peer contracts](../contracts/v1/peer-contracts.md#pinned-source-content), with
+connector-owned credentials. For each selected source, capture and hash authorized
+bytes before admission completes or return `422 immutable_source_required`.
+`Admission.source_snapshots` preserves the exact receipts in source order and
+retention covering the run deadline. Snapshot retention/failed-admission cleanup
+belongs to Product; authorization remains current on every read. Workers use the
+snapshot read/content/manifest API with current delegated operation/attempt/fence.
+They verify immutable refs, archive and file hashes, size/expansion bounds and
+exclusions. `Manifest.source_snapshot_ids` and admission hash retain this lineage.
 Workers may download, normalize and ZIP pinned bytes; they cannot repin to newer
 content. The final immutable manifest includes per-file/document hashes, archive
 hash, exclusions with reasons, provider coverage mode, source relationships and
@@ -526,6 +571,20 @@ without coercing evidence into that business record. Until then return unavailab
 
 SA09 adapters all call the same admission function: authenticated PR open/update,
 selected document/security-strategy revision, configured schedule and manual.
+At first receipt, freeze the selected configuration revision and trigger target;
+copy its `capability` and `binding_id` into `RunInput` with the selected exact source
+refs. For PR/document events, only replace the matching selected source's revision
+with the authenticated event revision; other source pins remain unchanged. Scheduled
+runs use the saved exact refs (no implicit latest-branch lookup). Manual API calls
+already supply the explicit target; a saved manual policy uses the same mapping.
+Validate capability membership, same-configuration binding, compatible sources,
+current generation/readiness and grant at admission. A removed/disabled trigger,
+stale configuration, revoked grant or unavailable binding produces an explicit
+rejection receipt, never selection of another target. Configuration edits invalidate
+pending admissions; an already admitted run keeps its pins, subject to current
+revocation/disable fencing. To run both capabilities, configure two trigger IDs
+with explicit targets. Dedup retains the original receipt/configuration on replay,
+even if the saved policy is subsequently edited.
 Native source event IDs plus trigger identity are durable semantic dedup keys;
 config version and exact source pins are preserved in the admission receipt.
 Schedule identity is trigger ID + scheduled UTC instant, not arrival time.
@@ -587,6 +646,7 @@ reviewed later migration after retention/drain; code revert alone is not data ro
 | Actual review approval and canonical accepted revision | PranavSharma1000 + normal repository reviewer; design acceptance, not claimed here. |
 | Real Module/Feature registry IDs | SA01 + PranavSharma1000 before implementation dispatch. No authoritative L5 registration was found in source; live registry was not queried. Directory names are not IDs. |
 | Product delegated reads/current visibility and broker verifier | SA02 with #8148/#7245 owners; host integration before real setup/run. |
+| Pinned repository/document content API and connector credentials | SA02 with Product/source owner implements the specified peer API; SA06/SA07/SA08 verify captured hashes/retention before source capabilities are enabled. |
 | Profile configuration handoff source reference | SA03 + #8141 owner; link integration. Save must still work with pending handoff. |
 | Security SDK/eligibility/source registration and cancellation qualification | SA04/SA07/SA08; before affected provider capability is enabled. Code-review source access remains unproven. |
 | Context consumer receipt/read/invalidation endpoint | SA11 + #8149 owner; publication/private reuse and EC-07. Frozen producer fixtures permit independent work. |

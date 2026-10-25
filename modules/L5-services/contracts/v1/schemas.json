@@ -32,6 +32,11 @@
       "type": "integer",
       "minimum": 1
     },
+    "ETag": {
+      "type": "string",
+      "pattern": "^\"[!#-~]+\"$",
+      "maxLength": 128
+    },
     "Visibility": {
       "type": "string",
       "enum": [
@@ -208,6 +213,12 @@
         "enabled": {
           "type": "boolean"
         },
+        "capability": {
+          "$ref": "#/$defs/Capability"
+        },
+        "binding_id": {
+          "$ref": "#/$defs/Id"
+        },
         "source_refs": {
           "type": "array",
           "items": {
@@ -232,6 +243,57 @@
         "enabled",
         "source_refs",
         "debounce_seconds"
+      ],
+      "dependentRequired": {
+        "capability": [
+          "binding_id"
+        ],
+        "binding_id": [
+          "capability"
+        ]
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "enabled": {
+                "const": true
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "capability",
+              "binding_id"
+            ],
+            "properties": {
+              "source_refs": {
+                "minItems": 1
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "schedule"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "schedule"
+            ]
+          },
+          "else": {
+            "not": {
+              "required": [
+                "schedule"
+              ]
+            }
+          }
+        }
       ]
     },
     "Override": {
@@ -736,6 +798,137 @@
         "gaps"
       ]
     },
+    "SetupAuthorization": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "actor_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "delegation_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "delegation_revision": {
+          "$ref": "#/$defs/Version"
+        },
+        "authorized_at": {
+          "$ref": "#/$defs/Instant"
+        }
+      },
+      "required": [
+        "actor_id",
+        "delegation_id",
+        "delegation_revision",
+        "authorized_at"
+      ]
+    },
+    "SetupIntent": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "operation_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        },
+        "configuration_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "request": {
+          "$ref": "#/$defs/BindingInput"
+        },
+        "binding_generation": {
+          "$ref": "#/$defs/Version"
+        },
+        "authorization": {
+          "$ref": "#/$defs/SetupAuthorization"
+        },
+        "owned_resource_receipt": {
+          "$ref": "#/$defs/ArtifactRef"
+        },
+        "intent_hash": {
+          "$ref": "#/$defs/Hash"
+        }
+      },
+      "required": [
+        "operation_id",
+        "scope",
+        "configuration_id",
+        "request",
+        "authorization",
+        "intent_hash"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "request": {
+                "properties": {
+                  "action": {
+                    "enum": [
+                      "check",
+                      "update",
+                      "suspend",
+                      "resume",
+                      "unlink",
+                      "cleanup"
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "binding_generation"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "request": {
+                "properties": {
+                  "action": {
+                    "const": "cleanup"
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "owned_resource_receipt"
+            ]
+          }
+        }
+      ]
+    },
+    "WorkerAttempt": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "attempt_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "lease_fence": {
+          "$ref": "#/$defs/Version"
+        },
+        "generation": {
+          "$ref": "#/$defs/Version"
+        },
+        "deadline_at": {
+          "$ref": "#/$defs/Instant"
+        }
+      },
+      "required": [
+        "attempt_id",
+        "lease_fence",
+        "generation",
+        "deadline_at"
+      ]
+    },
     "RunInput": {
       "type": "object",
       "additionalProperties": false,
@@ -848,6 +1041,14 @@
             "maxLength": 1024
           },
           "maxItems": 100
+        },
+        "source_snapshots": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SourceSnapshot"
+          },
+          "maxItems": 100,
+          "minItems": 1
         }
       },
       "required": [
@@ -866,7 +1067,8 @@
         "causal_origin",
         "admitted_at",
         "expires_at",
-        "exclusions"
+        "exclusions",
+        "source_snapshots"
       ]
     },
     "FileEntry": {
@@ -894,6 +1096,155 @@
         "path",
         "sha256",
         "bytes"
+      ]
+    },
+    "SourceSnapshotRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "delegation_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "delegation_revision": {
+          "$ref": "#/$defs/Version"
+        },
+        "source_ref": {
+          "$ref": "#/$defs/RecordRef"
+        },
+        "exclusions": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          },
+          "maxItems": 100
+        },
+        "max_bytes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1073741824
+        },
+        "max_files": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100000
+        },
+        "retain_until": {
+          "$ref": "#/$defs/Instant"
+        }
+      },
+      "required": [
+        "delegation_id",
+        "delegation_revision",
+        "source_ref",
+        "exclusions",
+        "max_bytes",
+        "max_files",
+        "retain_until"
+      ]
+    },
+    "SourceSnapshot": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "snapshot_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "source_ref": {
+          "$ref": "#/$defs/RecordRef"
+        },
+        "content": {
+          "$ref": "#/$defs/ArtifactRef"
+        },
+        "file_manifest": {
+          "$ref": "#/$defs/ArtifactRef"
+        },
+        "file_count": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100000
+        },
+        "exclusions": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          },
+          "maxItems": 100
+        },
+        "expires_at": {
+          "$ref": "#/$defs/Instant"
+        }
+      },
+      "required": [
+        "snapshot_id",
+        "source_ref",
+        "content",
+        "file_manifest",
+        "file_count",
+        "exclusions",
+        "expires_at"
+      ]
+    },
+    "SourceFileManifest": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "source_ref": {
+          "$ref": "#/$defs/RecordRef"
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FileEntry"
+          },
+          "maxItems": 100000,
+          "minItems": 1
+        },
+        "exclusions": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          },
+          "maxItems": 100
+        }
+      },
+      "required": [
+        "source_ref",
+        "files",
+        "exclusions"
+      ]
+    },
+    "SourceReadRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "delegation_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "delegation_revision": {
+          "$ref": "#/$defs/Version"
+        },
+        "operation_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "attempt_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "lease_fence": {
+          "$ref": "#/$defs/Version"
+        }
+      },
+      "required": [
+        "delegation_id",
+        "delegation_revision",
+        "operation_id",
+        "attempt_id",
+        "lease_fence"
       ]
     },
     "Manifest": {
@@ -966,6 +1317,15 @@
         },
         "admission_hash": {
           "$ref": "#/$defs/Hash"
+        },
+        "source_snapshot_ids": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Id"
+          },
+          "maxItems": 100,
+          "minItems": 1,
+          "uniqueItems": true
         }
       },
       "required": [
@@ -984,7 +1344,8 @@
         "materializer_revision",
         "adapter_revision",
         "sealed_at",
-        "admission_hash"
+        "admission_hash",
+        "source_snapshot_ids"
       ]
     },
     "Run": {
@@ -1573,6 +1934,24 @@
         "message",
         "retryable",
         "request_id"
+      ]
+    },
+    "McpError": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "http_status": {
+          "type": "integer",
+          "minimum": 400,
+          "maximum": 599
+        },
+        "error": {
+          "$ref": "#/$defs/Error"
+        }
+      },
+      "required": [
+        "http_status",
+        "error"
       ]
     },
     "ArtifactAccess": {

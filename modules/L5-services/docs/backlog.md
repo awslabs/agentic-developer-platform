@@ -50,6 +50,8 @@ unknown fields, cross-scope references, unsupported capabilities and lifecycle
 separation. Record SDK candidate and source-access gaps rather than inventing
 qualified availability. Dependencies: none; publish contract checkpoint first.
 This PR supplies the architecture portion; normal review acceptance remains open.
+Freeze trigger target, `SourceSnapshot`, `SetupIntent` and MCP response contracts
+together; keep their independent examples in the contract validation command.
 
 ## SA02 Product delegation
 
@@ -58,6 +60,10 @@ Own proposed `src/l5_services/product_client.py` and gateway integration in exis
 `src/shared/identity/product_scope.py`, `src/internal/` authority/broker transport.
 Input: verified registered service plus stored scoped delegation. Output: filtered
 Product current/revision/source reads and short-lived selected connection sessions.
+Implement the Product-owned pinned-content routes and connector credential boundary
+in [peer contracts](../contracts/v1/peer-contracts.md#pinned-source-content), including
+snapshot retention/expiry, bounded streams and the injected L5 work-authorizer.
+Test exact repository/document revision capture and revoke-between-pin/read denial.
 Preserve human behavior/410 expiry; test forged tenant/root-human selectors,
 revocation, mismatched role and source permissions. No direct Profile SQL or
 ambient provider credentials. Depends on SA01 and concrete #8148/#7245 interfaces.
@@ -71,6 +77,8 @@ Profile refs and explicit user choices. Output: immutable versions/readiness,
 conditional saves, options/check/refresh and recoverable configuration_ref handoff.
 Assert provider-call count zero for save/refresh, override preservation, no implicit
 scope widening, one winner in ETag races and saved-state retention during outage.
+Persist explicit capability/binding targets for each enabled trigger; validate
+same-configuration membership and support disabled drafts before binding setup.
 Depends on SA01/SA02 and #8141 conditional configuration API, not whole epic closure.
 
 ## SA04 provider binding
@@ -84,6 +92,9 @@ native readiness and ownership. Setup is possible before assessment readiness.
 Prove uncertain creation reconciliation, no duplicate space, linked-resource
 preservation and owned-only cleanup. Qualify source/role registration jointly with
 SA08. Depends on SA01/SA02/SA03/SA06.
+Persist immutable `SetupIntent` with original `BindingInput`, pinned configuration,
+effective binding generation, verified authorization and cleanup ownership receipt.
+Round-trip links to two different spaces and reject cleanup missing proof or grant.
 
 ## SA05 execution API
 
@@ -93,8 +104,11 @@ Input: enabled config, ready binding, exact source revisions and current scope.
 Output: atomic immutable admission snapshot + run + idempotency receipt + work
 intent. Implement get/list/cancel/reconcile/retry; retry only after definitive
 no-effect proof, with a new linked run. Verify lost-response replay, SQL rollback,
-410 source expiry, denied target, stable PR base/head and no provider call at
+410 source expiry, denied target, stable PR base/head and no Security provider call at
 admission. Depends on SA01/SA02/SA03.
+Pin through SA02's content API and persist full `SourceSnapshot` receipts in source
+order before admission commits; require retention through the deadline. Validate
+trigger-to-RunInput targeting and source membership; no fallback binding or repinning.
 
 ## SA06 Lambda recovery
 
@@ -106,6 +120,9 @@ immutable materialized manifest and eventual stored result. Test duplicate deliv
 worker death before/after submit, lost provider response, acknowledged-but-owed
 work, failed repair tick, stale lease and cancellation/deadline/revocation. No sleep
 loop, duplicate paid submission or Task-table reuse. Depends on SA01/SA02/SA05.
+Load `SetupIntent` and the original attempt for setup adapters; public `Operation`
+is status only. Fetch snapshot bytes/manifest using current attempt/fence; verify
+digests, exact source refs, exclusions and expansion limits before manifest sealing.
 
 ## SA07 threat models
 
@@ -117,6 +134,8 @@ validation uncertainty. Package spike mechanics without local state/git-history
 imports or prior fixture grants. Preserve persistent models and confirmed human
 constraints. Qualify document path first; code path unavailable until demonstrated.
 Depends on SA01/SA04/SA06.
+Consume document `SourceSnapshot` bytes through the shared source client; test a
+changed document revision and expired/revoked receipt without provider submission.
 
 ## SA08 code review
 
@@ -128,6 +147,9 @@ truthful full-snapshot/selected-file coverage. Port protocol/normalization from
 nightly without changing its profile, workflow or role ownership. Assert both
 provider modes remain DISABLED. Resolve #8022 native source access with SA04;
 policy simulation alone is not proof. Depends on SA01/SA04/SA06.
+Qualify SA02's exact-commit connector and SA06's source manifest/archive verifier,
+including mismatched hashes, unsafe archive entries and expansion limits. Do not
+reuse the AWS provider session as GitHub/document connector authorization.
 
 ## SA09 triggers
 
@@ -139,6 +161,9 @@ disabled/stale/superseded outcome). Preserve exact source order/pins, default no
 coalescing, opt-in bounded debounce and Context causal loop prevention. Missing
 revision feeds advertise unavailable. Tests assert one semantic run, not one SQS
 delivery. Depends on SA01/SA03/SA05/SA06.
+Freeze the configured capability/binding/source target at first receipt. Test two
+capabilities/two bindings, explicit target rejection, policy edits and duplicate
+events; copy targets into SA05 RunInput, never infer them from list ordering.
 
 ## SA10 findings
 
@@ -172,6 +197,8 @@ triage, comparison, publication recovery and owned-cleanup controls. Display
 configured/operational/completed independently. Exercise the served UI, accessibility,
 wrong-scope denial and UI/CLI ETag conflict; hidden controls are not security.
 Depends on SA01/SA03/SA04/SA05/SA10.
+Expose each trigger's capability and binding selections and the same returned
+ETag tokens as CLI/MCP; present stale edits without automatically overwriting them.
 
 ## SA13 CLI
 
@@ -182,6 +209,8 @@ scope, JSON files, ETag/idempotency key. Output: every matrix operation, stable
 exit codes and bounded wait returning the existing receipt. Test installed CLI,
 quoted/newline input, missing choices, old-server unavailability, retry after
 lost response and cross-client round trips. Depends on SA01/SA03/SA04/SA05/SA10.
+Preserve opaque quoted ETags in JSON output and `--if-match`; accept explicit
+trigger targets in configuration files. Test a read/edit/stale-edit exchange.
 
 ## SA14 MCP
 
@@ -193,6 +222,9 @@ suspend/resume/unlink/owned cleanup, reconciliation, triage and publication retr
 Read/mutation annotations must match HTTP semantics. Test actual discovery/dispatch,
 forged authority arguments, revoked artifact access, bounded results, same-key
 replay and unsupported-server advertisement. Depends on SA01/SA02/SA03/SA04/SA05/SA10.
+Return the specified `structuredContent` plus identical JSON text envelope with
+HTTP ETag copied verbatim. Exercise read/edit/stale-edit with the actual transport,
+empty triage head and existing-binding edits; never derive a token from revision.
 
 ## SA15 deployment
 

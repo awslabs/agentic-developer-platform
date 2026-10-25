@@ -28,6 +28,98 @@ Product access uses existing current/revision/source/change routes through the
 same verified service identity plus stored delegation reference. Headers can carry
 an opaque reference, not authority; the server retrieves and verifies it. Preserve
 current Product source filtering and 410 revision expiry. No Profile SQL in Lambda.
+These routes supply Profile snapshots and source-selection metadata, not repository
+archives or document bytes. AWS credential sessions do not grant GitHub/document
+connector access. Content uses the following separate Product-owned proposal.
+
+## Pinned source content
+
+SA02 owns the proposed Product route/connector authorization integration and L5
+`product_client` protocol below, with the Product/source owner. SA06 consumes the
+protocol and persists its receipts; SA08 owns repository archive verification and
+SA07 consumes document bytes. This is a new interface, not an existing capability.
+Enable a source type only after its connector implements and qualifies it.
+
+Prefix: `/internal/v1/products/{product_id}/projects/{project_id}/source-snapshots`.
+Every route authenticates the registered platform service through the existing
+verified internal transport. IDs in requests select stored grants; they never
+grant authority. Derive tenant from that grant, then check current Product/Project
+membership, source connection and source access. Connector credentials stay with
+the connector owner (GitHub installation/document credential); never return them
+to L5 or use the worker's AWS session to read repository content.
+
+| Operation | Request → response | Contract |
+|---|---|---|
+| `POST {prefix}` | `SourceSnapshotRequest` → `201 SourceSnapshot` (200 replay) | L5 admission calls `pin_source(request, idempotency_key)`. Require delegated `source:pin`, exact source identity/revision and current source rights. Capture bytes into versioned private storage before returning. Same scoped key/request returns the same receipt; changed request is 409. |
+| `POST {prefix}/{snapshot_id}/read` | `SourceReadRequest` → `200 SourceSnapshot` | Worker `read_source(snapshot_id, request)` rechecks current grant, live operation/attempt/fence, admitted snapshot membership and expiry. Return the original receipt; never refresh the revision. |
+| `POST {prefix}/{snapshot_id}/content` | `SourceReadRequest` → bounded byte stream | Worker `stream_source(...)` uses the same checks. Return exactly `content.media_type` and `content.bytes`, with the SHA-256 in the immutable receipt. No redirects or bearer download URL. |
+| `POST {prefix}/{snapshot_id}/manifest` | `SourceReadRequest` → `SourceFileManifest` JSON bytes | Worker `read_source_manifest(...)` uses the same checks; exact serialized bytes, size and hash match `file_manifest`. Each file binds the same source revision, safe relative path, size and hash. |
+
+`SourceSnapshotRequest` contains one exact six-field `source_ref`, exclusions,
+delegation ID/revision, `max_bytes`, `max_files` and `retain_until`. The request
+limits are also capped by connector and service policy (at most 1 GiB uncompressed
+content and 100,000 files); exceeding a bound returns 422, never silent truncation.
+Manifest serialization is bounded to 64 MiB and streamed, not embedded in a queue
+or admission JSON. Repository content is a canonical ZIP without unsafe paths,
+duplicate names or implicit symlink/submodule/LFS expansion. Document content is
+the exact original bytes with one manifest entry. `max_bytes` bounds both the
+content artifact and total expanded file bytes; SA06 enforces the bound again.
+Exclusions are explicit and echoed unchanged; unsupported selection is 422.
+
+The connector proves that the bytes belong to `source_ref.record_revision` using
+its native immutable revision, then hashes the captured content and file manifest.
+The response must echo the exact requested source ref and exclusions. Mutable
+aliases and connectors unable to prove this association return
+`422 immutable_source_required`. UI/source selection resolves branch/document
+aliases before this call. `expires_at` must cover requested retention and the
+admission deadline; policy cannot silently shorten it. Unsupported retention is
+422. Snapshot IDs are scoped, unguessable references, not authorization tokens.
+
+Admission persists the complete `SourceSnapshot` receipts in
+`Admission.source_snapshots`; source refs must match `RunInput.sources` in order.
+Additional consumed PR base/head snapshots are explicit source entries. Orphaned
+captures after failed admission expire through Product-owned retention cleanup.
+Worker reads use the same delegation and admitted operation, with current attempt
+and fence verified by the injected L5 work-authorizer. Reconcile delegation revision
+changes through admission policy; never treat an old receipt as current permission.
+Check receipt equality, content/manifest digests, per-file sizes/hashes and exact
+revision association before sealing the L5 manifest. Hash mismatch is
+`409 source_integrity_mismatch`, blocks provider effects and cannot repin.
+
+All failures use `Error`: non-enumerating 404 for inaccessible sources/snapshots,
+403 for denied actions on authorized scope, 409 stale delegation/attempt/fence or
+idempotency conflict, 410 expired snapshot/revision, 422 unsupported immutability,
+selection/retention/size and 503 connector unavailable. No fallback to local git,
+default branch, ambient credentials or a newer document. Revocation also fences
+already staged L5 artifacts. SA02/SA06/SA08 must test exact and mismatched bytes,
+expiry, excessive expansion, connector outage and revocation between pin/read.
+
+## Durable setup intent
+
+The public `Operation` is only a status projection. SA04 stores a separate strict
+`SetupIntent` in the setup-operation row in the same transaction as the receipt
+and work intent. Its `request` is the original authorized `BindingInput`, including
+the selected `native_resource_ref`, configuration revision and cleanup confirmation.
+It also retains scope, configuration ID, binding generation for existing bindings,
+server-verified `SetupAuthorization` and the original owned-resource receipt for
+cleanup. The intent hash is SHA-256 of RFC 8785 canonical intent JSON excluding
+`intent_hash`. No credentials are stored; client-supplied authority is rejected.
+
+SA06 loads this immutable intent, the exact configuration version and optional
+binding snapshot, verifies the intent hash and current binding generation, and
+passes them with the current `WorkerAttempt` and transient session. Lifecycle
+admission records the effective generation after any suspend/unlink fence in the
+same transaction. `request.binding_id`, configuration revision and selected native
+resource must match the resolved snapshots. For create/link, binding may be absent;
+once created, the separately persisted native/ownership receipt supplies recovery
+identity without rewriting intent. For other actions the binding is required.
+
+The stored authorization is audit evidence; workers recheck current delegation,
+action, scope, attempt fence and ownership before effects. Cleanup requires all of
+the explicit confirmation, matching creation receipt, ADP ownership and current
+cleanup grant. Customer-linked resources cannot be deleted. Retries and setup
+reconciliation use the same intent and original attempt identity; they cannot
+substitute another space or infer the original request from `Operation`.
 
 ## Context contribution and read proposal
 
@@ -63,15 +155,15 @@ references; errors are structured and contain no credentials or raw provider log
 |---|---|---|
 | `capabilities()` | locked SDK/service-model revision | Supported actions, Region constraints, source/size/cancellation limits; unsupported is explicit. |
 | `check_binding(binding, configuration, session)` | `Binding`, `Configuration`, verified transient session | Source/role/eligibility readback; no provider create. |
-| `prepare_binding(operation, configuration, session)` | `Operation`, `Configuration`, session | Native setup references and ownership receipt; persist attempt before effects. |
-| `reconcile_setup(operation, session)` | Original operation/attempt identity | Unique native match or outcome_unknown; no second create. |
-| `materialize_inputs(run, source_client)` | `Run` and authorized pinned-source API client | Sealed `Manifest`/artifact refs; no repinning or provider start. |
+| `prepare_binding(intent, configuration, binding, attempt, session)` | `SetupIntent`, pinned `Configuration`, optional pinned `Binding`, `WorkerAttempt`, session | Native setup references and ownership receipt; persist attempt before effects and use the original link target. |
+| `reconcile_setup(intent, attempt, session)` | Same `SetupIntent`, original durable `WorkerAttempt` and persisted native receipt | Unique native match or outcome_unknown; no second create. |
+| `materialize_inputs(run, attempt, source_client)` | `Run` with admitted `SourceSnapshot` receipts, `WorkerAttempt` and the pinned source client above | Verified source bytes and sealed `Manifest`/artifact refs; no repinning or provider start. |
 | `submit(run, manifest, attempt, session)` | `Run`, `Manifest`, durable attempt/fence | Native job ref or definitive_failure/outcome_unknown; static-mode constants enforced. |
 | `reconcile_submit(run, attempt, session)` | Original attempt/source hash/token | Unique native identity or unknown; never new start. |
 | `observe(run, session)` | Persisted native identity and scoped session | Current native state, next due time, deadline/cancel support. |
 | `collect(run, manifest, session)` | Exact completed native job | `Result`, paginated `Finding` artifacts and completeness/validation/cost. |
 | `cancel(run, session)` | Cancel intent and current authorization | Native stopped proof or unsupported/unknown; local cancellation is not proof. |
-| `cleanup_owned(binding, operation, session)` | Owned-resource receipt and current cleanup grant | Native absence or retained failed work; linked/customer resources untouched. |
+| `cleanup_owned(binding, intent, attempt, session)` | Pinned `Binding`, `SetupIntent` with owned-resource receipt, `WorkerAttempt` and current cleanup grant | Native absence or retained failed work; linked/customer resources untouched. |
 
 Work queue envelope is exactly `{schema_version:"1.0", work_id, generation}`.
 The SQL work row contains the authoritative entity/step/scope/attempt reference;

@@ -23,6 +23,10 @@ publication evidence is recorded after the design commit is published.
 | Claiming exactly-once despite uncertain native response | SQL dedup gives semantic admission, not provider omniscience. Unknown submits stay blocked from new starts until reconciled. |
 | Shared L5 epic versus Security completion | #8150 references the reusable design but keeps other service deliverables and acceptance open. |
 | Review-ready design versus live-only evaluation | Pre-merge contracts/fixtures do not require paid/live checks; SA15/SA16 retain deployment/live rows and incomplete prerequisites. |
+| Trigger lacks capability/binding selection | SA03/SA09 save explicit targets; SA05 admits them deterministically, including two-capability/two-binding fixtures. |
+| Product source metadata mistaken for content | SA02 implements the proposed pinned-content API/connector boundary; SA05 stores receipts and SA06/SA07/SA08 verify exact bytes and manifests. |
+| Setup adapter only receives status projection | SA04 persists `SetupIntent`; SA06 passes it with pinned config/binding, current attempt and verified authority. |
+| MCP edits lack an obtainable conditional token | SA14 copies HTTP ETag into the typed JSON/text reply envelope; SA12/SA13 share the token and explicit stale-edit behavior. |
 
 ## Acceptance coverage
 
@@ -108,7 +112,7 @@ approval, registry mapping, delegated service/broker integration, native code
 source access, Context receipt/read/invalidation and private live targets remain
 with the owners listed in the architecture.
 
-## Published checkpoint
+## Original published checkpoint
 
 [Ready design PR #8725](https://github.com/aws-e/adp/pull/8725) targets `main` from
 `agent/issue-8682`. The canonical architecture/contracts revision is
@@ -128,3 +132,31 @@ an isolated local environment. The inventory/contract checks are rerun with this
 evidence-only update. GitHub initially reported its Superplane selection check
 passed and core check running; that is not a completed CI or design approval claim.
 The PR's current Checks/Review tabs remain the authority for subsequent status.
+
+## Review corrections — 2026-10-25
+
+[Review #5640168210](https://github.com/aws-e/adp/pull/8725#pullrequestreview-5640168210)
+requested four interface corrections. This revision updates the architecture,
+generated schemas/OpenAPI/MCP descriptors and affected backlog slices together:
+
+- Enabled triggers select capability/binding explicitly; disabled drafts can wait
+  for setup. Events preserve the selected target and reject stale/unavailable choices.
+- Product-owned source snapshots define connector authorization, captured revision,
+  bounded content/manifest reads, hashes, retention, revocation and integration owners.
+- Immutable `SetupIntent` preserves original link/cleanup input and verified scope;
+  worker adapters receive it with pinned configuration/binding and attempt context.
+- All MCP tools define success output schemas; conditional clients receive the
+  exact HTTP ETag in JSON, including the first empty triage head.
+
+Offline validation passes with 67 schemas, 29 operation/input/output mappings,
+nine schema fixtures, 15 specification scenarios and 11 new independent contract
+regression checks. The regression checks cover complete/missing trigger targets,
+two bindings/capabilities, distinct link targets, cleanup intent, source bounds and
+receipt structure, and MCP read/edit/stale-edit transport examples. They do not
+implement the runtime integrity, authorization or conditional-write handlers;
+the backlog assigns those integration assertions explicitly.
+
+The pinned-tree inventory and public documentation scan also pass. Updated issue
+references and readback receipts identify the corrected immutable design revision
+after publication. The original checkpoint above remains historical evidence;
+these are substantive contract corrections and still require normal design review.

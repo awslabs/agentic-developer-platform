@@ -36,13 +36,19 @@ def schemas():
     definitions["Instant"] = {"type": "string", "format": "date-time", "pattern": "Z$"}
     definitions["Hash"] = {"type": "string", "pattern": "^[a-f0-9]{64}$"}
     definitions["Version"] = {"type": "integer", "minimum": 1}
+    definitions["ETag"] = {"type": "string", "pattern": '^"[!#-~]+"$', "maxLength": 128}
     definitions["Visibility"] = enum("only_me", "product_team")
     definitions["Capability"] = enum("threat_model", "code_review")
     definitions["RecordRef"] = obj({key: ref("Id") for key in ("tenant_id", "project_id", "source_connection_id", "record_type", "record_id")} | {"record_revision": ref("Revision")})
     definitions["Scope"] = obj({key: ref("Id") for key in ("tenant_id", "product_id", "project_id", "relationship_revision", "owner_id")} | {"visibility": ref("Visibility")})
     definitions["ArtifactRef"] = obj({"artifact_id": ref("Id"), "version": ref("Revision"), "sha256": ref("Hash"), "media_type": text(128), "bytes": {"type": "integer", "minimum": 0}})
     definitions["Limits"] = obj({"deadline_seconds": {"type": "integer", "minimum": 60, "maximum": 86400}, "max_provider_attempts": {"type": "integer", "minimum": 1, "maximum": 10}, "max_polls": {"type": "integer", "minimum": 1, "maximum": 2880}, "concurrency": {"type": "integer", "minimum": 1, "maximum": 10}, "max_cost": {"type": "string", "pattern": "^[0-9]+(\\.[0-9]{1,6})?$"}, "currency": enum("USD"), "policy_ref": ref("RecordRef")})
-    definitions["Trigger"] = obj({"trigger_id": ref("Id"), "kind": enum("manual", "pull_request", "document_revision", "schedule"), "enabled": {"type": "boolean"}, "source_refs": array(ref("RecordRef")), "schedule": text(128), "debounce_seconds": {"type": "integer", "minimum": 0, "maximum": 300}}, optional=("schedule",))
+    definitions["Trigger"] = obj({"trigger_id": ref("Id"), "kind": enum("manual", "pull_request", "document_revision", "schedule"), "enabled": {"type": "boolean"}, "capability": ref("Capability"), "binding_id": ref("Id"), "source_refs": array(ref("RecordRef")), "schedule": text(128), "debounce_seconds": {"type": "integer", "minimum": 0, "maximum": 300}}, optional=("schedule", "capability", "binding_id"))
+    definitions["Trigger"]["dependentRequired"] = {"capability": ["binding_id"], "binding_id": ["capability"]}
+    definitions["Trigger"]["allOf"] = [
+        {"if": {"properties": {"enabled": {"const": True}}}, "then": {"required": ["capability", "binding_id"], "properties": {"source_refs": {"minItems": 1}}}},
+        {"if": {"properties": {"kind": {"const": "schedule"}}}, "then": {"required": ["schedule"]}, "else": {"not": {"required": ["schedule"]}}},
+    ]
     definitions["Override"] = obj({"field": text(255), "reason": text(1000), "value": {"oneOf": [text(10000), {"type": "boolean"}, {"type": "number"}, array(ref("RecordRef")), ref("RecordRef")]}})
     definitions["ConfigurationInput"] = obj({"profile_ref": ref("RecordRef"), "source_refs": array(ref("RecordRef")), "connection_ref": ref("RecordRef"), "region": text(64), "capabilities": {**array(ref("Capability"), 2), "minItems": 1, "uniqueItems": True}, "enabled": {"type": "boolean"}, "visibility": ref("Visibility"), "exclusions": array(text(1024)), "overrides": array(ref("Override")), "triggers": array(ref("Trigger"), 20), "limits": ref("Limits")})
     definitions["ConfigurationInput"]["properties"].update({"purpose": text(10000), "classification": enum("public", "internal", "confidential", "restricted")})
@@ -60,16 +66,31 @@ def schemas():
     ]
     definitions["Binding"] = obj({"binding_id": ref("Id"), "scope": ref("Scope"), "configuration_id": ref("Id"), "revision": ref("Version"), "generation": ref("Version"), "state": enum("unconfigured", "checking", "provisioning", "ready", "blocked", "outcome_unknown", "suspended", "unlinking", "unlinked", "cleanup_pending", "cleaned", "cleanup_failed"), "ownership": enum("adp_created", "customer_linked"), "native_resource_ref": ref("RecordRef"), "connection_ref": ref("RecordRef"), "gaps": array(text(255))}, optional=("native_resource_ref",))
     definitions["Operation"] = obj({"operation_id": ref("Id"), "action": ref("BindingAction"), "state": enum("accepted", "running", "waiting", "succeeded", "blocked", "failed", "outcome_unknown"), "binding_id": ref("Id"), "revision": ref("Version"), "gaps": array(text(255))}, optional=("binding_id",))
+    definitions["SetupAuthorization"] = obj({"actor_id": ref("Id"), "delegation_id": ref("Id"), "delegation_revision": ref("Version"), "authorized_at": ref("Instant")})
+    definitions["SetupIntent"] = obj({"operation_id": ref("Id"), "scope": ref("Scope"), "configuration_id": ref("Id"), "request": ref("BindingInput"), "binding_generation": ref("Version"), "authorization": ref("SetupAuthorization"), "owned_resource_receipt": ref("ArtifactRef"), "intent_hash": ref("Hash")}, optional=("binding_generation", "owned_resource_receipt"))
+    definitions["SetupIntent"]["allOf"] = [
+        {"if": {"properties": {"request": {"properties": {"action": {"enum": ["check", "update", "suspend", "resume", "unlink", "cleanup"]}}}}}, "then": {"required": ["binding_generation"]}},
+        {"if": {"properties": {"request": {"properties": {"action": {"const": "cleanup"}}}}}, "then": {"required": ["owned_resource_receipt"]}},
+    ]
+    definitions["WorkerAttempt"] = obj({"attempt_id": ref("Id"), "lease_fence": ref("Version"), "generation": ref("Version"), "deadline_at": ref("Instant")})
     definitions["RunInput"] = obj({"configuration_revision": ref("Version"), "binding_id": ref("Id"), "capability": ref("Capability"), "sources": {**array(ref("RecordRef")), "minItems": 1}, "pr_base": ref("Revision"), "pr_head": ref("Revision"), "parent_task_ref": ref("RecordRef")}, optional=("pr_base", "pr_head", "parent_task_ref"))
     definitions["RunInput"]["dependentRequired"] = {"pr_base": ["pr_head"], "pr_head": ["pr_base"]}
     definitions["Admission"] = obj({"scope": ref("Scope"), "profile_ref": ref("RecordRef"), "connection_ref": ref("RecordRef"), "delegation_id": ref("Id"), "delegation_version": ref("Version"), "binding_generation": ref("Version"), "actor_id": ref("Id"), "configuration_hash": ref("Hash"), "adapter_revision": ref("Revision"), "limits": ref("Limits"), "visibility": ref("Visibility"), "classification": enum("public", "internal", "confidential", "restricted"), "event_id": ref("Id"), "causal_origin": ref("Id"), "admitted_at": ref("Instant"), "expires_at": ref("Instant"), "exclusions": array(text(1024))}, optional=("event_id",))
     definitions["FileEntry"] = obj({"source_ref": ref("RecordRef"), "path": text(1024), "sha256": ref("Hash"), "bytes": {"type": "integer", "minimum": 0}})
+    definitions["SourceSnapshotRequest"] = obj({"delegation_id": ref("Id"), "delegation_revision": ref("Version"), "source_ref": ref("RecordRef"), "exclusions": array(text(1024)), "max_bytes": {"type": "integer", "minimum": 1, "maximum": 1073741824}, "max_files": {"type": "integer", "minimum": 1, "maximum": 100000}, "retain_until": ref("Instant")})
+    definitions["SourceSnapshot"] = obj({"snapshot_id": ref("Id"), "source_ref": ref("RecordRef"), "content": ref("ArtifactRef"), "file_manifest": ref("ArtifactRef"), "file_count": {"type": "integer", "minimum": 1, "maximum": 100000}, "exclusions": array(text(1024)), "expires_at": ref("Instant")})
+    definitions["SourceFileManifest"] = obj({"source_ref": ref("RecordRef"), "files": {**array(ref("FileEntry"), 100000), "minItems": 1}, "exclusions": array(text(1024))})
+    definitions["SourceReadRequest"] = obj({"delegation_id": ref("Id"), "delegation_revision": ref("Version"), "operation_id": ref("Id"), "attempt_id": ref("Id"), "lease_fence": ref("Version")})
+    definitions["Admission"]["properties"]["source_snapshots"] = {**array(ref("SourceSnapshot")), "minItems": 1}
+    definitions["Admission"]["required"].append("source_snapshots")
     definitions["Manifest"] = obj({"schema_version": {"const": "1.0"}, "scope": ref("Scope"), "run_id": ref("Id"), "configuration_revision": ref("Version"), "configuration_hash": ref("Hash"), "binding_generation": ref("Version"), "profile_ref": ref("RecordRef"), "sources": array(ref("RecordRef")), "files": array(ref("FileEntry"), 100000), "archive": ref("ArtifactRef"), "coverage_mode": enum("documents", "full_snapshot", "selected_files"), "exclusions": array(text(1024)), "materializer_revision": ref("Revision"), "adapter_revision": ref("Revision"), "sealed_at": ref("Instant")})
     definitions["Run"] = obj({"run_id": ref("Id"), "scope": ref("Scope"), "revision": ref("Version"), "input": ref("RunInput"), "state": enum("admitted", "materializing", "queued", "submitting", "running", "collecting", "succeeded", "partial", "failed", "cancel_requested", "cancelled", "outcome_unknown", "expired", "blocked"), "provider_state": enum("not_started", "running", "stopped", "completed", "unknown"), "manifest_ref": ref("ArtifactRef"), "native_job_ref": ref("RecordRef"), "deadline_at": ref("Instant"), "publication_id": ref("Id"), "retry_of": ref("Id")}, optional=("manifest_ref", "native_job_ref", "publication_id", "retry_of"))
     definitions["Run"]["properties"]["admission"] = ref("Admission")
     definitions["Run"]["required"].append("admission")
     definitions["Manifest"]["properties"]["admission_hash"] = ref("Hash")
     definitions["Manifest"]["required"].append("admission_hash")
+    definitions["Manifest"]["properties"]["source_snapshot_ids"] = {**array(ref("Id")), "minItems": 1, "uniqueItems": True}
+    definitions["Manifest"]["required"].append("source_snapshot_ids")
     definitions["Reason"] = obj({"reason": text(1000)})
     definitions["Finding"] = obj({"finding_id": ref("Id"), "native_id": ref("Id"), "native_job_ref": ref("RecordRef"), "kind": enum("candidate_threat", "static_finding"), "claim": text(10000), "provider_severity": text(64), "validation": enum("candidate", "supported", "contradicted", "unverified"), "source_refs": array(ref("RecordRef")), "evidence": array(ref("ArtifactRef")), "locations": array(text(1024)), "assumptions": array(text(2000)), "mitigations": array(text(2000))})
     definitions["TriageInput"] = obj({"decision": enum("open", "accepted_risk", "false_positive", "resolved"), "reason": text(2000)})
@@ -83,6 +104,7 @@ def schemas():
     definitions["ComparisonInput"] = obj({"baseline_result_id": ref("Id"), "candidate_result_id": ref("Id")})
     definitions["Comparison"] = obj({"comparability": enum("comparable", "partial", "incomparable"), "reasons": array(text(1000)), "artifact_ref": ref("ArtifactRef")}, optional=("artifact_ref",))
     definitions["Error"] = obj({"code": text(128), "message": text(1000), "retryable": {"type": "boolean"}, "request_id": ref("Id"), "operation_ref": ref("Id")}, optional=("operation_ref",))
+    definitions["McpError"] = obj({"http_status": {"type": "integer", "minimum": 400, "maximum": 599}, "error": ref("Error")})
     definitions["ArtifactAccess"] = obj({"artifact": ref("ArtifactRef"), "download_path": {**text(1024), "pattern": "^/v1/"}, "expires_at": ref("Instant")})
     definitions["ProviderIdentity"] = obj({"account_id": {"type": "string", "pattern": "^[0-9]{12}$"}, "role_arn": {**text(2048), "pattern": "^arn:aws:iam::[0-9]{12}:role/"}, "region": text(64), "verified_at": ref("Instant")})
     definitions["Binding"]["properties"]["provider_identity"] = ref("ProviderIdentity")
@@ -136,6 +158,20 @@ OPERATIONS = [
 ]
 
 
+def with_definitions(value, definitions):
+    """Make each MCP input/output schema independently resolvable."""
+    import re
+
+    required = {}
+    pending = re.findall(r'"\$ref": "#/\$defs/([^\"]+)"', json.dumps(value))
+    while pending:
+        name = pending.pop()
+        if name not in required:
+            required[name] = definitions[name]
+            pending.extend(re.findall(r'"\$ref": "#/\$defs/([^\"]+)"', json.dumps(definitions[name])))
+    return {**value, **({"$defs": required} if required else {})}
+
+
 def artifacts():
     import re
 
@@ -152,12 +188,12 @@ def artifacts():
         if effect != "read":
             parameters.append({"name": "Idempotency-Key", "in": "header", "required": True, "schema": text(255)})
         if effect in {"conditional", "binding"}:
-            parameters.append({"name": "If-Match", "in": "header", "required": effect == "conditional" and name != "saveConfiguration", "schema": text(128), "description": "Required for existing-resource changes; binding create/link use pinned configuration revision instead."})
+            parameters.append({"name": "If-Match", "in": "header", "required": effect == "conditional" and name != "saveConfiguration", "schema": schema["$defs"]["ETag"], "description": "Exact strong ETag from the target read. Required for existing-resource changes; binding create/link use pinned configuration revision instead."})
         if name == "saveConfiguration":
             parameters.append({"name": "If-None-Match", "in": "header", "required": False, "schema": {"const": "*"}, "description": "First create requires this; existing save requires If-Match, never both."})
         status = "202" if effect in {"mutate", "binding"} else "200"
         operation = {"operationId": name, "summary": ui, "parameters": parameters, "x-effect": effect,
-                     "responses": {status: {"description": "Durable accepted intent" if status == "202" else "Authorized result", "headers": {"ETag": {"schema": text(128), "description": "Current mutable row revision when applicable"}}, "content": {"application/json": {"schema": {"$ref": f"./schemas.json#/$defs/{response}"}}}}}}
+                     "responses": {status: {"description": "Durable accepted intent" if status == "202" else "Authorized result", "headers": {"ETag": {"schema": schema["$defs"]["ETag"], "description": "Opaque strong token copied verbatim into MCP etag. Required for Configuration, Binding, Triage and TriageList; triage history uses the current triage head, including its empty initial state."}}, "content": {"application/json": {"schema": {"$ref": f"./schemas.json#/$defs/{response}"}}}}}}
         if request:
             operation["requestBody"] = {"required": True, "content": {"application/json": {"schema": {"$ref": f"./schemas.json#/$defs/{request}"}}}}
         if name == "downloadArtifact":
@@ -173,26 +209,18 @@ def artifacts():
         if effect != "read":
             arguments["idempotency_key"] = text(255)
         if effect in {"conditional", "binding"}:
-            arguments["if_match"] = text(128)
-            optional.append("if_match")
+            arguments["if_match"] = ref("ETag")
+            if effect == "binding" or name == "saveConfiguration":
+                optional.append("if_match")
         if name == "saveConfiguration":
             arguments["create_only"] = {"type": "boolean"}
             optional.append("create_only")
         if response.endswith("List"):
             arguments.update({"limit": {"type": "integer", "minimum": 1, "maximum": 100}, "cursor": text(2048)})
             optional.extend(["limit", "cursor"])
-        input_schema = obj(arguments, optional)
-        required_defs = {}
-        pending_refs = re.findall(r'"\$ref": "#/\$defs/([^\"]+)"', json.dumps(input_schema))
-        while pending_refs:
-            definition_name = pending_refs.pop()
-            if definition_name not in required_defs:
-                definition = schema["$defs"][definition_name]
-                required_defs[definition_name] = definition
-                pending_refs.extend(re.findall(r'"\$ref": "#/\$defs/([^\"]+)"', json.dumps(definition)))
-        if required_defs:
-            input_schema["$defs"] = required_defs
-        tools.append({"name": tool_name, "description": ui, "inputSchema": input_schema, "annotations": {"readOnlyHint": effect == "read", "destructiveHint": name in {"startBindingOperation", "cancelRun"}}, "x-http-operation": name})
+        input_schema = with_definitions(obj(arguments, optional), schema["$defs"])
+        output_schema = with_definitions(obj({"data": ref(response), "http_status": {"const": int(status)}, "etag": ref("ETag")}, optional=() if response in {"Configuration", "Binding", "Triage", "TriageList"} else ("etag",)), schema["$defs"])
+        tools.append({"name": tool_name, "description": ui, "inputSchema": input_schema, "outputSchema": output_schema, "annotations": {"readOnlyHint": effect == "read", "destructiveHint": name in {"startBindingOperation", "cancelRun"}}, "x-http-operation": name})
         matrix.append([name, method.upper(), suffix or "../services", request or "-", "binary" if name == "downloadArtifact" else response, effect, ui, cli, tool_name])
     openapi = {"openapi": "3.1.0", "info": {"title": "Proposed ADP L5 API", "version": "1.0.0"}, "servers": [{"url": "https://api.example.org"}], "security": [{"platformAuth": []}], "components": {"securitySchemes": {"platformAuth": {"type": "http", "scheme": "bearer", "description": "Existing gateway identity middleware; verified internal IAM transport is separately enforced for service callers."}}}, "paths": paths}
     record = {"tenant_id": "example-team", "project_id": "project-example", "source_connection_id": "connection-example", "record_type": "repository_commit", "record_id": "repository-example", "record_revision": "a" * 40}
