@@ -1,6 +1,7 @@
 """Offline V01-compatible state and protected cleanup contract checks."""
 
 import copy
+from types import SimpleNamespace
 
 import pytest
 
@@ -204,6 +205,51 @@ def test_lost_retirement_response_can_be_verified_after_restart():
     result = make_run(store, interrupted).retire(request, BASE, observer())
     assert result["fixture_removed"] is True
     assert calls == [RUN_ID, RUN_ID] and request.mutations == 1
+
+
+@pytest.mark.parametrize("invalid", [None, "scope_project_id", "retire_key", "missing_scope_project_id", "missing_retire_key"])
+def test_scope_compensation_receipt_survives_browser_adapter(invalid):
+    from tests.e2e.new_ui.product_scope_cleanup import confirm_scope_retirement
+
+    class ScopeRequest(Request):
+        def get(self, url, **kwargs):
+            if url == BASE + "/api/v1/products/owned/projects/second":
+                assert kwargs["headers"] == {"Authorization": "Bearer observer-token"}
+                return Response(404 if self.retired else 200)
+            return super().get(url, **kwargs)
+
+    store, request = Store(), ScopeRequest()
+    retire_key = "d" * 32
+
+    def retire(manifest):
+        result = {**protected_retire(request)(manifest), "scope_project_id": "second", "retire_key": retire_key}
+        if invalid and invalid.startswith("missing_"):
+            del result[invalid.removeprefix("missing_")]
+        elif invalid:
+            result[invalid] = "foreign"
+        return result
+
+    run = make_run(store, retire)
+    run.record_intent(BODY, KEY)
+    cleanup = run.retire(request, BASE, observer())
+    state = SimpleNamespace(document={"scope": {
+        "cleanup_pending": True, "product": {"product_id": "owned"},
+        "receipts": {"second_project": {"project_id": "second"}}, "retire_key": retire_key,
+    }})
+    state.save = lambda document: setattr(state, "document", copy.deepcopy(document))
+    provider = SimpleNamespace(state=state, request=request, base_url=BASE, observer=observer(),
+                               headers=lambda actor: {"Authorization": "Bearer " + actor["access_token"]})
+    if invalid:
+        with pytest.raises(RuntimeError, match="owned scope compensation"):
+            confirm_scope_retirement(provider, cleanup)
+        assert state.document["scope"]["cleanup_pending"] is True
+        assert "cleanup_receipt" not in state.document["scope"]
+    else:
+        confirm_scope_retirement(provider, cleanup)
+        assert state.document["scope"]["cleanup_pending"] is False
+        saved = state.document["scope"]["cleanup_receipt"]
+        assert saved["scope_project_id"] == "second" and saved["retire_key"] == retire_key
+        assert saved["fixture_removed"] is True and saved["owned_absent"] is True
 
 
 @pytest.mark.parametrize("corruption", ["wrong_owner", "wrong_project", "wrong_tenant"])

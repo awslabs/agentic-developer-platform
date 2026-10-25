@@ -135,8 +135,11 @@ class ProductRun:
                 raise RuntimeError("Owned Product remains visible or discovery exceeded its page bound")
             cursor = page.get("next_cursor")
             if cursor is None:
+                # Scope cleanup confirms these owning-service fields against its
+                # durable intent. Preserve them without copying unrelated payloads.
+                scope_receipt = {field: result[field] for field in ("scope_project_id", "retire_key") if field in result}
                 return {"run_id": self.run_id, "product_id": receipt["product_id"], "project_id": receipt["project_id"], "cleanup_revision": result["cleanup_revision"], "fixture_removed": True,
-                        "owned_absent": True, "shared_unchanged": result.get("shared_unchanged") is True}
+                        "owned_absent": True, "shared_unchanged": result.get("shared_unchanged") is True, **scope_receipt}
             if not isinstance(cursor, str) or not cursor or cursor in seen:
                 raise RuntimeError("Product discovery returned an invalid or repeated cursor")
             seen.add(cursor)
