@@ -13,9 +13,21 @@ import zipfile
 from datetime import UTC, datetime
 from pathlib import Path
 
-from deploy import write_private
-
 CHECKS = ("8448.AC-01", "8448.AC-02", "8448.AC-03", "8448.AC-04", "identity-fixtures-clean")
+
+
+def write_private(path, value):
+    """Write one new private evidence file; never overwrite a prior result.
+
+    This reporter is the only adapter script the release workflow runs with the
+    host interpreter instead of the adapter runtime prepared by deploy.sh, so it
+    stays stdlib-only. Importing deploy.write_private also loaded deploy's
+    module graph (adp_tools, pydantic), which the host interpreter cannot
+    resolve. These are deploy.write_private's O_EXCL/0600 semantics.
+    """
+    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(descriptor, "w") as stream:
+        stream.write(json.dumps(value, sort_keys=True, separators=(",", ":")) + "\n")
 
 
 def require(condition):
