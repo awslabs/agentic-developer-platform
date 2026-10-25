@@ -76,7 +76,9 @@ async def bind_product(
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
     await access.check_permission(current_user, Permission.PLAN_APPROVE, target_org_id=current_user.org_id)
-    return await _operate(bind_draft_product, db, flow_id, request, current_user, access)
+    result = await _operate(bind_draft_product, db, flow_id, request, current_user, access)
+    await db.commit()
+    return result
 
 
 @router.post("/flows/{flow_id}/draft/revise")

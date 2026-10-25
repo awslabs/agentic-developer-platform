@@ -132,3 +132,46 @@ async def test_save_and_approval_races(database, operator, scenario, operation):
                 assert isinstance(loser, revision.DraftRevisionConflictError) and loser.code == "stale_draft_revision"
             else:
                 assert loser.status.value == "refused_stale_plan"
+
+
+async def test_product_binding_survives_request_session_close(database, operator):  # noqa: F811
+    from fastapi import FastAPI
+    from httpx import ASGITransport, AsyncClient
+
+    from src.auth.dependencies import get_current_user
+    from src.orchestration.draft_revision_routes import router
+    from src.shared.database import get_db
+
+    factory, original, _, gate_id = database
+    async with factory() as db:
+        await seed_product(db, org_id=reg.ORG_A, actor_id=operator.actor_id, user_id=f"user-{reg.HUMAN_USER_ID}", product_id="selected-product")
+        await db.commit()
+
+    async def request_db():
+        async with factory() as db:
+            yield db
+
+    app = FastAPI()
+    app.include_router(router, prefix="/orchestration")
+    app.dependency_overrides[get_db] = request_db
+    app.dependency_overrides[get_current_user] = lambda: reg.token_context(reg.ORG_A, user_id=reg.HUMAN_USER_ID, account_type="human")
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as http:
+        response = await http.post(
+            f"/orchestration/flows/{original.flow_id}/draft/product",
+            json={
+                "product_id": "selected-product",
+                "expected_plan_version": original.plan_version,
+                "expected_plan_hash": original.plan_hash,
+            },
+        )
+    assert response.status_code == 200, response.text
+    assert response.json()["plan_version"] == 2 and not response.json()["execution_authorized"]
+    # Request teardown must not roll back a save that was reported as successful.
+    async with factory() as reader:
+        flow = await reader.get(OrchestrationFlow, original.flow_id)
+        plans = await revision.OrchestrationRepository(reader).list_plan_versions(org_id=reg.ORG_A, flow_id=original.flow_id)
+        assert flow.product_id == "selected-product"
+        assert len(plans) == 2 and plans[-1].plan_document["product_id"] == "selected-product"
+        assert plans[-1].plan_hash == response.json()["plan_hash"]
+        assert (await reg.nodes_by_ref(reader))["accept"].id == gate_id
+        assert (await reg.nodes_by_ref(reader))["accept"].state == "awaiting_gate"
