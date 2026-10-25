@@ -34,8 +34,11 @@ class ReleaseProvider(WorkflowProvider):
         # Generic delivery opts in through its authenticated workflow definition.
         # Existing workflows with S3 context and GitHub delivery remain compatible.
         # A missing signed receipt never falls back to a different transport.
-        use_s3 = (getattr(run, "artifact_ref", None) is not None if delivery_contract is None
-                  else getattr(run, "delivery_evidence_transport", "github-artifact") == "s3-oidc-v1")
+        use_s3 = (
+            getattr(run, "artifact_ref", None) is not None
+            if delivery_contract is None
+            else getattr(run, "delivery_evidence_transport", "github-artifact") == "s3-oidc-v1"
+        )
         if use_s3:
             result = await self.s3_evidence(
                 account=context.account_id,

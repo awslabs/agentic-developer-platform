@@ -157,9 +157,11 @@ class EvidenceStore:
             workflow = expected.get("workflow_path", "")
             if not re.fullmatch(r"\.github/workflows/[A-Za-z0-9_][A-Za-z0-9_.-]{0,119}\.ya?ml", workflow):
                 raise ValueError("unsupported workflow archive")
-        elif (expected.get("kind") != "repository-artifact"
-              or expected.get("name") not in REPOSITORY_ARTIFACT_WORKFLOWS
-              or expected.get("workflow_path") != REPOSITORY_ARTIFACT_WORKFLOWS[expected["name"]]):
+        elif (
+            expected.get("kind") != "repository-artifact"
+            or expected.get("name") not in REPOSITORY_ARTIFACT_WORKFLOWS
+            or expected.get("workflow_path") != REPOSITORY_ARTIFACT_WORKFLOWS[expected["name"]]
+        ):
             raise ValueError("unsupported repository archive")
         result = self.read(**expected)
         if result is None:

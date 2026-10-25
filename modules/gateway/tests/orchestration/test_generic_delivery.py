@@ -129,14 +129,22 @@ async def test_opted_in_signed_delivery_is_generic_and_never_falls_back(repo, co
     run = SimpleNamespace(context=context, run_id=42, run_attempt=1, delivery_evidence_transport="s3-oidc-v1")
     binding = SimpleNamespace(repo=repo, provider_repository_id=123)
     artifact, actual_hash, actual_ref = await provider.release(binding, run, component, delivery_contract=delivery)
-    verified = verify_delivery_evidence(artifact, contract=delivery, context=context, component=component,
-                                       digest=actual_hash, reference=actual_ref)
+    verified = verify_delivery_evidence(artifact, contract=delivery, context=context, component=component, digest=actual_hash, reference=actual_ref)
     assert verified.component == component and actual_ref == reference and actual_hash == digest
     expected = provider.s3_evidence.await_args.kwargs
-    assert expected == dict(account=context.account_id, environment="test", region=context.region,
-                           repository=repo, repository_id=123, run_id=42, attempt=1, kind="delivery",
-                           name=delivery.evidence_artifact, workflow_path=context.workflow_path,
-                           workflow_revision=context.workflow_revision)
+    assert expected == dict(
+        account=context.account_id,
+        environment="test",
+        region=context.region,
+        repository=repo,
+        repository_id=123,
+        run_id=42,
+        attempt=1,
+        kind="delivery",
+        name=delivery.evidence_artifact,
+        workflow_path=context.workflow_path,
+        workflow_revision=context.workflow_revision,
+    )
     provider.s3_evidence.return_value = None
     with pytest.raises(CycleBlockedError, match="artifact_missing_or_ambiguous"):
         await provider.release(binding, run, component, delivery_contract=delivery)

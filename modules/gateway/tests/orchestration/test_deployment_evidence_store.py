@@ -472,9 +472,7 @@ def test_signed_scan_archive_roundtrip_and_tampering(tmp_path, monkeypatch, sign
         s3=SimpleNamespace(get_object=get), keys=SimpleNamespace(get_signing_key_from_jwt=lambda _: SimpleNamespace(key=signed.key.public_key()))
     )
     expected = {k: v for k, v in signed.expected.items() if k != "published_at"}
-    expected.update(
-        account=env["ACCOUNT_ID"], environment="dev", region="us-east-1", kind=kind, name=artifact_name, source_revision="b" * 40
-    )
+    expected.update(account=env["ACCOUNT_ID"], environment="dev", region="us-east-1", kind=kind, name=artifact_name, source_revision="b" * 40)
     if mutation == "attempt":
         # Copying an old signed descriptor to this attempt still cannot authenticate it.
         stored[object_key(17, 42, 3, kind, artifact_name)] = stored[descriptor_key]
