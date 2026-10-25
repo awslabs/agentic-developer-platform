@@ -1,4 +1,5 @@
 import { withPmIssueAuthoring } from './pm-issue-authoring';
+import { shellCommand } from './lib/command';
 import { authorizeComment, CommentAuthorityCache, type CommentAuthorityContext, type CommentEnvelope } from './utils/comment-authority';
 /**
  * Monitoring Module for @agent-pm
@@ -275,7 +276,7 @@ export async function fetchWorkflowRunForIssue(
     try {
       // Get recent runs for this workflow
       const result = await execCommand(
-        `gh run list --repo ${repoOwner}/${repoName} --workflow "${workflowName}" --limit 20 --json databaseId,name,status,conclusion,headSha,url,createdAt,updatedAt,event`
+        shellCommand('gh', ['run', 'list', '--repo', `${repoOwner}/${repoName}`, '--workflow', workflowName, '--limit', '20', '--json', 'databaseId,name,status,conclusion,headSha,url,createdAt,updatedAt,event'])
       );
 
       const runs = JSON.parse(result || '[]') as Array<Record<string, unknown>>;
@@ -467,7 +468,7 @@ export async function fetchIssueComments(
 }>> {
   try {
     const result = await execCommand(
-      `gh issue view ${issueNumber} --json comments`
+      shellCommand('gh', ['issue', 'view', String(issueNumber), '--json', 'comments'])
     );
 
     const data = JSON.parse(result || '{"comments":[]}');
@@ -1728,7 +1729,7 @@ export async function handleAgentCompletion(
         log('INFO', `Unblocking #${item.issueNumber} (was blocked by #${completedIssueNumber})`);
 
         await execCommand(
-          `gh project item-edit --id "${item.id}" --project-id "${projectId}" --field-id "${blockedByFieldId}" --text "${fieldValue}"`
+          shellCommand('gh', ['project', 'item-edit', '--id', item.id, '--project-id', projectId, '--field-id', blockedByFieldId, '--text', fieldValue])
         );
 
         unblocked.push(item.issueNumber);
@@ -1765,13 +1766,13 @@ export async function handleAgentCompletion(
           log('INFO', `Triggering ${item.assignedAgent} for #${item.issueNumber}`);
 
           await execCommand(
-            `gh issue edit ${item.issueNumber} --repo ${repoOwner}/${context.repoName} --add-label "${agentLabel}"`
+            shellCommand('gh', ['issue', 'edit', String(item.issueNumber), '--repo', `${repoOwner}/${context.repoName}`, '--add-label', agentLabel])
           );
 
           // Update status to In Progress
           if (statusFieldId && inProgressOptionId) {
             await execCommand(
-              `gh project item-edit --id "${item.id}" --project-id "${projectId}" --field-id "${statusFieldId}" --single-select-option-id "${inProgressOptionId}"`
+              shellCommand('gh', ['project', 'item-edit', '--id', item.id, '--project-id', projectId, '--field-id', statusFieldId, '--single-select-option-id', inProgressOptionId])
             );
           }
 

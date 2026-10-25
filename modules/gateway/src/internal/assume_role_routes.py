@@ -182,7 +182,7 @@ async def credential_assume_role(
         db,
         sm,
         binding=binding,
-        validate=lambda credential, **kwargs: verify_selected_user_credential(request, credential, **kwargs),
+        validate=lambda credential, **kwargs: verify_selected_user_credential(request, credential, db=db, **kwargs),
     )
 
 
@@ -212,11 +212,7 @@ async def assume_bound_role(body, request, db, sm, *, binding, validate, audit_f
             else:
                 await validate(cred)
         except HTTPException as exc:
-            if (
-                getattr(request.state, "agent_tools_credential_authority", None) is None
-                or not isinstance(exc.detail, dict)
-                or exc.detail.get("error") != "not_consented"
-            ):
+            if not isinstance(exc.detail, dict) or exc.detail.get("error") != "not_consented":
                 raise
             try:
                 await _write_audit(
