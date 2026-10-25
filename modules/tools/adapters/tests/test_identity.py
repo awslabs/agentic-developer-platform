@@ -521,6 +521,99 @@ def test_image_runner_stages_adapter_wheels_when_gateway_already_has_them(contra
     assert not any(arg.startswith(("packaging==", "pygments==")) for arg in gateway_install)
 
 
+def identity_runner_environment():
+    return {
+        "ADP_QUALIFICATION_STAGE": "identity",
+        "ADP_SOURCE_SHA": SOURCE,
+        "ADP_FOUNDATION_GATEWAY_REVISION": SOURCE,
+        "ADP_FOUNDATION_GATEWAY_IMAGE": GATEWAY_IMAGE,
+        "ADP_FOUNDATION_ADAPTER_IMAGE": ADAPTER_IMAGE,
+        "ADP_FOUNDATION_GATEWAY_HASH": "e" * 64,
+        "ADP_FOUNDATION_ADAPTER_HASH": "f" * 64,
+        "ADP_FOUNDATION_POSTGRES_IMAGE": "public.ecr.aws/docker/library/postgres@sha256:" + "8" * 64,
+        "ACCOUNT_ID": "123456789012",
+        "AWS_REGION": "us-east-1",
+        "ADP_TOOLS_ENVIRONMENT": "dev",
+        "CODEBUILD_BUILD_ID": BUILD_ID,
+    }
+
+
+def test_identity_gateway_fixture_generates_its_own_token_secret_key(contract, report, tmp_path, monkeypatch):
+    """The gateway image builds TokenManager while src.auth is imported.
+
+    image_observation imports src.auth.atlassian_mcp_routes directly, before any
+    gateway conftest can provide a key, so a fixture started without
+    BG_TOKEN_SECRET_KEY fails that import and the stage retains cleanup state but
+    no gateway_import and no JUnit (#8723). The runner has to supply its own
+    single-use value: generated per fixture, never taken from the build
+    environment, never given to the adapter and never retained as evidence.
+    """
+    runtime = importlib.import_module("foundation_runtime")
+    env = identity_runner_environment()
+    monkeypatch.setenv("BG_TOKEN_SECRET_KEY", "live-deployment-secret")
+    starts, observed = [], []
+
+    def container_environment(args):
+        return dict(args[index + 1].split("=", 1) for index, value in enumerate(args) if value == "-e")
+
+    def image(container, files, import_name):
+        kind = "gateway" if container.endswith("-gateway") else "adapter"
+        if kind == "gateway":
+            start = next(args for args in starts if args[args.index("--name") + 1] == container)
+            key = container_environment(start).get("BG_TOKEN_SECRET_KEY", "")
+            if not key:
+                raise ValueError("Secret key must be provided via BG_TOKEN_SECRET_KEY environment variable")
+            assert import_name == "src.auth.atlassian_mcp_routes"
+            observed.append(key)
+        return {
+            "import": report[kind + "_import"],
+            "sha256": report[kind + "_source_sha256"],
+            "distributions": {},
+        }
+
+    def command(args, **kwargs):
+        output = b""
+        if args[:3] == ["aws", "sts", "get-caller-identity"]:
+            output = json.dumps(
+                {
+                    "Account": env["ACCOUNT_ID"],
+                    "Arn": f"arn:aws:sts::{env['ACCOUNT_ID']}:assumed-role/{BUILD_ID.split(':')[0]}/session",
+                }
+            ).encode()
+        elif args[:2] == ["docker", "run"]:
+            starts.append(args)
+        elif args[:2] == ["docker", "exec"]:
+            if "psql" in args:
+                output = b"postgres\ntemplate0\ntemplate1\n"
+            elif any("read_text()" in arg for arg in args):
+                output = report[
+                    "adapter_junit" if any("adapter-identity.xml" in arg for arg in args) else "junit"
+                ].encode()
+            elif any("find_spec" in arg for arg in args):
+                output = b"[]"
+            elif any("HTTPConnection" in arg for arg in args):
+                output = json.dumps(report["adapter_statuses"]).encode()
+        return subprocess.CompletedProcess(args, 0, output, b"")
+
+    monkeypatch.setattr(runtime, "image_observation", image)
+    monkeypatch.setattr(runtime, "run", command)
+    for index in range(2):
+        work = tmp_path / f"fixture-{index}"
+        work.mkdir()
+        measured = runtime.execute(env, work)
+        assert measured["test_exit"] == measured["adapter_test_exit"] == 0
+        assert measured["remaining_containers"] == measured["remaining_networks"] == []
+        assert "BG_TOKEN_SECRET_KEY" not in json.dumps(measured)
+    assert len(observed) == 2 and observed[0] != observed[1]
+    assert all(len(key) >= 32 and key != "live-deployment-secret" for key in observed)
+    assert not any(key in json.dumps(measured) for key in observed)
+    gateway = next(args for args in starts if GATEWAY_IMAGE in args)
+    assert "--read-only" in gateway and "--cap-drop=ALL" in gateway
+    assert "--security-opt=no-new-privileges" in gateway and gateway[gateway.index("--network") + 1] != "host"
+    adapter = next(args for args in starts if ADAPTER_IMAGE in args)
+    assert not any("BG_TOKEN_SECRET_KEY" in item for item in adapter)
+
+
 def engine_dispatch():
     """The inputs a correlated engine dispatch actually carries.
 
