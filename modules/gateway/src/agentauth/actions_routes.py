@@ -594,38 +594,62 @@ async def _retire_superseded_delivery(session, provider, binding, *, workflow, c
             or re.fullmatch(r"[0-9a-f]{40}", pinned) is None
         ):
             continue
-        response = await provider.request(
-            binding,
-            "GET",
-            f"/repos/{binding.repo}/actions/workflows/{quote(workflow)}/runs",
-            token=token,
-            max_bytes=MAX_LISTING_BYTES,
-            params={"event": "workflow_dispatch", "head_sha": pinned, "status": "completed", "per_page": RUNS_PAGE_SIZE},
-        )
-        try:
-            listing = response.json()
-        except ValueError:
-            raise CycleBlockedError("deployment_provider_response_invalid") from None
-        runs = listing.get("workflow_runs") if isinstance(listing, dict) else None
-        # A page the provider truncated cannot prove which run this reservation
-        # dispatched, so an unbounded listing leaves the reservation alone.
-        if not isinstance(runs, list) or type(listing.get("total_count")) is not int or listing["total_count"] > RUNS_PAGE_SIZE:
-            continue
-        failed = [
-            run
-            for run in runs
-            if isinstance(run, dict)
-            and run.get("display_title") == "ADP deployment " + correlation
-            and run.get("path") == saved["workflow"]
-            and run.get("head_sha") == pinned
-            and run.get("head_branch") == branch
-            and run.get("event") == "workflow_dispatch"
-            and (run.get("repository") or {}).get("id") == binding.provider_repository_id
-            and run.get("status") == "completed"
-            and run.get("conclusion") in TERMINAL_WORKFLOW_FAILURES
-            and type(run.get("id")) is int
-            and type(run.get("run_attempt")) is int
-        ]
+        # `pinned` is the branch tip this reservation read while preparing its
+        # dispatch, but GitHub dispatches on the branch, so the run's head is the
+        # tip at the moment GitHub created the run -- the same distinction
+        # `_head_contains_pin` exists for. On a default branch that moves between
+        # the two, a head_sha-keyed lookup finds no run at all, the superseded
+        # reservation stays live and job authorization then refuses every
+        # repaired re-dispatch of this correlation (tools flow #8723). The
+        # head_sha page stays the exact fast path; the branch page is the
+        # fallback, and a run still has to be the engine-titled correlated run,
+        # on this reservation's branch, at a head that contains its pinned
+        # revision, completed with a terminal failure.
+        failed: list[dict] = []
+        for params in (
+            {"event": "workflow_dispatch", "head_sha": pinned, "status": "completed", "per_page": RUNS_PAGE_SIZE},
+            {"event": "workflow_dispatch", "branch": branch, "status": "completed", "per_page": RUNS_PAGE_SIZE},
+        ):
+            response = await provider.request(
+                binding,
+                "GET",
+                f"/repos/{binding.repo}/actions/workflows/{quote(workflow)}/runs",
+                token=token,
+                max_bytes=MAX_LISTING_BYTES,
+                params=params,
+            )
+            try:
+                listing = response.json()
+            except ValueError:
+                raise CycleBlockedError("deployment_provider_response_invalid") from None
+            runs = listing.get("workflow_runs") if isinstance(listing, dict) else None
+            # A page the provider truncated cannot prove which run this reservation
+            # dispatched, so an unbounded listing leaves the reservation alone.
+            if not isinstance(runs, list) or type(listing.get("total_count")) is not int or listing["total_count"] > RUNS_PAGE_SIZE:
+                continue
+            candidates = [
+                run
+                for run in runs
+                if isinstance(run, dict)
+                and run.get("display_title") == "ADP deployment " + correlation
+                and run.get("path") == saved["workflow"]
+                and run.get("head_branch") == branch
+                and run.get("event") == "workflow_dispatch"
+                and (run.get("repository") or {}).get("id") == binding.provider_repository_id
+                and run.get("status") == "completed"
+                and run.get("conclusion") in TERMINAL_WORKFLOW_FAILURES
+                and type(run.get("id")) is int
+                and type(run.get("run_attempt")) is int
+                and re.fullmatch(r"[0-9a-f]{40}", str(run.get("head_sha") or "")) is not None
+            ]
+            failed = [
+                run
+                for run in candidates
+                if run["head_sha"] == pinned
+                or await _head_contains_pin(provider, binding, pin=pinned, head=run["head_sha"], token=token)
+            ]
+            if failed:
+                break
         if len(failed) != 1:
             continue
         run = failed[0]
