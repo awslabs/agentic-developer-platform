@@ -221,8 +221,13 @@ Inventory regeneration also matches. The repository public-document checker now
 covers this folder; the supplemental scan covers all 24 design artifacts plus the
 module entry point.
 
-Both epics and all 16 stories will reference the relocated files at the published
-revision. Acceptance/scenario IDs and acceptance text remain stable. SA01's three
-planned runtime integration-test selectors move into the module's `tests/contracts`
-directory; all other Validation content is preserved. Publication readback and
-native hierarchy checks are retained in `issue-alignment.json` after publication.
+Both epics and all 16 stories now reference the relocated files at revision
+`5d67d1bc4b1a92f104847f87602996d7080f73bd`. All 18 bodies pass draft-format and
+publication readback checks. Acceptance/scenario IDs and acceptance text remain
+stable. SA01's three planned runtime integration-test selectors move into the
+module's `tests/contracts` directory; all other Validation content is preserved.
+Native child membership and the #8682 → #8150 → #5411 hierarchy were read back.
+Current body hashes, the selector-only exception and the governing revision are
+recorded in `issue-alignment.json`. The repository public-document scan now checks
+1,710 files with zero findings. This relocation checkpoint supersedes the prior
+location; normal design approval remains pending.
