@@ -21,6 +21,8 @@ ESCAPES = re.compile(r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-?]*[ -/]*[@-~]
 SIGNED_URL = re.compile(r"https?://[^\s\"'<>?]+\?[^\s\"'<>]+", re.IGNORECASE)
 AUTH_HEADER = re.compile(r"""\b(?:Authorization|Proxy-Authorization)["']?\s*[:=]\s*[^\r\n]+""", re.IGNORECASE)
 SECRET_ENV = re.compile(r"(?:SECRET|TOKEN|PASSWORD|API[_-]?KEY|PRIVATE[_-]?KEY|ACCESS[_-]?KEY|DATABASE_URL|REDIS_URL)", re.IGNORECASE)
+FAILURE_TEXT = re.compile(r"\b(?:FAIL(?:ED|URES?)?|ERRORS?)\b|\berror(?:\[[^\]\r\n]{1,40}\])?:")
+EXCEPTION_TEXT = re.compile(r"\bTraceback\b|\b\w*(?:Error|Exception):")
 
 
 def redact_details(value, *, token="", limit=MAX_DETAILS, tail=False):
@@ -32,6 +34,29 @@ def redact_details(value, *, token="", limit=MAX_DETAILS, tail=False):
         clean = clean.replace(secret, "[REDACTED]")
     clean = redact_text(clean, max_bytes=TAIL_BYTES + 20 * 700 + 1000)
     return clean[-limit:] if tail else clean[:limit]
+
+
+def failure_excerpt(value, *, limit):
+    """Keep diagnostic context before cleanup output, without interpreting CI status."""
+    if len(value) <= limit:
+        return value
+    windows = []
+    # Prefer explicit test/compiler failures over incidental cleanup tracebacks.
+    pattern = FAILURE_TEXT if FAILURE_TEXT.search(value) else EXCEPTION_TEXT
+    for match in pattern.finditer(value):
+        if windows and match.start() < windows[-1][1]:
+            continue
+        start = value.rfind("\n", 0, max(0, match.start() - 200)) + 1
+        # A long unbroken line must not consume the context budget before the failure.
+        start = max(start, match.start() - 400)
+        windows.append((start, min(len(value), match.end() + 1800)))
+        if len(windows) == 3:
+            break
+    if not windows:
+        return value[-limit:]
+    separator = "\n[... omitted log lines ...]\n"
+    budget = (limit - len(separator) * (len(windows) - 1)) // len(windows)
+    return separator.join(value[start : min(end, start + budget)] for start, end in windows)
 
 
 def _run_job_ids(repo, check):
@@ -111,7 +136,11 @@ async def failure_details(observer, repo, check, head_sha, *, actions_available=
     step_suffix = "\n" + redact_details(failed_step, token=token, limit=250) if failed_step else ""
     prefix_limit = (900 if log_excerpt else MAX_DETAILS) - len(step_suffix)
     prefix = redact_details("\n".join(parts), token=token, limit=prefix_limit) + step_suffix
-    details = prefix + "\n" + redact_details(log_excerpt, token=token, limit=MAX_DETAILS - len(prefix) - 1, tail=True) if log_excerpt else prefix
+    details = (
+        prefix + "\n" + failure_excerpt(redact_details(log_excerpt, token=token, limit=TAIL_BYTES), limit=MAX_DETAILS - len(prefix) - 1)
+        if log_excerpt
+        else prefix
+    )
     return {
         "details": details,
         "details_source": "annotations_and_job_log" if not reason else "annotations",
@@ -162,6 +191,6 @@ async def _download_job_log(client, headers, repo, job_id):
                     tail.extend(chunk)
                     if len(tail) > TAIL_BYTES:
                         del tail[:-TAIL_BYTES]
-        return "\n".join(tail.decode("utf-8", errors="replace").splitlines()[-60:]), None
+        return tail.decode("utf-8", errors="replace"), None
     except (httpx.HTTPError, ValueError):
         return "", "job_log_unavailable"

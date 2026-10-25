@@ -26,6 +26,9 @@ pytestmark = pytest.mark.parametrize("mailbox", ["persistent"], indirect=True)
 def text_only_turn(monkeypatch):
     original_prepare = fixtures.prepare
     monkeypatch.setattr(fixtures, "prepare", lambda runtime: original_prepare(runtime, message="What preferences?", attachments=[]))
+    # Functional policy assertions should survive worker/fixture scheduling.
+    # The timeout scenarios below set their own explicit recall deadlines.
+    monkeypatch.setattr(chat_model, "RECALL_TIMEOUT_SECONDS", 10)
 
 
 @pytest.mark.parametrize("client_content", ["Hello", [{"type": "text", "text": "Hello"}]])

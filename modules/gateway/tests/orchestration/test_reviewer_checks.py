@@ -381,11 +381,18 @@ async def test_reviewer_that_approved_then_exited_failed_does_not_park_the_merge
 
 
 @pytest.mark.parametrize(
-    ("annotation_count", "message_padding", "log_padding"),
-    [(1, 0, 0), (2, 500, 0), (20, 500, 5000)],
-    ids=["short", "long-annotations", "full-budget"],
+    ("annotation_count", "message_padding", "log_padding", "cleanup_lines"),
+    [(1, 0, 0, 0), (2, 500, 0, 0), (20, 500, 5000, 0), (20, 500, 5000, 1000)],
+    ids=["short", "long-annotations", "full-budget", "failure-before-cleanup"],
 )
-async def test_failed_check_details_from_annotations_and_job_log(shared, monkeypatch, annotation_count, message_padding, log_padding):  # noqa: F811
+async def test_failed_check_details_from_annotations_and_job_log(
+    shared,  # noqa: F811
+    monkeypatch,
+    annotation_count,
+    message_padding,
+    log_padding,
+    cleanup_lines,
+):
     await tick(shared)
     envelope = shared.calls[-1]
     obs = observation(shared.head)
@@ -423,7 +430,8 @@ async def test_failed_check_details_from_annotations_and_job_log(shared, monkeyp
         raise AssertionError(path)
 
     monkeypatch.setattr("src.orchestration.reviewer_checks.GitHubMergeObserver.get", get)
-    download = AsyncMock(return_value=("x" * log_padding + "\nerror[E0425]: cannot find value `widget`", None))
+    diagnostic = "error[E0425]: cannot find value `widget`"
+    download = AsyncMock(return_value=("x" * log_padding + "\n" + diagnostic + "\nPost job cleanup" * cleanup_lines, None))
     monkeypatch.setattr("src.orchestration.ci_failure_evidence.download_job_log", download)
     async with shared.factory() as db:
         result = await observe_reviewer_checks(
@@ -436,7 +444,9 @@ async def test_failed_check_details_from_annotations_and_job_log(shared, monkeyp
     details = result["failures"][0]["details"]
     assert "src/main.rs: compile failed" in details
     assert "Failed step: Compile Rust" in details
-    assert details.endswith("error[E0425]: cannot find value `widget`")
+    assert diagnostic in details
+    if not cleanup_lines:
+        assert details.endswith(diagnostic)
     assert len(details) <= 4000
     assert result["failures"][0]["details_source"] == "annotations_and_job_log"
     assert len(calls) == 4
@@ -595,7 +605,8 @@ async def test_job_log_excerpt_is_bounded_and_redacted(monkeypatch, header_name,
         + f"\nAuthorization: Basic {configured}\nBearer {token}\n{github_token}\n{aws_key}\n"
         + f"{header_log}\n"
         + f"https://pipelines.actions.githubusercontent.com/logs?sig={configured}\n"
-        + "error: could not compile crate `sample`"
+        + "error: could not compile crate `sample`\n"
+        + "Post job cleanup\n" * 1000
     )
     monkeypatch.setattr("src.orchestration.ci_failure_evidence.download_job_log", AsyncMock(return_value=(log, None)))
 
