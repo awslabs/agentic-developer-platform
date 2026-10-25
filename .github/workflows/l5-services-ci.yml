@@ -1,0 +1,42 @@
+name: L5 Services CI
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: L5 contract and module tests
+    runs-on: arc-runner-org
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Install offline verification dependencies
+        run: python -m pip install 'pytest>=8,<9' 'jsonschema>=4,<5' 'openapi-spec-validator>=0.7,<0.8' 'PyYAML>=6,<7'
+      - name: Verify the versioned L5 specification
+        run: python docs/l5-services/contracts/v1/validate.py
+      # SA02 introduces the package; subsequent stories maintain its dev extra
+      # and these offline suites. Provider/queue acceptance belongs to SA16's
+      # protected live workflow, never this unprivileged PR check.
+      - name: Install the module when introduced
+        shell: bash
+        run: |
+          if [[ -f modules/L5-services/pyproject.toml ]]; then
+            python -m pip install -e 'modules/L5-services[dev]'
+          fi
+      - name: Run implemented offline module tests
+        shell: bash
+        run: |
+          if [[ -d modules/L5-services/tests ]]; then
+            python -m pytest modules/L5-services/tests \
+              --ignore=modules/L5-services/tests/live \
+              --ignore=modules/L5-services/tests/e2e \
+              -m 'not live' -q
+          fi

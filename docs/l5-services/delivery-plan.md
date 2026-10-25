@@ -4,7 +4,9 @@ Delivery plan for [Security epic #8682](https://github.com/aws-e/adp/issues/8682
 and its existing 16 stories. The [architecture](architecture.md) remains the
 behavioral contract; the [backlog](backlog.md) supplies each story's detailed
 scope. This plan groups implementation and verification. It does not record an
-activated flow, completed implementation or live acceptance.
+activated flow, completed implementation or live acceptance. The
+[executable flow bundle](flow/README.md) defines registration, machine evidence
+and the SA15/SA16 release handoff.
 
 Each story record in [the wave map](delivery-waves.json) includes grouped
 `file_groups`, exact repository-relative paths and its published test selectors.
@@ -123,8 +125,8 @@ component selection follows that dependency rather than just the edited path.
   final human evaluation. The existing engine creates an initial acceptance
   record; the coordinator must bind the user's authorization through the supported
   attributed admission path. A prose plan does not activate that record.
-- Resolve registered repository/environment connections, target scopes, exact
-  repair paths/checks, runtime capabilities and spend/time/attempt limits before
+- Resolve registered repository/environment connections, target scopes,
+  runtime capabilities and spend/time/attempt limits before
   the corresponding action. Discover and use existing authorized configuration;
   do not invent grants or copy expired authority from earlier spikes. Missing
   prerequisites are explicit blockers for affected actions while independent
@@ -164,9 +166,11 @@ Copy each story's `file_groups` into its proposal node so the graph displays the
 grouped Create/Modify plan inside an expandable **Planned files** panel. Carry
 the immutable file-map anchor into supported node context. Other planning-map
 fields (`file_map`, `planned_test_references`, root `file_plan`) are not proposal
-fields. Reconcile expected paths with the actual implementation diff before
-deriving exact repair scope; file ownership does not itself grant write or
-deployment authority.
+fields. These file groups are optional human-facing explanations, not an exhaustive
+scope or an execution-policy repair allowlist. Agents may change unlisted files
+without amending the map first; no node fails because its diff differs from it.
+Repository/action authority remains separate. The flow bundle records the
+existing operations-repair limitation and its qualification owner.
 
 At preflight, verify that the effective graph has no recurring human gates, that
 code nodes finish on verified merges, and that neither wave exit nor an implicit

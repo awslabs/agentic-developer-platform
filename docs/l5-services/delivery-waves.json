@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "kind": "delivery_wave_plan",
-  "status": "planned_not_registered",
+  "status": "registered_draft_not_activated",
   "epic": "https://github.com/aws-e/adp/issues/8682",
   "human_wave_checkpoints": [],
   "wave_evaluation": "machine",
@@ -1013,7 +1013,7 @@
     "modify": "Existing tracked file at the inspected revision.",
     "modify_after": "Modify a file introduced by the named predecessor; do not create a competing copy.",
     "migration_rule": "Filenames are planned semantic names; derive actual revision/down_revision/depends_on from the inspected host/L5 graph at implementation; serialize head allocation.",
-    "scope_rule": "Expected implementation map, not an authority allowlist or an exhaustive prohibition on necessary related fixes. Recheck current main and update this map before using exact paths in an execution policy.",
+    "scope_rule": "Optional, non-exhaustive human-facing information only. Unlisted changes do not require a plan amendment and must not fail nodes. Never derive execution-policy repair_paths from this file map.",
     "documentation_rule": "All L5 documentation stays under docs/l5-services; only entry-point links belong elsewhere.",
     "shared_edit_rule": "The creating/first story owns the initial contract; later writers integrate against that contract. One integrator serializes same-wave shared-file edits and migration heads; no duplicate package/router/model trees.",
     "initial_integrators": {
@@ -1088,5 +1088,6 @@
         ]
       }
     ]
-  }
+  },
+  "flow_bundle": "flow/README.md"
 }
