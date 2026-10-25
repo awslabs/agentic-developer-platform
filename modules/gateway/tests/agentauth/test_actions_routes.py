@@ -208,8 +208,12 @@ async def test_retiring_superseded_delivery_needs_its_own_terminal_correlated_ru
 
     class Provider:
         async def request(self, _binding, method, path, **kwargs):
-            requests.append((method, path, kwargs["params"]["head_sha"], kwargs["token"]))
-            head = kwargs["params"]["head_sha"]
+            params = kwargs["params"]
+            requests.append((method, path, params.get("head_sha") or f"branch:{params['branch']}", kwargs["token"]))
+            if "head_sha" not in params:
+                # Nothing on the branch page proves a reservation here.
+                return SimpleNamespace(json=lambda: {"total_count": 0, "workflow_runs": []})
+            head = params["head_sha"]
             run = _terminal_run(head, conclusion="failure" if head == "c" * 40 else "success")
             return SimpleNamespace(json=lambda: {"total_count": 1, "workflow_runs": [run]})
 
@@ -233,11 +237,71 @@ async def test_retiring_superseded_delivery_needs_its_own_terminal_correlated_ru
     assert superseded.status == "succeeded"
     assert superseded.detail["terminal_run"] == {"run_id": 40151588826, "run_attempt": 1, "conclusion": "failure"}
     assert [(action.status, "terminal_run" in action.detail) for action in (current, live)] == [("pending", False), ("pending", False)]
-    # The reservation being reused is never looked up, and a GET never mutates.
+    # The reservation being reused is never looked up, and a GET never mutates. A
+    # reservation whose own head page already proves its terminal run never reads
+    # the branch page; the still deployable one falls back and stays untouched.
     assert requests == [
         ("GET", "/repos/owner/repo/actions/workflows/deploy.yml/runs", "c" * 40, "test-token"),
         ("GET", "/repos/owner/repo/actions/workflows/deploy.yml/runs", "f" * 40, "test-token"),
+        ("GET", "/repos/owner/repo/actions/workflows/deploy.yml/runs", "branch:main", "test-token"),
     ]
+
+
+@pytest.mark.parametrize("history,retired", [(["9" * 40, "c" * 40], 1), (["9" * 40, "8" * 40], 0)], ids=["contains-pin", "unrelated-head"])
+async def test_retiring_superseded_delivery_reads_the_branch_page_when_the_default_branch_moved(history, retired):
+    """A dispatched run's head is the tip GitHub created it at, not the recorded pin.
+
+    A reservation records the tip it read while preparing its dispatch, so on a
+    default branch that moves in between, no run is keyed by that revision at all
+    and a head_sha lookup alone would leave the superseded reservation live. The
+    branch page has to prove the same facts, including that the run's head really
+    contains the pinned revision.
+    """
+    binding, delivery, superseded, _current, _live = _delivery_reservations()
+    moved = _terminal_run("9" * 40)
+    requests = []
+
+    class Provider:
+        async def request(self, _binding, method, path, **kwargs):
+            if path == "/graphql":
+                requests.append((method, path, "graphql"))
+                page = {"nodes": [{"oid": oid} for oid in history], "pageInfo": {"hasNextPage": False}}
+                return SimpleNamespace(json=lambda: {"data": {"repository": {"object": {"history": page}}}})
+            params = kwargs["params"]
+            requests.append((method, path, params.get("head_sha") or f"branch:{params['branch']}"))
+            if "head_sha" in params:
+                return SimpleNamespace(json=lambda: {"total_count": 0, "workflow_runs": []})
+            return SimpleNamespace(json=lambda: {"total_count": 1, "workflow_runs": [moved]})
+
+    class Session:
+        async def scalars(self, _statement):
+            return [superseded]
+
+    assert (
+        await actions_routes._retire_superseded_delivery(
+            Session(),
+            Provider(),
+            binding,
+            workflow="deploy.yml",
+            correlation="run-1",
+            delivery=delivery,
+            source="b" * 40,
+            branch="main",
+            token="test-token",
+        )
+        == retired
+    )
+    assert superseded.status == ("succeeded" if retired else "pending")
+    assert ("terminal_run" in superseded.detail) is bool(retired)
+    if retired:
+        assert superseded.detail["terminal_run"] == {"run_id": moved["id"], "run_attempt": 1, "conclusion": "failure"}
+    # The pinned head page is still read first, the branch page only as a fallback,
+    # and the single candidate's ancestry is proved once against the pin.
+    assert requests[:2] == [
+        ("GET", "/repos/owner/repo/actions/workflows/deploy.yml/runs", "c" * 40),
+        ("GET", "/repos/owner/repo/actions/workflows/deploy.yml/runs", "branch:main"),
+    ]
+    assert [path for _method, path, _key in requests[2:]] == ["/graphql"]
 
 
 @pytest.mark.parametrize(
