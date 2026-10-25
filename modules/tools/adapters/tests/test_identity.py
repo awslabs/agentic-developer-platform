@@ -519,3 +519,81 @@ def test_image_runner_stages_adapter_wheels_when_gateway_already_has_them(contra
     assert {"packaging", "pygments"} <= wheels
     gateway_install = next(args for args in installs if args[2].endswith("-gateway"))
     assert not any(arg.startswith(("packaging==", "pygments==")) for arg in gateway_install)
+
+
+def engine_dispatch():
+    """The inputs a correlated engine dispatch actually carries.
+
+    GitHub omits a workflow_dispatch input the dispatcher did not send instead
+    of applying its declared default, so the optional manual source is absent
+    from the Identity context an engine dispatch produces (#8723).
+    """
+    inputs = {
+        "mode": "identity",
+        "stage": "tool-adapters",
+        "environment": "dev",
+        "adp_contract_digest": "d" * 64,
+        "adp_source_revision": "a" * 40,
+        "adp_definition_revision": "b" * 40,
+        "adp_correlation": "c" * 64,
+    }
+    env = {
+        "GITHUB_ACTIONS": "true",
+        "GITHUB_REF": "refs/heads/main",
+        "GITHUB_EVENT_NAME": "workflow_dispatch",
+        "GITHUB_RUN_ATTEMPT": "1",
+        "GITHUB_RUN_ID": "42",
+        "GITHUB_REPOSITORY_ID": "17",
+        "GITHUB_REPOSITORY": "example/repo",
+        "GITHUB_WORKFLOW_SHA": "e" * 40,
+        "GITHUB_WORKFLOW_REF": "example/repo/.github/workflows/tools-platform-deploy.yml@refs/heads/main",
+        "ADP_SOURCE_REVISION": "a" * 40,
+        "ADP_DEFINITION_REVISION": "e" * 40,
+        "ADP_CORRELATION": "c" * 64,
+        "ADP_IDENTITY_CONTRACT_DIGEST": "d" * 64,
+        "ADP_TOOLS_ACCOUNT_ID": "123456789012",
+        "ADP_TOOLS_AWS_REGION": "us-east-1",
+        "ADP_TOOLS_EKS_CLUSTER_NAME": "example-cluster",
+        "ADP_TOOLS_ADAPTER_NAMESPACE": "tool-adapters",
+    }
+    return env, inputs
+
+
+def dispatch_context(monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).parents[1]))
+    return importlib.import_module("identity_dispatch_context")
+
+
+def test_identity_context_accepts_engine_dispatch_without_optional_manual_source(monkeypatch):
+    module = dispatch_context(monkeypatch)
+    env, inputs = engine_dispatch()
+    document = module.context(env, inputs)
+    assert document["inputs"] == {
+        "mode": "identity",
+        "stage": "tool-adapters",
+        "environment": "dev",
+        "adp_contract_digest": inputs["adp_contract_digest"],
+    }
+    assert document["source_revision"] == env["ADP_SOURCE_REVISION"]
+    assert document["correlation"] == inputs["adp_correlation"]
+    manual = module.context(env, dict(inputs, manual_source_revision=""))
+    assert manual["inputs"] == document["inputs"] | {"manual_source_revision": ""}
+
+
+@pytest.mark.parametrize(
+    "change",
+    [{"manual_source_revision": "f" * 40}, {"identity_gateway_revision": "f" * 40}, {"adp_source_revision": "f" * 40}],
+)
+def test_identity_context_still_refuses_changed_or_unknown_inputs(monkeypatch, change):
+    module = dispatch_context(monkeypatch)
+    env, inputs = engine_dispatch()
+    with pytest.raises(RuntimeError):
+        module.context(env, dict(inputs, **change))
+
+
+def test_identity_context_still_refuses_a_missing_required_input(monkeypatch):
+    module = dispatch_context(monkeypatch)
+    env, inputs = engine_dispatch()
+    del inputs["adp_contract_digest"]
+    with pytest.raises(RuntimeError):
+        module.context(env, inputs)
