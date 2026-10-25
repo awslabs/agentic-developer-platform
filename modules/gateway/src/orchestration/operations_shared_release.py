@@ -39,6 +39,11 @@ async def accepted_release_pins(session, *, node, execution, contract, report):
     )
     if pins is None:
         return None
+    # A merged repair moves these pins forward, and the Identity stage of
+    # tools-platform-deploy qualifies the adapter against the gateway image
+    # tagged with that same pinned source revision (#8723), so a repaired source
+    # has to produce its own matching gateway release. Nothing here changes the
+    # pins; the note records why an adapter repair touches gateway source too.
     try:
         return await repair_revisions(
             session,
