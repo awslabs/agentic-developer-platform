@@ -112,10 +112,17 @@ def publish(payload: dict, *, root: Path = Path("/run/adp"), directory: Path = P
         raise ValueError("untrusted host runtime directory")
     ready = trusted_receipt(root / "crew-ready", trusted_uid)
     model = trusted_receipt(root / "crew-model.json", trusted_uid)
-    if set(payload) != {"run_id", "model_id", "base_url", "secret"} or any(
-        not isinstance(value, str) for value in payload.values()
-    ) or not (RUN_ID.fullmatch(payload["run_id"]) and MODEL_ID.fullmatch(payload["model_id"])
-              and LOOPBACK.fullmatch(payload["base_url"]) and SECRET.fullmatch(payload["secret"])):
+    # model_aliases (optional): what Claude Code's opus/sonnet/haiku resolve to on this box; each a model id.
+    aliases = payload.get("model_aliases", {})
+    if (
+        set(payload) - {"model_aliases"} != {"run_id", "model_id", "base_url", "secret"}
+        or any(not isinstance(value, str) for key, value in payload.items() if key != "model_aliases")
+        or not isinstance(aliases, dict)
+        or set(aliases) - {"opus", "sonnet", "haiku"}
+        or any(not isinstance(value, str) or not MODEL_ID.fullmatch(value) for value in aliases.values())
+        or not (RUN_ID.fullmatch(payload["run_id"]) and MODEL_ID.fullmatch(payload["model_id"])
+                and LOOPBACK.fullmatch(payload["base_url"]) and SECRET.fullmatch(payload["secret"]))
+    ):
         raise ValueError("invalid shell model data")
     if ready.get("run_id") != payload["run_id"] or model.get("run_id") != payload["run_id"] or model.get("model_id") != payload["model_id"] or model.get("lease_generation") != ready.get("lease_generation"):
         raise ValueError("shell model authority changed")
@@ -124,6 +131,7 @@ def publish(payload: dict, *, root: Path = Path("/run/adp"), directory: Path = P
     try:
         data = (f"ANTHROPIC_BASE_URL={payload['base_url']}\nANTHROPIC_API_KEY={payload['secret']}\n"
                 f"ANTHROPIC_MODEL={payload['model_id']}\nADP_CREW_RUN_ID={payload['run_id']}\n")
+        data += "".join(f"ANTHROPIC_DEFAULT_{family.upper()}_MODEL={aliases[family]}\n" for family in ("opus", "sonnet", "haiku") if family in aliases)
         file_descriptor = os.open(".model.env.tmp", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
                                   0o600, dir_fd=descriptor)
         try:

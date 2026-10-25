@@ -211,9 +211,15 @@ type HostModelCall = {
  * stops the heartbeat and, when the call completed under the same run, sends the idle mark without
  * holding the caller's reply.
  */
+/** A model id the owner may name per call (Claude Code `/model`, Codex `-c model=`); the gateway decides entitlement. */
+export const MODEL_ID_PATTERN = /^[A-Za-z0-9_.:-]{1,256}$/;
+
 async function beginHostModelCall(options: CrewHostRouteOptions, body: unknown, route: 'invoke' | 'invoke-with-response-stream',
-  extraHeaders: Record<string, string> = {}): Promise<HostModelCall> {
+  extraHeaders: Record<string, string> = {}, model?: string): Promise<HostModelCall> {
   const url = approvedHostRoute(options);
+  // The owner may name another model per call; the gateway resolves it and applies their entitlement.
+  if (model !== undefined && !MODEL_ID_PATTERN.test(model)) throw new Error('Approved Crew host model route unavailable');
+  const modelId = model ?? options.modelId;
   const credentials = await options.credentials();
   if (!credentials.sessionToken || options.currentRun() !== options.runId) {
     throw new Error('Current Crew host identity unavailable');
@@ -265,7 +271,7 @@ async function beginHostModelCall(options: CrewHostRouteOptions, body: unknown, 
   };
   await retryOnce(() => activity(true));
   const modelToken = await readToken();
-  const path = `${url.pathname.replace(/\/$/, '')}/agent/model/${encodeURIComponent(options.modelId)}/${route}`;
+  const path = `${url.pathname.replace(/\/$/, '')}/agent/model/${encodeURIComponent(modelId)}/${route}`;
   const payload = JSON.stringify(body);
   const signed = await signer.sign({
     method: 'POST', protocol: 'https:', hostname: url.hostname, path, body: payload,
@@ -319,9 +325,9 @@ async function beginHostModelCall(options: CrewHostRouteOptions, body: unknown, 
   };
 }
 
-export async function invokeCrewHostModel(options: CrewHostRouteOptions, body: unknown, signal?: AbortSignal): Promise<unknown> {
+export async function invokeCrewHostModel(options: CrewHostRouteOptions, body: unknown, signal?: AbortSignal, model?: string): Promise<unknown> {
   signal?.throwIfAborted();
-  const call = await beginHostModelCall(options, body, 'invoke');
+  const call = await beginHostModelCall(options, body, 'invoke', {}, model);
   let completed = false;
   try {
     signal?.throwIfAborted();
@@ -403,9 +409,9 @@ export async function* parseServerSentEvents(body: AsyncIterable<Uint8Array>): A
  * non-streaming call; `signal` (the caller going away) cancels the upstream body.
  */
 export async function* invokeCrewHostModelStream(options: CrewHostRouteOptions, body: unknown,
-  signal?: AbortSignal): AsyncGenerator<HostModelStreamEvent> {
+  signal?: AbortSignal, model?: string): AsyncGenerator<HostModelStreamEvent> {
   signal?.throwIfAborted();
-  const call = await beginHostModelCall(options, body, 'invoke-with-response-stream', { accept: 'text/event-stream' });
+  const call = await beginHostModelCall(options, body, 'invoke-with-response-stream', { accept: 'text/event-stream' }, model);
   let completed = false;
   try {
     signal?.throwIfAborted();

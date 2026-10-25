@@ -53,16 +53,18 @@ export function crewHostModelClient(route: Route, signal?: AbortSignal): ChatDat
         throw unavailable(error);
       }
     },
-    invokeModel: async (_operation: string, request: ChatModelRequest) => {
+    // The trailing `model` names the owner's per-call choice (Claude Code `/model`, Codex `-c model=`);
+    // absent, the run's model. The sandbox client has no such parameter and ignores it.
+    invokeModel: async (_operation: string, request: ChatModelRequest, _onText?: unknown, _deliver?: boolean, _evidence?: unknown, model?: string) => {
       signal?.throwIfAborted();
       try {
         const reply = replySchema.parse(await invokeCrewHostModel(route, {
           anthropic_version: 'bedrock-2023-05-31', ...request,
-        }, signal));
+        }, signal, model));
         signal?.throwIfAborted();
         if ((reply.stop_reason === 'tool_use') !== reply.content.some(block => block.type === 'tool_use') ||
             reply.usage.output_tokens > request.max_tokens) throw new ChatDataError('invalid_response');
-        return { modelId: route.modelId, stopReason: reply.stop_reason, content: reply.content,
+        return { modelId: model ?? route.modelId, stopReason: reply.stop_reason, content: reply.content,
           usage: { input_tokens: reply.usage.input_tokens, output_tokens: reply.usage.output_tokens } };
       } catch (error) {
         if (error instanceof ChatDataError) throw error;
@@ -72,11 +74,11 @@ export function crewHostModelClient(route: Route, signal?: AbortSignal): ChatDat
     },
     // Streaming twin: the gateway's SSE events are relayed as they arrive; a refusal before the first
     // byte surfaces on the first `next()` with the same ChatDataError mapping as a buffered call.
-    invokeModelStream: async function* (_operation: string, request: ChatModelRequest, abort?: AbortSignal) {
+    invokeModelStream: async function* (_operation: string, request: ChatModelRequest, abort?: AbortSignal, model?: string) {
       signal?.throwIfAborted();
       const bounded = AbortSignal.any([...(signal ? [signal] : []), ...(abort ? [abort] : [])]);
       try {
-        for await (const event of invokeCrewHostModelStream(route, { anthropic_version: 'bedrock-2023-05-31', ...request }, bounded)) {
+        for await (const event of invokeCrewHostModelStream(route, { anthropic_version: 'bedrock-2023-05-31', ...request }, bounded, model)) {
           signal?.throwIfAborted();
           yield event;
         }

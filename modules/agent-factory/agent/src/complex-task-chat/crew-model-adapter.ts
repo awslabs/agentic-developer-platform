@@ -274,10 +274,13 @@ async function readBody(request: IncomingMessage, maxBytes: number): Promise<unk
  * response rather than letting a fenced run finish speaking.
  */
 async function relayStream(client: ChatDataClient, modelId: string, modelRequest: ChatModelRequest, request: IncomingMessage,
-  response: ServerResponse, signal: AbortSignal | undefined, fenced: () => boolean): Promise<void> {
+  response: ServerResponse, signal: AbortSignal | undefined, fenced: () => boolean, forwardModel = false): Promise<void> {
   const upstream = new AbortController();
   const bounded = signal ? AbortSignal.any([signal, upstream.signal]) : upstream.signal;
-  const iterator = client.invokeModelStream!(`sdk_${randomBytes(12).toString('hex')}`, modelRequest, bounded)[Symbol.asyncIterator]();
+  const iterator = (forwardModel
+    ? (client.invokeModelStream! as (...args: unknown[]) => ReturnType<NonNullable<ChatDataClient['invokeModelStream']>>)(
+      `sdk_${randomBytes(12).toString('hex')}`, modelRequest, bounded, modelId)
+    : client.invokeModelStream!(`sdk_${randomBytes(12).toString('hex')}`, modelRequest, bounded))[Symbol.asyncIterator]();
   const first = await iterator.next();
   signal?.throwIfAborted();
   if (fenced()) {
@@ -404,17 +407,21 @@ export async function startCrewModelAdapter(client: ChatDataClient, modelId: str
       try {
         current.signal?.throwIfAborted();
         const body = await readBody(request, limits.bodyBytes);
-        const { modelRequest, customTools } = buildResponsesRequest(body, current.modelId, limits);
+        const requested = limits.cacheMarkers && typeof (body as { model?: unknown })?.model === 'string' &&
+          /^[A-Za-z0-9_.:-]{1,256}$/.test((body as { model: string }).model) ? (body as { model: string }).model : current.modelId;
+        const { modelRequest, customTools } = buildResponsesRequest(body, requested, limits);
         if (!outgoingSchema.safeParse(modelRequest).success) throw new Error('Unsupported Responses content');
         current.signal?.throwIfAborted();
         if (current !== scope || scopeCancellation.signal.aborted) throw new ChatDataError('scope_mismatch');
         phase = 'invoke';
-        const result = await current.client.invokeModel(`sdk_${randomBytes(12).toString('hex')}`, modelRequest,
-          undefined, current.deliverResponse);
-        if (result.modelId !== current.modelId) throw new ChatDataError('scope_mismatch');
+        const result = requested !== current.modelId
+          ? await (current.client.invokeModel as (...args: unknown[]) => ReturnType<ChatDataClient['invokeModel']>)(
+            `sdk_${randomBytes(12).toString('hex')}`, modelRequest, undefined, current.deliverResponse, undefined, requested)
+          : await current.client.invokeModel(`sdk_${randomBytes(12).toString('hex')}`, modelRequest, undefined, current.deliverResponse);
+        if (result.modelId !== requested) throw new ChatDataError('scope_mismatch');
         current.signal?.throwIfAborted();
         if (current !== scope || scopeCancellation.signal.aborted) throw new ChatDataError('scope_mismatch');
-        writeResponses(response, current.modelId, result, (body as { stream?: boolean }).stream === true, customTools);
+        writeResponses(response, requested, result, (body as { stream?: boolean }).stream === true, customTools);
       } catch (error) {
         if (current === scope && error instanceof ChatDataError) gatewayError = error;
         const failure = sdkFailure(error, phase);
@@ -439,11 +446,14 @@ export async function startCrewModelAdapter(client: ChatDataClient, modelId: str
       signal?.throwIfAborted();
       if (current !== scope || scopeCancellation.signal.aborted) throw new ChatDataError('scope_mismatch');
       if (!parsed.success) throw new Error(`Unsupported Messages payload: ${parsed.error.issues.map(issue => `${issue.path.join('.')}:${issue.code}`).join(', ')}`);
-      // A Dev Box serves exactly its run's model; the gateway admits no other on the host route. Name
-      // it, so `claude --model opus` reads "this box serves X" instead of a bare refusal (dev 2026-10-25).
-      if (parsed.data.model !== modelId && parsed.data.model !== wireModelId) {
-        throw new Error(`Unsupported Messages model: this Dev Box serves ${modelId}; use /model ${modelId} or the default`);
+      // The owner chooses the model (Claude Code `/model`, Codex `-c model=`): a Dev Box host forwards the
+      // request's model as named and the gateway applies the owner's entitlement, exactly as from a laptop
+      // (dev 2026-10-25). The run's model is only the default (ANTHROPIC_MODEL); the chat sandbox keeps its pin.
+      const requestedModel = limits.cacheMarkers ? parsed.data.model : modelId;
+      if (!limits.cacheMarkers && parsed.data.model !== modelId && parsed.data.model !== wireModelId) {
+        throw new Error(`Unsupported Messages model: this sandbox serves ${modelId}`);
       }
+      if (!/^[A-Za-z0-9_.:-]{1,256}$/.test(requestedModel)) throw new Error('Unsupported Messages model');
       const { model: _model, stream, temperature: _temperature, system, messages,
         metadata: _metadata, thinking: _thinking, context_management: _management, output_config: _output, ...data } = parsed.data;
       const reminders = messages.filter(message => message.role === 'system');
@@ -473,11 +483,17 @@ export async function startCrewModelAdapter(client: ChatDataClient, modelId: str
       gatewayError = undefined;
       phase = 'invoke';
       if (stream && typeof client.invokeModelStream === 'function') {
-        await relayStream(client, modelId, modelRequest, request, response, signal, () => current !== scope || scopeCancellation.signal.aborted);
+        await relayStream(client, requestedModel, modelRequest, request, response, signal, () => current !== scope || scopeCancellation.signal.aborted,
+          limits.cacheMarkers);
         return;
       }
-      const result = await client.invokeModel(`sdk_${randomBytes(12).toString('hex')}`, modelRequest, undefined, deliverResponse);
-      if (result.modelId !== modelId) throw new ChatDataError('scope_mismatch');
+      // The trailing model argument is a host-profile extension of the client contract; the sandbox client
+      // has no such parameter and its calls keep the four-argument shape.
+      const result = limits.cacheMarkers
+        ? await (client.invokeModel as (...args: unknown[]) => ReturnType<ChatDataClient['invokeModel']>)(
+          `sdk_${randomBytes(12).toString('hex')}`, modelRequest, undefined, deliverResponse, undefined, requestedModel)
+        : await client.invokeModel(`sdk_${randomBytes(12).toString('hex')}`, modelRequest, undefined, deliverResponse);
+      if (result.modelId !== requestedModel) throw new ChatDataError('scope_mismatch');
       signal?.throwIfAborted();
       if (current !== scope || scopeCancellation.signal.aborted) throw new ChatDataError('scope_mismatch');
       const message = { id: `msg_${randomBytes(12).toString('hex')}`, type: 'message', role: 'assistant',

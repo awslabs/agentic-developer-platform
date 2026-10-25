@@ -68,6 +68,7 @@ def test_owner_clients_share_run_bound_tools_without_secrets_in_home():
 def test_owner_claude_uses_private_runtime_configuration_without_login(tmp_path):
     source = (IMAGE / 'prepare_shell.sh').read_text()
     assert 'chmod 0644 /etc/profile.d/adp-dev-box-tools.sh' in source
+    assert 'export ANTHROPIC_DEFAULT_OPUS_MODEL ANTHROPIC_DEFAULT_SONNET_MODEL ANTHROPIC_DEFAULT_HAIKU_MODEL' in source, 'Claude Code /model aliases resolve to gateway ids'
     runtime = tmp_path / 'runtime'
     runtime.mkdir(mode=0o700)
     config = runtime / 'model.env'

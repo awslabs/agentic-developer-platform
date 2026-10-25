@@ -101,7 +101,8 @@ if [ "$(id -un)" = ec2-user ]; then
       printf '%s\n' 'Dev Box model access unavailable: private runtime configuration missing' >&2
       return 1
     fi
-    unset ANTHROPIC_BASE_URL ANTHROPIC_API_KEY ANTHROPIC_MODEL OPENAI_API_KEY ADP_CREW_RUN_ID ADP_CREW_TOOLS_URL ADP_CREW_TOOLS_TOKEN
+    unset ANTHROPIC_BASE_URL ANTHROPIC_API_KEY ANTHROPIC_MODEL OPENAI_API_KEY ADP_CREW_RUN_ID ADP_CREW_TOOLS_URL ADP_CREW_TOOLS_TOKEN \
+      ANTHROPIC_DEFAULT_OPUS_MODEL ANTHROPIC_DEFAULT_SONNET_MODEL ANTHROPIC_DEFAULT_HAIKU_MODEL
     . "$settings"
     if [ -z "${ANTHROPIC_API_KEY:-}" ] || [ -z "${ANTHROPIC_MODEL:-}" ] ||
       ! [[ "${ADP_CREW_RUN_ID:-}" =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ ]] ||
@@ -110,6 +111,9 @@ if [ "$(id -un)" = ec2-user ]; then
       return 1
     fi
     export ANTHROPIC_BASE_URL ANTHROPIC_API_KEY ANTHROPIC_MODEL
+    # Claude Code's /model opus|sonnet|haiku resolve to the gateway's model ids (published per boot); the
+    # gateway applies your entitlement, so you choose the model as you would from a laptop.
+    export ANTHROPIC_DEFAULT_OPUS_MODEL ANTHROPIC_DEFAULT_SONNET_MODEL ANTHROPIC_DEFAULT_HAIKU_MODEL
     export ADP_CREW_TOOLS_URL="$ANTHROPIC_BASE_URL" ADP_CREW_TOOLS_TOKEN="$ANTHROPIC_API_KEY" ADP_CREW_RUN_ID
   }
   claude() {

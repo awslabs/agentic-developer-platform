@@ -212,7 +212,10 @@ it("mints the owner's GitHub token through the signed host route and maps the ga
   try {
     const response = await fetch(`${adapter.baseUrl}/github/token`, { headers: { 'x-api-key': adapter.secret } });
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ token: 'gho_fixture_owner', login: 'owner', expires_at: 1_800_000_000 });
+    const served = (await response.json()) as { token: string; login: string; expires_at: number };
+    // The adapter caps a served token's hold to ten minutes even when the gateway offered more (#8748).
+    expect(served).toMatchObject({ token: 'gho_fixture_owner', login: 'owner' });
+    expect(served.expires_at).toBeLessThanOrEqual(Math.floor(Date.now() / 1000) + 600);
     expect(send).toHaveBeenCalledTimes(2);
   } finally { await adapter.close(); }
 

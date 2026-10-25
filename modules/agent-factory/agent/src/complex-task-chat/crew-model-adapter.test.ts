@@ -94,7 +94,11 @@ describe('loopback Responses translation', () => {
 
   it('rejects the wrong secret, switched model and unsupported tool before invocation', async () => {
     expect((await post(body, 'wrong')).status).toBe(401);
+    // A Dev Box host forwards another model name for the gateway to judge (dev 2026-10-25); the reply must
+    // then come back under that model or the turn is fenced.
     expect((await post({ ...body, model: 'unapproved' })).status).toBe(400);
+    expect(invokeModel).toHaveBeenLastCalledWith(expect.stringMatching(/^sdk_/), expect.any(Object), undefined, expect.anything(), undefined, 'unapproved');
+    invokeModel.mockClear();
     // A tool family the adapter does not model is accepted and dropped (Codex declares new ones per
     // release); a malformed tool entry is still refused before invocation.
     expect((await post({ ...body, tools: [{ name: 'no_type' }] })).status).toBe(400);
@@ -862,14 +866,26 @@ describe('Claude Code non-default model request shape (dev 2026-10-25)', () => {
     } finally { await adapter.close(); }
   });
 
-  it('names the box model when Claude Code asks for another one', async () => {
+  it('forwards the model the owner chose on a Dev Box host and keeps the sandbox pinned', async () => {
+    // Host profile: `/model opus` names another gateway model; the adapter passes it through as the trailing
+    // model argument and accepts the reply under that id. The gateway applies the owner's entitlement.
+    invokeModel.mockResolvedValueOnce({ modelId: 'global.anthropic.claude-opus-5-5', stopReason: 'end_turn',
+      content: [{ type: 'text', text: 'pong' }], usage: { input_tokens: 1, output_tokens: 1 } });
     const adapter = await started();
     try {
-      const response = await post(adapter, { model: 'claude-opus-5-5', max_tokens: 128_000 });
-      expect(response.status).toBe(400);
-      const body = (await response.json()) as { error: { message: string } };
-      expect(body.error.message).toContain(`this Dev Box serves ${model}`);
-      expect(body.error.message).not.toContain('unrecognized_keys');
+      const response = await post(adapter, { model: 'global.anthropic.claude-opus-5-5', max_tokens: 128_000 });
+      expect(response.status).toBe(200);
+      expect(((await response.json()) as { model: string }).model).toBe('global.anthropic.claude-opus-5-5');
+      expect(invokeModel.mock.calls[0][5]).toBe('global.anthropic.claude-opus-5-5');
+      expect((await post(adapter, { model: 'not a model id', max_tokens: 10 })).status).toBe(400);
     } finally { await adapter.close(); }
+    // Sandbox profile (chat): still exactly the pinned model.
+    const sandbox = await startCrewModelAdapter({ invokeModel } as unknown as ChatDataClient, model);
+    try {
+      const refused = await fetch(`${sandbox.baseUrl}/v1/messages`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-api-key': sandbox.secret },
+        body: JSON.stringify({ model: 'global.anthropic.claude-opus-5-5', max_tokens: 10, messages: [{ role: 'user', content: 'ping' }] }) });
+      expect(refused.status).toBe(400);
+      expect(((await refused.json()) as { error: { message: string } }).error.message).toContain('this sandbox serves');
+    } finally { await sandbox.close(); }
   });
 });

@@ -83,6 +83,20 @@ export function verifyCrewHostModelProfile(home: string, modelId: string) {
   return agent.model;
 }
 
+/**
+ * What Claude Code's `/model opus|sonnet|haiku` resolve to on a Dev Box (dev 2026-10-25).
+ *
+ * Claude Code names models the Anthropic way (`claude-opus-5-5`), which the gateway does not know;
+ * with these variables set it sends the gateway's inference-profile ids instead, exactly what the
+ * laptop launcher's Bedrock mode sends. The gateway still decides entitlement per owner. The run's
+ * model stays the default (ANTHROPIC_MODEL); these only steer the family aliases.
+ */
+export const CREW_MODEL_FAMILY_DEFAULTS = {
+  opus: 'global.anthropic.claude-opus-5-5',
+  sonnet: 'global.anthropic.claude-sonnet-5',
+  haiku: 'global.anthropic.claude-haiku-4-5-20251001-v1:0',
+} as const;
+
 export async function startCrewHostModel(options: {
   config?: () => ReturnType<typeof currentCrewHostModel>;
   credentials?: ReturnType<typeof defaultProvider>;
@@ -92,7 +106,8 @@ export async function startCrewHostModel(options: {
   verifyProfile?: (home: string, modelId: string) => string;
   renderTools?: (home: string, shim: CrewToolsServer) => Promise<void>;
   ensureGhWrapper?: (home: string) => Promise<void>;
-  publishShell?: (payload: { run_id: string; model_id: string; base_url: string; secret: string }) => Promise<void>;
+  publishShell?: (payload: { run_id: string; model_id: string; base_url: string; secret: string;
+    model_aliases: typeof CREW_MODEL_FAMILY_DEFAULTS }) => Promise<void>;
   removeShell?: () => Promise<void>;
   probeBackend?: typeof probeClaudeBackend;
   report?: (line: string) => void;
@@ -139,7 +154,7 @@ export async function startCrewHostModel(options: {
     currentRun();
     shellPublished = true;
     await (options.publishShell ?? publishOwnerShellModel)({ run_id: initial.runId, model_id: initial.modelId,
-      base_url: adapter.baseUrl, secret: adapter.secret });
+      base_url: adapter.baseUrl, secret: adapter.secret, model_aliases: CREW_MODEL_FAMILY_DEFAULTS });
     currentRun();
     const environment: NodeJS.ProcessEnv = {
       HOME: '/mnt/crew', KIROCREW_HOME: '/mnt/crew',
@@ -149,6 +164,8 @@ export async function startCrewHostModel(options: {
       CLAUDE_AGENT_ACP_BIN: '/opt/adp/crew/current/clients/node_modules/.bin/claude-agent-acp',
       CLAUDE_CODE_EXECUTABLE: '/opt/adp/crew/current/clients/node_modules/.bin/claude',
       ANTHROPIC_BASE_URL: adapter.baseUrl, ANTHROPIC_API_KEY: adapter.secret, ANTHROPIC_MODEL: initial.modelId,
+      ANTHROPIC_DEFAULT_OPUS_MODEL: CREW_MODEL_FAMILY_DEFAULTS.opus, ANTHROPIC_DEFAULT_SONNET_MODEL: CREW_MODEL_FAMILY_DEFAULTS.sonnet,
+      ANTHROPIC_DEFAULT_HAIKU_MODEL: CREW_MODEL_FAMILY_DEFAULTS.haiku,
       CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', DISABLE_TELEMETRY: '1',
     };
     // Name the Claude backend's state in the journal before Kiro Crew starts (dev 2026-10-20:
@@ -194,7 +211,8 @@ function runShellPublisher(input?: object): Promise<void> {
   });
 }
 
-function publishOwnerShellModel(payload: { run_id: string; model_id: string; base_url: string; secret: string }): Promise<void> {
+function publishOwnerShellModel(payload: { run_id: string; model_id: string; base_url: string; secret: string;
+  model_aliases: typeof CREW_MODEL_FAMILY_DEFAULTS }): Promise<void> {
   return runShellPublisher(payload);
 }
 

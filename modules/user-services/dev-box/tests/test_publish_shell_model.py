@@ -114,3 +114,18 @@ def test_publish_refuses_a_symlinked_claude_state_file(host):
     (home / ".claude.json").symlink_to(home / "elsewhere.json")
     with pytest.raises(ValueError, match="untrusted Claude state file"):
         publish(host)
+
+
+def test_publish_adds_claude_code_model_family_defaults_and_refuses_bad_aliases(host):
+    """Dev 2026-10-25: Claude Code's /model opus|sonnet|haiku must resolve to gateway model ids the owner is
+    entitled to, not Anthropic spellings the gateway refuses; the host publishes the mapping per boot."""
+    root, directory, home = host
+    home.mkdir()
+    aliases = {"opus": "global.anthropic.claude-opus-5-5", "sonnet": "approved-model", "haiku": "global.anthropic.claude-haiku-4-5-20251001-v1:0"}
+    publish(host, {**PAYLOAD, "model_aliases": aliases})
+    text = (directory / "model.env").read_text()
+    assert text.endswith("ANTHROPIC_DEFAULT_OPUS_MODEL=global.anthropic.claude-opus-5-5\nANTHROPIC_DEFAULT_SONNET_MODEL=approved-model\n"
+                         "ANTHROPIC_DEFAULT_HAIKU_MODEL=global.anthropic.claude-haiku-4-5-20251001-v1:0\n")
+    for bad in ({"opus": "bad id with spaces"}, {"gpt": "x"}, {"opus": 5}, "opus"):
+        with pytest.raises(ValueError):
+            publish(host, {**PAYLOAD, "model_aliases": bad})

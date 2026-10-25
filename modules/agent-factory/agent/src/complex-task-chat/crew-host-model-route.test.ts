@@ -397,3 +397,22 @@ describe('pre-call resilience (#8223 cause 48)', () => {
     expect(send).toHaveBeenCalledTimes(1);
   });
 });
+
+
+describe("the owner's per-call model choice (dev 2026-10-25)", () => {
+  const send = jest.fn<ReturnType<typeof fetch>, Parameters<typeof fetch>>();
+  const options = () => ({ gatewayUrl, region: 'us-east-1', modelId: 'us.anthropic.example-v1:0', runId, currentRun: () => runId, credentials,
+    modelToken: async () => 'eyJ0ZXN0IjoidG9rZW4ifQ.signature', modelTokenExpiresAt: async () => Math.floor(Date.now() / 1000) + 60, send });
+  beforeEach(() => send.mockReset().mockImplementation(async url => String(url).includes('/model-token/refresh')
+    ? new Response(null, { status: 204 })
+    : new Response(JSON.stringify({ content: [{ type: 'text', text: 'pong' }], stop_reason: 'end_turn', usage: { input_tokens: 1, output_tokens: 1 } }), { status: 200 })));
+
+  it('calls the gateway for the named model instead of the run default, and refuses a malformed id before transport', async () => {
+    await invokeCrewHostModel(options(), { max_tokens: 10, messages: [] }, undefined, 'global.anthropic.claude-opus-5-5');
+    const modelCalls = send.mock.calls.map(call => String(call[0])).filter(url => url.includes('/agent/model/'));
+    expect(modelCalls).toEqual([`${gatewayUrl}/agent/model/global.anthropic.claude-opus-5-5/invoke`]);
+    send.mockClear();
+    await expect(invokeCrewHostModel(options(), { max_tokens: 10, messages: [] }, undefined, 'bad model/../x')).rejects.toThrow('unavailable');
+    expect(send).not.toHaveBeenCalled();
+  });
+});

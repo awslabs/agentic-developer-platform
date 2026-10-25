@@ -44,7 +44,8 @@ it('boots Crew with only an ephemeral loopback key and refuses model calls after
     `probe saw ${env.CLAUDE_CODE_EXECUTABLE}`, 'Crew host model: claude-agent-acp --version failed (ENOENT)']);
   const child = Object.assign(new EventEmitter(), { kill: jest.fn(() => true) }) as unknown as ChildProcess;
   const publishShell = jest.fn(async (payload: object) => {
-    expect(payload).toEqual({ run_id: runId, model_id: modelId, base_url: expect.stringMatching(/^http:\/\/127\.0\.0\.1:/), secret: expect.stringMatching(/^[0-9a-f]{64}$/) });
+    expect(payload).toEqual({ run_id: runId, model_id: modelId, base_url: expect.stringMatching(/^http:\/\/127\.0\.0\.1:/), secret: expect.stringMatching(/^[0-9a-f]{64}$/),
+      model_aliases: { opus: 'global.anthropic.claude-opus-5-5', sonnet: 'global.anthropic.claude-sonnet-5', haiku: 'global.anthropic.claude-haiku-4-5-20251001-v1:0' } });
   });
   const removeShell = jest.fn(async () => undefined);
   const supervisor = await startCrewHostModel({ probeBackend, report: line => reported.push(line), config: () => {
@@ -55,6 +56,11 @@ it('boots Crew with only an ephemeral loopback key and refuses model calls after
   launch: (env, args) => { environment = env; command = args; return child; } });
   try {
     // #8380: the ADP tools shim is registered for this boot's adapter and run before Crew starts.
+    // Claude Code's /model opus|sonnet|haiku resolve to gateway ids the owner is entitled to (dev 2026-10-25).
+    expect(environment).toMatchObject({ ANTHROPIC_DEFAULT_OPUS_MODEL: 'global.anthropic.claude-opus-5-5',
+      ANTHROPIC_DEFAULT_SONNET_MODEL: 'global.anthropic.claude-sonnet-5', ANTHROPIC_DEFAULT_HAIKU_MODEL: 'global.anthropic.claude-haiku-4-5-20251001-v1:0' });
+    expect(publishShell).toHaveBeenCalledWith(expect.objectContaining({ model_aliases: { opus: 'global.anthropic.claude-opus-5-5',
+      sonnet: 'global.anthropic.claude-sonnet-5', haiku: 'global.anthropic.claude-haiku-4-5-20251001-v1:0' } }));
     expect(renderTools).toHaveBeenCalledWith('/mnt/crew', {
       command: '/opt/adp/crew/current/venv/bin/python3', args: ['/opt/adp/crew/current/host/adp/adp-mcp.py'],
       env: { ADP_CREW_TOOLS_URL: supervisor.adapter.baseUrl, ADP_CREW_TOOLS_TOKEN: supervisor.adapter.secret, ADP_CREW_RUN_ID: runId },
