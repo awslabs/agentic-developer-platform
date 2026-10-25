@@ -82,6 +82,27 @@ async def test_lost_operations_worker_retries_original_release(session, monkeypa
     assert claim.active_run_id == replacement["message_id"]
     assert report.terminal_receipt is None
     assert node.state == "running"
+    from src.orchestration.operations_tasks import read_operations_tasks
+
+    tasks = await read_operations_tasks(
+        session,
+        SimpleNamespace(
+            tenant_id=node.org_id,
+            node_id=node.id,
+            invocation_id=replacement["message_id"],
+            attempt=2,
+            accepted_plan_version=replacement["handoff_expect"]["accepted_plan_version"],
+            claim_generation=replacement["handoff_expect"]["claim_generation"],
+        ),
+    )
+    if mode == "resume":
+        assert tasks["recovery_note"] == {
+            "decision_id": replacement["orchestration"]["operations_recovery"]["resume_decision_id"],
+            "text": "The lost worker is fenced; retain its release and retry verification.",
+            "truncated": False,
+        }
+    else:
+        assert tasks["recovery_note"] is None
 
 
 @pytest.mark.parametrize("mode", ["automatic", "resume"])

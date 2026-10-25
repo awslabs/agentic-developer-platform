@@ -6,6 +6,7 @@ import pytest
 from sqlalchemy import select
 
 from src.agentauth.github_operations import OperationRefusedError
+from src.orchestration.dispatch_pass import attempt_run_id
 from src.orchestration.models import OrchestrationAction, OrchestrationExecution
 from src.orchestration.operations_tasks import read_operations_tasks, record_operations_task, record_repair_pr
 from tests.orchestration.test_report_dispatch import engine, prepare, session, session_factory  # noqa: F401
@@ -13,7 +14,13 @@ from tests.orchestration.test_report_dispatch import engine, prepare, session, s
 
 def assignment(node, *, attempt=1, claim_generation=1):
     return SimpleNamespace(
-        tenant_id=node.org_id, node_id=node.id, attempt=attempt, accepted_plan_version=1, claim_generation=claim_generation, repository="aws-e/adp"
+        tenant_id=node.org_id,
+        node_id=node.id,
+        invocation_id=attempt_run_id(node.id, attempt),
+        attempt=attempt,
+        accepted_plan_version=1,
+        claim_generation=claim_generation,
+        repository="example/catalog",
     )
 
 
@@ -270,3 +277,73 @@ async def test_task_context_uses_only_assigned_tenant_plan_and_bounded_metadata(
         assert result["required_inputs"] == document["required_inputs"]
         assert result["evidence_expectations"] == document["evidence_expectations"]
         assert result["plan_version"] == 1 and result["plan_hash"] == "a" * 64
+
+
+@pytest.mark.parametrize(
+    "case",
+    ["valid", "unlinked", "foreign_tenant", "foreign_flow", "foreign_node", "rejected", "service", "wrong_transition", "wrong_attempt", "oversized"],
+)
+async def test_recovery_note_comes_from_this_attempts_linked_resume(session, case):  # noqa: F811
+    from datetime import UTC, datetime, timedelta
+
+    from src.orchestration.models import OrchestrationDecision
+    from src.orchestration.run_reports import OrchestrationRunReport
+
+    node = await prepare(session)
+    await cycle(session, node, 2)
+    current = assignment(node, attempt=2)
+    note = "The catalog fixture is repaired. Reuse its release and verify the deployed search API."
+    if case == "oversized":
+        note = "x" * 2001
+    decision = OrchestrationDecision(
+        org_id=node.org_id if case != "foreign_tenant" else "another-tenant",
+        flow_id=node.flow_id if case != "foreign_flow" else "another-flow",
+        node_id=node.id if case != "foreign_node" else "another-node",
+        kind="node_stalled",
+        from_state="failed" if case != "wrong_transition" else "ready",
+        to_state="ready",
+        actor_kind="human" if case != "service" else "service",
+        actor_id="operator",
+        actor_role="admin",
+        reason=note,
+        rejection_reason="refused" if case == "rejected" else None,
+    )
+    session.add(decision)
+    await session.flush()
+    session.add(
+        OrchestrationRunReport(
+            run_id=current.invocation_id,
+            credential_hash="a" * 64,
+            org_id=node.org_id,
+            flow_id=node.flow_id,
+            node_id=node.id,
+            attempt=2 if case != "wrong_attempt" else 1,
+            persona="operations",
+            repo=current.repository,
+            installation_id=42,
+            dispatch_metadata={"orchestration": {"operations_recovery": {} if case == "unlinked" else {"resume_decision_id": decision.id}}},
+            expires_at=datetime.now(UTC) + timedelta(hours=1),
+        )
+    )
+    # A newer note must never replace the one used to dispatch this attempt.
+    session.add(
+        OrchestrationDecision(
+            org_id=node.org_id,
+            flow_id=node.flow_id,
+            node_id=node.id,
+            kind="node_stalled",
+            from_state="failed",
+            to_state="ready",
+            actor_kind="human",
+            actor_id="operator",
+            actor_role="admin",
+            reason="Unrelated later instruction",
+        )
+    )
+    await session.flush()
+    result = await read_operations_tasks(session, current)
+    if case in {"valid", "oversized"}:
+        assert result["recovery_note"] == {"decision_id": decision.id, "text": note[:2000], "truncated": case == "oversized"}
+    else:
+        assert result["recovery_note"] is None
+    assert node.attempts == 2

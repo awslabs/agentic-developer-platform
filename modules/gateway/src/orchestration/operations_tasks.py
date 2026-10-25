@@ -4,7 +4,14 @@ import json
 
 from sqlalchemy import select
 
-from .models import OrchestrationAcceptedPlan, OrchestrationAction, OrchestrationExecution, OrchestrationFlow, OrchestrationNode
+from .models import (
+    OrchestrationAcceptedPlan,
+    OrchestrationAction,
+    OrchestrationDecision,
+    OrchestrationExecution,
+    OrchestrationFlow,
+    OrchestrationNode,
+)
 
 STAGES = {
     "diagnose": "Diagnose the deployment failure",
@@ -225,6 +232,40 @@ async def _task_context(session, assignment, node):
     return context
 
 
+async def _recovery_note(session, assignment, node):
+    """Read guidance from this run's recorded Resume, without granting authority."""
+    from .run_reports import OrchestrationRunReport
+
+    report = await session.get(OrchestrationRunReport, assignment.invocation_id)
+    if report is None or (report.org_id, report.flow_id, report.node_id, report.attempt) != (
+        assignment.tenant_id,
+        node.flow_id,
+        node.id,
+        assignment.attempt,
+    ):
+        return None
+    recovery = (report.dispatch_metadata.get("orchestration") or {}).get("operations_recovery") or {}
+    decision_id = recovery.get("resume_decision_id")
+    if not decision_id:
+        return None
+    decision = await session.scalar(
+        select(OrchestrationDecision).where(
+            OrchestrationDecision.id == decision_id,
+            OrchestrationDecision.org_id == assignment.tenant_id,
+            OrchestrationDecision.flow_id == node.flow_id,
+            OrchestrationDecision.node_id == node.id,
+            OrchestrationDecision.kind == "node_stalled",
+            OrchestrationDecision.from_state == "failed",
+            OrchestrationDecision.to_state == "ready",
+            OrchestrationDecision.actor_kind == "human",
+            OrchestrationDecision.rejection_reason.is_(None),
+        )
+    )
+    if decision is None or not decision.actor_id or not decision.reason:
+        return None
+    return {"decision_id": decision.id, "text": decision.reason[:2000], "truncated": len(decision.reason) > 2000}
+
+
 async def read_operations_tasks(session, assignment):
     node, current = await _current_execution(session, assignment)
     executions = (
@@ -330,5 +371,6 @@ async def read_operations_tasks(session, assignment):
         "title": node.title,
         "current_cycle": current.cycle,
         "task_context": await _task_context(session, assignment, node),
+        "recovery_note": await _recovery_note(session, assignment, node),
         "cycles": cycles,
     }
