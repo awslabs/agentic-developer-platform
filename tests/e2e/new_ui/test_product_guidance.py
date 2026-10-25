@@ -119,6 +119,7 @@ def test_guided_journeys(page, base_url, deployed_features, product_resume_provi
         expect(product_session_status(page)).to_contain_text("Session ")
         session_id = re.search(r"Session ([^ ]+) · Revision", product_session_status(page).inner_text()).group(1)
         session = read_session(product_resume_provider, base_url, fixture, session_id)
+        page.get_by_text("Optional guidance", exact=True).click()
         expect(page.get_by_label("Ask for guidance")).to_be_visible()
         expect(page.get_by_role("form", name="Financials")).to_be_visible()
         page.get_by_label("Ask for guidance").fill("What is missing?")

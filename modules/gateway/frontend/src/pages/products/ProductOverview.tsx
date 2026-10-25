@@ -512,7 +512,7 @@ export default function ProductOverview() {
       </details>
 
             </div>
-            <div hidden={section !== 'financials'}>{financialsVisited && productId && projectId && user?.id && user?.orgId && <ProductOnboarding productId={productId} projectId={projectId} revision={server.revision} userId={user.id} orgId={user.orgId} />}</div>
+            <div hidden={section !== 'financials'}>{financialsVisited && productId && projectId && user?.id && user?.orgId && <ProductOnboarding productId={productId} projectId={projectId} revision={server.revision} userId={user.id} orgId={user.orgId} onSaved={refresh} />}</div>
           </div>
           <div hidden={tab !== 'services'}>
             <section aria-label="Context and Services" className="product-card space-y-4"><h2>Context &amp; services</h2>

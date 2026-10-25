@@ -104,6 +104,7 @@ it('requires a deliberate metered choice and displays only reviewable suggestion
   render(<ProductOnboarding {...props} />);
   fireEvent.click(screen.getByRole('button', { name: 'Start or resume onboarding' }));
   await screen.findByText(/Session saved-session · Revision 1/);
+  fireEvent.click(screen.getByText('Optional guidance'));
   fireEvent.change(screen.getByLabelText('Ask for guidance'), { target: { value: 'What can I do?' } });
   fireEvent.click(screen.getByRole('button', { name: 'Suggest next steps' }));
   await waitFor(() => expect(guideOnboarding).toHaveBeenCalledWith(
