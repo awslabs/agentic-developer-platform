@@ -63,6 +63,12 @@ RUN PYTHONPATH=/install/lib/python3.12/site-packages python -c \
 # Stage 2: Runtime image
 FROM ${PYTHON_IMAGE}
 
+# The builder's system pip is not part of /install. Refresh the runtime's vendored
+# certifi bundle explicitly so the compromised root cannot survive the rebuild.
+ADD --checksum=sha256:fd7f4dfa8190e014013b9f08f3e973f4e4c26ffd179a204895533a7254813a70 https://files.pythonhosted.org/packages/3f/06/3e4420302363fbb71be3c7f35ce042f54bfca330e3e66b3a2e3c4cca579f/pip-26.2.2-py3-none-any.whl /tmp/pip-26.2.2-py3-none-any.whl
+RUN --network=none python -m pip install --no-index --no-deps --no-cache-dir /tmp/pip-26.2.2-py3-none-any.whl \
+    && rm /tmp/pip-26.2.2-py3-none-any.whl
+
 # Install runtime system deps
 RUN apt-get update && apt-get -y upgrade && apt-get install -y --no-install-recommends \
     ca-certificates \

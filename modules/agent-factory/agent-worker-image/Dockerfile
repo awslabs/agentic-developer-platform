@@ -289,7 +289,12 @@ RUN curl -fsSL "https://github.com/oven-sh/bun/releases/download/bun-v${BUN_VERS
 
 # Install pip-based Python tools (uv, poetry, ruff — the pre-submit table in
 # agent-worker.ts tells agents to run `ruff check`; it must exist in the image).
-RUN pip3 install --no-cache-dir --break-system-packages uv poetry ruff
+# The Python base retains an affected certifi copy inside pip. Upgrade it from
+# checksum-pinned bytes before resolving tools, and enforce both trust/tool floors.
+ADD --checksum=sha256:fd7f4dfa8190e014013b9f08f3e973f4e4c26ffd179a204895533a7254813a70 https://files.pythonhosted.org/packages/3f/06/3e4420302363fbb71be3c7f35ce042f54bfca330e3e66b3a2e3c4cca579f/pip-26.2.2-py3-none-any.whl /tmp/pip-26.2.2-py3-none-any.whl
+RUN --network=none python -m pip install --no-index --no-deps --no-cache-dir /tmp/pip-26.2.2-py3-none-any.whl \
+    && rm /tmp/pip-26.2.2-py3-none-any.whl
+RUN pip3 install --no-cache-dir --break-system-packages 'uv>=0.13.4' poetry ruff 'certifi>=2026.10.19'
 
 # Python runtime deps for entrypoint.py + lib/ and bundled skills.
 #   boto3             — Secrets Manager, STS, DynamoDB clients (vault_client, sts_assume)
