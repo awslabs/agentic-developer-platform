@@ -193,7 +193,7 @@ def product_scope_fixture(product_provider, request):
             product_provider.state, product_provider.request, product_provider.base_url,
             product_provider.owner,
             {"product_id": owned["product_id"], "project_id": owned["project_id"],
-             "product_name": "eval-product-" + product_provider.run_id + "-scope"},
+             "product_name": "eval-product-" + product_provider.run_id},
             product_provider.scope_inputs, path,
         )
         scope_evidence = getattr(request.config, "product_scope_evidence", None)

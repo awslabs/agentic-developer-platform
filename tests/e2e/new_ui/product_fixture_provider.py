@@ -165,7 +165,7 @@ class BrowserFixtureProvider:
             source_revision=self.binding["source_revision"], owner_token=self.owner["access_token"], request_body=document["request"],
             name_suffix="-" + case if case in ("resume_ui", "resume_cli", "progress", "recovery",
                                                "guidance_idea", "guidance_existing_assets", "guidance_running_product",
-                                               "v11_idea", "v11_existing_assets", "v11_running_product", "v11_resume", "v11_release", "scope") else "",
+                                               "v11_idea", "v11_existing_assets", "v11_running_product", "v11_resume", "v11_release") else "",
         )
 
     def cleanup(self, case, request):
@@ -221,7 +221,7 @@ class BrowserFixtureProvider:
         }
         try:
             if case != "create":
-                name = "eval-product-" + self.run_id + ("-" + case if case in ("resume_ui", "resume_cli", "progress", "recovery", "v11_resume", "v11_release", "scope", *guidance_cases) else "")
+                name = "eval-product-" + self.run_id + ("-" + case if case in ("resume_ui", "resume_cli", "progress", "recovery", "v11_resume", "v11_release", *guidance_cases) else "")
                 body = {"name": name, "purpose": "Verify saved Product workspace information",
                         "intended_users": ["Maintainers"], "starting_point": "idea", "project": {"mode": "create"}}
                 run = self.run(case, {"request": body})
