@@ -81,3 +81,11 @@ jobs:
             --output "$RUNNER_TEMP/product-profile-regression/required-checks.json"
       - name: Retain verified standalone results without engine correlation
         run: python3 modules/gateway/scripts/publish-deployment-evidence.py workflow-artifact product-regression "$RUNNER_TEMP/product-profile-regression/standalone-results.json"
+      - name: Retain private attempt diagnostics
+        if: always()
+        uses: ./.github/actions/upload-ci-evidence-s3
+        with:
+          name: product-profile-standalone-attempt
+          path: ${{ runner.temp }}/product-profile-regression/
+          if-no-files-found: warn
+          retention-days: 14

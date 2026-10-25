@@ -144,3 +144,11 @@ jobs:
             "$RUNNER_TEMP/product-profile-regression/delivery-contract.json" product
       - name: Retain verified version-2 delivery artifact
         run: python3 modules/gateway/scripts/publish-deployment-evidence.py delivery delivery-evidence "$RUNNER_TEMP/product-profile-regression/delivery.json"
+      - name: Retain private attempt diagnostics
+        if: always()
+        uses: ./.github/actions/upload-ci-evidence-s3
+        with:
+          name: product-profile-regression-attempt
+          path: ${{ runner.temp }}/product-profile-regression/
+          if-no-files-found: warn
+          retention-days: 14
