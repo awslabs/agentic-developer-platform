@@ -278,24 +278,28 @@ export default function ProductSources({ productId, projectId, onSaved, section 
     }
   }
 
-  return <section aria-label="Project sources" className="space-y-2 rounded-lg border p-4">
+  return <section aria-label="Project sources" className="product-card product-sources space-y-3">
     <h2 className="text-xl font-semibold">{section === 'basic' ? 'Connections' : section === 'advanced' ? 'Environments & delivery' : 'Existing Project sources'}</h2>
     <p>Choose from your organization’s connected tools. You can save your product and connect tools later.</p>
     {coverage === 'loading' && <p role="status">Checking authorized connections…</p>}
     {coverage === 'unavailable' && <p role="alert">Sources unavailable. Retry or check your connections; Product saving remains available.</p>}
     {coverage === 'ready' && !sources.length && !nextCursor && <p>No connected sources yet. <Link to="/settings/connections">Connect a source</Link> or <Link to="/settings/credentials/aws/connect">verify an AWS connection</Link>.</p>}
-    {coverage === 'ready' && sources.map((source) => <div key={`${source.connection_ref.kind}:${source.connection_ref.id}`}>
-      <button type="button" onClick={() => void inspect(source)}>Inspect {source.label} · {source.provider}</button>
+    {coverage === 'ready' && sources.map((source) => <div className="product-connection" key={`${source.connection_ref.kind}:${source.connection_ref.id}`}>
+      <button type="button" aria-expanded={selected?.connection_ref.kind === source.connection_ref.kind && selected.connection_ref.id === source.connection_ref.id}
+        onClick={() => void inspect(source)}>
+        <span>Inspect {source.label} <span className="product-provider-label">· {source.provider}</span></span>
+        <span aria-hidden="true">›</span>
+      </button>
     </div>)}
     {coverage === 'ready' && nextCursor && <button type="button" disabled={busy} onClick={() => void moreConnections()}>More connections</button>}
     {coverage === 'ready' && nextCursor && <p>Other connections may have additional adapters; load them to check coverage.</p>}
     {section !== 'basic' && coverage === 'ready' && !nextCursor && !hasAdapter('pipeline') && <p>Pipeline selection unavailable: connect a supported existing pipeline adapter when available. No pipeline will be created.</p>}
     {section !== 'basic' && coverage === 'ready' && !nextCursor && !hasAdapter('support') && <p>Support selection unavailable: connect a supported existing support adapter when available.</p>}
-    {selected && <div aria-label="Source coverage">
+    {selected && <div aria-label="Source coverage" className="product-source-results">
       <p>{selected.label} · {selected.provider} · {selected.coverage} coverage · {selected.health}</p>
       {selected.coverage === 'partial' && <p>Only listed native IDs are covered. Verify other regions or add a supported adapter before selecting them.</p>}
       {(selected.coverage === 'unavailable' || selected.coverage === 'denied') && <p role="alert">Connection metadata unavailable. Verify or reconnect before selecting; Product saving remains available.</p>}
-      {selected.resources?.filter(resource => accepts(resource.kind) || (section === 'advanced' && resource.kind === 'repository')).map((resource) => <div key={`${resource.kind}:${resource.namespace}:${resource.native_id}:${resource.source_revision}`}>
+      {selected.resources?.filter(resource => accepts(resource.kind) || (section === 'advanced' && resource.kind === 'repository')).map((resource) => <div className="product-source-resource" key={`${resource.kind}:${resource.namespace}:${resource.native_id}:${resource.source_revision}`}>
         <p>{resource.kind}: {resource.name}</p><details><summary>Source identity</summary><p>{resource.native_id}</p></details>
         {resource.verified_environment && <p>Verified account {resource.verified_environment.account_id} · role {resource.verified_environment.role_ref} · regions {resource.verified_environment.regions.join(', ')}</p>}
         {resource.kind === 'environment' && <>
