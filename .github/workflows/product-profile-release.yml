@@ -144,3 +144,11 @@ jobs:
         run: python3 modules/gateway/scripts/publish-deployment-evidence.py delivery delivery-evidence "$RUNNER_TEMP/product-profile-release/delivery.json"
       - name: Retain component observations
         run: python3 modules/gateway/scripts/publish-deployment-evidence.py workflow-artifact product-profile-observations "$RUNNER_TEMP/product-profile-release/evidence"
+      - name: Retain private attempt diagnostics
+        if: always()
+        uses: ./.github/actions/upload-ci-evidence-s3
+        with:
+          name: product-profile-release-attempt
+          path: ${{ runner.temp }}/product-profile-release/
+          if-no-files-found: warn
+          retention-days: 14
