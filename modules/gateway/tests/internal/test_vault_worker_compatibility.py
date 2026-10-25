@@ -27,6 +27,7 @@ async def vault(db_session, monkeypatch):
     db_session.add(User(id="vault-user", org_id="vault-org", team_id="", email="vault@example.test"))
     await db_session.flush()
     cred = UserCredential(
+        agent_consent=True,
         id="vault-key",
         org_id="vault-org",
         user_id="vault-user",
@@ -158,7 +159,9 @@ async def test_raw_api_key_delivery_and_rotation_preserve_audit(vault):
     assert len(logs) == 2
     assert all(row.details["credential_id"] == "vault-key" for row in logs)
     assert all("fixture-key" not in str(row.details) for row in logs)
-    assert vault.runtime.validate_flow.await_count == 2
+    # Each request validates the worker at admission, after secret lookup, and
+    # before delivery; rotation must preserve all three live checks.
+    assert vault.runtime.validate_flow.await_count == 6
 
 
 @pytest.mark.asyncio

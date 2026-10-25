@@ -18,7 +18,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import StaticPool
 
@@ -166,6 +166,7 @@ async def db(engine) -> AsyncSession:
         # Seed credential for canonical user
         cred = UserCredential(
             id="cred-aws-1",
+            agent_consent=True,
             org_id="org-canonical",
             user_id="user-canonical",
             team_id="team-eng",
@@ -206,6 +207,71 @@ def _settings_mock() -> MagicMock:
     s.enforce_credential_binding = False
     s.webhook_events_table = "adp-test-webhook-events"
     return s
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("endpoint", ["proxy-request", "credential-raw-read"])
+@pytest.mark.parametrize("consent_state", ["granted", "missing", "revoked", "deleted", "replaced"])
+async def test_worker_delivery_requires_current_personal_consent(db, endpoint, consent_state):
+    from tests.auth.proxy_stream import stream_from_request
+
+    credential = await db.get(UserCredential, "cred-aws-1")
+    if consent_state == "missing":
+        credential.agent_consent = False
+        await db.commit()
+
+    async def fetch_secret(*_):
+        if consent_state in {"revoked", "deleted", "replaced"}:
+            if consent_state == "deleted":
+                statement = delete(UserCredential).where(UserCredential.id == credential.id)
+            else:
+                values = {"secret_arn": "replacement-secret"} if consent_state == "replaced" else {"agent_consent": False}
+                statement = update(UserCredential).where(UserCredential.id == credential.id).values(**values)
+            await db.execute(statement.execution_options(synchronize_session=False))
+            await db.commit()
+            # Keep the selected snapshot consented to detect reliance on stale ORM state.
+            assert credential.agent_consent is True
+        return "private-provider-token"
+
+    upstream = AsyncMock()
+    upstream.__aenter__.return_value = upstream
+    upstream.request.return_value = SimpleNamespace(status_code=200, headers={}, text="provider response")
+    upstream.stream = lambda **kwargs: stream_from_request(upstream, **kwargs)
+    with (
+        patch("src.internal.credential_routes.get_settings", return_value=_settings_mock()),
+        patch("src.internal.credential_routes._validate_proxy_url", return_value="https://api.example.test"),
+        patch("src.internal.credential_routes._validate_credential_host_binding"),
+        patch("src.internal.credential_routes._fetch_secret", side_effect=fetch_secret) as secret_fetch,
+        patch("httpx.AsyncClient", return_value=upstream),
+    ):
+        body = {
+            "user_id": "user-canonical",
+            "invocation_id": "canonical-run",
+            "agent_id": "developer",
+            "task_id": "consent-test",
+            "service": "aws",
+            "label": "prod",
+        }
+        if endpoint == "proxy-request":
+            body.update(method="GET", url="https://api.example.test")
+        response = _make_app(db, MagicMock()).post(f"/internal/v1/{endpoint}", json=body)
+
+    if consent_state == "granted":
+        assert response.status_code == 200, response.text
+        if endpoint == "proxy-request":
+            upstream.request.assert_awaited_once()
+            assert upstream.request.call_args.kwargs["headers"]["Authorization"] == "Bearer private-provider-token"
+        else:
+            assert response.json()["value"] == "private-provider-token"
+    else:
+        assert response.status_code == 403, response.text
+        assert response.json()["detail"]["error"] == "not_consented"
+        assert "private-provider-token" not in response.text
+        upstream.request.assert_not_awaited()
+        if consent_state == "missing":
+            secret_fetch.assert_not_awaited()
+        else:
+            secret_fetch.assert_awaited_once()
 
 
 @pytest.mark.asyncio
@@ -323,6 +389,7 @@ async def test_gateway_proxy_denies_foreign_selection_before_provider(db):
     client.app.dependency_overrides[verify_internal_or_irsa] = verified_gateway
     foreign = SimpleNamespace(
         id="cred-aws-1",
+        agent_consent=True,
         org_id="org-canonical",
         user_id="user-empty",
         service="aws",

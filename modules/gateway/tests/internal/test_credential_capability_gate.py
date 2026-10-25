@@ -176,6 +176,7 @@ async def _seed_credential(
     secret_arn: str = "arn:aws:secretsmanager:us-east-1:123:secret:test",
 ) -> UserCredential:
     cred = UserCredential(
+        agent_consent=True,
         id=cred_id,
         org_id="org-cap",
         user_id="user-cap",

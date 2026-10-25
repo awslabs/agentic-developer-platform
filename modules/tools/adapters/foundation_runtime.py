@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import re
+import secrets
 import subprocess
 import sys
 import tempfile
@@ -108,6 +109,13 @@ def execute(env, directory):
     for image in (gateway_image, adapter_image, postgres_image):
         docker("pull", image, timeout=300)
     owner = "adp-foundation-" + uuid.uuid4().hex
+    # The gateway image constructs AuthService/TokenManager while src.auth is imported,
+    # and TokenManager refuses to load without BG_TOKEN_SECRET_KEY. image_observation
+    # imports that package directly, before any gateway conftest could provide one, so
+    # the isolated fixture generates its own single-use value here. This is never a
+    # deployment secret: it exists only for this disconnected container, is not read
+    # from the build environment, and is discarded with the fixture.
+    fixture_token_secret_key = secrets.token_urlsafe(48)
     containers = {name: owner + "-" + name for name in ("gateway", "adapter", "postgres")}
     report = {
         "schema_version": 1,
@@ -205,6 +213,8 @@ def execute(env, directory):
             f"{wheels}:/wheels:ro",
             "-e",
             "BG_TEST_POSTGRES_URI=" + f"postgresql://postgres:{owner}@{containers['postgres']}:5432/postgres",
+            "-e",
+            "BG_TOKEN_SECRET_KEY=" + fixture_token_secret_key,
             "-e",
             "AWS_EC2_METADATA_DISABLED=true",
             *(

@@ -1,5 +1,3 @@
-ARG PILLOW_SECURITY_IMAGE=879318057152.dkr.ecr.us-east-1.amazonaws.com/adp-superplane-skypilot@sha256:7b3df072a13b928bddbf70d71735fdc8572006442048868914627ebc8e635b68
-FROM ${PILLOW_SECURITY_IMAGE} AS pillow-security
 # Unified Ingestion Pipeline — enrichment image
 # Runs: ingest-repo.py, ingest-url.py, ingest-doc.py, refresh-repos.py,
 #        discover-infra.py, sqs-worker.py, publish-ingestion.py,
@@ -13,6 +11,9 @@ FROM ${PILLOW_SECURITY_IMAGE} AS pillow-security
 # Use the same immutable ADP security build as the search Deployment.
 # Override ZOEKT_IMAGE only together with the serving image.
 ARG ZOEKT_IMAGE=879318057152.dkr.ecr.us-east-1.amazonaws.com/adp-dev-agent-context-zoekt@sha256:29e0ded26418f3f1546a3758a10786f78e822ece44379ccc304598d274d50eed
+ARG PILLOW_SECURITY_IMAGE=879318057152.dkr.ecr.us-east-1.amazonaws.com/adp-superplane-skypilot@sha256:7b3df072a13b928bddbf70d71735fdc8572006442048868914627ebc8e635b68
+
+FROM ${PILLOW_SECURITY_IMAGE} AS pillow-security
 FROM 879318057152.dkr.ecr.us-east-1.amazonaws.com/adp-dev-agent-context-ingestion@sha256:934b09fa0c9d4f52c90c68fa9227ba890ecadb303f8cff01a533fac3062c6c10 AS high-security-tools
 
 FROM public.ecr.aws/docker/library/ruby:3.4.11-slim-trixie@sha256:5b53e16f47e05acae56897d0f96b9d03dcb4563276e71c96415bf7777c9ba207 AS ruby-security
