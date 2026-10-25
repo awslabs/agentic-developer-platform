@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "Superplane control plane API server"
 requires-python = ">=3.12"
 dependencies = [
+    "certifi>=2026.10.19",
     "fastapi>=0.115.0",
     "uvicorn[standard]>=0.30.0",
     "sqlalchemy[asyncio]>=2.0.30",
