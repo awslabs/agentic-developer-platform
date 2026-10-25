@@ -1,0 +1,25 @@
+{
+  "scenario": "SCN-02",
+  "fixed_clock": "2026-01-01T00:00:00Z",
+  "deadline_seconds": 3600,
+  "binding": {"binding_id":"binding-alpha","product_id":"product-alpha","tenant_id":"tenant-alpha","project_id":"project-alpha","generation":1,"state":"ready"},
+  "other_product": {"product_id":"product-beta","tenant_id":"tenant-beta","project_id":"project-beta"},
+  "assessments": [
+    {"run_id":"run-a","configuration_revision":7,"source_revision":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","snapshot_hash":"1111111111111111111111111111111111111111111111111111111111111111","attempt_id":"attempt-a"},
+    {"run_id":"run-b","configuration_revision":8,"source_revision":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","snapshot_hash":"2222222222222222222222222222222222222222222222222222222222222222","attempt_id":"attempt-b"}
+  ],
+  "events": [
+    {"action":"admit","run_id":"run-a","product_id":"product-alpha","expected":"accepted"},
+    {"action":"dispatch","run_id":"run-a","expected":"submitted"},
+    {"action":"dispatch","run_id":"run-a","expected":"replayed"},
+    {"action":"source_update","source_revision":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","expected":"recorded"},
+    {"action":"admit","run_id":"run-b","product_id":"product-alpha","expected":"accepted"},
+    {"action":"dispatch","run_id":"run-b","expected":"submitted"},
+    {"action":"revoke","expected":"suspended"},
+    {"action":"admit","run_id":"run-c","product_id":"product-alpha","expected":"denied"},
+    {"action":"admit","run_id":"run-c","product_id":"product-beta","expected":"denied"},
+    {"action":"publish","run_id":"run-a","fault":"consumer_timeout","expected":"retry_wait"},
+    {"action":"publish","run_id":"run-a","expected":"published"}
+  ],
+  "expected_readback": {"run-a":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","run-b":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","binding_state":"suspended","binding_generation":2,"provider_submissions":2,"publication_state":"published","publication_attempts":2}
+}

@@ -92,6 +92,95 @@ class ReviewContractChecks(unittest.TestCase):
             self.valid("RunInput", run)
             self.assertEqual((run["capability"], run["binding_id"], run["sources"]), (capability, binding, [source]))
 
+    def test_unsupported_capability_rejected_at_each_entry(self):
+        unsupported = "endpoint_scan"
+        self.valid("ConfigurationInput", {**SETTINGS, "capabilities": ["code_review", unsupported]}, False)
+        self.valid("Trigger", {**TRIGGER, "capability": unsupported}, False)
+        run = {"configuration_revision": 7, "binding_id": "binding-code",
+               "capability": unsupported, "sources": [RECORD]}
+        self.valid("RunInput", run, False)
+        options = {"connections": [], "sources": [], "regions": [],
+                   "capabilities": [unsupported], "unavailable_reasons": []}
+        self.valid("Options", options, False)
+        self.assertEqual(self.schema["$defs"]["Capability"]["enum"], ["threat_model", "code_review"])
+
+    def test_unknown_configuration_and_provider_fields_are_rejected(self):
+        run = {"configuration_revision": 7, "binding_id": "binding-code",
+               "capability": "code_review", "sources": [RECORD]}
+        self.valid("RunInput", run)
+        self.valid("RunInput", {**run, "provider_role_arn": "not-a-client-input"}, False)
+        self.valid("RunInput", {**run, "sources": [RECORD | {"native_id": "not-a-client-input"}]}, False)
+        self.valid("ConfigurationInput", SETTINGS)
+        self.valid("ConfigurationInput", {**SETTINGS, "account_wide_requirements": {}}, False)
+        self.valid("ConfigurationInput", {**SETTINGS, "triggers": [TRIGGER | {"provider_job_id": "unknown"}]}, False)
+        self.valid("BindingInput", {"action": "create", "configuration_revision": 7,
+                                    "access_key": "not-a-client-input"}, False)
+
+    def test_security_run_inputs_have_capability_specific_sources(self):
+        common = {"configuration_revision": 7, "binding_id": "binding-example"}
+        review = {**common, "capability": "code_review", "sources": [RECORD]}
+        model = {**common, "capability": "threat_model", "sources": [DOCUMENT]}
+        self.valid("RunInput", review)
+        self.valid("RunInput", {**review, "pr_base": "base-1", "pr_head": "head-1"})
+        self.valid("RunInput", model)
+        for invalid in ({**review, "sources": [DOCUMENT]}, {**model, "sources": [RECORD]},
+                        {**model, "pr_base": "base-1", "pr_head": "head-1"},
+                        {**review, "sources": [RECORD | {"provider_space_id": "unverified"}]}):
+            self.valid("RunInput", invalid, False)
+
+    def test_pinned_lifecycle_across_two_assessments_and_publication(self):
+        scenarios = {entry["id"]: entry for entry in json.loads((ROOT / "scenarios.json").read_text())}
+        first, second = (scenarios[name] for name in ("bounded-assessment", "assessment-after-source-update"))
+        for run in (first, second):
+            admitted = run["admitted_input"]
+            serialized = json.dumps(admitted, sort_keys=True, separators=(",", ":")).encode()
+            self.assertEqual(run["input_hash"], hashlib.sha256(serialized).hexdigest())
+            self.assertEqual(run["owner"], "execution_worker")
+            self.assertEqual(run["provider_submits"], 1)
+            self.assertEqual(run["states"].count("submitting"), 1)
+            self.assertFalse(run["binding_deleted"])
+        self.assertNotEqual(first["run_id"], second["run_id"])
+        self.assertEqual(first["binding_id"], second["binding_id"])
+        self.assertEqual(first["admitted_input"]["binding_generation"], second["admitted_input"]["binding_generation"])
+        self.assertNotEqual(first["admitted_input"]["source_revision"], second["admitted_input"]["source_revision"])
+        self.assertNotEqual(first["input_hash"], second["input_hash"])
+        self.assertEqual(scenarios["binding-revoked"]["owner"], "lifecycle_api")
+        publication = scenarios["publication-recovery"]
+        self.assertEqual(publication["run_id"], first["run_id"])
+        self.assertEqual(publication["owner"], "publication_worker")
+        self.assertEqual(publication["provider_submits"], 0)
+        self.assertEqual(publication["states"], ["pending", "publishing", "retry_wait", "publishing", "published"])
+
+    def test_only_typed_profile_fields_can_be_overridden(self):
+        self.valid("Override", {"field": "classification", "reason": "Reviewed exception", "value": "internal"})
+        self.valid("Override", {"field": "source_refs", "reason": "Approved source", "value": [RECORD]})
+        for invalid in ({"field": "organization_requirements", "reason": "Not local", "value": "off"},
+                        {"field": "classification", "reason": "Wrong type", "value": [RECORD]},
+                        {"field": "region", "reason": "Wrong type", "value": [RECORD]}):
+            self.valid("Override", invalid, False)
+
+    def test_source_audited_compatibility_and_package_boundaries(self):
+        repository = ROOT.parents[3]
+        matrix = json.loads((ROOT / "compatibility.json").read_text())
+        self.assertEqual(len({row["id"] for row in matrix}), len(matrix))
+        self.assertEqual({row["component"] for row in matrix},
+                         {"host", "core", "adapter", "migrations", "build", "infra"})
+        required = {"profile", "product", "broker", "task", "core", "adapter", "archive",
+                    "sdk-host", "provider-gap", "migrations", "build", "lambda-grant",
+                    "dispatch", "router", "cli", "mcp", "release"}
+        self.assertEqual({row["id"] for row in matrix}, required)
+        for row in matrix:
+            with self.subTest(row=row["id"]):
+                source_path = repository / row["source"]
+                self.assertTrue(source_path.is_file(), source_path)
+                self.assertIn(row["evidence"], source_path.read_text())
+                self.assertTrue(row["owner"] and row["checkpoint"])
+                self.assertNotIn("modules/l5-services/", row["target"])
+                self.assertTrue(row["target"].startswith(("modules/L5-services/", "modules/gateway/",
+                                                         "docs/l5-services/", ".github/workflows/")))
+        self.assertIn("1.43.114", next(row for row in matrix if row["id"] == "sdk-host")["checkpoint"])
+        self.assertIn("not an approved SDK", next(row for row in matrix if row["id"] == "sdk-host")["checkpoint"])
+
     def test_link_intent_retains_each_selected_space_and_config_version(self):
         for space in ("space-alpha", "space-beta"):
             request = {"action": "link", "configuration_revision": 7,

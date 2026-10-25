@@ -1,0 +1,556 @@
+{
+  "version": 2,
+  "issue": 8683,
+  "updated_at": "2026-10-25T19:34:04.749Z",
+  "node_address": "l5-security-8682/epic-8682/w01-foundation/sa01-build",
+  "flow_id": "53b84f8a-1d18-4432-a195-dbd1f148bc1a",
+  "plan": [
+    {
+      "id": "capabilities",
+      "title": "Make Security configuration safe to validate and scope",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-t2",
+        "AC-01-t3",
+        "AC-01-t4"
+      ],
+      "completed": 6,
+      "total": 6
+    },
+    {
+      "id": "lifecycle",
+      "title": "Preserve assessment intent through replay, failure and recovery",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3",
+        "AC-02-t4"
+      ],
+      "completed": 5,
+      "total": 5
+    },
+    {
+      "id": "compatibility",
+      "title": "Give dependent teams a compatible integration and rollout map",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-c-wire",
+        "AC-03-t1"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "scenarios",
+      "title": "Make each contract scenario independently reproducible",
+      "status": "done",
+      "taskIds": [
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "SCN-03-c1",
+        "SCN-03-t1"
+      ],
+      "completed": 6,
+      "total": 6
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Specify typed Security capability inputs and field ownership",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/l5-services/contracts/v1/catalog.py",
+        "docs/l5-services/architecture.md"
+      ],
+      "note": "Existing completed status preserved; files unchanged by the merge.",
+      "planStep": {
+        "id": "capabilities",
+        "title": "Make Security configuration safe to validate and scope"
+      },
+      "commits": [
+        "28c6687"
+      ],
+      "started_at": "2026-10-25T17:06:17.812Z",
+      "finished_at": "2026-10-25T17:08:54.322Z",
+      "run_id": "orch:49a43a92-74c6-5619-82e6-44c825931ba9",
+      "attempt": 1,
+      "checkpoint_note": "Existing completed status preserved; files unchanged by the merge."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Align generated API, schema and provider-input mapping",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/l5-services/contracts/v1/schemas.json",
+        "docs/l5-services/contracts/v1/mcp-tools.json"
+      ],
+      "note": "Generated-artifact consistency validation passed on the prepared merge.",
+      "planStep": {
+        "id": "capabilities",
+        "title": "Make Security configuration safe to validate and scope"
+      },
+      "started_at": "2026-10-25T17:08:54.322Z",
+      "finished_at": "2026-10-25T17:08:54.322Z",
+      "run_id": "orch:49a43a92-74c6-5619-82e6-44c825931ba9",
+      "attempt": 1,
+      "checkpoint_note": "Generated-artifact consistency validation passed on the prepared merge."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run offline unit contract fixtures for both capabilities",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "docs/l5-services/contracts/v1/test_contracts.py"
+      ],
+      "note": "Contract regression suite passed on the prepared merge.",
+      "planStep": {
+        "id": "capabilities",
+        "title": "Make Security configuration safe to validate and scope"
+      },
+      "started_at": "2026-10-25T17:08:54.322Z",
+      "finished_at": "2026-10-25T17:08:54.322Z",
+      "run_id": "orch:49a43a92-74c6-5619-82e6-44c825931ba9",
+      "attempt": 1,
+      "checkpoint_note": "Contract regression suite passed on the prepared merge."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Reject unknown fields in isolated contract fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "docs/l5-services/contracts/v1/test_contracts.py"
+      ],
+      "note": "Unknown-field regression passed.",
+      "planStep": {
+        "id": "capabilities",
+        "title": "Make Security configuration safe to validate and scope"
+      },
+      "commits": [
+        "5165fc1"
+      ],
+      "started_at": "2026-10-25T17:08:54.322Z",
+      "finished_at": "2026-10-25T17:09:29.257Z",
+      "run_id": "orch:49a43a92-74c6-5619-82e6-44c825931ba9",
+      "attempt": 1,
+      "checkpoint_note": "Unknown-field regression passed."
+    },
+    {
+      "id": "AC-01-t3",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Reject cross-scope references in isolated contract fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/L5-services/tests/contracts/test_contracts.py"
+      ],
+      "note": "Offline cross-scope fixture passed; no host authorization claim.",
+      "planStep": {
+        "id": "capabilities",
+        "title": "Make Security configuration safe to validate and scope"
+      },
+      "commits": [
+        "c14c803"
+      ],
+      "started_at": "2026-10-25T17:09:29.257Z",
+      "finished_at": "2026-10-25T17:10:18.232Z",
+      "run_id": "orch:49a43a92-74c6-5619-82e6-44c825931ba9",
+      "attempt": 1,
+      "checkpoint_note": "Offline cross-scope fixture passed; no host authorization claim."
+    },
+    {
+      "id": "AC-01-t4",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Reject unsupported capabilities in offline contract fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "docs/l5-services/contracts/v1/test_contracts.py"
+      ],
+      "note": "Unsupported-capability regression passed.",
+      "planStep": {
+        "id": "capabilities",
+        "title": "Make Security configuration safe to validate and scope"
+      },
+      "commits": [
+        "c65eba6"
+      ],
+      "started_at": "2026-10-25T17:10:18.232Z",
+      "finished_at": "2026-10-25T17:10:48.291Z",
+      "run_id": "orch:49a43a92-74c6-5619-82e6-44c825931ba9",
+      "attempt": 1,
+      "checkpoint_note": "Unsupported-capability regression passed."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Specify binding and assessment transitions with immutable inputs and recovery ownership",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/l5-services/architecture.md",
+        "docs/l5-services/contracts/v1/scenarios.json"
+      ],
+      "note": "Existing completed status preserved; files unchanged by the merge.",
+      "planStep": {
+        "id": "lifecycle",
+        "title": "Preserve assessment intent through replay, failure and recovery"
+      },
+      "commits": [
+        "0860b01"
+      ],
+      "started_at": "2026-10-25T17:10:48.291Z",
+      "finished_at": "2026-10-25T17:12:58.320Z",
+      "run_id": "orch:49a43a92-74c6-5619-82e6-44c825931ba9",
+      "attempt": 1,
+      "checkpoint_note": "Existing completed status preserved; files unchanged by the merge."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Validate unit state and sequence fixtures for binding and two assessments",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "docs/l5-services/contracts/v1/test_contracts.py"
+      ],
+      "note": "Pinned lifecycle regression passed.",
+      "planStep": {
+        "id": "lifecycle",
+        "title": "Preserve assessment intent through replay, failure and recovery"
+      },
+      "started_at": "2026-10-25T17:12:58.320Z",
+      "finished_at": "2026-10-25T17:12:58.320Z",
+      "run_id": "orch:49a43a92-74c6-5619-82e6-44c825931ba9",
+      "attempt": 1,
+      "checkpoint_note": "Pinned lifecycle regression passed."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Prove replay cannot cause a duplicate paid submission",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/contracts/test_contracts.py"
+      ],
+      "note": "Offline replay simulation passed; no runtime exactly-once claim.",
+      "planStep": {
+        "id": "lifecycle",
+        "title": "Preserve assessment intent through replay, failure and recovery"
+      },
+      "commits": [
+        "baa32e3"
+      ],
+      "started_at": "2026-10-25T17:12:58.320Z",
+      "finished_at": "2026-10-25T17:13:40.187Z",
+      "run_id": "orch:49a43a92-74c6-5619-82e6-44c825931ba9",
+      "attempt": 1,
+      "checkpoint_note": "Offline replay simulation passed; no runtime exactly-once claim."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Prove recovery retries publication without repeating provider work",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/contracts/test_contracts.py"
+      ],
+      "note": "Offline publication-retry simulation passed.",
+      "planStep": {
+        "id": "lifecycle",
+        "title": "Preserve assessment intent through replay, failure and recovery"
+      },
+      "commits": [
+        "531a3be"
+      ],
+      "started_at": "2026-10-25T17:13:40.187Z",
+      "finished_at": "2026-10-25T17:14:13.233Z",
+      "run_id": "orch:49a43a92-74c6-5619-82e6-44c825931ba9",
+      "attempt": 1,
+      "checkpoint_note": "Offline publication-retry simulation passed."
+    },
+    {
+      "id": "AC-02-t4",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Prove monitoring failures never imply successful completion",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/contracts/test_contracts.py"
+      ],
+      "note": "Offline monitoring-failure regression passed.",
+      "planStep": {
+        "id": "lifecycle",
+        "title": "Preserve assessment intent through replay, failure and recovery"
+      },
+      "commits": [
+        "253d082"
+      ],
+      "started_at": "2026-10-25T17:14:13.233Z",
+      "finished_at": "2026-10-25T17:14:56.321Z",
+      "run_id": "orch:49a43a92-74c6-5619-82e6-44c825931ba9",
+      "attempt": 1,
+      "checkpoint_note": "Offline monitoring-failure regression passed."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Record host compatibility, provider gaps and additive rollout prerequisites",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/l5-services/architecture.md",
+        "docs/l5-services/contracts/v1/compatibility.json"
+      ],
+      "note": "Existing completed status preserved; compatibility checks passed against merged source.",
+      "planStep": {
+        "id": "compatibility",
+        "title": "Give dependent teams a compatible integration and rollout map"
+      },
+      "commits": [
+        "fa3e3f7"
+      ],
+      "started_at": "2026-10-25T17:14:56.321Z",
+      "finished_at": "2026-10-25T17:16:52.067Z",
+      "run_id": "orch:49a43a92-74c6-5619-82e6-44c825931ba9",
+      "attempt": 1,
+      "checkpoint_note": "Existing completed status preserved; compatibility checks passed against merged source."
+    },
+    {
+      "id": "AC-03-c-wire",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Map L5 core, Security adapters and exact-case host integration boundaries",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/l5-services/contracts/v1/compatibility.json"
+      ],
+      "note": "Existing completed status preserved; matrix unchanged by the merge.",
+      "planStep": {
+        "id": "compatibility",
+        "title": "Give dependent teams a compatible integration and rollout map"
+      },
+      "started_at": "2026-10-25T17:16:52.067Z",
+      "finished_at": "2026-10-25T17:16:52.067Z",
+      "run_id": "orch:49a43a92-74c6-5619-82e6-44c825931ba9",
+      "attempt": 1,
+      "checkpoint_note": "Existing completed status preserved; matrix unchanged by the merge."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Check source-audited compatibility and prerequisite matrix fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [
+        "docs/l5-services/contracts/v1/test_contracts.py"
+      ],
+      "note": "Source-backed compatibility regression passed on the prepared merge.",
+      "planStep": {
+        "id": "compatibility",
+        "title": "Give dependent teams a compatible integration and rollout map"
+      },
+      "started_at": "2026-10-25T17:16:52.067Z",
+      "finished_at": "2026-10-25T17:16:52.067Z",
+      "run_id": "orch:49a43a92-74c6-5619-82e6-44c825931ba9",
+      "attempt": 1,
+      "checkpoint_note": "Source-backed compatibility regression passed on the prepared merge."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Provide isolated two-Product and two-tenant Security input examples",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/l5-services/contracts/v1/security-fixtures.json"
+      ],
+      "note": "Existing completed status preserved; fixture unchanged by the merge.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Make each contract scenario independently reproducible"
+      },
+      "commits": [
+        "e4a3a06"
+      ],
+      "started_at": "2026-10-25T17:16:52.067Z",
+      "finished_at": "2026-10-25T17:18:17.368Z",
+      "run_id": "orch:49a43a92-74c6-5619-82e6-44c825931ba9",
+      "attempt": 1,
+      "checkpoint_note": "Existing completed status preserved; fixture unchanged by the merge."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run test_security_contracts with valid and denied fixture assertions",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/contracts/test_contracts.py"
+      ],
+      "note": "Scenario passed in the seven-test module suite.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Make each contract scenario independently reproducible"
+      },
+      "started_at": "2026-10-25T17:18:17.368Z",
+      "finished_at": "2026-10-25T17:18:17.368Z",
+      "run_id": "orch:49a43a92-74c6-5619-82e6-44c825931ba9",
+      "attempt": 1,
+      "checkpoint_note": "Scenario passed in the seven-test module suite."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Provide bounded lifecycle, fault and readback fixtures",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/l5-services/contracts/v1/lifecycle-fixtures.json"
+      ],
+      "note": "Existing completed status preserved; fixture unchanged by the merge.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Make each contract scenario independently reproducible"
+      },
+      "commits": [
+        "53d2a8c"
+      ],
+      "started_at": "2026-10-25T17:18:17.368Z",
+      "finished_at": "2026-10-25T17:19:39.821Z",
+      "run_id": "orch:49a43a92-74c6-5619-82e6-44c825931ba9",
+      "attempt": 1,
+      "checkpoint_note": "Existing completed status preserved; fixture unchanged by the merge."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run test_lifecycle_boundaries against independent state readback",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/contracts/test_contracts.py"
+      ],
+      "note": "Scenario passed in the seven-test module suite.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Make each contract scenario independently reproducible"
+      },
+      "started_at": "2026-10-25T17:19:39.821Z",
+      "finished_at": "2026-10-25T17:19:39.821Z",
+      "run_id": "orch:49a43a92-74c6-5619-82e6-44c825931ba9",
+      "attempt": 1,
+      "checkpoint_note": "Scenario passed in the seven-test module suite."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Provide source-audited host and rollout compatibility fixtures",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/l5-services/contracts/v1/compatibility-fixtures.json"
+      ],
+      "note": "Existing completed status preserved; fixture unchanged by the merge.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Make each contract scenario independently reproducible"
+      },
+      "commits": [
+        "532a074"
+      ],
+      "started_at": "2026-10-25T17:19:39.821Z",
+      "finished_at": "2026-10-25T17:21:39.875Z",
+      "run_id": "orch:49a43a92-74c6-5619-82e6-44c825931ba9",
+      "attempt": 1,
+      "checkpoint_note": "Existing completed status preserved; fixture unchanged by the merge."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run test_compatibility_fixtures with independent source assertions",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/contracts/test_contracts.py"
+      ],
+      "note": "Scenario passed against the merged source in the seven-test module suite.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Make each contract scenario independently reproducible"
+      },
+      "started_at": "2026-10-25T17:21:39.875Z",
+      "finished_at": "2026-10-25T17:21:39.875Z",
+      "run_id": "orch:49a43a92-74c6-5619-82e6-44c825931ba9",
+      "attempt": 1,
+      "checkpoint_note": "Scenario passed against the merged source in the seven-test module suite."
+    }
+  ]
+}

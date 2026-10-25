@@ -56,7 +56,7 @@ def main():
         assert not ({"tenant_id", "root_human_id", "run_id", "user_id", "adp_assertion"} & tool["inputSchema"]["properties"].keys())
     assert set(definitions["BindingAction"]["enum"]) == {"create", "link", "check", "update", "suspend", "resume", "unlink", "cleanup"}
     scenarios = json.loads((HOME / "scenarios.json").read_text())
-    owners = {"Configuration": "configuration_api", "Operation": "setup_worker", "Binding": "setup_worker", "Run": "execution_worker", "Publication": "publication_worker"}
+    owners = {"Configuration": {"configuration_api"}, "Operation": {"setup_worker"}, "Binding": {"setup_worker", "lifecycle_api"}, "Run": {"execution_worker"}, "Publication": {"publication_worker"}}
     for scenario in scenarios:
         kind = scenario["kind"]
         if kind == "scope":
@@ -64,11 +64,17 @@ def main():
             assert permitted == scenario["expected"], scenario["id"]
         elif kind == "pin":
             assert (scenario["admitted_revision"] == scenario["materialized_revision"]) == scenario["expected"], scenario["id"]
+        elif kind == "contract_fixture":
+            indexed = {"SCN-01": ("security-fixtures.json", "test_security_contracts"),
+                       "SCN-02": ("lifecycle-fixtures.json", "test_lifecycle_boundaries"),
+                       "SCN-03": ("compatibility-fixtures.json", "test_compatibility_fixtures")}
+            assert (scenario["fixture"], scenario["selector"]) == indexed[scenario["id"]]
+            assert json.loads((HOME / scenario["fixture"]).read_text())["scenario"] == scenario["id"]
         elif kind == "retry":
             assert (scenario["state"] == "failed" and scenario["no_effect_proven"]) == scenario["expected"], scenario["id"]
         else:
             assert kind == "lifecycle"
-            assert scenario["owner"] == owners[scenario["entity"]]
+            assert scenario["owner"] in owners[scenario["entity"]]
             assert set(scenario["states"]) <= set(definitions[scenario["entity"]]["properties"]["state"]["enum"])
             assert not scenario["binding_deleted"]
             assert scenario["provider_submits"] == (1 if scenario["entity"] == "Run" else 0)

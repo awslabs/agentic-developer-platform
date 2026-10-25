@@ -583,8 +583,14 @@
           "properties": {
             "field": {
               "type": "string",
-              "minLength": 1,
-              "maxLength": 255
+              "enum": [
+                "purpose",
+                "classification",
+                "visibility",
+                "source_refs",
+                "connection_ref",
+                "region"
+              ]
             },
             "reason": {
               "type": "string",
@@ -597,12 +603,6 @@
                   "type": "string",
                   "minLength": 1,
                   "maxLength": 10000
-                },
-                {
-                  "type": "boolean"
-                },
-                {
-                  "type": "number"
                 },
                 {
                   "type": "array",
@@ -621,6 +621,118 @@
             "field",
             "reason",
             "value"
+          ],
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "field": {
+                    "const": "purpose"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "value": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 10000
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "field": {
+                    "const": "classification"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "value": {
+                    "type": "string",
+                    "enum": [
+                      "public",
+                      "internal",
+                      "confidential",
+                      "restricted"
+                    ]
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "field": {
+                    "const": "visibility"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "value": {
+                    "$ref": "#/$defs/Visibility"
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "field": {
+                    "const": "source_refs"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "value": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/$defs/RecordRef"
+                    },
+                    "maxItems": 100
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "field": {
+                    "const": "connection_ref"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "value": {
+                    "$ref": "#/$defs/RecordRef"
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "field": {
+                    "const": "region"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "value": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  }
+                }
+              }
+            }
           ]
         },
         "Visibility": {
@@ -1158,8 +1270,14 @@
           "properties": {
             "field": {
               "type": "string",
-              "minLength": 1,
-              "maxLength": 255
+              "enum": [
+                "purpose",
+                "classification",
+                "visibility",
+                "source_refs",
+                "connection_ref",
+                "region"
+              ]
             },
             "reason": {
               "type": "string",
@@ -1172,12 +1290,6 @@
                   "type": "string",
                   "minLength": 1,
                   "maxLength": 10000
-                },
-                {
-                  "type": "boolean"
-                },
-                {
-                  "type": "number"
                 },
                 {
                   "type": "array",
@@ -1196,6 +1308,118 @@
             "field",
             "reason",
             "value"
+          ],
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "field": {
+                    "const": "purpose"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "value": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 10000
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "field": {
+                    "const": "classification"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "value": {
+                    "type": "string",
+                    "enum": [
+                      "public",
+                      "internal",
+                      "confidential",
+                      "restricted"
+                    ]
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "field": {
+                    "const": "visibility"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "value": {
+                    "$ref": "#/$defs/Visibility"
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "field": {
+                    "const": "source_refs"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "value": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/$defs/RecordRef"
+                    },
+                    "maxItems": 100
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "field": {
+                    "const": "connection_ref"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "value": {
+                    "$ref": "#/$defs/RecordRef"
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "field": {
+                    "const": "region"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "value": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  }
+                }
+              }
+            }
           ]
         },
         "Visibility": {
@@ -1709,8 +1933,14 @@
           "properties": {
             "field": {
               "type": "string",
-              "minLength": 1,
-              "maxLength": 255
+              "enum": [
+                "purpose",
+                "classification",
+                "visibility",
+                "source_refs",
+                "connection_ref",
+                "region"
+              ]
             },
             "reason": {
               "type": "string",
@@ -1723,12 +1953,6 @@
                   "type": "string",
                   "minLength": 1,
                   "maxLength": 10000
-                },
-                {
-                  "type": "boolean"
-                },
-                {
-                  "type": "number"
                 },
                 {
                   "type": "array",
@@ -1747,6 +1971,118 @@
             "field",
             "reason",
             "value"
+          ],
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "field": {
+                    "const": "purpose"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "value": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 10000
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "field": {
+                    "const": "classification"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "value": {
+                    "type": "string",
+                    "enum": [
+                      "public",
+                      "internal",
+                      "confidential",
+                      "restricted"
+                    ]
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "field": {
+                    "const": "visibility"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "value": {
+                    "$ref": "#/$defs/Visibility"
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "field": {
+                    "const": "source_refs"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "value": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/$defs/RecordRef"
+                    },
+                    "maxItems": 100
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "field": {
+                    "const": "connection_ref"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "value": {
+                    "$ref": "#/$defs/RecordRef"
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "field": {
+                    "const": "region"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "value": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  }
+                }
+              }
+            }
           ]
         },
         "Visibility": {
@@ -2178,8 +2514,14 @@
           "properties": {
             "field": {
               "type": "string",
-              "minLength": 1,
-              "maxLength": 255
+              "enum": [
+                "purpose",
+                "classification",
+                "visibility",
+                "source_refs",
+                "connection_ref",
+                "region"
+              ]
             },
             "reason": {
               "type": "string",
@@ -2192,12 +2534,6 @@
                   "type": "string",
                   "minLength": 1,
                   "maxLength": 10000
-                },
-                {
-                  "type": "boolean"
-                },
-                {
-                  "type": "number"
                 },
                 {
                   "type": "array",
@@ -2216,6 +2552,118 @@
             "field",
             "reason",
             "value"
+          ],
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "field": {
+                    "const": "purpose"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "value": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 10000
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "field": {
+                    "const": "classification"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "value": {
+                    "type": "string",
+                    "enum": [
+                      "public",
+                      "internal",
+                      "confidential",
+                      "restricted"
+                    ]
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "field": {
+                    "const": "visibility"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "value": {
+                    "$ref": "#/$defs/Visibility"
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "field": {
+                    "const": "source_refs"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "value": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/$defs/RecordRef"
+                    },
+                    "maxItems": 100
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "field": {
+                    "const": "connection_ref"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "value": {
+                    "$ref": "#/$defs/RecordRef"
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "field": {
+                    "const": "region"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "value": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  }
+                }
+              }
+            }
           ]
         },
         "Visibility": {
@@ -2652,8 +3100,14 @@
           "properties": {
             "field": {
               "type": "string",
-              "minLength": 1,
-              "maxLength": 255
+              "enum": [
+                "purpose",
+                "classification",
+                "visibility",
+                "source_refs",
+                "connection_ref",
+                "region"
+              ]
             },
             "reason": {
               "type": "string",
@@ -2666,12 +3120,6 @@
                   "type": "string",
                   "minLength": 1,
                   "maxLength": 10000
-                },
-                {
-                  "type": "boolean"
-                },
-                {
-                  "type": "number"
                 },
                 {
                   "type": "array",
@@ -2690,6 +3138,118 @@
             "field",
             "reason",
             "value"
+          ],
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "field": {
+                    "const": "purpose"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "value": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 10000
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "field": {
+                    "const": "classification"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "value": {
+                    "type": "string",
+                    "enum": [
+                      "public",
+                      "internal",
+                      "confidential",
+                      "restricted"
+                    ]
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "field": {
+                    "const": "visibility"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "value": {
+                    "$ref": "#/$defs/Visibility"
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "field": {
+                    "const": "source_refs"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "value": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/$defs/RecordRef"
+                    },
+                    "maxItems": 100
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "field": {
+                    "const": "connection_ref"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "value": {
+                    "$ref": "#/$defs/RecordRef"
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "field": {
+                    "const": "region"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "value": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  }
+                }
+              }
+            }
           ]
         },
         "Visibility": {
@@ -3448,8 +4008,14 @@
           "properties": {
             "field": {
               "type": "string",
-              "minLength": 1,
-              "maxLength": 255
+              "enum": [
+                "purpose",
+                "classification",
+                "visibility",
+                "source_refs",
+                "connection_ref",
+                "region"
+              ]
             },
             "reason": {
               "type": "string",
@@ -3462,12 +4028,6 @@
                   "type": "string",
                   "minLength": 1,
                   "maxLength": 10000
-                },
-                {
-                  "type": "boolean"
-                },
-                {
-                  "type": "number"
                 },
                 {
                   "type": "array",
@@ -3486,6 +4046,118 @@
             "field",
             "reason",
             "value"
+          ],
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "field": {
+                    "const": "purpose"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "value": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 10000
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "field": {
+                    "const": "classification"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "value": {
+                    "type": "string",
+                    "enum": [
+                      "public",
+                      "internal",
+                      "confidential",
+                      "restricted"
+                    ]
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "field": {
+                    "const": "visibility"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "value": {
+                    "$ref": "#/$defs/Visibility"
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "field": {
+                    "const": "source_refs"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "value": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/$defs/RecordRef"
+                    },
+                    "maxItems": 100
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "field": {
+                    "const": "connection_ref"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "value": {
+                    "$ref": "#/$defs/RecordRef"
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "field": {
+                    "const": "region"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "value": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  }
+                }
+              }
+            }
           ]
         },
         "Visibility": {
@@ -4858,9 +5530,52 @@
             "pr_head": [
               "pr_base"
             ]
-          }
+          },
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "capability": {
+                    "const": "threat_model"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "sources": {
+                    "items": {
+                      "$ref": "#/$defs/DocumentSourceRef"
+                    }
+                  }
+                },
+                "not": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "pr_base"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "pr_head"
+                      ]
+                    }
+                  ]
+                }
+              },
+              "else": {
+                "properties": {
+                  "sources": {
+                    "items": {
+                      "$ref": "#/$defs/RepositorySourceRef"
+                    }
+                  }
+                }
+              }
+            }
+          ]
         },
-        "RecordRef": {
+        "RepositorySourceRef": {
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -4874,7 +5589,7 @@
               "$ref": "#/$defs/Id"
             },
             "record_type": {
-              "$ref": "#/$defs/Id"
+              "const": "repository_commit"
             },
             "record_id": {
               "$ref": "#/$defs/Id"
@@ -4908,6 +5623,70 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 255
+        },
+        "DocumentSourceRef": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "tenant_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "project_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "source_connection_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_type": {
+              "const": "document"
+            },
+            "record_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_revision": {
+              "$ref": "#/$defs/Revision"
+            }
+          },
+          "required": [
+            "tenant_id",
+            "project_id",
+            "source_connection_id",
+            "record_type",
+            "record_id",
+            "record_revision"
+          ]
+        },
+        "RecordRef": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "tenant_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "project_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "source_connection_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_type": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_revision": {
+              "$ref": "#/$defs/Revision"
+            }
+          },
+          "required": [
+            "tenant_id",
+            "project_id",
+            "source_connection_id",
+            "record_type",
+            "record_id",
+            "record_revision"
+          ]
         },
         "Capability": {
           "type": "string",
@@ -5632,7 +6411,114 @@
             "pr_head": [
               "pr_base"
             ]
-          }
+          },
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "capability": {
+                    "const": "threat_model"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "sources": {
+                    "items": {
+                      "$ref": "#/$defs/DocumentSourceRef"
+                    }
+                  }
+                },
+                "not": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "pr_base"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "pr_head"
+                      ]
+                    }
+                  ]
+                }
+              },
+              "else": {
+                "properties": {
+                  "sources": {
+                    "items": {
+                      "$ref": "#/$defs/RepositorySourceRef"
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "RepositorySourceRef": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "tenant_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "project_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "source_connection_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_type": {
+              "const": "repository_commit"
+            },
+            "record_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_revision": {
+              "$ref": "#/$defs/Revision"
+            }
+          },
+          "required": [
+            "tenant_id",
+            "project_id",
+            "source_connection_id",
+            "record_type",
+            "record_id",
+            "record_revision"
+          ]
+        },
+        "DocumentSourceRef": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "tenant_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "project_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "source_connection_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_type": {
+              "const": "document"
+            },
+            "record_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_revision": {
+              "$ref": "#/$defs/Revision"
+            }
+          },
+          "required": [
+            "tenant_id",
+            "project_id",
+            "source_connection_id",
+            "record_type",
+            "record_id",
+            "record_revision"
+          ]
         },
         "Capability": {
           "type": "string",
@@ -6419,7 +7305,114 @@
             "pr_head": [
               "pr_base"
             ]
-          }
+          },
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "capability": {
+                    "const": "threat_model"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "sources": {
+                    "items": {
+                      "$ref": "#/$defs/DocumentSourceRef"
+                    }
+                  }
+                },
+                "not": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "pr_base"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "pr_head"
+                      ]
+                    }
+                  ]
+                }
+              },
+              "else": {
+                "properties": {
+                  "sources": {
+                    "items": {
+                      "$ref": "#/$defs/RepositorySourceRef"
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "RepositorySourceRef": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "tenant_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "project_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "source_connection_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_type": {
+              "const": "repository_commit"
+            },
+            "record_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_revision": {
+              "$ref": "#/$defs/Revision"
+            }
+          },
+          "required": [
+            "tenant_id",
+            "project_id",
+            "source_connection_id",
+            "record_type",
+            "record_id",
+            "record_revision"
+          ]
+        },
+        "DocumentSourceRef": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "tenant_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "project_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "source_connection_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_type": {
+              "const": "document"
+            },
+            "record_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_revision": {
+              "$ref": "#/$defs/Revision"
+            }
+          },
+          "required": [
+            "tenant_id",
+            "project_id",
+            "source_connection_id",
+            "record_type",
+            "record_id",
+            "record_revision"
+          ]
         },
         "Capability": {
           "type": "string",
@@ -7181,7 +8174,114 @@
             "pr_head": [
               "pr_base"
             ]
-          }
+          },
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "capability": {
+                    "const": "threat_model"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "sources": {
+                    "items": {
+                      "$ref": "#/$defs/DocumentSourceRef"
+                    }
+                  }
+                },
+                "not": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "pr_base"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "pr_head"
+                      ]
+                    }
+                  ]
+                }
+              },
+              "else": {
+                "properties": {
+                  "sources": {
+                    "items": {
+                      "$ref": "#/$defs/RepositorySourceRef"
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "RepositorySourceRef": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "tenant_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "project_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "source_connection_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_type": {
+              "const": "repository_commit"
+            },
+            "record_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_revision": {
+              "$ref": "#/$defs/Revision"
+            }
+          },
+          "required": [
+            "tenant_id",
+            "project_id",
+            "source_connection_id",
+            "record_type",
+            "record_id",
+            "record_revision"
+          ]
+        },
+        "DocumentSourceRef": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "tenant_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "project_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "source_connection_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_type": {
+              "const": "document"
+            },
+            "record_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_revision": {
+              "$ref": "#/$defs/Revision"
+            }
+          },
+          "required": [
+            "tenant_id",
+            "project_id",
+            "source_connection_id",
+            "record_type",
+            "record_id",
+            "record_revision"
+          ]
         },
         "Capability": {
           "type": "string",
@@ -7969,7 +9069,114 @@
             "pr_head": [
               "pr_base"
             ]
-          }
+          },
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "capability": {
+                    "const": "threat_model"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "sources": {
+                    "items": {
+                      "$ref": "#/$defs/DocumentSourceRef"
+                    }
+                  }
+                },
+                "not": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "pr_base"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "pr_head"
+                      ]
+                    }
+                  ]
+                }
+              },
+              "else": {
+                "properties": {
+                  "sources": {
+                    "items": {
+                      "$ref": "#/$defs/RepositorySourceRef"
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "RepositorySourceRef": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "tenant_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "project_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "source_connection_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_type": {
+              "const": "repository_commit"
+            },
+            "record_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_revision": {
+              "$ref": "#/$defs/Revision"
+            }
+          },
+          "required": [
+            "tenant_id",
+            "project_id",
+            "source_connection_id",
+            "record_type",
+            "record_id",
+            "record_revision"
+          ]
+        },
+        "DocumentSourceRef": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "tenant_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "project_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "source_connection_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_type": {
+              "const": "document"
+            },
+            "record_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_revision": {
+              "$ref": "#/$defs/Revision"
+            }
+          },
+          "required": [
+            "tenant_id",
+            "project_id",
+            "source_connection_id",
+            "record_type",
+            "record_id",
+            "record_revision"
+          ]
         },
         "Capability": {
           "type": "string",
@@ -8757,7 +9964,114 @@
             "pr_head": [
               "pr_base"
             ]
-          }
+          },
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "capability": {
+                    "const": "threat_model"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "sources": {
+                    "items": {
+                      "$ref": "#/$defs/DocumentSourceRef"
+                    }
+                  }
+                },
+                "not": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "pr_base"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "pr_head"
+                      ]
+                    }
+                  ]
+                }
+              },
+              "else": {
+                "properties": {
+                  "sources": {
+                    "items": {
+                      "$ref": "#/$defs/RepositorySourceRef"
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "RepositorySourceRef": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "tenant_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "project_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "source_connection_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_type": {
+              "const": "repository_commit"
+            },
+            "record_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_revision": {
+              "$ref": "#/$defs/Revision"
+            }
+          },
+          "required": [
+            "tenant_id",
+            "project_id",
+            "source_connection_id",
+            "record_type",
+            "record_id",
+            "record_revision"
+          ]
+        },
+        "DocumentSourceRef": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "tenant_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "project_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "source_connection_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_type": {
+              "const": "document"
+            },
+            "record_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_revision": {
+              "$ref": "#/$defs/Revision"
+            }
+          },
+          "required": [
+            "tenant_id",
+            "project_id",
+            "source_connection_id",
+            "record_type",
+            "record_id",
+            "record_revision"
+          ]
         },
         "Capability": {
           "type": "string",
@@ -9545,7 +10859,114 @@
             "pr_head": [
               "pr_base"
             ]
-          }
+          },
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "capability": {
+                    "const": "threat_model"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "sources": {
+                    "items": {
+                      "$ref": "#/$defs/DocumentSourceRef"
+                    }
+                  }
+                },
+                "not": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "pr_base"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "pr_head"
+                      ]
+                    }
+                  ]
+                }
+              },
+              "else": {
+                "properties": {
+                  "sources": {
+                    "items": {
+                      "$ref": "#/$defs/RepositorySourceRef"
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "RepositorySourceRef": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "tenant_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "project_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "source_connection_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_type": {
+              "const": "repository_commit"
+            },
+            "record_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_revision": {
+              "$ref": "#/$defs/Revision"
+            }
+          },
+          "required": [
+            "tenant_id",
+            "project_id",
+            "source_connection_id",
+            "record_type",
+            "record_id",
+            "record_revision"
+          ]
+        },
+        "DocumentSourceRef": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "tenant_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "project_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "source_connection_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_type": {
+              "const": "document"
+            },
+            "record_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_revision": {
+              "$ref": "#/$defs/Revision"
+            }
+          },
+          "required": [
+            "tenant_id",
+            "project_id",
+            "source_connection_id",
+            "record_type",
+            "record_id",
+            "record_revision"
+          ]
         },
         "Capability": {
           "type": "string",

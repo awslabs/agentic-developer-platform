@@ -51,7 +51,15 @@ def schemas():
         {"if": {"properties": {"enabled": {"const": True}}}, "then": {"required": ["capability", "binding_id"], "properties": {"source_refs": {"minItems": 1}}}},
         {"if": {"properties": {"kind": {"const": "schedule"}}}, "then": {"required": ["schedule"]}, "else": {"not": {"required": ["schedule"]}}},
     ]
-    definitions["Override"] = obj({"field": text(255), "reason": text(1000), "value": {"oneOf": [text(10000), {"type": "boolean"}, {"type": "number"}, array(ref("RecordRef")), ref("RecordRef")]}})
+    override_types = {"purpose": text(10000), "classification": enum("public", "internal", "confidential", "restricted"),
+                      "visibility": ref("Visibility"), "source_refs": array(ref("RecordRef")),
+                      "connection_ref": ref("RecordRef"), "region": text(64)}
+    definitions["Override"] = obj({"field": enum(*override_types), "reason": text(1000),
+                                   "value": {"oneOf": [text(10000), array(ref("RecordRef")), ref("RecordRef")]}})
+    definitions["Override"]["allOf"] = [
+        {"if": {"properties": {"field": {"const": field}}}, "then": {"properties": {"value": value}}}
+        for field, value in override_types.items()
+    ]
     definitions["ConfigurationInput"] = obj({"profile_ref": ref("RecordRef"), "source_refs": array(ref("RecordRef")), "connection_ref": ref("RecordRef"), "region": text(64), "capabilities": {**array(ref("Capability"), 2), "minItems": 1, "uniqueItems": True}, "enabled": {"type": "boolean"}, "visibility": ref("Visibility"), "exclusions": array(text(1024)), "overrides": array(ref("Override")), "triggers": array(ref("Trigger"), 20), "limits": ref("Limits")})
     definitions["ConfigurationInput"]["properties"].update({"purpose": text(10000), "classification": enum("public", "internal", "confidential", "restricted")})
     definitions["ConfigurationInput"]["properties"]["monitoring"] = ref("MonitoringPolicy")
@@ -76,8 +84,15 @@ def schemas():
         {"if": {"properties": {"request": {"properties": {"action": {"const": "cleanup"}}}}}, "then": {"required": ["owned_resource_receipt"]}},
     ]
     definitions["WorkerAttempt"] = obj({"attempt_id": ref("Id"), "lease_fence": ref("Version"), "generation": ref("Version"), "deadline_at": ref("Instant")})
+    definitions["DocumentSourceRef"] = obj({**definitions["RecordRef"]["properties"], "record_type": {"const": "document"}})
+    definitions["RepositorySourceRef"] = obj({**definitions["RecordRef"]["properties"], "record_type": {"const": "repository_commit"}})
     definitions["RunInput"] = obj({"configuration_revision": ref("Version"), "binding_id": ref("Id"), "capability": ref("Capability"), "sources": {**array(ref("RecordRef")), "minItems": 1}, "pr_base": ref("Revision"), "pr_head": ref("Revision"), "parent_task_ref": ref("RecordRef")}, optional=("pr_base", "pr_head", "parent_task_ref"))
     definitions["RunInput"]["dependentRequired"] = {"pr_base": ["pr_head"], "pr_head": ["pr_base"]}
+    definitions["RunInput"]["allOf"] = [
+        {"if": {"properties": {"capability": {"const": "threat_model"}}},
+         "then": {"properties": {"sources": {"items": ref("DocumentSourceRef")}}, "not": {"anyOf": [{"required": ["pr_base"]}, {"required": ["pr_head"]}]}},
+         "else": {"properties": {"sources": {"items": ref("RepositorySourceRef")}}}},
+    ]
     definitions["Admission"] = obj({"scope": ref("Scope"), "profile_ref": ref("RecordRef"), "connection_ref": ref("RecordRef"), "delegation_id": ref("Id"), "delegation_version": ref("Version"), "binding_generation": ref("Version"), "actor_id": ref("Id"), "configuration_hash": ref("Hash"), "adapter_revision": ref("Revision"), "limits": ref("Limits"), "visibility": ref("Visibility"), "classification": enum("public", "internal", "confidential", "restricted"), "event_id": ref("Id"), "causal_origin": ref("Id"), "admitted_at": ref("Instant"), "expires_at": ref("Instant"), "exclusions": array(text(1024))}, optional=("event_id",))
     definitions["Admission"]["properties"]["monitoring_policy"] = ref("EffectiveMonitoringPolicy")
     definitions["Admission"]["required"].append("monitoring_policy")

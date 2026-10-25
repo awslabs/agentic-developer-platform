@@ -127,6 +127,23 @@ capabilities, trigger policies, visibility and limits. No credentials or mutable
 Product registry copy. Options derive only from currently authorized sources;
 multiple valid choices remain unresolved, never “first account/space wins.”
 
+Security provider input ownership is explicit; these references are candidates for
+current authorization, not provider identifiers or credentials:
+
+| Input | Required for | Owner and admission rule |
+|---|---|---|
+| Pinned `profile_ref`, purpose and classification | Both capabilities | Profile owns the source record; L5 captures its immutable revision and explicit configuration overrides. |
+| `sources` with `record_type: document` | `threat_model` | Product owns document bytes/revision; L5 pins a `SourceSnapshot` before execution. Repository-based threat models remain unavailable pending SA07 qualification. |
+| `sources` with `record_type: repository_commit`; optional paired `pr_base`/`pr_head` | `code_review` | Product owns exact repository revision and PR event identity; L5 pins bounded ZIP bytes. PR revisions must be resolved to authorized immutable source snapshots. |
+| `binding_id`, configuration revision, visibility, exclusions, limits and monitoring | Both capabilities | L5 owns selection and admission; binding must belong to the same configuration and be ready under current delegation. Monitoring defaults become an effective admission policy. |
+| Selected connection, Region, provider role/session and native space/job references | Both capabilities | Product/broker supply an authorized connection and transient session; Security adapter resolves native IDs from the selected binding and records provider outcomes. Callers cannot supply native or account-wide requirements as product-local overrides. |
+
+The provider request mapping is document snapshot → persistent model job for
+`threat_model`, and repository ZIP snapshot → registered space + static code-review
+job for `code_review`. Provider eligibility, registration and the SDK operation
+shapes need SA04/SA07/SA08 qualification; neither the schema nor a fixture asserts
+that an account, region, role, bucket or native space exists.
+
 Each enabled saved trigger names one `capability` and one `binding_id`; both must
 be present together. Disabled drafts may omit both until setup completes. Save
 checks capability membership, binding ownership by this configuration and source
@@ -243,6 +260,23 @@ compare-and-swap. Terminal data is not overwritten by late worker responses.
 | Setup operation | API inserts `accepted`; worker lease → `running`; → `waiting / succeeded / blocked / failed / outcome_unknown`; reconciler alone recovers unknown to waiting/terminal after native readback. No ready binding prerequisite for setup. |
 | Assessment | API inserts `admitted`; worker → `materializing → queued → submitting → running → collecting → succeeded / partial / failed`; cancellation/deadline/revocation fences effects and yields `cancel_requested → cancelled / outcome_unknown`, or `expired / blocked`. Unknown submit is never a failed-no-effect assumption. |
 | Publication | result transaction inserts `pending`; publisher → `publishing → published / retry_wait / unavailable`; invalidation → `invalidated`; receipt required for published. Retrying publication never re-enters assessment states. |
+
+The following boundaries pin ownership across two assessments of one binding:
+
+| Event | State owner and immutable consequence |
+|---|---|
+| First admission | L5 admission API freezes a numbered configuration, binding generation, source revision and snapshot receipt in run A; execution worker owns its later run states and one durable provider attempt. |
+| Source update | Product owns the new source revision; a new configuration version and admission create run B. Neither a worker nor a refresh rewrites run A's source, attempt or assessment result. |
+| Binding suspension or grant revocation | Lifecycle API fences the binding generation and future work before the setup worker reconciles native state; already admitted runs retain original inputs, but revocation stops new provider effects and private publication. |
+| Result commit and publication failure | Execution worker commits the immutable result and a separate publication intent once. Publication worker owns retry, receipt and invalidation. A lost consumer response is reconciled by contribution identity; no publication path re-enters provider submission. |
+
+Account-wide provider requirements remain owned by the provider account. The
+`Override.field` allowlist contains only L5 configuration fields inherited from
+Profile (`purpose`, `classification`, `visibility`, `source_refs`, `connection_ref`,
+`region`) with field-specific value types; an organization/agent-space requirement
+cannot be passed through a generic override. Even allowed source/connection changes
+must pass current Product authorization, source and binding checks at save and
+admission. The API never uses a provider-wide mutation to save Product settings.
 
 ```mermaid
 stateDiagram-v2
@@ -743,6 +777,26 @@ bounded revision reconciliation through existing scheduling, not an invented
 universal document webhook. Ignore own Context causal lineage to prevent loops.
 
 ## Deployment and compatibility
+
+The [source-audited integration matrix](contracts/v1/compatibility.json) names
+existing entry-point evidence, exact-case proposed package/host paths, the owner
+and the checkpoint at which each connection must work. `core` owns configuration,
+run state and fenced dispatch; the worker-only Security `adapter` owns native
+requests; host integrations own Profile/Product/broker, Task, API, CLI and MCP;
+module migrations own L5 tables while SA15 connects migration and release
+selection. No proposed target path is evidence that code or a registry entry exists.
+
+The selected provider session flows from an authorized L5 Lambda work identity
+through the verified gateway broker and Product's selected connection, never the
+Lambda's ambient role. Gateway receives an explicit send-only queue grant; worker
+and relay roles get separately scoped queue, database, broker and artifact rights.
+The existing `.zip` archive check is source evidence for the nightly code-review
+path, not qualification of Product source access. Gateway's pinned boto3
+`1.43.111` remains unchanged; `1.43.114` is only a worker-model candidate until
+SA07/SA08 lock the botocore service model, archive/source access and Region checks.
+Module/Feature registry IDs stay unmapped until SA01 and PranavSharma1000 verify
+real entries; dependent teams can build against these versioned interfaces without
+waiting for every sibling epic, but cannot enable affected capabilities or invent IDs.
 
 See [the entry-by-entry change matrix](audit.md#deployment-change-matrix) and
 [SA15 backlog](backlog.md#sa15-deployment). Proposed L5 infrastructure is a child
