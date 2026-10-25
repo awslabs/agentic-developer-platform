@@ -234,6 +234,33 @@ def test_actual_fixture_to_collector_lifecycle(tmp_path, case, test_name):
     assert selected.state.read(selected.state.lock_key)[0] == {"run_id": None}
 
 
+def test_connected_single_project_cleanup_persists_identity_before_dispatch(tmp_path):
+    api, s3 = API(), S3()
+    selected = provider(api, s3)
+    # Identity admission is exercised by the production-builder tests; select
+    # the connected cleanup path without rewriting the store's ownership key.
+    selected.binding = {**selected.binding, "scope_fixture_mode": "connected_scope", "editor_id": "dedicated-editor"}
+    captured = []
+    def retire(manifest):
+        saved = selected.state.document["cases"]["v11_release"]["manifest"]
+        assert saved == manifest
+        assert manifest["fixture_editor_id"] == "dedicated-editor"
+        assert manifest["scope_fixture_mode"] == "connected_scope"
+        assert "scope" not in manifest
+        captured.append(deepcopy(manifest))
+        return api.retire(manifest)
+    selected.retire = retire
+    record = collector(tmp_path).records["live_browser_conflict_denial"]
+    with selected.fixture("v11_release", record) as fixture:
+        validate_conflict_fixture(fixture, fixture["owner"], SOURCE, name_suffix="-v11_release")
+        with pytest.raises(ValueError, match="create name differs"):
+            validate_conflict_fixture(fixture, fixture["owner"], SOURCE)
+    assert len(captured) == 1 and record.cleanup[-1]["owned_absent"] is True
+    # Recovery reuses the same persisted identity, even after a lost response.
+    selected.cleanup("v11_release", api)
+    assert captured == [captured[0], captured[0]]
+
+
 @pytest.mark.parametrize("lost_revoke", [False, True])
 def test_assertion_or_lost_revocation_response_restores_and_cleans(tmp_path, lost_revoke):
     api, s3 = API(), S3()

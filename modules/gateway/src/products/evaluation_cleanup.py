@@ -67,15 +67,19 @@ async def retire_run_product(db: AsyncSession, manifest: dict) -> dict:
     require(tenant is not None and isinstance(tenant.name, str) and tenant.name, "Product fixture tenant is not an evaluation workspace")
     if connected_scope:
         scope = manifest.get("scope")
+        # A connected workspace can host a single owned Product as well as
+        # the two-Project scope scenario. Both use the same dedicated people;
+        # only the latter supplies authority to retire a second Project.
+        editor_id = scope.get("editor_id") if isinstance(scope, dict) else manifest.get("fixture_editor_id")
         require(
-            isinstance(scope, dict)
-            and re.fullmatch(r"product-[1-9][0-9]{0,19}-[1-9][0-9]{0,5}", run_id)
-            and isinstance(scope.get("editor_id"), str)
-            and scope["editor_id"] != actor_id,
+            re.fullmatch(r"product-[1-9][0-9]{0,19}-[1-9][0-9]{0,5}", run_id)
+            and isinstance(editor_id, str)
+            and editor_id != actor_id
+            and (scope is None or manifest.get("fixture_editor_id") is None),
             "Connected scope requires the original B03 run and editor",
         )
         team_id = None
-        for user_id in (actor_id, scope["editor_id"]):
+        for user_id in (actor_id, editor_id):
             user = await db.scalar(select(User).where(User.id == user_id, User.org_id == tenant_id))
             require(
                 user is not None
@@ -94,6 +98,7 @@ async def retire_run_product(db: AsyncSession, manifest: dict) -> dict:
         team = await db.scalar(select(Team).where(Team.id == team_id, Team.org_id == tenant_id))
         require(team is not None, "Connected scope team must belong to its fixture tenant")
     else:
+        require(manifest.get("fixture_editor_id") is None, "Connected editor requires the protected fixture mode")
         require(tenant.name.startswith("eval-regression-"), "Product fixture tenant is not an evaluation workspace")
     key_hash = hashlib.sha256(key.encode()).hexdigest()
     create = await db.scalar(
@@ -109,7 +114,7 @@ async def retire_run_product(db: AsyncSession, manifest: dict) -> dict:
     resume_fixture = (
         re.fullmatch(r"product-[1-9][0-9]{0,19}-[1-9][0-9]{0,5}", run_id) is not None
         and isinstance(body, dict)
-        and body.get("name") in tuple(f"eval-product-{run_id}-{case}" for case in ("resume_ui", "resume_cli", "progress", "recovery"))
+        and body.get("name") in tuple(f"eval-product-{run_id}-{case}" for case in ("resume_ui", "resume_cli", "progress", "recovery", "v11_resume"))
     )
     guidance_starting_point = next(
         (
@@ -121,16 +126,34 @@ async def retire_run_product(db: AsyncSession, manifest: dict) -> dict:
         ),
         None,
     )
+    workspace_starting_point = next(
+        (
+            starting_point
+            for starting_point in ("idea", "existing_assets", "running_product")
+            if re.fullmatch(r"product-[1-9][0-9]{0,19}-[1-9][0-9]{0,5}", run_id)
+            and isinstance(body, dict)
+            and body.get("name") == f"eval-product-{run_id}-v11_{starting_point}"
+        ),
+        None,
+    )
+    workspace_fixture = workspace_starting_point or (
+        re.fullmatch(r"product-[1-9][0-9]{0,19}-[1-9][0-9]{0,5}", run_id)
+        and isinstance(body, dict)
+        and body.get("name") == f"eval-product-{run_id}-v11_release"
+    )
+    starting_point = guidance_starting_point or workspace_starting_point
     require(
         isinstance(body, dict)
         and (
             body.get("name") in (f"eval-product-{run_id}", f"Owned Product {run_id}")
             or resume_fixture
             or guidance_starting_point
+            or workspace_fixture
             or (manifest.get("scope") is not None and body.get("name") == f"eval-product-{run_id}-scope")
         )
         and (
             not connected_scope
+            or manifest.get("scope") is None
             # Issue #8250: the B03 connected-scope browser case owns the plain
             # run-named Product because the reviewed V01 create guard accepts a
             # fixed set of case suffixes and "-scope" is not one of them. Accept
@@ -200,9 +223,20 @@ async def retire_run_product(db: AsyncSession, manifest: dict) -> dict:
         )
     ).all()
     onboarding_operations = {
-        op.id: op for op in operations if (resume_fixture or guidance_starting_point) and op.operation in ("startOnboarding", "updateStep")
+        op.id: op
+        for op in operations
+        if (resume_fixture or guidance_starting_point or workspace_fixture) and op.operation in ("startOnboarding", "updateStep")
     }
-    guidance_updates = {op.id: op for op in operations if guidance_starting_point and op.operation == "updateProduct"}
+    guidance_updates = {
+        op.id: op
+        for op in operations
+        if starting_point
+        and op.operation == "updateProduct"
+        and (
+            guidance_starting_point
+            or (isinstance(op.request, dict) and isinstance(op.request.get("patch"), dict) and "starting_point" in op.request["patch"])
+        )
+    }
     require(
         all(
             op.actor_id == actor_id
@@ -215,7 +249,7 @@ async def retire_run_product(db: AsyncSession, manifest: dict) -> dict:
     for operation in guidance_updates.values():
         request = operation.request
         require(
-            guidance_starting_point in ("existing_assets", "running_product")
+            starting_point in ("existing_assets", "running_product")
             and operation.state == "succeeded"
             and operation.binding_id is None
             and operation.provider_operation_id is None
@@ -223,7 +257,7 @@ async def retire_run_product(db: AsyncSession, manifest: dict) -> dict:
             and isinstance(request, dict)
             and request.get("product_id") == product.id
             and request.get("project_id") == project.id
-            and request.get("patch") == {"starting_point": guidance_starting_point}
+            and request.get("patch") == {"starting_point": starting_point}
             and operation.request_hash == hashlib.sha256(json.dumps(request, sort_keys=True, separators=(",", ":")).encode()).hexdigest(),
             "Product fixture has an unsafe guidance starting-point update",
         )
@@ -331,6 +365,10 @@ async def retire_run_product(db: AsyncSession, manifest: dict) -> dict:
         and project.execution_policy_ref is None
         and project.budget_policy_ref is None,
         "Product fixture has configured or provider resources",
+    )
+    require(
+        not starting_point or product.starting_point == (starting_point if guidance_updates else "idea"),
+        "Product fixture starting point differs from its recorded journey",
     )
     require(
         not guidance_starting_point

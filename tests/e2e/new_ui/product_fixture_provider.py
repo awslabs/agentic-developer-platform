@@ -200,8 +200,16 @@ class BrowserFixtureProvider:
             restore_scope_owner_role(self)
             self.editor_membership.restore(self.state)
         self.membership.restore(self.state)
-        document, _ = FixtureStore(self.state, case).load(self.run_id)
+        store = FixtureStore(self.state, case)
+        document, manifest = store.load(self.run_id)
         if document is not None:
+            if self.binding.get("scope_fixture_mode") == "connected_scope" and scope.get("case") != case:
+                expected = {"scope_fixture_mode": "connected_scope", "fixture_editor_id": self.binding["editor_id"]}
+                if manifest.get("scope") is not None or any(manifest.get(key) not in (None, value) for key, value in expected.items()):
+                    raise ValueError("Single-Project retirement differs from its protected fixture identity")
+                # Persist the exact membership proof before the retirement
+                # call, so a lost response recovers the same owned intent.
+                store.save(self.run_id, document, {**manifest, **expected})
             cleanup = self.run(case, document).retire(request, self.base_url, self.observer)
             if scope.get("cleanup_pending"):
                 from .product_scope_cleanup import confirm_scope_retirement

@@ -34,6 +34,7 @@ class OwnedProductManifest(BaseModel):
     project_id: str | None = None
     scope: dict | None = None
     scope_fixture_mode: Literal["connected_scope"] | None = None
+    fixture_editor_id: str | None = None
 
 
 @router.post("/retire")
