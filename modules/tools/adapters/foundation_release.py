@@ -467,6 +467,9 @@ class FoundationCheck(Deployment):
                     self.diagnose(build, work)
                     require(False, "foundation_build_failed")
                 time.sleep(10)
+            if not finished:
+                # An exhausted wait is equally recoverable only when it is explained.
+                self.diagnose(build, work)
             require(finished, "foundation_build_timeout")
         finally:
             if not finished and re.fullmatch(re.escape(self.project) + r":[0-9a-f-]{36}", build_id):
