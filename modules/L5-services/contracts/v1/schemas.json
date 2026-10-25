@@ -51,6 +51,57 @@
         "code_review"
       ]
     },
+    "MonitoringPolicy": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "poll_interval_seconds": {
+          "type": "integer",
+          "minimum": 60,
+          "maximum": 900,
+          "default": 600
+        },
+        "poll_grace_seconds": {
+          "type": "integer",
+          "minimum": 60,
+          "maximum": 900,
+          "default": 300
+        },
+        "stall_after_seconds": {
+          "type": "integer",
+          "minimum": 600,
+          "maximum": 86400
+        }
+      },
+      "required": []
+    },
+    "EffectiveMonitoringPolicy": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "poll_interval_seconds": {
+          "type": "integer",
+          "minimum": 60,
+          "maximum": 900,
+          "default": 600
+        },
+        "poll_grace_seconds": {
+          "type": "integer",
+          "minimum": 60,
+          "maximum": 900,
+          "default": 300
+        },
+        "stall_after_seconds": {
+          "type": "integer",
+          "minimum": 600,
+          "maximum": 86400
+        }
+      },
+      "required": [
+        "poll_interval_seconds",
+        "poll_grace_seconds"
+      ]
+    },
     "RecordRef": {
       "type": "object",
       "additionalProperties": false,
@@ -418,6 +469,9 @@
             "confidential",
             "restricted"
           ]
+        },
+        "monitoring": {
+          "$ref": "#/$defs/MonitoringPolicy"
         }
       },
       "required": [
@@ -1042,6 +1096,9 @@
           },
           "maxItems": 100
         },
+        "monitoring_policy": {
+          "$ref": "#/$defs/EffectiveMonitoringPolicy"
+        },
         "source_snapshots": {
           "type": "array",
           "items": {
@@ -1068,6 +1125,7 @@
         "admitted_at",
         "expires_at",
         "exclusions",
+        "monitoring_policy",
         "source_snapshots"
       ]
     },
@@ -1390,6 +1448,7 @@
             "running",
             "stopped",
             "completed",
+            "failed",
             "unknown"
           ]
         },
@@ -1408,6 +1467,9 @@
         "retry_of": {
           "$ref": "#/$defs/Id"
         },
+        "monitoring": {
+          "$ref": "#/$defs/RunMonitoring"
+        },
         "admission": {
           "$ref": "#/$defs/Admission"
         }
@@ -1421,6 +1483,218 @@
         "provider_state",
         "deadline_at",
         "admission"
+      ]
+    },
+    "MonitoringError": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000
+        }
+      },
+      "required": [],
+      "anyOf": [
+        {
+          "required": [
+            "code"
+          ]
+        },
+        {
+          "required": [
+            "message"
+          ]
+        }
+      ]
+    },
+    "PhaseObservation": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "native_status": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "provider_updated_at": {
+          "$ref": "#/$defs/Instant"
+        }
+      },
+      "required": [
+        "name"
+      ]
+    },
+    "TaskSummary": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "running": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "completed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "failed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "stopped": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "unknown": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "running",
+        "completed",
+        "failed",
+        "stopped",
+        "unknown"
+      ]
+    },
+    "ProviderObservation": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "observed_at": {
+          "$ref": "#/$defs/Instant"
+        },
+        "native_job_ref": {
+          "$ref": "#/$defs/RecordRef"
+        },
+        "native_status": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "outcome": {
+          "type": "string",
+          "enum": [
+            "running",
+            "completed",
+            "failed",
+            "stopped",
+            "unknown"
+          ]
+        },
+        "provider_updated_at": {
+          "$ref": "#/$defs/Instant"
+        },
+        "execution_started_at": {
+          "$ref": "#/$defs/Instant"
+        },
+        "execution_ended_at": {
+          "$ref": "#/$defs/Instant"
+        },
+        "phases": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PhaseObservation"
+          },
+          "maxItems": 20
+        },
+        "tasks": {
+          "$ref": "#/$defs/TaskSummary"
+        },
+        "progress_coverage": {
+          "type": "string",
+          "enum": [
+            "complete",
+            "partial",
+            "unavailable"
+          ]
+        },
+        "progress_fingerprint": {
+          "$ref": "#/$defs/Hash"
+        },
+        "error": {
+          "$ref": "#/$defs/MonitoringError"
+        },
+        "details_ref": {
+          "$ref": "#/$defs/ArtifactRef"
+        }
+      },
+      "required": [
+        "observed_at",
+        "native_job_ref",
+        "outcome",
+        "progress_coverage"
+      ]
+    },
+    "RunMonitoring": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "state": {
+          "type": "string",
+          "enum": [
+            "not_started",
+            "current",
+            "overdue",
+            "degraded",
+            "finished"
+          ]
+        },
+        "progress_state": {
+          "type": "string",
+          "enum": [
+            "unknown",
+            "observed",
+            "suspected_stalled"
+          ]
+        },
+        "poll_attempts": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "consecutive_poll_errors": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "last_poll_attempt_at": {
+          "$ref": "#/$defs/Instant"
+        },
+        "last_successful_poll_at": {
+          "$ref": "#/$defs/Instant"
+        },
+        "last_progress_at": {
+          "$ref": "#/$defs/Instant"
+        },
+        "next_poll_at": {
+          "$ref": "#/$defs/Instant"
+        },
+        "last_poll_error": {
+          "$ref": "#/$defs/MonitoringError"
+        },
+        "latest_observation": {
+          "$ref": "#/$defs/ProviderObservation"
+        },
+        "progress_baseline_at": {
+          "$ref": "#/$defs/Instant"
+        }
+      },
+      "required": [
+        "state",
+        "progress_state",
+        "poll_attempts",
+        "consecutive_poll_errors"
       ]
     },
     "Reason": {
@@ -2104,6 +2378,9 @@
             "$ref": "#/$defs/ArtifactRef"
           },
           "maxItems": 100
+        },
+        "observation": {
+          "$ref": "#/$defs/ProviderObservation"
         }
       },
       "required": [

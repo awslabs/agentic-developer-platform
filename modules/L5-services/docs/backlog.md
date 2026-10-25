@@ -79,6 +79,8 @@ Assert provider-call count zero for save/refresh, override preservation, no impl
 scope widening, one winner in ETag races and saved-state retention during outage.
 Persist explicit capability/binding targets for each enabled trigger; validate
 same-configuration membership and support disabled drafts before binding setup.
+Resolve monitoring defaults (600-second polling, 300-second grace, stall advisory
+disabled unless explicitly configured); validate thresholds and pin effective values.
 Depends on SA01/SA02 and #8141 conditional configuration API, not whole epic closure.
 
 ## SA04 provider binding
@@ -95,6 +97,7 @@ SA08. Depends on SA01/SA02/SA03/SA06.
 Persist immutable `SetupIntent` with original `BindingInput`, pinned configuration,
 effective binding generation, verified authorization and cleanup ownership receipt.
 Round-trip links to two different spaces and reject cleanup missing proof or grant.
+Publish setup/control work through SA06's shared dispatcher immediately after commit.
 
 ## SA05 execution API
 
@@ -109,6 +112,9 @@ admission. Depends on SA01/SA02/SA03.
 Pin through SA02's content API and persist full `SourceSnapshot` receipts in source
 order before admission commits; require retention through the deadline. Validate
 trigger-to-RunInput targeting and source membership; no fallback binding or repinning.
+Dispatch immediately after commit via SA06's publisher; retain 202 and owed work
+on a failed send. Test commit-before-send, no tick dependency and same-key replay
+after ack loss. Pin effective monitoring policy and expose the stored run projection.
 
 ## SA06 Lambda recovery
 
@@ -123,6 +129,13 @@ loop, duplicate paid submission or Task-table reuse. Depends on SA01/SA02/SA05.
 Load `SetupIntent` and the original attempt for setup adapters; public `Operation`
 is status only. Fetch snapshot bytes/manifest using current attempt/fence; verify
 digests, exact source refs, exclusions and expansion limits before manifest sealing.
+Own the common post-commit dispatcher, delayed SQS polling and distinct execution/
+dispatch leases. Preserve SQL due time, suppress premature/duplicate work and repair
+missed sends without another provider submission. Persist `ProviderObservation` and
+`RunMonitoring`; test fresh unchanged reads, native failures, read errors, partial
+task pages, future statuses, optional fields, suspected stalls and deadline wakeups.
+Use a fake clock and transport faults for pre-merge checks; live queue timing remains
+SA15/SA16 work. Follow [the monitoring contract](architecture.md#polling-and-assessment-monitoring).
 
 ## SA07 threat models
 
@@ -136,6 +149,9 @@ constraints. Qualify document path first; code path unavailable until demonstrat
 Depends on SA01/SA04/SA06.
 Consume document `SourceSnapshot` bytes through the shared source client; test a
 changed document revision and expired/revoked receipt without provider submission.
+Map verified threat-model job/task statuses, errors and timestamps to
+`ProviderObservation`; qualify actual field availability/update frequency. No
+code-review phase array or heartbeat cadence may be assumed for threat models.
 
 ## SA08 code review
 
@@ -150,6 +166,9 @@ policy simulation alone is not proof. Depends on SA01/SA04/SA06.
 Qualify SA02's exact-commit connector and SA06's source manifest/archive verifier,
 including mismatched hashes, unsafe archive entries and expansion limits. Do not
 reuse the AWS provider session as GitHub/document connector authorization.
+Read full job status, available phases/tasks and diagnostics rather than the nightly
+helper's status-only projection. Keep static-only settings; qualify task availability
+and timestamp changes. Individual failed tasks do not imply whole-job failure.
 
 ## SA09 triggers
 
@@ -164,6 +183,8 @@ delivery. Depends on SA01/SA03/SA05/SA06.
 Freeze the configured capability/binding/source target at first receipt. Test two
 capabilities/two bindings, explicit target rejection, policy edits and duplicate
 events; copy targets into SA05 RunInput, never infer them from list ordering.
+One-off/event/scheduled admission uses the same immediate dispatch path. Recurring
+assessments create distinct runs; polling an existing native job never creates one.
 
 ## SA10 findings
 
@@ -199,6 +220,8 @@ wrong-scope denial and UI/CLI ETag conflict; hidden controls are not security.
 Depends on SA01/SA03/SA04/SA05/SA10.
 Expose each trigger's capability and binding selections and the same returned
 ETag tokens as CLI/MCP; present stale edits without automatically overwriting them.
+Show native status, available phases/task counts, last/next check and separate
+monitoring freshness/stall advisories. Configure the shared monitoring policy.
 
 ## SA13 CLI
 
@@ -211,6 +234,8 @@ quoted/newline input, missing choices, old-server unavailability, retry after
 lost response and cross-client round trips. Depends on SA01/SA03/SA04/SA05/SA10.
 Preserve opaque quoted ETags in JSON output and `--if-match`; accept explicit
 trigger targets in configuration files. Test a read/edit/stale-edit exchange.
+Accept monitoring policy through the same configuration input; surface the complete
+stored run-monitoring projection in status/JSON output without direct provider calls.
 
 ## SA14 MCP
 
@@ -225,6 +250,8 @@ replay and unsupported-server advertisement. Depends on SA01/SA02/SA03/SA04/SA05
 Return the specified `structuredContent` plus identical JSON text envelope with
 HTTP ETag copied verbatim. Exercise read/edit/stale-edit with the actual transport,
 empty triage head and existing-binding edits; never derive a token from revision.
+Preserve typed monitoring policy and native observation fields through tool results;
+missing progress data is explicit, never an invented completion percentage.
 
 ## SA15 deployment
 
@@ -237,6 +264,10 @@ scoped identity, alarms and disabled-by-default admission. Test L5-only path
 detection and isolated package imports pre-merge; actual queued Lambda invocation,
 recovery across rollback and privilege-expansion rejection are live checks.
 Keep module-owned infra and migrations; do not put domain code in gateway.
+Grant gateway, worker and relay queue-specific send access; configure zero default
+queue delay, per-message poll delay and one shared minute recovery rule. Verify a
+new run starts without a repair tick, a poll cannot execute early, a lost send is
+recovered, and no message/lease race duplicates a provider effect.
 Depends on SA01/SA02/SA03/SA05/SA06; SA16 supplies combined provider qualification.
 
 ## SA16 live qualification
@@ -252,6 +283,9 @@ using a recorded independent rubric. Zero findings still needs completed source
 coverage and known controls. A later agent must actually reuse one real Context
 contribution. Blocked cases remain incomplete. Depends on SA04/SA07/SA08/SA09/
 SA10/SA11/SA12/SA13/SA14/SA15.
+Observe real code-review/threat-model phase/task field availability and update
+cadence with static-only settings. Record diagnostic gaps and long-running phases;
+do not turn a guessed inactivity threshold into evidence of provider failure.
 
 ## Catalog and acceptance boundaries
 

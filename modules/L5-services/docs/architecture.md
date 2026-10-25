@@ -21,7 +21,7 @@ billing engine, replacement nightly scan or implementation of other providers.
 | D1 Ownership | `modules/L5-services/`; Python `l5_services`. One domain package prevents gateway/Lambda drift. Shared clients stay in their hosts. |
 | D2 Hosting | Gateway mounts the installed domain router; orchestration runs in bounded Lambdas. No additional public load balancer or server. |
 | D3 State | L5-owned relational tables in existing PostgreSQL; S3 for large immutable artifacts. Transactional admission needs stronger coupling than existing Task DynamoDB dispatch. |
-| D4 Delivery | SQL work-intent outbox, SQS standard queue, bounded execution Lambda and periodic repair Lambda on existing EventBridge infrastructure. Not a new scheduling service. |
+| D4 Delivery | Commit SQL work intent, then immediately publish to SQS standard queue. Bounded execution Lambda schedules ten-minute status checks with delayed messages; a shared EventBridge repair sweep recovers missed work. |
 | D5 Authority | Verified platform service identity **and** current scoped delegation; attribution alone never grants access. Product reads always use Product APIs. |
 | D6 Inputs | Resolve immutable source identities at admission; workers only materialize those identities and seal the manifest before provider calls. |
 | D7 Lifecycle | Persistent configuration/bindings/models are distinct from setup operations, assessment runs and publication. |
@@ -75,7 +75,9 @@ flowchart LR
   API --> Product[Product APIs and current scope resolver]
   API --> Sources[Product-owned pinned source API / connectors]
   API --> DB[(PostgreSQL: L5 tables and outbox)]
-  Relay[Repair / relay Lambda] --> DB
+  API -->|after commit: immediate dispatch| Queue[SQS work queue and DLQ]
+  Timer[EventBridge: recovery every minute] --> Relay[Repair / relay Lambda]
+  Relay --> DB
   Relay --> Queue[SQS work queue and DLQ]
   Queue --> Worker[Bounded L5 execution Lambda]
   Worker --> API
@@ -85,6 +87,7 @@ flowchart LR
   Worker --> Provider[AWS Security Agent]
   Worker --> Artifacts[Private versioned S3 artifacts]
   Worker --> DB
+  Worker -->|after commit: next work / delayed poll| Queue
   Worker --> Context[Peer-owned Context contribution API]
 ```
 
@@ -217,6 +220,10 @@ exact source revision, binding readiness, run state, provider state and publicat
 state independently. Reuse host accessibility/layout and denied-workspace behavior;
 do not treat a hidden button as authorization. CLI/UI edits conflict via the same
 ETag. Discovery reports unavailable future services rather than fabricated tabs.
+Run detail also shows the native job status, available phases/task counts, last
+successful check, next check and monitoring freshness. A suspected stall is an
+advisory alongside the run outcome; missing progress data appears unavailable.
+UI/CLI/MCP expose the same monitoring policy and observations from the L5 API.
 
 ## State machines
 
@@ -247,7 +254,7 @@ stateDiagram-v2
   cancel_requested --> outcome_unknown: unsupported or unconfirmed stop
 ```
 
-`provider_state` (`not_started`, `running`, `stopped`, `completed`, `unknown`) is
+`provider_state` (`not_started`, `running`, `stopped`, `completed`, `failed`, `unknown`) is
 separate from local terminal state. Deadline expiry stops new work but can leave
 remote status unknown. Reconciliation can append observations after termination,
 not silently change source/config pins. Client retry of a proven failed-no-effect
@@ -279,11 +286,11 @@ append-only event history. No migration reads Profile rows to infer ownership.
 | `l5_service_config_versions` | PK tenant/config/version; immutable payload, Profile ref, field provenance/overrides, policy refs and canonical hash. |
 | `l5_service_bindings` | PK tenant/id; configuration FK; native account/Region/resource refs, selected connection, ownership receipt, state, generation, last verified sources. Unique live native resource per scope. |
 | `l5_service_setup_operations` | PK tenant/id; optional binding FK (create starts without one), configuration-version FK, immutable `SetupIntent` including original request/authorization/cleanup receipt and its hash; separate attempt/native refs, lease/fence/deadline, public `Operation` outcome. |
-| `l5_service_runs` | PK tenant/id; configuration-version and binding FKs/generation; admission snapshot, manifest ref/hash, capability, event identity, delegation ref, Task/flow refs, deadline, provider/local state, retry_of. |
+| `l5_service_runs` | PK tenant/id; configuration-version and binding FKs/generation; admission snapshot including effective monitoring policy, manifest ref/hash, capability, event identity, delegation ref, Task/flow refs, deadline, provider/local state, `RunMonitoring` snapshot, retry_of. Immutable observation artifacts and audit events retain polling history. |
 | `l5_service_results` | PK tenant/id; unique tenant/run/result-version; normalized envelope, immutable report/artifact refs, observed coverage, validation and costs. Large findings live in artifacts plus indexed finding rows. |
 | `l5_service_findings` / `l5_service_triage` | Finding PK tenant/result/native ID; triage append-only PK tenant/finding/revision. Provider severity immutable; human decision/actor/reason/current ETag separate. |
 | `l5_service_publications` | PK tenant/id; unique result/version/destination/schema; contribution hash, receipt, attempts, next due, invalidation watermark. |
-| `l5_service_work` | PK tenant/id; unique entity/kind/generation/step; payload ref, due_at, lease_owner/until, fence, attempts, completion and last error. Authoritative outbox and repair index. |
+| `l5_service_work` | PK tenant/id; unique entity/kind/generation/step; payload ref, due_at, short dispatch claim, last_enqueued_at/redeliver_after, separate execution lease_owner/until/fence, attempts, completion and last error. Authoritative outbox and repair index. |
 | `l5_service_receipts` | PK scoped idempotency tuple; request hash, resource ref, outcome and expiry/tombstone. Same SQL transaction as accepted effect intent. |
 | `l5_service_events` | Unique tenant/source/event ID/trigger; immutable source ordering, causal origin, cursor, superseded-by, admission or rejection receipt. |
 
@@ -318,6 +325,7 @@ sequenceDiagram
   participant Product as Product APIs
   participant Sources as Product pinned source API
   participant DB as L5 SQL
+  participant Queue as SQS
   participant Worker
   participant Provider
   Client->>API: submit + idempotency key + config revision + exact target refs
@@ -326,7 +334,9 @@ sequenceDiagram
   API->>Sources: pin_source exact refs, exclusions and bounded retention
   Sources-->>API: captured SourceSnapshot receipts with content/manifest hashes
   API->>DB: commit run, pins, receipt, work intent atomically
+  API->>Queue: bounded immediate SendMessage after commit
   API-->>Client: 202 stable run reference
+  Queue->>Worker: invoke with work ID / generation
   Worker->>DB: claim fenced work
   Worker->>Sources: reauthorize and read captured content/manifest by snapshot ID
   Worker->>DB: seal manifest hash + immutable artifact refs
@@ -335,6 +345,7 @@ sequenceDiagram
   Worker->>Provider: exact sealed inputs
   Provider-->>Worker: native identity or uncertain response
   Worker->>DB: native identity/unknown + durable next work
+  Worker->>Queue: after commit: delay next status check by 600 seconds
 ```
 
 At admission pin: authenticated scope/relationship revision, immutable configuration
@@ -367,23 +378,44 @@ symlinks/submodules/LFS require an explicit qualified materializer or exclusion.
 ## Durable dispatch and recovery
 
 API admission and every worker transition commit next-work intent in the same SQL
-transaction. A relay claims due rows using `FOR UPDATE SKIP LOCKED`, bounded leases
-and incrementing fence tokens, and sends only opaque work ID/generation to SQS.
-No credentials, source text or caller assertions in queue messages. A lost send
-response may duplicate delivery; it cannot duplicate the logical work row.
+transaction. **After commit**, the EKS-hosted gateway API immediately attempts a
+bounded SQS publish through the shared L5 dispatcher. New runs, setup work and
+cancel/reconcile requests do not wait for an EventBridge tick. Workers use the
+same dispatcher after committing next work. Send only opaque work ID/generation;
+no credentials, source text or caller assertions. The API returns `202` for the
+durable accepted run even if publishing fails; failed/uncertain sends remain owed
+in SQL for repair. Never publish before commit or change a committed admission to
+an apparent rejection because SQS is unavailable. A lost send acknowledgment may
+duplicate messages but cannot create another logical run or provider attempt.
+
+The dispatcher claims eligible rows with `FOR UPDATE SKIP LOCKED` and a short
+dispatch lease separate from the worker's execution lease. Record enqueue success
+and a bounded `redeliver_after` time; sending is not completion. Immediate work
+uses `DelaySeconds=0`. Future work within the SQS 900-second limit uses
+`ceil(max(0, due_at - now))`, so a normal ten-minute poll uses 600 seconds. Work
+outside that window remains durable until the relay can enqueue it; SQL `due_at`
+is authoritative. Gateway, worker and relay identities need `sqs:SendMessage` only
+on the module's queue. No public caller gets queue credentials or a queue selector.
 
 The execution Lambda re-reads and claims SQL state. SQS is transport, not truth.
 Use partial batch failure reporting, small batches and visibility timeout greater
 than invocation timeout plus bounded request margin. Acknowledge only after a
-durable terminal or next-work transaction; stale fences cannot commit. Delays up
-to SQS's limit may accelerate delivery, but SQL `due_at` and repair remain the
-authoritative schedule for longer polls. No Lambda sleeps awaiting provider work.
+durable terminal or next-work transaction; stale fences cannot commit. An early
+message cannot execute before `due_at`: retain owed work and reschedule its wakeup.
+Messages for completed or superseded work are harmless. No Lambda sleeps awaiting
+provider work. Fast dispatch and repair must use the same deduplication/lease rules.
 
 A repair Lambda, invoked once per minute using the existing EventBridge pattern
 (`modules/agent-factory/webhook-ingress/infra/task-recovery.tf:1`), scans due/unleased
-work and expired leases, including rows whose messages were acknowledged, lost or
-dead-lettered. It retries transient repair errors on the next tick. DLQ alarms
-and bounded re-drive retain the work identity; poison work becomes explicit
+work, unsent work within the message-delay window and expired leases, including
+rows whose messages were acknowledged, lost or
+dead-lettered. Respect `redeliver_after` for already-enqueued work; do not send every
+pending poll on every sweep. Set that bound from due time plus queue visibility and
+processing margin, and reclaim abandoned dispatch claims. The sweep is recovery,
+not the normal start path or the provider polling interval. It can enqueue a due
+deadline/recovery check; it never calls Security Agent itself. It retries transient
+repair errors on the next tick. DLQ alarms and bounded re-drive retain the work
+identity; poison work becomes explicit
 `blocked` with an operator action, not an infinite retry loop. Fair per-tenant
 batching and configuration concurrency ceilings prevent one stuck run monopolizing
 workers. Index `due_at`, lease expiry and incomplete status; measure oldest owed work.
@@ -395,6 +427,110 @@ and attempt time/input identity. Ambiguous or unavailable enumeration stays
 Do not claim exactly-once provider execution where provider APIs cannot prove it.
 `retry` is allowed only after definitive no-effect/failure classification and
 fresh authority/budget; `reconcile` never blindly calls start again.
+
+## Polling and assessment monitoring
+
+Security assessments can take hours. By default, once a native job ID is recorded,
+schedule the first status check 600 seconds later; after each completed check,
+schedule the next one 600 seconds later while the native job remains active. Use
+the pinned interval when an authorized override exists. Each check is a
+short invocation of the same execution Lambda, using the same run/native job ID.
+SQL work is committed before its delayed SQS message is published. On `COMPLETED`,
+queue result collection immediately; retain failure/stop evidence for other terminal
+outcomes. Polling does not create a new run;
+a periodic assessment trigger creates a separate run each time it fires.
+
+`ConfigurationInput.monitoring` holds optional `MonitoringPolicy` overrides:
+
+| Field | Default and validation | Meaning |
+|---|---|---|
+| `poll_interval_seconds` | 600; integer 60–900, subject to service policy | Delay between normal provider status checks. Ten minutes is the Security default. |
+| `poll_grace_seconds` | 300; integer 60–900 | Lateness tolerance after the scheduled check, used to flag monitoring overdue. |
+| `stall_after_seconds` | Absent: inactivity alerts disabled; if supplied, 600–86400 and at least twice the polling interval | Opt-in advisory threshold for lack of observed progress; never an automatic failure or restart rule. |
+
+These are ADP policy defaults, not AWS timing or heartbeat guarantees.
+SA03 applies defaults on save/refresh, persists the effective values in the config
+version/hash and checks cross-field constraints. SA05 pins them as
+`Admission.monitoring_policy` (`EffectiveMonitoringPolicy`); JSON Schema defaults
+alone do not populate fields. The existing `limits.deadline_seconds` and
+`limits.max_polls` bound total work independently. Admission rejects an enabled
+stall threshold beyond the run deadline. No universal duration proves a stall;
+SA07/SA08 qualify thresholds per capability/workload before recommending them.
+
+Schedule work at the earlier of next poll and deadline. A deadline wakeup expires
+local work and performs only authorized cancellation/reconciliation, rather than
+starting another ordinary poll cycle. Poll count exhaustion also expires the local
+run with an explicit limit reason and stops normal polling; retain unresolved
+provider state for authorized reconciliation. Current cancel/disable/revocation requests
+fence old work and dispatch immediately, even while a delayed poll is queued.
+Count each job-status API attempt, including failures/retries, against `max_polls`;
+task-detail pagination has separate bounded adapter limits. Read failures retry
+after the polling interval or longer provider backoff, subject to the deadline.
+They do not manufacture a native failure or replay a submission.
+
+### Verified AWS observation contract
+
+Checked 2026-10-25 against official API documentation and the
+[botocore 1.43.114 service model](https://github.com/boto/botocore/blob/1.43.114/botocore/data/securityagent/2025-09-06/service-2.json)
+(API `2025-09-06`, SHA-256 `f516c07bdbfe72583c21c1a421bd760319157dea26446b33bb3f61bb8c028fcb`).
+This is static contract evidence; cadence/population still needs live qualification.
+
+| Read | Documented signals used by the adapter |
+|---|---|
+| [BatchGetCodeReviewJobs](https://docs.aws.amazon.com/securityagent/latest/APIReference/API_BatchGetCodeReviewJobs.html) | Job `status`, `createdAt`/`updatedAt`, `steps` with names/status/update times, `errorInformation`, execution context and log configuration. Static-only review uses the supported preflight/static-analysis/finalizing phases; never enable validation/remediation to obtain extra signals. |
+| [BatchGetThreatModelJobs](https://docs.aws.amazon.com/securityagent/latest/APIReference/API_BatchGetThreatModelJobs.html) | Job `status`, `createdAt`/`updatedAt`, `executionStartTime`/`executionEndTime` and `errorInformation`. The job shape does not expose the code-review `steps` array. |
+| [ListCodeReviewJobTasks](https://docs.aws.amazon.com/securityagent/latest/APIReference/API_ListCodeReviewJobTasks.html) and [ListThreatModelJobTasks](https://docs.aws.amazon.com/securityagent/latest/APIReference/API_ListThreatModelJobTasks.html), with corresponding batch-get task APIs | Explicit job-scoped, paginated task execution status/update times and available diagnostic log references. Task states include `IN_PROGRESS`, `ABORTED`, `COMPLETED`, `INTERNAL_ERROR`, `FAILED`. Task availability in each mode must be qualified. |
+
+Both job APIs use `IN_PROGRESS`, `STOPPING`, `STOPPED`, `FAILED`, `COMPLETED`.
+`errorInformation` can carry code/message; documented codes include `CLIENT_ERROR`,
+`INTERNAL_ERROR`, `STOPPED_BY_USER`. Fields are optional: missing timestamps/tasks
+are unavailable data, not proof of a stall. No heartbeat cadence, percent-complete
+guarantee or authoritative stuck status was found in these contracts. `updatedAt`
+is a record update time, not a guaranteed heartbeat. Code review's documented
+`maxTaskHours` concerns cumulative billable task hours, not elapsed wall-clock time.
+
+SA07/SA08 `observe` returns `ProviderObservation` through `AdapterOutcome`:
+native identity/status, local observation time, available provider timestamps,
+phase/task summary, redacted error and scoped details artifact. Use explicit job
+filters and bounded pagination; mark coverage partial/unavailable when incomplete.
+Raw provider messages/log handles belong in authorized diagnostic artifacts and
+must pass the existing redaction/source-visibility rules before any public display.
+
+SA06 persists the observation/audit event and next work atomically, and projects
+`Run.monitoring` (`RunMonitoring`) to every client. Store poll attempts/errors,
+last attempt, last successful read, next check, last observed progress and the
+latest native observation separately. A successful unchanged read refreshes
+monitoring freshness without claiming progress. Progress fingerprints use stable
+job/phase/task identities and actual status/completion changes from comparable
+complete snapshots; exclude local poll timestamps and general metadata changes.
+Set `progress_baseline_at` at the first complete observation; advance
+`last_progress_at` only for an observed change. Partial/unavailable snapshots
+yield progress unknown and reset the inactivity comparison baseline; they cannot
+establish a stall. Task details stay in bounded artifacts; counts alone are not a
+percentage because the task population may grow during a run.
+
+The following outcome transitions apply to active assessments. Late observations
+after local termination append native evidence without overwriting the protected
+local terminal outcome.
+
+| Observation | Classification and action |
+|---|---|
+| AWS job `FAILED` | Native failure: provider state `failed`, run `failed`, retain reason/evidence. An individual failed task alone does not fail the entire assessment. |
+| AWS job `COMPLETED` | Provider completed; collect results immediately. ADP success/partial still depends on complete result collection. |
+| AWS job `STOPPED` | Provider stopped; local cancelled only for a corresponding cancel intent, expired for a local limit, otherwise failed with a stop reason. Never infer success. |
+| AWS `IN_PROGRESS`/`STOPPING` with fresh reads | Continue bounded observation; `STOPPING` is not confirmed cancellation. |
+| Missing job, unknown status or failed status request | Native outcome unknown/monitoring degraded; retain last known observation, retry/reconcile within bounds, never start a replacement job. |
+| Check not successfully completed by scheduled time plus grace | Monitoring overdue (or degraded if a read failed); recover the poll work without declaring the provider failed. |
+| At least two fresh complete reads show no progress across an explicitly enabled threshold, measured from the later of baseline/last progress | Progress `suspected_stalled`; advisory only. New progress clears it; normal deadline/cancel policy remains authoritative. |
+| Expired worker lease | Recover the same work with a new fence. A worker crash is not a provider failure. |
+
+`RunMonitoring.state` describes observation freshness; `progress_state` describes
+progress evidence; neither replaces run/provider state. Before the first poll it
+is `not_started`; a fresh successful read is `current`, read failure is `degraded`,
+missed due time is `overdue`, and ended normal monitoring is `finished`. Keep the
+last observation and any unresolved remote state visible after local expiry.
+Use structured alerts for overdue/degraded monitoring, suspected stalls and owed
+work age. A suspected stall never authorizes another paid job or resource cleanup.
 
 ## Delegation, visibility and credential transport
 

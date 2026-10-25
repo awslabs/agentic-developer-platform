@@ -160,7 +160,7 @@ references; errors are structured and contain no credentials or raw provider log
 | `materialize_inputs(run, attempt, source_client)` | `Run` with admitted `SourceSnapshot` receipts, `WorkerAttempt` and the pinned source client above | Verified source bytes and sealed `Manifest`/artifact refs; no repinning or provider start. |
 | `submit(run, manifest, attempt, session)` | `Run`, `Manifest`, durable attempt/fence | Native job ref or definitive_failure/outcome_unknown; static-mode constants enforced. |
 | `reconcile_submit(run, attempt, session)` | Original attempt/source hash/token | Unique native identity or unknown; never new start. |
-| `observe(run, session)` | Persisted native identity and scoped session | Current native state, next due time, deadline/cancel support. |
+| `observe(run, session)` | Persisted native identity, pinned monitoring policy and scoped session | `AdapterOutcome.observation: ProviderObservation` on a successful job read, available phase/task progress, redacted error and bounded diagnostics. Missing/unknown native status is explicit unknown; failed reads never fabricate progress or provider failure. |
 | `collect(run, manifest, session)` | Exact completed native job | `Result`, paginated `Finding` artifacts and completeness/validation/cost. |
 | `cancel(run, session)` | Cancel intent and current authorization | Native stopped proof or unsupported/unknown; local cancellation is not proof. |
 | `cleanup_owned(binding, intent, attempt, session)` | Pinned `Binding`, `SetupIntent` with owned-resource receipt, `WorkerAttempt` and current cleanup grant | Native absence or retained failed work; linked/customer resources untouched. |
@@ -170,3 +170,31 @@ The SQL work row contains the authoritative entity/step/scope/attempt reference;
 worker re-reads it and acquires a lease fence. No credential or source bytes in
 the queue. Additive envelope changes require backward-compatible consumers;
 breaking changes require a new queue schema and a drain/dual-reader rollout.
+
+## Dispatch and observation handoff
+
+SA06 supplies `dispatch_committed_work(work_id, generation)` as the common internal
+dispatcher used by SA05 admission, SA04 setup/control and worker transitions.
+Call only after committing run/receipt/work. Send immediately for due work and use
+an SQS standard-queue message delay for future work (600 seconds for normal
+Security polling). A bounded send failure leaves SQL work recoverable and preserves
+the API's durable 202 receipt. Delivery is not completion. The one-minute
+EventBridge relay repairs owed work; it does not poll every native job each minute.
+SA15 grants the gateway/worker/relay identities queue-specific send permissions.
+
+`MonitoringPolicy` is user configuration; `EffectiveMonitoringPolicy` has defaults
+resolved by SA03 and is pinned at admission. `ProviderObservation` is the bounded
+adapter result; `RunMonitoring` is SA06's persisted client projection. Generic
+health/outcome types stay in L5; SA07/SA08 map the AWS statuses documented in
+[the monitoring architecture](../../docs/architecture.md#polling-and-assessment-monitoring).
+The job's `error` and a failed read's `last_poll_error` are separate facts.
+
+Complete observation snapshots compare stable native job/phase/task identities
+and status changes. Persist large paginated task details and diagnostic references
+in the authorized `details_ref` artifact. A partial/absent snapshot cannot establish
+inactivity. Native timestamps are evidence with no guaranteed update cadence;
+`progress_fingerprint` excludes the local read timestamp and unrelated metadata.
+SDK response optionality and unknown future statuses must survive normalization.
+Increment the poll-attempt counter before the API call; record read errors when
+known and observation/next-work together after the call. Expired leases recover
+the same work, never a new assessment; a crashed read is not provider failure.

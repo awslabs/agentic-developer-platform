@@ -27,6 +27,8 @@ publication evidence is recorded after the design commit is published.
 | Product source metadata mistaken for content | SA02 implements the proposed pinned-content API/connector boundary; SA05 stores receipts and SA06/SA07/SA08 verify exact bytes and manifests. |
 | Setup adapter only receives status projection | SA04 persists `SetupIntent`; SA06 passes it with pinned config/binding, current attempt and verified authority. |
 | MCP edits lack an obtainable conditional token | SA14 copies HTTP ETag into the typed JSON/text reply envelope; SA12/SA13 share the token and explicit stale-edit behavior. |
+| Ten-minute polling could delay new runs | SA05/SA06 publish immediately after commit; SQS delay applies to future polls. The one-minute EventBridge sweep is recovery only. |
+| A timestamp was treated as a heartbeat | SA07/SA08 preserve available AWS phases/tasks/errors with coverage; SA06 distinguishes poll freshness, suspected stalls, provider failure and runtime limits. |
 
 ## Acceptance coverage
 
@@ -165,3 +167,35 @@ Security's parent #8150 and L5's parent #5411 were read back independently.
 [Updated publication receipts](issue-alignment.json) retain before/after body hashes.
 The original checkpoint above remains historical evidence; these are substantive
 contract corrections and still require normal design review.
+
+## Dispatch and monitoring refinement — 2026-10-25
+
+The canonical design now specifies immediate post-commit SQS publication for new
+runs and control work, a default 600-second delay for provider status checks, and
+a separate one-minute recovery sweep. It retains owed work after failed sends and
+uses due times, dispatch/execution leases and idempotency to recover safely.
+
+AWS API documentation and the pinned botocore 1.43.114 service model establish
+job status, error, phase/task and timestamp availability. The architecture links
+those sources and records their limits: optional fields and no promised heartbeat
+cadence. Observation snapshots preserve native failures separately from poll
+errors, progress uncertainty, advisory stalls and local deadline expiry.
+
+`MonitoringPolicy`, `EffectiveMonitoringPolicy`, `ProviderObservation` and
+`RunMonitoring` align configuration, admission, adapters and all client schemas.
+The policy defaults are 600-second polling and 300-second lateness grace; inactivity
+advisories require an explicit threshold. Cross-field constraints and actual
+dispatch/timing/provider behavior remain implementation checks owned in the backlog.
+
+Offline contract checks include independent fixtures for resolved/default policy,
+invalid bounds, optional/unknown/partial AWS observations and a failed poll retaining
+the last known running job. These fixtures check interface shape and separation;
+they do not claim a deployed dispatcher or live heartbeat qualification. The
+publication checkpoint and issue alignment receipts identify the governing revision.
+
+Validation for this refinement passes: 74 schemas, 29 API/MCP operation mappings,
+nine schema fixtures, 15 specification scenarios, 15 independent contract regression
+checks and 41 local links. Pinned-tree inventory regeneration and the public-data
+scans also pass. The prepared 18 issue bodies preserve acceptance/scenario IDs,
+original Validation sections and the 8 KiB limit; publication readback is recorded
+after the new design commit is pushed.

@@ -1,4 +1,4 @@
-"""Independent regression examples for the four design review findings.
+"""Independent examples for contract review and asynchronous monitoring.
 
 These exercise schemas and transport examples, not deployed handlers/providers.
 Semantic authorization, retention and stale-write enforcement remain host tests.
@@ -19,6 +19,7 @@ RECORD = {
     "record_id": "repository-example", "record_revision": "a" * 40,
 }
 DOCUMENT = {**RECORD, "record_type": "document", "record_id": "architecture-example", "record_revision": "doc-version-1"}
+JOB = {**RECORD, "record_type": "code_review_job", "record_id": "job-example", "record_revision": "job-version-1"}
 SCOPE = {
     "tenant_id": "example-team", "product_id": "product-example", "project_id": "project-example",
     "relationship_revision": "relationship-1", "owner_id": "owner-example", "visibility": "only_me",
@@ -173,6 +174,49 @@ class ReviewContractChecks(unittest.TestCase):
         self.tool_valid("listTriage", "output", {"data": {"items": []}, "http_status": 200, "etag": '"empty-triage-head"'})
         self.tool_valid("listTriage", "output", {"data": {"items": []}, "http_status": 200}, False)
         self.tool_valid("refreshConfiguration", "input", {"product_id": "product-example", "project_id": "project-example", "service_id": "security", "input": {"profile_ref": RECORD}, "idempotency_key": "refresh-example"}, False)
+
+    def test_monitoring_defaults_require_resolution_before_admission(self):
+        self.valid("MonitoringPolicy", {})
+        self.valid("EffectiveMonitoringPolicy", {}, False)
+        effective = {"poll_interval_seconds": 600, "poll_grace_seconds": 300}
+        self.valid("EffectiveMonitoringPolicy", effective)
+        self.valid("ConfigurationInput", {**SETTINGS, "monitoring": effective})
+        properties = self.schema["$defs"]["MonitoringPolicy"]["properties"]
+        self.assertEqual(properties["poll_interval_seconds"]["default"], 600)
+        self.assertEqual(properties["poll_grace_seconds"]["default"], 300)
+        self.assertNotIn("default", properties["stall_after_seconds"])
+
+    def test_monitoring_configuration_is_bounded(self):
+        self.valid("MonitoringPolicy", {"poll_interval_seconds": 600, "stall_after_seconds": 7200})
+        for value in (0, 901, 600.5):
+            self.valid("MonitoringPolicy", {"poll_interval_seconds": value}, False)
+        self.valid("MonitoringPolicy", {"poll_grace_seconds": 0}, False)
+        self.valid("MonitoringPolicy", {"stall_after_seconds": 86401}, False)
+        self.valid("MonitoringPolicy", {"restart_stalled_job": True}, False)
+
+    def test_optional_provider_fields_and_unknown_status_survive_observation(self):
+        observation = {"observed_at": "2026-01-01T00:10:00Z", "native_job_ref": JOB,
+                       "native_status": "IN_PROGRESS", "outcome": "running", "progress_coverage": "unavailable"}
+        self.valid("ProviderObservation", observation)
+        self.valid("ProviderObservation", {**observation, "native_status": "FUTURE_PROVIDER_STATE", "outcome": "unknown"})
+        partial = {**observation, "progress_coverage": "partial",
+                   "phases": [{"name": "STATIC_ANALYSIS", "native_status": "IN_PROGRESS"}],
+                   "tasks": {"running": 3, "completed": 2, "failed": 1, "stopped": 0, "unknown": 0}}
+        self.valid("ProviderObservation", partial)
+        self.valid("ProviderObservation", {**partial, "heartbeat_at": "2026-01-01T00:10:00Z"}, False)
+
+    def test_failed_poll_and_native_failure_are_separate_records(self):
+        running = {"observed_at": "2026-01-01T00:10:00Z", "native_job_ref": JOB,
+                   "native_status": "IN_PROGRESS", "outcome": "running", "progress_coverage": "unavailable"}
+        monitoring = {"state": "degraded", "progress_state": "unknown", "poll_attempts": 2,
+                      "consecutive_poll_errors": 1, "last_successful_poll_at": "2026-01-01T00:10:00Z",
+                      "last_poll_attempt_at": "2026-01-01T00:20:00Z", "next_poll_at": "2026-01-01T00:30:00Z",
+                      "last_poll_error": {"code": "transport_timeout"}, "latest_observation": running}
+        self.valid("RunMonitoring", monitoring)
+        failed = {**running, "native_status": "FAILED", "outcome": "failed", "error": {"code": "CLIENT_ERROR", "message": "Example source access failure"}}
+        self.valid("ProviderObservation", failed)
+        self.valid("RunMonitoring", {**monitoring, "state": "failed"}, False)
+        self.assertIn("failed", self.schema["$defs"]["Run"]["properties"]["provider_state"]["enum"])
 
 
 if __name__ == "__main__":

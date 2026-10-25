@@ -24,6 +24,14 @@ consume `SetupIntent`, not the public `Operation` status projection. MCP tools
 declare success `outputSchema` envelopes with `data`, `http_status` and the exact
 HTTP `etag` where applicable; clients must preserve the quoted token on edits.
 
+Monitoring follows the [shared timing and observation contract](../../docs/architecture.md#polling-and-assessment-monitoring).
+New work is published immediately after its SQL commit; normal Security status
+checks use a 600-second SQS delay. `MonitoringPolicy` defaults are resolved into
+`EffectiveMonitoringPolicy` at admission. `ProviderObservation` carries available
+native progress/error evidence and `RunMonitoring` keeps freshness separate from
+suspected stalls and run outcome. Neither schema validation nor a provider's
+record-update timestamp establishes a heartbeat guarantee.
+
 Reproduce from repository root with Python 3.12+ and `jsonschema`, `PyYAML`,
 `openapi-spec-validator` installed in an isolated environment:
 
