@@ -129,7 +129,15 @@ async def retire_run_product(db: AsyncSession, manifest: dict) -> dict:
             or guidance_starting_point
             or (manifest.get("scope") is not None and body.get("name") == f"eval-product-{run_id}-scope")
         )
-        and (not connected_scope or body.get("name") == f"eval-product-{run_id}-scope")
+        and (
+            not connected_scope
+            # Issue #8250: the B03 connected-scope browser case owns the plain
+            # run-named Product because the reviewed V01 create guard accepts a
+            # fixed set of case suffixes and "-scope" is not one of them. Accept
+            # the plain name and the legacy "-scope" name, and nothing else, so
+            # the exact-scope ownership check stays as narrow as before.
+            or body.get("name") in (f"eval-product-{run_id}", f"eval-product-{run_id}-scope")
+        )
         and body.get("starting_point") == "idea"
         and body.get("project") == {"mode": "create"}
         and create.request_hash == hashlib.sha256(json.dumps(body, sort_keys=True, separators=(",", ":")).encode()).hexdigest(),
