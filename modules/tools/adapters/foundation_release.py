@@ -455,7 +455,7 @@ class FoundationCheck(Deployment):
             ),
         )
         build_id = started["build"]["id"]
-        finished = False
+        finished = terminal = False
         try:
             for _ in range(120):
                 self.guard()
@@ -464,12 +464,18 @@ class FoundationCheck(Deployment):
                     finished = True
                     break
                 if build.get("buildStatus") != "IN_PROGRESS":
+                    # A terminal build keeps its retained record; explain it before refusing.
+                    terminal = True
                     self.diagnose(build, work)
                     require(False, "foundation_build_failed")
                 time.sleep(10)
+            if not finished:
+                # An exhausted wait is equally recoverable only when it is explained.
+                self.diagnose(build, work)
             require(finished, "foundation_build_timeout")
         finally:
-            if not finished and re.fullmatch(re.escape(self.project) + r":[0-9a-f-]{36}", build_id):
+            # Stopping an already terminal build would mask the typed refusal above.
+            if not finished and not terminal and re.fullmatch(re.escape(self.project) + r":[0-9a-f-]{36}", build_id):
                 self.aws("codebuild", "stop-build", "--id", build_id)
         report = self.result(
             build, {"key": key, "version": uploaded["VersionId"], "checksum": checksum}, work, expected
