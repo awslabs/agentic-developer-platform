@@ -11,6 +11,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from tests.e2e.product_onboarding.product_completion_regression import (
     engine_identity,
+    engine_workflow,
     guard_engine,
 )
 
@@ -51,7 +52,7 @@ def authorize_engine(environment, destination, *, opener=None):
         or not gateway.hostname
         or gateway.username
         or gateway.password
-        or gateway.path not in ("", "/")
+        or gateway.path not in ("", "/", "/api", "/api/")
         or gateway.query
         or gateway.fragment
         or oidc.scheme != "https"
@@ -98,13 +99,15 @@ def authorize_engine(environment, destination, *, opener=None):
     result = _response(
         opener,
         Request(
-            environment["ADP_GATEWAY_BASE_URL"].rstrip("/") + CHECK_PATH,
+            environment["ADP_GATEWAY_BASE_URL"].rstrip("/")
+            + ("" if gateway.path.rstrip("/") == "/api" else "/api")
+            + CHECK_PATH,
             data=json.dumps(
                 {
                     "correlation": environment["ADP_CORRELATION"],
                     "source_revision": environment["ADP_SOURCE_REVISION"],
                     "dispatch_revision": environment["ADP_DEFINITION_REVISION"],
-                    "workflow": "product-profile-regression.yml",
+                    "workflow": engine_workflow(environment) + ".yml",
                     "role_arn": role,
                     "mutation_role_arn": mutation_role,
                     "contract_digest": environment["ADP_CONTRACT_DIGEST"],
@@ -131,5 +134,5 @@ if __name__ == "__main__":
     authorize_engine(
         os.environ,
         os.environ["RUNNER_TEMP"]
-        + "/product-profile-regression/engine-authorization.json",
+        + "/" + engine_workflow(os.environ) + "/engine-authorization.json",
     )

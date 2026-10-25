@@ -8,6 +8,7 @@ from urllib.parse import quote
 import pytest
 
 from tests.e2e.chat.helpers import inject_tokens_and_navigate
+from tests.e2e.new_ui.product_navigation import open_product_section
 from tests.e2e.new_ui.product_release import check_served_assets
 
 
@@ -102,6 +103,7 @@ def test_scope_isolation(page, base_url, deployed_features, product_scope_fixtur
             page.get_by_label("Delivery scope").select_option(scope["project_id"])
             page.wait_for_url(base_url + route, timeout=30_000)
         expect(page.get_by_role("heading", name=fixture["product_name"])).to_be_visible()
+        open_product_section(page, "Environments & delivery")
         expect(page.get_by_label("Project name")).to_have_value(scope["name"])
         expect(page.get_by_label("Delivery scope")).to_have_value(scope["project_id"])
         response = product_provider.request.get(base_url + "/api/v1" + route,
@@ -115,7 +117,10 @@ def test_scope_isolation(page, base_url, deployed_features, product_scope_fixtur
 
 @pytest.mark.preview_on
 def test_scope_denials_api(base_url, deployed_features, product_scope_fixture, product_scope_editor, product_provider, product_scope_case):
-    from tests.e2e.new_ui.test_product_profile import assert_denied_read, assert_revoked_read
+    from tests.e2e.new_ui.test_product_profile import (
+        assert_denied_read,
+        assert_revoked_read,
+    )
 
     assert deployed_features.get("product_profile") is True
     fixture = product_scope_fixture
@@ -201,7 +206,10 @@ def test_scope_denials_api(base_url, deployed_features, product_scope_fixture, p
 def test_scope_denials(page, base_url, deployed_features, product_scope_fixture, product_scope_editor, product_provider, product_scope_case):
     from playwright.sync_api import expect
 
-    from tests.e2e.new_ui.test_product_profile import assert_denied_read, assert_revoked_read
+    from tests.e2e.new_ui.test_product_profile import (
+        assert_denied_read,
+        assert_revoked_read,
+    )
 
     assert deployed_features.get("product_profile") is True
     fixture = product_scope_fixture

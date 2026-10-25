@@ -38,6 +38,8 @@ on:
 
 permissions:
   contents: read
+  actions: read
+  id-token: write
 
 concurrency:
   group: product-profile-release-dev
@@ -48,6 +50,7 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: arc-runner-org
     timeout-minutes: 20
+    environment: adp-gateway-deploy-dev
     outputs:
       manifest_sha256: ${{ steps.manifest.outputs.manifest_sha256 }}
       release_id: ${{ steps.manifest.outputs.release_id }}
@@ -60,6 +63,14 @@ jobs:
       PRODUCT_SUITE: ${{ inputs.suite }}
       PRODUCT_MAX_PARALLEL: ${{ inputs.max_parallel }}
       GITHUB_WORKFLOW_SHA: ${{ github.workflow_sha }}
+      ADP_GATEWAY_BASE_URL: ${{ vars.ADP_FOUNDATION_GATEWAY_URL }}
+      PRODUCT_DELIVERY_ROLE_ARN: ${{ vars.ADP_FOUNDATION_CONNECTION_ROLE_ARN }}
+      PRODUCT_MUTATION_ROLE_ARN: ${{ vars.ADP_DEPLOY_ROLE_ARN }}
+      PRODUCT_ACCEPTED_CONTRACT_JSON: ${{ vars.PRODUCT_PROFILE_RELEASE_CONTRACT }}
+      PRODUCT_TARGET_REGION: ${{ vars.ADP_DEPLOY_REGION }}
+      ADP_RUNTIME_PROOF_INVOKE_URL: ${{ vars.PRODUCT_PROFILE_RUNTIME_PROOF_URL }}
+      GH_TOKEN: ${{ github.token }}
+      PYTHONPATH: ${{ github.workspace }}/modules/gateway
     steps:
       - uses: actions/checkout@v7
         with:
@@ -69,20 +80,46 @@ jobs:
       - name: Refuse a stale or unapproved source
         run: |
           set -euo pipefail
+          export ADP_CHECKOUT_REVISION="$(git rev-parse HEAD)"
+          echo "ADP_CHECKOUT_REVISION=$ADP_CHECKOUT_REVISION" >> "$GITHUB_ENV"
           python3 -c 'import os; from tests.e2e.product_onboarding.product_completion_release import release_identity; release_identity(os.environ)'
-          # The full-history checkout already mirrored every branch and then
-          # dropped its credentials, so compare the pinned source against the
-          # observed main head locally instead of refetching unauthenticated.
-          main_head="$(git rev-parse --verify refs/remotes/origin/main)"
-          pinned="$(git rev-parse HEAD)"
-          if [ "$pinned" != "$main_head" ]; then
-            echo "::error::Pinned source $pinned is not the reviewed main head $main_head"
-            exit 1
-          fi
-      - name: Choose matching artifacts for reuse
+          # Full checkout already has main. Independent merges may advance it
+          # while a pinned release waits, without changing the approved source.
+          git merge-base --is-ancestor "$ADP_CHECKOUT_REVISION" refs/remotes/origin/main
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - name: Install pinned gateway contract dependencies
+        run: python -m pip install ./modules/gateway
+      - name: Verify source and authenticated engine ownership
         run: |
           set -euo pipefail
           mkdir -m 700 "$RUNNER_TEMP/product-profile-release"
+          python3 -m tests.e2e.product_onboarding.product_completion_authorization
+          python3 -m tests.e2e.product_onboarding.product_completion_context
+      - name: Retain provider-owned attempt context
+        uses: actions/upload-artifact@v4
+        with:
+          name: adp-deployment-context-product-profile-release.yml-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/product-profile-release/deployment-context.json
+          if-no-files-found: error
+          retention-days: 90
+      - name: Establish trusted deployment identity
+        uses: ./.github/actions/trusted-deployment
+        with:
+          role_arn: ${{ vars.ADP_DEPLOY_ROLE_ARN }}
+          region: ${{ vars.ADP_DEPLOY_REGION }}
+      - name: Resolve the authorized target
+        run: |
+          set -euo pipefail
+          account="$(aws sts get-caller-identity --query Account --output text)"
+          test "$account" = "$(cut -d: -f5 <<< "$PRODUCT_MUTATION_ROLE_ARN")"
+          echo "ACCOUNT_ID=$account" >> "$GITHUB_ENV"
+      - name: Observe matching Actions deployments and installed CLI
+        run: python3 -m tests.e2e.product_onboarding.product_completion_observe
+      - name: Choose matching artifacts for reuse
+        run: |
+          set -euo pipefail
           python3 -m tests.e2e.product_onboarding.product_completion_release \
             --desired "$RUNNER_TEMP/product-profile-release/desired.json" \
             --current "$RUNNER_TEMP/product-profile-release/current.json" \
@@ -97,10 +134,28 @@ jobs:
             --plan "$RUNNER_TEMP/product-profile-release/plan.json" \
             --receipts "$RUNNER_TEMP/product-profile-release/component-receipts.json" \
             --output "$RUNNER_TEMP/product-profile-release/manifest.json"
+      - name: Publish verified version-2 delivery receipt
+        run: python3 -m tests.e2e.product_onboarding.product_completion_release_delivery
       - name: Retain immutable shared manifest
         uses: actions/upload-artifact@v4
         with:
           name: product-profile-release-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/product-profile-release/manifest.json
+          if-no-files-found: error
+          retention-days: 90
+      - name: Retain verified delivery receipt and observations
+        uses: actions/upload-artifact@v4
+        with:
+          name: delivery-evidence-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/product-profile-release/delivery.json
+          if-no-files-found: error
+          retention-days: 90
+      - name: Retain component observations
+        uses: actions/upload-artifact@v4
+        with:
+          name: product-profile-observations-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/product-profile-release/manifest.json
+            ${{ runner.temp }}/product-profile-release/evidence/
           if-no-files-found: error
           retention-days: 90

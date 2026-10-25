@@ -1,21 +1,32 @@
 """Protected browser fixtures using durable ownership and the V01 retirement API."""
 
-from contextlib import contextmanager
-from copy import deepcopy
-from functools import partial
 import hashlib
 import json
 import os
-from pathlib import Path
 import re
+from contextlib import contextmanager
+from copy import deepcopy
+from functools import partial
+from pathlib import Path
 from urllib.parse import quote
 from uuid import uuid4
 
 from tests.e2e.chat.helpers import TestCredentials, get_cognito_tokens
-from tests.e2e.new_ui.product_fixture_bootstrap import preflight, preflight_b03, read_configuration
-from tests.e2e.new_ui.product_fixture_ports import Membership, ProtectedRetirement, checked_json
+from tests.e2e.new_ui.product_fixture_bootstrap import (
+    preflight,
+    preflight_b03,
+    read_configuration,
+)
+from tests.e2e.new_ui.product_fixture_ports import (
+    Membership,
+    ProtectedRetirement,
+    checked_json,
+)
 from tests.e2e.new_ui.product_fixture_state import BrowserRunState, FixtureStore
-from tests.e2e.new_ui.product_live_release import selection_from_environment, verified_frontend_release
+from tests.e2e.new_ui.product_live_release import (
+    selection_from_environment,
+    verified_frontend_release,
+)
 from tests.e2e.new_ui.product_recovery import ProductRun
 from tests.e2e.new_ui.product_release import check_served_assets
 from tests.e2e.product_onboarding.product_v02_record import private_json
@@ -178,6 +189,7 @@ class BrowserFixtureProvider:
         scope = self.state.document.get("scope", {})
         if scope.get("cleanup_pending"):
             from tests.e2e.product_onboarding.product_v04_history import restore_history
+
             from .product_scope_cleanup import prepare_scope_retirement
 
             restore_history(self)
@@ -294,9 +306,13 @@ def pairing_differences(artifact, expected):
 
 
 def deployment_context(selection, frontend, config, session, request, base_url, directory, *, onboarding_enabled=False):
-    from modules.gateway.deployment_evidence.store import EvidenceStore
     from src.orchestration.deployment_runtime_contract import ReleaseArtifact
-    from src.orchestration.deployment_runtime_reader import KubernetesRuntime, PilotRuntimeReader
+    from src.orchestration.deployment_runtime_reader import (
+        KubernetesRuntime,
+        PilotRuntimeReader,
+    )
+
+    from modules.gateway.deployment_evidence.store import EvidenceStore
 
     selected = config["backend_release"]
     source = selection["source_revision"]
@@ -321,7 +337,7 @@ def deployment_context(selection, frontend, config, session, request, base_url, 
         )
     payload, digest, reference = signed
     artifact = ReleaseArtifact.model_validate_json(payload)
-    expected = {"source_revision": source, "component": "gateway-backend", "account_id": frontend["release"]["account_id"],
+    expected = {"component": "gateway-backend", "account_id": frontend["release"]["account_id"],
                 "region": selection["region"], "run_id": selected["run_id"], "run_attempt": selected["attempt"],
                 "workflow_revision": selected["workflow_revision"], "repository_id": selection["repository_id"],
                 "workflow_path": ".github/workflows/gateway-deploy.yml", "product_profile_enabled": True,
@@ -332,6 +348,11 @@ def deployment_context(selection, frontend, config, session, request, base_url, 
             "Product backend release differs from the selected fixture source: " + identity
             + f", while this run selected source {source}; differing fields: " + "; ".join(differences)
         )
+    from tests.e2e.product_onboarding.product_completion_observe import (
+        compatible_source,
+    )
+
+    compatible_source(artifact.source_revision, source, "gateway-backend")
     cluster, namespace = artifact.resource_id.split("/")
     description = session.client("eks").describe_cluster(name=cluster)["cluster"]
     reader = PilotRuntimeReader(kubernetes=partial(KubernetesRuntime, proof_invoke_url=config["internal_invoke_url"]))
@@ -351,7 +372,9 @@ def deployment_context(selection, frontend, config, session, request, base_url, 
     }
     return {"plan_revision": config["plan_revision"], "identities": identities,
             "deployment": {"receipt_ref": reference, "observation_ref": observation_ref,
-            "observed": {**identities, "product_profile_enabled": observed.product_profile_enabled,
+            "observed": {**identities, "api_source_revision": artifact.source_revision,
+                         "frontend_source_revision": frontend["release"]["source_revision"],
+                         "product_profile_enabled": observed.product_profile_enabled,
                          "product_onboarding_enabled": observed.product_onboarding_enabled}},
             "cli": {"status": "artifact_only", "artifact_kind": "command-manifest", "source_revision": source,
                     "cli_checksum": observed.cli_manifest_sha256, "artifact_ref": reference}}
@@ -432,6 +455,7 @@ def build_provider(environment, base_url, request, control, *, recovery_run_id=N
 
 def main():
     from playwright.sync_api import sync_playwright
+
     from tests.e2e.chat.helpers import CLOUDFRONT_URL, fetch_test_credentials
 
     run_id = os.environ.get("PRODUCT_RECOVERY_RUN_ID") or f"product-{os.environ['GITHUB_RUN_ID']}-{os.environ['GITHUB_RUN_ATTEMPT']}"

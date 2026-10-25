@@ -209,7 +209,7 @@ def test_refuses_incomplete_or_mismatched_release_without_manifest(attempt, fail
     root, receipt_path, receipts, environment, write = attempt
     selected = receipts["gateway-backend"]
     if failure == "missing_component":
-        del receipts["insights-read-service"]
+        del receipts["gateway-frontend"]
     elif failure == "missing_observation":
         del selected["evidence_ref"]
     elif failure == "mismatched_digest":

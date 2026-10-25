@@ -15,10 +15,12 @@ COMPONENTS = (
     "gateway-frontend",
     "installed-cli",
     "schema",
-    "insights-emitter",
-    "insights-distiller",
-    "insights-read-service",
 )
+# Explicit release scope, retained in the evidence rather than reported as passes.
+DEFERRED_INTEGRATIONS = {
+    "context-l5": {"issue": 8266, "status": "deferred", "live_acceptance": False},
+    "engineering-insights": {"issue": 8276, "status": "deferred", "live_acceptance": False},
+}
 SHA = re.compile(r"[0-9a-f]{40}\Z")
 DIGEST = re.compile(r"[0-9a-f]{64}\Z")
 CORRELATION = re.compile(
@@ -69,7 +71,7 @@ def release_identity(environment):
         or not DIGEST.fullmatch(contract)
         or not CORRELATION.fullmatch(correlation)
         or workflow != environment.get("GITHUB_WORKFLOW_SHA")
-        or source != environment.get("GITHUB_SHA")
+        or source != environment.get("ADP_CHECKOUT_REVISION", environment.get("GITHUB_SHA"))
     ):
         raise ValueError("Product release transport differs from the pinned workflow")
     repository = environment.get("GITHUB_REPOSITORY")
@@ -199,7 +201,8 @@ def build_manifest(receipts, environment, desired, current):
         ):
             raise ValueError(f"{name} is not a verified matching artifact")
         components[name] = receipt
-    return {"schema_version": 1, **identity, "components": components}
+    return {"schema_version": 1, **identity, "components": components,
+            "deferred_integrations": DEFERRED_INTEGRATIONS}
 
 
 def _write(document, destination):

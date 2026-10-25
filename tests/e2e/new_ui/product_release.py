@@ -10,7 +10,6 @@ import time
 from pathlib import Path
 from urllib.parse import quote, urlsplit
 
-
 PRODUCT_CHUNKS = ("ProductCreate", "ProductOverview", "ProductsList", "productDraft", "products")
 
 
@@ -21,7 +20,14 @@ def check_served_assets(request, base_url, receipt, expected_source):
     release = receipt.get("release")
     assert isinstance(release, dict) and release.get("component") == "gateway-frontend", "Wrong frontend release component"
     assert re.fullmatch(r"[a-f0-9]{40}", expected_source), "Expected source revision is not pinned"
-    assert release.get("source_revision") == expected_source, "Frontend source differs from the selected release"
+    from tests.e2e.product_onboarding.product_completion_observe import (
+        compatible_source,
+    )
+
+    try:
+        compatible_source(release.get("source_revision"), expected_source, "gateway-frontend")
+    except ValueError as error:
+        raise AssertionError("Frontend source differs from the selected release: " + str(error)) from error
     assert release.get("workflow_path") == ".github/workflows/gateway-frontend-deploy.yml", "Frontend workflow differs from the reviewed publisher"
     assert receipt.get("domain") == origin.hostname, "Served origin differs from the verified distribution"
     assets = release.get("assets")
@@ -50,7 +56,8 @@ def check_served_assets(request, base_url, receipt, expected_source):
     route = request.get(base_url + "/products", timeout=min(int(remaining * 1000), 10_000))
     assert route.status == 200 and hashlib.sha256(route.body()).hexdigest() == assets["index.html"], "Product route serves a different release"
     assert any(("/" + path).encode() in index for path in assets if path.startswith("assets/index-") and path.endswith(".js")), "Frontend entry has no pinned main bundle"
-    return {"source_revision": expected_source, "asset_count": len(assets), "status": "matched"}
+    return {"source_revision": expected_source, "deployed_source_revision": release["source_revision"],
+            "asset_count": len(assets), "status": "matched"}
 
 
 def private_capture_directory(path):
@@ -76,6 +83,9 @@ def capture_product_viewports(page, directory, run_id, heading, *, trace=False):
             page.set_viewport_size({"width": width, "height": 900})
             expect(page.get_by_role("heading", name=heading)).to_be_visible()
             assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"), "Product workspace overflows viewport"
+            from tests.e2e.new_ui.product_navigation import open_product_section
+
+            open_product_section(page)
             page.get_by_role("textbox", name="Name", exact=True).focus()
             page.keyboard.press("Tab")
             assert page.evaluate("document.activeElement.id") == "product-edit-purpose", "Keyboard focus did not reach the next field"

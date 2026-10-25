@@ -2,10 +2,10 @@
 
 This is the command and evidence inventory for [Product regression #8774](https://github.com/aws-e/adp/issues/8774).
 It describes the **intended** main-branch, protected `dev` path; it is not a
-record of a deployment. Today the release workflow cannot publish a verified
-manifest without source-owned desired/current component observations and
-component deployment/readback receipts. The regression workflow cannot publish
-all 35 checks without the remaining live producers and fixture adapters. Do not
+record of a deployment. The release workflow now produces its desired/current
+component observations from signed Actions receipts and live runtime readback.
+It verifies backend, frontend, installed CLI and schema together. The regression workflow cannot publish
+all 31 active checks without the remaining live producers and fixture adapters. Do not
 use a synthetic manifest, unit-test result or a manually dispatched engine job
 to replace those prerequisites. Deployment and two live passes are owned by
 [#8775](https://github.com/aws-e/adp/issues/8775) and
@@ -22,8 +22,27 @@ private receipts in this document or public issue comments. Check the
 and [engine workflow](../../../.github/workflows/product-profile-regression.yml)
 for their current input contracts. The release has fixed `dev`,
 `product-profile` and concurrency `8`; the source, definition, correlation and
-contract digest must be pinned to the accepted attempt. Neither workflow
-creates missing deployments or fabricates observations.
+contract digest must be pinned to the accepted attempt. Backend and frontend
+deployment use the existing push-triggered Actions workflows. Finish those
+deployments before dispatching the shared release observer.
+
+The protected release configuration uses the existing foundation connection
+role, deployment role, gateway URL and deployment region, plus
+`PRODUCT_PROFILE_RELEASE_CONTRACT` (the exact accepted contract JSON) and
+`PRODUCT_PROFILE_RUNTIME_PROOF_URL` (the existing protected schema proof route).
+The workflow authenticates its attempt with the engine before obtaining AWS
+credentials. It retains a provider context, a single-file delivery receipt,
+the manifest, and `product-profile-observations-<run ID>-<attempt>` for component
+readback. The two engine handoffs are
+`adp-deployment-context-product-profile-release.yml-<attempt>` and
+`delivery-evidence-<attempt>`; their existing runtime readers require these
+GitHub artifact identities.
+
+Live Engineering Insights integration and Context/L5 integration are explicitly
+deferred. The manifest records both in `deferred_integrations` with
+`live_acceptance: false`; neither is reported as a passing deployment. Catalog
+remains in scope. The original Insights criterion inventory below is retained
+for later integration acceptance, not evidence that it ran in this release.
 
 After those prerequisites and deployment adapters are available, the authorized
 release dispatcher can use the following in one terminal. The four variables
@@ -77,7 +96,7 @@ with its accepted contract, correlation and authorized run identity. A manual
 `gh workflow run` of this engine job is **not** an engine attempt. It downloads
 the named release manifest and binds its digest to the authorized attempt;
 `delivery-evidence-<regression attempt>` contains only `delivery.json` after
-all 35 required checks and owned cleanup verify. Inspect the engine run and
+all 31 active required checks and owned cleanup verify. Inspect the engine run and
 private artifact with the actual run and attempt:
 
 ```bash
@@ -109,9 +128,9 @@ standalone job selects the manifest but does not yet produce
 
 ## Release-to-issue evidence index
 
-Keep the private release manifest and its six release observations
+Keep the private release manifest and its five release observations
 (`release-manifest`, `gateway-runtime`, `frontend-runtime`, `installed-cli`,
-`insights-runtime`, `release-health`) with the authorized run/attempt and
+`release-health`) with the authorized run/attempt and
 component readbacks. For every regression check below, retain the actual
 selected command, JUnit or installed-CLI receipt, expected and observed result,
 run/attempt/source, `result.json` and matching owner-verified `cleanup.json`
@@ -131,10 +150,20 @@ these files and their hashes; a report validator is not a live producer.
 | [V12 #8273](https://github.com/aws-e/adp/issues/8273) | `issue-8273-ac-01`, `issue-8273-ac-02`, `issue-8273-ac-03` | Real Catalog API, served UI, history and recovery; provider-native work resolution remains a source prerequisite. |
 | [V13 #8276](https://github.com/aws-e/adp/issues/8276) | `issue-8276-ac-01`, `issue-8276-ac-02`, `issue-8276-ac-03`, `issue-8276-ac-04` | Source-owned published Insights snapshots and installed-CLI readback; offline checks are not live evidence. |
 
+Browser verification accepts a deployment from an earlier commit only when
+the complete component input fingerprint matches the selected source. It still
+verifies the signed deployment receipt and every served asset. Evidence keeps
+both the selected source and the actual backend/frontend source revisions;
+changes to application code or build inputs require a matching deployment.
+The checkout must retain both revisions so compatibility can be verified even
+when a test runs from an isolated evidence directory.
+
 The other four required checks are `baseline-regression`, `repeatability`,
 `cleanup` and `evidence-index`: each needs its own actual producer and result,
-not a label in the contract. That makes **35 regression checks** across the
-original issues and shared controls. Link the private packet to each issue's
+not a label in the contract. With the four live Insights criteria explicitly
+deferred, there are **31 active regression checks**. The original Insights
+inventory above remains recorded for later integration and cannot be reported
+as passed. Link the private packet to each issue's
 own acceptance criterion without pasting sensitive evidence. Associate both
 full live passes with the **same** release ID and digest; record failures,
 skips, not-run checks and recovery attempts rather than treating them as passes.

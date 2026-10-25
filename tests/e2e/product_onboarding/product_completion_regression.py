@@ -10,7 +10,7 @@ import re
 import stat
 from pathlib import Path
 
-from tests.e2e.product_onboarding.product_completion_inventory import CASES
+from tests.e2e.product_onboarding.product_completion_inventory import CASES, DEFERRED_ISSUES
 from tests.e2e.product_onboarding.product_completion_release import (
     COMPONENTS,
     CORRELATION,
@@ -24,12 +24,12 @@ RELEASE_CHECKS = (
     "gateway-runtime",
     "frontend-runtime",
     "installed-cli",
-    "insights-runtime",
     "release-health",
 )
 REGRESSION_CHECKS = tuple(
     f"issue-{issue}-{criterion.lower()}"
     for issue in ISSUES
+    if issue not in DEFERRED_ISSUES
     for criterion in CASES[issue]
 ) + ("baseline-regression", "repeatability", "cleanup", "evidence-index")
 
@@ -87,8 +87,16 @@ def _identity(environment, workflow):
             raise ValueError("Regression run identity is incomplete")
 
 
+def engine_workflow(environment):
+    reference = environment.get("GITHUB_WORKFLOW_REF", "")
+    for workflow in ("product-profile-release", "product-profile-regression"):
+        if reference == f"aws-e/adp/.github/workflows/{workflow}.yml@refs/heads/main":
+            return workflow
+    raise ValueError("Product delivery must run from its reviewed main workflow")
+
+
 def engine_identity(environment):
-    _identity(environment, "product-profile-regression")
+    _identity(environment, engine_workflow(environment))
     if environment.get("GITHUB_EVENT_NAME") != "workflow_dispatch":
         raise ValueError("Engine regression needs its dispatched run")
     source = environment.get("ADP_SOURCE_REVISION", "")
@@ -97,7 +105,7 @@ def engine_identity(environment):
     digest = environment.get("ADP_CONTRACT_DIGEST", "")
     if (
         not SHA.fullmatch(source)
-        or source != environment.get("GITHUB_SHA")
+        or source != environment.get("ADP_CHECKOUT_REVISION", environment.get("GITHUB_SHA"))
         or not SHA.fullmatch(definition)
         or definition != environment.get("GITHUB_WORKFLOW_SHA")
         or not CORRELATION.fullmatch(correlation)

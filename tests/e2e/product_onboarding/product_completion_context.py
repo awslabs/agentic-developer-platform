@@ -4,12 +4,49 @@ from __future__ import annotations
 
 import os
 import re
+import subprocess
 from pathlib import Path
 
 from src.orchestration.delivery_contract import DeliveryContract
 from src.orchestration.deployment_workflow_provider import WorkflowContext
-from tests.e2e.product_onboarding.product_completion_regression import guard_engine
+
+from tests.e2e.product_onboarding.product_completion_regression import (
+    engine_workflow,
+    guard_engine,
+)
 from tests.e2e.product_onboarding.product_completion_release import _write
+
+SOURCE_ROOT = Path(__file__).resolve().parents[3]
+
+
+def verify_contract_pins(contract, environment):
+    """A baseline may precede the merge; the reviewed workflow bytes must match."""
+    source = environment["ADP_SOURCE_REVISION"]
+    definition = environment["ADP_DEFINITION_REVISION"]
+    if source != contract.baseline_revision:
+        result = subprocess.run(
+            ["git", "merge-base", "--is-ancestor", contract.baseline_revision, source],
+            cwd=SOURCE_ROOT,
+            capture_output=True,
+            timeout=30,
+            check=False,
+        )
+        if result.returncode != 0:
+            raise ValueError("Product source does not contain the accepted baseline")
+    if definition != contract.definition_revision:
+        path = ".github/workflows/" + engine_workflow(environment) + ".yml"
+        expected = subprocess.check_output(
+            ["git", "show", contract.definition_revision + ":" + path],
+            cwd=SOURCE_ROOT,
+            timeout=30,
+        )
+        observed = subprocess.check_output(
+            ["git", "show", definition + ":" + path],
+            cwd=SOURCE_ROOT,
+            timeout=30,
+        )
+        if expected != observed:
+            raise ValueError("Product workflow differs from the accepted definition")
 
 
 def publish_context(environment, root):
@@ -27,19 +64,18 @@ def publish_context(environment, root):
     region = environment["PRODUCT_TARGET_REGION"]
     if (
         contract.digest != environment["ADP_CONTRACT_DIGEST"]
-        or contract.definition_revision != environment["ADP_DEFINITION_REVISION"]
-        or contract.baseline_revision != environment["ADP_SOURCE_REVISION"]
         or contract.job_mutation_role_arn != environment["PRODUCT_MUTATION_ROLE_ARN"]
         or contract.workflow_inputs != expected_inputs
         or not re.fullmatch(r"[a-z0-9-]{3,64}", region)
     ):
         raise ValueError("Product context differs from the accepted delivery contract")
+    verify_contract_pins(contract, environment)
     context = WorkflowContext(
         schema_version=1,
         repository_id=int(environment["GITHUB_REPOSITORY_ID"]),
         run_id=int(environment["GITHUB_RUN_ID"]),
         run_attempt=int(environment["GITHUB_RUN_ATTEMPT"]),
-        workflow_path=".github/workflows/product-profile-regression.yml",
+        workflow_path=".github/workflows/" + engine_workflow(environment) + ".yml",
         workflow_revision=environment["ADP_DEFINITION_REVISION"],
         source_revision=environment["ADP_SOURCE_REVISION"],
         account_id=environment["PRODUCT_DELIVERY_ROLE_ARN"].split(":")[4],
@@ -57,5 +93,5 @@ def publish_context(environment, root):
 
 if __name__ == "__main__":
     publish_context(
-        os.environ, Path(os.environ["RUNNER_TEMP"]) / "product-profile-regression"
+        os.environ, Path(os.environ["RUNNER_TEMP"]) / engine_workflow(os.environ)
     )

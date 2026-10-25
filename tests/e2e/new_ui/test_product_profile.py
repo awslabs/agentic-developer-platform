@@ -160,6 +160,20 @@ def test_v11_release_regressions(page, base_url, deployed_features, product_resu
 
         inject_tokens_and_navigate(page, owner, path=path)
         expect(page.get_by_role("heading", name=name)).to_be_visible()
+        people_response = product_api(request, base_url, owner, path + "/people")
+        assert people_response.status == 200
+        people = people_response.json()
+        assert people["owner"]["id"] == baseline["product"]["owner_ref"]["id"]
+        assert not any(people["permissions"].values()), "Ordinary owners must not gain organization administration"
+        open_product_section(page, "Connections & people")
+        people_panel = page.get_by_role("region", name="People and access", exact=True)
+        expect(people_panel).to_contain_text(people["owner"]["name"])
+        expect(people_panel).to_contain_text(people["team"]["name"] if people["team"] else "No team assigned")
+        for member in people["members"]:
+            expect(people_panel).to_contain_text(member["name"])
+            if member["github_username"]:
+                expect(people_panel).to_contain_text("@" + member["github_username"])
+        expect(people_panel.get_by_role("button", name="Manage people", exact=True)).to_have_count(0)
         drafted_purpose = purpose + " from V11 browser"
         open_product_section(page)
         page.get_by_label("Purpose").fill(drafted_purpose)

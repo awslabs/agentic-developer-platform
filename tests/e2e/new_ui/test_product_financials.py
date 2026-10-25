@@ -7,9 +7,20 @@ from urllib.parse import quote
 
 from tests.e2e.chat.helpers import inject_tokens_and_navigate
 from tests.e2e.cli_uplift.product_financials import (
-    DATE_PATH, verify_financial_denial, verify_financial_progress, verify_selective_date_import,
+    DATE_PATH,
+    verify_financial_denial,
+    verify_financial_progress,
+    verify_selective_date_import,
 )
-from tests.e2e.new_ui.test_product_resume import installed_cli, read_profile, read_session
+from tests.e2e.new_ui.product_navigation import (
+    open_product_section,
+    product_session_status,
+)
+from tests.e2e.new_ui.test_product_resume import (
+    installed_cli,
+    read_profile,
+    read_session,
+)
 
 
 def selective_date_import(page, provider, base_url, fixture, binary, checksums, session_id, proposal_id, source_ref, mode, record):
@@ -24,6 +35,7 @@ def selective_date_import(page, provider, base_url, fixture, binary, checksums, 
     if mode == "browser":
         route = "/products/" + quote(fixture["product_id"], safe="") + "/projects/" + quote(fixture["project_id"], safe="")
         inject_tokens_and_navigate(page, fixture["owner"], path=route)
+        open_product_section(page, "Financials")
         page.get_by_role("button", name=f"Accept suggested date from {proposal_id}").click()
         from playwright.sync_api import expect
 
@@ -70,6 +82,7 @@ def financial_denial(page, provider, base_url, fixture, binary, checksums, sessi
                                            "confirmed_paths": [DATE_PATH]})
     if mode == "browser":
         inject_tokens_and_navigate(page, fixture["owner"], path=route)
+        open_product_section(page, "Financials")
         with page.expect_response(lambda response: response.url == path and response.request.method == "PUT") as sent:
             if case == "invalid_period":
                 page.get_by_label("Period start").fill("2027-01-01")
@@ -131,6 +144,7 @@ def recover_financial_confirmation(page, provider, base_url, fixture, binary, ch
         route_request.abort("failed")
 
     inject_tokens_and_navigate(page, fixture["owner"], path=route)
+    open_product_section(page, "Financials")
     page.route(step_url, lose_acknowledgement)
     try:
         page.get_by_role("button", name=f"Accept suggested date from {proposal_id}").click()
@@ -154,7 +168,7 @@ def recover_financial_confirmation(page, provider, base_url, fixture, binary, ch
     browser_session = read_session(provider, base_url, fixture, session_id)
 
     page.get_by_role("button", name="Financials Later").click()
-    expect(page.get_by_role("status")).to_contain_text("2/3 checks · 66%")
+    expect(product_session_status(page)).to_contain_text("2/3 checks · 66%")
     later_session = read_session(provider, base_url, fixture, session_id)
     later_profile = read_profile(provider, base_url, fixture)
     excluded = installed_cli(binary, checksums, fixture["owner"], base_url,

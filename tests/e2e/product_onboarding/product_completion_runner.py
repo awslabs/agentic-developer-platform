@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from tests.e2e.product_onboarding.product_completion_inventory import CASES
+from tests.e2e.product_onboarding.product_completion_inventory import CASES, DEFERRED_ISSUES
 
 ISSUES = (8250, 8252, 8256, 8258, 8261, 8264, 8267, 8268, 8273, 8276)
 
@@ -20,6 +20,8 @@ def required_cases(inventory=CASES):
             raise ValueError(
                 f"Issue {issue} has missing or unexpected functional cases"
             )
+        if issue in DEFERRED_ISSUES:
+            continue
         for criterion, spec in criteria.items():
             check_id = f"issue-{issue}-{criterion.lower()}"
             if not spec.fixture_owner or not spec.evidence_builder:

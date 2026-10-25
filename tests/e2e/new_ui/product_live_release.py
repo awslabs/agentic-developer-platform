@@ -57,12 +57,20 @@ def verified_frontend_release(*, selection, base_url, sts, ssm, cloudfront, stor
     expected = {
         "schema_version": 1, "repository_id": selection["repository_id"],
         "run_id": selection["run_id"], "run_attempt": selection["attempt"],
-        "source_revision": source, "workflow_revision": workflow,
+        "workflow_revision": workflow,
         "workflow_path": ".github/workflows/gateway-frontend-deploy.yml",
         "account_id": account, "region": selection["region"], "component": "gateway-frontend",
     }
     if any(type(release.get(key)) is not type(value) or release[key] != value for key, value in expected.items()):
         raise ValueError("Authenticated frontend release differs from the selected deployment")
+    from tests.e2e.product_onboarding.product_completion_observe import (
+        compatible_source,
+    )
+
+    try:
+        compatible_source(release.get("source_revision"), source, "gateway-frontend")
+    except ValueError as error:
+        raise ValueError("Authenticated frontend release differs from the selected deployment: " + str(error)) from error
 
     distribution_id = ssm.get_parameter(
         Name=f"/adp/{selection['environment']}/gateway/cloudfront-id"

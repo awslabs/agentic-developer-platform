@@ -60,7 +60,8 @@ def test_served_product_assets_match_verified_release(released_assets):
     files, receipt = released_assets
     request = Request(files)
     result = check_served_assets(request, BASE, receipt, SOURCE)
-    assert result == {"source_revision": SOURCE, "asset_count": 8, "status": "matched"}
+    assert result == {"source_revision": SOURCE, "deployed_source_revision": SOURCE,
+                      "asset_count": 8, "status": "matched"}
     assert request.calls[-1] == BASE + "/products"
 
 
@@ -91,14 +92,20 @@ class Page:
         self.overflow = overflow
         self.keyboard_value = keyboard
         self.keyboard = self
+        self.clicked = []
+        self.selected_role = None
 
     def set_viewport_size(self, viewport):
         self.viewport.append(viewport["width"])
 
     def get_by_role(self, *args, **kwargs):
+        self.selected_role = (args[0], kwargs.get("name"))
         if args == ("textbox",):
             assert kwargs == {"name": "Name", "exact": True}
         return self
+
+    def click(self):
+        self.clicked.append(self.selected_role)
 
     def focus(self):
         pass
@@ -126,6 +133,9 @@ def test_viewports_have_private_images_and_keyboard_order(tmp_path, monkeypatch)
     page = Page()
     result = capture_product_viewports(page, directory, "owned-run", "Owned product")
     assert page.viewport == [390, 1440]
+    assert [name.pattern if hasattr(name, "pattern") else name for _, name in page.clicked] == [
+        "Profile setup", "Product information", "Profile setup", "Product information",
+    ]
     assert [entry["width"] for entry in result] == [390, 1440]
     for entry in result:
         assert stat.S_IMODE(os.stat(entry["screenshot"]).st_mode) == 0o600

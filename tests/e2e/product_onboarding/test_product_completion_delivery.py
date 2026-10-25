@@ -112,7 +112,7 @@ def test_full_regression_refuses_issue_only_and_unproduced_supplemental_checks(
         "run_inventory",
         lambda _: pytest.fail("fixture claimed before check preflight"),
     )
-    assert len(cases) == 2 and len(issue_cases) == 31 and len(required_checks()) == 35
+    assert len(cases) == 2 and len(issue_cases) == 27 and len(required_checks()) == 31
     issue_contract = contract.model_copy(update={"required_checks": list(issue_cases)})
     issue_context = context.model_copy(update={"inputs": issue_contract.inputs})
     with pytest.raises(ValueError, match="contract differs"):

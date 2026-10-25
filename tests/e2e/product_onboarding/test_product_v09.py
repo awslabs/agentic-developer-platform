@@ -3,13 +3,12 @@
 import json
 import sys
 from contextlib import nullcontext
-from types import SimpleNamespace
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 
 import pytest
 
-from tests.e2e.product_onboarding import test_v09
 from tests.e2e.new_ui import test_product_financials as finance_client
+from tests.e2e.product_onboarding import test_v09
 
 SOURCE = "a" * 40
 REQUIREMENTS = "b" * 40
@@ -50,7 +49,7 @@ def test_selector_rejects_unpinned_or_incomplete_fixture(change):
 
 
 def test_selector_fails_when_cleanup_is_unverified(monkeypatch):
-    run, calls = make_run()
+    run, _calls = make_run()
     run["cleanup"] = lambda: {"status": "failed"}
     monkeypatch.setattr(test_v09, "check_served_assets", lambda *_args: None)
     monkeypatch.setattr(test_v09, "selective_date_import", lambda *_args: {})
@@ -69,7 +68,7 @@ def test_live_selector_does_not_synthesize_missing_deployment(monkeypatch):
 
 def test_denial_selector_requires_effect_observer_and_reconciled_cleanup(monkeypatch):
     run, calls = make_run()
-    run.update(case="expired", mode="cli", observe_effects=lambda: {}, source_markers=["private-source-id"])
+    run.update(case="expired", mode="cli", observe_effects=dict, source_markers=["private-source-id"])
     run["fixture"]["denial_key"] = "denial-example-key-123"
     monkeypatch.setattr(test_v09, "check_served_assets", lambda *_args: calls.append("release"))
     monkeypatch.setattr(test_v09, "financial_denial", lambda *args: calls.append("client") or {"case": args[7]})
@@ -84,7 +83,7 @@ def test_denial_selector_rejects_missing_observer_and_unverified_cleanup(monkeyp
     with pytest.raises(ValueError, match="pinned deployed"):
         test_v09.run_financial_denial(run, SOURCE, REQUIREMENTS)
     assert calls == []
-    run["observe_effects"] = lambda: {}
+    run["observe_effects"] = dict
     run["cleanup"] = lambda: {"status": "failed"}
     monkeypatch.setattr(test_v09, "check_served_assets", lambda *_args: None)
     monkeypatch.setattr(test_v09, "financial_denial", lambda *_args: {})
@@ -105,6 +104,7 @@ def test_denial_driver_uses_real_client_surface_and_independent_observations(mon
     monkeypatch.setattr(finance_client, "read_profile", lambda *_args: calls.append("profile") or profile)
     monkeypatch.setattr(finance_client, "read_session", lambda *_args: calls.append("session") or session)
     monkeypatch.setattr(finance_client, "inject_tokens_and_navigate", lambda *_args, **_kwargs: calls.append("navigate"))
+    monkeypatch.setattr(finance_client, "open_product_section", lambda _page, section: calls.append("section:" + section))
     message = {"detail": {"code": "denied"}}
     reply = SimpleNamespace(status=status, json=lambda: message)
     page = SimpleNamespace(
@@ -128,12 +128,14 @@ def test_denial_driver_uses_real_client_surface_and_independent_observations(mon
     assert result["cli_exit_code"] == (5 if mode == "cli" else None)
     assert calls.count("effects") == 2 and calls.count("profile") == 2 and calls.count("session") == 2
     assert ("click" if mode == "browser" else mode) in calls
+    if mode == "browser":
+        assert calls.index("section:Financials") < calls.index("click")
 
 
 def test_resume_selector_reconciles_after_verified_cleanup(monkeypatch):
     run, calls = make_run()
     run["fixture"]["exclusion_key"] = "exclude-example-key-123"
-    run.update(observe_receipts=lambda: [], observe_source=lambda: {"revision": "source-1"})
+    run.update(observe_receipts=list, observe_source=lambda: {"revision": "source-1"})
     monkeypatch.setattr(test_v09, "check_served_assets", lambda *_args: calls.append("release"))
     monkeypatch.setattr(test_v09, "recover_financial_confirmation", lambda *_args: calls.append("clients") or {
         "revision": 3, "later": {"percentage": 66}, "not_applicable": {"percentage": 100},
@@ -155,7 +157,7 @@ def test_resume_selector_rejects_missing_observer_or_cleanup(monkeypatch):
     with pytest.raises(ValueError, match="pinned deployed"):
         test_v09.run_financial_resume(run, SOURCE, REQUIREMENTS)
     assert calls == []
-    run.update(observe_receipts=lambda: [], observe_source=lambda: {}, cleanup=lambda: {"status": "failed"})
+    run.update(observe_receipts=list, observe_source=dict, cleanup=lambda: {"status": "failed"})
     monkeypatch.setattr(test_v09, "check_served_assets", lambda *_args: None)
     monkeypatch.setattr(test_v09, "recover_financial_confirmation", lambda *_args: {})
     with pytest.raises(AssertionError, match="cleanup"):
@@ -172,6 +174,8 @@ def test_recovery_driver_drops_committed_response_then_replays_same_key(monkeypa
     monkeypatch.setitem(sys.modules, "playwright", browser)
     monkeypatch.setitem(sys.modules, "playwright.sync_api", sync_api)
     monkeypatch.setattr(finance_client, "inject_tokens_and_navigate", lambda *_args, **_kwargs: calls.append("navigate"))
+    monkeypatch.setattr(finance_client, "open_product_section", lambda _page, section: calls.append("section:" + section))
+    monkeypatch.setattr(finance_client, "product_session_status", lambda _page: object())
     fixture = {"product_id": "product-1", "project_id": "project-1", "run_id": "owned-run",
                "owner": {"access_token": "synthetic-token"}, "exclusion_key": "exclude-owned-key-123"}
     proposal = {"id": "business-case-1", "remaining_paths": [finance_client.DATE_PATH, "/configuration/financials/allocations"],
@@ -229,4 +233,5 @@ def test_recovery_driver_drops_committed_response_then_replays_same_key(monkeypa
     assert result["resume_args"][8] == [{"idempotency_key": "same-receipt-key-123", "action": "confirm"}]
     assert state["route"] is None
     assert calls.index("dropped:failed") < calls.index("replay") < calls.index("cli-resume")
+    assert calls.index("section:Financials") < calls.index("dropped:failed")
     assert "progress" in calls and "excluded" in calls

@@ -2,6 +2,10 @@
 
 from dataclasses import dataclass
 
+# Retain the original criteria below for later integration. They are not passes
+# in the Product release: live Engineering Insights integration is deferred.
+DEFERRED_ISSUES = frozenset({8276})
+
 
 @dataclass(frozen=True)
 class Case:

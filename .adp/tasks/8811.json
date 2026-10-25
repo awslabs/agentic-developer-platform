@@ -1,0 +1,469 @@
+{
+  "version": 2,
+  "issue": 8811,
+  "updated_at": "2026-10-25T20:55:51.637Z",
+  "node_address": "product-onboarding-8141/epic-8141/completion/correct-release",
+  "flow_id": "52c055f7-2892-4e7a-a662-b037eacea222",
+  "plan": [
+    {
+      "id": "product-workspace",
+      "title": "Keep the corrected Product workspace and protected people controls in the release",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-t1",
+        "AC-01-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "release-observations",
+      "title": "Make release planning depend on authenticated, matching live deployment evidence",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-c-wire",
+        "AC-02-t1",
+        "AC-02-t2"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "release-delivery",
+      "title": "Deliver one auditable release artifact without discarding component evidence",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-c-wire",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3"
+      ],
+      "completed": 5,
+      "total": 5
+    },
+    {
+      "id": "scope-and-operations",
+      "title": "Make deferred live integration and operator configuration explicit",
+      "status": "done",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-t1",
+        "AC-04-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Include prepared Product workspace and people changes in release source",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/pages/products/ProductOverview.tsx",
+        "modules/gateway/frontend/src/pages/products/ProductPeople.tsx",
+        "modules/gateway/src/products/people.py"
+      ],
+      "note": "Prior completion retained. Verified the prepared merge leaves Product workspace and people source unchanged from the PR head.",
+      "planStep": {
+        "id": "product-workspace",
+        "title": "Keep the corrected Product workspace and protected people controls in the release"
+      },
+      "commits": [
+        "2e15b54",
+        "265cdc7",
+        "6217f1b",
+        "c8c6393",
+        "ba75b2b",
+        "06e9d5a"
+      ],
+      "started_at": "2026-10-25T20:21:35.522Z",
+      "finished_at": "2026-10-25T20:21:35.522Z",
+      "run_id": "orch:e7c77105-880b-5bc9-a67e-76584d200bb7",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained. Verified the prepared merge leaves Product workspace and people source unchanged from the PR head."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run Product workspace and people UI unit tests",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/pages/products/ProductPeople.test.tsx",
+        "modules/gateway/frontend/src/__tests__/pages/products/Products.test.tsx"
+      ],
+      "note": "Prior result retained: 75 tests across nine files at d0c3d9d. Not rerun during this merge verification; served UI remains unverified.",
+      "planStep": {
+        "id": "product-workspace",
+        "title": "Keep the corrected Product workspace and protected people controls in the release"
+      },
+      "commits": [
+        "265cdc7",
+        "6217f1b",
+        "c8c6393",
+        "ba75b2b",
+        "06e9d5a"
+      ],
+      "started_at": "2026-10-25T20:21:35.522Z",
+      "finished_at": "2026-10-25T20:21:35.522Z",
+      "run_id": "orch:e7c77105-880b-5bc9-a67e-76584d200bb7",
+      "attempt": 1,
+      "checkpoint_note": "Prior result retained: 75 tests across nine files at d0c3d9d. Not rerun during this merge verification; served UI remains unverified."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run backend authorization and existing-user membership tests",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_people.py"
+      ],
+      "note": "Prior result retained: 516 passed, three skipped. Not rerun during this merge verification.",
+      "planStep": {
+        "id": "product-workspace",
+        "title": "Keep the corrected Product workspace and protected people controls in the release"
+      },
+      "commits": [
+        "265cdc7",
+        "6217f1b",
+        "c8c6393",
+        "ba75b2b",
+        "06e9d5a"
+      ],
+      "started_at": "2026-10-25T20:21:35.522Z",
+      "finished_at": "2026-10-25T20:21:35.522Z",
+      "run_id": "orch:e7c77105-880b-5bc9-a67e-76584d200bb7",
+      "attempt": 1,
+      "checkpoint_note": "Prior result retained: 516 passed, three skipped. Not rerun during this merge verification."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Produce verified desired, current and component release observations before planning",
+      "status": "done",
+      "covers": [],
+      "files": [
+        ".github/workflows/product-profile-release.yml",
+        "tests/e2e/product_onboarding/product_completion_observe.py"
+      ],
+      "note": "Prior completion retained. Receipt producer is unchanged by the prepared merge; focused regression tests passed.",
+      "planStep": {
+        "id": "release-observations",
+        "title": "Make release planning depend on authenticated, matching live deployment evidence"
+      },
+      "started_at": "2026-10-25T20:21:35.522Z",
+      "finished_at": "2026-10-25T20:23:36.233Z",
+      "run_id": "orch:e7c77105-880b-5bc9-a67e-76584d200bb7",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained. Receipt producer is unchanged by the prepared merge; focused regression tests passed."
+    },
+    {
+      "id": "AC-02-c-wire",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Connect authenticated engine attempt and isolated CLI installation to release workflow",
+      "status": "done",
+      "covers": [],
+      "files": [
+        ".github/workflows/product-profile-release.yml",
+        "tests/e2e/product_onboarding/product_completion_observe.py"
+      ],
+      "note": "Prior completion retained. Workflow and observer remain unchanged from the PR head.",
+      "planStep": {
+        "id": "release-observations",
+        "title": "Make release planning depend on authenticated, matching live deployment evidence"
+      },
+      "commits": [
+        "3a49641",
+        "3939269",
+        "a73246c"
+      ],
+      "started_at": "2026-10-25T20:23:36.233Z",
+      "finished_at": "2026-10-25T20:28:19.806Z",
+      "run_id": "orch:e7c77105-880b-5bc9-a67e-76584d200bb7",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained. Workflow and observer remain unchanged from the PR head."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run release workflow and signed component receipt unit tests",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [
+        "tests/e2e/product_onboarding/test_product_completion_observe.py",
+        "tests/e2e/product_onboarding/test_product_completion_release.py"
+      ],
+      "note": "Revalidated within 167 passing Product completion tests on the prepared merge.",
+      "planStep": {
+        "id": "release-observations",
+        "title": "Make release planning depend on authenticated, matching live deployment evidence"
+      },
+      "commits": [
+        "3a49641",
+        "3939269",
+        "3f887dc"
+      ],
+      "started_at": "2026-10-25T20:28:19.806Z",
+      "finished_at": "2026-10-25T20:28:19.806Z",
+      "run_id": "orch:e7c77105-880b-5bc9-a67e-76584d200bb7",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated within 167 passing Product completion tests on the prepared merge."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run missing or mismatched backend/frontend deployment rejection tests",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "tests/e2e/product_onboarding/test_product_completion_observe.py"
+      ],
+      "note": "Observer rejection tests passed in the current focused run; no live deployment was contacted.",
+      "planStep": {
+        "id": "release-observations",
+        "title": "Make release planning depend on authenticated, matching live deployment evidence"
+      },
+      "commits": [
+        "c66d85a"
+      ],
+      "started_at": "2026-10-25T20:23:36.233Z",
+      "finished_at": "2026-10-25T20:23:36.233Z",
+      "run_id": "orch:e7c77105-880b-5bc9-a67e-76584d200bb7",
+      "attempt": 1,
+      "checkpoint_note": "Observer rejection tests passed in the current focused run; no live deployment was contacted."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Publish generic v2 provider context and one delivery artifact with separate observations",
+      "status": "done",
+      "covers": [],
+      "files": [
+        ".github/workflows/product-profile-release.yml",
+        "tests/e2e/product_onboarding/product_completion_release_delivery.py",
+        "tests/e2e/product_onboarding/product_completion_delivery.py"
+      ],
+      "note": "Prior completion retained. Publisher and observation handling are unchanged by the merge; fixture tests passed.",
+      "planStep": {
+        "id": "release-delivery",
+        "title": "Deliver one auditable release artifact without discarding component evidence"
+      },
+      "commits": [
+        "3a49641",
+        "3939269"
+      ],
+      "started_at": "2026-10-25T20:28:19.806Z",
+      "finished_at": "2026-10-25T20:28:19.806Z",
+      "run_id": "orch:e7c77105-880b-5bc9-a67e-76584d200bb7",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained. Publisher and observation handling are unchanged by the merge; fixture tests passed."
+    },
+    {
+      "id": "AC-03-c-wire",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Validate reviewed workflow content and source ancestry in delivery path",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/product_onboarding/product_completion_context.py",
+        "tests/e2e/product_onboarding/product_completion_delivery.py"
+      ],
+      "note": "Prior completion retained. Workflow-content and source-verification code remain unchanged from the PR head.",
+      "planStep": {
+        "id": "release-delivery",
+        "title": "Deliver one auditable release artifact without discarding component evidence"
+      },
+      "commits": [
+        "f3da035",
+        "2a2744d"
+      ],
+      "started_at": "2026-10-25T20:28:19.806Z",
+      "finished_at": "2026-10-25T20:29:58.729Z",
+      "run_id": "orch:e7c77105-880b-5bc9-a67e-76584d200bb7",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained. Workflow-content and source-verification code remain unchanged from the PR head."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run provider context and delivery artifact unit tests",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [
+        "tests/e2e/product_onboarding/test_product_completion_release_delivery.py",
+        "tests/e2e/product_onboarding/test_product_completion_delivery.py"
+      ],
+      "note": "Revalidated within 167 passing Product completion tests on the prepared merge.",
+      "planStep": {
+        "id": "release-delivery",
+        "title": "Deliver one auditable release artifact without discarding component evidence"
+      },
+      "commits": [
+        "f3da035"
+      ],
+      "started_at": "2026-10-25T20:29:58.729Z",
+      "finished_at": "2026-10-25T20:29:58.729Z",
+      "run_id": "orch:e7c77105-880b-5bc9-a67e-76584d200bb7",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated within 167 passing Product completion tests on the prepared merge."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run missing observation and stale identity rejection tests",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "tests/e2e/product_onboarding/test_product_completion_release_delivery.py",
+        "tests/e2e/product_onboarding/test_product_completion_delivery.py"
+      ],
+      "note": "Missing-observation and stale-identity rejection tests passed in the current focused run.",
+      "planStep": {
+        "id": "release-delivery",
+        "title": "Deliver one auditable release artifact without discarding component evidence"
+      },
+      "commits": [
+        "3a49641",
+        "3939269"
+      ],
+      "started_at": "2026-10-25T20:28:19.806Z",
+      "finished_at": "2026-10-25T20:28:19.806Z",
+      "run_id": "orch:e7c77105-880b-5bc9-a67e-76584d200bb7",
+      "attempt": 1,
+      "checkpoint_note": "Missing-observation and stale-identity rejection tests passed in the current focused run."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run unhealthy runtime and altered workflow rejection tests",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [
+        "tests/e2e/product_onboarding/test_product_completion_release_delivery.py",
+        "tests/e2e/product_onboarding/test_product_completion_observe.py"
+      ],
+      "note": "Runtime and workflow rejection tests passed using synthetic fixtures; no live health claim is made.",
+      "planStep": {
+        "id": "release-delivery",
+        "title": "Deliver one auditable release artifact without discarding component evidence"
+      },
+      "commits": [
+        "f3da035"
+      ],
+      "started_at": "2026-10-25T20:29:58.729Z",
+      "finished_at": "2026-10-25T20:29:58.729Z",
+      "run_id": "orch:e7c77105-880b-5bc9-a67e-76584d200bb7",
+      "attempt": 1,
+      "checkpoint_note": "Runtime and workflow rejection tests passed using synthetic fixtures; no live health claim is made."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Record deferred live Insights and Context integration while retaining Catalog scope",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/product_onboarding/product_completion_inventory.py",
+        "docs/product-onboarding/delivery/product-regression-operations.md"
+      ],
+      "note": "Prior completion retained. Inventory and operator documentation are unchanged by the merge.",
+      "planStep": {
+        "id": "scope-and-operations",
+        "title": "Make deferred live integration and operator configuration explicit"
+      },
+      "started_at": "2026-10-25T20:29:58.729Z",
+      "finished_at": "2026-10-25T20:32:03.763Z",
+      "run_id": "orch:e7c77105-880b-5bc9-a67e-76584d200bb7",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained. Inventory and operator documentation are unchanged by the merge."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run regression inventory and manifest unit tests",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "tests/e2e/product_onboarding/test_product_completion_regression.py",
+        "tests/e2e/product_onboarding/test_product_completion_release_delivery.py"
+      ],
+      "note": "Inventory, regression, and manifest tests passed in the current focused run.",
+      "planStep": {
+        "id": "scope-and-operations",
+        "title": "Make deferred live integration and operator configuration explicit"
+      },
+      "commits": [
+        "1b893f9"
+      ],
+      "started_at": "2026-10-25T20:32:03.763Z",
+      "finished_at": "2026-10-25T20:32:03.763Z",
+      "run_id": "orch:e7c77105-880b-5bc9-a67e-76584d200bb7",
+      "attempt": 1,
+      "checkpoint_note": "Inventory, regression, and manifest tests passed in the current focused run."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run relevant CI-equivalent suites and public documentation check",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        ".github/workflows/product-profile-regression.yml",
+        "docs/product-onboarding/delivery/product-regression-operations.md"
+      ],
+      "note": "Prior full-suite, build, lint, and public-docs results retained, not rerun. This run passed 299 focused tests plus shell syntax and whitespace checks. Current-head CI remains controller-owned.",
+      "planStep": {
+        "id": "scope-and-operations",
+        "title": "Make deferred live integration and operator configuration explicit"
+      },
+      "started_at": "2026-10-25T20:32:03.763Z",
+      "finished_at": "2026-10-25T20:42:55.616Z",
+      "run_id": "orch:e7c77105-880b-5bc9-a67e-76584d200bb7",
+      "attempt": 1,
+      "checkpoint_note": "Prior full-suite, build, lint, and public-docs results retained, not rerun. This run passed 299 focused tests plus shell syntax and whitespace checks. Current-head CI remains controller-owned."
+    }
+  ]
+}

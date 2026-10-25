@@ -91,12 +91,19 @@ def publish_inventory(evidence_root, *, context, contract, component):
         or set(cases) != set(required_checks())
         or not contract.cleanup_required
         or context.inputs.get("adp_contract_digest") != contract.digest
-        or context.workflow_revision != contract.definition_revision
-        or context.source_revision != contract.baseline_revision
         or (context.resource_kind, context.resource_id)
         != (contract.resource_kind, contract.resource_id)
     ):
         raise ValueError("Product delivery contract differs from the pinned attempt")
+    from tests.e2e.product_onboarding.product_completion_context import (
+        verify_contract_pins,
+    )
+
+    verify_contract_pins(contract, {
+        "ADP_SOURCE_REVISION": context.source_revision,
+        "ADP_DEFINITION_REVISION": context.workflow_revision,
+        "GITHUB_WORKFLOW_REF": f"aws-e/adp/{context.workflow_path}@refs/heads/main",
+    })
     destination = root / "delivery.json"
     if destination.exists() or destination.is_symlink():
         raise ValueError("Delivery evidence already exists for this attempt")

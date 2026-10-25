@@ -264,7 +264,10 @@ def test_ordinary_ci_uploads_use_s3_and_handoffs_remain_explicit():
             'delivery-evidence-${{ github.run_attempt }}',
         },
         'product-profile-release.yml': {
+            'adp-deployment-context-product-profile-release.yml-${{ github.run_attempt }}',
+            'delivery-evidence-${{ github.run_attempt }}',
             'product-profile-release-${{ github.run_id }}-${{ github.run_attempt }}',
+            'product-profile-observations-${{ github.run_id }}-${{ github.run_attempt }}',
         },
         'tools-platform-deploy.yml': {
             'atlassian-identity-${{ github.run_id }}-${{ github.run_attempt }}',

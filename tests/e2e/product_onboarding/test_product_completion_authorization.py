@@ -71,8 +71,10 @@ class Opener:
         return Response()
 
 
-def test_engine_receipt_requires_gateway_generic_contract_authorization(attempt):
+@pytest.mark.parametrize("suffix", ["", "/", "/api", "/api/"])
+def test_engine_receipt_requires_gateway_generic_contract_authorization(attempt, suffix):
     environment, receipt = attempt
+    environment["ADP_GATEWAY_BASE_URL"] += suffix
     opener = Opener()
     authorization.authorize_engine(environment, receipt, opener=opener)
     guard_engine(environment, receipt)
@@ -82,7 +84,7 @@ def test_engine_receipt_requires_gateway_generic_contract_authorization(attempt)
     sent = opener.requests[1]
     assert (
         sent.full_url
-        == "https://gateway.example.invalid/orchestration/operations-release-job/check"
+        == "https://gateway.example.invalid/api/orchestration/operations-release-job/check"
     )
     assert sent.get_method() == "POST"
     assert json.loads(sent.data) == {
@@ -211,6 +213,16 @@ def test_authenticated_contract_publishes_private_provider_context(attempt):
         "deployment-context.json",
     ):
         assert (root / name).stat().st_mode & 0o777 == 0o600
+
+
+def test_release_workflow_uses_its_own_authorization_and_context(attempt):
+    environment, _ = attempt
+    environment["GITHUB_WORKFLOW_REF"] = (
+        "aws-e/adp/.github/workflows/product-profile-release.yml@refs/heads/main"
+    )
+    environment, root, _ = accepted_attempt(attempt)
+    context = context_publisher.publish_context(environment, root)
+    assert context.workflow_path == ".github/workflows/product-profile-release.yml"
 
 
 def test_context_cli_writes_provider_artifact_inside_this_attempt(attempt):

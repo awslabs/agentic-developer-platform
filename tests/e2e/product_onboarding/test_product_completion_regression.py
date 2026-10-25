@@ -130,7 +130,7 @@ def test_standalone_never_claims_engine_transport_or_engine_workflow(attempt):
 def test_wrong_or_incomplete_named_release_cannot_be_selected(attempt, failure):
     environment, _, manifest, record, write = attempt
     if failure == "missing_component":
-        del record["components"]["insights-emitter"]
+        del record["components"]["gateway-frontend"]
     elif failure == "unverified":
         record["components"]["installed-cli"]["verified"] = False
     elif failure == "wrong_repository":
@@ -156,10 +156,13 @@ def test_exact_original_issue_and_release_check_names():
         "gateway-runtime",
         "frontend-runtime",
         "installed-cli",
-        "insights-runtime",
         "release-health",
     )
-    assert len(regression.required_checks()) == 35
+    assert len(regression.required_checks()) == 31
+    assert all(
+        f"issue-8273-ac-{index:02}" in regression.required_checks()
+        for index in range(1, 4)
+    )
     assert regression.required_checks()[:3] == tuple(
         f"issue-8250-ac-{index:02}" for index in range(1, 4)
     )
@@ -169,7 +172,8 @@ def test_exact_original_issue_and_release_check_names():
         "cleanup",
         "evidence-index",
     )
-    assert "issue-8276-ac-04" in regression.required_checks()
+    assert not any(check.startswith("issue-8276-") for check in regression.required_checks())
+    assert "AC-04" in regression.CASES[8276]
 
 
 def test_both_workflow_modes_emit_only_a_required_check_index(attempt):
@@ -345,6 +349,7 @@ def test_public_operator_handoff_indexes_every_required_check():
     recorded = re.findall(r"`(issue-\d+-ac-\d{2})`", guide)
     required = regression.required_checks()
     assert len(recorded) == len(set(recorded))
-    assert set(recorded) == set(required[:-4])
+    deferred = {f"issue-8276-ac-{number:02}" for number in range(1, 5)}
+    assert set(recorded) == set(required[:-4]) | deferred
     for check in (*regression.RELEASE_CHECKS, *required[-4:]):
         assert f"`{check}`" in guide

@@ -32,8 +32,8 @@ def complete_inventory():
 
 def test_all_original_cases_have_unique_check_names_and_an_execution_slot():
     cases = required_cases(complete_inventory())
-    assert len(cases) == 31
-    assert "issue-8276-ac-04" in cases
+    assert len(cases) == 27
+    assert "issue-8276-ac-04" not in cases
     assert cases["issue-8250-ac-01"].fixture_owner == "product_scope_fixture"
 
 
@@ -348,7 +348,7 @@ def test_suite_dispatches_original_issues_in_order_to_owned_directories(
     completed = runner.run_inventory(
         tmp_path, inventory=complete_inventory(), cli_case=lambda _: None
     )
-    assert len(completed) == len(recorded) == 31
+    assert len(completed) == len(recorded) == 27
     assert list(completed)[:3] == [
         "issue-8250-ac-01",
         "issue-8250-ac-02",

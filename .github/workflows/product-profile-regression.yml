@@ -75,8 +75,9 @@ jobs:
       - name: Refuse source outside reviewed main
         run: |
           set -euo pipefail
-          git fetch --no-tags origin main
-          test "$(git rev-parse HEAD)" = "$(git rev-parse FETCH_HEAD)"
+          source="$(git rev-parse HEAD)"
+          git merge-base --is-ancestor "$source" refs/remotes/origin/main
+          echo "ADP_CHECKOUT_REVISION=$source" >> "$GITHUB_ENV"
       - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
