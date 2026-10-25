@@ -6,7 +6,9 @@ import hashlib
 import importlib
 import io
 import json
+import stat
 import subprocess
+import sys
 import zipfile
 from pathlib import Path
 from xml.etree import ElementTree
@@ -335,6 +337,41 @@ def test_generic_delivery_checks_bind_the_independently_qualified_summary(contra
         forged = {**summary, changed: value}
         with pytest.raises(ValueError):
             producer.delivery(forged, delivery_env(), "private:measured")
+
+
+def test_identity_delivery_starts_on_a_host_interpreter_without_the_adapter_runtime():
+    """The release workflow runs this reporter with the host python3.
+
+    -I -S starts a clean interpreter with no site-packages, no user site and no
+    current directory on sys.path, so the script must import stdlib only. Any
+    adapter runtime import (deploy -> adp_tools -> pydantic) fails here as the
+    ModuleNotFoundError that broke the Identity delivery step.
+    """
+    script = Path(__file__).parents[1] / "identity_delivery.py"
+    result = subprocess.run(
+        [sys.executable, "-I", "-S", str(script), "--help"],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "ModuleNotFoundError" not in result.stderr and "adp_tools" not in result.stderr
+    assert all(option in result.stdout for option in ("--summary", "--receipt", "--output"))
+
+
+def test_identity_delivery_writes_its_receipt_privately_and_exclusively(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).parents[1]))
+    producer = importlib.import_module("identity_delivery")
+    destination = tmp_path / "delivery.json"
+    producer.write_private(destination, {"b": 2, "a": 1})
+    assert destination.read_text() == '{"a":1,"b":2}\n'
+    assert stat.S_IMODE(destination.stat().st_mode) == 0o600
+    with pytest.raises(FileExistsError):
+        producer.write_private(destination, {"a": 1})
+    assert destination.read_text() == '{"a":1,"b":2}\n'
+    source = (Path(__file__).parents[1] / "identity_delivery.py").read_text()
+    assert "from deploy import" not in source and "import deploy" not in source
 
 
 def test_private_identity_archive_readback_rejects_mismatched_summary(contract, report, monkeypatch):
