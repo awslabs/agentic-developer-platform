@@ -169,7 +169,9 @@ def main():
                 except ssl.SSLCertVerificationError:
                     pass
                 else:
-                    raise AssertionError("TLS context accepted an untrusted certificate")
+                    raise AssertionError(
+                        "TLS context accepted an untrusted certificate"
+                    )
                 finally:
                     connection.close()
                 trust.load_verify_locations(cafile=str(ca))

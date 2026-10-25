@@ -39,11 +39,16 @@ def main():
     if source.exists():
         der = ssl.PEM_cert_to_DER_cert(source.read_text())
         if hashlib.sha256(der).hexdigest() != FINGERPRINT:
-            raise RuntimeError("Unexpected certificate identity; CA configuration unchanged")
+            raise RuntimeError(
+                "Unexpected certificate identity; CA configuration unchanged"
+            )
         # Keep the exclusion across future package refreshes. Do not delete the
         # package's source certificate or remove other emSign roots.
         lines = config.read_text().splitlines()
-        lines = ["!" + ENTRY if line.strip() in {ENTRY, "!" + ENTRY} else line for line in lines]
+        lines = [
+            "!" + ENTRY if line.strip() in {ENTRY, "!" + ENTRY} else line
+            for line in lines
+        ]
         if "!" + ENTRY not in lines:
             lines.append("!" + ENTRY)
         config.write_text("\n".join(lines) + "\n")
@@ -51,7 +56,15 @@ def main():
     after = fingerprints()
     if FINGERPRINT in after or after != before - {FINGERPRINT} or len(after) < 100:
         raise RuntimeError("System CA repair must remove only the compromised root")
-    print(json.dumps({"distrusted_sha256": FINGERPRINT, "other_roots_preserved": True, "system_roots": len(after)}))
+    print(
+        json.dumps(
+            {
+                "distrusted_sha256": FINGERPRINT,
+                "other_roots_preserved": True,
+                "system_roots": len(after),
+            }
+        )
+    )
 
 
 if __name__ == "__main__":
