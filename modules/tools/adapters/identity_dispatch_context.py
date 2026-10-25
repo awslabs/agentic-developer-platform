@@ -25,12 +25,18 @@ def context(env, inputs):
         "identity_workflow_changed",
     )
     require(re.fullmatch(r"[0-9a-f]{40}", env.get("GITHUB_WORKFLOW_SHA", "")), "identity_definition_invalid")
+    required = {
+        "mode", "stage", "environment", "adp_contract_digest",
+        "adp_source_revision", "adp_definition_revision", "adp_correlation",
+    }
+    # A workflow_dispatch input the engine did not select is absent from the
+    # inputs context rather than present with its declared default, so the
+    # optional manual source is omitted on an engine dispatch. Its only accepted
+    # value is the empty string and the refusal below still holds either way;
+    # requiring the key itself refused every correlated Identity dispatch.
     require(
         isinstance(inputs, dict)
-        and set(inputs) == {
-            "mode", "stage", "environment", "manual_source_revision", "adp_contract_digest",
-            "adp_source_revision", "adp_definition_revision", "adp_correlation",
-        }
+        and required <= set(inputs) <= required | {"manual_source_revision"}
         and all(isinstance(value, str) for value in inputs.values()),
         "identity_inputs_invalid",
     )
