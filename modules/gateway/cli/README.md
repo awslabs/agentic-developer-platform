@@ -62,8 +62,7 @@ curl -fsSL https://<CLOUDFRONT_DOMAIN>/api/cli/install.sh | sh -s -- \
     --gateway-url https://<CLOUDFRONT_DOMAIN>/api
 adp login          # approve once in the browser
 adp status         # confirm you are signed in
-adp claude setup   # or: adp codex setup
-claude             # or: adp codex
+adp claude         # or: adp codex — connects adp-tools automatically
 ```
 
 The installer puts `adp` and its helper siblings — the files listed in Contents
@@ -90,9 +89,22 @@ session files. Use `adp deployment add <name> --url <gateway>` to add that gatew
 once; both `setup` verbs only write config and never authenticate, so adding a
 second tool costs one command and no second sign-in.
 
-The `setup` verbs **merge** into `~/.claude/settings.json` and
-`~/.codex/config.toml` — your existing permissions, hooks, MCP servers and other
-providers survive — and re-running them changes nothing.
+`adp claude` supplies the MCP connection for its session; `adp codex` ensures its
+connection before launch. Run `adp claude setup` or `adp codex setup` only to
+configure the corresponding bare client command. Setup preserves unrelated
+permissions, hooks, MCP servers and model providers. ADP records ownership of its
+one `adp-tools` entry separately under `~/.adp/mcp-config/`, makes a private backup
+before each change and recovers an interrupted update on the next attempt. If an
+unowned or modified `adp-tools` entry already exists, ADP refuses to replace it:
+inspect and remove or rename that entry yourself, then retry. It does not delete
+another entry on logout.
+
+The default for the custom gateway is eager, named-tool discovery; neither
+client's native schema deferral is assumed. The bridge checks the complete
+serialized MCP descriptor array against a 128 KiB limit and reports an
+unsupported-capacity error instead of silently dropping tools. Descriptor bytes
+are **not** model-facing schema bytes or token counts; actual client/model
+context costs must be measured in each installed client before claiming deferral.
 
 > Prefer to read what you run? `curl -fsSL https://<CLOUDFRONT_DOMAIN>/api/cli/install.sh -o install.sh`,
 > read it, then `sh install.sh --gateway-url https://<CLOUDFRONT_DOMAIN>/api`.

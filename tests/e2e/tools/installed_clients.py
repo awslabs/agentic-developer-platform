@@ -10,6 +10,7 @@ import select
 import signal
 import stat
 import sys
+import tomllib
 from contextlib import contextmanager
 from pathlib import Path
 from tempfile import mkdtemp
@@ -230,11 +231,15 @@ def installed_clients(gateway_url, revision, *, initial_settings=None, recovery_
             run_client([str(installed), "mcp", "configure", "--client", client], environ)
         claude = json.loads((home / ".claude.json").read_text())
         codex = (home / ".codex" / "config.toml").read_text()
-        if claude.get("mcpServers", {}).get("adp-tools") != {"command": "adp", "args": ["mcp"]}:
-            raise ValueError("Claude Code does not use the installed CLI")
-        if not re.search(r'^\[mcp_servers\.adp-tools\]\ncommand = "adp"\nargs = \["mcp"\]$',
-                         codex, re.MULTILINE):
-            raise ValueError("Codex does not use the installed CLI")
+        expected = {"command": str(installed), "args": ["--deployment", "default", "mcp"],
+                    "env": {"BG_CONFIG_DIR": str(home / ".bedrock-gateway"),
+                            "ADP_DEPLOYMENT_ID": "default", "ADP_DEPLOYMENT_URL": api_url}}
+        claude_entry = claude.get("mcpServers", {}).get("adp-tools")
+        codex_entry = tomllib.loads(codex).get("mcp_servers", {}).get("adp-tools")
+        for client, entry in (("Claude Code", claude_entry), ("Codex", codex_entry)):
+            if (not isinstance(entry, dict) or entry.get("command") != expected["command"]
+                    or entry.get("args") != expected["args"] or entry.get("env") != expected["env"]):
+                raise ValueError(f"{client} does not use the pinned installed CLI")
         try:
             yield installed, environ, observed_hashes
         finally:

@@ -3,11 +3,50 @@
 import copy
 import json
 import os
+import shutil
 import tempfile
 import uuid
 from pathlib import Path
 
 from modules.tools.scripts.release_window import verify_manifest
+
+
+def client_schema_loading(client, definitions, named_tool, call_result):
+    """Report fixture-level MCP evidence without claiming a native model transcript."""
+    if client not in {"claude-code", "codex"}:
+        raise ValueError("A separate supported client report is required")
+    if not isinstance(definitions, list) or not definitions or any(
+        not isinstance(tool, dict)
+        or not isinstance(tool.get("name"), str)
+        or not isinstance(tool.get("inputSchema"), dict)
+        for tool in definitions
+    ):
+        raise ValueError("A complete MCP descriptor list is required")
+    names = [tool["name"] for tool in definitions]
+    if len(names) != len(set(names)) or named_tool not in names:
+        raise ValueError("The named tool must occur exactly once in the catalogue")
+    descriptor_bytes = len(json.dumps(definitions, ensure_ascii=True, separators=(",", ":")).encode("utf-8"))
+    if descriptor_bytes > 128 * 1024:
+        raise ValueError("Unsupported eager MCP descriptor capacity")
+    if not isinstance(call_result, dict) or call_result.get("isError") is not False:
+        raise ValueError("A successful named MCP tool invocation is required")
+    return {
+        "scenario": "SCN-03",
+        "client": client,
+        "status": "pending-installed-client-proof",
+        "loading_mode": "bounded-eager-named-tools",
+        "mcp_descriptors": {"count": len(definitions), "utf8_bytes": descriptor_bytes, "limit_bytes": 128 * 1024},
+        "named_call": {"tool": named_tool, "status": "fixture-pass"},
+        "installed_client": {
+            "binary_presence": "present-unverified" if shutil.which(
+                "claude" if client == "claude-code" else "codex"
+            ) else "unavailable",
+            "version": None,
+            "native_schema_deferral": "unverified",
+            "invocation": "not-run",
+        },
+        "model_facing": {"before": None, "after_selection": None, "after_call": None},
+    }
 
 
 class RecoveryFixture:

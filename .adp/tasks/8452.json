@@ -1,0 +1,458 @@
+{
+  "version": 2,
+  "issue": 8452,
+  "updated_at": "2026-10-25T20:24:42.105Z",
+  "node_address": "atlassian-adapters-8445-parallel/epic-8445/w06b-clients/story-8452",
+  "flow_id": "902b4409-f0a6-4b16-82ce-bd878cc45ad3",
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Connect both coding clients automatically to the selected ADP deployment",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "P2",
+      "title": "Refresh capabilities without losing configuration or switching identity",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3",
+        "SCN-02-c1",
+        "SCN-02-t1"
+      ],
+      "completed": 6,
+      "total": 6
+    },
+    {
+      "id": "P3",
+      "title": "Make schema-loading cost visible while retaining callable named tools",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t2",
+        "SCN-03-c1",
+        "SCN-03-t1"
+      ],
+      "completed": 5,
+      "total": 5
+    },
+    {
+      "id": "R1",
+      "title": "Restore merge readiness while preserving client behavior and the prepared base update",
+      "status": "done",
+      "taskIds": [
+        "CI-format",
+        "CI-download",
+        "CI-codex-config"
+      ],
+      "completed": 3,
+      "total": 3
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Automatically establish one deployment-bound managed entry for Claude and Codex setup and launch",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/cli/adp"
+      ],
+      "note": "Existing completion retained. The additional helper-download repair is recorded separately.",
+      "planStep": {
+        "id": "P1",
+        "title": "Connect both coding clients automatically to the selected ADP deployment"
+      },
+      "started_at": "2026-10-25T20:24:42.105Z",
+      "finished_at": "2026-10-25T20:24:42.105Z",
+      "run_id": "52bb7713-877a-5109-bcfc-5f1e64c901c1",
+      "attempt": 1,
+      "checkpoint_note": "Existing completion retained. The additional helper-download repair is recorded separately."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Carry the selected deployment and tenant binding from launch into the MCP bridge",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/cli/adp"
+      ],
+      "note": "Existing completion retained; corrected Codex regression verifies deployment name, identity, URL, and configuration-store binding.",
+      "planStep": {
+        "id": "P1",
+        "title": "Connect both coding clients automatically to the selected ADP deployment"
+      },
+      "started_at": "2026-10-25T20:24:42.105Z",
+      "finished_at": "2026-10-25T20:24:42.105Z",
+      "run_id": "52bb7713-877a-5109-bcfc-5f1e64c901c1",
+      "attempt": 1,
+      "checkpoint_note": "Existing completion retained; corrected Codex regression verifies deployment name, identity, URL, and configuration-store binding."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Exercise AWS-free repeated setup, launch and named calls with isolated CLI fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/cli/test_adp_launch.py",
+        "modules/gateway/tests/cli/test_adp_deployment_selection.py",
+        "tests/cli/test_adp_mcp.py"
+      ],
+      "note": "Prior fixture verification retained; provider-live acceptance remains with the final campaign.",
+      "planStep": {
+        "id": "P1",
+        "title": "Connect both coding clients automatically to the selected ADP deployment"
+      },
+      "started_at": "2026-10-25T20:24:42.105Z",
+      "finished_at": "2026-10-25T20:24:42.105Z",
+      "run_id": "52bb7713-877a-5109-bcfc-5f1e64c901c1",
+      "attempt": 1,
+      "checkpoint_note": "Prior fixture verification retained; provider-live acceptance remains with the final campaign."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Protect managed configuration with provenance, locking, backup and atomic replacement",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/cli/adp_mcp_config.py",
+        "modules/gateway/cli/adp",
+        "modules/gateway/cli/install.sh",
+        "modules/gateway/cli/README.md"
+      ],
+      "note": "Existing completion retained. Configuration-management implementation is unchanged by this batch.",
+      "planStep": {
+        "id": "P2",
+        "title": "Refresh capabilities without losing configuration or switching identity"
+      },
+      "started_at": "2026-10-25T20:24:42.105Z",
+      "finished_at": "2026-10-25T20:24:42.105Z",
+      "run_id": "52bb7713-877a-5109-bcfc-5f1e64c901c1",
+      "attempt": 1,
+      "checkpoint_note": "Existing completion retained. Configuration-management implementation is unchanged by this batch."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Verify changed catalogue and profile-specific reconnect with CLI integration fixtures",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "tests/cli/test_adp_mcp.py"
+      ],
+      "note": "Prior bridge regression verification retained; this batch does not change catalogue refresh.",
+      "planStep": {
+        "id": "P2",
+        "title": "Refresh capabilities without losing configuration or switching identity"
+      },
+      "started_at": "2026-10-25T20:24:42.105Z",
+      "finished_at": "2026-10-25T20:24:42.105Z",
+      "run_id": "52bb7713-877a-5109-bcfc-5f1e64c901c1",
+      "attempt": 1,
+      "checkpoint_note": "Prior bridge regression verification retained; this batch does not change catalogue refresh."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Reject wrong deployment, expired token and gateway outage in negative-path CLI tests",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "tests/cli/test_adp_mcp.py"
+      ],
+      "note": "Prior negative-path fixture verification retained.",
+      "planStep": {
+        "id": "P2",
+        "title": "Refresh capabilities without losing configuration or switching identity"
+      },
+      "started_at": "2026-10-25T20:24:42.105Z",
+      "finished_at": "2026-10-25T20:24:42.105Z",
+      "run_id": "52bb7713-877a-5109-bcfc-5f1e64c901c1",
+      "attempt": 1,
+      "checkpoint_note": "Prior negative-path fixture verification retained."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Verify collision refusal, concurrent writes, backup and interruption recovery with file fixtures",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "tests/cli/test_adp_mcp.py",
+        "modules/gateway/tests/cli/test_adp_launch.py"
+      ],
+      "note": "Prior fixture verification retained; collision and recovery behavior is unchanged.",
+      "planStep": {
+        "id": "P2",
+        "title": "Refresh capabilities without losing configuration or switching identity"
+      },
+      "started_at": "2026-10-25T20:24:42.105Z",
+      "finished_at": "2026-10-25T20:24:42.105Z",
+      "run_id": "52bb7713-877a-5109-bcfc-5f1e64c901c1",
+      "attempt": 1,
+      "checkpoint_note": "Prior fixture verification retained; collision and recovery behavior is unchanged."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Provide deterministic two-profile and changing-catalogue scenario fixtures",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/cli/test_adp_mcp.py"
+      ],
+      "note": "Existing completion retained; these fixtures are unchanged.",
+      "planStep": {
+        "id": "P2",
+        "title": "Refresh capabilities without losing configuration or switching identity"
+      },
+      "started_at": "2026-10-25T20:24:42.105Z",
+      "finished_at": "2026-10-25T20:24:42.105Z",
+      "run_id": "52bb7713-877a-5109-bcfc-5f1e64c901c1",
+      "attempt": 1,
+      "checkpoint_note": "Existing completion retained; these fixtures are unchanged."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run automatic client-refresh matrix with revision, token-clock and config-diff assertions",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "tests/cli/test_adp_mcp.py"
+      ],
+      "note": "Prior automatic-refresh matrix verification retained.",
+      "planStep": {
+        "id": "P2",
+        "title": "Refresh capabilities without losing configuration or switching identity"
+      },
+      "started_at": "2026-10-25T20:24:42.105Z",
+      "finished_at": "2026-10-25T20:24:42.105Z",
+      "run_id": "52bb7713-877a-5109-bcfc-5f1e64c901c1",
+      "attempt": 1,
+      "checkpoint_note": "Prior automatic-refresh matrix verification retained."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Expose complete named tools with an explicit measured eager-schema capacity limit",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/cli/adp-mcp.py",
+        "modules/gateway/cli/README.md"
+      ],
+      "note": "Existing completion retained. Descriptor limits are unchanged and do not establish model-context measurements.",
+      "planStep": {
+        "id": "P3",
+        "title": "Make schema-loading cost visible while retaining callable named tools"
+      },
+      "started_at": "2026-10-25T20:24:42.105Z",
+      "finished_at": "2026-10-25T20:24:42.105Z",
+      "run_id": "52bb7713-877a-5109-bcfc-5f1e64c901c1",
+      "attempt": 1,
+      "checkpoint_note": "Existing completion retained. Descriptor limits are unchanged and do not establish model-context measurements."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Measure schema bytes/counts and invoke a named tool using deterministic large-catalogue fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "tests/cli/test_adp_mcp.py"
+      ],
+      "note": "Prior local fixture verification retained; installed-client model-facing measurements remain pending.",
+      "planStep": {
+        "id": "P3",
+        "title": "Make schema-loading cost visible while retaining callable named tools"
+      },
+      "started_at": "2026-10-25T20:24:42.105Z",
+      "finished_at": "2026-10-25T20:24:42.105Z",
+      "run_id": "52bb7713-877a-5109-bcfc-5f1e64c901c1",
+      "attempt": 1,
+      "checkpoint_note": "Prior local fixture verification retained; installed-client model-facing measurements remain pending."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Reject an oversized catalogue without pretending schemas are deferred",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "tests/cli/test_adp_mcp.py"
+      ],
+      "note": "Prior catalogue-boundary fixture verification retained.",
+      "planStep": {
+        "id": "P3",
+        "title": "Make schema-loading cost visible while retaining callable named tools"
+      },
+      "started_at": "2026-10-25T20:24:42.105Z",
+      "finished_at": "2026-10-25T20:24:42.105Z",
+      "run_id": "52bb7713-877a-5109-bcfc-5f1e64c901c1",
+      "attempt": 1,
+      "checkpoint_note": "Prior catalogue-boundary fixture verification retained."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Add separate Claude and Codex client-schema scenario reporting",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/tools/atlassian_integration.py",
+        "tests/e2e/tools/installed_clients.py"
+      ],
+      "note": "Existing completion retained; reporting does not qualify native-client or model-context evidence.",
+      "planStep": {
+        "id": "P3",
+        "title": "Make schema-loading cost visible while retaining callable named tools"
+      },
+      "started_at": "2026-10-25T20:24:42.105Z",
+      "finished_at": "2026-10-25T20:24:42.105Z",
+      "run_id": "52bb7713-877a-5109-bcfc-5f1e64c901c1",
+      "attempt": 1,
+      "checkpoint_note": "Existing completion retained; reporting does not qualify native-client or model-context evidence."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Verify client-schema reporting and bounded named-tool fallback with isolated scenario fixtures",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "tests/e2e/tools/test_atlassian_integration.py",
+        "tests/cli/test_adp_mcp.py",
+        "tests/e2e/tools/test_installed_clients.py"
+      ],
+      "note": "Prior fixture verification retained; deployed and installed-client acceptance is not claimed.",
+      "planStep": {
+        "id": "P3",
+        "title": "Make schema-loading cost visible while retaining callable named tools"
+      },
+      "started_at": "2026-10-25T20:24:42.105Z",
+      "finished_at": "2026-10-25T20:24:42.105Z",
+      "run_id": "52bb7713-877a-5109-bcfc-5f1e64c901c1",
+      "attempt": 1,
+      "checkpoint_note": "Prior fixture verification retained; deployed and installed-client acceptance is not claimed."
+    },
+    {
+      "id": "CI-format",
+      "kind": "test",
+      "criterion": "Required Gateway CI formatting check",
+      "title": "Restore required formatting checks without changing CLI test behavior",
+      "status": "done",
+      "covers": [
+        "AC-01-t1"
+      ],
+      "files": [
+        "modules/gateway/tests/cli/test_adp_deployment_selection.py",
+        "modules/gateway/tests/cli/test_adp_launch.py",
+        "modules/gateway/tests/cli/test_adp_setup.py"
+      ],
+      "note": "Published repair retained. Full Gateway Ruff 0.9.6 lint and formatting checks pass on the current repair tree.",
+      "planStep": {
+        "id": "R1",
+        "title": "Restore merge readiness while preserving client behavior and the prepared base update"
+      },
+      "started_at": "2026-10-25T20:24:42.105Z",
+      "finished_at": "2026-10-25T20:24:42.105Z",
+      "run_id": "52bb7713-877a-5109-bcfc-5f1e64c901c1",
+      "attempt": 1,
+      "checkpoint_note": "Published repair retained. Full Gateway Ruff 0.9.6 lint and formatting checks pass on the current repair tree."
+    },
+    {
+      "id": "CI-download",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Make the required managed-MCP helper available through the CLI download route",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/cli_download/routes.py"
+      ],
+      "note": "Reproduced HTTP 404 for a helper required by both install and update. Added only its explicit allowlist path and Python media type; arbitrary-file access remains refused.",
+      "planStep": {
+        "id": "R1",
+        "title": "Restore merge readiness while preserving client behavior and the prepared base update"
+      },
+      "started_at": "2026-10-25T20:24:42.105Z",
+      "finished_at": "2026-10-25T20:24:42.105Z",
+      "run_id": "52bb7713-877a-5109-bcfc-5f1e64c901c1",
+      "attempt": 1,
+      "checkpoint_note": "Reproduced HTTP 404 for a helper required by both install and update. Added only its explicit allowlist path and Python media type; arbitrary-file access remains refused."
+    },
+    {
+      "id": "CI-codex-config",
+      "kind": "test",
+      "criterion": "AC-01 and required Gateway CI",
+      "title": "Verify downloadable MCP helper and launch-local Codex provider settings",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "CI-download"
+      ],
+      "files": [
+        "modules/gateway/tests/test_cli_download.py",
+        "modules/gateway/tests/cli/test_adp_review_regressions.py"
+      ],
+      "note": "Seven download assertions failed before the route repair; all 71 route tests now pass. Reproduced the obsolete no-config-file assertion independently, then replaced it with an exact deployment-bound MCP-only configuration assertion while retaining provider argument checks. All 37 regression tests and 70 installation/update tests pass. The separate native-private-host failure requires missing distr",
+      "planStep": {
+        "id": "R1",
+        "title": "Restore merge readiness while preserving client behavior and the prepared base update"
+      },
+      "started_at": "2026-10-25T20:24:42.105Z",
+      "finished_at": "2026-10-25T20:24:42.105Z",
+      "run_id": "52bb7713-877a-5109-bcfc-5f1e64c901c1",
+      "attempt": 1,
+      "checkpoint_note": "Seven download assertions failed before the route repair; all 71 route tests now pass. Reproduced the obsolete no-config-file assertion independently, then replaced it with an exact deployment-bound MCP-only configuration assertion while retaining provider argument checks. All 37 regression tests and 70 installation/update tests pass. The separate native-private-host failure requires missing distr"
+    }
+  ]
+}

@@ -1,6 +1,7 @@
 """The CLI MCP bridge speaks JSON-RPC on stdout and HTTP to the gateway."""
 
 import base64
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
@@ -10,6 +11,8 @@ import socket
 import stat
 import subprocess
 import sys
+import time
+import tomllib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
@@ -18,12 +21,16 @@ from uuid import uuid4
 
 import pytest
 
+from tests.e2e.tools.atlassian_integration import client_schema_loading
+
 
 SHIM = Path(__file__).resolve().parents[2] / "modules/gateway/cli/adp-mcp.py"
 
 
 class Gateway(BaseHTTPRequestHandler):
     requests = []
+    catalogue = [{"name": "websearch___search", "description": "Search", "inputSchema": {"type": "object"}}]
+    enforce_catalogue = False
     receipts = {}
     provider_calls = 0
     drop_response = False
@@ -53,9 +60,12 @@ class Gateway(BaseHTTPRequestHandler):
             self.send_error(404)
             return
         if self.path == "/api/agent/tools" or self.path == "/tools":
-            body = {"tools": [{"name": "websearch___search", "description": "Search", "inputSchema": {"type": "object"}}]}
+            body = {"tools": self.catalogue}
         elif self.path == "/api/agent/tools/call" or self.path == "/tools/call":
             call = self.requests[-1][2]
+            if self.enforce_catalogue and call["tool"] not in {tool["name"] for tool in self.catalogue}:
+                self.send_error(403)
+                return
             request_id = call["request_id"]
             if self.operation_directory:
                 stored = self.operation_directory / (request_id + ".json")
@@ -140,6 +150,8 @@ def fake_token(**claims):
 @pytest.fixture
 def client(tmp_path):
     Gateway.requests = []
+    Gateway.catalogue = [{"name": "websearch___search", "description": "Search", "inputSchema": {"type": "object"}}]
+    Gateway.enforce_catalogue = False
     Gateway.receipts = {}
     Gateway.provider_calls = 0
     Gateway.drop_response = False
@@ -184,6 +196,380 @@ def test_initialize_and_list_via_existing_token(client):
     assert messages[1]["result"]["tools"][0]["name"] == "websearch___search"
     assert Gateway.requests == [("/api/agent/tools", Gateway.requests[0][1], None)]
     assert Gateway.requests[0][1]["Authorization"] == "Bearer example-token"
+
+
+def test_next_mcp_session_sees_added_and_removed_tools_without_cli_update(client):
+    invoke, _, _ = client
+    Gateway.enforce_catalogue = True
+    before = invoke(packet("tools/list", 1))[0]["result"]["tools"]
+    assert "websearch___search" in [tool["name"] for tool in before]
+    Gateway.catalogue = [{"name": "jira___get_issue", "description": "Read Jira",
+                          "inputSchema": {"type": "object", "properties": {"key": {"type": "string"}}}}]
+    refreshed = invoke(packet("tools/list", 2), packet("tools/call", 3, {
+        "name": "jira___get_issue", "arguments": {"key": "DEMO-1"}}))
+    names = [tool["name"] for tool in refreshed[0]["result"]["tools"]]
+    assert names[0] == "jira___get_issue" and "websearch___search" not in names
+    assert refreshed[1]["result"]["isError"] is False
+    assert Gateway.requests[-1][2]["tool"] == "jira___get_issue"
+    removed = invoke(packet("tools/call", 4, {
+        "name": "websearch___search", "arguments": {"query": "stale client"}}))[0]
+    assert removed["result"]["isError"] is True
+    assert Gateway.provider_calls == 1
+
+
+def test_large_eager_catalogue_keeps_every_named_tool_callable(client):
+    invoke, _, _ = client
+    Gateway.enforce_catalogue = True
+    Gateway.catalogue = [{"name": "jira___get_issue" if index == 0 else f"jira___read_{index:03d}",
+                          "description": "A permitted read " + "x" * 950,
+                          "inputSchema": {"type": "object", "properties": {"key": {"type": "string"}}}}
+                         for index in range(80)]
+    replies = invoke(packet("tools/list", 1), packet("tools/call", 2, {
+        "name": "jira___get_issue", "arguments": {"key": "DEMO-1"}}))
+    definitions = replies[0]["result"]["tools"]
+    names = {tool["name"] for tool in definitions}
+    descriptor_bytes = len(json.dumps(definitions, ensure_ascii=True, separators=(",", ":")).encode("utf-8"))
+    assert {tool["name"] for tool in Gateway.catalogue} <= names
+    assert len(Gateway.catalogue) == 80 and 80_000 < descriptor_bytes <= 128 * 1024
+    assert replies[1]["result"]["isError"] is False
+    assert Gateway.requests[-1][2]["tool"] == "jira___get_issue"
+
+
+@pytest.mark.parametrize("native_client", ("claude-code", "codex"))
+def test_client_schema_loading_reports_fixture_bytes_not_model_context(client, native_client):
+    invoke, _, _ = client
+    Gateway.enforce_catalogue = True
+    Gateway.catalogue = [{"name": "jira___get_issue" if index == 0 else f"jira___read_{index:03d}",
+                          "description": "A permitted read " + "x" * 950,
+                          "inputSchema": {"type": "object", "properties": {"key": {"type": "string"}}}}
+                         for index in range(80)]
+    replies = invoke(packet("tools/list", 1), packet("tools/call", 2, {
+        "name": "jira___get_issue", "arguments": {"key": "DEMO-1"}}))
+    report = client_schema_loading(native_client, replies[0]["result"]["tools"],
+                                   "jira___get_issue", replies[1]["result"])
+    assert report["client"] == native_client
+    assert report["scenario"] == "SCN-03"
+    assert report["status"] == "pending-installed-client-proof"
+    assert report["named_call"] == {"tool": "jira___get_issue", "status": "fixture-pass"}
+    assert report["mcp_descriptors"]["count"] >= 80
+    assert 80_000 < report["mcp_descriptors"]["utf8_bytes"] <= 128 * 1024
+    assert all(value is None for value in report["model_facing"].values())
+    assert report["installed_client"]["native_schema_deferral"] == "unverified"
+    assert Gateway.requests[-1][2]["tool"] == "jira___get_issue"
+
+
+def test_oversized_eager_catalogue_refuses_without_truncation(client):
+    invoke, _, _ = client
+    Gateway.catalogue = [{"name": "jira___get_issue", "description": "",
+                          "inputSchema": {"type": "object"}}]
+    baseline = invoke(packet("tools/list", 1))[0]["result"]["tools"]
+    baseline_bytes = len(json.dumps(baseline, ensure_ascii=True, separators=(",", ":")).encode("utf-8"))
+    Gateway.catalogue[0]["description"] = "x" * (128 * 1024 - baseline_bytes)
+    at_limit = invoke(packet("tools/list", 2))[0]
+    assert len(json.dumps(at_limit["result"]["tools"], ensure_ascii=True,
+                          separators=(",", ":")).encode("utf-8")) == 128 * 1024
+    Gateway.catalogue[0]["description"] += "x"
+    oversized = invoke(packet("tools/list", 3))[0]
+    assert "result" not in oversized
+    assert "131073 UTF-8 bytes" in oversized["error"]["message"]
+    assert "native schema deferral is unverified" in oversized["error"]["message"]
+    assert "no tools were silently omitted" in oversized["error"]["message"]
+
+
+def test_reconnected_entries_keep_original_profile_and_gateway(client, tmp_path):
+    _, _, alpha_server = client
+    home, run = setup_cli(tmp_path)
+
+    class BetaGateway(Gateway):
+        requests = []
+        receipts = {}
+        provider_calls = 0
+        catalogue = [{"name": "confluence___get_page", "inputSchema": {"type": "object"}}]
+        enforce_catalogue = True
+
+    beta_server = ThreadingHTTPServer(("127.0.0.1", 0), BetaGateway)
+    beta_thread = Thread(target=beta_server.serve_forever, daemon=True)
+    beta_thread.start()
+    Gateway.catalogue = [{"name": "jira___get_issue", "inputSchema": {"type": "object"}}]
+    Gateway.enforce_catalogue = True
+    try:
+        import tomllib
+
+        entries, tokens = {}, {}
+        for name, server, token in (("alpha", alpha_server, fake_token(sub="alpha-user", tenant_id="alpha")),
+                                    ("beta", beta_server, fake_token(sub="beta-user", tenant_id="beta"))):
+            url = f"http://127.0.0.1:{server.server_port}"
+            assert run("deployment", "add", name, "--url", url).returncode == 0
+            registry = json.loads((home / ".adp/deployments.json").read_text())
+            store = home / ".adp/deployments" / registry["deployments"][name]["id"]
+            store.mkdir(exist_ok=True, parents=True)
+            (store / "config.json").write_text(json.dumps({"gateway_url": url + "/api"}))
+            (store / "tokens.json").write_text(json.dumps({"access_token": token,
+                                                           "refresh_token": "fixture", "expires_at": int(time.time()) + 3600}))
+            tokens[name] = token
+            result = run("--deployment", name, "mcp", "configure", "--client", "codex")
+            assert result.returncode == 0, result.stderr
+            entries[name] = tomllib.loads((home / ".codex/config.toml").read_text())["mcp_servers"]["adp-tools"]
+            assert entries[name]["env"]["BG_CONFIG_DIR"] == str(store)
+        assert entries["alpha"]["env"]["ADP_DEPLOYMENT_ID"] != entries["beta"]["env"]["ADP_DEPLOYMENT_ID"]
+        for name, tool in (("alpha", "jira___get_issue"), ("beta", "confluence___get_page")):
+            entry = entries[name]
+            messages = (packet("tools/list", 1), packet("tools/call", 2, {"name": tool, "arguments": {}}))
+            env = {"HOME": str(home), "PATH": os.environ["PATH"], "ADP_DEPLOYMENT": "beta" if name == "alpha" else "alpha",
+                   **entry["env"]}
+            result = subprocess.run([entry["command"], *entry["args"]], env=env,
+                                    input="".join(json.dumps(message) + "\n" for message in messages),
+                                    text=True, capture_output=True)
+            assert result.returncode == 0, result.stderr
+            replies = [json.loads(line) for line in result.stdout.splitlines()]
+            assert replies[0]["result"]["tools"][0]["name"] == tool
+            assert replies[1]["result"]["isError"] is False
+            receipt = (Gateway if name == "alpha" else BetaGateway).requests
+            assert receipt[-1][2]["tool"] == tool
+            assert receipt[-1][1]["Authorization"] == "Bearer " + tokens[name]
+        assert Gateway.provider_calls == 1 and BetaGateway.provider_calls == 1
+    finally:
+        beta_server.shutdown()
+        beta_thread.join()
+        beta_server.server_close()
+
+
+@pytest.fixture
+def automatic_refresh_fixture(client, tmp_path):
+    _, _, alpha_server = client
+    home, run = setup_cli(tmp_path)
+
+    class BetaGateway(Gateway):
+        requests = []
+        receipts = {}
+        provider_calls = 0
+        failure_status = None
+        catalogue = [{"name": "confluence___get_page", "inputSchema": {
+            "type": "object", "x-adp-schema-version": "beta-1"}}]
+        enforce_catalogue = True
+
+    beta_server = ThreadingHTTPServer(("127.0.0.1", 0), BetaGateway)
+    beta_thread = Thread(target=beta_server.serve_forever, daemon=True)
+    beta_thread.start()
+    Gateway.enforce_catalogue = True
+    Gateway.catalogue = [{"name": "jira___get_issue", "inputSchema": {
+        "type": "object", "x-adp-schema-version": "alpha-1"}}]
+    claude = home / ".claude.json"
+    claude.write_text(json.dumps({"userOwnedSetting": "keep", "mcpServers": {"other": {"command": "sentinel"}}}))
+    codex = home / ".codex/config.toml"
+    codex.parent.mkdir()
+    codex.write_text('model = "keep"\n[mcp_servers.other]\ncommand = "sentinel"\n')
+    stores, tokens = {}, {}
+    for name, server in (("alpha", alpha_server), ("beta", beta_server)):
+        url = f"http://127.0.0.1:{server.server_port}"
+        result = run("deployment", "add", name, "--url", url)
+        assert result.returncode == 0, result.stderr
+        registry = json.loads((home / ".adp/deployments.json").read_text())
+        store = home / ".adp/deployments" / registry["deployments"][name]["id"]
+        store.mkdir(exist_ok=True, parents=True)
+        (store / "config.json").write_text(json.dumps({"gateway_url": url + "/api", "refresh_via": "gateway"}))
+        token = fake_token(sub=f"{name}-member", tenant_id=f"{name}-tenant")
+        (store / "tokens.json").write_text(json.dumps({"access_token": token, "refresh_token": "fixture",
+                                                       "expires_at": 4102444800}))
+        stores[name], tokens[name] = store, token
+    try:
+        yield {"home": home, "run": run, "stores": stores, "tokens": tokens,
+               "claude": claude, "codex": codex, "alpha": Gateway, "beta": BetaGateway}
+    finally:
+        beta_server.shutdown()
+        beta_thread.join()
+        beta_server.server_close()
+
+
+def test_automatic_client_refresh(automatic_refresh_fixture):
+    import tomllib
+
+    fixture = automatic_refresh_fixture
+    home, run = fixture["home"], fixture["run"]
+
+    def configure(profile):
+        entries = {}
+        for client_name in ("codex", "claude-code"):
+            result = run("--deployment", profile, "mcp", "configure", "--client", client_name)
+            assert result.returncode == 0, result.stderr
+            if client_name == "codex":
+                entry = tomllib.loads(fixture["codex"].read_text())["mcp_servers"]["adp-tools"]
+            else:
+                entry = json.loads(fixture["claude"].read_text())["mcpServers"]["adp-tools"]
+            assert entry["env"]["BG_CONFIG_DIR"] == str(fixture["stores"][profile])
+            entries[client_name] = entry
+        return entries
+
+    def reconnect(entry, selected, *messages):
+        env = {"HOME": str(home), "PATH": os.environ["PATH"], "ADP_DEPLOYMENT": selected, **entry["env"]}
+        result = subprocess.run([entry["command"], *entry["args"]], env=env,
+                                input="".join(json.dumps(message) + "\n" for message in messages),
+                                capture_output=True, text=True)
+        assert result.returncode == 0, result.stderr
+        return [json.loads(line) for line in result.stdout.splitlines()]
+
+    alpha_entries = configure("alpha")
+    codex_before = tomllib.loads(fixture["codex"].read_text())
+    claude_before = json.loads(fixture["claude"].read_text())
+    for entry in alpha_entries.values():
+        original = reconnect(entry, "beta", packet("tools/list", 1))[0]["result"]["tools"]
+        assert original[0]["name"] == "jira___get_issue"
+        assert original[0]["inputSchema"]["x-adp-schema-version"] == "alpha-1"
+
+    fixture["alpha"].catalogue = [{"name": "jira___get_project", "inputSchema": {
+        "type": "object", "x-adp-schema-version": "alpha-2"}}]
+    beta_entries = configure("beta")
+    codex_after = tomllib.loads(fixture["codex"].read_text())
+    claude_after = json.loads(fixture["claude"].read_text())
+    for config in (codex_before, codex_after):
+        assert config["model"] == "keep" and config["mcp_servers"]["other"] == {"command": "sentinel"}
+    for config in (claude_before, claude_after):
+        assert config["userOwnedSetting"] == "keep" and config["mcpServers"]["other"] == {"command": "sentinel"}
+    assert codex_before["mcp_servers"]["adp-tools"] != codex_after["mcp_servers"]["adp-tools"]
+    assert claude_before["mcpServers"]["adp-tools"] != claude_after["mcpServers"]["adp-tools"]
+
+    for entries, profile, other_profile, tool, revision in (
+        (alpha_entries, "alpha", "beta", "jira___get_project", "alpha-2"),
+        (beta_entries, "beta", "alpha", "confluence___get_page", "beta-1"),
+    ):
+        for entry in entries.values():
+            refreshed = reconnect(entry, other_profile, packet("tools/list", 1), packet("tools/call", 2, {
+                "name": tool, "arguments": {}}))
+            assert refreshed[0]["result"]["tools"][0]["name"] == tool
+            assert refreshed[0]["result"]["tools"][0]["inputSchema"]["x-adp-schema-version"] == revision
+            assert refreshed[1]["result"]["isError"] is False
+        calls = [request for request in fixture[profile].requests if request[0] == "/api/agent/tools/call"]
+        assert len(calls) == 2
+        assert all(request[2]["tool"] == tool and request[1]["Authorization"] ==
+                   "Bearer " + fixture["tokens"][profile] for request in calls)
+
+    alpha_tokens = fixture["stores"]["alpha"] / "tokens.json"
+    alpha_tokens.write_text(json.dumps({"access_token": fixture["tokens"]["alpha"],
+                                       "refresh_token": "expired-fixture", "expires_at": 1}))
+    alpha_tool_count = len([request for request in fixture["alpha"].requests if request[0] == "/api/agent/tools"])
+    expired = reconnect(alpha_entries["codex"], "beta", packet("tools/list", 3))[0]
+    assert "run adp login" in expired["error"]["message"].lower()
+    assert len([request for request in fixture["alpha"].requests if request[0] == "/api/agent/tools"]) == alpha_tool_count
+    beta_after_expiry = reconnect(beta_entries["claude-code"], "alpha", packet("tools/list", 4))[0]
+    assert beta_after_expiry["result"]["tools"][0]["name"] == "confluence___get_page"
+    rotated = fake_token(sub="alpha-member", tenant_id="alpha-tenant", revision="2")
+    alpha_tokens.write_text(json.dumps({"access_token": rotated, "refresh_token": "fixture",
+                                       "expires_at": 4102444800}))
+    refreshed = reconnect(alpha_entries["claude-code"], "beta", packet("tools/list", 5))[0]
+    assert refreshed["result"]["tools"][0]["name"] == "jira___get_project"
+    assert fixture["alpha"].requests[-1][1]["Authorization"] == "Bearer " + rotated
+
+    fixture["beta"].failure_status = 503
+    try:
+        outage = reconnect(beta_entries["codex"], "alpha", packet("tools/list", 6))[0]
+        assert "result" not in outage and "503" in outage["error"]["message"]
+    finally:
+        fixture["beta"].failure_status = None
+    assert len([request for request in fixture["beta"].requests
+                if request[0] == "/api/agent/tools/call"]) == 2
+
+    config = json.loads(fixture["claude"].read_text())
+    config["mcpServers"]["adp-tools"] = {"command": "operator-owned"}
+    fixture["claude"].write_text(json.dumps(config))
+    original = fixture["claude"].read_bytes()
+    collision = run("--deployment", "alpha", "mcp", "configure", "--client", "claude-code")
+    assert collision.returncode != 0 and "modified" in collision.stderr
+    assert fixture["claude"].read_bytes() == original
+
+
+def test_pinned_entry_refuses_rebound_deployment_without_gateway_request(client, tmp_path):
+    _, _, server = client
+    home, run = setup_cli(tmp_path)
+    url = f"http://127.0.0.1:{server.server_port}"
+    assert run("deployment", "add", "alpha", "--url", url).returncode == 0
+    registry_path = home / ".adp/deployments.json"
+    registry = json.loads(registry_path.read_text())
+    store = home / ".adp/deployments" / registry["deployments"]["alpha"]["id"]
+    store.mkdir(exist_ok=True, parents=True)
+    (store / "config.json").write_text(json.dumps({"gateway_url": url + "/api"}))
+    (store / "tokens.json").write_text(json.dumps({"access_token": fake_token(sub="alpha-user"),
+                                                   "expires_at": int(time.time()) + 3600}))
+    assert run("--deployment", "alpha", "mcp", "configure", "--client", "claude-code").returncode == 0
+    entry = json.loads((home / ".claude.json").read_text())["mcpServers"]["adp-tools"]
+    registry["deployments"]["alpha"]["gateway_url"] = "http://127.0.0.1:1/api"
+    registry_path.write_text(json.dumps(registry))
+    result = subprocess.run([entry["command"], *entry["args"]], env={"HOME": str(home), "PATH": os.environ["PATH"],
+                             **entry["env"]}, input=json.dumps(packet("tools/list", 1)) + "\n",
+                            capture_output=True, text=True)
+    assert result.returncode != 0
+    assert "another gateway" in result.stderr.lower() or "changed" in result.stderr.lower()
+    assert not Gateway.requests
+
+
+def test_expired_entry_reports_login_instead_of_calling_tools(client, tmp_path):
+    _, _, server = client
+    home, run = setup_cli(tmp_path)
+    auth = home / ".bedrock-gateway"
+    (auth / "config.json").write_text(json.dumps({"gateway_url": f"http://127.0.0.1:{server.server_port}/api",
+                                                  "refresh_via": "gateway"}))
+    (auth / "tokens.json").write_text(json.dumps({"access_token": fake_token(sub="expired-user"),
+                                                  "refresh_token": "expired-fixture",
+                                                  "expires_at": int(time.time()) - 3600}))
+    assert run("mcp", "configure", "--client", "claude-code").returncode == 0
+    entry = json.loads((home / ".claude.json").read_text())["mcpServers"]["adp-tools"]
+    result = subprocess.run([entry["command"], *entry["args"]], env={"HOME": str(home), "PATH": os.environ["PATH"],
+                             **entry["env"]}, input=json.dumps(packet("tools/list", 1)) + "\n",
+                            capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    response = json.loads(result.stdout)
+    assert "run adp login" in response["error"]["message"].lower()
+    assert not any(path == "/api/agent/tools" for path, _, _ in Gateway.requests)
+
+
+def test_outage_does_not_serve_stale_catalogue_on_reconnect(client):
+    invoke, _, _ = client
+    assert invoke(packet("tools/list", 1))[0]["result"]["tools"]
+    Gateway.failure_status = 503
+    try:
+        failed = invoke(packet("tools/list", 2))[0]
+        assert "result" not in failed
+        assert "503" in failed["error"]["message"]
+    finally:
+        Gateway.failure_status = None
+
+
+@pytest.mark.parametrize("client_name", ["claude", "codex"])
+def test_managed_entry_calls_named_tool_without_aws(client, tmp_path, client_name):
+    _, env, _ = client
+    config_dir = Path(env["BG_CONFIG_DIR"])
+    (config_dir / "tokens.json").write_text(json.dumps({
+        "access_token": fake_token(sub="member-1"), "refresh_token": "fixture",
+        "expires_at": int(time.time()) + 3600,
+    }))
+    installed = tmp_path / "bin/adp"
+    for name in ("adp", "bg-cognito-auth.sh", "adp_deployments.py", "bg-gateway-proxy.py", "adp_mcp_config.py"):
+        shutil.copy(SHIM.parent / name, installed.parent / name)
+        (installed.parent / name).chmod(0o700)
+    for _ in range(2):
+        setup = subprocess.run(["bash", str(installed), client_name, "setup"],
+                               env=env, text=True, capture_output=True)
+        assert setup.returncode == 0, setup.stderr
+    if client_name == "codex":
+        config = tomllib.loads((tmp_path / ".codex/config.toml").read_text())
+        entry = config["mcp_servers"]["adp-tools"]
+        assert list(config["mcp_servers"]) == ["adp-tools"]
+    else:
+        config = json.loads((tmp_path / ".claude.json").read_text())
+        entry = config["mcpServers"]["adp-tools"]
+        assert list(config["mcpServers"]) == ["adp-tools"]
+    assert entry["command"] == str(installed)
+    assert entry["env"]["BG_CONFIG_DIR"] == str(config_dir)
+    assert entry["args"][-1] == "mcp"
+    session = subprocess.run([entry["command"], *entry["args"]], env={**env, **entry["env"]},
+                             input="".join(json.dumps(message) + "\n" for message in (
+                                 packet("tools/list", 1),
+                                 packet("tools/call", 2, {"name": "websearch___search", "arguments": {"query": "hello"}}),
+                             )), text=True, capture_output=True)
+    assert session.returncode == 0, session.stderr
+    replies = [json.loads(line) for line in session.stdout.splitlines()]
+    assert replies[0]["result"]["tools"][0]["name"] == "websearch___search"
+    assert replies[1]["result"]["isError"] is False
+    assert Gateway.provider_calls == 1
 
 
 def test_cli_discovery_uses_real_stdio_without_model_setup(client, tmp_path, monkeypatch):
@@ -283,9 +669,10 @@ def setup_cli(tmp_path):
     home.mkdir()
     installed = tmp_path / "installed"
     installed.mkdir()
-    for name in ("adp", "adp_deployments.py", "bg-gateway-proxy.py", "bg-cognito-auth.sh", "adp-mcp.py", "adp_common.py",
+    for name in ("adp", "adp_deployments.py", "bg-gateway-proxy.py", "bg-cognito-auth.sh", "adp-mcp.py", "adp_mcp_config.py", "adp_common.py",
                  "adp_native_test.py", "adp_native_credential_handoff.py"):
         shutil.copy(cli_dir / name, installed / name)
+        (installed / name).chmod(0o700)
     auth = home / ".bedrock-gateway"
     auth.mkdir()
     (auth / "config.json").write_text(json.dumps({"gateway_url": "https://gateway.example.invalid"}))
@@ -296,6 +683,13 @@ def setup_cli(tmp_path):
         return subprocess.run(["bash", str(installed / "adp"), *args], env=env, capture_output=True, text=True)
 
     return home, run
+
+
+def expected_entry(tmp_path):
+    return {"command": str(tmp_path / "installed/adp"),
+            "args": ["--deployment", "default", "mcp"],
+            "env": {"BG_CONFIG_DIR": str(tmp_path / "home/.bedrock-gateway"),
+                    "ADP_DEPLOYMENT_ID": "default", "ADP_DEPLOYMENT_URL": "https://gateway.example.invalid/api"}}
 
 
 def test_standalone_registration_merges_both_clients(tmp_path):
@@ -315,8 +709,8 @@ def test_standalone_registration_merges_both_clients(tmp_path):
     claude_content = claude.read_text()
     codex_content = codex.read_text()
     assert json.loads(claude_content) == {"existing": 7, "mcpServers": {
-        "other": {"command": "other"}, "adp-tools": {"command": "adp", "args": ["mcp"]}}}
-    assert tomllib.loads(codex_content)["mcp_servers"]["adp-tools"] == {"command": "adp", "args": ["mcp"]}
+        "other": {"command": "other"}, "adp-tools": expected_entry(tmp_path)}}
+    assert tomllib.loads(codex_content)["mcp_servers"]["adp-tools"] == expected_entry(tmp_path)
     assert 'model = "original"' in codex_content
     assert run("mcp", "configure", "--client", "claude-code").returncode == 0
     assert run("mcp", "configure", "--client", "codex").returncode == 0
@@ -342,10 +736,10 @@ def test_setup_keeps_other_model_settings_and_registers_mcp(tmp_path):
     assert claude_settings["existing"] == 7
     assert claude_settings["env"]["OWNED_BY_USER"] == "keep"
     assert "mcpServers" not in claude_settings
-    assert json.loads((home / ".claude.json").read_text())["mcpServers"]["adp-tools"] == {"command": "adp", "args": ["mcp"]}
+    assert json.loads((home / ".claude.json").read_text())["mcpServers"]["adp-tools"] == expected_entry(tmp_path)
     codex_settings = tomllib.loads(codex.read_text())
     assert codex_settings["model_providers"]["other"]["name"] == "other"
-    assert codex_settings["mcp_servers"]["adp-tools"] == {"command": "adp", "args": ["mcp"]}
+    assert codex_settings["mcp_servers"]["adp-tools"] == expected_entry(tmp_path)
     prior = (claude.read_text(), codex.read_text())
     for client_name in ("claude", "codex"):
         result = run(client_name, "setup")
@@ -433,6 +827,7 @@ def test_fresh_local_install_ships_shim_without_extra_packages(tmp_path):
     )
     assert process.returncode == 0, process.stderr
     assert (installed / "adp-mcp.py").read_bytes() == SHIM.read_bytes()
+    assert (installed / "adp_mcp_config.py").read_bytes() == (cli / "adp_mcp_config.py").read_bytes()
     assert (installed / "command-manifest.json").exists()
     assert json.loads((home / ".bedrock-gateway/config.json").read_text())["gateway_url"] == \
         "https://gateway.example.invalid/api"
@@ -503,20 +898,96 @@ def test_tools_status_reports_existing_token_expiry(tmp_path):
     assert (home / ".bedrock-gateway/tokens.json").exists()
 
 
-def test_registration_replaces_existing_owned_codex_subtables(tmp_path):
-    import tomllib
-
+def test_registration_refuses_unowned_codex_subtables(tmp_path):
     home, run = setup_cli(tmp_path)
     codex = home / ".codex/config.toml"
     codex.parent.mkdir()
     codex.write_text('[mcp_servers.adp-tools]\ncommand = "old"\n'
                      '[mcp_servers.adp-tools.env]\nOLD_TOKEN = "do-not-keep"\n'
                      '[mcp_servers.other]\ncommand = "other"\n')
+    original = codex.read_bytes()
     response = run("mcp", "configure", "--client", "codex")
-    assert response.returncode == 0, response.stderr
+    assert response.returncode != 0
+    assert "unowned" in response.stderr
+    assert codex.read_bytes() == original
+
+
+@pytest.mark.parametrize("client_name", ["codex", "claude"])
+def test_setup_refuses_unowned_entry_without_touching_other_settings(tmp_path, client_name):
+    home, run = setup_cli(tmp_path)
+    if client_name == "codex":
+        config = home / ".codex/config.toml"
+        config.parent.mkdir()
+        config.write_text('model = "keep"\n[mcp_servers.adp-tools]\ncommand = "my-tool"\n')
+        other = config
+    else:
+        config = home / ".claude.json"
+        config.write_text(json.dumps({"mcpServers": {"adp-tools": {"command": "my-tool"}}}))
+        other = home / ".claude/settings.json"
+    original = config.read_bytes()
+    result = run(client_name, "setup")
+    assert result.returncode != 0 and "unowned" in result.stderr
+    assert config.read_bytes() == original
+    if client_name == "claude":
+        assert not other.exists()
+
+
+def test_invalid_codex_toml_does_not_get_replaced(tmp_path):
+    home, run = setup_cli(tmp_path)
+    config = home / ".codex/config.toml"
+    config.parent.mkdir()
+    config.write_text('model = [broken\n')
+    assert run("codex", "setup").returncode != 0
+    assert config.read_text() == 'model = [broken\n'
+
+
+def test_modified_managed_entry_is_not_silently_restored(tmp_path):
+    home, run = setup_cli(tmp_path)
+    config = home / ".claude.json"
+    assert run("mcp", "configure", "--client", "claude-code").returncode == 0
+    modified = json.loads(config.read_text())
+    modified["mcpServers"]["adp-tools"]["command"] = "user-replacement"
+    config.write_text(json.dumps(modified))
+    before = config.read_bytes()
+    response = run("mcp", "configure", "--client", "claude-code")
+    assert response.returncode != 0 and "modified" in response.stderr
+    assert config.read_bytes() == before
+
+
+def test_managed_updates_preserve_other_servers_and_keep_a_private_backup(tmp_path):
+    home, run = setup_cli(tmp_path)
+    codex = home / ".codex/config.toml"
+    codex.parent.mkdir()
+    codex.write_text('model = "keep"\n[mcp_servers.other]\ncommand = "my-tool"\n')
+    assert run("mcp", "configure", "--client", "codex").returncode == 0
+    before = codex.read_bytes()
+    (home / ".bedrock-gateway/config.json").write_text(json.dumps({"gateway_url": "https://different.example.invalid"}))
+    assert run("mcp", "configure", "--client", "codex").returncode == 0
     config = tomllib.loads(codex.read_text())
-    assert config["mcp_servers"]["adp-tools"] == {"command": "adp", "args": ["mcp"]}
-    assert config["mcp_servers"]["other"] == {"command": "other"}
+    assert config["model"] == "keep" and config["mcp_servers"]["other"]["command"] == "my-tool"
+    assert config["mcp_servers"]["adp-tools"]["env"]["ADP_DEPLOYMENT_URL"] == "https://different.example.invalid/api"
+    backups = list((home / ".adp/mcp-config").glob("codex.*.backup"))
+    assert any(backup.read_bytes() == before for backup in backups)
+    assert all(backup.stat().st_mode & 0o777 == 0o600 for backup in backups)
+    assert codex.stat().st_mode & 0o777 == 0o600
+
+
+def test_concurrent_registration_and_interrupted_provenance_recovery(tmp_path):
+    home, run = setup_cli(tmp_path)
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        results = list(pool.map(lambda _: run("mcp", "configure", "--client", "codex"), range(4)))
+    assert all(result.returncode == 0 for result in results), [result.stderr for result in results]
+    codex = home / ".codex/config.toml"
+    assert codex.read_text().count("[mcp_servers.adp-tools]") == 1
+    state_path = home / ".adp/mcp-config/managed.json"
+    state = json.loads(state_path.read_text())
+    previous = state["clients"].pop("codex")
+    state["pending"]["codex"] = {"path": previous["path"], "previous": None, "digest": previous["digest"]}
+    state_path.write_text(json.dumps(state))
+    assert run("mcp", "configure", "--client", "codex").returncode == 0
+    recovered = json.loads(state_path.read_text())
+    assert recovered["pending"] == {} and recovered["clients"]["codex"] == previous
+    assert tomllib.loads(codex.read_text())["mcp_servers"]["adp-tools"] == expected_entry(tmp_path)
 
 
 def test_generated_operation_is_private_and_saved_before_gateway_dispatch(client):

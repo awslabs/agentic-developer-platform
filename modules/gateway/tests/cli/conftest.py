@@ -226,6 +226,8 @@ def adp_bin(cli_dir: Path, tmp_path: Path) -> Path:
         # Issue #5413: `adp` resolves the selected deployment through this at
         # entry, so without it every command in an installed prefix fails.
         "adp_deployments.py",
+        "adp-mcp.py",
+        "adp_mcp_config.py",
         "adp-admin.py",
         "adp-bedrock.py",
         "adp-aws.py",

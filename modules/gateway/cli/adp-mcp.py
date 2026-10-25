@@ -21,6 +21,8 @@ import adp_native_credential_handoff as native_handoff
 from adp_common import _jwt_claims, authenticated_scope
 from adp_native_test import NativeTransport, NativeTransportError
 
+MAX_EAGER_MCP_SCHEMA_BYTES = 128 * 1024
+
 
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, request, response, code, message, headers, new_url):
@@ -554,7 +556,13 @@ def handle(message):
             tools += native_handoff.descriptors(native_handoff.ready()["result"]["tools"])
         except native_handoff.UnavailableError:
             pass
-        return {"tools": tools + LOCAL_TOOLS}
+        definitions = tools + LOCAL_TOOLS
+        size = len(json.dumps(definitions, ensure_ascii=True, separators=(",", ":")).encode("utf-8"))
+        if size > MAX_EAGER_MCP_SCHEMA_BYTES:
+            raise ToolError(f"Unsupported eager tool capacity: {len(definitions)} MCP descriptors use {size} UTF-8 bytes "
+                            f"(limit {MAX_EAGER_MCP_SCHEMA_BYTES}); native schema deferral is unverified. "
+                            "Reduce approved tools; no tools were silently omitted.")
+        return {"tools": definitions}
     if method == "tools/call":
         params = message.get("params") or {}
         if (not isinstance(params, dict) or not isinstance(params.get("name"), str)

@@ -9,7 +9,7 @@ import yaml
 from modules.tools.scripts.reconcile_release import reconcile
 from modules.tools.scripts.release_scope import operator_sequence
 from modules.tools.scripts.release_window import verify_window
-from tests.e2e.tools.atlassian_integration import RecoveryFixture
+from tests.e2e.tools.atlassian_integration import RecoveryFixture, client_schema_loading
 from tests.e2e.tools.test_release_window import (
     ACCOUNT,
     DIGEST,
@@ -23,6 +23,41 @@ from tests.e2e.tools.test_release_window import (
 
 CONNECTORS = ("atlassian", "github", "slack", "jira")
 CANDIDATE = {"tool-adapters": {"image": DIGEST, "configuration": DIGEST}}
+
+
+def test_client_schema_loading_keeps_two_separate_unqualified_reports(monkeypatch):
+    monkeypatch.setattr("tests.e2e.tools.atlassian_integration.shutil.which",
+                        lambda name: None if name == "claude" else "/isolated/bin/codex")
+    definitions = [{"name": "jira___get_issue", "inputSchema": {"type": "object"}}]
+    reports = [client_schema_loading(client, definitions, "jira___get_issue", {"isError": False})
+               for client in ("claude-code", "codex")]
+    assert [report["client"] for report in reports] == ["claude-code", "codex"]
+    assert all(report["model_facing"]["before"] is None for report in reports)
+    assert all(report["installed_client"]["invocation"] == "not-run" for report in reports)
+    assert [report["installed_client"]["binary_presence"] for report in reports] == [
+        "unavailable", "present-unverified"]
+    assert all(report["installed_client"]["native_schema_deferral"] == "unverified" for report in reports)
+    assert all(report["loading_mode"] == "bounded-eager-named-tools" for report in reports)
+
+
+@pytest.mark.parametrize("damage", ("unknown-client", "missing-tool", "failed-call", "oversized", "duplicate"))
+def test_client_schema_loading_rejects_invalid_fixture_proof(damage):
+    definitions = [{"name": "jira___get_issue", "inputSchema": {"type": "object"}}]
+    client = "codex"
+    named = "jira___get_issue"
+    call = {"isError": False}
+    if damage == "unknown-client":
+        client = "other"
+    elif damage == "missing-tool":
+        named = "jira___missing"
+    elif damage == "failed-call":
+        call = {"isError": True}
+    elif damage == "oversized":
+        definitions[0]["description"] = "x" * (128 * 1024)
+    else:
+        definitions.append(definitions[0])
+    with pytest.raises(ValueError):
+        client_schema_loading(client, definitions, named, call)
 
 
 def generated(tmp_path):

@@ -47,6 +47,7 @@ SERVEABLE = [
     (INSTALL_SCRIPT, "text/x-shellscript"),
     (HELPER_SCRIPT, "text/x-shellscript"),
     (PROXY_SCRIPT, "text/x-python"),
+    ("adp_mcp_config.py", "text/x-python"),
     ("adp-flow.py", "text/x-python"),
     ("adp_native_test.py", "text/x-python"),
     (COMMAND_MANIFEST, "application/json"),
@@ -117,6 +118,7 @@ class TestCliScriptDownload:
             HELPER_SCRIPT,
             PROXY_SCRIPT,
             "adp-mcp.py",
+            "adp_mcp_config.py",
             "adp_native_test.py",
             "adp_common.py",
             "adp-native-credentials.py",
@@ -206,6 +208,7 @@ class TestCliScriptDownload:
 
         for name in (
             ADP_SCRIPT,
+            "adp_mcp_config.py",
             HELPER_SCRIPT,
             PROXY_SCRIPT,
             "adp-onboard.py",
