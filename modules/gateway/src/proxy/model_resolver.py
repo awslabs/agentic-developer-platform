@@ -24,6 +24,23 @@ DEFAULT_MODEL_ALIASES: dict[str, str] = {
     # inference-profile ID (global. prefix), verified ACTIVE + invokable
     # (issues #2279/#2300). Bare opus/sonnet/haiku removed: a /model choice
     # must name an explicit version so it can't silently drift.
+    # The spellings Claude Code and the Claude ACP adapter use for the same models
+    # (`claude-<family>-<major>-<minor>`, optionally dated). Each is already a
+    # version-pinned name, so it keeps the "no bare family alias" rule. Without
+    # these a Claude Code `/model opus` on a Dev Box, or Kiro Crew's model
+    # dropdown, answered 403 model_not_allowed although the owner was entitled to
+    # the very same inference profile (dev 2026-10-25).
+    "claude-opus-5-5": "global.anthropic.claude-opus-5-5",
+    "claude-opus-5": "global.anthropic.claude-opus-5",
+    "claude-opus-4-8": "global.anthropic.claude-opus-4-8",
+    "claude-opus-4-7": "global.anthropic.claude-opus-4-7",
+    "claude-opus-4-6": "global.anthropic.claude-opus-4-6-v1",
+    "claude-opus-4-5-20251101": "global.anthropic.claude-opus-4-5-20251101-v1:0",
+    "claude-sonnet-5": "global.anthropic.claude-sonnet-5",
+    "claude-sonnet-4-6": "global.anthropic.claude-sonnet-4-6",
+    "claude-sonnet-4-5-20250929": "global.anthropic.claude-sonnet-4-5-20250929-v1:0",
+    "claude-haiku-4-5-20251001": "global.anthropic.claude-haiku-4-5-20251001-v1:0",
+    "claude-haiku-4-5": "global.anthropic.claude-haiku-4-5-20251001-v1:0",
     "opus55": "global.anthropic.claude-opus-5-5",
     "opus5": "global.anthropic.claude-opus-5",
     "opus48": "global.anthropic.claude-opus-4-8",

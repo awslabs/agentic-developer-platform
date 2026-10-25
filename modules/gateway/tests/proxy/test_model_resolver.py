@@ -345,3 +345,27 @@ class TestModelResolverEdgeCases:
 
         # But not non-Claude Anthropic models (if they existed)
         # This tests the pattern specificity
+
+
+class TestClaudeCodeSpellings:
+    """Claude Code and the Claude ACP adapter name models `claude-<family>-<major>-<minor>`; each resolves to the
+    same inference profile as the compact alias, so entitlement is decided on the profile, not the spelling."""
+
+    def test_claude_code_spellings_resolve_to_the_compact_alias_targets(self, model_resolver: ModelResolver) -> None:
+        pairs = {
+            "claude-opus-5-5": "opus55",
+            "claude-opus-5": "opus5",
+            "claude-opus-4-8": "opus48",
+            "claude-opus-4-7": "opus47",
+            "claude-opus-4-6": "opus46",
+            "claude-sonnet-5": "sonnet5",
+            "claude-sonnet-4-6": "sonnet46",
+            "claude-haiku-4-5-20251001": "haiku45",
+            "claude-haiku-4-5": "haiku45",
+        }
+        for spelling, compact in pairs.items():
+            assert model_resolver.resolve_model(spelling) == model_resolver.resolve_model(compact), spelling
+            assert model_resolver.resolve_model(spelling).startswith("global.anthropic.claude-")
+        # No bare family alias: a /model choice must still name a version.
+        for bare in ("opus", "sonnet", "haiku", "claude-opus", "claude-sonnet"):
+            assert model_resolver.resolve_model(bare) == bare
