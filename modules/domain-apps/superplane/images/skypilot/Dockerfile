@@ -84,3 +84,6 @@ COPY --from=rsync-security /provenance/ /opt/adp-rsync-security/
 # The installer rejects unreviewed inputs and checks the full provider environment.
 RUN --network=none --mount=type=bind,from=high-maintenance,source=/,target=/maintenance-input \
     python3 /maintenance-input/maintenance/install.py /maintenance-input
+
+COPY high-maintenance/distrust_system_root.py /opt/adp-system-ca-security/distrust_system_root.py
+RUN --network=none python /opt/adp-system-ca-security/distrust_system_root.py

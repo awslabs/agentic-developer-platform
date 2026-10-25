@@ -14,5 +14,9 @@ RUN --network=none python -m pip install --no-index --no-deps --no-cache-dir \
       /tmp/adp-certifi/pip-26.2.2-py3-none-any.whl \
     && python -m pip check \
     && rm -rf /tmp/adp-certifi
+# Use the repository root as the build context. pip can also consult the system
+# store, so refreshing only its vendored bundle is insufficient on older bases.
+COPY modules/domain-apps/superplane/images/skypilot/high-maintenance/distrust_system_root.py /opt/adp-system-ca-security/distrust_system_root.py
+RUN --network=none python /opt/adp-system-ca-security/distrust_system_root.py
 ARG RUNTIME_USER=65532:65532
 USER ${RUNTIME_USER}
