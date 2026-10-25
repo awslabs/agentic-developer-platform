@@ -1620,8 +1620,8 @@ def handler(event: dict, context) -> dict:
 
         return handle_eventbridge(event, context)
 
-    # Issue #2152: dispatch /agent/trigger to the IAM-authenticated handler
-    # BEFORE HMAC validation (IAM auth is handled by API Gateway, not HMAC).
+    # Preserve the retired URL's actionable 410 response before GitHub HMAC
+    # validation. No feature flag can reopen shared-IAM agent dispatch.
     resource = event.get("resource", "")
     if resource == "/agent/trigger":
         from agent_trigger import handle_agent_trigger

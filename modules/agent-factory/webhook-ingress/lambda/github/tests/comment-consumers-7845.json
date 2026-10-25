@@ -22,7 +22,6 @@
   "python": {
     "common/spawn_persona.py": "shared-publisher",
     "eventbridge/handler.py": "service-dispatch",
-    "github/agent_trigger.py": "authenticated-agent-dispatch",
     "github/handler.py": "signed-webhook-admission",
     "github/intent_parser.py": "pure-intent-parser",
     "gitlab/handler.py": "separate-provider-dispatch"

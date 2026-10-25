@@ -405,8 +405,8 @@ def _advance_chain_depth(correlation_ctx: dict) -> dict:
 
     A caller cannot use this to reset depth. The inherited value still comes from
     server-written state only (``handler._resolve_pointer_provenance`` reads the
-    ``webhook-events`` GSI per #4129, ``agent_trigger._resolve_chain_depth`` 422s
-    on absent/malformed/negative per #4128), and ``is_new_chain`` is False on
+    ``webhook-events`` GSI per #4129; the retired shared-IAM trigger cannot
+    submit any depth), and ``is_new_chain`` is False on
     every chain-continuation branch — a bot cannot present a continuation as a
     fresh root.
 
