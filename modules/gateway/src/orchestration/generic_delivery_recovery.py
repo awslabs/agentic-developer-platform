@@ -1,91 +1,136 @@
-"""Reconcile a failed workflow without accepting its deployment as successful."""
+"""Close failed dispatches and their target lease from the provider's result.
+
+Failure does not require a deployment artifact or a still-running agent. A
+workflow can fail before either exists. This is the same lifecycle operation
+when observing a failure and before dispatching a repaired release.
+"""
+
+import re
+from collections import defaultdict
+from urllib.parse import quote
 
 from sqlalchemy import select
 
 from .delivery_contract import TERMINAL_WORKFLOW_FAILURES
+from .deployment_manifest import PhysicalTarget, TargetEvidence
+from .deployment_workflow_provider import MAX_LISTING_BYTES, RUNS_PAGE_SIZE
 from .environment_leases import LeaseHolder, LeaseOutcomeKind, ReleaseReason, release_lease
-from .models import OrchestrationAction, OrchestrationExecution, OrchestrationNode
+from .models import OrchestrationAction, OrchestrationExecution
 from .review_cycle import CycleBlockedError
 
 
-async def reconcile_failed_dispatch(session, *, binding, issued, context_action_id, raw_run, context):
-    """Called after provider identity, pinned workflow and context authentication."""
-    if raw_run.get("status") != "completed" or raw_run.get("conclusion") not in TERMINAL_WORKFLOW_FAILURES:
-        return False
-    delivery = issued.delivery_contract
-    observation = await session.get(OrchestrationAction, context_action_id)
-    if observation is None or observation.org_id != binding.org_id or observation.kind != "correlated_workflow_observation":
-        return False
-    row = await session.scalar(select(OrchestrationExecution).where(OrchestrationExecution.id == observation.execution_id).with_for_update())
-    node = await session.get(OrchestrationNode, issued.node_id)
-    receipt = (observation.detail or {}).get("correlated_workflow_receipt", {})
+async def _failed_run(provider, binding, saved, token):
+    """Prove one original dispatch finished; a partial listing proves nothing."""
+    pinned = saved.get("dispatch_revision")
+    workflow = saved.get("workflow", "")
     if (
-        row is None
-        or node is None
-        or delivery is None
-        or row.org_id != binding.org_id
-        or row.node_id != node.id
-        or node.org_id != binding.org_id
-        or row.cycle != node.attempts
-        or row.accepted_plan_version != issued.plan_version
-        or row.status in {"concluded", "superseded"}
-        or observation.status != "succeeded"
-        or receipt.get("claim_id") != row.claim_id
-        or receipt.get("claim_generation") != row.claim_generation
-        or receipt.get("run_id") != raw_run["id"]
-        or receipt.get("run_attempt") != raw_run["run_attempt"]
-        or receipt.get("repo") != binding.repo
-        or context.repository_id != binding.provider_repository_id
-        or context.run_id != raw_run["id"]
-        or context.run_attempt != raw_run["run_attempt"]
-        or context.inputs.get("adp_contract_digest") != delivery.digest
+        saved.get("repo") != binding.repo
+        or saved.get("provider_repository_id") != binding.provider_repository_id
+        or re.fullmatch(r"[0-9a-f]{40}", str(pinned or "")) is None
+        or re.fullmatch(r"\.github/workflows/[A-Za-z0-9][A-Za-z0-9_.-]*\.ya?ml", workflow) is None
+        or not saved.get("correlation")
     ):
-        return False
-    actions = await session.scalars(
-        select(OrchestrationAction).where(
-            OrchestrationAction.org_id == binding.org_id,
-            OrchestrationAction.execution_id == row.id,
-            OrchestrationAction.kind == "delivery_workflow_dispatch",
+        return None
+    response = await provider.request(
+        binding,
+        "GET",
+        f"/repos/{binding.repo}/actions/workflows/{quote(workflow.removeprefix('.github/workflows/'))}/runs",
+        token=token,
+        max_bytes=MAX_LISTING_BYTES,
+        params={"event": "workflow_dispatch", "head_sha": pinned, "per_page": RUNS_PAGE_SIZE},
+    )
+    try:
+        listing = response.json()
+    except ValueError:
+        raise CycleBlockedError("deployment_provider_response_invalid") from None
+    runs = listing.get("workflow_runs") if isinstance(listing, dict) else None
+    if not isinstance(runs, list) or type(listing.get("total_count")) is not int or listing["total_count"] != len(runs) or len(runs) > RUNS_PAGE_SIZE:
+        return None
+    matches = [
+        run
+        for run in runs
+        if isinstance(run, dict)
+        and run.get("display_title") == "ADP deployment " + saved["correlation"]
+        and run.get("path") == workflow
+        and run.get("head_sha") == pinned
+        and run.get("head_branch") == saved.get("branch")
+        and run.get("event") == "workflow_dispatch"
+        and (run.get("repository") or {}).get("id") == binding.provider_repository_id
+    ]
+    if len(matches) != 1:
+        return None
+    run = matches[0]
+    if (
+        run.get("status") != "completed"
+        or run.get("conclusion") not in TERMINAL_WORKFLOW_FAILURES
+        or type(run.get("id")) is not int
+        or type(run.get("run_attempt")) is not int
+        or run["run_attempt"] != (saved.get("run_attempt") or 0) + 1
+        or (saved.get("run_id") is not None and run["id"] != saved["run_id"])
+    ):
+        return None
+    return {"run_id": run["id"], "run_attempt": run["run_attempt"], "conclusion": run["conclusion"]}
+
+
+async def reconcile_failed_dispatches(session, *, binding, node_id, provider, token, target_key=None):
+    """Caller authorizes the node; stored dispatches identify the original work.
+
+    Lock the dispatches, then close the records and lease in
+    one transaction. Multiple reservations belonging to one holder must all be
+    finished before releasing that holder's target. Canonical lease release
+    retains the ownership, generation and unfinished-publication checks.
+    """
+    records = list(
+        await session.execute(
+            select(OrchestrationExecution, OrchestrationAction)
+            .join(OrchestrationAction, OrchestrationAction.execution_id == OrchestrationExecution.id)
+            .where(
+                OrchestrationExecution.org_id == binding.org_id,
+                OrchestrationExecution.node_id == node_id,
+                OrchestrationAction.org_id == binding.org_id,
+                OrchestrationAction.kind == "delivery_workflow_dispatch",
+                OrchestrationAction.detail["terminal_run"].as_string().is_(None),
+            )
+            .order_by(OrchestrationExecution.id, OrchestrationAction.id)
+            .limit(101)
+            .with_for_update(of=OrchestrationAction)
+            .execution_options(populate_existing=True)
         )
     )
-    matches = []
-    for action in actions:
-        saved = action.detail or {}
-        target = saved.get("target", {})
-        if (
-            saved.get("correlation") == context.correlation
-            and saved.get("workflow") == context.workflow_path
-            and saved.get("source_revision") == context.source_revision
-            and saved.get("contract_digest") == delivery.digest
-            and all(target.get(key) == getattr(context, key) for key in ("account_id", "region", "resource_kind", "resource_id"))
-            and (
-                saved.get("run_id") is None
-                and context.run_attempt == 1
-                or saved.get("run_id") == context.run_id
-                and saved.get("run_attempt") == context.run_attempt - 1
-            )
-        ):
-            matches.append(action)
-    if len(matches) != 1:
-        return False
-    action = matches[0]
-    terminal = {"run_id": context.run_id, "run_attempt": context.run_attempt, "conclusion": raw_run["conclusion"]}
-    if (action.detail or {}).get("terminal_run") == terminal:
-        return True
-    from .deployment_manifest import PhysicalTarget, TargetEvidence
-
-    saved_target = action.detail["target"]
-    target = PhysicalTarget(**{**saved_target, "evidence": TargetEvidence(**saved_target["evidence"])})
-    released = await release_lease(
-        session,
-        canonical_target_key=target.canonical_key,
-        holder=LeaseHolder(binding.org_id, f"delivery:{row.id}", row.claim_generation),
-        reason=ReleaseReason.FAILED,
-        terminal_evidence=f"github/actions/runs/{context.run_id}/attempts/{context.run_attempt}",
-    )
-    if released.kind is not LeaseOutcomeKind.APPLIED:
-        raise CycleBlockedError("delivery_target_lease_changed")
-    # The dispatch is confirmed. Deployment verification remains failed.
-    action.status = "succeeded"
-    action.detail = {**action.detail, "terminal_run": terminal}
-    return True
+    if len(records) > 100:
+        raise CycleBlockedError("delivery_dispatch_reconciliation_required")
+    groups = defaultdict(list)
+    for execution, action in records:
+        physical = (action.detail or {}).get("target", {})
+        target = PhysicalTarget(**{**physical, "evidence": TargetEvidence(**physical["evidence"])})
+        groups[(execution.id, target.canonical_key)].append((execution, action))
+    reconciled = 0
+    for (_, canonical_key), actions in groups.items():
+        if target_key is not None and canonical_key != target_key:
+            continue
+        terminal = []
+        for execution, action in actions:
+            saved = action.detail or {}
+            if saved.get("claim_id") != execution.claim_id or saved.get("claim_generation") != execution.claim_generation:
+                break
+            run = await _failed_run(provider, binding, saved, token)
+            if run is None:
+                break
+            terminal.append((action, run))
+        if len(terminal) != len(actions):
+            continue
+        evidence = ",".join(f"github/actions/runs/{run['run_id']}/attempts/{run['run_attempt']}" for _, run in terminal)
+        released = await release_lease(
+            session,
+            canonical_target_key=canonical_key,
+            holder=LeaseHolder(binding.org_id, f"delivery:{execution.id}", execution.claim_generation),
+            reason=ReleaseReason.FAILED,
+            terminal_evidence=evidence,
+        )
+        if released.kind is not LeaseOutcomeKind.APPLIED:
+            raise CycleBlockedError("delivery_target_lease_changed")
+        for action, run in terminal:
+            action.status = "succeeded"  # Dispatch confirmed; deployment still failed.
+            action.detail = {**action.detail, "terminal_run": run}
+            reconciled += 1
+    return reconciled

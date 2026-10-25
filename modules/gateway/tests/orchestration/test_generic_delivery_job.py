@@ -301,3 +301,165 @@ async def test_generic_job_rerun_requires_reconciled_reservation_and_attempt_sta
     async with scenario.ctx.factory() as session:
         action = await session.get(OrchestrationAction, reservation["id"])
         assert action.detail["release_job"] == {"run_id": "42", "run_attempt": "2"}
+
+
+@pytest.mark.parametrize("cycle", [{"delivery": True, "missing_handoff": True}], indirect=True)
+@pytest.mark.parametrize("obstacle", [None, "running", "publication", "generation", "second-workflow", "revoked"])
+async def test_later_attempt_dispatch_closes_failed_predecessor_and_takes_target(generic_job, monkeypatch, obstacle):
+    """Real PostgreSQL: distinct executions/correlations, no artifact or old worker."""
+    from src.orchestration.execution_policy import Action
+    from src.orchestration.models import OrchestrationExecution, OrchestrationNode
+    from src.orchestration.review_cycle import CycleBlockedError
+
+    ctx, prepared = generic_job.ctx, generic_job.prepared
+    async with ctx.factory() as session:
+        old = await session.get(OrchestrationExecution, ctx.execution.id)
+        authority = await ctx.service.authority_context(
+            session, SimpleNamespace(identity=ctx.identity, execution=old), ctx.node, ctx.binding, ctx.root, Action.DEPLOY
+        )
+        old.status = "concluded"
+        node = await session.get(OrchestrationNode, ctx.node.id)
+        node.attempts = 2
+        current = OrchestrationExecution(
+            org_id=old.org_id,
+            flow_id=old.flow_id,
+            node_id=old.node_id,
+            cycle=2,
+            phase="delivering",
+            status="runnable",
+            accepted_plan_version=old.accepted_plan_version,
+            claim_id=old.claim_id,
+            claim_generation=old.claim_generation + 1,
+        )
+        session.add(current)
+        previous = await session.get(OrchestrationAction, generic_job.reservation["id"])
+        saved = dict(previous.detail)
+        lease = await session.scalar(
+            select(OrchestrationEnvironmentLease).where(OrchestrationEnvironmentLease.owner_action_id == f"delivery:{old.id}")
+        )
+        if obstacle == "publication":
+            lease.publication_pending_digest = "sha256:" + "f" * 64
+        elif obstacle == "generation":
+            lease.owner_generation += 1
+        elif obstacle == "second-workflow":
+            session.add(
+                OrchestrationAction(
+                    org_id=old.org_id,
+                    execution_id=old.id,
+                    operation_key="second-dispatch",
+                    kind="delivery_workflow_dispatch",
+                    status="prepared",
+                    attempt=1,
+                    detail={**saved, "dispatch_revision": "f" * 40},
+                )
+            )
+        await session.commit()
+        # Keep authorization separate from the lifecycle being tested. The
+        # denied-authority case proves no provider read or lock release occurs.
+        authorization = AsyncMock(return_value=authority)
+        if obstacle == "revoked":
+            authorization.side_effect = CycleBlockedError("grant_revoked_or_unverifiable")
+        monkeypatch.setattr(ctx.service, "authority_context", authorization)
+        requests = []
+
+        async def request(binding, method, path, **kwargs):
+            requests.append((method, path))
+            head = kwargs["params"]["head_sha"]
+            assert binding == ctx.binding
+            assert "status" not in kwargs["params"]  # Include running duplicates in ambiguity detection.
+            run = {
+                "id": 42,
+                "run_attempt": 1,
+                "status": "in_progress" if obstacle == "running" or head == "f" * 40 else "completed",
+                "conclusion": "failure",
+                "display_title": "ADP deployment " + saved["correlation"],
+                "path": saved["workflow"],
+                "head_sha": head,
+                "head_branch": saved["branch"],
+                "event": "workflow_dispatch",
+                "repository": {"id": ctx.binding.provider_repository_id},
+            }
+            return SimpleNamespace(json=lambda: {"total_count": 1, "workflow_runs": [run]})
+
+        arguments = dict(
+            factory=ctx.factory,
+            node=node,
+            flow=ctx.flow,
+            contract=prepared.contract,
+            entry=generic_job.delivery.manifest(prepared.contract.node.operational_release_binding).entries[0],
+            binding=ctx.binding,
+            execution={**generic_job.protected, "invocation_id": {"S": "later-attempt"}, "source_revision": {"S": "e" * 40}},
+            dispatch_revision="e" * 40,
+            provider=SimpleNamespace(request=request),
+            token="test-token",
+        )
+        if obstacle:
+            with pytest.raises(CycleBlockedError):
+                await dispatch.reserve_dispatch(session, **arguments)
+            assert lease.state == "held"
+            assert lease.owner_action_id == f"delivery:{old.id}"
+            assert previous.detail.get("terminal_run") is None
+            if obstacle == "revoked":
+                assert requests == []
+        else:
+            reservation = await dispatch.reserve_dispatch(session, **arguments)
+            await session.commit()
+            assert reservation["already_dispatched"] is False
+            assert previous.detail["terminal_run"] == {"run_id": 42, "run_attempt": 1, "conclusion": "failure"}
+            assert old.status == "concluded"
+            assert lease.state == "held" and lease.owner_action_id == f"delivery:{current.id}"
+            assert lease.owner_generation == current.claim_generation
+            await dispatch.settle_dispatch(ctx.factory, reservation, org_id=ctx.binding.org_id, succeeded=True)
+            duplicate = await dispatch.reserve_dispatch(session, **arguments)
+            assert duplicate == {"id": reservation["id"], "already_dispatched": True}
+            assert len(requests) == 1
+        assert await session.scalar(select(OrchestrationAction).where(OrchestrationAction.kind == "deployment_verification")) is None
+
+
+@pytest.mark.parametrize("cycle", [{"delivery": True, "missing_handoff": True}], indirect=True)
+async def test_concurrent_failure_observers_release_once(generic_job):
+    from src.orchestration.generic_delivery_recovery import reconcile_failed_dispatches
+
+    ctx = generic_job.ctx
+    async with ctx.factory() as session:
+        action = await session.get(OrchestrationAction, generic_job.reservation["id"])
+        saved = dict(action.detail)
+    run = {
+        "id": 42,
+        "run_attempt": 1,
+        "status": "completed",
+        "conclusion": "failure",
+        "event": "workflow_dispatch",
+        "display_title": "ADP deployment " + saved["correlation"],
+        "path": saved["workflow"],
+        "head_sha": saved["dispatch_revision"],
+        "head_branch": saved["branch"],
+        "repository": {"id": ctx.binding.provider_repository_id},
+    }
+    observed, finish = asyncio.Event(), asyncio.Event()
+
+    async def request(*args, **kwargs):
+        observed.set()
+        await finish.wait()
+        return SimpleNamespace(json=lambda: {"total_count": 1, "workflow_runs": [run]})
+
+    async def reconcile():
+        async with ctx.factory() as session:
+            result = await reconcile_failed_dispatches(
+                session, binding=ctx.binding, node_id=ctx.node.id, provider=SimpleNamespace(request=request), token="test-token"
+            )
+            await session.commit()
+            return result
+
+    first = asyncio.create_task(reconcile())
+    await asyncio.wait_for(observed.wait(), 5)
+    second = asyncio.create_task(reconcile())
+    await asyncio.sleep(0.05)
+    assert not second.done()
+    finish.set()
+    assert sorted(await asyncio.wait_for(asyncio.gather(first, second), 5)) == [0, 1]
+    async with ctx.factory() as session:
+        lease = await session.scalar(
+            select(OrchestrationEnvironmentLease).where(OrchestrationEnvironmentLease.owner_action_id == f"delivery:{ctx.execution.id}")
+        )
+        assert lease.state == "free" and lease.release_reason == "failed"

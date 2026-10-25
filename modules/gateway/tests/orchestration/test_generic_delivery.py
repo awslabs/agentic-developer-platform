@@ -202,39 +202,41 @@ def test_only_product_configured_checks_gate_delivery():
     assert [check.id for check in verified.checks] == delivery.required_checks
 
 
-@pytest.mark.parametrize("changed", [None, "target", "run", "claim", "running", "success"])
-async def test_failed_workflow_reconciliation_releases_only_its_target(session, changed):  # noqa: F811
+@pytest.mark.parametrize("later_attempt", [False, True])
+@pytest.mark.parametrize(
+    "changed",
+    [None, "target", "claim", "running", "success", "ambiguous", "incomplete", "foreign-org", "foreign-node", "correlation", "head", "repository"],
+)
+async def test_failed_workflow_reconciliation_releases_only_its_target(session, changed, later_attempt):  # noqa: F811
     from src.orchestration.deployment_manifest import PhysicalTarget, TargetEvidence
     from src.orchestration.environment_leases import LeaseHolder, LeaseOutcomeKind, acquire_lease
-    from src.orchestration.generic_delivery_recovery import reconcile_failed_dispatch
+    from src.orchestration.generic_delivery_recovery import reconcile_failed_dispatches
     from src.orchestration.models import OrchestrationEnvironmentLease
 
     node = await prepare(session)
-    node.state, node.attempts = "running", 1
+    node.state, node.attempts = "running", 5 if later_attempt else 1
     row = OrchestrationExecution(
         org_id=ORG,
         flow_id=node.flow_id,
         node_id=node.id,
         cycle=1,
         phase="delivering",
-        status="active",
+        status="concluded" if later_attempt else "active",
         accepted_plan_version=1,
         claim_id="claim",
-        claim_generation=1,
+        claim_generation=5,
     )
     session.add(row)
     await session.flush()
-    delivery = config()
-    context = context_for("payments-api", "ship.yml", delivery)
     physical = PhysicalTarget(
         "aws",
-        context.account_id,
-        context.region,
-        context.resource_kind,
-        context.resource_id,
+        "123456789012",
+        "us-east-1",
+        "service",
+        "test/payments",
         TargetEvidence(source="registered-aws-role:connection", verified_at=datetime.now(UTC).isoformat()),
     )
-    await acquire_lease(session, target=physical, holder=LeaseHolder(ORG, f"delivery:{row.id}", 1), manifest_entry_id="test")
+    await acquire_lease(session, target=physical, holder=LeaseHolder(ORG, f"delivery:{row.id}", 5), manifest_entry_id="test")
     dispatch = OrchestrationAction(
         org_id=ORG,
         execution_id=row.id,
@@ -243,61 +245,66 @@ async def test_failed_workflow_reconciliation_releases_only_its_target(session, 
         status="unknown",
         attempt=1,
         detail={
-            "correlation": context.correlation,
-            "workflow": context.workflow_path,
-            "source_revision": context.source_revision,
-            "contract_digest": delivery.digest,
+            "correlation": "original-attempt",
+            "workflow": ".github/workflows/ship.yml",
+            "source_revision": "a" * 40,
+            "dispatch_revision": "b" * 40,
+            "contract_digest": config().digest,
             "target": asdict(physical),
             "run_id": None,
             "run_attempt": None,
+            "repo": "example/payments",
+            "provider_repository_id": 123,
+            "branch": "main",
+            "claim_id": "other" if changed == "claim" else "claim",
+            "claim_generation": 5,
         },
     )
-    observation = OrchestrationAction(
-        org_id=ORG,
-        execution_id=row.id,
-        kind="correlated_workflow_observation",
-        operation_key="context",
-        status="succeeded",
-        attempt=1,
-        detail={
-            "correlated_workflow_receipt": {
-                "claim_id": "other" if changed == "claim" else "claim",
-                "claim_generation": 1,
-                "run_id": context.run_id,
-                "run_attempt": 1,
-                "repo": "example/payments",
-            }
-        },
-    )
-    session.add_all([dispatch, observation])
+    session.add(dispatch)
     await session.flush()
-    raw = {"id": context.run_id, "run_attempt": 1, "status": "completed", "conclusion": "failure"}
-    if changed == "target":
-        context = context.model_copy(update={"resource_id": "another-target"})
-    elif changed == "run":
-        raw["id"] += 1
-    elif changed == "running":
-        raw["status"] = "in_progress"
-    elif changed == "success":
-        raw["conclusion"] = "success"
+    raw = {
+        "id": 42,
+        "run_attempt": 1,
+        "status": "completed",
+        "conclusion": "failure",
+        "event": "workflow_dispatch",
+        "display_title": "ADP deployment original-attempt",
+        "path": ".github/workflows/ship.yml",
+        "head_sha": "b" * 40,
+        "head_branch": "main",
+        "repository": {"id": 123},
+    }
+    changes = {
+        "running": {"status": "in_progress"},
+        "success": {"conclusion": "success"},
+        "correlation": {"display_title": "ADP deployment later-attempt"},
+        "head": {"head_sha": "c" * 40},
+        "repository": {"repository": {"id": 456}},
+    }
+    raw.update(changes.get(changed, {}))
+    runs = [raw, raw] if changed == "ambiguous" else [raw]
+    listing = {"workflow_runs": runs, "total_count": 31 if changed == "incomplete" else len(runs)}
+    provider = SimpleNamespace(request=AsyncMock(return_value=SimpleNamespace(json=lambda: listing)))
     kwargs = dict(
-        binding=SimpleNamespace(org_id=ORG, repo="example/payments", provider_repository_id=123),
-        issued=SimpleNamespace(node_id=node.id, plan_version=1, delivery_contract=delivery),
-        context_action_id=observation.id,
-        raw_run=raw,
-        context=context,
+        binding=SimpleNamespace(org_id="foreign" if changed == "foreign-org" else ORG, repo="example/payments", provider_repository_id=123),
+        node_id="foreign" if changed == "foreign-node" else node.id,
+        provider=provider,
+        token="test-token",
+        target_key="other-target" if changed == "target" else physical.canonical_key,
     )
-    assert await reconcile_failed_dispatch(session, **kwargs) is (changed is None)
+    assert await reconcile_failed_dispatches(session, **kwargs) == (1 if changed is None else 0)
     await session.flush()
     lease = await session.scalar(select(OrchestrationEnvironmentLease))
     assert lease.state == ("free" if changed is None else "held")
     assert node.state == "running"
+    assert row.status == ("concluded" if later_attempt else "active")
     assert await session.scalar(select(OrchestrationAction).where(OrchestrationAction.kind == "deployment_verification")) is None
     if changed is None:
         assert dispatch.status == "succeeded"
-        successor = await acquire_lease(session, target=physical, holder=LeaseHolder(ORG, "successor", 1), manifest_entry_id="next")
+        assert dispatch.detail["terminal_run"] == {"run_id": 42, "run_attempt": 1, "conclusion": "failure"}
+        successor = await acquire_lease(session, target=physical, holder=LeaseHolder(ORG, "successor", 9), manifest_entry_id="next")
         assert successor.kind is LeaseOutcomeKind.APPLIED
-        assert await reconcile_failed_dispatch(session, **kwargs) is True
+        assert await reconcile_failed_dispatches(session, **kwargs) == 0
         assert lease.state == "held" and lease.owner_action_id == "successor"
 
 
@@ -477,7 +484,7 @@ async def test_generic_runtime_produces_completion_receipt(
         binding=binding,
         execution=protected,
     )
-    reservation = await reserve_dispatch(session, **arguments)
+    reservation = await reserve_dispatch(session, **arguments, dispatch_revision="b" * 40)
     await session.commit()
     # A crash after preparing a dispatch cannot publish another deployment.
     with pytest.raises(CycleBlockedError, match="delivery_dispatch_reconciliation_required"):
@@ -488,18 +495,23 @@ async def test_generic_runtime_produces_completion_receipt(
     assert duplicate["already_dispatched"] is True and duplicate["id"] == reservation["id"]
     await session.commit()
     if retry:
-        from src.orchestration.generic_delivery_recovery import reconcile_failed_dispatch
+        from src.orchestration.generic_delivery_recovery import reconcile_failed_dispatches
 
         with pytest.raises(CycleBlockedError, match="delivery_dispatch_reconciliation_required"):
             await reserve_dispatch(session, **arguments, run_id=42, run_attempt=1)
-        assert await reconcile_failed_dispatch(
-            session,
-            binding=binding,
-            issued=issued,
-            context_action_id=context_id,
-            raw_run={**raw_run, "status": "completed", "conclusion": "failure"},
-            context=context,
+        failure = {
+            **raw_run,
+            "status": "completed",
+            "conclusion": "failure",
+            "head_sha": "b" * 40,
+            "head_branch": "main",
+            "display_title": "ADP deployment " + invocation,
+            "repository": {"id": 123},
+        }
+        failure_provider = SimpleNamespace(
+            request=AsyncMock(return_value=SimpleNamespace(json=lambda: {"total_count": 1, "workflow_runs": [failure]}))
         )
+        assert await reconcile_failed_dispatches(session, binding=binding, node_id=node.id, provider=failure_provider, token="test-token") == 1
         with pytest.raises(CycleBlockedError, match="delivery_dispatch_reconciliation_required"):
             await reserve_dispatch(session, **arguments, run_id=43, run_attempt=1)
         reservation = await reserve_dispatch(session, **arguments, run_id=42, run_attempt=1)

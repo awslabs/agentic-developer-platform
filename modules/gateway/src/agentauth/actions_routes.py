@@ -32,9 +32,7 @@ from src.agentauth.store import AuthorityStoreError
 from src.agentauth.workload import WorkloadRefusedError
 from src.orchestration.delivery_contract import TERMINAL_WORKFLOW_FAILURES, release_manifest
 from src.orchestration.deployment_workflow_provider import (
-    MAX_LISTING_BYTES,
     MAX_WORKFLOW_RESPONSE_BYTES,
-    RUNS_PAGE_SIZE,
     WorkflowProvider,
     decode_workflow_content,
     workflow_input_defaults,
@@ -540,124 +538,6 @@ async def _perform(
         raise HTTPException(404, "actions operation is not authorized") from None
 
 
-async def _retire_superseded_delivery(session, provider, binding, *, workflow, correlation, delivery, source, branch, token):
-    """Finish delivery reservations whose own correlated run failed terminally.
-
-    `generic_delivery_job.snapshot` admits exactly one live reservation per
-    correlation, contract digest and repository, and `reserve_dispatch` keys a
-    reservation by the source revision it was dispatched at. So a merged repair
-    that advances the accepted pins reserves a second initial dispatch while the
-    superseded reservation is still a candidate, and job authorization refuses
-    every repaired re-dispatch of that correlation. `generic_delivery_recovery`
-    reconciles only a run that published its signed context, which a run that
-    failed before publishing one never did, so the reservation it left behind is
-    retired here from the provider-terminal evidence the rerun path above
-    already trusts: the engine-titled correlated run, at this reservation's own
-    pinned definition and branch, completed with a terminal failure conclusion.
-
-    Nothing is accepted as deployed. The reservation records only that its
-    dispatch is finished, and deployment verification stays failed. Target
-    ownership is untouched: a superseded and a new reservation share the one
-    `delivery:{execution}` holder, whose own re-acquisition refreshes the lease.
-    """
-    from sqlalchemy import select
-
-    from src.orchestration.models import OrchestrationAction
-
-    actions = list(
-        await session.scalars(
-            select(OrchestrationAction)
-            .where(
-                OrchestrationAction.org_id == binding.org_id,
-                OrchestrationAction.kind == "delivery_workflow_dispatch",
-                OrchestrationAction.detail["correlation"].as_string() == correlation,
-                OrchestrationAction.detail["contract_digest"].as_string() == delivery.digest,
-                OrchestrationAction.detail["repo"].as_string() == binding.repo,
-            )
-            .limit(101)
-        )
-    )
-    if len(actions) > 100:
-        raise OperationRefusedError("delivery reservations are unbounded")
-    retired = 0
-    for action in actions:
-        saved = action.detail or {}
-        pinned = saved.get("dispatch_revision")
-        if (
-            saved.get("terminal_run")
-            or saved.get("run_id") is not None
-            or saved.get("source_revision") == source
-            or saved.get("workflow") != f".github/workflows/{workflow}"
-            or saved.get("branch") != branch
-            or str(saved.get("provider_repository_id")) != str(binding.provider_repository_id)
-            or not isinstance(pinned, str)
-            or re.fullmatch(r"[0-9a-f]{40}", pinned) is None
-        ):
-            continue
-        # `pinned` is the branch tip this reservation read while preparing its
-        # dispatch, but GitHub dispatches on the branch, so the run's head is the
-        # tip at the moment GitHub created the run -- the same distinction
-        # `_head_contains_pin` exists for. On a default branch that moves between
-        # the two, a head_sha-keyed lookup finds no run at all, the superseded
-        # reservation stays live and job authorization then refuses every
-        # repaired re-dispatch of this correlation (tools flow #8723). The
-        # head_sha page stays the exact fast path; the branch page is the
-        # fallback, and a run still has to be the engine-titled correlated run,
-        # on this reservation's branch, at a head that contains its pinned
-        # revision, completed with a terminal failure.
-        failed: list[dict] = []
-        for params in (
-            {"event": "workflow_dispatch", "head_sha": pinned, "status": "completed", "per_page": RUNS_PAGE_SIZE},
-            {"event": "workflow_dispatch", "branch": branch, "status": "completed", "per_page": RUNS_PAGE_SIZE},
-        ):
-            response = await provider.request(
-                binding,
-                "GET",
-                f"/repos/{binding.repo}/actions/workflows/{quote(workflow)}/runs",
-                token=token,
-                max_bytes=MAX_LISTING_BYTES,
-                params=params,
-            )
-            try:
-                listing = response.json()
-            except ValueError:
-                raise CycleBlockedError("deployment_provider_response_invalid") from None
-            runs = listing.get("workflow_runs") if isinstance(listing, dict) else None
-            # A page the provider truncated cannot prove which run this reservation
-            # dispatched, so an unbounded listing leaves the reservation alone.
-            if not isinstance(runs, list) or type(listing.get("total_count")) is not int or listing["total_count"] > RUNS_PAGE_SIZE:
-                continue
-            candidates = [
-                run
-                for run in runs
-                if isinstance(run, dict)
-                and run.get("display_title") == "ADP deployment " + correlation
-                and run.get("path") == saved["workflow"]
-                and run.get("head_branch") == branch
-                and run.get("event") == "workflow_dispatch"
-                and (run.get("repository") or {}).get("id") == binding.provider_repository_id
-                and run.get("status") == "completed"
-                and run.get("conclusion") in TERMINAL_WORKFLOW_FAILURES
-                and type(run.get("id")) is int
-                and type(run.get("run_attempt")) is int
-                and re.fullmatch(r"[0-9a-f]{40}", str(run.get("head_sha") or "")) is not None
-            ]
-            failed = [
-                run
-                for run in candidates
-                if run["head_sha"] == pinned or await _head_contains_pin(provider, binding, pin=pinned, head=run["head_sha"], token=token)
-            ]
-            if failed:
-                break
-        if len(failed) != 1:
-            continue
-        run = failed[0]
-        action.detail = {**saved, "terminal_run": {"run_id": run["id"], "run_attempt": run["run_attempt"], "conclusion": run["conclusion"]}}
-        action.status = "succeeded"
-        retired += 1
-    return retired
-
-
 async def _require_shared_release_admission(
     issued,
     binding,
@@ -738,18 +618,6 @@ async def _require_shared_release_admission(
         if getattr(release, "delivery_contract", None) is not None:
             from src.orchestration.generic_delivery_dispatch import reserve_dispatch
 
-            if run_id is None and provider is not None:
-                await _retire_superseded_delivery(
-                    session,
-                    provider,
-                    binding,
-                    workflow=workflow,
-                    correlation=execution["invocation_id"]["S"],
-                    delivery=release.delivery_contract,
-                    source=execution["source_revision"]["S"],
-                    branch=execution["default_branch"]["S"],
-                    token=token,
-                )
             reservation = await reserve_dispatch(
                 session,
                 factory=factory,
@@ -762,6 +630,8 @@ async def _require_shared_release_admission(
                 run_id=run_id,
                 run_attempt=run_attempt,
                 dispatch_revision=dispatch_revision,
+                provider=provider,
+                token=token,
             )
             await session.commit()
             return reservation
@@ -1042,6 +912,20 @@ async def _capture_correlated_run(request, runtime, *, execution, binding, raw, 
         repository=binding.repo,
         permissions={"actions": "read", "contents": "read", "metadata": "read"},
     )
+    if failed:
+        from src.orchestration.generic_delivery_recovery import reconcile_failed_dispatches
+        from src.orchestration.validation_diagnostics import record_runtime_validation
+
+        reconciled = False
+        try:
+            async with get_session_factory()() as session:
+                reconciled = bool(await reconcile_failed_dispatches(session, binding=binding, node_id=issued.node_id, provider=provider, token=token))
+                await session.commit()
+            code = "delivery_workflow_failed" if reconciled else "delivery_dispatch_reconciliation_required"
+        except CycleBlockedError as exc:
+            code = safe_code(exc.reason)
+        await record_runtime_validation(get_session_factory(), binding=binding, issued=issued, code=code)
+        return {"workflow_evidence_id": None, "runtime_evidence_id": None, "runtime_hold_reason": code, "dispatch_reconciled": reconciled}
     # The run executed at the branch head of its moment. It counts for the pinned
     # definition when that head contains the pin and the workflow file is
     # byte-identical at both (#7662) — the same rule the deployment controller and
@@ -1134,22 +1018,6 @@ async def _capture_correlated_run(request, runtime, *, execution, binding, raw, 
         )
         await session.commit()
     result = {"workflow_evidence_id": receipt_id}
-    if failed and receipt_id is not None:
-        from src.orchestration.generic_delivery_recovery import reconcile_failed_dispatch
-        from src.orchestration.validation_diagnostics import record_runtime_validation
-
-        reconciled = False
-        try:
-            async with get_session_factory()() as session:
-                reconciled = await reconcile_failed_dispatch(
-                    session, binding=binding, issued=issued, context_action_id=receipt_id, raw_run=raw, context=context
-                )
-                await session.commit()
-            code = "delivery_workflow_failed" if reconciled else "delivery_dispatch_reconciliation_required"
-        except CycleBlockedError as exc:
-            code = safe_code(exc.reason)
-        await record_runtime_validation(get_session_factory(), binding=binding, issued=issued, code=code, context_action_id=receipt_id)
-        return {**result, "runtime_evidence_id": None, "runtime_hold_reason": code, "dispatch_reconciled": reconciled}
     if receipt_id is not None:
         from src.orchestration.operations_runtime_evidence import verify_operations_runtime
 
