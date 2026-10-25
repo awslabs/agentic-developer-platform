@@ -13,6 +13,7 @@ in [modules/L5-services](../../modules/L5-services/README.md).
 - [Canonical architecture](architecture.md): decisions, boundaries and open prerequisites.
 - [Version 1 contracts](contracts/v1/README.md): API, data, examples and client parity.
 - [Implementation backlog](backlog.md): all 16 existing Security stories; no new dispatch.
+- [Autonomous delivery waves](delivery-plan.md): grouped development, normal auto-deploys and one coordinated L5 release.
 - [Repository audit](audit.md): complete tracked-artifact and entry-point inventory.
 - [Consistency and verification](verification.md): evidence limits and acceptance mapping.
 

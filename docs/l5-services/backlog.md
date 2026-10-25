@@ -9,6 +9,12 @@ Paths below are **proposed** unless identified as existing host integration poin
 
 ## Sequencing and ownership
 
+The [delivery plan](delivery-plan.md) groups these dependencies into five waves.
+Development waves finish on reviewed code and machine checks; gateway/frontend
+auto-deployments continue independently. SA15 prepares release tooling alongside
+backend work, then owns one coordinated L5 release and recovery through SA16's
+live qualification. Construction evidence does not close live acceptance clauses.
+
 ```mermaid
 flowchart TD
   SA01[SA01 contracts] --> SA02[SA02 delegation]
