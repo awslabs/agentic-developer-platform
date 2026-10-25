@@ -6,6 +6,12 @@ behavioral contract; the [backlog](backlog.md) supplies each story's detailed
 scope. This plan groups implementation and verification. It does not record an
 activated flow, completed implementation or live acceptance.
 
+Each story record in [the wave map](delivery-waves.json) includes grouped
+`file_groups`, exact repository-relative paths and its published test selectors.
+The [story file plan](story-files.md) is the readable view. Distinguish new files,
+existing-file edits and edits to files created by a predecessor; keep shared
+router/model/migration/package changes under the named integration owner.
+
 The requested operating model has **no human wave checkpoints or final human
 evaluation**. Agents implement, review, repair, merge, release and evaluate within
 the configured authority. Normal gateway and frontend push deployments continue.
@@ -153,6 +159,14 @@ release/qualification wave to four engine waves, each with one machine evaluatio
 Preserve all stable issue/AC/scenario identities. Bind
 future release selection to verified predecessor receipts; do not fill in invented
 future commit SHAs, targets or verifier hashes.
+
+Copy each story's `file_groups` into its proposal node so the graph displays the
+grouped Create/Modify plan inside an expandable **Planned files** panel. Carry
+the immutable file-map anchor into supported node context. Other planning-map
+fields (`file_map`, `planned_test_references`, root `file_plan`) are not proposal
+fields. Reconcile expected paths with the actual implementation diff before
+deriving exact repair scope; file ownership does not itself grant write or
+deployment authority.
 
 At preflight, verify that the effective graph has no recurring human gates, that
 code nodes finish on verified merges, and that neither wave exit nor an implicit

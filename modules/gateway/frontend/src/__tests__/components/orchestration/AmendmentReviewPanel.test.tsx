@@ -62,6 +62,23 @@ beforeEach(() => {
 });
 
 describe('AmendmentReviewPanel', () => {
+  it('shows saved file groups inside the proposed graph nodes', async () => {
+    const afterNodes = impact.after_nodes!.map(node => ({ ...node, file_groups: [{
+      group: 'Configuration', create: ['src/config.py'], modify: [], modify_after: [],
+    }] }));
+    vi.mocked(service.listAmendments).mockResolvedValue([reviewedDraft]);
+    vi.mocked(service.getAmendment).mockResolvedValue(reviewedDraft);
+    vi.mocked(service.previewAmendment).mockResolvedValue({ ...impact, after_nodes: afterNodes });
+    renderPanel();
+    await screen.findByRole('option', { name: /draft-1/ });
+    fireEvent.change(screen.getByLabelText('Pending amendment'), { target: { value: 'draft-1' } });
+    const graph = await screen.findByTestId('amendment-graph-after');
+    expect(within(graph).getAllByText('Planned files')).toHaveLength(2);
+    await userEvent.click(within(graph).getAllByText('Planned files')[0]);
+    expect(within(graph).getAllByText('src/config.py')[0]).toBeVisible();
+    expect(within(screen.getByTestId('amendment-graph-before')).queryByText('Planned files')).not.toBeInTheDocument();
+  });
+
   it.each([false, true])('warns about dropped receipts after acceptance (replayed=%s)', async (alreadyAccepted) => {
     const dropped = [
       { kind: 'budget' as const, decision_id: 'budget-1',

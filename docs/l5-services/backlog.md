@@ -6,6 +6,8 @@ dispatched by publishing this plan. PranavSharma1000 assigns implementers and
 owns integration/acceptance. The [canonical architecture](architecture.md) is the
 single behavioral authority; summaries here allocate work, not alternate designs.
 Paths below are **proposed** unless identified as existing host integration points.
+The [per-story file plan](story-files.md) expands these ownership boundaries into
+grouped create/modify lists, predecessor-owned edits and preserved test selectors.
 
 ## Sequencing and ownership
 

@@ -118,6 +118,17 @@ Labels carry context only: engine policy and authorization do not consult them.
 Node chips and worker-prompt projection are separate follow-up work, not part
 of this metadata contract.
 
+Story proposals may also include optional `file_groups` for the graph's expandable
+**Planned files** panel. Each group has `group`, optional `purpose`, and arrays
+`create`, `modify`, and `modify_after` (entries with `path` and `created_by`). Use
+literal repository-relative file paths. Group names and paths must be unique
+within a node; the limits are 16 groups, 128 files per array and 256 files total.
+These groups are stored in the versioned plan and returned in draft previews and
+graph reads. Omitting them preserves existing plan hashes and card layouts.
+They describe intended changes, confer no execution/repair authority, and may be
+amended without resetting completed work. See the
+[schema](../../modules/gateway/src/orchestration/node_files.py) for exact bounds.
+
 Do **not** declare the plan-acceptance gate: the engine inserts it at
 `<flow>/<epic>/<first wave>/accept` during registration, and an explicit one collides
 (`duplicate_address` + `self_edge`). Declare only your own gates (e.g. live acceptance).

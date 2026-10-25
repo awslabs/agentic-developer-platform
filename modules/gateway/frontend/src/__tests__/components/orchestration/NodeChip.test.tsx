@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { NodeChip } from '@/components/orchestration/NodeChip';
 import type { GraphNode, StoryRun } from '@/types/orchestration';
@@ -36,6 +37,49 @@ function withRuns(...runs: StoryRun[]): GraphNode {
 function journeyStep(stage: string) {
   return screen.getByRole('list', { name: 'Story journey' }).querySelector(`[data-stage="${stage}"]`)! as HTMLElement;
 }
+
+describe('planned story files', () => {
+  const groups: NonNullable<GraphNode['file_groups']> = [
+    { group: 'API and storage', purpose: 'Persist service configuration', create: ['modules/service/api.py'],
+      modify: ['modules/gateway/src/app.py'], modify_after: [{ path: 'modules/service/models.py', created_by: 'SA02' }] },
+    { group: 'Tests', create: ['modules/service/tests/test_api.py'], modify: [], modify_after: [] },
+    { group: 'Documentation', create: [], modify: ['docs/service/README.md'], modify_after: [] },
+  ];
+
+  it('keeps file groups collapsed until opened and shows exact create/modify ownership', async () => {
+    render(card({ ...story, file_groups: groups }));
+    const summary = screen.getByText('Planned files').closest('summary')!;
+    expect(summary).toHaveTextContent('2 new · 3 to modify');
+    expect(summary).toHaveTextContent('API and storage · Tests · +1 group');
+    expect(screen.getByText('modules/service/api.py')).not.toBeVisible();
+    await userEvent.click(summary);
+    expect(summary.parentElement).toHaveAttribute('open');
+    expect(screen.getByRole('region', { name: 'API and storage' })).toBeVisible();
+    expect(screen.getByText('Persist service configuration')).toBeVisible();
+    expect(screen.getByText('Modify after SA02')).toBeVisible();
+    for (const path of ['modules/service/api.py', 'modules/gateway/src/app.py', 'modules/service/models.py', 'docs/service/README.md']) {
+      expect(screen.getByText(path)).toBeVisible();
+    }
+    await userEvent.click(summary);
+    expect(screen.getByText('modules/service/api.py')).not.toBeVisible();
+  });
+
+  it('does not add an empty panel to legacy stories or evaluation nodes', () => {
+    const view = render(card(story));
+    expect(screen.queryByText('Planned files')).not.toBeInTheDocument();
+    view.rerender(card({ ...story, kind: 'eval', file_groups: groups }));
+    expect(screen.queryByText('Planned files')).not.toBeInTheDocument();
+  });
+
+  it('renders paths and purposes as literal text', async () => {
+    render(card({ ...story, file_groups: [{ group: 'Notes', purpose: '<script>example</script>',
+      create: ['docs/a very long folder/a-very-long-file-name.md'], modify: [], modify_after: [] }] }));
+    await userEvent.click(screen.getByText('Planned files'));
+    expect(screen.getByText('<script>example</script>')).toBeVisible();
+    expect(screen.getByText('docs/a very long folder/a-very-long-file-name.md')).toHaveClass('[overflow-wrap:anywhere]');
+    expect(screen.getByTestId('node-u1').querySelector('script')).toBeNull();
+  });
+});
 
 describe('accepted story binding and publication prerequisites', () => {
   it('shows an unbound story and its execution hold without inventing an issue link', () => {

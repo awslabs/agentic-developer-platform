@@ -95,6 +95,7 @@ from src.orchestration.compile import ApprovalContext, NonApprovalSupersedeError
 from src.orchestration.draft_binding import DraftBindingError, resolve_draft_tenant
 from src.orchestration.execution_policy import PolicySummary, summarize_policy
 from src.orchestration.executor_assignment import ExecutorAssignment
+from src.orchestration.node_files import NodeFileGroup
 from src.orchestration.pending_amendments import (
     AmendmentRequestNotFoundError,
     register_amendment_draft,
@@ -212,6 +213,7 @@ class PreviewNode(BaseModel):
     title: str
     lineage: NodeLineage | None = None
     labels: dict[str, str] = Field(default_factory=dict)
+    file_groups: list[NodeFileGroup] = Field(default_factory=list)
     # True for a node the registration transforms ADD — the acceptance gate, and any
     # per-wave gate. Flagged explicitly because these are precisely the nodes absent
     # from the document the operator wrote, so a preview that did not distinguish
@@ -835,6 +837,7 @@ async def preview_draft(
             title=node.title,
             lineage=node.lineage,
             labels=node.labels,
+            file_groups=node.file_groups,
             inserted_by_server=node.address not in authored_addresses,
             issue_ref=node.issue_ref or "",
             executor=node.executor,

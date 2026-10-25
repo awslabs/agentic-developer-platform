@@ -30,6 +30,7 @@ function Topology({ label, nodes, edges, impact }: { label: string; nodes: Array
       id: address, epic_ref: epicRef, wave_ref: waveRef, node_ref: nodeRef, kind: String(node.kind) as NodeKind,
       title: `${String(node.title)} · ${changes.get(address) ?? 'unchanged'}`, state: (current?.state ?? 'pending') as NodeEngineState,
       stalled: false, issue_ref: node.issue_ref == null ? null : String(node.issue_ref), attempts: current?.attempts ?? 0,
+      file_groups: Array.isArray(node.file_groups) ? node.file_groups as GraphNode['file_groups'] : [],
       cost: { status: 'unknown', amount_usd: null, reason: 'preview', scope: slug },
     };
   });

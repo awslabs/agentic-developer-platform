@@ -24,6 +24,7 @@ import { DISPLAY_STATES, toDisplayState, isCurrentPosition } from '@/utils/nodeS
 import { CostFigureDisplay } from './CostFigureDisplay';
 import { StoryJourney } from './StoryJourney';
 import { DeliveryChecks } from './DeliveryChecks';
+import { NodeFilePlan } from './NodeFilePlan';
 import type { GraphNode } from '@/types/orchestration';
 import { Link } from 'react-router-dom';
 
@@ -178,6 +179,7 @@ export function NodeChip({ node, blockedBy = [], dependencies, dependencyWaveTit
           )}
           {node.kind !== 'story' && !!node.delivery_progress?.validations?.length && <DeliveryChecks checks={node.delivery_progress.validations} />}
           {node.kind === 'story' && <StoryJourney node={node} execution={execution} />}
+          {node.kind === 'story' && <NodeFilePlan groups={node.file_groups} />}
           {node.kind === 'story' && activityStatus && <p className="mt-1 text-xs text-gray-600 dark:text-gray-400">{activityStatus}</p>}
           {node.configuration_problem && !evaluationHold && !node.delivery_progress?.validations?.some(check => check.code === 'required_inputs_unavailable') && <p className="mt-1 text-sm text-amber-700">{node.configuration_problem}</p>}
           {resultSummary && !node.binding_hold && !node.delivery_progress && <p className="mt-1 text-sm">{resultSummary}</p>}

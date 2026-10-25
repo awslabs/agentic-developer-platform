@@ -69,6 +69,7 @@ class TestEffectiveGraph:
                 **first.model_dump(mode="json"),
                 "lineage": {"story_id": "EI-S02", "size": "M"},
                 "labels": {"source": "issue"},
+                "file_groups": [{"group": "API", "create": ["src/service.py"]}],
             }
         )
         proposal = proposal.model_copy(update={"nodes": [annotated, *proposal.nodes[1:]]})
@@ -79,8 +80,10 @@ class TestEffectiveGraph:
         nodes = {node["address"]: node for node in body["nodes"]}
         assert nodes[first.address]["lineage"]["story_id"] == "EI-S02"
         assert nodes[first.address]["labels"] == {"source": "issue"}
+        assert nodes[first.address]["file_groups"][0]["create"] == ["src/service.py"]
         assert nodes[body["acceptance_gate_address"]]["lineage"] is None
         assert nodes[body["acceptance_gate_address"]]["labels"] == {}
+        assert nodes[body["acceptance_gate_address"]]["file_groups"] == []
 
     @pytest.mark.parametrize(
         ("labels", "expected_rule"),
