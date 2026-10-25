@@ -4,10 +4,13 @@ import base64
 import copy
 import hashlib
 import importlib.util
+import io
 import json
 import os
 import stat
+import subprocess
 import sys
+import zipfile
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -791,6 +794,33 @@ def test_unpinned_qualification_reads_exact_archive_version_and_checksum(backend
     assert any(call[:2] == ("s3api", "head-object") and observed["artifact_key"] in call for call in backend.calls)
 
 
+def test_qualification_archive_contains_only_adapter_image_inputs(backend, deploy_module, tmp_path):
+    paths = deploy_module.SOURCE_PATHS
+    archive = subprocess.check_output(["git", "archive", "--format=zip", "HEAD", "--", *paths], cwd=ROOT.parents[2])
+    with zipfile.ZipFile(io.BytesIO(archive)) as source:
+        names = {name for name in source.namelist() if not name.endswith("/")}
+    assert {
+        "codebuild/bs-tools-adapters-build.yml",
+        "modules/tools/pyproject.toml",
+        "modules/tools/adp_tools/adapter_contracts.py",
+        "modules/tools/adapters/Dockerfile",
+        "modules/tools/adapters/Dockerfile.dockerignore",
+        "modules/tools/adapters/pyproject.toml",
+        "modules/tools/adapters/uv.lock",
+        "modules/tools/adapters/tool_adapters/server.py",
+        "modules/tools/adapters/infra/publish_image.py",
+    } <= names
+    assert all(
+        name in paths or name.startswith(("modules/tools/adp_tools/", "modules/tools/adapters/tool_adapters/"))
+        for name in names
+    )
+    assert not any(name.startswith(("modules/gateway/", "modules/tools/facade/")) for name in names)
+
+    backend.deployment.qualify(tmp_path)
+    archived = next(call for call in backend.calls if call[:2] == ["git", "archive"])
+    assert archived[archived.index("--") + 1 :] == list(paths)
+
+
 @pytest.mark.parametrize(
     "fault,reason",
     [
@@ -856,6 +886,63 @@ def test_runtime_applies_only_requested_resources_and_observes(backend, tmp_path
     assert len(mutations) == int(apply)
     assert backend.observed and evidence["execution_enabled"] is False
     assert evidence["publication"]["image_digest"] == backend.reference["image_digest"]
+
+
+@pytest.mark.parametrize("state", ("matching", "partial", "invalid"))
+def test_restarted_adapter_apply_reconciles_existing_runtime_without_duplicate_mutation(
+    backend, deploy_module, monkeypatch, tmp_path, state
+):
+    original_run = backend.deployment.run
+
+    def existing_run(args, **kwargs):
+        if args[0] == "kubectl" and "--ignore-not-found" in args:
+            return json.dumps({"kind": "Other" if state == "invalid" else "Deployment"})
+        return original_run(args, **kwargs)
+
+    monkeypatch.setattr(backend.deployment, "run", existing_run)
+    if state == "partial":
+        original_observe = deploy_module.observe
+        attempts = []
+
+        def recovering(*arguments):
+            attempts.append(True)
+            if len(attempts) == 1:
+                raise deploy_module.ObservationError("adapter_partial_runtime")
+            return original_observe(*arguments)
+
+        monkeypatch.setattr(deploy_module, "observe", recovering)
+    if state == "invalid":
+        with pytest.raises(deploy_module.DeploymentError, match="existing_deployment_invalid"):
+            backend.deployment.runtime(tmp_path, apply=True)
+    else:
+        evidence = backend.deployment.runtime(tmp_path, apply=True)
+        assert evidence["publication"]["image_digest"] == backend.reference["image_digest"]
+        restarted = backend.deployment.runtime(tmp_path, apply=True)
+        assert restarted["publication"]["image_digest"] == backend.reference["image_digest"]
+    mutations = [call for call in backend.calls if call[0] == "kubectl" and "apply" in call]
+    assert len(mutations) == int(state == "partial")
+
+
+def test_lost_apply_reply_restarts_from_observed_runtime_without_repeating_mutation(backend, monkeypatch, tmp_path):
+    original_run = backend.deployment.run
+    effects = []
+
+    def lost_reply(args, **kwargs):
+        if args[0] == "kubectl" and "--ignore-not-found" in args:
+            return json.dumps({"kind": "Deployment"}) if effects else ""
+        if args[0] == "kubectl" and "apply" in args:
+            effects.append(json.loads(kwargs["input"]))
+            raise subprocess.TimeoutExpired(args, 45)
+        return original_run(args, **kwargs)
+
+    monkeypatch.setattr(backend.deployment, "run", lost_reply)
+    with pytest.raises(subprocess.TimeoutExpired):
+        backend.deployment.runtime(tmp_path, apply=True)
+
+    assert len(effects) == 1
+    restarted = backend.deployment.runtime(tmp_path, apply=True)
+    assert restarted["publication"]["image_digest"] == backend.reference["image_digest"]
+    assert len(effects) == 1
 
 
 def test_successful_rollout_does_not_hide_failed_observation(backend, deploy_module, tmp_path):

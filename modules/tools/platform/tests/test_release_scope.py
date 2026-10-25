@@ -57,6 +57,8 @@ class ReleaseScopeTests(unittest.TestCase):
             {"component": "shared Lambda and Browser", "workflow": "shared-agentcore-tools-deploy.yml",
              "trigger": "dispatch apply"},
             {"component": "facade and reconciler", "workflow": "tools-facade-deploy.yml", "trigger": "push apply"},
+            {"component": "tool-adapters", "workflow": "tools-platform-deploy.yml",
+             "trigger": "dispatch release stage tool-adapters with native approval"},
         ])
         # Selecting a source dependency must not turn provider publication into
         # an automatic deployment or change the default reviewed-plan mode.
@@ -73,6 +75,23 @@ class ReleaseScopeTests(unittest.TestCase):
             "modules/tools/adp_tools_backup/search_input.py",
         ]), [])
 
+
+    def test_adapter_only_release_uses_protected_stage_without_core_or_facade(self):
+        from modules.tools.scripts.release_scope import operator_sequence
+
+        self.assertEqual([step["component"] for step in operator_sequence([
+            "modules/tools/adapters/tool_adapters/server.py"])], ["tool-adapters"])
+        selected = release_scope(["modules/tools/adp_tools/adapter_contracts.py"])
+        self.assertEqual({step["component"] for step in selected},
+                         {"shared Lambda and Browser", "facade and reconciler", "tool-adapters"})
+        stage = workflow("tools-platform-deploy.yml")["jobs"]["adapter-foundation"]["if"]
+        self.assertIn("inputs.mode == 'release'", stage)
+        self.assertIn("inputs.stage == 'tool-adapters'", stage)
+        ci = workflow("tools-platform-ci.yml")
+        self.assertIn("tests/e2e/tools/release_observer.py", ci["on"]["pull_request"]["paths"])
+        planning = next(step for step in ci["jobs"]["plan"]["steps"]
+                        if step.get("name") == "Test PR planning boundaries")
+        self.assertIn("test_release_observer.py tests/e2e/tools/test_release_window.py", planning["run"])
 
 if __name__ == "__main__":
     unittest.main()

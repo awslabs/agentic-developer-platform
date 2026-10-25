@@ -63,6 +63,8 @@ class OperatorSequenceTests(unittest.TestCase):
              "trigger": "dispatch apply"},
             {"component": "platform targets", "workflow": "tools-platform-deploy.yml",
              "trigger": "dispatch apply after shared runtime receipt"},
+            {"component": "tool-adapters", "workflow": "tools-platform-deploy.yml",
+             "trigger": "dispatch release stage tool-adapters with native approval"},
             {"component": "facade and reconciler", "workflow": "tools-facade-deploy.yml", "trigger": "push apply"},
         ]
         for changed in ([shared], [schema, shared], [shared, schema, shared, "modules/tools/pyproject.toml"]):

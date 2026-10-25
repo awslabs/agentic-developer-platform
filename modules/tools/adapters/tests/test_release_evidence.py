@@ -82,6 +82,15 @@ def produce(producer, state):
 def test_actual_observation_becomes_bounded_release_and_context(producer, document_inputs, cluster):
     release, context = produce(producer, document_inputs)
     assert release["adapter_manifest"] == cluster.expected
+    assert release["compatibility"] == {
+        "adapter": {
+            "release": document_inputs.configuration.release.model_dump(mode="json"),
+            "mode": "foundation",
+            "contract": release["adapter_contract"],
+            "configuration_sha256": document_inputs.observation["configuration_sha256"],
+            "manifest_sha256": release["assets"]["adapter-manifest.json"],
+        }
+    }
     for name, field in (("adapter-manifest.json", "adapter_manifest"), ("adapter-contract.json", "adapter_contract")):
         assert release["assets"][name] == hashlib.sha256(producer.encoded(release[field])).hexdigest()
     assert release["component"] == "tool-adapters"
@@ -95,6 +104,20 @@ def test_actual_observation_becomes_bounded_release_and_context(producer, docume
     }
     assert all(len(producer.encoded(value)) < 65536 for value in (release, context))
     assert "verified" not in release and "pods" not in release
+
+
+def test_compatibility_pins_refuse_unobserved_configuration(producer, document_inputs):
+    state = document_inputs
+    state.observation["configuration_sha256"] = "f" * 64
+    with pytest.raises(ValueError, match="observation_mismatch"):
+        produce(producer, state)
+
+    state.observation["configuration_sha256"] = hashlib.sha256(
+        state.configuration.model_dump_json().encode()
+    ).hexdigest()
+    state.observation["contract"]["schema_sha256"] = "f" * 64
+    with pytest.raises(ValueError, match="observation_mismatch"):
+        produce(producer, state)
 
 
 def test_identity_context_uses_accepted_generic_target_and_transport_digest(producer, document_inputs):

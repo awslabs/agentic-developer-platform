@@ -15,10 +15,12 @@ RELEASES = (
     ("platform/automation-infra/shared-tools-", "platform bootstrap", None, "protected bootstrap prerequisite"),
     ("platform/infra/shared-tools-release-rbac.tf", "platform bootstrap", None, "protected bootstrap prerequisite"),
     ("modules/tools/agentcore/", "shared Lambda and Browser", "shared-agentcore-tools-deploy.yml", "dispatch apply"),
-    # Shared source is copied into the provider images and installed by the
-    # facade. Both tools consumers must be released from the reviewed source.
+    # Shared source is copied into provider and adapter images and installed by
+    # the facade; each consumer must be released from the reviewed source.
     ("modules/tools/adp_tools/", "shared Lambda and Browser", "shared-agentcore-tools-deploy.yml", "dispatch apply"),
     ("modules/tools/adp_tools/", "facade and reconciler", "tools-facade-deploy.yml", "push apply"),
+    ("modules/tools/adp_tools/", "tool-adapters", "tools-platform-deploy.yml", "dispatch release stage tool-adapters with native approval"),
+    ("modules/tools/adapters/", "tool-adapters", "tools-platform-deploy.yml", "dispatch release stage tool-adapters with native approval"),
     ("modules/tools/interceptor/", "interceptor", "tools-interceptor-deploy.yml", "push apply"),
     ("modules/tools/facade/", "facade and reconciler", "tools-facade-deploy.yml", "push apply"),
     ("modules/gateway/src/", "gateway", "gateway-deploy.yml", "push apply"),
@@ -73,7 +75,7 @@ def operator_sequence(paths):
     if "shared Lambda and Browser" in components and "platform targets" not in components:
         steps.append({"component": "platform targets", "workflow": "tools-platform-deploy.yml",
                       "trigger": "dispatch apply after shared runtime receipt"})
-    for name in ("platform targets", "facade and reconciler", "gateway", "gateway-installed CLI",
+    for name in ("platform targets", "tool-adapters", "facade and reconciler", "gateway", "gateway-installed CLI",
                  "frontend client", "worker image", "Task SDK client", "Door"):
         for item in selected:
             if item["component"] != name:

@@ -1,0 +1,255 @@
+"""Generated, local-only release recovery fixtures for the shared Atlassian suite."""
+
+import copy
+import json
+import os
+import tempfile
+import uuid
+from pathlib import Path
+
+from modules.tools.scripts.release_window import verify_manifest
+
+
+class RecoveryFixture:
+    def __init__(
+        self,
+        directory,
+        previous,
+        *,
+        source,
+        account,
+        gateway_image,
+        facade_image,
+        create=False,
+    ):
+        self.directory = Path(directory)
+        self.expected = verify_manifest(
+            previous,
+            source=source,
+            account=account,
+            gateway_image=gateway_image,
+            facade_image=facade_image,
+        )
+        if self.expected.get("route_group", {}).get("status") != "legacy":
+            raise ValueError(
+                "Recovery fixture requires a pinned legacy connector group"
+            )
+        if create:
+            self.directory.mkdir(mode=0o700)
+            nonce = uuid.uuid4().hex
+            baseline = {
+                "owner": nonce,
+                "runtime": copy.deepcopy(self.expected),
+                "credentials": {"legacy": "legacy-" + nonce, "v2": "binding-" + nonce},
+                "pending": [
+                    {
+                        "id": "operation-" + nonce,
+                        "backend_generation": 1,
+                        "status": "unknown",
+                    }
+                ],
+                "registrations": 1,
+                "effects": {name: 0 for name in self.expected["route_group"]["routes"]},
+            }
+            self._write("baseline", baseline)
+            self._write("state", baseline)
+        if (
+            self.directory.is_symlink()
+            or not self.directory.is_dir()
+            or self.directory.stat().st_mode & 0o077
+        ):
+            raise ValueError("Recovery fixture directory must be private and owned")
+        self.baseline = self._read("baseline")
+        if self.baseline.get("runtime") != self.expected or self._read("state").get(
+            "owner"
+        ) != self.baseline.get("owner"):
+            raise ValueError("Recovery fixture source or ownership changed")
+
+    @classmethod
+    def generate(cls, root, previous, *, source, account, gateway_image, facade_image):
+        return cls(
+            Path(root) / ("release-recovery-" + uuid.uuid4().hex),
+            previous,
+            source=source,
+            account=account,
+            gateway_image=gateway_image,
+            facade_image=facade_image,
+            create=True,
+        )
+
+    def _read(self, name):
+        path = self.directory / (name + ".json")
+        if (
+            path.is_symlink()
+            or not path.is_file()
+            or path.stat().st_mode & 0o077
+            or path.stat().st_size > 65536
+        ):
+            raise ValueError("Recovery fixture state must be a bounded private file")
+        return json.loads(path.read_text())
+
+    def _write(self, name, state):
+        descriptor, temporary = tempfile.mkstemp(dir=self.directory, prefix=".release-")
+        try:
+            with os.fdopen(descriptor, "w") as stream:
+                json.dump(state, stream, sort_keys=True)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(temporary, self.directory / (name + ".json"))
+        finally:
+            if os.path.exists(temporary):
+                os.unlink(temporary)
+
+    def state(self):
+        state = self._read("state")
+        if state.get("owner") != self.baseline["owner"]:
+            raise ValueError("A different fixture owns the recovery state")
+        return state
+
+    def readback(self, phase):
+        if phase not in {"before", "after"}:
+            raise ValueError("Unknown release observation phase")
+        return self.state()["runtime"]
+
+    def fence(self):
+        state = self.state()
+        group = state["runtime"]["route_group"]
+        if group["status"] not in {"legacy", "active"}:
+            raise ValueError("A fenced generation cannot be fenced twice")
+        group.update(status="fenced", generation=group["generation"] + 1)
+        self._write("state", state)
+        return group["generation"]
+
+    def interrupt(self, connector, digest):
+        if connector not in self.expected["route_group"]["routes"] or not isinstance(
+            digest, str
+        ):
+            raise ValueError("Select a fixture connector and proposed digest")
+        state = self.state()
+        group = state["runtime"]["route_group"]
+        if group["status"] == "legacy":
+            group.update(status="fenced", generation=group["generation"] + 1)
+        elif group["status"] != "fenced":
+            raise ValueError("A released group cannot be changed without a new fence")
+        group["routes"][connector]["backend"] = "adapter"
+        group["routes"][connector]["digest"] = digest
+        self._write("state", state)
+
+    def activate(self, candidate, *, source, account, gateway_image, facade_image):
+        expected = verify_manifest(
+            candidate,
+            source=source,
+            account=account,
+            gateway_image=gateway_image,
+            facade_image=facade_image,
+        )
+        state = self.state()
+        current = copy.deepcopy(state["runtime"])
+        group = current.pop("route_group", None)
+        selected = copy.deepcopy(expected)
+        next_group = selected.pop("route_group", None)
+        baseline = self.baseline["runtime"]["route_group"]
+        if (
+            current != selected
+            or not isinstance(group, dict)
+            or not isinstance(next_group, dict)
+            or group.get("status") != "fenced"
+            or group.get("group") != baseline["group"]
+            or group.get("generation") != baseline["generation"] + 1
+            or next_group.get("status") != "active"
+            or next_group.get("generation") != group["generation"] + 1
+            or next_group.get("routes") != group.get("routes")
+            or any(
+                state.get(key) != self.baseline[key]
+                for key in ("credentials", "pending", "registrations", "effects")
+            )
+        ):
+            raise ValueError(
+                "All four prepared routes and retained work must match before activation"
+            )
+        state["runtime"]["route_group"] = next_group
+        self._write("state", state)
+        return next_group["generation"]
+
+    def admits(self, generation):
+        group = self.state()["runtime"]["route_group"]
+        return (
+            group["status"] in {"legacy", "active"}
+            and type(generation) is int
+            and group["generation"] == generation
+        )
+
+    def restore(self):
+        state = self.state()
+        group = state["runtime"]["route_group"]
+        if group["status"] != "fenced":
+            raise ValueError("Recovery fixture must stay fenced during restoration")
+        generation = group["generation"]
+        state["runtime"] = copy.deepcopy(self.baseline["runtime"])
+        state["runtime"]["route_group"].update(status="fenced", generation=generation)
+        self._write("state", state)
+
+    def _previous_state(self, state):
+        if any(
+            state.get(key) != self.baseline[key]
+            for key in ("credentials", "pending", "registrations", "effects")
+        ):
+            return False
+        actual = copy.deepcopy(state["runtime"])
+        previous = copy.deepcopy(self.baseline["runtime"])
+        group = actual.pop("route_group", None)
+        original = previous.pop("route_group")
+        return (
+            actual == previous
+            and isinstance(group, dict)
+            and group.get("group") == original["group"]
+            and group.get("routes") == original["routes"]
+            and type(group.get("generation")) is int
+            and group["generation"] >= original["generation"]
+        )
+
+    def reopen(self):
+        state = self.state()
+        group = state["runtime"]["route_group"]
+        if group["status"] != "fenced" or not self._previous_state(state):
+            raise ValueError("Prior group must be restored and checked while fenced")
+        group.update(status="legacy", generation=group["generation"] + 1)
+        self._write("state", state)
+        return group["generation"]
+
+    def cleanup(self, observed_effects=None):
+        state = self.state()
+        if (
+            not self._previous_state(state)
+            or state["runtime"]["route_group"]["status"] != "legacy"
+        ):
+            return {
+                "status": "blocked",
+                "reason": "Prior routes or retained authority differ",
+            }
+        pending = {
+            entry["id"] for entry in state["pending"] if entry["status"] == "unknown"
+        }
+        if (
+            not isinstance(observed_effects, dict)
+            or set(observed_effects) != pending
+            or any(
+                type(count) is not int or count not in {0, 1}
+                for count in observed_effects.values()
+            )
+        ):
+            return {
+                "status": "blocked",
+                "reason": "Unknown work needs explicit effect readback",
+            }
+        for name in ("state", "baseline"):
+            path = self.directory / (name + ".json")
+            if path.is_symlink():
+                raise ValueError("Recovery fixture state cannot be a symlink")
+            path.unlink()
+        self.directory.rmdir()
+        return {
+            "status": "cleaned",
+            "provider_writes": 0,
+            "observed_effects": observed_effects,
+        }

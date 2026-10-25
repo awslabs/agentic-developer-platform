@@ -1,6 +1,7 @@
 import json
 import subprocess
 import sys
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -11,6 +12,7 @@ from modules.tools.scripts import reconcile_release
 from modules.tools.scripts.reconcile_release import github_json, reconcile
 from modules.tools.scripts.release_scope import operator_sequence, verify_shared_receipt
 from tests.e2e.tools import runner
+from tests.e2e.tools.test_release_window import four_route_fixture as previous_release_fixture
 
 
 SOURCE = "a" * 40
@@ -103,6 +105,71 @@ def test_platform_release_requires_original_direct_dispatch_and_native_inputs_be
          "trigger": "dispatch apply with native approval"},
     ]
     assert operator_sequence(CHANGED) == EXPECTED
+
+
+def test_adapter_runbook_triggers_match_protected_workflow_source():
+    root = Path(__file__).resolve().parents[3]
+    guide = (root / "modules/tools/adapters/README.md").read_text()
+
+    def workflow(name):
+        assert f"`{name}`" in guide
+        return yaml.load((root / ".github/workflows" / name).read_text(), Loader=yaml.BaseLoader)
+
+    for name in ("gateway-deploy.yml", "gateway-frontend-deploy.yml",
+                 "tools-facade-deploy.yml", "tools-interceptor-deploy.yml"):
+        assert {"push", "workflow_dispatch"} <= set(workflow(name)["on"])
+    migrations = workflow("run-gateway-migrations.yml")
+    assert {"workflow_call", "workflow_dispatch"} <= set(migrations["on"])
+    shared = workflow("shared-agentcore-tools-deploy.yml")
+    assert set(shared["on"]) == {"workflow_dispatch"}
+
+    adapter = workflow("tools-platform-deploy.yml")
+    inputs = adapter["on"]["workflow_dispatch"]["inputs"]
+    assert inputs["mode"]["options"] == ["release", "drift", "identity"]
+    assert inputs["stage"]["options"] == ["platform", "tool-adapters"]
+    condition = adapter["jobs"]["adapter-foundation"]["if"]
+    for gate in ("github.ref == 'refs/heads/main'", "github.run_attempt == 1",
+                 "inputs.mode == 'release'", "inputs.environment == 'dev'",
+                 "inputs.stage == 'tool-adapters'", "inputs.adp_correlation != ''"):
+        assert gate in condition
+    for name, rollback_input in (("tools-facade-deploy.yml", "rollback_to_digest"),
+                                 ("tools-interceptor-deploy.yml", "rollback_to_version"),
+                                 ("gateway-deploy.yml", "product_rollback")):
+        assert rollback_input in workflow(name)["on"]["workflow_dispatch"]["inputs"]
+        assert f"`{rollback_input}`" in guide
+    assert "no standalone rollback" in guide
+
+
+def test_manual_walkthrough_uses_pinned_workflow_source_and_independent_results():
+    root = Path(__file__).resolve().parents[3]
+    guide = (root / "modules/tools/adapters/README.md").read_text()
+    section = guide.split("### Source-pinned role walkthrough (SCN-03)", 1)[1].split(
+        "## Controlled foundation qualification", 1
+    )[0]
+    assert 'git show "$REVIEWED_SOURCE":.github/workflows/tools-platform-deploy.yml' in section
+    for marker in ("workflow definition commit", "requirement revision", "manifest",
+                   "independent operator", "`blocked`", "`not-run`", "cleanup outcome"):
+        assert marker in section
+    expectations = {
+        "User": ("served UI and installed CLI", "Disconnect only"),
+        "Administrator": ("count registrations", "pending recovery jobs"),
+        "Operator": ("four independently served routes", "release the fence only after"),
+    }
+    for role, (observation, cleanup) in expectations.items():
+        row = next(line for line in section.splitlines() if line.startswith(f"| {role} |"))
+        assert len(row.split("|")) == 6
+        assert observation in row and cleanup in row
+
+    revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
+    assert len(revision) == 40
+    definition = subprocess.check_output(
+        ["git", "show", f"{revision}:.github/workflows/tools-platform-deploy.yml"], cwd=root, text=True
+    )
+    workflow = yaml.load(definition, Loader=yaml.BaseLoader)
+    assert "inputs.mode == 'release'" in workflow["jobs"]["adapter-foundation"]["if"]
+    assert workflow["on"]["workflow_dispatch"]["inputs"]["stage"]["options"] == [
+        "platform", "tool-adapters"
+    ]
 
 MANIFEST = {"platform targets": {"targets": "sha256:" + "c" * 64}}
 WORKFLOW = "tools-platform-deploy.yml"
@@ -250,6 +317,107 @@ def test_release_ac02_prefers_newer_main_over_later_rerun_of_old_source():
         "reuse", NEWER, 19)
 
 
+
+def test_adapter_reconciliation_ignores_other_stages_and_reuses_only_matching_receipt():
+    adapter = run(run_id=17, attempt=1, event="workflow_dispatch")
+    adapter["inputs"] = {"mode": "release", "stage": "tool-adapters", "adp_correlation": "orch:12345678-1234-1234-1234-123456789012"}
+    platform = run(run_id=18)
+    identity = run(run_id=19, attempt=1, event="workflow_dispatch")
+    identity["inputs"] = {**adapter["inputs"], "mode": "identity"}
+    manifest = {"tool-adapters": {"image": "sha256:" + "b" * 64,
+                                   "configuration": "sha256:" + "c" * 64}}
+    steps = operator_sequence(["modules/tools/adapters/deploy.py"])
+
+    def decisions(runs, receipts):
+        return reconcile(steps, SOURCE, SOURCE, manifest, runs, receipts,
+                         lambda older, newer: older == newer,
+                         environment="dev", account="123456789012")["decisions"]
+
+    applied = {**receipt(adapter, manifest=manifest, component="tool-adapters"),
+               "evidence_type": "independent-runtime"}
+    assert decisions([adapter, platform, identity], [applied])[0]["action"] == "reuse"
+    assert decisions([adapter, platform, identity], [applied])[0]["run_id"] == 17
+    assert decisions([adapter], [{key: value for key, value in applied.items()
+                                   if key != "evidence_type"}])[0]["action"] == "blocked"
+    assert decisions([platform, identity], [receipt(platform, manifest=manifest,
+                                                   component="tool-adapters")])[0]["action"] != "reuse"
+    pending = {**adapter, "id": 20, "status": "in_progress", "conclusion": None}
+    assert decisions([adapter, platform, pending], [applied])[0]["action"] == "blocked"
+
+
+
+def test_failed_adapter_release_requires_complete_prior_group_readback_before_retry():
+    adapter = run(run_id=17, attempt=1, event="workflow_dispatch", conclusion="failure")
+    adapter["inputs"] = {"mode": "release", "stage": "tool-adapters",
+                         "adp_correlation": "orch:12345678-1234-1234-1234-123456789012"}
+    stages = operator_sequence(["modules/tools/adapters/deploy.py"])
+    manifest = {"tool-adapters": {"image": "sha256:" + "b" * 64,
+                                   "configuration": "sha256:" + "c" * 64}}
+    previous_manifest = previous_release_fixture("legacy")
+    route_digest = {"targets": "sha256:" + "b" * 64}
+    target = previous_manifest["components"]["platform targets"]
+    target["expected_runtime"] = route_digest
+    target["receipt"]["component_digests"] = route_digest
+    target["receipt"]["runtime_digests"] = route_digest
+    for phase in ("before", "after"):
+        previous_manifest["readbacks"][phase]["platform targets"] = route_digest.copy()
+    previous = {"manifest": previous_manifest,
+                "readback": lambda phase: previous_manifest["readbacks"][phase],
+                "gateway_image": IMAGE, "facade_image": IMAGE}
+
+    def recover(prior):
+        return reconcile(stages, SOURCE, SOURCE, manifest, [adapter], [],
+                         lambda older, newer: older == newer,
+                         environment="dev", account="123456789012",
+                         previous=prior)["decisions"][0]
+
+    assert recover(None)["action"] == "blocked"
+    assert "prior connector group" in recover(None)["reason"].lower()
+    assert recover(previous)["action"] == "protected-apply-required"
+    previous_manifest["route_group"]["status"] = "fenced"
+    assert recover(previous)["action"] == "blocked"
+    previous_manifest["route_group"]["status"] = "legacy"
+    group = previous_manifest.pop("route_group")
+    assert recover(previous)["action"] == "blocked"
+    previous_manifest["route_group"] = group
+    previous_manifest["readbacks"]["after"]["route_group"]["status"] = "fenced"
+    assert recover(previous)["action"] == "blocked"
+    previous_manifest["readbacks"]["after"]["route_group"]["status"] = "legacy"
+    previous_manifest["readbacks"]["after"]["platform targets"]["targets"] = "sha256:" + "e" * 64
+    assert recover(previous)["action"] == "blocked"
+    previous_manifest["readbacks"]["after"]["platform targets"]["targets"] = (
+        previous_manifest["readbacks"]["before"]["platform targets"]["targets"]
+    )
+    previous_manifest["components"]["platform targets"]["receipt"]["mode"] = "plan"
+    assert recover(previous)["action"] == "blocked"
+
+
+
+def test_adapter_controller_loss_requires_observed_terminal_run_before_retry():
+    adapter = run(run_id=17, attempt=1, event="workflow_dispatch", status="in_progress", conclusion=None)
+    adapter["inputs"] = {"mode": "release", "stage": "tool-adapters",
+                         "adp_correlation": "orch:12345678-1234-1234-1234-123456789012"}
+    manifest = {"tool-adapters": {"image": "sha256:" + "b" * 64,
+                                   "configuration": "sha256:" + "c" * 64}}
+    prior = previous_release_fixture("legacy")
+    previous = {"manifest": prior, "readback": lambda phase: prior["readbacks"][phase],
+                "gateway_image": IMAGE, "facade_image": IMAGE}
+
+    def decide(release):
+        result = reconcile(operator_sequence(["modules/tools/adapters/deploy.py"]), SOURCE, SOURCE,
+                           manifest, [release], [], lambda older, newer: older == newer,
+                           environment="dev", account="123456789012", previous=previous)
+        assert result["status"] == "plan-only"
+        return result["decisions"][0]["action"]
+
+    assert decide(adapter) == "blocked"
+    adapter["status"] = "completed"
+    adapter["conclusion"] = "failure"
+    assert decide(adapter) == "protected-apply-required"
+    adapter["conclusion"] = "success"
+    assert decide(adapter) == "blocked"
+
+
 def test_release_ac02_github_run_observation_uses_read_only_api(monkeypatch):
     calls = []
 
@@ -270,6 +438,64 @@ def test_release_ac02_github_run_observation_uses_read_only_api(monkeypatch):
     monkeypatch.setattr(subprocess, "check_output", inaccessible)
     with pytest.raises(subprocess.CalledProcessError):
         github_json("repos/example/tools/actions/workflows/tools-platform-deploy.yml/runs", paginate=True)
+
+
+def test_adapter_recovery_cli_requires_fresh_private_prior_group_readbacks(tmp_path, monkeypatch, capsys):
+    release = run(run_id=18, attempt=1, event="workflow_dispatch", conclusion="failure")
+    release["inputs"] = {"mode": "release", "stage": "tool-adapters",
+                         "adp_correlation": "orch:12345678-1234-1234-1234-123456789012"}
+    candidate = {"tool-adapters": {"image": "sha256:" + "b" * 64,
+                                   "configuration": "sha256:" + "c" * 64}}
+    previous = previous_release_fixture("legacy")
+    manifest_file = tmp_path / "manifest.json"
+    manifest_file.write_text(json.dumps(candidate))
+    receipts_file = tmp_path / "receipts.json"
+    receipts_file.write_text("[]")
+    previous_file = tmp_path / "previous.json"
+    previous_file.write_text(json.dumps(previous))
+    previous_file.chmod(0o600)
+    readbacks = tmp_path / "readbacks"
+    readbacks.mkdir(mode=0o700)
+    for phase in ("before", "after"):
+        report = {"phase": phase, "observed_at": datetime.now(UTC).isoformat(),
+                  "runtime": previous["readbacks"][phase]}
+        path = readbacks / f"runtime-{phase}.json"
+        path.write_text(json.dumps(report))
+        path.chmod(0o600)
+
+    def fake_github(path, *, paginate=False):
+        if path == "repos/example/tools":
+            return {"default_branch": "main"}
+        if path == "repos/example/tools/branches/main":
+            return {"commit": {"sha": SOURCE}}
+        if "/compare/" in path:
+            return {"status": "identical"}
+        if paginate:
+            return [{key: value for key, value in release.items() if key != "workflow"}]
+        pytest.fail("unexpected GitHub read")
+
+    monkeypatch.setattr(reconcile_release, "github_json", fake_github)
+    monkeypatch.setattr(reconcile_release.subprocess, "check_output",
+                        lambda *_args, **_kwargs: "modules/tools/adapters/deploy.py\n")
+    monkeypatch.setattr(sys, "argv", ["reconcile_release.py", "--repo", "example/tools",
+                                   "--base", SOURCE, "--source", SOURCE, "--manifest", str(manifest_file),
+                                   "--receipts", str(receipts_file), "--environment", "dev",
+                                   "--account", "123456789012", "--previous-manifest", str(previous_file),
+                                   "--previous-readbacks", str(readbacks), "--previous-gateway-image", IMAGE,
+                                   "--previous-facade-image", IMAGE])
+    reconcile_release.main()
+    assert json.loads(capsys.readouterr().out)["decisions"][0]["action"] == "protected-apply-required"
+    readbacks.joinpath("runtime-after.json").chmod(0o644)
+    with pytest.raises(ValueError, match="bounded owner-only files"):
+        reconcile_release.main()
+    after = readbacks / "runtime-after.json"
+    after.chmod(0o600)
+    report = json.loads(after.read_text())
+    report["observed_at"] = (datetime.now(UTC) - timedelta(minutes=6)).isoformat()
+    after.write_text(json.dumps(report))
+    with pytest.raises(ValueError, match="stale or incomplete"):
+        reconcile_release.main()
+
 
 
 def test_release_ac02_operator_cli_observes_github_and_rechecks_main(tmp_path, monkeypatch, capsys):

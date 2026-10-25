@@ -180,6 +180,23 @@ def documents(env, configuration, publication, observation, effective_inputs):
         payload = encoded(document)
         require(len(payload) <= 24 * 1024, "expected_document_size")
         assets[name] = hashlib.sha256(payload).hexdigest()
+    compatibility = {
+        "adapter": {
+            "release": configuration.release.model_dump(mode="json"),
+            "mode": configuration.mode,
+            "contract": contract,
+            "configuration_sha256": observation["configuration_sha256"],
+            "manifest_sha256": assets["adapter-manifest.json"],
+        },
+    }
+    if configuration.observation is not None:
+        compatibility["identity"] = {
+            "provider": configuration.observation.identity_provider,
+            "workload": configuration.observation.identity_workload,
+            "config_revision": configuration.observation.config_revision,
+            "subject_schema_sha256": configuration.observation.subject_schema_sha256,
+            "sites_schema_sha256": configuration.observation.sites_schema_sha256,
+        }
     common = {
         "schema_version": 1,
         **identity,
@@ -196,6 +213,7 @@ def documents(env, configuration, publication, observation, effective_inputs):
         "environment": environment,
         "image_digest": configuration.release.image_digest,
         "assets": assets,
+        "compatibility": compatibility,
         "adapter_manifest": manifest,
         "adapter_contract": contract,
         "produced_at": datetime.now(UTC).isoformat(),

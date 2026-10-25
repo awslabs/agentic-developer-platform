@@ -94,6 +94,11 @@ native publisher owns registry mutation. The unresolved adapter manifest entry
 must remain disabled until operations configures the reviewed target and deploys
 the core guards and native gateway endpoint.
 
+Image qualification archives only the adapter Dockerfile, buildspec, package,
+lockfile, publisher and shared tool helpers from the pinned source commit.
+Gateway and façade sources are not uploaded with the adapter build. This
+source-scope check does not replace the built-image SBOM and runtime readback.
+
 The renderer does not provision IAM, network policy or private-edge authority,
 apply the manifest or prove the deployed target. The native release integration
 owns those operations and their readback. Story #8448 adds authenticated core
@@ -104,6 +109,114 @@ compressed registry bytes or a comparable uncompressed image size across Docker
 storage drivers. Earlier raw evidence retains its original field and should be
 read with this limitation. Compressed registry size and production capacity remain
 live release measurements owned by #8453.
+
+## Compatible release and recovery (#8453)
+
+This procedure is for the **reviewed, integrated** Atlassian release, not the
+foundation service alone. Its current `/readyz` still reports
+`execution_enabled: false`; a successful adapter job does not make the new
+connection available. Do not advertise MCP access until the gateway, façade,
+interceptor, schema/migrations, UI and CLI are compatible, the four routes are
+verified, and managed Identity consent/read works on the served target. Keep
+existing Jira, GitHub and Slack behavior available while preparing the handoff.
+
+For a normal user on that qualified release: open **Settings → Connections →
+Atlassian (Jira)**, choose **Connect**, approve the provider consent and return
+to ADP. Select the available site and permitted tools when the integrated UI
+offers them. If setup is required, unavailable or still shows only the older
+Jira connection, ask a platform administrator; do not add a PAT, register an
+OAuth app, configure an MCP server or paste a token into ADP. **Reconnect**
+and **Disconnect** use the same Connections card. The current foundation and
+older client are not evidence that this new journey is deployed.
+
+Before an administrator authorizes a protected release, confirm the reviewed
+source commit and prior compatible manifest, the registered deployment
+connection and target account, private provider application configuration,
+Identity callback/return and policy, additive gateway migration and recovery
+consumer, and preserved existing credentials and pending operations. Keep real
+account IDs, callback URLs, secrets, route mappings, receipts and readbacks in
+the protected operator store, never in this document. Do not set up a separate
+user-token store or refresh worker. Native deployment approval and the held
+release lease still apply; a local plan does not authorize dispatch.
+
+The release coordinator first reconciles automatic runs and their independently
+observed receipts with `modules/tools/scripts/reconcile_release.py` (read-only,
+`plan-only` output). Select each missing component from the *same* reviewed
+source and confirm its protected job and independent served-state readback:
+
+| Component | Existing workflow | Actual trigger/condition |
+| --- | --- | --- |
+| Gateway, installed CLI and additive migrations | `gateway-deploy.yml` | `push` to `main` for selected source/CLI/migration paths or reviewed `workflow_dispatch`; the gateway calls `run-gateway-migrations.yml` when its backend changed or on dispatch. |
+| Frontend | `gateway-frontend-deploy.yml` | `push` to `main` for frontend paths or reviewed `workflow_dispatch`. |
+| Façade/reconciler | `tools-facade-deploy.yml` | `push` to `main` for façade/shared paths or reviewed `workflow_dispatch`. |
+| Interceptor | `tools-interceptor-deploy.yml` | `push` to `main` for interceptor paths or reviewed `workflow_dispatch`. |
+| Adapter image/service | `tools-platform-deploy.yml` | Protected `workflow_dispatch` on `main`, **first attempt**, `mode=release`, `stage=tool-adapters`, `environment=dev`, nonempty `adp_correlation`. The `adapter-foundation` job is in this same workflow; a push or scheduled drift check does not publish it. |
+| Shared provider/platform targets, if selected | `shared-agentcore-tools-deploy.yml`, then `tools-platform-deploy.yml` | Review the shared receipt before the protected platform dispatch; do not infer a platform release from an adapter-only change. |
+
+The adapter stage has no production release condition and no standalone rollback
+dispatch. Do not retry a failed release as a new job, rerun a failed attempt or
+manually `kubectl apply` to bypass the protected gate. Preserve the previous
+immutable images, route manifest, generations, credentials and pending-work
+ledger. For an interruption, fence new connector admission, observe the latest
+run, and provide the coordinator with owner-only previous-manifest and fresh
+before/after runtime readbacks plus the pinned gateway and façade images. Its
+`protected-apply-required` decision proposes review, not a dispatch or proof
+that the old group is restored. An uncertain registration or Jira write must
+be reconciled from its original operation; never replay the provider effect.
+
+On a failed handoff, keep the group fenced while the approved operator restores
+**all four** prior connector routes/enablement and exact prior artifacts through
+the existing protected component procedures. The façade and interceptor
+workflows accept `rollback_to_digest` and `rollback_to_version` respectively;
+`gateway-deploy.yml` has `product_rollback`, but these are not a substitute for
+a coordinated adapter/route rollback. If the approved prior group cannot be
+restored with available protected mechanisms, do not reopen it: record the
+unresolved component and escalate to the release owner. Independently read back
+all four destinations, digests, credential references and pending work against
+the pinned previous manifest **before** releasing the fence. Do not delete
+shared infrastructure or roll back additive schema while legacy rows exist.
+Publication, merge or a green workflow receipt alone is not served-state or
+provider acceptance; the final combined campaign supplies that evidence.
+
+### Source-pinned role walkthrough (SCN-03)
+
+Use this checklist only against the **final reviewed release**, not a simulated
+foundation target. The release owner records the full 40-character source commit,
+workflow definition commit, requirement revision, prior and candidate manifest
+digests, protected target identity and reviewer in a private versioned record.
+Keep the real account, provider/client identity, route URLs, credentials, exact
+receipts and evidence in that record; publish only sanitized outcomes. An
+independent operator, not the release author alone, signs off each row. Record
+`blocked` or `not-run` rather than `pass` if the qualified target, access,
+policy/consent or an independent observation is unavailable.
+
+Before using the workflow table above, read each workflow **at the recorded
+source**, not from a moving checkout or a green run. From the repository root,
+with `REVIEWED_SOURCE` set to the full approved commit already present locally,
+the following command is read-only and prints the adapter definition for review:
+
+```bash
+git show "$REVIEWED_SOURCE":.github/workflows/tools-platform-deploy.yml
+```
+
+Repeat for `gateway-deploy.yml`, `run-gateway-migrations.yml`,
+`gateway-frontend-deploy.yml`, `tools-facade-deploy.yml`,
+`tools-interceptor-deploy.yml` and `shared-agentcore-tools-deploy.yml`.
+Compare each recorded dispatch mode, stage, environment, definition revision
+and rollback input to that pinned definition and the independent protected
+workflow receipt. A changed definition or a missing source pin stops the
+walkthrough; neither this command nor the table authorizes dispatch.
+
+| Reviewer journey | Action on the pinned release | Independent result to record | Cleanup / failure |
+| --- | --- | --- | --- |
+| User | In Settings → Connections, use the **Atlassian (Jira)** card to Connect, complete managed consent and return, select the permitted site, then make one authorized read through the served UI and installed CLI. Check Reconnect/Disconnect status without pasting credentials or configuring MCP manually. | Record the observed served UI/CLI revision, connection status, selected site and provider read result separately from the workflow receipt. A legacy-only card, missing consent or unserved CLI is not a pass. | Disconnect only the disposable fixture connection after preserving the original legacy selection; check the prior Jira account still works. |
+| Administrator | Check the application/provider configuration, callback/return policy, additive migration state, recovery consumer, flags, and no ADP user-token storage. Compare workflow triggers and source/definition pins to the preceding `git show` readbacks. | Independently compare the private Identity/provider status, migration/consumer readiness and actual protected job inputs; count registrations before/after. Receipt success alone does not prove any of them. | Revoke only disposable test grants and remove only fixture-owned setup; retain the deployment client, credentials and pending recovery jobs. |
+| Operator | Check all four prior and proposed route/digest records, fence admissions, interrupt an isolated apply, observe recovery and perform the authorized group rollback without stopping unrelated tools. | Compare four independently served routes and exact prior artifacts, credential references, generation and pending-work ledger before reopening. Reject stale leases, duplicate registration and unknown write replay; record a blocked row if rollback cannot restore an exact prior group. | Return fixture routes and flags to the pinned prior manifest, verify all four routes and unrelated tool health, settle fixture operations and release the fence only after the independent readback. |
+
+Keep each result, observer timestamp, reviewer and cleanup outcome in the
+private stage report. A local fixture check can validate the checklist and
+pinned workflow source; only an independently followed walkthrough on the
+deployed release can pass SCN-03 or AC-03 live claims.
 
 ## Controlled foundation qualification
 

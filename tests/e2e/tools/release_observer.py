@@ -4,6 +4,7 @@ This module never receives the release manifest or its expected digests. Each
 phase performs new AWS/Kubernetes reads; unsupported or incomplete reads fail.
 """
 
+import hashlib
 import json
 import os
 import re
@@ -18,6 +19,7 @@ NAME = re.compile(r"[a-z0-9](?:[-a-z0-9]*[a-z0-9])?\Z")
 IDENTIFIER = re.compile(r"[A-Za-z0-9_-]+\Z")
 FIELDS = {
     "gateway": {"namespace", "deployment", "container"},
+    "tool-adapters": {"namespace", "deployment", "container"},
     "facade and reconciler": {"namespace", "deployment", "container", "cronjob", "reconciler_container"},
     "shared Lambda and Browser": {"function_arn", "namespace", "deployment", "container"},
     "platform targets": {"gateway_id", "target_ids"},
@@ -79,6 +81,9 @@ class Observer:
         for name, selected in components.items():
             if not isinstance(selected, dict) or set(selected) != FIELDS[name]:
                 raise ValueError("Supply resource selectors only, never expected digests or readbacks")
+            if name == "tool-adapters" and (selected["deployment"] != "tool-adapters"
+                                            or selected["container"] != "tool-adapters"):
+                raise ValueError("Select the standalone adapter workload")
             for field in FIELDS[name] - {"function_arn", "gateway_id", "target_ids"}:
                 if not isinstance(selected[field], str) or not NAME.fullmatch(selected[field]):
                     raise ValueError("Invalid Kubernetes resource selector")
@@ -321,6 +326,25 @@ class Observer:
         for name, selected in self.components.items():
             if name == "gateway":
                 observed[name] = {"image": self.deployment(selected)}
+            elif name == "tool-adapters":
+                image = self.deployment(selected)
+                configmap = self.kube("configmap", selected["namespace"], "tool-adapters-contract")
+                self.metadata(configmap, name="tool-adapters-contract", namespace=selected["namespace"])
+                data = configmap.get("data")
+                if not isinstance(data, dict) or set(data) != {"config.json"}:
+                    raise ValueError("Adapter configuration is missing or changed")
+                content = data["config.json"]
+                if not isinstance(content, str) or not 0 < len(content.encode()) <= 65536:
+                    raise ValueError("Adapter configuration is unavailable or oversized")
+                try:
+                    configuration = json.loads(content)
+                    release = configuration["release"]
+                except (ValueError, TypeError, KeyError):
+                    raise ValueError("Adapter configuration is invalid") from None
+                if (not isinstance(release, dict) or release.get("image_digest") != image
+                        or configuration.get("schema_version") != "1.0"):
+                    raise ValueError("Adapter configuration differs from the observed image")
+                observed[name] = {"image": image, "configuration": "sha256:" + hashlib.sha256(content.encode()).hexdigest()}
             elif name == "facade and reconciler":
                 observed[name] = {"image": self.deployment(selected), "reconciler": self.reconciler(selected)}
             elif name == "shared Lambda and Browser":

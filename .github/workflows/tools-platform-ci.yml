@@ -10,6 +10,14 @@ on:
       - 'modules/tools/platform/knowledge-capacity/**'
       - 'modules/tools/platform/scripts/**'
       - 'modules/tools/platform/tests/**'
+      - 'modules/tools/scripts/release_scope.py'
+      - 'modules/tools/scripts/reconcile_release.py'
+      - 'tests/e2e/tools/test_release_8068.py'
+      - 'tests/e2e/tools/atlassian_integration.py'
+      - 'tests/e2e/tools/test_atlassian_integration.py'
+      - 'tests/e2e/tools/release_observer.py'
+      - 'tests/e2e/tools/test_release_observer.py'
+      - 'tests/e2e/tools/test_release_window.py'
       - '.github/workflows/tools-platform-ci.yml'
       - '.github/workflows/tools-platform-deploy.yml'
       - 'modules/tools/deploy.sh'
@@ -49,6 +57,7 @@ jobs:
           python -m pip install pytest==9.0.3 PyYAML==6.0.3 botocore==1.43.111
           python -m unittest discover -s modules/tools/platform/tests -p 'test_*.py'
           python -m pytest -q modules/tools/platform/tests
+          python -m pytest -q tests/e2e/tools/test_release_observer.py tests/e2e/tools/test_release_window.py tests/e2e/tools/test_release_8068.py tests/e2e/tools/test_atlassian_integration.py
       - uses: hashicorp/setup-terraform@v3
         with:
           terraform_version: '1.14.6'

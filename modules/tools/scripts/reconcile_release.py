@@ -4,12 +4,15 @@ import argparse
 import json
 import re
 import subprocess
+from datetime import UTC, datetime
 from pathlib import Path
 
 if __package__:
     from .release_scope import operator_sequence
+    from .release_window import verify_window
 else:
     from release_scope import operator_sequence
+    from release_window import verify_window
 
 
 REVISION = re.compile(r"[a-f0-9]{40}\Z")
@@ -42,6 +45,7 @@ def selected_source(run, receipt):
 def receipt_matches(receipt, run, component, workflow, manifest, environment, account, is_ancestor):
     selected = selected_source(run, receipt)
     return (selected is not None and is_ancestor(selected, run["head_sha"])
+            and (component != "tool-adapters" or receipt.get("evidence_type") == "independent-runtime")
             and receipt.get("component") == component
             and receipt.get("workflow") == workflow
             and receipt.get("run_id") == run.get("id")
@@ -53,7 +57,50 @@ def receipt_matches(receipt, run, component, workflow, manifest, environment, ac
             and receipt.get("runtime_digests") == manifest)
 
 
-def reconcile(steps, source, main, manifest, runs, receipts, is_ancestor, *, environment, account):
+
+def run_serves_component(run, component):
+    if run.get("workflow") != "tools-platform-deploy.yml":
+        return True
+    inputs = run.get("inputs") or {}
+    if component == "tool-adapters":
+        return (run.get("event") == "workflow_dispatch"
+                and run.get("run_attempt") == 1
+                and isinstance(inputs, dict)
+                and inputs.get("mode") == "release"
+                and inputs.get("stage") == "tool-adapters"
+                and isinstance(inputs.get("adp_correlation"), str)
+                and re.fullmatch(r"orch:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}",
+                                 inputs["adp_correlation"]) is not None)
+    return not isinstance(inputs, dict) or inputs.get("stage") != "tool-adapters"
+
+
+def previous_group_verified(previous, *, source, environment, account, is_ancestor):
+    if not isinstance(previous, dict) or set(previous) != {
+        "manifest", "readback", "gateway_image", "facade_image"
+    }:
+        return False
+    manifest = previous["manifest"]
+    if (not isinstance(manifest, dict) or manifest.get("environment") != environment
+            or manifest.get("account") != account
+            or not isinstance(manifest.get("components"), dict)
+            or "platform targets" not in manifest["components"]
+            or not isinstance(manifest.get("source_revision"), str)
+            or not REVISION.fullmatch(manifest["source_revision"])
+            or not is_ancestor(manifest["source_revision"], source)
+            or not isinstance(manifest.get("route_group"), dict)
+            or manifest["route_group"].get("status") not in {"legacy", "active"}
+            or not callable(previous["readback"])):
+        return False
+    try:
+        verify_window(manifest, previous["readback"], source=manifest["source_revision"],
+                      account=account, gateway_image=previous["gateway_image"],
+                      facade_image=previous["facade_image"])
+    except (KeyError, OSError, TypeError, ValueError):
+        return False
+    return True
+
+
+def reconcile(steps, source, main, manifest, runs, receipts, is_ancestor, *, environment, account, previous=None):
     """Return operator actions, never dispatch a workflow or call a provider."""
     if not (isinstance(source, str) and REVISION.fullmatch(source)
             and isinstance(main, str) and REVISION.fullmatch(main)
@@ -78,6 +125,7 @@ def reconcile(steps, source, main, manifest, runs, receipts, is_ancestor, *, env
     for step in selected:
         component, workflow = step["component"], step["workflow"]
         relevant = [run for run in runs if isinstance(run, dict) and run.get("workflow") == workflow
+                    and run_serves_component(run, component)
                     and isinstance(run.get("head_sha"), str) and REVISION.fullmatch(run["head_sha"])
                     and is_ancestor(source, run["head_sha"])
                     and is_ancestor(run["head_sha"], main)
@@ -129,6 +177,10 @@ def reconcile(steps, source, main, manifest, runs, receipts, is_ancestor, *, env
                 decision["reason"] = "Newer main release is unverified; never downgrade implicitly"
             elif source != main:
                 decision["reason"] = "Main advanced; recovery at an older source is not authorized"
+            elif component == "tool-adapters" and not previous_group_verified(
+                previous, source=source, environment=environment, account=account, is_ancestor=is_ancestor
+            ):
+                decision["reason"] = "Prior connector group needs independent readback before recovery or reopening"
             else:
                 decision["action"] = "protected-apply-required"
                 decision["reason"] = "Observed release failed; coordinator may review recovery"
@@ -153,6 +205,33 @@ def github_json(path, *, paginate=False):
     return [json.loads(line) for line in output.splitlines()] if paginate else json.loads(output)
 
 
+def private_document(path):
+    if path.is_symlink() or not path.is_file() or path.stat().st_mode & 0o077 or path.stat().st_size > 65536:
+        raise ValueError("Private prior-release inputs must be bounded owner-only files")
+    value = json.loads(path.read_text())
+    if not isinstance(value, dict):
+        raise ValueError("Private prior-release inputs must be objects")
+    return value
+
+
+def private_prior_readbacks(directory):
+    if directory.is_symlink() or not directory.is_dir() or directory.stat().st_mode & 0o077:
+        raise ValueError("Prior runtime readbacks must come from a private observer directory")
+    observed = {}
+    for phase in ("before", "after"):
+        report = private_document(directory / f"runtime-{phase}.json")
+        try:
+            timestamp = datetime.fromisoformat(report["observed_at"])
+        except (KeyError, TypeError, ValueError):
+            raise ValueError("Prior runtime readback timestamp is invalid") from None
+        if (report.get("phase") != phase or not isinstance(report.get("runtime"), dict)
+                or timestamp.tzinfo is None
+                or not 0 <= (datetime.now(UTC) - timestamp).total_seconds() <= 300):
+            raise ValueError("Prior runtime readback is stale or incomplete")
+        observed[phase] = report["runtime"]
+    return observed
+
+
 def main():
     parser = argparse.ArgumentParser(description="Observe protected runs before proposing any recovery")
     parser.add_argument("--repo", required=True)
@@ -162,7 +241,22 @@ def main():
     parser.add_argument("--receipts", required=True, type=Path)
     parser.add_argument("--environment", required=True, choices=("dev", "prod"))
     parser.add_argument("--account", required=True)
+    parser.add_argument("--previous-manifest", type=Path)
+    parser.add_argument("--previous-readbacks", type=Path)
+    parser.add_argument("--previous-gateway-image")
+    parser.add_argument("--previous-facade-image")
     arguments = parser.parse_args()
+    previous_inputs = (arguments.previous_manifest, arguments.previous_readbacks,
+                       arguments.previous_gateway_image, arguments.previous_facade_image)
+    if any(value is not None for value in previous_inputs) and not all(value is not None for value in previous_inputs):
+        parser.error("Supply all prior-release inputs together or omit them")
+    previous = None
+    if arguments.previous_manifest is not None:
+        manifest = private_document(arguments.previous_manifest)
+        readbacks = private_prior_readbacks(arguments.previous_readbacks)
+        previous = {"manifest": manifest, "readback": lambda phase: readbacks[phase],
+                    "gateway_image": arguments.previous_gateway_image,
+                    "facade_image": arguments.previous_facade_image}
     if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", arguments.repo):
         parser.error("Reviewed repository required")
     if not all(REVISION.fullmatch(value) for value in (arguments.base, arguments.source)):
@@ -192,7 +286,7 @@ def main():
     result = reconcile(steps, arguments.source, main_revision,
                        json.loads(arguments.manifest.read_text()), observed,
                        json.loads(arguments.receipts.read_text()), is_ancestor,
-                       environment=arguments.environment, account=arguments.account)
+                       environment=arguments.environment, account=arguments.account, previous=previous)
     print(json.dumps(result, sort_keys=True))
 
 

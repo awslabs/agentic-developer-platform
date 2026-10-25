@@ -28,6 +28,17 @@ from tool_adapters.config import load_configuration
 
 ROOT = Path(__file__).resolve().parents[3]
 BUILDSPEC = "codebuild/bs-tools-adapters-build.yml"
+SOURCE_PATHS = (
+    BUILDSPEC,
+    "modules/tools/pyproject.toml",
+    "modules/tools/adp_tools",
+    "modules/tools/adapters/Dockerfile",
+    "modules/tools/adapters/Dockerfile.dockerignore",
+    "modules/tools/adapters/pyproject.toml",
+    "modules/tools/adapters/uv.lock",
+    "modules/tools/adapters/tool_adapters",
+    "modules/tools/adapters/infra/publish_image.py",
+)
 MARKER = "ADP_ADAPTER_PUBLICATION_V1 "
 MAX_LOG_PAGES = 20
 MAX_RECORDS = 50
@@ -548,7 +559,7 @@ class Deployment:
     def qualify(self, work):
         """Build and qualify a new artifact for a source tag that has no image."""
         archive = work / "source.zip"
-        self.run(["git", "archive", "--format=zip", "-o", str(archive), self.source])
+        self.run(["git", "archive", "--format=zip", "-o", str(archive), self.source, "--", *SOURCE_PATHS])
         with archive.open("rb") as stream:
             source_hash = hashlib.file_digest(stream, "sha256").hexdigest()
         key = f"codebuild/src/{self.project}/{self.source}-{uuid.uuid4().hex}.zip"
@@ -698,6 +709,24 @@ class Deployment:
             return json.loads(kubectl("get", "--raw", path))
 
         if apply:
+            existing = kubectl("get", "deployment/tool-adapters", "-n", namespace,
+                               "--ignore-not-found", "-o", "json")
+            if existing:
+                current = json.loads(existing)
+                require(isinstance(current, dict) and current.get("kind") == "Deployment",
+                        "existing_deployment_invalid")
+                try:
+                    evidence = observe(get, expected, contract_metadata())
+                except ObservationError:
+                    pass
+                else:
+                    return {
+                        **evidence,
+                        "account_id": self.account,
+                        "region": self.region,
+                        "cluster": cluster,
+                        "publication": reference,
+                    }
             # No namespace, IAM, Secret, pruning or recursive manifest directory.
             kubectl(
                 "apply",

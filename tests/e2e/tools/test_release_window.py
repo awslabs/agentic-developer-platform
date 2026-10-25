@@ -50,7 +50,7 @@ def fixture():
         components[component] = {"source_revision": SOURCE, "expected_runtime": expected, "receipt": receipt}
     expected = {name: component["expected_runtime"] for name, component in components.items()}
     return {"source_revision": SOURCE, "environment": "dev", "account": ACCOUNT,
-            "paths": PATHS, "components": components,
+            "paths": PATHS.copy(), "components": components,
             "readbacks": {"before": copy.deepcopy(expected), "after": copy.deepcopy(expected)},
             "provider_request_count": 0}
 
@@ -81,6 +81,55 @@ def test_release_ac04_isolated_selected_set_and_exact_source_run_attempt(tmp_pat
 ])
 def test_release_ac04_rejects_missing_plan_or_changed_runtime(corrupt):
     manifest = fixture()
+    corrupt(manifest)
+    with pytest.raises(ValueError):
+        verify_window(manifest, lambda phase: manifest["readbacks"][phase], source=SOURCE,
+                      account=ACCOUNT, gateway_image=IMAGE, facade_image=IMAGE)
+
+
+def four_route_fixture(status="fenced"):
+    manifest = fixture()
+    group = {"group": "tool-connectors", "generation": 2, "status": status,
+             "routes": {name: {"target_id": name + "-target", "backend": "legacy" if status == "legacy" else "adapter",
+                               "digest": DIGEST} for name in ("atlassian", "github", "slack", "jira")}}
+    if status == "active":
+        manifest["paths"].append("modules/tools/adapters/deploy.py")
+        adapter = copy.deepcopy(manifest["components"]["gateway"])
+        expected = {"image": DIGEST, "configuration": DIGEST}
+        adapter["expected_runtime"] = expected
+        adapter["receipt"].update(component="tool-adapters", workflow="tools-platform-deploy.yml",
+                                  component_digests=expected, runtime_digests=expected)
+        manifest["components"]["tool-adapters"] = adapter
+        for phase in ("before", "after"):
+            manifest["readbacks"][phase]["tool-adapters"] = copy.deepcopy(expected)
+    manifest["route_group"] = group
+    for phase in ("before", "after"):
+        manifest["readbacks"][phase]["route_group"] = copy.deepcopy(group)
+    return manifest
+
+
+@pytest.mark.parametrize("status", ("legacy", "fenced", "active"))
+def test_four_route_manifest_requires_fresh_independent_fence_and_target_readbacks(status):
+    manifest = four_route_fixture(status)
+    report = verify_window(manifest, lambda phase: manifest["readbacks"][phase], source=SOURCE,
+                           account=ACCOUNT, gateway_image=IMAGE, facade_image=IMAGE)
+    assert "route_group" not in report["components"]
+    assert report["evidence_type"] == "independent-runtime"
+
+
+@pytest.mark.parametrize("corrupt", [
+    lambda manifest: manifest["route_group"]["routes"].pop("jira"),
+    lambda manifest: manifest["route_group"]["routes"]["jira"].update(target_id="github-target"),
+    lambda manifest: manifest["route_group"]["routes"]["jira"].update(digest="latest"),
+    lambda manifest: manifest["route_group"]["routes"]["jira"].update(backend="legacy"),
+    lambda manifest: manifest["route_group"].update(generation=0),
+    lambda manifest: manifest["route_group"].update(status="unknown"),
+    lambda manifest: manifest["readbacks"]["before"]["route_group"].update(status="fenced"),
+    lambda manifest: manifest["readbacks"]["before"]["route_group"].update(generation=1),
+    lambda manifest: manifest["readbacks"]["after"]["route_group"]["routes"]["jira"].update(digest="sha256:" + "f" * 64),
+])
+def test_four_route_release_refuses_partial_group_or_changed_readback(corrupt):
+    manifest = four_route_fixture("active")
     corrupt(manifest)
     with pytest.raises(ValueError):
         verify_window(manifest, lambda phase: manifest["readbacks"][phase], source=SOURCE,

@@ -8,6 +8,7 @@ from modules.tools.scripts.release_scope import operator_sequence
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}\Z")
 SOURCE = re.compile(r"[0-9a-f]{40}\Z")
 BASELINE = {"gateway": "gateway-deploy.yml", "facade and reconciler": "tools-facade-deploy.yml"}
+CONNECTORS = frozenset({"atlassian", "github", "slack", "jira"})
 
 
 def selected_workflows(paths):
@@ -16,6 +17,36 @@ def selected_workflows(paths):
         if step["workflow"]:
             selected[step["component"]] = step["workflow"]
     return selected
+
+
+def route_group(manifest):
+    group = manifest.get("route_group")
+    if group is None:
+        return {}
+    if (not isinstance(group, dict) or set(group) != {"group", "generation", "status", "routes"}
+            or group["group"] != "tool-connectors"
+            or type(group["generation"]) is not int or group["generation"] < 1
+            or not isinstance(group["status"], str) or group["status"] not in {"fenced", "legacy", "active"}
+            or not isinstance(group["routes"], dict) or set(group["routes"]) != CONNECTORS):
+        raise ValueError("Coordinator: pin exactly four connector routes and a release fence")
+    identifiers = []
+    for route in group["routes"].values():
+        if (not isinstance(route, dict) or set(route) != {"target_id", "backend", "digest"}
+                or not isinstance(route["target_id"], str)
+                or not re.fullmatch(r"[A-Za-z0-9_-]+", route["target_id"])
+                or not isinstance(route["backend"], str) or route["backend"] not in {"legacy", "adapter"}
+                or not isinstance(route["digest"], str) or not DIGEST.fullmatch(route["digest"])):
+            raise ValueError("Coordinator: connector route is missing an immutable target or backend")
+        identifiers.append(route["target_id"])
+    if len(set(identifiers)) != len(CONNECTORS):
+        raise ValueError("Coordinator: connector routes must have distinct target identities")
+    if group["status"] == "active" and "tool-adapters" not in manifest["components"]:
+        raise ValueError("Coordinator: an active connector group requires the selected adapter release")
+    if group["status"] in {"active", "legacy"} and any(
+        route["backend"] != ("adapter" if group["status"] == "active" else "legacy") for route in group["routes"].values()
+    ):
+        raise ValueError("Coordinator: a partial connector group cannot reopen")
+    return {"route_group": group}
 
 
 def verify_manifest(manifest, *, source, account, gateway_image, facade_image):
@@ -67,7 +98,7 @@ def verify_manifest(manifest, *, source, account, gateway_image, facade_image):
     for name, image in (("gateway", gateway_image), ("facade and reconciler", facade_image)):
         if components[name]["expected_runtime"].get("image") != image.rsplit("@", 1)[-1]:
             raise ValueError(f"Coordinator: {name} pinned image differs from deployed evaluation input")
-    return {name: components[name]["expected_runtime"] for name in workflows}
+    return {**{name: components[name]["expected_runtime"] for name in workflows}, **route_group(manifest)}
 
 
 def verify_window(manifest, readback, *, source, account, gateway_image, facade_image):
@@ -77,7 +108,7 @@ def verify_window(manifest, readback, *, source, account, gateway_image, facade_
         observed = readback(phase)
         if observed != expected:
             raise ValueError(f"Coordinator: {phase} independent runtime readback changed or omitted a selected component")
-    return {"source_revision": source, "account": account, "components": sorted(expected),
+    return {"source_revision": source, "account": account, "components": sorted(manifest["components"]),
             "receipts": {name: {"source_revision": value["source_revision"],
                                 "run_id": value["receipt"]["run_id"],
                                 "run_attempt": value["receipt"]["run_attempt"]}

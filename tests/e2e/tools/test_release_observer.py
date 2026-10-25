@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from modules.tools.scripts.release_window import verify_window
+from modules.tools.scripts.release_window import verify_manifest, verify_window
 from tests.e2e.tools import release_observer as observer
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -216,6 +216,7 @@ def configured(tmp_path, selectors, provider):
 def manifest(expected):
     workflows = {
         "gateway": "gateway-deploy.yml",
+        "tool-adapters": "tools-platform-deploy.yml",
         "facade and reconciler": "tools-facade-deploy.yml",
         "shared Lambda and Browser": "shared-agentcore-tools-deploy.yml",
         "platform targets": "tools-platform-deploy.yml",
@@ -249,7 +250,8 @@ def manifest(expected):
         "source_revision": SOURCE,
         "account": ACCOUNT,
         "environment": "dev",
-        "paths": ["modules/tools/agentcore/agentcore_tools/handler.py"],
+        "paths": ["modules/tools/agentcore/agentcore_tools/handler.py"] +
+                 (["modules/tools/adapters/deploy.py"] if "tool-adapters" in expected else []),
         "components": components,
     }
 
@@ -575,3 +577,90 @@ def test_containerd_status_image_may_be_a_config_digest(tmp_path):
     # The immutable spec and resolved imageID still match; status.image is not
     # required to be a repository-qualified manifest reference under containerd.
     assert configured(tmp_path, selectors, Provider(responses)).readback("before") == expected
+
+
+def adapter_fixture():
+    selectors, responses, expected = fixtures()
+    selectors["components"]["tool-adapters"] = {
+        "namespace": "adp-tools", "deployment": "tool-adapters", "container": "tool-adapters",
+    }
+    deployment = copy.deepcopy(responses["deployment/adp-gateway/bedrockgateway"])
+    deployment["metadata"] = metadata("tool-adapters", "adp-tools")
+    deployment["spec"]["selector"]["matchLabels"] = {"app": "tool-adapters"}
+    deployment["spec"]["template"]["spec"]["containers"][0]["name"] = "tool-adapters"
+    responses["deployment/adp-tools/tool-adapters"] = deployment
+    responses["replicaset/adp-tools/tool-adapters-rs"] = {
+        "metadata": metadata("tool-adapters-rs", "adp-tools", owned("Deployment", "tool-adapters")),
+    }
+    responses["pods/adp-tools/app=tool-adapters"] = {"items": [
+        pod("tool-adapters-pod", "adp-tools", "tool-adapters", owned("ReplicaSet", "tool-adapters-rs")),
+    ]}
+    content = json.dumps({"schema_version": "1.0", "release": {"image_digest": DIGEST}})
+    responses["configmap/adp-tools/tool-adapters-contract"] = {
+        "metadata": metadata("tool-adapters-contract", "adp-tools"), "data": {"config.json": content},
+    }
+    expected["tool-adapters"] = {
+        "image": DIGEST, "configuration": "sha256:" + hashlib.sha256(content.encode()).hexdigest(),
+    }
+    return selectors, responses, expected
+
+
+def test_adapter_release_selection_reads_separate_workload_and_configuration(tmp_path):
+    selectors, responses, expected = adapter_fixture()
+    provider = Provider(responses)
+    bound = configured(tmp_path, selectors, provider)
+    receipt = verify_window(manifest(expected), bound.readback, source=SOURCE,
+                            account=ACCOUNT, gateway_image=IMAGE, facade_image=IMAGE)
+    assert receipt["components"] == sorted(expected)
+    assert provider.calls.count("configmap/adp-tools/tool-adapters-contract") == 2
+
+
+def test_adapter_release_cannot_infer_four_route_fence_from_aggregate_targets(tmp_path):
+    selectors, responses, expected = adapter_fixture()
+    release = manifest(expected)
+    release["route_group"] = {
+        "group": "tool-connectors", "generation": 2, "status": "active",
+        "routes": {name: {"target_id": name + "-target", "backend": "adapter", "digest": DIGEST}
+                   for name in ("atlassian", "github", "slack", "jira")},
+    }
+    provider = Provider(responses)
+    bound = configured(tmp_path, selectors, provider)
+    with pytest.raises(ValueError, match="independent runtime readback changed"):
+        verify_window(release, bound.readback, source=SOURCE, account=ACCOUNT,
+                      gateway_image=IMAGE, facade_image=IMAGE)
+    assert provider.calls.count("bedrock-agentcore-control/list-gateway-targets") == 1
+
+
+@pytest.mark.parametrize("phase", ("before", "after"))
+@pytest.mark.parametrize("stale", ("image", "configuration"))
+def test_green_adapter_receipt_rejects_independently_observed_stale_target(tmp_path, phase, stale):
+    selectors, responses, expected = adapter_fixture()
+    release = manifest(expected)
+    assert verify_manifest(release, source=SOURCE, account=ACCOUNT,
+                           gateway_image=IMAGE, facade_image=IMAGE) == expected
+    provider = Provider(responses)
+    bound = configured(tmp_path, selectors, provider)
+
+    def readback(observed_phase):
+        if observed_phase == phase:
+            configmap = responses["configmap/adp-tools/tool-adapters-contract"]
+            configuration = json.loads(configmap["data"]["config.json"])
+            if stale == "image":
+                old_image = IMAGE.replace("b" * 64, "e" * 64)
+                deployment = responses["deployment/adp-tools/tool-adapters"]
+                deployment["spec"]["template"]["spec"]["containers"][0]["image"] = old_image
+                adapter_pod = responses["pods/adp-tools/app=tool-adapters"]["items"][0]
+                adapter_pod["spec"]["containers"][0]["image"] = old_image
+                status = adapter_pod["status"]["containerStatuses"][0]
+                status["image"] = old_image
+                status["imageID"] = "docker-pullable://" + old_image
+                configuration["release"]["image_digest"] = old_image.rsplit("@", 1)[-1]
+            else:
+                configuration["release"]["group_generation"] = 2
+            configmap["data"]["config.json"] = json.dumps(configuration)
+        return bound.readback(observed_phase)
+
+    with pytest.raises(ValueError, match=f"{phase} independent runtime readback changed"):
+        verify_window(release, readback, source=SOURCE, account=ACCOUNT,
+                      gateway_image=IMAGE, facade_image=IMAGE)
+    assert provider.calls.count("configmap/adp-tools/tool-adapters-contract") == (1 if phase == "before" else 2)
