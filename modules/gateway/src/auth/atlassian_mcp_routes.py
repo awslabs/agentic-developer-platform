@@ -314,6 +314,7 @@ async def complete_connection(
         credential = existing
     else:
         db.add(credential)
+        await db.flush()  # the binding below references this row; see connections_routes.complete_connection
         await db.flush()
     binding = OAuthConnectionBinding(
         credential_id=credential.id,

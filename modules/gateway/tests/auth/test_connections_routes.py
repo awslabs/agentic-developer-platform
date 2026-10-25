@@ -1896,3 +1896,25 @@ async def test_owner_token_without_repository_consent_names_the_missing_step(api
     # Repository access is GitHub-only; other providers refuse the request shape.
     assert client.post("/auth/connections/oauth/slack/start", json={"repository_access": True}).status_code == 400
     assert [row.event_type for row in (await session.execute(select(AuditLog))).scalars().all()] == ["oauth_connection_created"]
+
+
+@pytest.mark.asyncio
+async def test_first_consent_inserts_the_credential_before_its_binding_under_enforced_foreign_keys(api, session, monkeypatch):
+    """Dev 2026-10-25: the first live GitHub consent failed with a Postgres ForeignKeyViolation because the
+    binding INSERT ran before the credential INSERT (no relationship() between the mappers). SQLite does
+    not enforce foreign keys unless asked, so every earlier run passed; this test asks."""
+    from sqlalchemy import text
+
+    from src.internal import credential_routes, github_oauth
+
+    await session.execute(text("PRAGMA foreign_keys=ON"))
+    monkeypatch.setattr(credential_routes, "_identity_access_token", AsyncMock(return_value="synthetic-owner-token"))
+    observation = github_oauth.GithubObservation("213", ("read:user",), {"id": 213, "login": "alice"})
+    monkeypatch.setattr(github_oauth, "observe_github_user", AsyncMock(return_value=observation))
+    client, _, _ = api
+    started = client.post("/auth/connections/oauth/github/start").json()
+    connected = client.post("/auth/connections/oauth/return", json={"state": started["state"], "session_uri": started["session_uri"]})
+    assert connected.status_code == 201, connected.text
+    binding = (await session.execute(select(OAuthConnectionBinding))).scalar_one()
+    credential = (await session.execute(select(UserCredential))).scalar_one()
+    assert binding.credential_id == credential.id

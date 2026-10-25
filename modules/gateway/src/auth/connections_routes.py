@@ -420,6 +420,12 @@ async def complete_connection(
         )
     if not existing:
         db.add(credential)
+        # The binding references this row by foreign key and the two mappers share no
+        # relationship(), so the unit of work does not order the INSERTs: on Postgres the
+        # binding went first and failed with a ForeignKeyViolation (dev 2026-10-25, first
+        # live GitHub consent). SQLite tests never enforced the constraint. Flush the
+        # credential before the binding is added.
+        await db.flush()
     else:
         existing.scopes = credential.scopes
         existing.expires_at = None
