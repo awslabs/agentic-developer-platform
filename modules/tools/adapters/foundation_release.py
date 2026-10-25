@@ -9,6 +9,7 @@ import tempfile
 import time
 import uuid
 from pathlib import Path
+from xml.etree import ElementTree
 
 from deploy import Deployment, require, write_private
 from foundation_contract import summary
@@ -115,6 +116,149 @@ class FoundationCheck(Deployment):
             "gateway_pods": sorted(pod_records, key=lambda item: item["uid"]),
             "adapter": adapter,
         }
+
+    def retained(self, build, work):
+        """Read the bounded result record a terminal build retains for repair.
+
+        The isolated run uploads its measurements and prints its marker even
+        when qualification fails, so a failed build is diagnosable without any
+        new permission. Returns None whenever that record is absent or unbound.
+        """
+        logs = build.get("logs", {})
+        group, stream = logs.get("groupName", ""), logs.get("streamName", "")
+        if group != "/aws/codebuild/" + self.project or not isinstance(stream, str) or not stream:
+            return None
+        page = self.aws(
+            "logs",
+            "filter-log-events",
+            "--log-group-name",
+            group,
+            "--log-stream-names",
+            stream,
+            "--filter-pattern",
+            '"ADP_FOUNDATION_RESULT_V1"',
+            "--no-paginate",
+        )
+        records = []
+        for event in page.get("events", []):
+            line = event.get("message", "").strip()
+            if line.startswith(MARKER) and len(line) < 4096:
+                records.append(json.loads(line[len(MARKER) :]))
+        if len(records) != 1:
+            return None
+        record = records[0]
+        if not (
+            isinstance(record.get("key"), str)
+            and isinstance(record.get("version"), str)
+            and record["version"] != "null"
+            and isinstance(record.get("sha256"), str)
+            and re.fullmatch(r"[0-9a-f]{64}", record["sha256"])
+        ):
+            return None
+        path = work / "retained-result.json"
+        self.aws(
+            "s3api",
+            "get-object",
+            "--bucket",
+            self.bucket,
+            "--key",
+            record["key"],
+            "--version-id",
+            record["version"],
+            str(path),
+        )
+        if path.stat().st_size > 4 * 1024 * 1024 or hashlib.sha256(path.read_bytes()).hexdigest() != record["sha256"]:
+            return None
+        report = json.loads(path.read_text())
+        if not isinstance(report, dict):
+            return None
+        measured = {
+            name: report[name]
+            for name in (
+                "stage_id",
+                "build_id",
+                "test_exit",
+                "adapter_test_exit",
+                "remaining_containers",
+                "remaining_networks",
+                "forbidden_imports",
+                "adapter_statuses",
+                "gateway_import",
+                "adapter_import",
+                "gateway_source_sha256",
+                "expected_gateway_source_sha256",
+                "adapter_source_sha256",
+                "expected_adapter_source_sha256",
+                "database_names_before",
+                "database_names_after",
+            )
+            if name in report
+        }
+        measured["unmet_cases"] = self.unmet(report)
+        return measured
+
+    @staticmethod
+    def unmet(report):
+        """Summarize the failing generated cases without emitting their bodies."""
+        unmet = []
+        for field in ("junit", "adapter_junit"):
+            document = report.get(field)
+            if not isinstance(document, str) or not document:
+                unmet.append({"document": field, "outcome": "absent"})
+                continue
+            if "<!DOCTYPE" in document or "<!ENTITY" in document:
+                unmet.append({"document": field, "outcome": "rejected"})
+                continue
+            try:
+                root = ElementTree.fromstring(document)
+            except ElementTree.ParseError:
+                unmet.append({"document": field, "outcome": "unparsable"})
+                continue
+            for case in root.iter("testcase"):
+                for node in case:
+                    if node.tag in {"failure", "error", "skipped"} and len(unmet) < 16:
+                        unmet.append(
+                            {
+                                "document": field,
+                                "case": (case.get("name") or "")[:120],
+                                "outcome": node.tag,
+                                "type": (node.get("type") or "")[:120],
+                                "message": (node.get("message") or "")[:200],
+                            }
+                        )
+        return unmet
+
+    def diagnose(self, build, work):
+        """Print the typed reason a terminal build refused to qualify.
+
+        A bare refusal code hands a recoverable defect to a human; the phase
+        codes and retained measurements keep the repair inside this workflow.
+        """
+        diagnosis = {
+            "build_status": build.get("buildStatus"),
+            "current_phase": build.get("currentPhase"),
+            "failed_phases": [
+                {
+                    "phase": phase.get("phaseType"),
+                    "status": phase.get("phaseStatus"),
+                    "codes": sorted(
+                        {
+                            context.get("statusCode")
+                            for context in phase.get("contexts", [])
+                            if isinstance(context.get("statusCode"), str)
+                        }
+                    ),
+                }
+                for phase in build.get("phases", [])
+                if isinstance(phase, dict) and phase.get("phaseStatus") not in (None, "SUCCEEDED")
+            ][:10],
+        }
+        try:
+            diagnosis["retained"] = self.retained(build, work)
+        except Exception:
+            # Diagnosis never widens or replaces the refusal it explains.
+            diagnosis["retained"] = "unavailable"
+        print("ADP_FOUNDATION_DIAGNOSIS_V1 " + json.dumps(diagnosis, sort_keys=True)[:8192], flush=True)
 
     def result(self, build, reference, work, expected_environment):
         require(
@@ -319,7 +463,9 @@ class FoundationCheck(Deployment):
                 if build.get("buildStatus") == "SUCCEEDED":
                     finished = True
                     break
-                require(build.get("buildStatus") == "IN_PROGRESS", "foundation_build_failed")
+                if build.get("buildStatus") != "IN_PROGRESS":
+                    self.diagnose(build, work)
+                    require(False, "foundation_build_failed")
                 time.sleep(10)
             require(finished, "foundation_build_timeout")
         finally:
