@@ -1,0 +1,111 @@
+[
+  {
+    "schema": "RecordRef",
+    "valid": true,
+    "value": {
+      "tenant_id": "example-team",
+      "project_id": "project-example",
+      "source_connection_id": "connection-example",
+      "record_type": "repository_commit",
+      "record_id": "repository-example",
+      "record_revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+  },
+  {
+    "schema": "RecordRef",
+    "valid": false,
+    "value": {
+      "tenant_id": "example-team",
+      "project_id": "project-example",
+      "source_connection_id": "connection-example",
+      "record_type": "repository_commit",
+      "record_id": "repository-example",
+      "record_revision": "latest"
+    }
+  },
+  {
+    "schema": "RunInput",
+    "valid": true,
+    "value": {
+      "configuration_revision": 1,
+      "binding_id": "binding-example",
+      "capability": "code_review",
+      "sources": [
+        {
+          "tenant_id": "example-team",
+          "project_id": "project-example",
+          "source_connection_id": "connection-example",
+          "record_type": "repository_commit",
+          "record_id": "repository-example",
+          "record_revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      ]
+    }
+  },
+  {
+    "schema": "RunInput",
+    "valid": false,
+    "value": {
+      "configuration_revision": 1,
+      "binding_id": "binding-example",
+      "capability": "pentest",
+      "sources": [
+        {
+          "tenant_id": "example-team",
+          "project_id": "project-example",
+          "source_connection_id": "connection-example",
+          "record_type": "repository_commit",
+          "record_id": "repository-example",
+          "record_revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      ]
+    }
+  },
+  {
+    "schema": "BindingInput",
+    "valid": false,
+    "value": {
+      "action": "cleanup",
+      "configuration_revision": 1,
+      "binding_id": "binding-example"
+    }
+  },
+  {
+    "schema": "BindingInput",
+    "valid": true,
+    "value": {
+      "action": "cleanup",
+      "configuration_revision": 1,
+      "binding_id": "binding-example",
+      "owned_cleanup_confirmed": true
+    }
+  },
+  {
+    "schema": "Publication",
+    "valid": false,
+    "value": {
+      "publication_id": "publication-example",
+      "result_id": "result-example",
+      "state": "published",
+      "contribution_hash": "0000000000000000000000000000000000000000000000000000000000000000",
+      "invalidation_watermark": 0
+    }
+  },
+  {
+    "schema": "Cost",
+    "valid": true,
+    "value": {
+      "kind": "unknown",
+      "currency": "USD"
+    }
+  },
+  {
+    "schema": "Cost",
+    "valid": false,
+    "value": {
+      "kind": "unknown",
+      "currency": "USD",
+      "amount": "0"
+    }
+  }
+]

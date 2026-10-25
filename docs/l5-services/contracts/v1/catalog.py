@@ -1,0 +1,259 @@
+"""Generate the proposed contract artifacts; not a service implementation."""
+
+import csv
+import io
+import json
+from pathlib import Path
+
+HOME = Path(__file__).resolve().parent
+
+
+def ref(name):
+    return {"$ref": f"#/$defs/{name}"}
+
+
+def text(maximum=512):
+    return {"type": "string", "minLength": 1, "maxLength": maximum}
+
+
+def enum(*values):
+    return {"type": "string", "enum": list(values)}
+
+
+def array(item, maximum=100):
+    return {"type": "array", "items": item, "maxItems": maximum}
+
+
+def obj(properties, optional=()):
+    return {"type": "object", "additionalProperties": False, "properties": properties,
+            "required": [key for key in properties if key not in optional]}
+
+
+def schemas():
+    definitions = {}
+    definitions["Id"] = text(255)
+    definitions["Revision"] = {**text(), "not": {"enum": ["latest", "null", "HEAD"]}}
+    definitions["Instant"] = {"type": "string", "format": "date-time", "pattern": "Z$"}
+    definitions["Hash"] = {"type": "string", "pattern": "^[a-f0-9]{64}$"}
+    definitions["Version"] = {"type": "integer", "minimum": 1}
+    definitions["ETag"] = {"type": "string", "pattern": '^"[!#-~]+"$', "maxLength": 128}
+    definitions["Visibility"] = enum("only_me", "product_team")
+    definitions["Capability"] = enum("threat_model", "code_review")
+    definitions["MonitoringPolicy"] = obj({"poll_interval_seconds": {"type": "integer", "minimum": 60, "maximum": 900, "default": 600}, "poll_grace_seconds": {"type": "integer", "minimum": 60, "maximum": 900, "default": 300}, "stall_after_seconds": {"type": "integer", "minimum": 600, "maximum": 86400}}, optional=("poll_interval_seconds", "poll_grace_seconds", "stall_after_seconds"))
+    definitions["EffectiveMonitoringPolicy"] = {**definitions["MonitoringPolicy"], "required": ["poll_interval_seconds", "poll_grace_seconds"]}
+    definitions["RecordRef"] = obj({key: ref("Id") for key in ("tenant_id", "project_id", "source_connection_id", "record_type", "record_id")} | {"record_revision": ref("Revision")})
+    definitions["Scope"] = obj({key: ref("Id") for key in ("tenant_id", "product_id", "project_id", "relationship_revision", "owner_id")} | {"visibility": ref("Visibility")})
+    definitions["ArtifactRef"] = obj({"artifact_id": ref("Id"), "version": ref("Revision"), "sha256": ref("Hash"), "media_type": text(128), "bytes": {"type": "integer", "minimum": 0}})
+    definitions["Limits"] = obj({"deadline_seconds": {"type": "integer", "minimum": 60, "maximum": 86400}, "max_provider_attempts": {"type": "integer", "minimum": 1, "maximum": 10}, "max_polls": {"type": "integer", "minimum": 1, "maximum": 2880}, "concurrency": {"type": "integer", "minimum": 1, "maximum": 10}, "max_cost": {"type": "string", "pattern": "^[0-9]+(\\.[0-9]{1,6})?$"}, "currency": enum("USD"), "policy_ref": ref("RecordRef")})
+    definitions["Trigger"] = obj({"trigger_id": ref("Id"), "kind": enum("manual", "pull_request", "document_revision", "schedule"), "enabled": {"type": "boolean"}, "capability": ref("Capability"), "binding_id": ref("Id"), "source_refs": array(ref("RecordRef")), "schedule": text(128), "debounce_seconds": {"type": "integer", "minimum": 0, "maximum": 300}}, optional=("schedule", "capability", "binding_id"))
+    definitions["Trigger"]["dependentRequired"] = {"capability": ["binding_id"], "binding_id": ["capability"]}
+    definitions["Trigger"]["allOf"] = [
+        {"if": {"properties": {"enabled": {"const": True}}}, "then": {"required": ["capability", "binding_id"], "properties": {"source_refs": {"minItems": 1}}}},
+        {"if": {"properties": {"kind": {"const": "schedule"}}}, "then": {"required": ["schedule"]}, "else": {"not": {"required": ["schedule"]}}},
+    ]
+    definitions["Override"] = obj({"field": text(255), "reason": text(1000), "value": {"oneOf": [text(10000), {"type": "boolean"}, {"type": "number"}, array(ref("RecordRef")), ref("RecordRef")]}})
+    definitions["ConfigurationInput"] = obj({"profile_ref": ref("RecordRef"), "source_refs": array(ref("RecordRef")), "connection_ref": ref("RecordRef"), "region": text(64), "capabilities": {**array(ref("Capability"), 2), "minItems": 1, "uniqueItems": True}, "enabled": {"type": "boolean"}, "visibility": ref("Visibility"), "exclusions": array(text(1024)), "overrides": array(ref("Override")), "triggers": array(ref("Trigger"), 20), "limits": ref("Limits")})
+    definitions["ConfigurationInput"]["properties"].update({"purpose": text(10000), "classification": enum("public", "internal", "confidential", "restricted")})
+    definitions["ConfigurationInput"]["properties"]["monitoring"] = ref("MonitoringPolicy")
+    definitions["ConfigurationInput"]["required"] = [field for field in definitions["ConfigurationInput"]["required"] if field not in {"connection_ref", "region", "limits"}]
+    definitions["Configuration"] = obj({"configuration_id": ref("Id"), "revision": ref("Version"), "scope": ref("Scope"), "state": enum("draft", "needs_input", "ready", "disabled"), "settings": ref("ConfigurationInput"), "inherited_fields": array(text(255)), "gaps": array(text(255)), "handoff_state": enum("pending", "linked", "conflict", "unavailable"), "hash": ref("Hash")})
+    definitions["RefreshInput"] = obj({"profile_ref": ref("RecordRef")})
+    definitions["Check"] = obj({"ready": {"type": "boolean"}, "gaps": array(text(255)), "provider_contacted": {"const": False}})
+    definitions["Options"] = obj({"connections": array(ref("RecordRef")), "sources": array(ref("RecordRef")), "regions": array(text(64)), "capabilities": array(ref("Capability"), 2), "unavailable_reasons": array(text(255))})
+    definitions["BindingAction"] = enum("create", "link", "check", "update", "suspend", "resume", "unlink", "cleanup")
+    definitions["BindingInput"] = obj({"action": ref("BindingAction"), "configuration_revision": ref("Version"), "binding_id": ref("Id"), "native_resource_ref": ref("RecordRef"), "owned_cleanup_confirmed": {"const": True}}, optional=("binding_id", "native_resource_ref", "owned_cleanup_confirmed"))
+    definitions["BindingInput"]["allOf"] = [
+        {"if": {"properties": {"action": {"const": "link"}}}, "then": {"required": ["native_resource_ref"]}},
+        {"if": {"properties": {"action": {"enum": ["check", "update", "suspend", "resume", "unlink", "cleanup"]}}}, "then": {"required": ["binding_id"]}},
+        {"if": {"properties": {"action": {"const": "cleanup"}}}, "then": {"required": ["owned_cleanup_confirmed"]}},
+    ]
+    definitions["Binding"] = obj({"binding_id": ref("Id"), "scope": ref("Scope"), "configuration_id": ref("Id"), "revision": ref("Version"), "generation": ref("Version"), "state": enum("unconfigured", "checking", "provisioning", "ready", "blocked", "outcome_unknown", "suspended", "unlinking", "unlinked", "cleanup_pending", "cleaned", "cleanup_failed"), "ownership": enum("adp_created", "customer_linked"), "native_resource_ref": ref("RecordRef"), "connection_ref": ref("RecordRef"), "gaps": array(text(255))}, optional=("native_resource_ref",))
+    definitions["Operation"] = obj({"operation_id": ref("Id"), "action": ref("BindingAction"), "state": enum("accepted", "running", "waiting", "succeeded", "blocked", "failed", "outcome_unknown"), "binding_id": ref("Id"), "revision": ref("Version"), "gaps": array(text(255))}, optional=("binding_id",))
+    definitions["SetupAuthorization"] = obj({"actor_id": ref("Id"), "delegation_id": ref("Id"), "delegation_revision": ref("Version"), "authorized_at": ref("Instant")})
+    definitions["SetupIntent"] = obj({"operation_id": ref("Id"), "scope": ref("Scope"), "configuration_id": ref("Id"), "request": ref("BindingInput"), "binding_generation": ref("Version"), "authorization": ref("SetupAuthorization"), "owned_resource_receipt": ref("ArtifactRef"), "intent_hash": ref("Hash")}, optional=("binding_generation", "owned_resource_receipt"))
+    definitions["SetupIntent"]["allOf"] = [
+        {"if": {"properties": {"request": {"properties": {"action": {"enum": ["check", "update", "suspend", "resume", "unlink", "cleanup"]}}}}}, "then": {"required": ["binding_generation"]}},
+        {"if": {"properties": {"request": {"properties": {"action": {"const": "cleanup"}}}}}, "then": {"required": ["owned_resource_receipt"]}},
+    ]
+    definitions["WorkerAttempt"] = obj({"attempt_id": ref("Id"), "lease_fence": ref("Version"), "generation": ref("Version"), "deadline_at": ref("Instant")})
+    definitions["RunInput"] = obj({"configuration_revision": ref("Version"), "binding_id": ref("Id"), "capability": ref("Capability"), "sources": {**array(ref("RecordRef")), "minItems": 1}, "pr_base": ref("Revision"), "pr_head": ref("Revision"), "parent_task_ref": ref("RecordRef")}, optional=("pr_base", "pr_head", "parent_task_ref"))
+    definitions["RunInput"]["dependentRequired"] = {"pr_base": ["pr_head"], "pr_head": ["pr_base"]}
+    definitions["Admission"] = obj({"scope": ref("Scope"), "profile_ref": ref("RecordRef"), "connection_ref": ref("RecordRef"), "delegation_id": ref("Id"), "delegation_version": ref("Version"), "binding_generation": ref("Version"), "actor_id": ref("Id"), "configuration_hash": ref("Hash"), "adapter_revision": ref("Revision"), "limits": ref("Limits"), "visibility": ref("Visibility"), "classification": enum("public", "internal", "confidential", "restricted"), "event_id": ref("Id"), "causal_origin": ref("Id"), "admitted_at": ref("Instant"), "expires_at": ref("Instant"), "exclusions": array(text(1024))}, optional=("event_id",))
+    definitions["Admission"]["properties"]["monitoring_policy"] = ref("EffectiveMonitoringPolicy")
+    definitions["Admission"]["required"].append("monitoring_policy")
+    definitions["FileEntry"] = obj({"source_ref": ref("RecordRef"), "path": text(1024), "sha256": ref("Hash"), "bytes": {"type": "integer", "minimum": 0}})
+    definitions["SourceSnapshotRequest"] = obj({"delegation_id": ref("Id"), "delegation_revision": ref("Version"), "source_ref": ref("RecordRef"), "exclusions": array(text(1024)), "max_bytes": {"type": "integer", "minimum": 1, "maximum": 1073741824}, "max_files": {"type": "integer", "minimum": 1, "maximum": 100000}, "retain_until": ref("Instant")})
+    definitions["SourceSnapshot"] = obj({"snapshot_id": ref("Id"), "source_ref": ref("RecordRef"), "content": ref("ArtifactRef"), "file_manifest": ref("ArtifactRef"), "file_count": {"type": "integer", "minimum": 1, "maximum": 100000}, "exclusions": array(text(1024)), "expires_at": ref("Instant")})
+    definitions["SourceFileManifest"] = obj({"source_ref": ref("RecordRef"), "files": {**array(ref("FileEntry"), 100000), "minItems": 1}, "exclusions": array(text(1024))})
+    definitions["SourceReadRequest"] = obj({"delegation_id": ref("Id"), "delegation_revision": ref("Version"), "operation_id": ref("Id"), "attempt_id": ref("Id"), "lease_fence": ref("Version")})
+    definitions["Admission"]["properties"]["source_snapshots"] = {**array(ref("SourceSnapshot")), "minItems": 1}
+    definitions["Admission"]["required"].append("source_snapshots")
+    definitions["Manifest"] = obj({"schema_version": {"const": "1.0"}, "scope": ref("Scope"), "run_id": ref("Id"), "configuration_revision": ref("Version"), "configuration_hash": ref("Hash"), "binding_generation": ref("Version"), "profile_ref": ref("RecordRef"), "sources": array(ref("RecordRef")), "files": array(ref("FileEntry"), 100000), "archive": ref("ArtifactRef"), "coverage_mode": enum("documents", "full_snapshot", "selected_files"), "exclusions": array(text(1024)), "materializer_revision": ref("Revision"), "adapter_revision": ref("Revision"), "sealed_at": ref("Instant")})
+    definitions["Run"] = obj({"run_id": ref("Id"), "scope": ref("Scope"), "revision": ref("Version"), "input": ref("RunInput"), "state": enum("admitted", "materializing", "queued", "submitting", "running", "collecting", "succeeded", "partial", "failed", "cancel_requested", "cancelled", "outcome_unknown", "expired", "blocked"), "provider_state": enum("not_started", "running", "stopped", "completed", "failed", "unknown"), "manifest_ref": ref("ArtifactRef"), "native_job_ref": ref("RecordRef"), "deadline_at": ref("Instant"), "publication_id": ref("Id"), "retry_of": ref("Id")}, optional=("manifest_ref", "native_job_ref", "publication_id", "retry_of"))
+    definitions["MonitoringError"] = obj({"code": text(128), "message": text(1000)}, optional=("code", "message"))
+    definitions["MonitoringError"]["anyOf"] = [{"required": ["code"]}, {"required": ["message"]}]
+    definitions["PhaseObservation"] = obj({"name": text(128), "native_status": text(128), "provider_updated_at": ref("Instant")}, optional=("native_status", "provider_updated_at"))
+    definitions["TaskSummary"] = obj({key: {"type": "integer", "minimum": 0} for key in ("running", "completed", "failed", "stopped", "unknown")})
+    definitions["ProviderObservation"] = obj({"observed_at": ref("Instant"), "native_job_ref": ref("RecordRef"), "native_status": text(128), "outcome": enum("running", "completed", "failed", "stopped", "unknown"), "provider_updated_at": ref("Instant"), "execution_started_at": ref("Instant"), "execution_ended_at": ref("Instant"), "phases": array(ref("PhaseObservation"), 20), "tasks": ref("TaskSummary"), "progress_coverage": enum("complete", "partial", "unavailable"), "progress_fingerprint": ref("Hash"), "error": ref("MonitoringError"), "details_ref": ref("ArtifactRef")}, optional=("native_status", "provider_updated_at", "execution_started_at", "execution_ended_at", "phases", "tasks", "progress_fingerprint", "error", "details_ref"))
+    definitions["RunMonitoring"] = obj({"state": enum("not_started", "current", "overdue", "degraded", "finished"), "progress_state": enum("unknown", "observed", "suspected_stalled"), "poll_attempts": {"type": "integer", "minimum": 0}, "consecutive_poll_errors": {"type": "integer", "minimum": 0}, "last_poll_attempt_at": ref("Instant"), "last_successful_poll_at": ref("Instant"), "last_progress_at": ref("Instant"), "next_poll_at": ref("Instant"), "last_poll_error": ref("MonitoringError"), "latest_observation": ref("ProviderObservation")}, optional=("last_poll_attempt_at", "last_successful_poll_at", "last_progress_at", "next_poll_at", "last_poll_error", "latest_observation"))
+    definitions["Run"]["properties"]["monitoring"] = ref("RunMonitoring")
+    definitions["RunMonitoring"]["properties"]["progress_baseline_at"] = ref("Instant")
+    definitions["Run"]["properties"]["admission"] = ref("Admission")
+    definitions["Run"]["required"].append("admission")
+    definitions["Manifest"]["properties"]["admission_hash"] = ref("Hash")
+    definitions["Manifest"]["required"].append("admission_hash")
+    definitions["Manifest"]["properties"]["source_snapshot_ids"] = {**array(ref("Id")), "minItems": 1, "uniqueItems": True}
+    definitions["Manifest"]["required"].append("source_snapshot_ids")
+    definitions["Reason"] = obj({"reason": text(1000)})
+    definitions["Finding"] = obj({"finding_id": ref("Id"), "native_id": ref("Id"), "native_job_ref": ref("RecordRef"), "kind": enum("candidate_threat", "static_finding"), "claim": text(10000), "provider_severity": text(64), "validation": enum("candidate", "supported", "contradicted", "unverified"), "source_refs": array(ref("RecordRef")), "evidence": array(ref("ArtifactRef")), "locations": array(text(1024)), "assumptions": array(text(2000)), "mitigations": array(text(2000))})
+    definitions["TriageInput"] = obj({"decision": enum("open", "accepted_risk", "false_positive", "resolved"), "reason": text(2000)})
+    definitions["Triage"] = obj({"finding_id": ref("Id"), "revision": ref("Version"), "actor_id": ref("Id"), "observed_at": ref("Instant"), "decision": ref("TriageInput")})
+    definitions["Cost"] = obj({"kind": enum("unknown", "estimated", "observed"), "currency": enum("USD"), "amount": {"type": "string", "pattern": "^[0-9]+(\\.[0-9]{1,6})?$"}, "evidence_ref": ref("ArtifactRef")}, optional=("amount", "evidence_ref"))
+    definitions["Cost"]["allOf"] = [{"if": {"properties": {"kind": {"const": "unknown"}}}, "then": {"not": {"required": ["amount"]}}, "else": {"required": ["amount"]}}]
+    definitions["Result"] = obj({"result_id": ref("Id"), "run_id": ref("Id"), "scope": ref("Scope"), "revision": ref("Version"), "manifest_ref": ref("ArtifactRef"), "native_job_ref": ref("RecordRef"), "observed_at": ref("Instant"), "coverage": enum("complete", "partial", "unknown"), "coverage_mode": enum("documents", "full_snapshot", "selected_files"), "findings_artifact": ref("ArtifactRef"), "finding_count": {"type": "integer", "minimum": 0}, "costs": array(ref("Cost"), 3), "publication_id": ref("Id")})
+    definitions["Publication"] = obj({"publication_id": ref("Id"), "result_id": ref("Id"), "state": enum("pending", "publishing", "published", "retry_wait", "unavailable", "invalidated"), "contribution_hash": ref("Hash"), "receipt_id": ref("Id"), "consumer_revision": ref("Revision"), "invalidation_watermark": {"type": "integer", "minimum": 0}}, optional=("receipt_id", "consumer_revision"))
+    definitions["Publication"]["allOf"] = [{"if": {"properties": {"state": {"const": "published"}}}, "then": {"required": ["receipt_id", "consumer_revision"]}}]
+    definitions["Contribution"] = obj({"schema_version": {"const": "1.0"}, "contribution_id": ref("Id"), "scope": ref("Scope"), "result_ref": ref("RecordRef"), "run_id": ref("Id"), "native_job_ref": ref("RecordRef"), "manifest_ref": ref("ArtifactRef"), "source_refs": array(ref("RecordRef")), "classification": enum("public", "internal", "confidential", "restricted"), "validation": enum("candidate", "supported", "contradicted", "unverified"), "observed_at": ref("Instant"), "causal_origin": ref("Id"), "evidence": array(ref("ArtifactRef")), "invalidation_watermark": {"type": "integer", "minimum": 0}})
+    definitions["ComparisonInput"] = obj({"baseline_result_id": ref("Id"), "candidate_result_id": ref("Id")})
+    definitions["Comparison"] = obj({"comparability": enum("comparable", "partial", "incomparable"), "reasons": array(text(1000)), "artifact_ref": ref("ArtifactRef")}, optional=("artifact_ref",))
+    definitions["Error"] = obj({"code": text(128), "message": text(1000), "retryable": {"type": "boolean"}, "request_id": ref("Id"), "operation_ref": ref("Id")}, optional=("operation_ref",))
+    definitions["McpError"] = obj({"http_status": {"type": "integer", "minimum": 400, "maximum": 599}, "error": ref("Error")})
+    definitions["ArtifactAccess"] = obj({"artifact": ref("ArtifactRef"), "download_path": {**text(1024), "pattern": "^/v1/"}, "expires_at": ref("Instant")})
+    definitions["ProviderIdentity"] = obj({"account_id": {"type": "string", "pattern": "^[0-9]{12}$"}, "role_arn": {**text(2048), "pattern": "^arn:aws:iam::[0-9]{12}:role/"}, "region": text(64), "verified_at": ref("Instant")})
+    definitions["Binding"]["properties"]["provider_identity"] = ref("ProviderIdentity")
+    definitions["Service"] = obj({"service_id": ref("Id"), "availability": enum("available", "unavailable"), "capabilities": array(ref("Capability"), 2), "contract_version": {"const": "1.0"}, "reason": text(1000)}, optional=("reason",))
+    definitions["ServiceList"] = obj({"items": array(ref("Service"))})
+    definitions["AdapterOutcome"] = obj({"state": enum("accepted", "definitive_failure", "outcome_unknown", "pending", "completed", "cancelled", "unsupported"), "native_refs": array(ref("RecordRef")), "complete_pages": {"type": "boolean"}, "next_poll_at": ref("Instant"), "gaps": array(text(255)), "artifacts": array(ref("ArtifactRef"))}, optional=("next_poll_at",))
+    definitions["AdapterOutcome"]["properties"]["observation"] = ref("ProviderObservation")
+    definitions["CredentialSessionRequest"] = obj({"delegation_id": ref("Id"), "delegation_revision": ref("Version"), "operation_id": ref("Id"), "attempt_id": ref("Id"), "connection_ref": ref("RecordRef")})
+    definitions["Delegation"] = obj({"delegation_id": ref("Id"), "revision": ref("Version"), "scope": ref("Scope"), "registered_service_id": ref("Id"), "credential_id": ref("Id"), "operations": array(text(128)), "sources": array(ref("RecordRef")), "capabilities": array(ref("Capability"), 2), "expires_at": ref("Instant"), "revoked_at": ref("Instant")}, optional=("revoked_at",))
+    definitions["CredentialSession"] = obj({"access_key_id": text(255), "secret_access_key": text(4096), "session_token": text(16384), "expires_at": ref("Instant"), "provider_identity": ref("ProviderIdentity"), "delegation_revision": ref("Version"), "operation_id": ref("Id"), "attempt_id": ref("Id")})
+    definitions["ContextReceipt"] = obj({"receipt_id": ref("Id"), "contribution_id": ref("Id"), "admitted_schema": ref("Revision"), "consumer_revision": ref("Revision"), "record_refs": array(ref("RecordRef"))})
+    definitions["ContextInvalidation"] = obj({"source_refs": array(ref("RecordRef")), "invalidation_watermark": {"type": "integer", "minimum": 0}, "reason": text(1000)})
+    definitions["InvalidationReceipt"] = obj({"receipt_id": ref("Id"), "applied_watermark": {"type": "integer", "minimum": 0}, "record_refs": array(ref("RecordRef"))})
+    definitions["ContextQuery"] = obj({"topic": text(1000), "source_refs": array(ref("RecordRef")), "max_records": {"type": "integer", "minimum": 1, "maximum": 100}, "required_freshness_seconds": {"type": "integer", "minimum": 0, "maximum": 86400}})
+    definitions["ContextAnswer"] = obj({"snapshot_ref": ref("RecordRef"), "record_refs": array(ref("RecordRef")), "evidence_refs": array(ref("ArtifactRef")), "gaps": array(text(1000)), "observed_at": ref("Instant")})
+    definitions["WorkEnvelope"] = obj({"schema_version": {"const": "1.0"}, "work_id": ref("Id"), "generation": ref("Version")})
+    for name in ("Configuration", "Binding", "Run", "Result", "Finding", "Triage"):
+        definitions[name + "List"] = obj({"items": array(ref(name)), "next_cursor": text(2048)}, optional=("next_cursor",))
+    return {"$schema": "https://json-schema.org/draft/2020-12/schema", "$id": "https://example.org/adp/l5/v1/schemas.json", "$defs": definitions}
+
+
+OPERATIONS = [
+    ("listServices", "get", "", None, "ServiceList", "read", "list", "Available services"),
+    ("getConfiguration", "get", "/configuration", None, "Configuration", "read", "config show", "Configuration"),
+    ("listConfigurationVersions", "get", "/configuration/versions", None, "ConfigurationList", "read", "config history", "Configuration history"),
+    ("getConfigurationVersion", "get", "/configuration/versions/{revision}", None, "Configuration", "read", "config version", "Pinned configuration version"),
+    ("saveConfiguration", "put", "/configuration", "ConfigurationInput", "Configuration", "conditional", "config update", "Save / enable / disable / triggers"),
+    ("getOptions", "get", "/configuration/options", None, "Options", "read", "options", "Authorized choices"),
+    ("refreshConfiguration", "post", "/configuration/refresh", "RefreshInput", "Configuration", "conditional", "config refresh", "Refresh inherited values"),
+    ("checkConfiguration", "post", "/configuration/check", None, "Check", "read", "check", "Check configuration only"),
+    ("listBindings", "get", "/bindings", None, "BindingList", "read", "binding list", "Bindings"),
+    ("getBinding", "get", "/bindings/{binding_id}", None, "Binding", "read", "binding show", "Binding detail"),
+    ("startBindingOperation", "post", "/binding-operations", "BindingInput", "Operation", "binding", "binding create|link|check|update|suspend|resume|unlink|cleanup", "Create / link / verify / update / suspend / resume / unlink / owned cleanup"),
+    ("getBindingOperation", "get", "/binding-operations/{operation_id}", None, "Operation", "read", "binding status", "Setup progress and uncertain outcome"),
+    ("reconcileBindingOperation", "post", "/binding-operations/{operation_id}/reconcile", "Reason", "Operation", "mutate", "binding reconcile", "Reconcile original setup without another create"),
+    ("submitRun", "post", "/runs", "RunInput", "Run", "mutate", "run", "Run selected revision"),
+    ("listRuns", "get", "/runs", None, "RunList", "read", "runs", "Run history"),
+    ("getRun", "get", "/runs/{run_id}", None, "Run", "read", "status", "Run detail"),
+    ("cancelRun", "post", "/runs/{run_id}/cancel", "Reason", "Run", "mutate", "cancel", "Request cancellation"),
+    ("reconcileRun", "post", "/runs/{run_id}/reconcile", "Reason", "Run", "mutate", "reconcile", "Recover uncertain outcome"),
+    ("retryRun", "post", "/runs/{run_id}/retry", "Reason", "Run", "mutate", "retry", "New retry only after no-effect proof"),
+    ("listResults", "get", "/results", None, "ResultList", "read", "results", "Results"),
+    ("getResult", "get", "/results/{result_id}", None, "Result", "read", "result show", "Result detail and coverage"),
+    ("listFindings", "get", "/results/{result_id}/findings", None, "FindingList", "read", "findings", "Findings"),
+    ("setTriage", "put", "/results/{result_id}/findings/{finding_id}/triage", "TriageInput", "Triage", "conditional", "triage set", "Human triage"),
+    ("listTriage", "get", "/results/{result_id}/findings/{finding_id}/triage", None, "TriageList", "read", "triage history", "Triage history"),
+    ("compareResults", "post", "/comparisons", "ComparisonInput", "Comparison", "read", "compare", "Compare compatible results"),
+    ("getPublication", "get", "/publications/{publication_id}", None, "Publication", "read", "publication show", "Publication status"),
+    ("retryPublication", "post", "/publications/{publication_id}/retry", "Reason", "Publication", "mutate", "publication retry", "Retry publication only"),
+    ("getArtifactAccess", "get", "/artifacts/{artifact_id}", None, "ArtifactAccess", "read", "artifact", "Authorized artifact download"),
+    ("downloadArtifact", "get", "/artifacts/{artifact_id}/content", None, "ArtifactRef", "read", "artifact download", "Download with current authorization"),
+]
+
+
+def with_definitions(value, definitions):
+    """Make each MCP input/output schema independently resolvable."""
+    import re
+
+    required = {}
+    pending = re.findall(r'"\$ref": "#/\$defs/([^\"]+)"', json.dumps(value))
+    while pending:
+        name = pending.pop()
+        if name not in required:
+            required[name] = definitions[name]
+            pending.extend(re.findall(r'"\$ref": "#/\$defs/([^\"]+)"', json.dumps(definitions[name])))
+    return {**value, **({"$defs": required} if required else {})}
+
+
+def artifacts():
+    import re
+
+    schema = schemas()
+    paths = {}
+    tools = []
+    matrix = [["operation_id", "method", "path", "input", "output", "effect", "UI", "CLI (adp service)", "MCP"]]
+    prefix = "/v1/products/{product_id}/projects/{project_id}/services/{service_id}"
+    for name, method, suffix, request, response, effect, cli, ui in OPERATIONS:
+        path = prefix.rsplit("/", 1)[0] if name == "listServices" else prefix + suffix
+        parameters = [{"name": field, "in": "path", "required": True, "schema": text(255)} for field in re.findall(r"{([^}]+)}", path)]
+        if response.endswith("List"):
+            parameters += [{"name": "limit", "in": "query", "schema": {"type": "integer", "minimum": 1, "maximum": 100, "default": 25}}, {"name": "cursor", "in": "query", "schema": text(2048)}]
+        if effect != "read":
+            parameters.append({"name": "Idempotency-Key", "in": "header", "required": True, "schema": text(255)})
+        if effect in {"conditional", "binding"}:
+            parameters.append({"name": "If-Match", "in": "header", "required": effect == "conditional" and name != "saveConfiguration", "schema": schema["$defs"]["ETag"], "description": "Exact strong ETag from the target read. Required for existing-resource changes; binding create/link use pinned configuration revision instead."})
+        if name == "saveConfiguration":
+            parameters.append({"name": "If-None-Match", "in": "header", "required": False, "schema": {"const": "*"}, "description": "First create requires this; existing save requires If-Match, never both."})
+        status = "202" if effect in {"mutate", "binding"} else "200"
+        operation = {"operationId": name, "summary": ui, "parameters": parameters, "x-effect": effect,
+                     "responses": {status: {"description": "Durable accepted intent" if status == "202" else "Authorized result", "headers": {"ETag": {"schema": schema["$defs"]["ETag"], "description": "Opaque strong token copied verbatim into MCP etag. Required for Configuration, Binding, Triage and TriageList; triage history uses the current triage head, including its empty initial state."}}, "content": {"application/json": {"schema": {"$ref": f"./schemas.json#/$defs/{response}"}}}}}}
+        if request:
+            operation["requestBody"] = {"required": True, "content": {"application/json": {"schema": {"$ref": f"./schemas.json#/$defs/{request}"}}}}
+        if name == "downloadArtifact":
+            operation["responses"][status]["content"] = {"application/octet-stream": {"schema": {"type": "string", "format": "binary"}}}
+        for code in (401, 403, 404, 409, 410, 412, 422, 429, 503):
+            operation["responses"][str(code)] = {"description": "See architecture error contract", "content": {"application/json": {"schema": {"$ref": "./schemas.json#/$defs/Error"}}}}
+        paths.setdefault(path, {})[method] = operation
+        tool_name = "l5___" + re.sub(r"(?<!^)(?=[A-Z])", "_", name).lower()
+        arguments = {("assessment_ref" if parameter["name"] == "run_id" else parameter["name"]): parameter["schema"] for parameter in parameters if parameter["in"] == "path"}
+        optional = []
+        if request:
+            arguments["input"] = ref(request)
+        if effect != "read":
+            arguments["idempotency_key"] = text(255)
+        if effect in {"conditional", "binding"}:
+            arguments["if_match"] = ref("ETag")
+            if effect == "binding" or name == "saveConfiguration":
+                optional.append("if_match")
+        if name == "saveConfiguration":
+            arguments["create_only"] = {"type": "boolean"}
+            optional.append("create_only")
+        if response.endswith("List"):
+            arguments.update({"limit": {"type": "integer", "minimum": 1, "maximum": 100}, "cursor": text(2048)})
+            optional.extend(["limit", "cursor"])
+        input_schema = with_definitions(obj(arguments, optional), schema["$defs"])
+        output_schema = with_definitions(obj({"data": ref(response), "http_status": {"const": int(status)}, "etag": ref("ETag")}, optional=() if response in {"Configuration", "Binding", "Triage", "TriageList"} else ("etag",)), schema["$defs"])
+        tools.append({"name": tool_name, "description": ui, "inputSchema": input_schema, "outputSchema": output_schema, "annotations": {"readOnlyHint": effect == "read", "destructiveHint": name in {"startBindingOperation", "cancelRun"}}, "x-http-operation": name})
+        matrix.append([name, method.upper(), suffix or "../services", request or "-", "binary" if name == "downloadArtifact" else response, effect, ui, cli, tool_name])
+    openapi = {"openapi": "3.1.0", "info": {"title": "Proposed ADP L5 API", "version": "1.0.0"}, "servers": [{"url": "https://api.example.org"}], "security": [{"platformAuth": []}], "components": {"securitySchemes": {"platformAuth": {"type": "http", "scheme": "bearer", "description": "Existing gateway identity middleware; verified internal IAM transport is separately enforced for service callers."}}}, "paths": paths}
+    record = {"tenant_id": "example-team", "project_id": "project-example", "source_connection_id": "connection-example", "record_type": "repository_commit", "record_id": "repository-example", "record_revision": "a" * 40}
+    examples = [
+        {"schema": "RecordRef", "valid": True, "value": record},
+        {"schema": "RecordRef", "valid": False, "value": record | {"record_revision": "latest"}},
+        {"schema": "RunInput", "valid": True, "value": {"configuration_revision": 1, "binding_id": "binding-example", "capability": "code_review", "sources": [record]}},
+        {"schema": "RunInput", "valid": False, "value": {"configuration_revision": 1, "binding_id": "binding-example", "capability": "pentest", "sources": [record]}},
+        {"schema": "BindingInput", "valid": False, "value": {"action": "cleanup", "configuration_revision": 1, "binding_id": "binding-example"}},
+        {"schema": "BindingInput", "valid": True, "value": {"action": "cleanup", "configuration_revision": 1, "binding_id": "binding-example", "owned_cleanup_confirmed": True}},
+        {"schema": "Publication", "valid": False, "value": {"publication_id": "publication-example", "result_id": "result-example", "state": "published", "contribution_hash": "0" * 64, "invalidation_watermark": 0}},
+        {"schema": "Cost", "valid": True, "value": {"kind": "unknown", "currency": "USD"}},
+        {"schema": "Cost", "valid": False, "value": {"kind": "unknown", "currency": "USD", "amount": "0"}},
+    ]
+    output = io.StringIO()
+    csv.writer(output, delimiter="\t", lineterminator="\n").writerows(matrix)
+    return {"schemas.json": json.dumps(schema, indent=2) + "\n", "openapi.json": json.dumps(openapi, indent=2) + "\n", "mcp-tools.json": json.dumps(tools, indent=2) + "\n", "examples.json": json.dumps(examples, indent=2) + "\n", "operations.tsv": output.getvalue()}
+
+
+if __name__ == "__main__":
+    for filename, content in artifacts().items():
+        (HOME / filename).write_text(content)

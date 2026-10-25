@@ -1,0 +1,17 @@
+[
+  {"id":"scope-current","kind":"scope","tenant":"example-team","project":"project-example","source_tenant":"example-team","source_project":"project-example","revoked":false,"expected":true},
+  {"id":"scope-foreign-tenant","kind":"scope","tenant":"example-team","project":"project-example","source_tenant":"other-team","source_project":"project-example","revoked":false,"expected":false},
+  {"id":"scope-foreign-project","kind":"scope","tenant":"example-team","project":"project-example","source_tenant":"example-team","source_project":"other-project","revoked":false,"expected":false},
+  {"id":"scope-revoked-history","kind":"scope","tenant":"example-team","project":"project-example","source_tenant":"example-team","source_project":"project-example","revoked":true,"expected":false},
+  {"id":"pinned-source","kind":"pin","admitted_revision":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","materialized_revision":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","expected":true},
+  {"id":"worker-cannot-repin","kind":"pin","admitted_revision":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","materialized_revision":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","expected":false},
+  {"id":"unknown-not-retryable","kind":"retry","state":"outcome_unknown","no_effect_proven":false,"expected":false},
+  {"id":"failed-not-necessarily-retryable","kind":"retry","state":"failed","no_effect_proven":false,"expected":false},
+  {"id":"proven-no-effect-retry","kind":"retry","state":"failed","no_effect_proven":true,"expected":true},
+  {"id":"configuration-refresh","kind":"lifecycle","entity":"Configuration","owner":"configuration_api","states":["draft","needs_input","ready"],"provider_submits":0,"binding_deleted":false},
+  {"id":"setup-before-ready","kind":"lifecycle","entity":"Operation","owner":"setup_worker","states":["accepted","running","waiting","succeeded"],"provider_submits":0,"binding_deleted":false},
+  {"id":"unknown-create-reconciliation","kind":"lifecycle","entity":"Binding","owner":"setup_worker","states":["provisioning","outcome_unknown","ready"],"provider_submits":0,"binding_deleted":false},
+  {"id":"bounded-assessment","kind":"lifecycle","entity":"Run","owner":"execution_worker","states":["admitted","materializing","queued","submitting","running","collecting","succeeded"],"provider_submits":1,"binding_deleted":false},
+  {"id":"publication-recovery","kind":"lifecycle","entity":"Publication","owner":"publication_worker","states":["pending","publishing","retry_wait","publishing","published"],"provider_submits":0,"binding_deleted":false},
+  {"id":"revocation-invalidation","kind":"lifecycle","entity":"Publication","owner":"publication_worker","states":["published","invalidated"],"provider_submits":0,"binding_deleted":false}
+]
