@@ -56,6 +56,12 @@ def test_nonliteral_or_unbounded_paths_are_rejected(path):
         story(file_groups=[{"group": "API", "create": [path]}])
 
 
+@pytest.mark.parametrize("path", ["app/[slug]/page.tsx", "pages/[...slug].tsx", "{{cookiecutter.project}}/main.py", "src/routes/(auth)/+page.svelte"])
+def test_literal_framework_and_template_paths_are_supported(path):
+    node = story(file_groups=[{"group": "Routes", "create": [path]}])
+    assert node.model_dump(mode="json")["file_groups"][0]["create"] == [path]
+
+
 @pytest.mark.parametrize(
     "groups",
     [

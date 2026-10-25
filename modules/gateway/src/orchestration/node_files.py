@@ -11,7 +11,7 @@ def repository_file_path(value: str) -> str:
         value != value.strip()
         or value.startswith("/")
         or any(part in {"", ".", ".."} for part in value.split("/"))
-        or re.search(r"[\\:*?\[\]{}<>\x00-\x1f\x7f]", value)
+        or re.search(r"[\\:*?<>\x00-\x1f\x7f]", value)
     ):
         raise ValueError("file paths must be literal repository-relative paths")
     return value
