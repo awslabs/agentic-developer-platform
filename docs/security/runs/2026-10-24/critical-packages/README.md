@@ -52,3 +52,10 @@ Candidate publication supplies immutable build inputs and a maintained SkyPilot
 release pin. It does not deploy a workload. Raw scans and operational publication
 receipts remain private; public evidence retains artifact hashes and sanitized
 results only.
+
+The 25 October merge validation re-recorded startup facts and bundled-package
+versions from the published immutable SkyPilot image. All 555 SkyPilot Python
+files match the previous locked image; see
+[startup-source-preservation.json](startup-source-preservation.json). The new
+observation preserves historical records and explicitly leaves interpreter CVEs
+outside the library-only scan's scope.

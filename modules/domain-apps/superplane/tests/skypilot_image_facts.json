@@ -1,13 +1,14 @@
 {
   "_comment": [
-    "Current facts re-recorded from the published immutable runtime image and read-only, network-isolated container inspection.",
-    "Registry-independent content reference. Source-derived startup facts are retained after exact equality of all 555 SkyPilot Python files with the prior locked image; see the public preservation summary."
+    "Current facts re-recorded from the published immutable runtime image in read-only, network-isolated containers.",
+    "The release pins a single-platform manifest; image_index_digest retains its historical field name and equals amd64_manifest_digest.",
+    "Source-derived startup facts are retained after exact equality of all 555 SkyPilot Python files with the prior locked image; see the public preservation summary."
   ],
-  "image_reference": "oci-layout:sha256:1c759ad92f46a2db57797d111685e06ed66036e76fc0fe4f454da039907cf6a6",
+  "image_reference": "oci-layout:sha256:d2b7faa6aec4e30aa206aca801d02ab0ba0657c0cca0df5ca36ba90a8b823e32",
   "skypilot_version": "0.12.3",
-  "image_index_digest": "sha256:1c759ad92f46a2db57797d111685e06ed66036e76fc0fe4f454da039907cf6a6",
-  "amd64_manifest_digest": "sha256:48cd7c540362ddd5bfd00951a6ea27e934b022f04f6dbd997a2a79011897942e",
-  "config_blob_digest": "sha256:a2e9f54287f38a5f8eb1437393cc51a5a345db4e1b96572c7b55d27872d58053",
+  "image_index_digest": "sha256:d2b7faa6aec4e30aa206aca801d02ab0ba0657c0cca0df5ca36ba90a8b823e32",
+  "amd64_manifest_digest": "sha256:d2b7faa6aec4e30aa206aca801d02ab0ba0657c0cca0df5ca36ba90a8b823e32",
+  "config_blob_digest": "sha256:b7f3b2649d949d44c9b9aa74d2a72dd19847dc35f630e6133ffad82697e2c5b4",
   "config": {
     "Entrypoint": null,
     "Cmd": [
@@ -79,5 +80,5 @@
     "deploy_flag_enables_consolidation_mode": true,
     "deploy_flag_source": "sky/jobs/utils.py: setup_consolidation_mode_on_startup(deploy)"
   },
-  "derivation_receipt": "docs/security/runs/2026-10-20/runtime-refresh/startup-source-preservation.json"
+  "derivation_receipt": "docs/security/runs/2026-10-24/critical-packages/startup-source-preservation.json"
 }

@@ -18,5 +18,7 @@
   "public_validation_sha256": "b57ae91b6e032d399098d8c80f5cd109335f8e6d0d54602b02ec64d41b786d53",
   "scope": "Candidate artifact publication only; no workload deployment. Operational registry identity and raw receipts remain private.",
   "base_digest": "sha256:1c759ad92f46a2db57797d111685e06ed66036e76fc0fe4f454da039907cf6a6",
-  "maintenance_digest": "sha256:7b3df072a13b928bddbf70d71735fdc8572006442048868914627ebc8e635b68"
+  "maintenance_digest": "sha256:7b3df072a13b928bddbf70d71735fdc8572006442048868914627ebc8e635b68",
+  "reference": "000000000101.dkr.ecr.us-east-1.amazonaws.com/adp-superplane-skypilot@sha256:d2b7faa6aec4e30aa206aca801d02ab0ba0657c0cca0df5ca36ba90a8b823e32",
+  "registry_identity": "Illustrative registry identity only. The repository and content digest are preserved; exact operational provenance remains in the private publication receipt."
 }
