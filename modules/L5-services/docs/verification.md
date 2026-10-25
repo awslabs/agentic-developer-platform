@@ -156,7 +156,12 @@ receipt structure, and MCP read/edit/stale-edit transport examples. They do not
 implement the runtime integrity, authorization or conditional-write handlers;
 the backlog assigns those integration assertions explicitly.
 
-The pinned-tree inventory and public documentation scan also pass. Updated issue
-references and readback receipts identify the corrected immutable design revision
-after publication. The original checkpoint above remains historical evidence;
-these are substantive contract corrections and still require normal design review.
+The pinned-tree inventory, local links, public documentation scan and supplemental
+scan of all 24 L5 artifacts pass. The corrected immutable design revision is
+`89c3ab6046434aa042c67fd0ffade9af4e133f72`. Both epics and all 16 stories now reference
+that revision; all 18 bodies pass draft-format and 8 KiB checks. Acceptance/scenario
+identities and original Validation sections are unchanged. Native child membership,
+Security's parent #8150 and L5's parent #5411 were read back independently.
+[Updated publication receipts](issue-alignment.json) retain before/after body hashes.
+The original checkpoint above remains historical evidence; these are substantive
+contract corrections and still require normal design review.
