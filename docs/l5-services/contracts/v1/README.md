@@ -1,6 +1,6 @@
 # Contract v1
 
-Proposed, not deployed. [Architecture](../../docs/architecture.md) is normative for
+Proposed, not deployed. [Architecture](../../architecture.md) is normative for
 authorization, transitions and concurrency constraints that JSON Schema alone
 cannot express. `catalog.py` generates the strict schemas, OpenAPI 3.1 definition,
 positive/negative fixtures and complete client-operation matrix.
@@ -24,7 +24,7 @@ consume `SetupIntent`, not the public `Operation` status projection. MCP tools
 declare success `outputSchema` envelopes with `data`, `http_status` and the exact
 HTTP `etag` where applicable; clients must preserve the quoted token on edits.
 
-Monitoring follows the [shared timing and observation contract](../../docs/architecture.md#polling-and-assessment-monitoring).
+Monitoring follows the [shared timing and observation contract](../../architecture.md#polling-and-assessment-monitoring).
 New work is published immediately after its SQL commit; normal Security status
 checks use a 600-second SQS delay. `MonitoringPolicy` defaults are resolved into
 `EffectiveMonitoringPolicy` at admission. `ProviderObservation` carries available
@@ -36,8 +36,8 @@ Reproduce from repository root with Python 3.12+ and `jsonschema`, `PyYAML`,
 `openapi-spec-validator` installed in an isolated environment:
 
 ```sh
-python3 modules/L5-services/contracts/v1/catalog.py
-python3 modules/L5-services/contracts/v1/validate.py
+python3 docs/l5-services/contracts/v1/catalog.py
+python3 docs/l5-services/contracts/v1/validate.py
 ```
 
 Generated JSON examples use fictional identities and no provider calls. The check

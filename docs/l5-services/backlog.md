@@ -43,7 +43,8 @@ catalogue, SA15 build/infra/migration-runner glue. Domain changes stay in L5.
 ## SA01 contracts
 
 [Story #8683](https://github.com/aws-e/adp/issues/8683), EC-01; AC-01–03 / SCN-01–03.
-Own this module README, architecture, `contracts/v1/`, audit and mappings. Input:
+Own `docs/l5-services/` (architecture, contract specifications, audit and mappings)
+and the module README pointer. Input:
 Profile/Task/connection contracts and both Security spikes. Output: strict API,
 input/provider/visibility/recovery contracts and executable fixtures. Validate
 unknown fields, cross-scope references, unsupported capabilities and lifecycle
@@ -52,6 +53,9 @@ qualified availability. Dependencies: none; publish contract checkpoint first.
 This PR supplies the architecture portion; normal review acceptance remains open.
 Freeze trigger target, `SourceSnapshot`, `SetupIntent` and MCP response contracts
 together; keep their independent examples in the contract validation command.
+Offline design tests live in `docs/l5-services/contracts/v1/test_contracts.py`.
+The planned handler/compatibility integration tests belong in
+`modules/L5-services/tests/contracts/test_contracts.py`; they remain implementation work.
 
 ## SA02 Product delegation
 
@@ -61,7 +65,7 @@ Own proposed `src/l5_services/product_client.py` and gateway integration in exis
 Input: verified registered service plus stored scoped delegation. Output: filtered
 Product current/revision/source reads and short-lived selected connection sessions.
 Implement the Product-owned pinned-content routes and connector credential boundary
-in [peer contracts](../contracts/v1/peer-contracts.md#pinned-source-content), including
+in [peer contracts](contracts/v1/peer-contracts.md#pinned-source-content), including
 snapshot retention/expiry, bounded streams and the injected L5 work-authorizer.
 Test exact repository/document revision capture and revoke-between-pin/read denial.
 Preserve human behavior/410 expiry; test forged tenant/root-human selectors,
@@ -264,6 +268,9 @@ scoped identity, alarms and disabled-by-default admission. Test L5-only path
 detection and isolated package imports pre-merge; actual queued Lambda invocation,
 recovery across rollback and privilege-expansion rejection are live checks.
 Keep module-owned infra and migrations; do not put domain code in gateway.
+Package the schema artifacts from `docs/l5-services/contracts/v1/` into the L5
+wheel and include consumed-contract changes in build/release selection. Runtime
+uses packaged resources; prose-only changes require documentation checks.
 Grant gateway, worker and relay queue-specific send access; configure zero default
 queue delay, per-message poll delay and one shared minute recovery rule. Verify a
 new run starts without a repair tick, a poll cannot execute early, a lost send is

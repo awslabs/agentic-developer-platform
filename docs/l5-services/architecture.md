@@ -18,7 +18,7 @@ billing engine, replacement nightly scan or implementation of other providers.
 
 | Decision | Choice and reason |
 |---|---|
-| D1 Ownership | `modules/L5-services/`; Python `l5_services`. One domain package prevents gateway/Lambda drift. Shared clients stay in their hosts. |
+| D1 Ownership | Runtime: `modules/L5-services/`, Python `l5_services`; documentation and contract sources: `docs/l5-services/`. One domain package prevents gateway/Lambda drift. Shared clients stay in their hosts. |
 | D2 Hosting | Gateway mounts the installed domain router; orchestration runs in bounded Lambdas. No additional public load balancer or server. |
 | D3 State | L5-owned relational tables in existing PostgreSQL; S3 for large immutable artifacts. Transactional admission needs stronger coupling than existing Task DynamoDB dispatch. |
 | D4 Delivery | Commit SQL work intent, then immediately publish to SQS standard queue. Bounded execution Lambda schedules ten-minute status checks with delayed messages; a shared EventBridge repair sweep recovers missed work. |
@@ -59,8 +59,8 @@ References below are source observations at that revision, not live-state claims
   `24338ad0eb533613df3354bf65e342bd5c12d2b9`, reports source-access failure. Both
   remain open. This run inspected source/reports; it did not independently repeat
   provider execution. Historical grants, targets and spend allowances are not renewed.
-- [Profile design](../../../docs/product-onboarding/design/architecture.md),
-  [Context model](../../../docs/product-context/README.md), and
+- [Profile design](../product-onboarding/design/architecture.md),
+  [Context model](../product-context/README.md), and
   [scope #8148](https://github.com/aws-e/adp/issues/8148) constrain integration.
   Context snapshot schema is not a deployed contribution API.
 
@@ -99,6 +99,12 @@ Package `adp-l5-services` supplies `api`, `models`, `migrations`, `workers`,
 `adapters/security`, `product_client`, and contracts. Gateway supplies database
 session, current principal/scope resolution, broker and artifact adapters through
 explicit protocols, not imports back into checkout-relative `src`.
+
+All L5 design documents, contract specifications, audit evidence and offline
+validators live under `docs/l5-services/`. Module runtime code, infrastructure,
+migrations and implementation tests remain under `modules/L5-services/`. SA15
+packages the versioned schemas from `docs/l5-services/contracts/v1/` into the wheel;
+deployed code reads package resources, never a checkout-relative documentation path.
 
 Workers use the same wheel digest, their own narrowly scoped DB role, and the
 Product API client. Do not give the worker SELECT on Product/Profile tables.
@@ -150,8 +156,8 @@ which explicitly depends on available Context/L5 interfaces rather than whole ep
 
 ## API and client contract
 
-[OpenAPI](../contracts/v1/openapi.json), [strict schemas](../contracts/v1/schemas.json)
-and [the complete operation matrix](../contracts/v1/operations.tsv) are normative
+[OpenAPI](contracts/v1/openapi.json), [strict schemas](contracts/v1/schemas.json)
+and [the complete operation matrix](contracts/v1/operations.tsv) are normative
 alongside this document. All route shapes are proposed. No internal delegation or
 tenant authority can be supplied as a public tool argument.
 
@@ -191,7 +197,7 @@ tenant authority can be supplied as a public tool argument.
   arguments, so tools use `assessment_ref` as a target handle mapped to the
   authorized HTTP run path. Do not weaken that global guard. Tool input includes
   explicit scope selectors, typed `input`, idempotency key and conditional-write
-  metadata; none confers authority. [MCP schemas](../contracts/v1/mcp-tools.json)
+  metadata; none confers authority. [MCP schemas](contracts/v1/mcp-tools.json)
   enumerate every tool and its HTTP mapping. Binary downloads return bounded
   `ArtifactRef` metadata over MCP; use artifact access/download for bytes.
 
@@ -261,7 +267,7 @@ not silently change source/config pins. Client retry of a proven failed-no-effec
 run creates a **new** run with `retry_of`; unknown-submit recovery keeps the original.
 Changing inputs always creates a new explicit assessment.
 
-Setup execution uses the immutable [SetupIntent handoff](../contracts/v1/peer-contracts.md#durable-setup-intent),
+Setup execution uses the immutable [SetupIntent handoff](contracts/v1/peer-contracts.md#durable-setup-intent),
 not `Operation` status. SA04 persists the original request, selected native resource,
 configuration revision, effective binding generation and verified authorization;
 SA06 supplies that intent and current attempt to adapters. Recovery retains the
@@ -358,7 +364,7 @@ than deferring their resolution to Lambda. Source selection resolves a branch/PR
 before submission; admission and the pinned-content interface accept only exact
 revisions. Product's existing Profile/source-selection routes do not serve bytes.
 SA02 implements the proposed Product-owned `source-snapshots` interface defined
-in [peer contracts](../contracts/v1/peer-contracts.md#pinned-source-content), with
+in [peer contracts](contracts/v1/peer-contracts.md#pinned-source-content), with
 connector-owned credentials. For each selected source, capture and hash authorized
 bytes before admission completes or return `422 immutable_source_required`.
 `Admission.source_snapshots` preserves the exact receipts in source order and
@@ -681,10 +687,10 @@ submitted coverage; an independent known-control check is required for live
 qualification. Results survive publication failure and remain readable subject
 to current authorization.
 
-The [contribution schema](../contracts/v1/schemas.json) is an L5 producer envelope,
+The [contribution schema](contracts/v1/schemas.json) is an L5 producer envelope,
 not a replacement for Context's snapshot schema. SA11 and #8149 agree the concrete
 consumer endpoint/receipt before integration; the exact proposed interface is
-in [peer contracts](../contracts/v1/peer-contracts.md). Submit idempotently by
+in [peer contracts](contracts/v1/peer-contracts.md). Submit idempotently by
 `tenant/result/version/destination/schema`, preserve producer/source IDs, scope,
 classification, visibility, candidate status, causal origin and evidence refs.
 The consumer returns durable receipt ID, admitted schema, record IDs and revision;
@@ -753,6 +759,10 @@ and prove an L5-only diff selects backend/worker/migration release paths. SDK pi
 compatibility is tested independently for both packages. Workers can use a
 container artifact if qualified source packaging exceeds ZIP limits; SA15 must
 freeze the selected packaging before rollout, not improvise a runtime download.
+
+Build/release selection includes consumed schema changes under
+`docs/l5-services/contracts/v1/`; documentation checks cover the entire
+`docs/l5-services/` tree. Prose-only changes do not require a runtime rollout.
 V1 preferred worker packaging is a ZIP plus locked dependencies and the shared wheel.
 Keep Security SDK dependencies in the wheel's worker-only `security` extra;
 gateway imports API/core without eagerly importing provider adapters. This avoids

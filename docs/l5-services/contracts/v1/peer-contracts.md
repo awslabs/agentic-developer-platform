@@ -186,7 +186,7 @@ SA15 grants the gateway/worker/relay identities queue-specific send permissions.
 resolved by SA03 and is pinned at admission. `ProviderObservation` is the bounded
 adapter result; `RunMonitoring` is SA06's persisted client projection. Generic
 health/outcome types stay in L5; SA07/SA08 map the AWS statuses documented in
-[the monitoring architecture](../../docs/architecture.md#polling-and-assessment-monitoring).
+[the monitoring architecture](../../architecture.md#polling-and-assessment-monitoring).
 The job's `error` and a failed read's `last_poll_error` are separate facts.
 
 Complete observation snapshots compare stable native job/phase/task identities

@@ -72,9 +72,11 @@ def main():
             assert set(scenario["states"]) <= set(definitions[scenario["entity"]]["properties"]["state"]["enum"])
             assert not scenario["binding_deleted"]
             assert scenario["provider_submits"] == (1 if scenario["entity"] == "Run" else 0)
-    module = HOME.parents[1]
+    documentation = HOME.parents[1]
+    root = documentation.parents[1]
+    module_readme = root / "modules/L5-services/README.md"
     checked_links = 0
-    for document in module.rglob("*.md"):
+    for document in [*documentation.rglob("*.md"), module_readme]:
         for target in re.findall(r"\[[^\]]+\]\(([^)]+)\)", document.read_text()):
             if "://" in target or target.startswith("mailto:"):
                 continue
@@ -91,10 +93,9 @@ def main():
 
     result = unittest.TextTestRunner(verbosity=1).run(unittest.defaultTestLoader.loadTestsFromTestCase(ReviewContractChecks))
     assert result.wasSuccessful(), "Contract review regression examples failed"
-    root = module.parents[1]
     scanner = runpy.run_path(str(root / "scripts/check-public-docs.py"))["findings"]
     checked_files = 0
-    for path in module.rglob("*"):
+    for path in [*documentation.rglob("*"), module_readme]:
         if path.is_file() and "__pycache__" not in path.parts:
             findings = list(scanner(path.read_text()))
             assert not findings, f"Public-data pattern findings in {path}: {findings}"

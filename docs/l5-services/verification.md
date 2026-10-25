@@ -74,8 +74,8 @@ From `/work/repo` (or the checkout root), Python 3.12+:
 ```sh
 python3 -m venv /tmp/l5-design-venv
 /tmp/l5-design-venv/bin/pip install PyYAML jsonschema openapi-spec-validator
-/tmp/l5-design-venv/bin/python modules/L5-services/docs/audit_inventory.py --check
-/tmp/l5-design-venv/bin/python modules/L5-services/contracts/v1/validate.py
+/tmp/l5-design-venv/bin/python docs/l5-services/audit_inventory.py --check
+/tmp/l5-design-venv/bin/python docs/l5-services/contracts/v1/validate.py
 python3 scripts/check-public-docs.py
 git diff --check
 ```
@@ -203,3 +203,26 @@ acceptance/scenario IDs, original Validation sections and the 8 KiB limit. Nativ
 child membership and the #8682 → #8150 → #5411 hierarchy were independently read
 back. Current body hashes and revision are retained in `issue-alignment.json`.
 This checkpoint supersedes the prior design revision; approval remains pending.
+
+## Documentation location — 2026-10-25
+
+All 24 design artifacts now live under `docs/l5-services/`, including the
+architecture, backlog, contract specifications, audit inventories and offline
+validation tools. `modules/L5-services/README.md` is a short entry-point link;
+runtime implementation, infrastructure, migrations and integration tests remain
+module-owned. Schema packaging and consumed-contract build selectors now reference
+the documentation folder as their versioned source.
+
+Relative links, repository-root discovery and reproduction commands were updated.
+The existing contract payloads, examples and pinned inventory data are unchanged.
+Validation from the new paths passes: 74 schemas, 29 operations, nine schema
+fixtures, 15 specification scenarios, 15 regression checks and 43 local links.
+Inventory regeneration also matches. The repository public-document checker now
+covers this folder; the supplemental scan covers all 24 design artifacts plus the
+module entry point.
+
+Both epics and all 16 stories will reference the relocated files at the published
+revision. Acceptance/scenario IDs and acceptance text remain stable. SA01's three
+planned runtime integration-test selectors move into the module's `tests/contracts`
+directory; all other Validation content is preserved. Publication readback and
+native hierarchy checks are retained in `issue-alignment.json` after publication.
