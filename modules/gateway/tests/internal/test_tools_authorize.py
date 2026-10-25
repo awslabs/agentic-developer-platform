@@ -37,6 +37,8 @@ from src.shared.models.organization import User
 from src.shared.models.tool_entitlement import ToolEntitlement
 from src.shared.schemas.auth import TokenContext
 from src.shared.schemas.budget import DenyReason
+from tests.internal.test_tools_dynamic_catalogue import deployed
+from tests.internal.test_tools_jira import dispatch
 
 HUMAN = "00000000-0000-4000-8000-000000000001"
 BODY = {"schema_version": "1.0", "tool": "websearch___search", "arguments": {"query": "example"}}
@@ -570,7 +572,8 @@ def test_vendor_decision_never_selects_another_owners_connection(decision_api, m
     client.app.state.tool_activity_recorder.assert_not_called()
 
 
-def test_github_decision_signs_current_owned_provider_observation(decision_api, monkeypatch):
+@pytest.mark.parametrize("app_grant", [False, True])
+def test_github_decision_signs_current_owned_provider_observation(decision_api, monkeypatch, app_grant):
     from src.internal import github_oauth
 
     client, _, _, policy, budget, db = decision_api
@@ -593,7 +596,7 @@ def test_github_decision_signs_current_owned_provider_observation(decision_api, 
         domain_app_id=None,
         agent_consent=True,
         secret_arn="agentcore-identity:adp-tools-dev-oauth-user:github",
-        scopes={"oauth_scopes": ["read:user"]},
+        scopes={"github_app_grant": {"schema_version": 1, "repository_access": False}} if app_grant else {"oauth_scopes": ["read:user"]},
         expires_at=None,
     )
     selected.return_value = (credential, object(), binding)
@@ -606,6 +609,7 @@ def test_github_decision_signs_current_owned_provider_observation(decision_api, 
     assert result.status_code == 200, result.text
     assert result.json()["connection_id"] == "owned-id"
     assert result.json()["github_connection"] == binding
+    assert result.json()["connection_scopes"] == ["read:user"]
     selected.assert_awaited_once_with(db, user_id=HUMAN, tenant_id="tenant-one")
     budget.assert_awaited_once()
 
@@ -1913,3 +1917,240 @@ def test_listing_under_the_default_posture_describes_entitled_tools_from_the_dep
     assert [tool["name"] for tool in listing.json()["tools"]] == ["websearch___search"]
     policy.update({"consent_mode": "default", "opted_out_tools": ["websearch.search"]})
     assert client.post("/internal/v1/tools/authorize", json={"schema_version": "1.0", "action": "list"}, headers=HEADERS).json()["tools"] == []
+
+
+def test_atlassian_named_reads_require_current_owned_site_for_list_and_call(decision_api, monkeypatch):
+    from src.internal import tool_adapter_authority as adapter_authority
+
+    client, _, _, policy, _, _ = decision_api
+    aliases = ("search_jira", "get_jira_issue", "search_confluence", "get_confluence_page")
+    names = {"atlassian___" + alias for alias in aliases}
+    for alias in aliases:
+        permission = "atlassian." + alias
+        policy["allowed_tools"].append(permission)
+        policy["consented_tools"].append(permission)
+        policy["tool_max_cost_usd"][permission] = "0.05"
+    monkeypatch.setenv("ADP_TOOLS_ATLASSIAN_MEDIATOR_ENABLED", "true")
+    monkeypatch.setattr(
+        routes,
+        "gateway_catalogue",
+        lambda: {
+            "tools": [
+                {
+                    "name": "atlassian." + alias,
+                    "connector": "atlassian",
+                    "description": alias,
+                    "inputSchema": {"type": "object", "properties": {"cloudId": {"type": "string"}}},
+                }
+                for alias in aliases
+            ],
+        },
+    )
+    connection = {"id": "owner-connection", "revision": "revision-1", "site_id": "site-one"}
+    scopes = ["search:jira:agent-interface", "read:jira:agent-interface", "search:confluence:agent-interface", "read:confluence:agent-interface"]
+    current = AsyncMock(return_value=(connection, scopes))
+    monkeypatch.setattr(adapter_authority, "current_atlassian_read", current)
+    listing = client.post("/internal/v1/tools/authorize", json={"schema_version": "1.0", "action": "list"}, headers=HEADERS)
+    assert listing.status_code == 200, listing.text
+    assert {entry["name"] for entry in listing.json()["tools"]} == names
+    call = client.post(
+        "/internal/v1/tools/authorize",
+        json={
+            "schema_version": "1.0",
+            "tool": "atlassian___get_jira_issue",
+            "arguments": {"cloudId": "site-one"},
+        },
+        headers=HEADERS,
+    )
+    assert call.status_code == 200, call.text
+    assert call.json()["atlassian_connection"] == connection
+    assert call.json()["connection_id"] == connection["id"]
+    assert call.json()["connection_scopes"] == scopes
+    current.side_effect = HTTPException(403, "connection_changed")
+    denied = client.post(
+        "/internal/v1/tools/authorize",
+        json={
+            "schema_version": "1.0",
+            "tool": "atlassian___get_jira_issue",
+            "arguments": {"cloudId": "other-site"},
+        },
+        headers=HEADERS,
+    )
+    assert denied.status_code == 403
+    refreshed_listing = client.post("/internal/v1/tools/authorize", json={"schema_version": "1.0", "action": "list"}, headers=HEADERS)
+    assert refreshed_listing.status_code == 200
+    assert refreshed_listing.json()["tools"] == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("dispatch")
+async def test_mixed_catalogue_preserves_owned_legacy_jira_authorization_and_read(decision_api, request, monkeypatch):
+    import copy
+    import hashlib
+    import time
+
+    from src.internal import jira_oauth, tool_adapter_authority, tools_jira
+    from src.internal import tools_dynamic_catalogue as dynamic
+    from tests.internal import test_tools_jira as legacy_fixtures
+    from tests.internal.test_tools_dynamic_catalogue import GATEWAY_ID, TARGET_ID
+
+    client, _, _, policy, budget, db = decision_api
+    state = request.getfixturevalue(deployed.__name__)
+    legacy = request.getfixturevalue(dispatch.__name__)
+    endpoint = "https://fixture.execute-api.us-east-1.amazonaws.com/dev/internal/v1/tools/"
+    jira_target = copy.deepcopy(state.target)
+    jira_target.update(targetId="fixture-jira", name="jira")
+    jira_target["targetConfiguration"]["mcp"]["mcpServer"]["endpoint"] = endpoint + "jira/mcp"
+    static_target = copy.deepcopy(state.target)
+    static_target.update(targetId="fixture-static", name="websearch")
+    static_target["targetConfiguration"] = {
+        "mcp": {
+            "lambda": {
+                "toolSchema": {
+                    "inlinePayload": [
+                        {"name": "search", "description": "Static search", "inputSchema": {"type": "object"}},
+                    ]
+                }
+            }
+        },
+    }
+    state.target["name"] = "atlassian"
+    state.target["targetConfiguration"]["mcp"]["mcpServer"]["endpoint"] = endpoint + "atlassian/mcp"
+    targets = {TARGET_ID: state.target, "fixture-jira": jira_target, "fixture-static": static_target}
+    original_paginator = state.control.get_paginator
+    monkeypatch.setattr(state.control, "get_gateway_target", lambda **kwargs: copy.deepcopy(targets[kwargs["targetId"]]))
+    monkeypatch.setattr(
+        state.control,
+        "get_paginator",
+        lambda operation: SimpleNamespace(
+            paginate=lambda **kwargs: [{"items": [{"targetId": target_id, "status": "READY"} for target_id in targets]}]
+        )
+        if operation == "list_gateway_targets"
+        else original_paginator(operation),
+    )
+    monkeypatch.setattr(dynamic.time, "time", lambda: time.time_ns() / 1_000_000_000)
+    for namespace, target_id in (("jira", "fixture-jira"), ("atlassian", TARGET_ID)):
+        prefix = "ADP_TOOLS_" + namespace.upper()
+        for suffix, value in {
+            "MEDIATOR_ENABLED": "true",
+            "SOURCE_REVISION": "a" * 40,
+            "MEDIATOR_URL": endpoint + namespace + "/mcp",
+            "GATEWAY_ID": GATEWAY_ID,
+            "TARGET_ID": target_id,
+        }.items():
+            monkeypatch.setenv(prefix + "_" + suffix, value)
+    aliases = ("search_jira", "get_jira_issue", "search_confluence", "get_confluence_page")
+    schema = {"type": "object", "properties": {"cloudId": {"type": "string"}}}
+    atl_tools = [{"name": alias, "description": alias, "inputSchema": schema} for alias in aliases]
+    monkeypatch.setenv("ADP_TOOLS_ATLASSIAN_READS_SHA256", hashlib.sha256(dynamic.canonical(atl_tools)).hexdigest())
+    now = int(time.time_ns() / 1_000_000_000)
+    dynamic.publish_catalogue(
+        binding=dynamic.target_binding(GATEWAY_ID, jira_target, state.gateway),
+        tools=tools_jira.TOOLS,
+        client=state.store,
+        table_name="fixture-authority",
+        now=now,
+    )
+    monkeypatch.setattr(routes, "gateway_catalogue", tools_catalogue.gateway_catalogue)
+    monkeypatch.setattr(routes, "get_settings", lambda: SimpleNamespace(oauth_workload_name="adp-tools-dev-oauth-user"))
+    context = SimpleNamespace(account_type="human", auth_source="jwt", org_id="tenant-one", user_id=HUMAN)
+    owner = SimpleNamespace(id=HUMAN, team_id="team-one", user_kind="human", is_shadow=False)
+    monkeypatch.setattr(routes, "authenticate_human", AsyncMock(return_value=(context, owner, "team-one")))
+    permission = "jira.get_issue"
+    policy["allowed_tools"].append(permission)
+    policy["consented_tools"].append(permission)
+    policy["tool_max_cost_usd"][permission] = "0.05"
+    policy["catalog"] = [{"name": "websearch___search", "description": "Static search", "inputSchema": {"type": "object"}}]
+    connection = {"connection_id": "owned-connection", "revision": "revision-one", "account_id": "account-one", "resources_sha256": "a" * 64}
+    credential = owned_connector(
+        provider="atlassian",
+        id="owned-connection",
+        org_id="tenant-one",
+        user_id=HUMAN,
+        scopes=["read:jira-work", "read:me", "offline_access"],
+    )
+    selected = AsyncMock(return_value=(credential, object(), connection))
+    monkeypatch.setattr(jira_oauth, "selected_jira_connection", selected)
+    atlassian = AsyncMock(side_effect=HTTPException(403, "connection_changed"))
+    monkeypatch.setattr(tool_adapter_authority, "current_atlassian_read", atlassian)
+    headers = {"x-adp-user-authorization": "Bearer synthetic-owner-jwt"}
+
+    def authorize_jira():
+        db.scalar.side_effect = [credential]
+        response = client.post(
+            "/internal/v1/tools/authorize",
+            json={
+                "schema_version": "1.0",
+                "tool": "jira___get_issue",
+                "arguments": {
+                    "cloudId": legacy_fixtures.SITE.cloud_id,
+                    "issueIdOrKey": "EXAMPLE-1",
+                },
+            },
+            headers=headers,
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["jira_connection"] == connection
+        assert response.json()["connection_id"] == legacy_fixtures.CLAIMS["connection_id"]
+        return response.json()
+
+    tools_catalogue.invalidate_catalogue_cache()
+    try:
+        initial = tools_catalogue.gateway_catalogue()
+        assert [tool["name"] for tool in initial["tools"]] == ["jira.get_issue", "websearch.search"]
+        original = authorize_jira()
+        dynamic.publish_catalogue(
+            binding=dynamic.target_binding(GATEWAY_ID, state.target, state.gateway),
+            tools=atl_tools,
+            client=state.store,
+            table_name="fixture-authority",
+            now=now,
+        )
+        mixed = tools_catalogue.gateway_catalogue()
+        assert [tool["name"] for tool in mixed["tools"]] == sorted(
+            ["jira.get_issue", "websearch.search", *("atlassian." + alias for alias in aliases)]
+        )
+        assert {entry["name"]: entry["discovery_status"] for entry in mixed["connectors"] if entry["dynamic"]} == {
+            "atlassian": "ready",
+            "jira": "ready",
+        }
+        denied_listing = client.post("/internal/v1/tools/authorize", json={"schema_version": "1.0", "action": "list"}, headers=headers)
+        assert denied_listing.status_code == 200, denied_listing.text
+        assert {tool["name"] for tool in denied_listing.json()["tools"]} == {"jira___get_issue", "websearch___search"}
+        for alias in aliases:
+            permission = "atlassian." + alias
+            policy["allowed_tools"].append(permission)
+            policy["consented_tools"].append(permission)
+            policy["tool_max_cost_usd"][permission] = "0.05"
+        atlassian.side_effect = None
+        atlassian.return_value = (
+            {"id": "atlassian-only", "revision": "revision-2", "site_id": "site-2"},
+            [
+                "read:jira:agent-interface",
+                "search:jira:agent-interface",
+                "read:confluence:agent-interface",
+                "search:confluence:agent-interface",
+            ],
+        )
+        listing = client.post("/internal/v1/tools/authorize", json={"schema_version": "1.0", "action": "list"}, headers=headers)
+        assert listing.status_code == 200, listing.text
+        assert {tool["name"] for tool in listing.json()["tools"]} == {
+            "jira___get_issue",
+            "websearch___search",
+            *("atlassian___" + alias for alias in aliases),
+        }
+        retained = authorize_jira()
+        for key in ("jira_connection", "connection_id", "connection_scopes", "allowed"):
+            assert retained[key] == original[key]
+        legacy_result = await tools_jira.serve(legacy_fixtures.PACKET, SimpleNamespace())
+        assert json.loads(legacy_result.body)["result"]["content"] == [
+            {
+                "type": "text",
+                "text": json.dumps(legacy[3].return_value),
+            }
+        ]
+        assert legacy[0].await_count == legacy[3].await_count == 1
+        selected.assert_awaited()
+        budget.assert_awaited()
+    finally:
+        tools_catalogue.invalidate_catalogue_cache()

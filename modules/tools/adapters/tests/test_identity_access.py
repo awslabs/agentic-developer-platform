@@ -160,3 +160,68 @@ def test_invalid_grant_requires_reconnect_without_returning_a_token(monkeypatch,
     assert refused.value.status_code == 503
     assert refused.value.detail == {"error": "identity_unavailable"}
     assert "private" not in str(refused.value.detail)
+
+
+@pytest.mark.parametrize(
+    "connector,scopes",
+    [
+        ("github", ["read:user"]),
+        ("github", []),
+        ("jira", ["read:me", "read:jira-work"]),
+        ("slack", ["users:read", "chat:write"]),
+    ],
+)
+def test_legacy_identity_retrieves_only_core_admitted_grant(monkeypatch, release, binding, connector, scopes):
+    configured = configuration(release)
+    configured = configured.model_copy(
+        update={
+            "observation": configured.observation.model_copy(
+                update={"legacy_identity_workload": "adp-tools-dev-oauth-user"}
+            )
+        }
+    )
+    original = tool_admission(binding)
+    identity = original.identity.model_copy(
+        update={
+            "workload": "adp-tools-dev-oauth-user",
+            "provider": f"adp-tools-dev-{'atlassian' if connector == 'jira' else connector}-user",
+        }
+    )
+    legacy = {
+        "provider_account_id": "17",
+        "observed_scopes": scopes,
+        "app_id": "5" if connector == "github" and not scopes else None,
+        "resources_sha256": "a" * 64 if connector == "github" and not scopes else None,
+    }
+    admission = Admission.model_validate(
+        {
+            **original.model_dump(),
+            "connector": connector,
+            "operation": "get_user" if connector != "jira" else "get_issue",
+            "identity": identity.model_dump(),
+            "context": {
+                **original.context.model_dump(),
+                "site_id": "site-1" if connector == "jira" else None,
+                "scopes": scopes,
+                "legacy": legacy,
+            },
+        }
+    )
+    identity_client = MagicMock()
+    identity_client.get_workload_access_token_for_user_id.return_value = {"workloadAccessToken": "fixture-workload"}
+    identity_client.get_resource_oauth2_token.return_value = {"accessToken": "fixture-user-token"}
+    monkeypatch.setattr(identity_access.boto3, "client", lambda *args, **kwargs: identity_client)
+    assert asyncio.run(identity_access.retrieve_access_token(admission, configured)) == "fixture-user-token"
+    assert identity_client.get_workload_access_token_for_user_id.call_args.kwargs == {
+        "workloadName": "adp-tools-dev-oauth-user",
+        "userId": "alice",
+    }
+    resource_call = identity_client.get_resource_oauth2_token.call_args.kwargs
+    assert resource_call["resourceCredentialProviderName"] == identity.provider
+    assert resource_call["scopes"] == scopes
+    assert "resources" not in resource_call
+    invalid = admission.model_copy(update={"identity": identity.model_copy(update={"provider": "another-provider"})})
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(identity_access.retrieve_access_token(invalid, configured))
+    assert error.value.status_code == 403
+    assert identity_client.get_resource_oauth2_token.call_count == 1

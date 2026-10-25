@@ -920,3 +920,137 @@ def test_expired_private_execution_cannot_recover_from_generic_receipt_or_downlo
     with pytest.raises(HTTPException, match="private_credential_delivery_required"):
         store.result_chunk(expired, 0, 128)
     assert synthetic_value not in str(receipt)
+
+
+def test_atlassian_read_claim_carries_exact_owner_site_payload_and_release(monkeypatch):
+    monkeypatch.setenv("ADP_TOOLS_AGENTCORE_URL", "https://tools.gateway.bedrock-agentcore.us-east-1.amazonaws.com/mcp")
+    monkeypatch.setenv("ADP_TOOLS_FACADE_ROLE_ARN", "arn:aws:iam::123456789012:role/example-facade")
+    monkeypatch.setenv("ADP_TOOLS_ASSERTION_KEY_ARN", "arn:aws:kms:us-east-1:123456789012:key/example")
+    monkeypatch.setenv("AWS_REGION", "us-east-1")
+    release = {"contract_version": "1.0", "source_revision": "a" * 40, "image_digest": "sha256:" + "b" * 64,
+               "group": "tool-connectors", "group_generation": 1, "backend_generation": 1}
+    monkeypatch.setenv("ADP_TOOL_ADAPTER_RELEASE", json.dumps(release))
+    signed = []
+
+    def sign(**kwargs):
+        signed.append(json.loads(kwargs["Message"]))
+        return {"Signature": b"synthetic-signature"}
+
+    monkeypatch.setattr(server.boto3, "client", lambda service, region_name, config: SimpleNamespace(sign=sign))
+    monkeypatch.setattr(server, "signed_headers", lambda *args: {})
+
+    class Client:
+        def __init__(self, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def post(self, url, content, headers):
+            packet = json.loads(content)
+            return httpx.Response(200, json={"jsonrpc": "2.0", "id": packet["id"],
+                                             "result": {"structuredContent": {"id": "JIRA-ISSUE-42"}}},
+                                  request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(server.httpx, "AsyncClient", Client)
+    decision = FakeGateway().decision({"authorization": BEARER["Authorization"]})
+    connection = {"id": "connection-alice", "revision": "revision-one", "site_id": "site-one"}
+    decision.update(connection_scopes=["read:jira:agent-interface"], connection_id=connection["id"],
+                    atlassian_connection=connection)
+    arguments = {"cloudId": "site-one", "id": "fixture-id"}
+    result = asyncio.run(server.AgentCoreClient().invoke("atlassian___get_jira_issue", arguments,
+                                                         server.Decision.model_validate(decision)))
+    assert result["result"]["structuredContent"]["id"] == "JIRA-ISSUE-42"
+    assert len(signed) == 1
+    claim = signed[0]
+    assert claim["tool"] == "atlassian___get_jira_issue" and claim["connection"] == connection
+    assert (claim["audience"], claim["purpose"], claim["connector"]) == (
+        "tool-adapters:authorize", "tool_call", "atlassian"
+    )
+    assert claim["binding"] == {
+        "operation_id": str(claim["rpc_id"]), "receipt_id": claim["receipt_id"],
+        "payload_sha256": hashlib.sha256(server.canonical(arguments)).hexdigest(), "release": release,
+    }
+
+    for changed in (
+        {**decision, "connection_id": "connection-other"},
+        {**decision, "atlassian_connection": {**connection, "revision": ""}},
+        {**decision, "atlassian_connection": {**connection, "unverified": "value"}},
+    ):
+        with pytest.raises(ValueError, match="Atlassian connection required"):
+            asyncio.run(server.AgentCoreClient().invoke(
+                "atlassian___get_jira_issue", arguments, server.Decision.model_validate(changed)
+            ))
+    assert len(signed) == 1
+
+
+@pytest.mark.parametrize("connector,operation,arguments", [
+    ("github", "get_user", {}),
+    ("jira", "get_issue", {"cloudId": "site-one", "issueIdOrKey": "EX-1"}),
+    ("slack", "get_user", {"user": "U12345678"}),
+    ("slack", "post_message", {"channel": "C12345678", "text": "fixture", "run_marker": "marker-one"}),
+])
+def test_legacy_adapter_claim_is_signed_only_with_owned_connection(monkeypatch, connector, operation, arguments):
+    monkeypatch.setenv("ADP_TOOLS_AGENTCORE_URL", "https://tools.gateway.bedrock-agentcore.us-east-1.amazonaws.com/mcp")
+    monkeypatch.setenv("ADP_TOOLS_FACADE_ROLE_ARN", "arn:aws:iam::123456789012:role/example-facade")
+    monkeypatch.setenv("ADP_TOOLS_ASSERTION_KEY_ARN", "arn:aws:kms:us-east-1:123456789012:key/example")
+    monkeypatch.setenv("AWS_REGION", "us-east-1")
+    release = {"contract_version": "1.0", "source_revision": "a" * 40, "image_digest": "sha256:" + "b" * 64,
+               "group": "tool-connectors", "group_generation": 1, "backend_generation": 1}
+    monkeypatch.setenv("ADP_TOOL_ADAPTER_RELEASE", json.dumps(release))
+    monkeypatch.setenv("ADP_TOOL_ADAPTER_LEGACY_ENABLED", "true")
+    signed = []
+
+    def sign(**kwargs):
+        signed.append(json.loads(kwargs["Message"]))
+        return {"Signature": b"fixture-signature"}
+
+    monkeypatch.setattr(server.boto3, "client", lambda service, region_name, config: SimpleNamespace(sign=sign))
+    monkeypatch.setattr(server, "signed_headers", lambda *args: {})
+
+    class Client:
+        def __init__(self, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def post(self, url, content, headers):
+            packet = json.loads(content)
+            return httpx.Response(200, json={"jsonrpc": "2.0", "id": packet["id"], "result": {"fixture": "ok"}},
+                                  request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(server.httpx, "AsyncClient", Client)
+    decision = FakeGateway().decision({"authorization": BEARER["Authorization"]})
+    connection = {"connection_id": "connection-alice", "revision": "revision-one", "account_id": "account-one"}
+    decision.update(
+        connection_id=connection["connection_id"],
+        connection_scopes=["read:user", "read:jira-work", "users:read", "chat:write"],
+        **{connector + "_connection": connection},
+    )
+    tool = f"{connector}___{operation}"
+    result = asyncio.run(server.AgentCoreClient().invoke(tool, arguments, server.Decision.model_validate(decision)))
+    assert result["result"] == {"fixture": "ok"}
+    claim = signed[-1]
+    assert claim["connector"] == connector and claim["connection"] == connection
+    assert claim["binding"]["receipt_id"] == claim["receipt_id"]
+    assert claim["binding"]["payload_sha256"] == hashlib.sha256(server.canonical(arguments)).hexdigest()
+    assert claim["binding"]["release"] == release
+    if connector == "jira":
+        assert claim["site_id"] == arguments["cloudId"]
+    if operation == "post_message":
+        assert claim["run_marker"] == arguments["run_marker"]
+    for forged in ({**decision, "connection_id": "foreign"},
+                   {**decision, connector + "_connection": {**connection, "revision": ""}}):
+        with pytest.raises(ValueError, match="Legacy connection required"):
+            asyncio.run(server.AgentCoreClient().invoke(tool, arguments, server.Decision.model_validate(forged)))
+    assert len(signed) == 1
+    monkeypatch.delenv("ADP_TOOL_ADAPTER_LEGACY_ENABLED")
+    asyncio.run(server.AgentCoreClient().invoke(tool, arguments, server.Decision.model_validate(decision)))
+    assert signed[-1].get("binding") is None

@@ -69,7 +69,7 @@ def require_transport(request: Request, *, namespace="knowledge") -> None:
 
 
 def current_binding(*, metadata_only=False, namespace="knowledge") -> dict:
-    if namespace not in {"knowledge", "github", "jira", "slack"}:
+    if namespace not in {"knowledge", "github", "jira", "slack", "atlassian"}:
         raise ValueError("unsupported private target")
     prefix = f"ADP_TOOLS_{namespace.upper()}"
     gateway_id = os.environ.get(prefix + "_GATEWAY_ID", "")

@@ -12,7 +12,9 @@ from adp_tools.adapter_contracts import ObserveRequest, contract_metadata
 from fastapi import FastAPI, Request
 from starlette.responses import JSONResponse
 
+from tool_adapters.atlassian_route import atlassian_mcp
 from tool_adapters.config import AdapterConfiguration, ConfigurationError, load_configuration
+from tool_adapters.legacy_route import legacy_mcp
 from tool_adapters.observation import observe
 
 
@@ -51,6 +53,25 @@ def create_app(configuration: AdapterConfiguration | None = None, *, source_revi
         async def observe_route(body: ObserveRequest, request: Request):
             result = await observe(body, request, configuration)
             return JSONResponse(result.model_dump(mode="json"), headers={"Cache-Control": "no-store"})
+
+        if (
+            configuration.observation.legacy_identity_workload is not None
+            and os.environ.get("ADP_TOOL_ADAPTER_LEGACY_ENABLED") == "true"
+        ):
+            for connector in ("github", "slack", "jira"):
+
+                def register_legacy(name):
+                    @app.post(f"/internal/v1/tools/{name}/mcp")
+                    async def legacy_route(request: Request):
+                        return await legacy_mcp(request, configuration, name)
+
+                register_legacy(connector)
+
+        if configuration.observation.read_schemas is not None:
+
+            @app.post("/internal/v1/tools/atlassian/mcp")
+            async def reads_route(request: Request):
+                return await atlassian_mcp(request, configuration)
 
     @app.api_route("/internal/{path:path}", methods=["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"])
     async def refused(path: str):

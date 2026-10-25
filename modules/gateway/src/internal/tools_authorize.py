@@ -503,6 +503,7 @@ async def tools_authorize(
     entitlements = {}
     current_connection_scopes = {}
     jira_connection = None
+    atlassian_connection = None
     github_connection = None
     slack_connection = None
     slack_post_ready = False
@@ -546,6 +547,9 @@ async def tools_authorize(
             if ceiling < MEMORY_ESTIMATE_USD:
                 return None, "tool_cost_ceiling_exceeded"
             ceiling = MEMORY_ESTIMATE_USD
+        if tool.startswith("atlassian___"):
+            if tool not in current_connection_scopes:
+                return None, "scope_not_granted"
         if tool.split("___", 1)[0] in {"github", "jira", "slack"}:
             if tool in current_connection_scopes:
                 scopes = current_connection_scopes[tool]
@@ -585,6 +589,31 @@ async def tools_authorize(
         except HTTPException as exc:
             if exc.status_code != 403:
                 raise
+    if os.environ.get("ADP_TOOLS_ATLASSIAN_MEDIATOR_ENABLED") == "true" and (
+        body.action == "list" or body.tool and body.tool.startswith("atlassian___")
+    ):
+        from src.internal.tool_adapter_authority import current_atlassian_read
+
+        aliases = ("search_jira", "get_jira_issue", "search_confluence", "get_confluence_page")
+        for operation in aliases if body.action == "list" else (body.tool.split("___", 1)[1],):
+            try:
+                selected, scopes = await current_atlassian_read(
+                    db,
+                    tenant_id=tenant_id,
+                    owner_id=human_id,
+                    operation=operation,
+                )
+                current_connection_scopes["atlassian___" + operation] = scopes
+                atlassian_connection = selected
+            except HTTPException as exc:
+                if exc.status_code != 403:
+                    raise
+    if (
+        body.action == "call"
+        and body.tool.startswith("atlassian___")
+        and (atlassian_connection is None or body.tool not in current_connection_scopes)
+    ):
+        raise HTTPException(403, "atlassian_connection_unqualified")
     if os.environ.get("ADP_TOOLS_JIRA_MEDIATOR_ENABLED") == "true" and bearer and (body.action == "list" or body.tool == "jira___get_issue"):
         from src.internal.jira_oauth import selected_jira_connection
 
@@ -601,7 +630,11 @@ async def tools_authorize(
 
         try:
             github_credential, _, github_connection = await selected_github_connection(db, user_id=human_id, tenant_id=tenant_id)
-            current_connection_scopes["github___get_user"] = github_credential.scopes["oauth_scopes"]
+            from src.internal.github_oauth import is_github_app_grant
+
+            current_connection_scopes["github___get_user"] = (
+                ["read:user"] if is_github_app_grant(github_credential.scopes) else github_credential.scopes["oauth_scopes"]
+            )
         except HTTPException as exc:
             if exc.status_code != 403:
                 raise
@@ -675,11 +708,13 @@ async def tools_authorize(
         if body.tool == "github___get_user"
         else jira_connection
         if body.tool == "jira___get_issue"
+        else atlassian_connection
+        if body.tool and body.tool.startswith("atlassian___")
         else slack_connection
         if body.tool in {"slack___get_user", "slack___post_message"}
         else None
     )
-    connection_id = connection["connection_id"] if connection and body.action == "call" else None
+    connection_id = connection.get("connection_id", connection.get("id")) if connection and body.action == "call" else None
     if body.action == "list":
         catalog = policy.get("catalog", [])
         if not isinstance(catalog, list) or len(catalog) > 64:
@@ -691,12 +726,12 @@ async def tools_authorize(
             entry
             for entry in catalog
             if not isinstance(entry, dict)
-            or not str(entry.get("name", "")).startswith(("knowledge___", "credentials___", "github___", "jira___", "slack___"))
+            or not str(entry.get("name", "")).startswith(("knowledge___", "credentials___", "github___", "jira___", "slack___", "atlassian___"))
         ]
         catalog.extend(
             {"name": entry["name"].replace(".", "___", 1), "description": entry["description"], "inputSchema": entry["inputSchema"]}
             for entry in catalogue["tools"]
-            if entry.get("connector") in {"knowledge", "credentials", "github", "jira", "slack"}
+            if entry.get("connector") in {"knowledge", "credentials", "github", "jira", "slack", "atlassian"}
         )
         if effective.consent_mode == MODE_DEFAULT:
             # #8387: tools the tenant entitles without an admin per-user snapshot are described
@@ -721,7 +756,8 @@ async def tools_authorize(
         listing = [
             tool.model_dump(by_alias=True)
             for tool in tools
-            if (not tool.name.startswith("jira___") or jira_connection is not None)
+            if (not tool.name.startswith("atlassian___") or tool.name in current_connection_scopes)
+            and (not tool.name.startswith("jira___") or jira_connection is not None)
             and (not tool.name.startswith("github___") or github_connection is not None)
             and (
                 not tool.name.startswith("slack___")
@@ -791,6 +827,7 @@ async def tools_authorize(
         "connection_id": connection_id,
         "github_connection": github_connection if body.tool == "github___get_user" else None,
         "slack_connection": slack_connection if body.tool in {"slack___get_user", "slack___post_message"} else None,
+        "atlassian_connection": atlassian_connection if body.tool and body.tool.startswith("atlassian___") else None,
     }
     if body.tool == "jira___get_issue":
         decision["jira_connection"] = jira_connection

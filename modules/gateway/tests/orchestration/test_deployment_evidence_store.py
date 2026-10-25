@@ -242,6 +242,8 @@ def test_adapter_producer_signed_store_and_core_schema_roundtrip(tmp_path, monke
     payload, digest, reference = store.read(**expected)
     schema = ReleaseArtifact if kind == "release" else WorkflowContext
     parsed = schema.model_validate_json(payload)
+    if kind == "release":
+        assert parsed.compatibility == document["compatibility"]
     assert parsed.resource_id == "example-cluster/adp-tools"
     if kind == "release":
         assert parsed.compatibility == release["compatibility"]

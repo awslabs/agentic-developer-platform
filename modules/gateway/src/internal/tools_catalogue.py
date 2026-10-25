@@ -68,7 +68,7 @@ def openapi_tool_schema(path: dict, action: dict) -> dict | None:
 # The façade asks the gateway to authorize every tool listing and every tool call, and each
 # authorization rebuilt the catalogue, so ~1 s of every Dev Box tool step was spent here
 # (#8223 Dev Box tool latency). Targets change only on a tools deploy, so one process keeps
-# the last good read for a short while; a failed read is never kept.
+# the last good static read for a short while; a failed read is never kept.
 CATALOGUE_TTL_SECONDS = 120
 _catalogue_cache: dict[str, tuple[float, dict]] = {}
 
@@ -78,17 +78,80 @@ def invalidate_catalogue_cache() -> None:
 
 
 def gateway_catalogue() -> dict:
-    """Read tools from the configured gateway's control-plane target schemas (cached briefly per process)."""
+    """Cache static target schemas, but require current provenance for dynamic tools."""
     role = os.environ.get("ADP_TOOLS_GATEWAY_ROLE_ARN")
     if not role:
         raise HTTPException(503, "tool catalogue unavailable")
     cached = _catalogue_cache.get(role)
     now = time.monotonic()
     if cached is not None and now - cached[0] < CATALOGUE_TTL_SECONDS:
-        return copy.deepcopy(cached[1])
-    catalogue = _read_gateway_catalogue(role)
-    _catalogue_cache[role] = (now, copy.deepcopy(catalogue))
-    return catalogue
+        catalogue = cached[1]
+    else:
+        catalogue = _read_gateway_catalogue(role)
+        _catalogue_cache[role] = (now, copy.deepcopy(catalogue))
+    return _current_dynamic_catalogue(catalogue)
+
+
+def _append_tools(catalogue: list, name: str, credential_kinds: list, operations: list) -> None:
+    for operation, description, input_schema in operations:
+        tool = f"{name.replace('-', '_')}.{operation}"
+        if not re.fullmatch(TOOL_PATTERN, tool):
+            raise ValueError("invalid gateway tool")
+        if tool in PROVIDER_RECOVERY_TOOLS:
+            continue
+        catalogue.append(
+            {
+                "name": tool,
+                "description": description or tool,
+                "connector": name,
+                "credential_kinds": credential_kinds,
+                "inputSchema": public_tool_schema(input_schema),
+            }
+        )
+
+
+def _ordered_catalogue(tools: list, connectors: list) -> dict:
+    if len(tools) > 256 or len({entry["name"] for entry in tools}) != len(tools):
+        raise ValueError("duplicate or oversized gateway catalogue")
+    return {"tools": sorted(tools, key=lambda entry: entry["name"]), "connectors": sorted(connectors, key=lambda entry: entry["name"])}
+
+
+def _current_dynamic_catalogue(snapshot: dict) -> dict:
+    """A cached target reference is neither a callable schema nor an authorization receipt."""
+    result = copy.deepcopy({"tools": snapshot["tools"], "connectors": snapshot["connectors"]})
+    references = snapshot["dynamic_targets"]
+    if not references:
+        return result
+    try:
+        control = boto3.client("bedrock-agentcore-control")
+    except (BotoCoreError, ClientError):
+        return result
+    gateways = {}
+    connectors = {connector["name"]: connector for connector in result["connectors"]}
+    for reference in references:
+        try:
+            gateway_id = reference["gateway_id"]
+            if gateway_id not in gateways:
+                gateways[gateway_id] = control.get_gateway(gatewayIdentifier=gateway_id)
+            target = control.get_gateway_target(gatewayIdentifier=gateway_id, targetId=reference["target_id"])
+            if target.get("name") != reference["name"] or target.get("targetId") != reference["target_id"]:
+                continue
+            discovered = read_catalogue(gateway_id, target, gateways[gateway_id])
+            if not discovered:
+                continue
+            credentials = sorted({config["credentialProviderType"] for config in target.get("credentialProviderConfigurations", [])})
+            tools = []
+            _append_tools(tools, reference["name"], credentials, [(tool["name"], tool["description"], tool["inputSchema"]) for tool in discovered])
+        except (BotoCoreError, ClientError, KeyError, TypeError, ValueError):
+            continue
+        result["tools"].extend(tools)
+        connector = connectors[reference["name"]]
+        connector.update(credential_kinds=credentials, discovery_status="ready")
+        connector.pop("discovery_reason", None)
+    try:
+        return _ordered_catalogue(result["tools"], result["connectors"])
+    except ValueError:
+        raise HTTPException(503, "tool catalogue unavailable") from None
 
 
 def _read_gateway_catalogue(role: str) -> dict:
@@ -108,6 +171,7 @@ def _read_gateway_catalogue(role: str) -> dict:
         targets = control.get_paginator("list_gateway_targets").paginate(gatewayIdentifier=gateway_id)
         catalogue = []
         connectors = []
+        dynamic_targets = []
         for page in targets:
             for target in page["items"]:
                 if target.get("status") != "READY":
@@ -135,40 +199,17 @@ def _read_gateway_catalogue(role: str) -> dict:
                         if method.lower() in {"get", "post", "put", "patch", "delete"}
                     ]
                 elif "mcpServer" in mcp:
-                    # A READY target is not an authenticated tools/list receipt.
-                    # Expose this connector's missing provenance explicitly,
-                    # without disabling unrelated static tools or inventing a
-                    # callable schema before the dynamic producer is integrated.
-                    discovered = read_catalogue(gateway_id, detail, gateway)
-                    operations = [(tool["name"], tool["description"], tool["inputSchema"]) for tool in discovered] if discovered else []
+                    dynamic_targets.append({"gateway_id": gateway_id, "target_id": target["targetId"], "name": name})
+                    operations = []
                 else:
                     raise ValueError("unsupported gateway target")
                 credential_kinds = sorted({config["credentialProviderType"] for config in detail.get("credentialProviderConfigurations", [])})
                 connector = {"name": name, "credential_kinds": credential_kinds, "dynamic": "mcpServer" in mcp}
                 if "mcpServer" in mcp:
-                    if discovered:
-                        connector.update(discovery_status="ready")
-                    else:
-                        connector.update(discovery_status="unavailable", discovery_reason="dynamic_catalogue_provenance_unavailable")
+                    connector.update(discovery_status="unavailable", discovery_reason="dynamic_catalogue_provenance_unavailable")
                 connectors.append(connector)
-                for operation, description, input_schema in operations:
-                    tool = f"{name.replace('-', '_')}.{operation}"
-                    if not re.fullmatch(TOOL_PATTERN, tool):
-                        raise ValueError("invalid gateway tool")
-                    if tool in PROVIDER_RECOVERY_TOOLS:
-                        continue
-                    catalogue.append(
-                        {
-                            "name": tool,
-                            "description": description or tool,
-                            "connector": name,
-                            "credential_kinds": credential_kinds,
-                            "inputSchema": public_tool_schema(input_schema),
-                        }
-                    )
-        if len(catalogue) > 256 or len({entry["name"] for entry in catalogue}) != len(catalogue):
-            raise ValueError("duplicate or oversized gateway catalogue")
-        return {"tools": sorted(catalogue, key=lambda entry: entry["name"]), "connectors": sorted(connectors, key=lambda entry: entry["name"])}
+                _append_tools(catalogue, name, credential_kinds, operations)
+        return {**_ordered_catalogue(catalogue, connectors), "dynamic_targets": dynamic_targets}
 
     except (BotoCoreError, ClientError, KeyError, TypeError, ValueError, yaml.YAMLError):
         raise HTTPException(503, "tool catalogue unavailable") from None

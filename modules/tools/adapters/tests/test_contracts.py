@@ -115,3 +115,27 @@ def test_contract_metadata_is_stable_and_has_no_deployment_values():
     assert contract_metadata() == contract_metadata()
     assert set(contract_metadata()) == {"contract_version", "schema_sha256"}
     assert len(contract_metadata()["schema_sha256"]) == 64
+
+
+def test_legacy_admission_requires_exact_provider_metadata(admission):
+    payload = copy.deepcopy(admission)
+    payload.update(connector="github", operation="get_user")
+    with pytest.raises(ValidationError):
+        Admission.model_validate(payload)
+    payload["context"]["legacy"] = {
+        "provider_account_id": "17",
+        "observed_scopes": ["read:user"],
+        "resources_sha256": None,
+        "app_id": None,
+        "site_scopes": [],
+    }
+    value = Admission.model_validate(payload)
+    assert value.context.legacy.provider_account_id == "17"
+    assert Admission.model_validate_json(value.model_dump_json()) == value
+    payload["context"]["legacy"]["client_secret"] = "unapproved"
+    with pytest.raises(ValidationError):
+        Admission.model_validate(payload)
+    payload["context"]["legacy"].pop("client_secret")
+    payload["connector"] = "atlassian"
+    with pytest.raises(ValidationError):
+        Admission.model_validate(payload)

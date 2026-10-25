@@ -22,6 +22,7 @@ from src.internal.auth_deps import verify_internal_or_irsa
 from src.internal.github_oauth import canonical as receipt_canonical
 from src.internal.github_oauth import credential_digest
 from src.internal.service_authorization import require_service_operation, service_tenant
+from src.internal.tool_adapter_legacy import LEGACY_SCOPES, current_legacy_adapter_binding
 from src.internal.tool_adapter_observation import canonical, observation_settings
 from src.shared.config import get_settings
 from src.shared.database import get_db
@@ -50,7 +51,7 @@ class ToolAuthorization(BaseModel):
     schema_version: Literal["1.0"]
     binding: dict
     purpose: Literal["tool_call"]
-    connector: Literal["atlassian"]
+    connector: Literal["atlassian", "github", "slack", "jira"]
     operation: str = Field(min_length=1, max_length=512)
     signed_assertion: str = Field(min_length=1, max_length=16384, repr=False)
     deadline_at_ms: int
@@ -122,7 +123,10 @@ async def authorize_observation(
         raise HTTPException(403, detail={"error": "adapter_authority_required"}) from None
     if (
         service_tenant(request, claims["tenant_id"], "tools:adapter:observe") != claims["tenant_id"]
-        or not get_settings().atlassian_identity_compatibility_verified
+        or body.connector == "atlassian"
+        and not get_settings().atlassian_identity_compatibility_verified
+        or body.connector != "atlassian"
+        and os.environ.get("ADP_TOOL_ADAPTER_LEGACY_ENABLED") != "true"
         or int(time.time() * 1000) >= body.deadline_at_ms
     ):
         raise HTTPException(403, detail={"error": "adapter_authority_required"})
@@ -256,8 +260,9 @@ async def authorize_tool(
             or claims.get("caller_role_arn") != os.environ.get("ADP_TOOLS_FACADE_ROLE_ARN")
             or not os.environ.get("ADP_TOOLS_FACADE_ROLE_ARN")
             or claims.get("method") != "tools/call"
-            or claims.get("tool") != "atlassian___" + body.operation
-            or body.operation not in TOOL_SCOPES
+            or claims.get("tool") != body.connector + "___" + body.operation
+            or (body.connector == "atlassian" and body.operation not in TOOL_SCOPES)
+            or (body.connector != "atlassian" and body.operation not in LEGACY_SCOPES.get(body.connector, {}))
             or type(operation_id) not in (str, int)
             or binding["operation_id"] != str(operation_id)
             or binding["receipt_id"] != claims.get("receipt_id")
@@ -299,7 +304,8 @@ async def authorize_tool(
         raise HTTPException(403, detail={"error": "adapter_authority_required"}) from None
     if (
         service_tenant(request, principal["tenant_id"], "tools:adapter:authorize") != principal["tenant_id"]
-        or not get_settings().atlassian_identity_compatibility_verified
+        or (body.connector == "atlassian" and not get_settings().atlassian_identity_compatibility_verified)
+        or (body.connector != "atlassian" and os.environ.get("ADP_TOOL_ADAPTER_LEGACY_ENABLED") != "true")
         or int(time.time() * 1000) >= body.deadline_at_ms
     ):
         raise HTTPException(403, detail={"error": "adapter_authority_required"})
@@ -308,14 +314,32 @@ async def authorize_tool(
         raise HTTPException(403, detail={"error": "adapter_release_fenced"})
     owner = await current_tools_human(db, principal)
     owner_id, tenant_id = owner.id, owner.org_id
-    await check_policy(claims, body.operation, db, get_agent_runtime(), namespace="atlassian")
-    credential, current, site, site_scopes, workload = await _current_binding(
-        db,
-        tenant_id=tenant_id,
-        owner_id=owner_id,
-        operation=body.operation,
-        expected_connection=claims["connection"],
-    )
+    await check_policy(claims, body.operation, db, get_agent_runtime(), namespace=body.connector)
+    legacy = None
+    if body.connector == "atlassian":
+        credential, current, site, site_scopes, workload = await _current_binding(
+            db,
+            tenant_id=tenant_id,
+            owner_id=owner_id,
+            operation=body.operation,
+            expected_connection=claims["connection"],
+        )
+        revision = current.revision
+        identity_provider = workload.removesuffix("-oauth-user") + "-user"
+    else:
+        credential, protected = await current_legacy_adapter_binding(
+            db,
+            principal=principal,
+            connector=body.connector,
+            operation=body.operation,
+            claims=claims,
+        )
+        if not isinstance(claims.get("connection_scopes"), list) or LEGACY_SCOPES[body.connector][body.operation] not in claims["connection_scopes"]:
+            raise HTTPException(403, detail={"error": "adapter_authority_required"})
+        revision = claims["connection"]["revision"]
+        site, site_scopes, workload = protected["site_id"], protected["scopes"], protected["workload"]
+        identity_provider = protected["provider"]
+        legacy = {key: protected[key] for key in ("provider_account_id", "observed_scopes", "resources_sha256", "app_id", "site_scopes")}
     issued = int(time.time() * 1000)
     if issued >= body.deadline_at_ms:
         raise HTTPException(403, detail={"error": "adapter_authority_required"})
@@ -328,6 +352,10 @@ async def authorize_tool(
             authorization={
                 "binding": binding,
                 "operation": body.operation,
+                "connector": body.connector,
+                "site_id": site,
+                "legacy": protected if legacy is not None else None,
+                "run_marker": claims.get("run_marker") if body.connector == "slack" and body.operation == "post_message" else None,
                 "principal": principal,
                 "connection": claims["connection"],
                 "issued_at": claims["issued_at"],
@@ -347,16 +375,17 @@ async def authorize_tool(
         "admission_id": admission_id,
         "binding": binding,
         "purpose": "tool_call",
-        "connector": "atlassian",
+        "connector": body.connector,
         "operation": body.operation,
-        "identity": {"workload": workload, "provider": workload.removesuffix("-oauth-user") + "-user", "canonical_user_id": owner_id},
+        "identity": {"workload": workload, "provider": identity_provider, "canonical_user_id": owner_id},
         "context": {
             "tenant_id": tenant_id,
             "canonical_user_id": owner_id,
             "connection_id": credential.id,
-            "binding_revision": current.revision,
+            "binding_revision": revision,
             "site_id": site,
             "scopes": site_scopes,
+            **({"legacy": legacy} if legacy is not None else {}),
         },
         "issued_at_ms": issued,
         "expires_at_ms": expires,
@@ -460,14 +489,52 @@ async def dispatch_tool(body: ToolDispatch, request: Request, db: AsyncSession =
             await verify_host_run(authority)
         except Exception:
             raise HTTPException(403, detail={"error": "adapter_dispatch_refused"}) from None
-    await check_policy(authority, authority["operation"], db, get_agent_runtime(), namespace="atlassian")
-    await _current_binding(
-        db,
-        tenant_id=tenant_id,
-        owner_id=owner_id,
-        operation=authority["operation"],
-        expected_connection=authority["connection"],
-    )
+    connector = authority.get("connector", "atlassian")
+    if connector != "atlassian" and (
+        connector not in LEGACY_SCOPES
+        or authority["operation"] not in LEGACY_SCOPES[connector]
+        or os.environ.get("ADP_TOOL_ADAPTER_LEGACY_ENABLED") != "true"
+    ):
+        raise HTTPException(403, detail={"error": "adapter_dispatch_refused"})
+    await check_policy(authority, authority["operation"], db, get_agent_runtime(), namespace=connector)
+    if connector == "atlassian":
+        await _current_binding(
+            db,
+            tenant_id=tenant_id,
+            owner_id=owner_id,
+            operation=authority["operation"],
+            expected_connection=authority["connection"],
+        )
+    else:
+        connection = authority["connection"]
+        _, current = await current_legacy_adapter_binding(
+            db,
+            principal=principal,
+            connector=connector,
+            operation=authority["operation"],
+            claims={
+                "connection": connection,
+                connector + "_connection": connection,
+                "connection_id": connection["connection_id"],
+                "site_id": authority.get("site_id"),
+            },
+        )
+        expected = authority.get("legacy")
+        if not isinstance(expected, dict) or any(
+            current[key] != expected.get(key)
+            for key in (
+                "provider_account_id",
+                "scopes",
+                "observed_scopes",
+                "resources_sha256",
+                "app_id",
+                "site_scopes",
+                "workload",
+                "provider",
+                "site_id",
+            )
+        ):
+            raise HTTPException(403, detail={"error": "connection_changed"})
     consumed = int(time.time() * 1000)
     if consumed >= authority["deadline_at_ms"] or consumed >= expires_at_ms:
         raise HTTPException(403, detail={"error": "adapter_dispatch_refused"})
@@ -476,11 +543,27 @@ async def dispatch_tool(body: ToolDispatch, request: Request, db: AsyncSession =
             {
                 "principal": principal,
                 "receipt": body.binding["receipt_id"],
-                "tool": "atlassian___" + authority["operation"],
+                "tool": connector + "___" + authority["operation"],
             }
         )
     ).hexdigest()
     db.add(OAuthToolReceipt(id=receipt_digest, expires_at=datetime.fromtimestamp(authority["expires_at"], UTC)))
+    if connector == "slack" and authority["operation"] == "post_message":
+        from src.internal.slack_fixture import approved_post_fixture
+
+        fixture = approved_post_fixture(owner_id=owner_id, team_id=current["provider_account_id"].split(":", 1)[0])
+        if authority.get("run_marker") != fixture.run_marker:
+            raise HTTPException(403, detail={"error": "slack_fixture_denied"})
+        marker_digest = hashlib.sha256(
+            receipt_canonical(
+                {
+                    "tool": "slack___post_message",
+                    "owner_id": owner_id,
+                    "run_marker": fixture.run_marker,
+                }
+            )
+        ).hexdigest()
+        db.add(OAuthToolReceipt(id=marker_digest, expires_at=datetime.max.replace(tzinfo=UTC)))
     row.consumed_at = datetime.fromtimestamp(consumed / 1000, UTC)
     try:
         await db.commit()
@@ -495,3 +578,131 @@ async def dispatch_tool(body: ToolDispatch, request: Request, db: AsyncSession =
         "consumed_at_ms": consumed,
         "deadline_at_ms": authority["deadline_at_ms"],
     }
+
+
+class AtlassianReadCatalogue(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    schema_version: Literal["1.0"]
+    release: dict
+    tools: list[dict] = Field(min_length=4, max_length=4)
+
+
+@router.post("/catalogue", dependencies=[Depends(verify_internal_or_irsa)])
+async def publish_atlassian_reads(body: AtlassianReadCatalogue, request: Request):
+    from src.internal.tools_dynamic_catalogue import canonical as catalogue_canonical
+    from src.internal.tools_dynamic_catalogue import publish_catalogue, validate_tools
+    from src.internal.tools_knowledge import current_binding
+
+    require_service_operation(request, "tools:adapter:observe")
+    adapter_role = os.environ.get("ADP_TOOL_ADAPTER_ADAPTER_ROLE_ARN", "")
+    if not adapter_role or parse_assumed_role_arn(verified_caller_identity(request) or "") != adapter_role:
+        raise HTTPException(403, detail={"error": "adapter_authority_required"})
+    _, _, _, release = observation_settings()
+    expected = os.environ.get("ADP_TOOLS_ATLASSIAN_READS_SHA256", "")
+    names = {"search_jira", "get_jira_issue", "search_confluence", "get_confluence_page"}
+    try:
+        tools = validate_tools(body.tools, namespace="atlassian")
+        if (
+            not get_settings().atlassian_identity_compatibility_verified
+            or body.release != release
+            or not re.fullmatch(r"[a-f0-9]{64}", expected)
+            or {tool["name"] for tool in tools} != names
+            or hashlib.sha256(catalogue_canonical(tools)).hexdigest() != expected
+            or release["source_revision"] != os.environ.get("ADP_TOOLS_ATLASSIAN_SOURCE_REVISION")
+        ):
+            raise ValueError("catalogue not approved")
+        binding = await asyncio.to_thread(current_binding, namespace="atlassian", metadata_only=True)
+        table = os.environ["AGENT_AUTHORITY_TABLE"]
+        await asyncio.to_thread(
+            publish_catalogue,
+            binding=binding,
+            tools=tools,
+            client=boto3.client("dynamodb"),
+            table_name=table,
+        )
+    except Exception:
+        raise HTTPException(503, detail={"error": "catalogue_incomplete"}) from None
+    return {"status": "ready", "tools_sha256": expected}
+
+
+class LegacyReadCatalogue(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    schema_version: Literal["1.0"]
+    release: dict
+    connector: Literal["github", "jira", "slack"]
+    tools: list[dict] = Field(min_length=1, max_length=2)
+
+
+@router.post("/catalogue/legacy", dependencies=[Depends(verify_internal_or_irsa)])
+async def publish_legacy_reads(body: LegacyReadCatalogue, request: Request):
+    from src.internal.tools_dynamic_catalogue import publish_catalogue, validate_tools
+    from src.internal.tools_knowledge import current_binding
+
+    require_service_operation(request, "tools:adapter:observe")
+    adapter_role = os.environ.get("ADP_TOOL_ADAPTER_ADAPTER_ROLE_ARN", "")
+    if not adapter_role or parse_assumed_role_arn(verified_caller_identity(request) or "") != adapter_role:
+        raise HTTPException(403, detail={"error": "adapter_authority_required"})
+    _, _, _, release = observation_settings()
+    if os.environ.get("ADP_TOOL_ADAPTER_LEGACY_ENABLED") != "true" or body.release != release:
+        raise HTTPException(403, detail={"error": "adapter_release_fenced"})
+    try:
+        from src.internal.slack_fixture import configured_post_fixture
+        from src.internal.tools_github import TOOLS as GITHUB_TOOLS
+        from src.internal.tools_jira import TOOLS as JIRA_TOOLS
+        from src.internal.tools_slack import TOOLS as SLACK_TOOLS
+
+        expected = {"github": GITHUB_TOOLS, "jira": JIRA_TOOLS, "slack": SLACK_TOOLS}[body.connector]
+        if body.connector == "slack" and len(body.tools) == 1:
+            try:
+                configured_post_fixture()
+            except HTTPException as error:
+                if error.status_code != 403:
+                    raise
+            else:
+                raise ValueError("approved write missing from catalogue")
+            expected = expected[:1]
+        elif body.connector == "slack":
+            configured_post_fixture()
+        tools = validate_tools(body.tools, namespace=body.connector)
+        if tools != expected or release["source_revision"] != os.environ.get(f"ADP_TOOLS_{body.connector.upper()}_SOURCE_REVISION"):
+            raise ValueError("catalogue changed")
+        binding = await asyncio.to_thread(current_binding, namespace=body.connector, metadata_only=True)
+        await asyncio.to_thread(
+            publish_catalogue,
+            binding=binding,
+            tools=tools,
+            client=boto3.client("dynamodb"),
+            table_name=os.environ["AGENT_AUTHORITY_TABLE"],
+        )
+    except Exception:
+        raise HTTPException(503, detail={"error": "catalogue_incomplete"}) from None
+    return {"status": "ready"}
+
+
+async def current_atlassian_read(db, *, tenant_id, owner_id, operation):
+    if operation not in {"search_jira", "get_jira_issue", "search_confluence", "get_confluence_page"}:
+        raise HTTPException(403, detail={"error": "adapter_authority_required"})
+    credential = await db.scalar(
+        select(UserCredential).where(
+            UserCredential.org_id == tenant_id,
+            UserCredential.user_id == owner_id,
+            UserCredential.team_id.is_(None),
+            UserCredential.domain_app_id.is_(None),
+            UserCredential.service == "atlassian-mcp",
+            UserCredential.provider == "agentcore-identity",
+        )
+    )
+    binding = await db.get(OAuthConnectionBinding, credential.id) if credential else None
+    if binding is None or not binding.selected_site_id:
+        raise HTTPException(403, detail={"error": "connection_changed"})
+    connection = {"id": credential.id, "revision": binding.revision, "site_id": binding.selected_site_id}
+    _, _, _, site_scopes, _ = await _current_binding(
+        db,
+        tenant_id=tenant_id,
+        owner_id=owner_id,
+        operation=operation,
+        expected_connection=connection,
+    )
+    return connection, list(site_scopes)

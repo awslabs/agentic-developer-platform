@@ -27,6 +27,7 @@ from src.shared.models.onboarding import TenantMembership
 from src.shared.models.organization import Department, Organization, Team, TeamMembership, User
 from src.shared.models.tool_entitlement import ToolEntitlement
 from src.shared.models.vault import OAuthConnectionBinding, ToolAdapterActivation, UserCredential
+from tests.internal.test_tools_dynamic_catalogue import deployed
 
 RELEASE = {
     "contract_version": "1.0",
@@ -152,7 +153,7 @@ async def authority(monkeypatch):
             "SignatureValid": kwargs["KeyId"] == KEY
             and hmac.compare_digest(kwargs["Signature"], hmac.digest(b"fixture-key", kwargs["Message"], "sha256"))
         }
-        monkeypatch.setattr(tool_adapter_authority.boto3, "client", lambda name: kms if name == "kms" else None)
+        monkeypatch.setattr(tool_adapter_authority.boto3, "client", lambda name, **kwargs: kms if name == "kms" else MagicMock())
         yield TestClient(app, raise_server_exceptions=True), db, credential, binding, kms
     await engine.dispose()
 
@@ -393,6 +394,383 @@ def dispatch_body(admission):
         "binding": admission["binding"],
         "binding_revision": admission["context"]["binding_revision"],
     }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "fault",
+    [
+        None,
+        "catalogue_cursor_loop",
+        "catalogue_missing_final",
+        "catalogue_deadline",
+        "provider_unauthorized",
+        "provider_forbidden",
+        "not_found",
+        "rate_limited",
+        "rate_limited_recovered",
+        "provider_unavailable",
+        "provider_unavailable_recovered",
+        "timeout",
+        "publication_failure",
+    ],
+)
+async def test_gateway_lists_and_calls_all_pinned_multi_page_reads(authority, request, monkeypatch, fault):
+    import httpx
+
+    from src.internal import tool_adapter_authority as core
+    from src.internal import tools_catalogue
+    from src.internal import tools_dynamic_catalogue as dynamic
+
+    catalogue_state = request.getfixturevalue(deployed.__name__)
+    root = Path(__file__).resolve().parents[4]
+    monkeypatch.syspath_prepend(str(root / "modules/tools/facade"))
+    monkeypatch.syspath_prepend(str(root / "modules/tools/adapters"))
+    monkeypatch.syspath_prepend(str(root / "modules/tools/interceptor"))
+    from tool_adapters import atlassian, atlassian_route, dispatch
+    from tool_adapters.atlassian import READ_TOOLS, read_tool
+    from tool_adapters.atlassian_observe import ProviderResponseError
+    from tool_adapters.config import AdapterConfiguration
+    from tool_adapters.server import create_app
+    from tools_facade import server as facade
+    from tools_interceptor.handler import handler
+
+    client, db, credential, binding, kms = authority
+    from tests.internal.test_tools_dynamic_catalogue import GATEWAY_ID, ROLE, TARGET_ID
+
+    endpoint = "https://fixture.execute-api.us-east-1.amazonaws.com/dev/internal/v1/tools/atlassian/mcp"
+    catalogue_state.target["name"] = "atlassian"
+    catalogue_state.target["targetConfiguration"]["mcp"]["mcpServer"]["endpoint"] = endpoint
+    original_paginator = catalogue_state.control.get_paginator
+    monkeypatch.setattr(
+        catalogue_state.control,
+        "get_paginator",
+        lambda operation: SimpleNamespace(paginate=lambda **kwargs: [{"items": [{"name": "atlassian", "targetId": TARGET_ID, "status": "READY"}]}])
+        if operation == "list_gateway_targets"
+        else original_paginator(operation),
+    )
+    monkeypatch.setattr(
+        dynamic.boto3,
+        "client",
+        lambda name, **kwargs: kms if name == "kms" else catalogue_state.store if name == "dynamodb" else catalogue_state.control,
+    )
+    monkeypatch.setattr(dynamic.time, "time", lambda: time.time_ns() / 1_000_000_000)
+    for name, value in {
+        "ADP_TOOLS_ATLASSIAN_MEDIATOR_ENABLED": "true",
+        "ADP_TOOLS_ATLASSIAN_SOURCE_REVISION": RELEASE["source_revision"],
+        "ADP_TOOLS_ATLASSIAN_MEDIATOR_URL": endpoint,
+        "ADP_TOOLS_ATLASSIAN_GATEWAY_ID": GATEWAY_ID,
+        "ADP_TOOLS_ATLASSIAN_TARGET_ID": TARGET_ID,
+        "ADP_TOOLS_AGENTCORE_URL": "https://fixture.gateway.bedrock-agentcore.us-east-1.amazonaws.com/mcp",
+    }.items():
+        monkeypatch.setenv(name, value)
+    scopes = [
+        "read:jira:agent-interface",
+        "search:jira:agent-interface",
+        "read:confluence:agent-interface",
+        "search:confluence:agent-interface",
+        "offline_access",
+    ]
+    credential.scopes = {"oauth_scopes": scopes}
+    binding.credential_digest = credential_digest(credential)
+    binding.observed_scopes = scopes
+    binding.observed_resources = [{"site_id": site_id, "scopes": scopes} for site_id in ("site-1", "site-2")]
+    for alias in READ_TOOLS:
+        if alias != "get_jira_issue":
+            db.add(ToolEntitlement(org_id="org-acme", team_id="", tool_name="atlassian." + alias, enabled=True))
+    await db.commit()
+    monkeypatch.setattr(
+        tools_knowledge.ToolsPolicyStore,
+        "get",
+        lambda self, **kwargs: {
+            "status": "active",
+            "consent_mode": "explicit",
+            "allowed_tools": ["atlassian." + alias for alias in READ_TOOLS],
+            "consented_tools": ["atlassian." + alias for alias in READ_TOOLS],
+            "tool_max_cost_usd": {"atlassian." + alias: "1.00" for alias in READ_TOOLS},
+            "revision": 1,
+        },
+    )
+    schema = {"type": "object", "properties": {"cloudId": {"type": "string"}, "id": {"type": "string"}}, "required": ["cloudId", "id"]}
+    published = [{"name": alias, "description": alias, "inputSchema": schema} for alias in sorted(READ_TOOLS)]
+    digest = hashlib.sha256(dynamic.canonical(published)).hexdigest()
+    monkeypatch.setenv("ADP_TOOLS_ATLASSIAN_READS_SHA256", digest)
+    original_iam = client.app.dependency_overrides[verify_internal_or_irsa]
+
+    async def publication_iam(request: Request):
+        await original_iam(request)
+        request.state.token_context.credential_scopes.add("tools:adapter:observe")
+
+    client.app.dependency_overrides[verify_internal_or_irsa] = publication_iam
+    monkeypatch.setattr(facade, "signed_headers", lambda *args: {})
+    monkeypatch.setattr(
+        facade.boto3,
+        "client",
+        lambda name, **kwargs: kms if name == "kms" else catalogue_state.store if name == "dynamodb" else catalogue_state.control,
+    )
+    kms.sign.side_effect = lambda **kwargs: {"Signature": hmac.digest(b"fixture-key", kwargs["Message"], "sha256")}
+    config = AdapterConfiguration.model_validate(
+        {
+            "schema_version": "1.0",
+            "mode": "observation",
+            "release": RELEASE,
+            "observation": {
+                "core_authorize_url": "https://core.example.test/internal/v1/tool-adapters/authorize",
+                "core_role_arn": "arn:aws:iam::123456789012:role/fixture-core",
+                "assertion_key_arn": KEY,
+                "edge_provenance_sha256": hashlib.sha256(b"fixture-edge").hexdigest(),
+                "identity_workload": "adp-tools-dev-atlassian-mcp-oauth-user",
+                "identity_provider": "adp-tools-dev-atlassian-mcp-user",
+                "config_revision": "a" * 64,
+                "subject_schema_sha256": "b" * 64,
+                "sites_schema_sha256": "c" * 64,
+                "gateway_role_arn": ROLE,
+                "read_schemas": {alias: schema for alias in READ_TOOLS},
+                "read_schemas_sha256": {alias: hashlib.sha256(canonical(schema)).hexdigest() for alias in READ_TOOLS},
+            },
+        }
+    )
+    monkeypatch.setattr(atlassian_route, "_sign_dispatch", lambda url, payload: {"content-type": "application/json"})
+    monkeypatch.setattr(dispatch, "_sign_dispatch", lambda url, payload: {"content-type": "application/json"})
+    fixture_results = {
+        "search_jira": ("JIRA-SEARCH-17", "jira-search-sentinel"),
+        "get_jira_issue": ("JIRA-ISSUE-42", "jira-issue-sentinel"),
+        "search_confluence": ("CONF-SEARCH-31", "confluence-search-sentinel"),
+        "get_confluence_page": ("CONF-PAGE-9", "confluence-page-sentinel"),
+    }
+    provider_pages = []
+    provider_calls = []
+    site_state = {"id": "site-1"}
+    fault_state = {"name": None}
+    clock = {"now": 0.0, "delays": []}
+    fault_attempts = {"list": 0, "call": 0}
+
+    class ProviderTransport:
+        def __init__(self, *, deadline):
+            assert deadline > time.monotonic()
+
+        def send(self, method, params, token):
+            assert token == "fixture-transient-token"
+            if method == "initialize":
+                return {"result": {"protocolVersion": "2025-03-26"}}
+            if method == "notifications/initialized":
+                return None
+            if method == "tools/list":
+                provider_pages.append(params)
+                if not params:
+                    return {
+                        "result": {
+                            "tools": [{"name": READ_TOOLS[alias][0], "inputSchema": schema} for alias in ("search_jira", "get_jira_issue")],
+                            "nextCursor": "next-page",
+                        }
+                    }
+                assert params == {"cursor": "next-page"}
+                return {
+                    "result": {
+                        "tools": [{"name": READ_TOOLS[alias][0], "inputSchema": schema} for alias in ("search_confluence", "get_confluence_page")]
+                        + [{"name": "createJiraIssue", "inputSchema": schema}]
+                    }
+                }
+            assert method == "tools/call" and params["arguments"] == {"cloudId": site_state["id"], "id": "fixture-id"}
+            alias = next(alias for alias, (upstream, _) in READ_TOOLS.items() if upstream == params["name"])
+            provider_calls.append(alias)
+            result_id, sentinel = fixture_results[alias]
+            return {"result": {"structuredContent": {"id": result_id, "content": sentinel, "site": site_state["id"]}}}
+
+    class FaultTransport(atlassian.ReadMCPTransport):
+        def _attempt(self, method, params, token):
+            fault_name = fault_state["name"]
+            if method == "tools/list":
+                fault_attempts["list"] += 1
+                if clock["now"] >= self.deadline:
+                    raise ValueError("provider deadline exceeded")
+                if params and fault_name == "catalogue_cursor_loop":
+                    return {"result": {"tools": [], "nextCursor": "next-page"}}
+                if params and fault_name == "catalogue_missing_final":
+                    return {"result": {"tools": []}}
+                response = ProviderTransport.send(self, method, params, token)
+                if not params and fault_name == "catalogue_deadline":
+                    clock["now"] += 21
+                return response
+            if method == "tools/call":
+                fault_attempts["call"] += 1
+                if fault_name in {"provider_unauthorized", "provider_forbidden", "not_found"}:
+                    raise ProviderResponseError(fault_name)
+                if fault_name == "timeout":
+                    raise TimeoutError
+                if fault_name in {"rate_limited", "rate_limited_recovered"} and (fault_name == "rate_limited" or fault_attempts["call"] == 1):
+                    raise ProviderResponseError("rate_limited", retry_after=2)
+                if fault_name in {"provider_unavailable", "provider_unavailable_recovered"} and (
+                    fault_name == "provider_unavailable" or fault_attempts["call"] == 1
+                ):
+                    raise ProviderResponseError("provider_unavailable")
+            return ProviderTransport.send(self, method, params, token)
+
+    def provider_read(token, alias, arguments, pins, *, deadline):
+        transport = FaultTransport if fault_state["name"] is not None else ProviderTransport
+        return read_tool(token, alias, arguments, pins, deadline=deadline, transport_factory=transport)
+
+    async def identity(admission, configuration):
+        assert admission.context.canonical_user_id == "alice" and admission.context.site_id == site_state["id"]
+        return "fixture-transient-token"
+
+    monkeypatch.setattr(atlassian_route, "retrieve_access_token", identity)
+    monkeypatch.setattr(atlassian_route, "read_tool", provider_read)
+    gateway_list = []
+
+    class ControlledGateway:
+        def __init__(self, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def post(self, url, content, headers):
+            if url.startswith("https://core.example.test/"):
+                response = client.post(url.removeprefix("https://core.example.test"), content=content, headers=headers)
+                return httpx.Response(response.status_code, request=httpx.Request("POST", url), content=response.content)
+            packet = json.loads(content)
+            event = {"mcp": {"gatewayRequest": {"body": packet, "headers": headers}}}
+            relayed = handler(event, None)["mcp"]["transformedGatewayRequest"]["body"]
+            if packet["method"] == "tools/call":
+                relayed["params"]["name"] = relayed["params"]["name"].removeprefix("atlassian___")
+            response = adapter.post(
+                "/internal/v1/tools/atlassian/mcp",
+                json=relayed,
+                headers={"x-adp-edge-provenance": "fixture-edge", "x-caller-identity": ROLE},
+            )
+            if response.status_code != 200:
+                return httpx.Response(response.status_code, request=httpx.Request("POST", url), content=response.content)
+            if packet["method"] == "tools/list":
+                gateway_list.extend(response.json()["result"]["tools"])
+            event["mcp"]["gatewayResponse"] = {"statusCode": 200, "body": response.json()}
+            completed = handler(event, None)["mcp"]["transformedGatewayResponse"]["body"]
+            return httpx.Response(200, request=httpx.Request("POST", url), json=completed)
+
+    monkeypatch.setattr(facade.httpx, "AsyncClient", ControlledGateway)
+    monkeypatch.setattr(core, "observation_settings", lambda: (None, None, None, RELEASE))
+    adapter = TestClient(create_app(config, source_revision=RELEASE["source_revision"]))
+    decision = facade.Decision.model_validate(
+        {
+            "schema_version": "1.0",
+            "allowed": True,
+            "principal": {"user_id": "alice", "tenant_id": "org-acme", "team_id": "team-eng", "root_human_id": "alice"},
+            "receipt_id": "receipt-list",
+            "connection_id": credential.id,
+            "connection_scopes": scopes,
+            "atlassian_connection": {"id": credential.id, "revision": binding.revision, "site_id": "site-1"},
+        }
+    )
+    tools_catalogue.invalidate_catalogue_cache()
+    try:
+        assert tools_catalogue.gateway_catalogue()["tools"] == []
+        discovered = await facade.AgentCoreClient().discover(decision, require_search=False)
+        expected_names = {"atlassian___" + alias for alias in READ_TOOLS}
+        assert {tool["name"] for tool in gateway_list} == set(READ_TOOLS)
+        assert len(gateway_list) == 4 and "createJiraIssue" not in {tool["name"] for tool in gateway_list}
+        assert discovered["tools_list_sha256"] == hashlib.sha256(canonical(gateway_list)).hexdigest()
+        catalogue = tools_catalogue.gateway_catalogue()
+        assert [tool["name"] for tool in catalogue["tools"]] == sorted("atlassian." + alias for alias in READ_TOOLS)
+        assert {tool["name"] for tool in catalogue["tools"]} == {name.replace("___", ".") for name in expected_names}
+        for alias, (result_id, sentinel) in fixture_results.items():
+            current = decision.model_copy(update={"receipt_id": "receipt-" + alias})
+            result = await facade.AgentCoreClient().invoke(
+                "atlassian___" + alias,
+                {"cloudId": "site-1", "id": "fixture-id"},
+                current,
+            )
+            assert result["result"]["structuredContent"] == {"id": result_id, "content": sentinel, "site": "site-1"}
+            assert result["result"]["_meta"]["adp_receipt_id"] == current.receipt_id
+        assert provider_calls == list(fixture_results)
+        assert provider_pages == [{}, {"cursor": "next-page"}] * 4
+        site_state["id"] = "site-2"
+        binding.selected_site_id = "site-2"
+        binding.revision = "revision-2"
+        await db.commit()
+        updated = decision.model_copy(
+            update={
+                "receipt_id": "receipt-new-site",
+                "atlassian_connection": {"id": credential.id, "revision": "revision-2", "site_id": "site-2"},
+            }
+        )
+        result = await facade.AgentCoreClient().invoke(
+            "atlassian___get_confluence_page",
+            {"cloudId": "site-2", "id": "fixture-id"},
+            updated,
+        )
+        assert result["result"]["structuredContent"] == {
+            "id": "CONF-PAGE-9",
+            "content": "confluence-page-sentinel",
+            "site": "site-2",
+        }
+        assert provider_calls == [*fixture_results, "get_confluence_page"]
+        assert provider_pages == [{}, {"cursor": "next-page"}] * 5
+        if fault is None:
+            return
+        if fault == "publication_failure":
+            monkeypatch.setattr(core, "observation_settings", lambda: (None, None, None, {**RELEASE, "group_generation": 2}))
+            from src.internal.tools_dynamic_catalogue import _key, target_binding
+
+            target = target_binding(GATEWAY_ID, catalogue_state.target, catalogue_state.gateway)
+            record = catalogue_state.items[(_key(target)["pk"]["S"], _key(target)["sk"]["S"])]
+            document = json.loads(record["document"]["S"])
+            document["expires_at"] = document["observed_at"]
+            record["document"]["S"] = dynamic.canonical(document).decode()
+            with pytest.raises(httpx.HTTPStatusError) as error:
+                await facade.AgentCoreClient().discover(updated, require_search=False)
+            assert error.value.response.status_code == 503
+            catalogue = tools_catalogue.gateway_catalogue()
+            assert catalogue["tools"] == []
+            assert next(connector for connector in catalogue["connectors"] if connector["name"] == "atlassian")["discovery_status"] == "unavailable"
+            assert provider_calls == [*fixture_results, "get_confluence_page"]
+            return
+        fault_state["name"] = fault
+        clock["now"] = time.monotonic_ns() / 1_000_000_000
+
+        def advance(seconds):
+            clock["delays"].append(seconds)
+            clock["now"] += seconds
+
+        monkeypatch.setattr(atlassian, "time", SimpleNamespace(monotonic=lambda: clock["now"], sleep=advance))
+        attempted = updated.model_copy(update={"receipt_id": "receipt-fault-" + fault})
+        if fault in {"rate_limited_recovered", "provider_unavailable_recovered"}:
+            result = await facade.AgentCoreClient().invoke(
+                "atlassian___get_jira_issue",
+                {"cloudId": "site-2", "id": "fixture-id"},
+                attempted,
+            )
+            assert result["result"]["structuredContent"]["id"] == "JIRA-ISSUE-42"
+            assert provider_calls == [*fixture_results, "get_confluence_page", "get_jira_issue"]
+        else:
+            expected_status, expected_error = {
+                "catalogue_cursor_loop": (503, "catalogue_incomplete"),
+                "catalogue_missing_final": (503, "catalogue_incomplete"),
+                "catalogue_deadline": (503, "provider deadline exceeded"),
+                "provider_unauthorized": (401, "provider_unauthorized"),
+                "provider_forbidden": (403, "provider_forbidden"),
+                "not_found": (404, "not_found"),
+                "rate_limited": (429, "rate_limited"),
+                "provider_unavailable": (503, "provider_unavailable"),
+                "timeout": (503, "provider_unavailable"),
+            }[fault]
+            with pytest.raises(httpx.HTTPStatusError) as error:
+                await facade.AgentCoreClient().invoke(
+                    "atlassian___get_jira_issue",
+                    {"cloudId": "site-2", "id": "fixture-id"},
+                    attempted,
+                )
+            assert error.value.response.status_code == expected_status
+            assert error.value.response.json()["detail"]["error"] == expected_error
+            assert provider_calls == [*fixture_results, "get_confluence_page"]
+        retried = {"rate_limited", "rate_limited_recovered", "provider_unavailable", "provider_unavailable_recovered"}
+        expected_calls = 0 if fault.startswith("catalogue_") else 2 if fault in retried else 1
+        assert fault_attempts == {"list": 2, "call": expected_calls}
+        assert clock["delays"] == ([2] if fault in {"rate_limited", "rate_limited_recovered"} else [])
+    finally:
+        tools_catalogue.invalidate_catalogue_cache()
 
 
 @pytest.mark.asyncio
@@ -725,3 +1103,786 @@ async def test_two_user_callback_replay_and_release_fence_through_real_admission
             }
         ),
     )
+
+
+@pytest.mark.asyncio
+async def test_cached_or_forged_atlassian_read_is_denied_before_provider(authority, monkeypatch):
+    import httpx
+
+    root = Path(__file__).resolve().parents[4]
+    monkeypatch.syspath_prepend(str(root / "modules/tools/facade"))
+    monkeypatch.syspath_prepend(str(root / "modules/tools/adapters"))
+    monkeypatch.syspath_prepend(str(root / "modules/tools/interceptor"))
+    from tool_adapters import atlassian_route, dispatch
+    from tool_adapters.atlassian import READ_TOOLS
+    from tool_adapters.config import AdapterConfiguration
+    from tool_adapters.server import create_app
+    from tools_facade import server as facade
+    from tools_interceptor.handler import handler
+
+    client, db, _, current_binding, kms = authority
+    monkeypatch.setenv("AWS_REGION", "us-east-1")
+    monkeypatch.setenv("ADP_TOOLS_AGENTCORE_URL", "https://fixture.gateway.bedrock-agentcore.us-east-1.amazonaws.com/mcp")
+    monkeypatch.setenv("ADP_TOOLS_FACADE_ROLE_ARN", FACADE_ROLE)
+    monkeypatch.setenv("ADP_TOOLS_ASSERTION_KEY_ARN", KEY)
+    monkeypatch.setenv("ADP_TOOL_ADAPTER_RELEASE", json.dumps(RELEASE))
+    kms.sign.side_effect = lambda **kwargs: {"Signature": hmac.digest(b"fixture-key", kwargs["Message"], "sha256")}
+    monkeypatch.setattr(facade.boto3, "client", lambda name, **kwargs: kms if name == "kms" else None)
+    monkeypatch.setattr(facade, "signed_headers", lambda *args: {})
+    gateway_role = "arn:aws:iam::123456789012:role/fixture-gateway"
+    schema = {"type": "object", "properties": {"cloudId": {"type": "string"}, "id": {"type": "string"}}, "required": ["cloudId", "id"]}
+    config = AdapterConfiguration.model_validate(
+        {
+            "schema_version": "1.0",
+            "mode": "observation",
+            "release": RELEASE,
+            "observation": {
+                "core_authorize_url": "https://core.example.test/internal/v1/tool-adapters/authorize",
+                "core_role_arn": "arn:aws:iam::123456789012:role/fixture-core",
+                "assertion_key_arn": KEY,
+                "edge_provenance_sha256": hashlib.sha256(b"fixture-edge").hexdigest(),
+                "identity_workload": "adp-tools-dev-atlassian-mcp-oauth-user",
+                "identity_provider": "adp-tools-dev-atlassian-mcp-user",
+                "config_revision": "a" * 64,
+                "subject_schema_sha256": "b" * 64,
+                "sites_schema_sha256": "c" * 64,
+                "gateway_role_arn": gateway_role,
+                "read_schemas": {alias: schema for alias in READ_TOOLS},
+                "read_schemas_sha256": {alias: hashlib.sha256(canonical(schema)).hexdigest() for alias in READ_TOOLS},
+            },
+        }
+    )
+    from fastapi.testclient import TestClient
+
+    adapter = TestClient(create_app(config, source_revision="a" * 40))
+    monkeypatch.setattr(atlassian_route, "_sign_dispatch", lambda url, payload: {"content-type": "application/json"})
+    monkeypatch.setattr(dispatch, "_sign_dispatch", lambda url, payload: {"content-type": "application/json"})
+    identity_calls = []
+
+    async def access_token(admission, configuration):
+        assert admission.context.canonical_user_id == "alice"
+        identity_calls.append((admission.context.tenant_id, admission.context.binding_revision, admission.context.site_id))
+        return "fixture-transient-token"
+
+    provider_calls = []
+
+    def provider_read(token, alias, arguments, pins, *, deadline):
+        assert token == "fixture-transient-token" and alias == "get_jira_issue"
+        assert arguments == {"cloudId": "site-1", "id": "fixture-id"}
+        assert pins == config.observation.read_schemas_sha256 and deadline > time.monotonic()
+        provider_calls.append(alias)
+        return {"structuredContent": {"id": "JIRA-ISSUE-42"}}
+
+    monkeypatch.setattr(atlassian_route, "retrieve_access_token", access_token)
+    monkeypatch.setattr(atlassian_route, "read_tool", provider_read)
+    admissions = []
+    core_denials = []
+
+    class ControlledGateway:
+        def __init__(self, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def post(self, url, content, headers):
+            if url.startswith("https://core.example.test/"):
+                response = client.post(url.removeprefix("https://core.example.test"), content=content, headers=headers)
+                if url.endswith("/authorize") and response.status_code == 200:
+                    admissions.append(response.json())
+                elif url.endswith("/authorize"):
+                    core_denials.append(response.status_code)
+                return httpx.Response(response.status_code, request=httpx.Request("POST", url), content=response.content)
+            packet = json.loads(content)
+            event = {"mcp": {"gatewayRequest": {"body": packet, "headers": headers}}}
+            forwarded = handler(event, None)["mcp"]
+            assert "transformedGatewayRequest" in forwarded, forwarded
+            relayed = forwarded["transformedGatewayRequest"]["body"]
+            relayed["params"]["name"] = relayed["params"]["name"].removeprefix("atlassian___")
+            response = adapter.post(
+                "/internal/v1/tools/atlassian/mcp",
+                json=relayed,
+                headers={"x-adp-edge-provenance": "fixture-edge", "x-caller-identity": gateway_role},
+            )
+            if response.status_code != 200:
+                return httpx.Response(response.status_code, request=httpx.Request("POST", url), content=response.content)
+            event["mcp"]["gatewayResponse"] = {"statusCode": 200, "body": response.json()}
+            completed = handler(event, None)["mcp"]["transformedGatewayResponse"]["body"]
+            return httpx.Response(200, request=httpx.Request("POST", url), json=completed)
+
+    monkeypatch.setattr(facade.httpx, "AsyncClient", ControlledGateway)
+    decision = facade.Decision.model_validate(
+        {
+            "schema_version": "1.0",
+            "allowed": True,
+            "principal": {"user_id": "alice", "tenant_id": "org-acme", "team_id": "team-eng", "root_human_id": "alice"},
+            "receipt_id": "receipt-ac01",
+            "connection_id": "credential-alice",
+            "connection_scopes": SCOPES,
+            "atlassian_connection": {"id": "credential-alice", "revision": "revision-1", "site_id": "site-1"},
+        }
+    )
+    result = await facade.AgentCoreClient().invoke("atlassian___get_jira_issue", {"cloudId": "site-1", "id": "fixture-id"}, decision)
+    assert result["result"]["structuredContent"]["id"] == "JIRA-ISSUE-42"
+    assert len(admissions) == 1
+    assert admissions[0]["context"]["canonical_user_id"] == "alice"
+    assert admissions[0]["context"]["tenant_id"] == "org-acme"
+    assert admissions[0]["context"]["connection_id"] == "credential-alice"
+    assert admissions[0]["context"]["binding_revision"] == "revision-1"
+    assert admissions[0]["context"]["site_id"] == "site-1"
+    assert admissions[0]["operation"] == "get_jira_issue"
+    assert admissions[0]["binding"]["receipt_id"] == "receipt-ac01"
+    assert result["result"]["_meta"]["adp_receipt_id"] == "receipt-ac01"
+    assert provider_calls == ["get_jira_issue"]
+
+    arguments = {"cloudId": "site-1", "id": "fixture-id"}
+    denied_decisions = (
+        decision.model_copy(
+            update={
+                "receipt_id": "receipt-foreign-user",
+                "principal": decision.principal.model_copy(update={"user_id": "bob", "root_human_id": "bob"}),
+            }
+        ),
+        decision.model_copy(
+            update={
+                "receipt_id": "receipt-foreign-tenant",
+                "principal": decision.principal.model_copy(update={"tenant_id": "org-other"}),
+            }
+        ),
+        decision.model_copy(
+            update={
+                "receipt_id": "receipt-foreign-site",
+                "atlassian_connection": {**decision.atlassian_connection, "site_id": "site-other"},
+            }
+        ),
+    )
+    for denied_index, denied in enumerate(denied_decisions, start=1):
+        with pytest.raises(httpx.HTTPStatusError) as error:
+            await facade.AgentCoreClient().invoke("atlassian___get_jira_issue", arguments, denied)
+        assert error.value.response.status_code in {403, 503}
+        assert core_denials == [403] * denied_index
+        assert len(admissions) == 1
+        assert provider_calls == ["get_jira_issue"]
+        assert identity_calls == [("org-acme", "revision-1", "site-1")]
+
+    current_binding.revision = "revision-2"
+    await db.commit()
+    cached_decision = decision.model_copy(update={"receipt_id": "receipt-stale-revision"})
+    with pytest.raises(httpx.HTTPStatusError) as error:
+        await facade.AgentCoreClient().invoke("atlassian___get_jira_issue", arguments, cached_decision)
+    assert error.value.response.status_code == 503
+    assert core_denials == [403] * 4
+    assert len(admissions) == 1
+    assert provider_calls == ["get_jira_issue"]
+    assert identity_calls == [("org-acme", "revision-1", "site-1")]
+
+    fresh_decision = decision.model_copy(
+        update={
+            "receipt_id": "receipt-new-revision",
+            "atlassian_connection": {**decision.atlassian_connection, "revision": "revision-2"},
+        }
+    )
+    refreshed = await facade.AgentCoreClient().invoke("atlassian___get_jira_issue", arguments, fresh_decision)
+    assert refreshed["result"]["structuredContent"]["id"] == "JIRA-ISSUE-42"
+    assert refreshed["result"]["_meta"]["adp_receipt_id"] == "receipt-new-revision"
+    assert len(admissions) == 2
+    assert admissions[-1]["context"]["binding_revision"] == "revision-2"
+    assert provider_calls == ["get_jira_issue", "get_jira_issue"]
+    assert identity_calls == [("org-acme", "revision-1", "site-1"), ("org-acme", "revision-2", "site-1")]
+
+    current_binding.observed_resources = [{"site_id": "site-1", "scopes": []}]
+    await db.commit()
+    revoked_decision = fresh_decision.model_copy(update={"receipt_id": "receipt-revoked-scope"})
+    with pytest.raises(httpx.HTTPStatusError) as error:
+        await facade.AgentCoreClient().invoke("atlassian___get_jira_issue", arguments, revoked_decision)
+    assert error.value.response.status_code == 503
+    assert core_denials == [403] * 5
+    assert len(admissions) == 2
+    assert provider_calls == ["get_jira_issue", "get_jira_issue"]
+    assert identity_calls == [("org-acme", "revision-1", "site-1"), ("org-acme", "revision-2", "site-1")]
+
+
+@pytest.mark.asyncio
+async def test_legacy_adapter_admission_reopens_owned_github_connection(authority, monkeypatch):
+    from src.internal import github_oauth
+    from src.shared.models.vault import OAuthToolReceipt
+
+    client, db, _, _, _ = authority
+    monkeypatch.setenv("ADP_TOOL_ADAPTER_LEGACY_ENABLED", "true")
+    monkeypatch.setattr(github_oauth, "get_settings", lambda: SimpleNamespace(oauth_workload_name="adp-tools-dev-oauth-user"))
+    credential = UserCredential(
+        id="github-alice",
+        org_id="org-acme",
+        user_id="alice",
+        service="github",
+        credential_type="oauth_token",
+        provider="agentcore-identity",
+        label="GitHub",
+        secret_arn="agentcore-identity:adp-tools-dev-oauth-user:github",
+        scopes={"oauth_scopes": ["read:user"]},
+        strict=True,
+        agent_consent=True,
+    )
+    db.add(credential)
+    await db.flush()
+    binding = OAuthConnectionBinding(
+        credential_id=credential.id,
+        org_id="org-acme",
+        user_id="alice",
+        provider="github",
+        revision="00000000-0000-4000-8000-000000000001",
+        credential_digest=credential_digest(credential),
+        provider_account_id="17",
+        observed_scopes=["read:user"],
+        verified_at=datetime.now(UTC),
+    )
+    db.add(binding)
+    db.add(ToolEntitlement(org_id="org-acme", team_id="", tool_name="github.get_user", enabled=True))
+    await db.commit()
+    monkeypatch.setattr(
+        tools_knowledge.ToolsPolicyStore,
+        "get",
+        lambda self, **kwargs: {
+            "status": "active",
+            "consent_mode": "explicit",
+            "allowed_tools": ["github.get_user"],
+            "consented_tools": ["github.get_user"],
+            "tool_max_cost_usd": {"github.get_user": "1.00"},
+            "revision": 1,
+        },
+    )
+    connection = github_oauth.binding_claim(binding)
+
+    def request(connection_claim):
+        body = request_body(
+            operation="get_user",
+            connection=connection_claim,
+            claims_update={
+                "connector": "github",
+                "tool": "github___get_user",
+                "connection_id": credential.id,
+                "github_connection": connection_claim,
+                "connection_scopes": ["read:user"],
+            },
+        )
+        body["connector"] = "github"
+        return body
+
+    response = client.post("/internal/v1/tool-adapters/authorize", json=request(connection))
+    assert response.status_code == 200, response.text
+    admission = response.json()
+    assert admission["connector"] == "github"
+    assert admission["identity"] == {
+        "workload": "adp-tools-dev-oauth-user",
+        "provider": "adp-tools-dev-github-user",
+        "canonical_user_id": "alice",
+    }
+    assert admission["context"]["legacy"] == {
+        "provider_account_id": "17",
+        "observed_scopes": ["read:user"],
+        "resources_sha256": None,
+        "app_id": None,
+        "site_scopes": [],
+    }
+    assert admission["context"]["connection_id"] == credential.id
+    assert admission["context"]["binding_revision"] == binding.revision
+    dispatched = client.post("/internal/v1/tool-adapters/dispatch", json=dispatch_body(admission))
+    assert dispatched.status_code == 200, dispatched.text
+    assert dispatched.json()["admission_id"] == admission["admission_id"]
+    replay = client.post("/internal/v1/tool-adapters/dispatch", json=dispatch_body(admission))
+    assert replay.status_code == 403
+    stale = client.post("/internal/v1/tool-adapters/authorize", json=request({**connection, "revision": "stale"}))
+    assert stale.status_code == 403
+
+    import httpx
+
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[3] / "tools/adapters"))
+    from tool_adapters import atlassian_route, dispatch, legacy_execution, legacy_route
+    from tool_adapters.config import AdapterConfiguration
+    from tool_adapters.legacy_github import GithubObservation
+    from tool_adapters.server import create_app
+
+    arguments = {}
+    signed = request(connection)
+    envelope = json.loads(tool_adapter_authority.decode(signed["signed_assertion"]))
+    claims = envelope["claims"]
+    claims["receipt_id"] = "receipt-relay-2"
+    claims["arguments_sha256"] = hashlib.sha256(canonical(arguments)).hexdigest()
+    signed["binding"]["receipt_id"] = claims["receipt_id"]
+    signed["binding"]["payload_sha256"] = claims["arguments_sha256"]
+    claims["binding"] = signed["binding"]
+    signed["signed_assertion"] = encode(
+        canonical(
+            {
+                "claims": claims,
+                "signature": encode(hmac.digest(b"fixture-key", canonical(claims), "sha256")),
+            }
+        )
+    )
+    config = AdapterConfiguration.model_validate(
+        {
+            "schema_version": "1.0",
+            "mode": "observation",
+            "release": RELEASE,
+            "observation": {
+                "core_authorize_url": "https://core.example.test/internal/v1/tool-adapters/authorize",
+                "core_role_arn": "arn:aws:iam::123456789012:role/adp-core",
+                "assertion_key_arn": KEY,
+                "edge_provenance_sha256": hashlib.sha256(b"fixture-edge").hexdigest(),
+                "identity_workload": "adp-tools-dev-atlassian-mcp-oauth-user",
+                "identity_provider": "adp-tools-dev-atlassian-mcp-user",
+                "legacy_identity_workload": "adp-tools-dev-oauth-user",
+                "config_revision": "a" * 64,
+                "subject_schema_sha256": "b" * 64,
+                "sites_schema_sha256": "c" * 64,
+                "gateway_role_arn": FACADE_ROLE,
+            },
+        }
+    )
+    real_client = httpx.AsyncClient
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kwargs: real_client(transport=httpx.ASGITransport(app=client.app), **kwargs))
+    for module in (atlassian_route, legacy_route, dispatch):
+        monkeypatch.setattr(module, "_sign_dispatch", lambda url, payload: {"content-type": "application/json"})
+    calls = []
+
+    async def identity(*args):
+        calls.append("identity")
+        return "fixture-user-token"
+
+    async def github_user(token):
+        assert token == "fixture-user-token"
+        calls.append(("GET", "/user"))
+        return GithubObservation("17", ("read:user",), {"id": 17, "login": "fixture"})
+
+    monkeypatch.setattr(legacy_route, "retrieve_access_token", identity)
+    monkeypatch.setattr(legacy_execution, "observe_github_user", github_user)
+    packet = {
+        "jsonrpc": "2.0",
+        "id": claims["rpc_id"],
+        "method": "tools/call",
+        "params": {
+            "name": "get_user",
+            "arguments": {"adp_assertion": signed["signed_assertion"]},
+        },
+    }
+    headers = {"x-adp-edge-provenance": "fixture-edge", "x-caller-identity": FACADE_ROLE}
+    with TestClient(create_app(config, source_revision=RELEASE["source_revision"])) as adapter:
+        result = adapter.post("/internal/v1/tools/github/mcp", json=packet, headers=headers)
+        assert result.status_code == 200, result.text
+        assert json.loads(result.json()["result"]["content"][0]["text"])["id"] == 17
+        assert calls == ["identity", ("GET", "/user")]
+        receipt_id = hashlib.sha256(
+            canonical({"principal": claims["principal"], "receipt": claims["receipt_id"], "tool": "github___get_user"})
+        ).hexdigest()
+        assert await db.get(OAuthToolReceipt, receipt_id) is not None
+        replay = adapter.post("/internal/v1/tools/github/mcp", json=packet, headers=headers)
+        assert replay.status_code in {403, 503}
+        assert calls == ["identity", ("GET", "/user")]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("connector,operation", [("jira", "get_issue"), ("slack", "get_user"), ("slack", "post_message")])
+async def test_legacy_adapter_relays_other_verbs_through_core(authority, monkeypatch, connector, operation):
+    import httpx
+
+    from src.internal import jira_oauth, slack_oauth
+    from src.shared.models.vault import OAuthToolReceipt
+
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[3] / "tools/adapters"))
+    from tool_adapters import atlassian_route, dispatch, legacy_execution, legacy_route
+    from tool_adapters.config import AdapterConfiguration
+    from tool_adapters.legacy_jira import JiraSiteObservation, JiraUserObservation
+    from tool_adapters.server import create_app
+
+    client, db, _, _, _ = authority
+    monkeypatch.setenv("ADP_TOOL_ADAPTER_LEGACY_ENABLED", "true")
+    marker = "11111111-1111-4111-8111-111111111111"
+    if connector == "jira":
+        monkeypatch.setattr(jira_oauth, "get_settings", lambda: SimpleNamespace(oauth_workload_name="adp-tools-dev-oauth-user"))
+        site_id = "11111111-1111-4111-8111-111111111111"
+        scopes = ["read:jira-work", "read:me", "offline_access"]
+        observed_scopes = ["read:jira-work", "read:me"]
+        resources = [{"cloud_id": site_id, "scopes": ["read:jira-work"]}]
+        arguments = {"cloudId": site_id, "issueIdOrKey": "ADP-1"}
+    else:
+        monkeypatch.setattr(slack_oauth, "get_settings", lambda: SimpleNamespace(oauth_workload_name="adp-tools-dev-oauth-user"))
+        site_id = None
+        scopes = ["users:read", "chat:write"]
+        observed_scopes = ["chat:write", "users:read"]
+        resources = None
+        arguments = (
+            {"user": "U12345678"}
+            if operation == "get_user"
+            else {
+                "channel": "C12345678",
+                "text": f"Test message [run:{marker}]",
+                "run_marker": marker,
+            }
+        )
+        if operation == "post_message":
+            monkeypatch.setenv("ADP_TOOLS_SLACK_POST_ENABLED", "true")
+            monkeypatch.setenv(
+                "ADP_TOOLS_SLACK_POST_FIXTURE",
+                json.dumps(
+                    {
+                        "owner_id": "alice",
+                        "team_id": "T12345678",
+                        "channel_id": "C12345678",
+                        "message": "Test message",
+                        "run_marker": marker,
+                        "approved": True,
+                        "isolated": True,
+                        "cleanup_method": "chat.delete",
+                    }
+                ),
+            )
+    credential = UserCredential(
+        id=f"{connector}-alice",
+        org_id="org-acme",
+        user_id="alice",
+        service=connector,
+        credential_type="oauth_token",
+        provider="agentcore-identity",
+        label=connector,
+        secret_arn=f"agentcore-identity:adp-tools-dev-oauth-user:{'atlassian' if connector == 'jira' else 'slack'}",
+        scopes={"oauth_scopes": scopes},
+        strict=True,
+        agent_consent=True,
+    )
+    db.add(credential)
+    await db.flush()
+    binding = OAuthConnectionBinding(
+        credential_id=credential.id,
+        org_id="org-acme",
+        user_id="alice",
+        provider="atlassian" if connector == "jira" else "slack",
+        revision="00000000-0000-4000-8000-000000000001",
+        credential_digest=credential_digest(credential),
+        provider_account_id="account:1" if connector == "jira" else "T12345678:U12345678",
+        observed_scopes=observed_scopes,
+        observed_resources=resources,
+        verified_at=datetime.now(UTC),
+    )
+    db.add(binding)
+    db.add(ToolEntitlement(org_id="org-acme", team_id="", tool_name=f"{connector}.{operation}", enabled=True))
+    await db.commit()
+    monkeypatch.setattr(
+        tools_knowledge.ToolsPolicyStore,
+        "get",
+        lambda self, **kwargs: {
+            "status": "active",
+            "consent_mode": "explicit",
+            "allowed_tools": [f"{connector}.{operation}"],
+            "consented_tools": [f"{connector}.{operation}"],
+            "tool_max_cost_usd": {f"{connector}.{operation}": "1.00"},
+            "revision": 1,
+        },
+    )
+    connection = (jira_oauth if connector == "jira" else slack_oauth).binding_claim(binding)
+    claims_update = {
+        "connector": connector,
+        "tool": f"{connector}___{operation}",
+        "connection_id": credential.id,
+        f"{connector}_connection": connection,
+        "connection_scopes": observed_scopes,
+    }
+    if site_id is not None:
+        claims_update["site_id"] = site_id
+    if operation == "post_message":
+        claims_update["run_marker"] = marker
+    signed = request_body(operation=operation, connection=connection, claims_update=claims_update)
+    signed["connector"] = connector
+    envelope = json.loads(tool_adapter_authority.decode(signed["signed_assertion"]))
+    claims = envelope["claims"]
+    claims["arguments_sha256"] = hashlib.sha256(canonical(arguments)).hexdigest()
+    signed["binding"]["payload_sha256"] = claims["arguments_sha256"]
+    claims["binding"] = signed["binding"]
+    signed["signed_assertion"] = encode(
+        canonical(
+            {
+                "claims": claims,
+                "signature": encode(hmac.digest(b"fixture-key", canonical(claims), "sha256")),
+            }
+        )
+    )
+    config = AdapterConfiguration.model_validate(
+        {
+            "schema_version": "1.0",
+            "mode": "observation",
+            "release": RELEASE,
+            "observation": {
+                "core_authorize_url": "https://core.example.test/internal/v1/tool-adapters/authorize",
+                "core_role_arn": "arn:aws:iam::123456789012:role/adp-core",
+                "assertion_key_arn": KEY,
+                "edge_provenance_sha256": hashlib.sha256(b"fixture-edge").hexdigest(),
+                "identity_workload": "adp-tools-dev-atlassian-mcp-oauth-user",
+                "identity_provider": "adp-tools-dev-atlassian-mcp-user",
+                "legacy_identity_workload": "adp-tools-dev-oauth-user",
+                "config_revision": "a" * 64,
+                "subject_schema_sha256": "b" * 64,
+                "sites_schema_sha256": "c" * 64,
+                "gateway_role_arn": FACADE_ROLE,
+            },
+        }
+    )
+    real_client = httpx.AsyncClient
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kwargs: real_client(transport=httpx.ASGITransport(app=client.app), **kwargs))
+    for module in (atlassian_route, legacy_route, dispatch):
+        monkeypatch.setattr(module, "_sign_dispatch", lambda url, payload: {"content-type": "application/json"})
+    calls = []
+
+    async def identity(*args):
+        calls.append("identity")
+        return "fixture-user-token"
+
+    async def jira_user(token):
+        assert token == "fixture-user-token"
+        calls.append(("GET", "/me"))
+        return JiraUserObservation("account:1")
+
+    async def jira_sites(token):
+        assert token == "fixture-user-token"
+        calls.append(("GET", "/oauth/token/accessible-resources"))
+        return (JiraSiteObservation(site_id, ("read:jira-work",)),)
+
+    async def jira_issue(token, *, protected_site, cloud_id, issue_id_or_key):
+        assert (token, protected_site, cloud_id, issue_id_or_key) == (
+            "fixture-user-token",
+            JiraSiteObservation(site_id, ("read:jira-work",)),
+            site_id,
+            "ADP-1",
+        )
+        calls.append(("GET", f"/ex/jira/{site_id}/rest/api/3/issue/ADP-1"))
+        return {"id": "1", "key": "ADP-1", "fields": {"summary": "Fixture issue"}}
+
+    async def slack_user(token, *, protected_identity, user_id):
+        assert (token, protected_identity.team_id, user_id) == ("fixture-user-token", "T12345678", "U12345678")
+        calls.append(("GET", "/api/users.info"))
+        return {"id": user_id, "name": "Fixture member"}
+
+    async def slack_post(token, *, protected_identity, fixture, owner_id, channel_id, run_marker, text):
+        assert (token, protected_identity.team_id, owner_id, channel_id, run_marker, text) == (
+            "fixture-user-token",
+            "T12345678",
+            "alice",
+            "C12345678",
+            marker,
+            arguments["text"],
+        )
+        assert fixture.run_marker == marker
+        calls.append(("POST", "/api/chat.postMessage"))
+        return {"channel_id": channel_id, "ts": "1234567890.000001", "user_id": "U12345678", "text": text, "run_marker": marker}
+
+    monkeypatch.setattr(legacy_route, "retrieve_access_token", identity)
+    monkeypatch.setattr(legacy_execution, "observe_jira_user", jira_user)
+    monkeypatch.setattr(legacy_execution, "observe_jira_sites", jira_sites)
+    monkeypatch.setattr(legacy_execution, "read_jira_issue", jira_issue)
+    monkeypatch.setattr(legacy_execution, "read_slack_user", slack_user)
+    monkeypatch.setattr(legacy_execution, "post_slack_fixture", slack_post)
+    expected_effects = {
+        ("jira", "get_issue"): [("GET", "/me"), ("GET", "/oauth/token/accessible-resources"), ("GET", f"/ex/jira/{site_id}/rest/api/3/issue/ADP-1")],
+        ("slack", "get_user"): [("GET", "/api/users.info")],
+        ("slack", "post_message"): [("POST", "/api/chat.postMessage")],
+    }[connector, operation]
+    expected_results = {
+        ("jira", "get_issue"): {"id": "1", "key": "ADP-1", "fields": {"summary": "Fixture issue"}},
+        ("slack", "get_user"): {"id": "U12345678", "name": "Fixture member"},
+        ("slack", "post_message"): {
+            "channel_id": "C12345678",
+            "ts": "1234567890.000001",
+            "user_id": "U12345678",
+            "text": arguments.get("text"),
+            "run_marker": marker,
+        },
+    }[connector, operation]
+    packet = {
+        "jsonrpc": "2.0",
+        "id": claims["rpc_id"],
+        "method": "tools/call",
+        "params": {"name": operation, "arguments": {**arguments, "adp_assertion": signed["signed_assertion"]}},
+    }
+    headers = {"x-adp-edge-provenance": "fixture-edge", "x-caller-identity": FACADE_ROLE}
+    with TestClient(create_app(config, source_revision=RELEASE["source_revision"])) as adapter:
+        response = adapter.post(f"/internal/v1/tools/{connector}/mcp", json=packet, headers=headers)
+        assert response.status_code == 200, response.text
+        assert json.loads(response.json()["result"]["content"][0]["text"]) == expected_results
+        assert calls == ["identity", *expected_effects]
+        receipt_id = hashlib.sha256(
+            canonical({"principal": claims["principal"], "receipt": claims["receipt_id"], "tool": f"{connector}___{operation}"})
+        ).hexdigest()
+        assert await db.get(OAuthToolReceipt, receipt_id) is not None
+        if operation == "post_message":
+            marker_id = hashlib.sha256(
+                canonical(
+                    {
+                        "tool": "slack___post_message",
+                        "owner_id": "alice",
+                        "run_marker": marker,
+                    }
+                )
+            ).hexdigest()
+            assert await db.get(OAuthToolReceipt, marker_id) is not None
+        replay = adapter.post(f"/internal/v1/tools/{connector}/mcp", json=packet, headers=headers)
+        assert replay.status_code in {403, 503}
+        assert calls == ["identity", *expected_effects]
+        if operation == "post_message":
+            claims["receipt_id"] = "receipt-second-attempt"
+            claims["binding"]["receipt_id"] = claims["receipt_id"]
+            packet["params"]["arguments"]["adp_assertion"] = encode(
+                canonical(
+                    {
+                        "claims": claims,
+                        "signature": encode(hmac.digest(b"fixture-key", canonical(claims), "sha256")),
+                    }
+                )
+            )
+            refused = adapter.post(f"/internal/v1/tools/{connector}/mcp", json=packet, headers=headers)
+            assert refused.status_code == 503
+            assert calls == ["identity", *expected_effects]
+
+
+@pytest.mark.asyncio
+async def test_legacy_slack_dispatch_consumes_durable_marker_before_effect(authority, monkeypatch):
+    from src.internal import slack_oauth
+    from src.shared.models.vault import OAuthToolReceipt
+
+    client, db, _, _, _ = authority
+    marker = "11111111-1111-4111-8111-111111111111"
+    monkeypatch.setenv("ADP_TOOL_ADAPTER_LEGACY_ENABLED", "true")
+    monkeypatch.setenv("ADP_TOOLS_SLACK_POST_ENABLED", "true")
+    monkeypatch.setenv(
+        "ADP_TOOLS_SLACK_POST_FIXTURE",
+        json.dumps(
+            {
+                "owner_id": "alice",
+                "team_id": "T12345678",
+                "channel_id": "C12345678",
+                "message": "Test message",
+                "run_marker": marker,
+                "approved": True,
+                "isolated": True,
+                "cleanup_method": "chat.delete",
+            }
+        ),
+    )
+    monkeypatch.setattr(slack_oauth, "get_settings", lambda: SimpleNamespace(oauth_workload_name="adp-tools-dev-oauth-user"))
+    credential = UserCredential(
+        id="slack-alice",
+        org_id="org-acme",
+        user_id="alice",
+        service="slack",
+        credential_type="oauth_token",
+        provider="agentcore-identity",
+        label="Slack",
+        secret_arn="agentcore-identity:adp-tools-dev-oauth-user:slack",
+        scopes={"oauth_scopes": ["users:read", "chat:write"]},
+        strict=True,
+        agent_consent=True,
+    )
+    db.add(credential)
+    await db.flush()
+    binding = OAuthConnectionBinding(
+        credential_id=credential.id,
+        org_id="org-acme",
+        user_id="alice",
+        provider="slack",
+        revision="00000000-0000-4000-8000-000000000001",
+        credential_digest=credential_digest(credential),
+        provider_account_id="T12345678:U12345678",
+        observed_scopes=["chat:write", "users:read"],
+        verified_at=datetime.now(UTC),
+    )
+    db.add(binding)
+    db.add(ToolEntitlement(org_id="org-acme", team_id="", tool_name="slack.post_message", enabled=True))
+    await db.commit()
+    monkeypatch.setattr(
+        tools_knowledge.ToolsPolicyStore,
+        "get",
+        lambda self, **kwargs: {
+            "status": "active",
+            "consent_mode": "explicit",
+            "allowed_tools": ["slack.post_message"],
+            "consented_tools": ["slack.post_message"],
+            "tool_max_cost_usd": {"slack.post_message": "1.00"},
+            "revision": 1,
+        },
+    )
+    connection = slack_oauth.binding_claim(binding)
+    credential_id = credential.id
+
+    def request(run_marker=marker):
+        body = request_body(
+            operation="post_message",
+            connection=connection,
+            claims_update={
+                "connector": "slack",
+                "tool": "slack___post_message",
+                "connection_id": credential_id,
+                "slack_connection": connection,
+                "connection_scopes": ["chat:write"],
+                "run_marker": run_marker,
+            },
+        )
+        body["connector"] = "slack"
+        return body
+
+    admission = client.post("/internal/v1/tool-adapters/authorize", json=request())
+    assert admission.status_code == 200, admission.text
+    payload = dispatch_body(admission.json())
+    dispatched = client.post("/internal/v1/tool-adapters/dispatch", json=payload)
+    assert dispatched.status_code == 200, dispatched.text
+    marker_id = hashlib.sha256(
+        canonical(
+            {
+                "tool": "slack___post_message",
+                "owner_id": "alice",
+                "run_marker": marker,
+            }
+        )
+    ).hexdigest()
+    assert await db.get(OAuthToolReceipt, marker_id) is not None
+    assert client.post("/internal/v1/tool-adapters/dispatch", json=payload).status_code == 403
+    retry = client.post("/internal/v1/tool-adapters/authorize", json=request())
+    assert retry.status_code == 200
+    assert client.post("/internal/v1/tool-adapters/dispatch", json=dispatch_body(retry.json())).status_code == 409
+    wrong = client.post("/internal/v1/tool-adapters/authorize", json=request("22222222-2222-4222-8222-222222222222"))
+    assert wrong.status_code == 200
+    assert client.post("/internal/v1/tool-adapters/dispatch", json=dispatch_body(wrong.json())).status_code == 403
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("connector", ["github", "jira", "slack"])
+async def test_legacy_catalogue_matches_existing_gateway_and_never_publishes_partial(authority, monkeypatch, connector):
+    from src.internal import tools_dynamic_catalogue, tools_github, tools_jira, tools_slack
+
+    client, _, _, _, _ = authority
+    original_iam = client.app.dependency_overrides[verify_internal_or_irsa]
+
+    async def observation_iam(request: Request):
+        await original_iam(request)
+        request.state.token_context.credential_scopes.add("tools:adapter:observe")
+
+    client.app.dependency_overrides[verify_internal_or_irsa] = observation_iam
+    monkeypatch.setenv("ADP_TOOL_ADAPTER_LEGACY_ENABLED", "true")
+    monkeypatch.setenv("ADP_TOOLS_" + connector.upper() + "_SOURCE_REVISION", RELEASE["source_revision"])
+    monkeypatch.setenv("AGENT_AUTHORITY_TABLE", "fixture")
+    monkeypatch.setattr(tools_knowledge, "current_binding", lambda **kwargs: {"target_name": connector})
+    published = []
+    monkeypatch.setattr(tools_dynamic_catalogue, "publish_catalogue", lambda **kwargs: published.append(kwargs))
+    tools = {"github": tools_github.TOOLS, "jira": tools_jira.TOOLS, "slack": tools_slack.TOOLS}[connector]
+    if connector == "slack":
+        tools = tools[:1]
+    payload = {"schema_version": "1.0", "release": RELEASE, "connector": connector, "tools": tools}
+    response = client.post("/internal/v1/tool-adapters/catalogue/legacy", json=payload)
+    assert response.status_code == 200, response.text
+    assert len(published) == 1 and published[0]["tools"] == tools
+    for changed in (
+        {**payload, "tools": tools + [{"name": "unreviewed", "description": "wrong", "inputSchema": {"type": "object"}}]},
+        {**payload, "release": {**RELEASE, "backend_generation": RELEASE["backend_generation"] + 1}},
+    ):
+        denied = client.post("/internal/v1/tool-adapters/catalogue/legacy", json=changed)
+        assert denied.status_code in {403, 503}
+        assert len(published) == 1

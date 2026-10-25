@@ -59,6 +59,14 @@ class IdentityReference(WireModel):
     canonical_user_id: Reference
 
 
+class LegacyBinding(WireModel):
+    provider_account_id: Reference
+    observed_scopes: tuple[Reference, ...] = Field(max_length=256)
+    resources_sha256: Digest | None = None
+    app_id: Reference | None = None
+    site_scopes: tuple[Reference, ...] = Field(default=(), max_length=256)
+
+
 class AuthorizedContext(WireModel):
     tenant_id: Reference
     canonical_user_id: Reference
@@ -66,6 +74,7 @@ class AuthorizedContext(WireModel):
     binding_revision: Reference | None = None
     site_id: Reference | None = None
     scopes: tuple[Reference, ...] = Field(max_length=256)
+    legacy: LegacyBinding | None = None
 
 
 class Admission(WireModel):
@@ -93,6 +102,14 @@ class Admission(WireModel):
             self.context.connection_id is None or self.context.binding_revision is None
         ):
             raise ValueError("Tool and reconciliation admission require a current connection")
+        if (
+            self.purpose == "tool_call"
+            and self.connector in {"github", "slack", "jira"}
+            and self.context.legacy is None
+        ):
+            raise ValueError("Legacy tool admission requires current provider binding")
+        if self.connector == "atlassian" and self.context.legacy is not None:
+            raise ValueError("Atlassian cannot carry legacy provider authority")
         return self
 
 
@@ -152,11 +169,17 @@ class ConnectionObservation(WireModel):
 
 class AdapterFailure(WireModel):
     schema_version: Literal["1.0"]
-    code: Literal["adapter_unavailable", "authority_unavailable", "identity_unavailable", "adapter_contract_mismatch"]
+    code: Literal[
+        "adapter_unavailable",
+        "authority_unavailable",
+        "identity_unavailable",
+        "adapter_contract_mismatch",
+    ]
     retryable: bool = Field(strict=True)
 
 
 WIRE_TYPES = (
+    LegacyBinding,
     AuthorizeRequest,
     Admission,
     DispatchRequest,
@@ -171,4 +194,7 @@ def contract_metadata() -> dict:
     """Non-user contract identity; contains no configured owners or providers."""
     schemas = {model.__name__: model.model_json_schema() for model in WIRE_TYPES}
     encoded = json.dumps(schemas, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
-    return {"contract_version": CONTRACT_VERSION, "schema_sha256": hashlib.sha256(encoded).hexdigest()}
+    return {
+        "contract_version": CONTRACT_VERSION,
+        "schema_sha256": hashlib.sha256(encoded).hexdigest(),
+    }

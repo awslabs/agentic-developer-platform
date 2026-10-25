@@ -45,7 +45,7 @@ def canonical(value):
 def target_binding(gateway_id: str, target: dict, gateway: dict, *, metadata_only=False) -> dict:
     """Require the reviewed private mediator, not an arbitrary dynamic URL."""
     namespace = target.get("name")
-    if namespace not in {"knowledge", "github", "jira", "slack"}:
+    if namespace not in {"knowledge", "github", "jira", "slack", "atlassian"}:
         raise ValueError("unsupported private target")
     prefix = f"ADP_TOOLS_{namespace.upper()}"
     if os.environ.get(prefix + "_MEDIATOR_ENABLED") != "true":
@@ -138,8 +138,9 @@ def target_binding(gateway_id: str, target: dict, gateway: dict, *, metadata_onl
     }
 
 
-def validate_tools(tools: list) -> list:
-    if not isinstance(tools, list) or not tools or len(tools) > MAX_TOOLS or len(canonical(tools)) > MAX_BYTES:
+def validate_tools(tools: list, *, namespace=None) -> list:
+    max_bytes = 4 * MAX_BYTES + 8192 if namespace == "atlassian" else MAX_BYTES
+    if not isinstance(tools, list) or not tools or len(tools) > MAX_TOOLS or len(canonical(tools)) > max_bytes:
         raise ValueError("dynamic schema list unavailable")
     names = set()
     result = []
@@ -161,6 +162,8 @@ def validate_tools(tools: list) -> list:
             or any(not isinstance(field, str) or field not in schema.get("properties", {}) for field in schema.get("required", []))
         ):
             raise ValueError("invalid dynamic schema")
+        if namespace == "atlassian" and (len(canonical(schema)) > MAX_BYTES or len(tool["description"].encode()) > 4096):
+            raise ValueError("dynamic schema list unavailable")
         names.add(name)
         result.append({"name": name, "description": tool["description"], "inputSchema": schema})
     return result
@@ -174,19 +177,53 @@ def catalogue_ttl(binding):
     return KNOWLEDGE_TTL_SECONDS if binding["target_name"] == "knowledge" else TTL_SECONDS
 
 
+def _schema_key(binding, name):
+    return {"pk": {"S": "TOOLS_DYNAMIC_CATALOGUE#" + binding["gateway_id"]}, "sk": {"S": "TARGET#" + binding["target_id"] + "#SCHEMA#" + name}}
+
+
 def publish_catalogue(*, binding: dict, tools: list, client, table_name: str, now=None) -> None:
     """Called only after verified target transport and successful native listing."""
     now = int(time.time()) if now is None else now
-    tools = validate_tools(tools)
+    tools = validate_tools(tools, namespace=binding.get("target_name"))
     record = {
         "version": "1",
         "issuer": "adp-private-" + binding["target_name"] + "-mediator",
         "binding": binding,
         "observed_at": now,
         "expires_at": now + catalogue_ttl(binding),
-        "tools": tools,
         "tools_sha256": hashlib.sha256(canonical(tools)).hexdigest(),
     }
+    if binding["target_name"] == "atlassian" and len(canonical(tools)) > MAX_BYTES:
+        record["version"] = "2"
+        record["tool_digests"] = {tool["name"]: hashlib.sha256(canonical(tool)).hexdigest() for tool in tools}
+        record["tool_order"] = [tool["name"] for tool in tools]
+        children = [
+            {
+                "Put": {
+                    "TableName": table_name,
+                    "Item": {
+                        **_schema_key(binding, tool["name"]),
+                        "document": {"S": canonical(tool).decode()},
+                    },
+                }
+            }
+            for tool in tools
+        ]
+        root = {
+            "Put": {
+                "TableName": table_name,
+                "Item": {
+                    **_key(binding),
+                    "document": {"S": canonical(record).decode()},
+                    "observed_at": {"N": str(now)},
+                },
+                "ConditionExpression": "attribute_not_exists(pk) OR observed_at <= :now",
+                "ExpressionAttributeValues": {":now": {"N": str(now)}},
+            }
+        }
+        client.transact_write_items(TransactItems=[*children, root])
+        return
+    record["tools"] = tools
     client.put_item(
         TableName=table_name,
         Item={**_key(binding), "document": {"S": canonical(record).decode()}, "observed_at": {"N": str(now)}},
@@ -202,13 +239,14 @@ def read_catalogue(gateway_id: str, target: dict, gateway: dict) -> list | None:
         table = os.environ.get("AGENT_AUTHORITY_TABLE", "")
         if not table:
             return None
-        item = boto3.client("dynamodb").get_item(TableName=table, Key=_key(binding), ConsistentRead=True).get("Item")
+        client = boto3.client("dynamodb")
+        item = client.get_item(TableName=table, Key=_key(binding), ConsistentRead=True).get("Item")
         if not item or len(item["document"]["S"].encode()) > MAX_BYTES + 8192:
             return None
         record = json.loads(item["document"]["S"])
         now = time.time()
         if (
-            record.get("version") != "1"
+            record.get("version") not in {"1", "2"}
             or record.get("issuer") != "adp-private-" + binding["target_name"] + "-mediator"
             or record.get("binding") != binding
             or type(record.get("observed_at")) is not int
@@ -217,9 +255,42 @@ def read_catalogue(gateway_id: str, target: dict, gateway: dict) -> list | None:
             or not 0 < record["expires_at"] - record["observed_at"] <= catalogue_ttl(binding)
         ):
             return None
-        tools = validate_tools(record["tools"])
-        if record.get("tools_sha256") != hashlib.sha256(canonical(tools)).hexdigest():
+        if record["version"] == "2":
+            if (
+                binding["target_name"] != "atlassian"
+                or type(record.get("tool_digests")) is not dict
+                or type(record.get("tool_order")) is not list
+                or len(record["tool_order"]) != 4
+                or set(record["tool_order"]) != set(record["tool_digests"])
+                or set(record["tool_digests"]) != {"search_jira", "get_jira_issue", "search_confluence", "get_confluence_page"}
+            ):
+                return None
+            tools = []
+            for name in record["tool_order"]:
+                expected_digest = record["tool_digests"][name]
+                if not isinstance(expected_digest, str) or not re.fullmatch(r"[a-f0-9]{64}", expected_digest):
+                    return None
+                child = client.get_item(TableName=table, Key=_schema_key(binding, name), ConsistentRead=True).get("Item")
+                if not child or len(child["document"]["S"].encode()) > MAX_BYTES + 8192:
+                    return None
+                tool = json.loads(child["document"]["S"])
+                if type(tool) is not dict or tool.get("name") != name or hashlib.sha256(canonical(tool)).hexdigest() != expected_digest:
+                    return None
+                tools.append(tool)
+        else:
+            tools = record["tools"]
+        tools = validate_tools(tools, namespace=binding["target_name"])
+        digest = hashlib.sha256(canonical(tools)).hexdigest()
+        if record.get("tools_sha256") != digest:
             return None
+        if binding["target_name"] == "atlassian":
+            expected = os.environ.get("ADP_TOOLS_ATLASSIAN_READS_SHA256", "")
+            if (
+                not re.fullmatch(r"[a-f0-9]{64}", expected)
+                or digest != expected
+                or {tool["name"] for tool in tools} != {"search_jira", "get_jira_issue", "search_confluence", "get_confluence_page"}
+            ):
+                return None
         return tools
     except (BotoCoreError, ClientError, ValueError, KeyError, TypeError, OverflowError, AttributeError):
         return None

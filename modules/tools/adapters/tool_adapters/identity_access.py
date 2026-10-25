@@ -8,6 +8,8 @@ from adp_tools.adapter_contracts import Admission
 from botocore.config import Config
 from fastapi import HTTPException
 
+from tool_adapters.legacy_identity import legacy_identity
+
 RESOURCE = "https://mcp.atlassian.com/v2/mcp"
 
 
@@ -38,7 +40,7 @@ def _identity_access(admission: Admission, limit_ms: int) -> str:
         workloadIdentityToken=workload["workloadAccessToken"],
         resourceCredentialProviderName=admission.identity.provider,
         scopes=list(admission.context.scopes),
-        resources=[RESOURCE],
+        **({"resources": [RESOURCE]} if admission.connector == "atlassian" else {}),
         oauth2Flow="USER_FEDERATION",
     )
     if not isinstance(response, dict):
@@ -64,19 +66,44 @@ async def retrieve_access_token(admission: Admission, configuration) -> str:
         or configuration.mode != "observation"
         or settings is None
         or admission.purpose not in {"connection_observe", "tool_call"}
-        or admission.connector != "atlassian"
+        or admission.connector not in {"atlassian", "github", "jira", "slack"}
         or admission.binding.release != configuration.release
-        or admission.identity.workload != settings.identity_workload
-        or admission.identity.provider != settings.identity_provider
+        or (
+            admission.connector == "atlassian"
+            and (
+                admission.identity.workload != settings.identity_workload
+                or admission.identity.provider != settings.identity_provider
+                or admission.context.legacy is not None
+            )
+        )
+        or (
+            admission.connector != "atlassian"
+            and (
+                settings.legacy_identity_workload is None
+                or (admission.identity.workload, admission.identity.provider)
+                != legacy_identity(admission.connector, settings)
+                or admission.context.legacy is None
+                or not admission.context.legacy.provider_account_id
+                or admission.purpose != "tool_call"
+            )
+        )
         or admission.identity.canonical_user_id != admission.context.canonical_user_id
-        or not admission.context.scopes
+        or (
+            not admission.context.scopes
+            and not (
+                admission.connector == "github"
+                and admission.context.legacy is not None
+                and admission.context.legacy.app_id is not None
+                and admission.context.legacy.resources_sha256 is not None
+            )
+        )
         or admission.issued_at_ms > now
         or min(admission.expires_at_ms, admission.deadline_at_ms) <= now
         or admission.purpose == "tool_call"
         and (
             not admission.context.connection_id
             or not admission.context.binding_revision
-            or not admission.context.site_id
+            or (admission.connector in {"atlassian", "jira"} and not admission.context.site_id)
         )
         or admission.purpose == "connection_observe"
         and (admission.context.connection_id is not None or admission.context.site_id is not None)

@@ -1,0 +1,703 @@
+{
+  "version": 2,
+  "issue": 8449,
+  "updated_at": "2026-10-25T17:48:39.244Z",
+  "node_address": "atlassian-adapters-8445-parallel/epic-8445/w05-reads-ui/story-8449",
+  "flow_id": "902b4409-f0a6-4b16-82ce-bd878cc45ad3",
+  "plan": [
+    {
+      "id": "reads",
+      "title": "Make approved Jira and Confluence reads discoverable and callable",
+      "status": "blocked",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-t1",
+        "AC-01-t2"
+      ],
+      "completed": 2,
+      "total": 3
+    },
+    {
+      "id": "authority",
+      "title": "Keep every tool call bound to the right user and site",
+      "status": "blocked",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-c-wire",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3"
+      ],
+      "completed": 4,
+      "total": 5
+    },
+    {
+      "id": "resilience",
+      "title": "Return complete results or clear, bounded failures",
+      "status": "blocked",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3"
+      ],
+      "completed": 3,
+      "total": 4
+    },
+    {
+      "id": "compatibility",
+      "title": "Preserve existing tool discovery and legacy Jira behavior",
+      "status": "blocked",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-t1",
+        "AC-04-t2"
+      ],
+      "completed": 2,
+      "total": 3
+    },
+    {
+      "id": "parity",
+      "title": "Keep existing connectors working through the shared adapter",
+      "status": "blocked",
+      "taskIds": [
+        "AC-05-c1",
+        "AC-05-c-wire",
+        "AC-05-t1",
+        "AC-05-t2",
+        "AC-05-t3"
+      ],
+      "completed": 2,
+      "total": 5
+    },
+    {
+      "id": "scenarios",
+      "title": "Prove the end-to-end controlled scenarios before review",
+      "status": "done",
+      "taskIds": [
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "SCN-03-c1",
+        "SCN-03-t1",
+        "SCN-04-c1",
+        "SCN-04-t1",
+        "SCN-05-c1",
+        "SCN-05-t1"
+      ],
+      "completed": 8,
+      "total": 8
+    },
+    {
+      "id": "ci-repair",
+      "title": "Resolve the reported required-check failure without weakening validation",
+      "status": "in_progress",
+      "taskIds": [
+        "required-checks-failed"
+      ],
+      "completed": 0,
+      "total": 1
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Expose approved named Jira and Confluence reads through the shared adapter and catalogue",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion preserved; unchanged in this continuation.",
+      "planStep": {
+        "id": "reads",
+        "title": "Make approved Jira and Confluence reads discoverable and callable"
+      },
+      "started_at": "2026-10-25T17:48:39.244Z",
+      "finished_at": "2026-10-25T17:48:39.244Z",
+      "run_id": "370378d3-ac80-545d-ad3e-ba5160dbd7bf",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; unchanged in this continuation."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run controlled adapter and catalogue fixture-oracle read tests",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [],
+      "note": "Prior completion and evidence preserved; not rerun here.",
+      "planStep": {
+        "id": "reads",
+        "title": "Make approved Jira and Confluence reads discoverable and callable"
+      },
+      "started_at": "2026-10-25T17:48:39.244Z",
+      "finished_at": "2026-10-25T17:48:39.244Z",
+      "run_id": "370378d3-ac80-545d-ad3e-ba5160dbd7bf",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion and evidence preserved; not rerun here."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Verify named reads against consenting live provider fixtures",
+      "status": "blocked",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: #8454 campaign owner needs consent, deployed adapter and provider fixtures.",
+      "planStep": {
+        "id": "reads",
+        "title": "Make approved Jira and Confluence reads discoverable and callable"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: #8454 campaign owner needs consent, deployed adapter and provider fixtures."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Bind read execution to the admitted user, connection revision, site and operation",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion preserved; unchanged in this continuation.",
+      "planStep": {
+        "id": "authority",
+        "title": "Keep every tool call bound to the right user and site"
+      },
+      "started_at": "2026-10-25T17:48:39.244Z",
+      "finished_at": "2026-10-25T17:48:39.244Z",
+      "run_id": "370378d3-ac80-545d-ad3e-ba5160dbd7bf",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; unchanged in this continuation."
+    },
+    {
+      "id": "AC-02-c-wire",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Carry and recheck admission through facade, gateway and private adapter routing",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion preserved; no routing changes.",
+      "planStep": {
+        "id": "authority",
+        "title": "Keep every tool call bound to the right user and site"
+      },
+      "started_at": "2026-10-25T17:48:39.244Z",
+      "finished_at": "2026-10-25T17:48:39.244Z",
+      "run_id": "370378d3-ac80-545d-ad3e-ba5160dbd7bf",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; no routing changes."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run controlled facade-to-adapter authority and receipt tests",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "Prior completion and evidence preserved; not rerun here.",
+      "planStep": {
+        "id": "authority",
+        "title": "Keep every tool call bound to the right user and site"
+      },
+      "started_at": "2026-10-25T17:48:39.244Z",
+      "finished_at": "2026-10-25T17:48:39.244Z",
+      "run_id": "370378d3-ac80-545d-ad3e-ba5160dbd7bf",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion and evidence preserved; not rerun here."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Reject forged or cached foreign connection execution with zero provider calls",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "Prior completion and evidence preserved; not rerun here.",
+      "planStep": {
+        "id": "authority",
+        "title": "Keep every tool call bound to the right user and site"
+      },
+      "started_at": "2026-10-25T17:48:39.244Z",
+      "finished_at": "2026-10-25T17:48:39.244Z",
+      "run_id": "370378d3-ac80-545d-ad3e-ba5160dbd7bf",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion and evidence preserved; not rerun here."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Verify live tenant and revocation denial",
+      "status": "blocked",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "Unchanged: #8454 campaign owner needs two live principals and deployed routing.",
+      "planStep": {
+        "id": "authority",
+        "title": "Keep every tool call bound to the right user and site"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: #8454 campaign owner needs two live principals and deployed routing."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Bound pagination, retries, response bytes and deadlines with distinct errors",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion preserved; read bounds and retries are unchanged.",
+      "planStep": {
+        "id": "resilience",
+        "title": "Return complete results or clear, bounded failures"
+      },
+      "started_at": "2026-10-25T17:48:39.244Z",
+      "finished_at": "2026-10-25T17:48:39.244Z",
+      "run_id": "370378d3-ac80-545d-ad3e-ba5160dbd7bf",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; read bounds and retries are unchanged."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run virtual-clock pagination, quota and provider-error fixture matrix",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Prior completion and evidence preserved; not rerun here.",
+      "planStep": {
+        "id": "resilience",
+        "title": "Return complete results or clear, bounded failures"
+      },
+      "started_at": "2026-10-25T17:48:39.244Z",
+      "finished_at": "2026-10-25T17:48:39.244Z",
+      "run_id": "370378d3-ac80-545d-ad3e-ba5160dbd7bf",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion and evidence preserved; not rerun here."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Reject partial catalogues and upstream faults without false empty success",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Prior completion and evidence preserved; not rerun here.",
+      "planStep": {
+        "id": "resilience",
+        "title": "Return complete results or clear, bounded failures"
+      },
+      "started_at": "2026-10-25T17:48:39.244Z",
+      "finished_at": "2026-10-25T17:48:39.244Z",
+      "run_id": "370378d3-ac80-545d-ad3e-ba5160dbd7bf",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion and evidence preserved; not rerun here."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Verify deployed provider faults and Identity outage behavior",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: #8454 campaign owner needs live provider and Identity fault control.",
+      "planStep": {
+        "id": "resilience",
+        "title": "Return complete results or clear, bounded failures"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: #8454 campaign owner needs live provider and Identity fault control."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Preserve legacy Jira reads and static tools while refreshing dynamic catalogue provenance",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion preserved; unchanged in this continuation.",
+      "planStep": {
+        "id": "compatibility",
+        "title": "Preserve existing tool discovery and legacy Jira behavior"
+      },
+      "started_at": "2026-10-25T17:48:39.244Z",
+      "finished_at": "2026-10-25T17:48:39.244Z",
+      "run_id": "370378d3-ac80-545d-ad3e-ba5160dbd7bf",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; unchanged in this continuation."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run gateway catalogue and legacy Jira compatibility suites with fresh and expired producer records",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [],
+      "note": "Prior completion and evidence preserved; not rerun here.",
+      "planStep": {
+        "id": "compatibility",
+        "title": "Preserve existing tool discovery and legacy Jira behavior"
+      },
+      "started_at": "2026-10-25T17:48:39.244Z",
+      "finished_at": "2026-10-25T17:48:39.244Z",
+      "run_id": "370378d3-ac80-545d-ad3e-ba5160dbd7bf",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion and evidence preserved; not rerun here."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Verify deployed legacy Jira and mixed-provider compatibility",
+      "status": "blocked",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: #8454 campaign owner needs coordinated connector release.",
+      "planStep": {
+        "id": "compatibility",
+        "title": "Preserve existing tool discovery and legacy Jira behavior"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: #8454 campaign owner needs coordinated connector release."
+    },
+    {
+      "id": "AC-05-c1",
+      "kind": "code",
+      "criterion": "AC-05",
+      "title": "Move existing GitHub, Slack and Jira execution into the shared adapter without changing verbs or grants",
+      "status": "blocked",
+      "covers": [],
+      "files": [],
+      "note": "Unchanged: GitHub App execution remains fail-closed pending an owner-approved equivalent to the client-secret-dependent token check and parity proof.",
+      "planStep": {
+        "id": "parity",
+        "title": "Keep existing connectors working through the shared adapter"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: GitHub App execution remains fail-closed pending an owner-approved equivalent to the client-secret-dependent token check and parity proof."
+    },
+    {
+      "id": "AC-05-c-wire",
+      "kind": "code",
+      "criterion": "AC-05",
+      "title": "Wire migrated connector execution through existing authorization and private routing",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion preserved; no routing changes or production cutover.",
+      "planStep": {
+        "id": "parity",
+        "title": "Keep existing connectors working through the shared adapter"
+      },
+      "started_at": "2026-10-25T17:48:39.244Z",
+      "finished_at": "2026-10-25T17:48:39.244Z",
+      "run_id": "370378d3-ac80-545d-ad3e-ba5160dbd7bf",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; no routing changes or production cutover."
+    },
+    {
+      "id": "AC-05-t1",
+      "kind": "test",
+      "criterion": "AC-05",
+      "title": "Run independent legacy connector schema, permission, error and effect parity fixtures",
+      "status": "blocked",
+      "covers": [
+        "AC-05-c1",
+        "AC-05-c-wire"
+      ],
+      "files": [],
+      "note": "Unchanged: complete grant parity still requires approved GitHub App proof.",
+      "planStep": {
+        "id": "parity",
+        "title": "Keep existing connectors working through the shared adapter"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: complete grant parity still requires approved GitHub App proof."
+    },
+    {
+      "id": "AC-05-t2",
+      "kind": "test",
+      "criterion": "AC-05",
+      "title": "Verify deployed four-connector parity without duplicate effects",
+      "status": "blocked",
+      "covers": [
+        "AC-05-c1",
+        "AC-05-c-wire"
+      ],
+      "files": [],
+      "note": "Unchanged: #8454 campaign owner needs coordinated release and provider access.",
+      "planStep": {
+        "id": "parity",
+        "title": "Keep existing connectors working through the shared adapter"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: #8454 campaign owner needs coordinated release and provider access."
+    },
+    {
+      "id": "AC-05-t3",
+      "kind": "test",
+      "criterion": "AC-05",
+      "title": "Run controlled four-verb private-route admission and replay fixtures",
+      "status": "done",
+      "covers": [
+        "AC-05-c-wire"
+      ],
+      "files": [],
+      "note": "Prior completion and controlled-fixture evidence preserved; not rerun here.",
+      "planStep": {
+        "id": "parity",
+        "title": "Keep existing connectors working through the shared adapter"
+      },
+      "started_at": "2026-10-25T17:48:39.244Z",
+      "finished_at": "2026-10-25T17:48:39.244Z",
+      "run_id": "370378d3-ac80-545d-ad3e-ba5160dbd7bf",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion and controlled-fixture evidence preserved; not rerun here."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Connect multi-page discovery and known read fixtures to the real gateway path",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion preserved; unchanged in this continuation.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the end-to-end controlled scenarios before review"
+      },
+      "started_at": "2026-10-25T17:48:39.244Z",
+      "finished_at": "2026-10-25T17:48:39.244Z",
+      "run_id": "370378d3-ac80-545d-ad3e-ba5160dbd7bf",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; unchanged in this continuation."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run gateway list-and-call multi-page independent fixture oracle",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [],
+      "note": "Prior completion and evidence preserved; not rerun here.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the end-to-end controlled scenarios before review"
+      },
+      "started_at": "2026-10-25T17:48:39.244Z",
+      "finished_at": "2026-10-25T17:48:39.244Z",
+      "run_id": "370378d3-ac80-545d-ad3e-ba5160dbd7bf",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion and evidence preserved; not rerun here."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Propagate pagination and upstream faults across catalogue and read routes",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion preserved; unchanged in this continuation.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the end-to-end controlled scenarios before review"
+      },
+      "started_at": "2026-10-25T17:48:39.244Z",
+      "finished_at": "2026-10-25T17:48:39.244Z",
+      "run_id": "370378d3-ac80-545d-ad3e-ba5160dbd7bf",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; unchanged in this continuation."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run gateway-to-adapter fault matrix with virtual clock and exact attempt bounds",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [],
+      "note": "Prior completion and evidence preserved; not rerun here.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the end-to-end controlled scenarios before review"
+      },
+      "started_at": "2026-10-25T17:48:39.244Z",
+      "finished_at": "2026-10-25T17:48:39.244Z",
+      "run_id": "370378d3-ac80-545d-ad3e-ba5160dbd7bf",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion and evidence preserved; not rerun here."
+    },
+    {
+      "id": "SCN-04-c1",
+      "kind": "code",
+      "criterion": "SCN-04",
+      "title": "Keep migrated and static catalogue registration compatible with legacy Jira",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/internal/test_tools_authorize.py"
+      ],
+      "note": "Prior completion preserved; unchanged in this continuation.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the end-to-end controlled scenarios before review"
+      },
+      "started_at": "2026-10-25T17:48:39.244Z",
+      "finished_at": "2026-10-25T17:48:39.244Z",
+      "run_id": "370378d3-ac80-545d-ad3e-ba5160dbd7bf",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; unchanged in this continuation."
+    },
+    {
+      "id": "SCN-04-t1",
+      "kind": "test",
+      "criterion": "SCN-04",
+      "title": "Run mixed-provider gateway catalogue and legacy Jira authorization comparison",
+      "status": "done",
+      "covers": [
+        "SCN-04-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/internal/test_tools_authorize.py"
+      ],
+      "note": "Prior controlled evidence preserved; not rerun here. Deployed compatibility remains unverified.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the end-to-end controlled scenarios before review"
+      },
+      "started_at": "2026-10-25T17:48:39.244Z",
+      "finished_at": "2026-10-25T17:48:39.244Z",
+      "run_id": "370378d3-ac80-545d-ad3e-ba5160dbd7bf",
+      "attempt": 1,
+      "checkpoint_note": "Prior controlled evidence preserved; not rerun here. Deployed compatibility remains unverified."
+    },
+    {
+      "id": "SCN-05-c1",
+      "kind": "code",
+      "criterion": "SCN-05",
+      "title": "Preserve connector execution receipts and single-effect routing",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/internal/test_tool_adapter_authority.py"
+      ],
+      "note": "Prior completion preserved; unchanged in this continuation.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the end-to-end controlled scenarios before review"
+      },
+      "started_at": "2026-10-25T17:48:39.244Z",
+      "finished_at": "2026-10-25T17:48:39.244Z",
+      "run_id": "370378d3-ac80-545d-ad3e-ba5160dbd7bf",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; unchanged in this continuation."
+    },
+    {
+      "id": "SCN-05-t1",
+      "kind": "test",
+      "criterion": "SCN-05",
+      "title": "Run independent adapter parity ledger for all existing connector verbs",
+      "status": "done",
+      "covers": [
+        "SCN-05-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/internal/test_tool_adapter_authority.py"
+      ],
+      "note": "Prior controlled ledger evidence preserved; not rerun here. GitHub App and live parity remain unverified.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the end-to-end controlled scenarios before review"
+      },
+      "started_at": "2026-10-25T17:48:39.244Z",
+      "finished_at": "2026-10-25T17:48:39.244Z",
+      "run_id": "370378d3-ac80-545d-ad3e-ba5160dbd7bf",
+      "attempt": 1,
+      "checkpoint_note": "Prior controlled ledger evidence preserved; not rerun here. GitHub App and live parity remain unverified."
+    },
+    {
+      "id": "required-checks-failed",
+      "kind": "test",
+      "criterion": "Required current-head CI",
+      "title": "Resolve the reported Test shard 5 failure",
+      "status": "in_progress",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/budget/test_metering_scope_admission.py"
+      ],
+      "note": "Prior budget repair and its verification remain preserved. This continuation found no prepared-merge conflicts and made no source edits. The newly reported frontend failure did not reproduce: 3,651 frontend tests passed under Node 22 with two workers; lint, typecheck and 182 release-contract tests also passed. Required CI remains controller-owned and unverified; the supplied failure excerpt lacks",
+      "planStep": {
+        "id": "ci-repair",
+        "title": "Resolve the reported required-check failure without weakening validation"
+      },
+      "started_at": "2026-10-25T17:48:39.244Z",
+      "finished_at": null,
+      "run_id": "370378d3-ac80-545d-ad3e-ba5160dbd7bf",
+      "attempt": 1,
+      "checkpoint_note": "Prior budget repair and its verification remain preserved. This continuation found no prepared-merge conflicts and made no source edits. The newly reported frontend failure did not reproduce: 3,651 frontend tests passed under Node 22 with two workers; lint, typecheck and 182 release-contract tests also passed. Required CI remains controller-owned and unverified; the supplied failure excerpt lacks"
+    }
+  ]
+}

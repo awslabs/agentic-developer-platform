@@ -11,6 +11,8 @@ from botocore.auth import SigV4Auth
 from botocore.awsrequest import AWSRequest
 from fastapi import HTTPException
 
+from tool_adapters.legacy_identity import legacy_identity
+
 
 def _sign_dispatch(url, payload):
     credentials = boto3.Session().get_credentials()
@@ -29,10 +31,25 @@ async def consume_dispatch(admission: Admission, configuration):
         configuration.mode != "observation"
         or settings is None
         or admission.purpose != "tool_call"
-        or admission.connector != "atlassian"
+        or admission.connector not in {"atlassian", "github", "jira", "slack"}
         or admission.binding.release != configuration.release
-        or admission.identity.workload != settings.identity_workload
-        or admission.identity.provider != settings.identity_provider
+        or (
+            admission.connector == "atlassian"
+            and (
+                admission.identity.workload != settings.identity_workload
+                or admission.identity.provider != settings.identity_provider
+                or admission.context.legacy is not None
+            )
+        )
+        or (
+            admission.connector != "atlassian"
+            and (
+                settings.legacy_identity_workload is None
+                or (admission.identity.workload, admission.identity.provider)
+                != legacy_identity(admission.connector, settings)
+                or admission.context.legacy is None
+            )
+        )
         or admission.context.connection_id is None
         or admission.context.binding_revision is None
         or admission.expires_at_ms <= now

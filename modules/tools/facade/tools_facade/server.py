@@ -134,6 +134,7 @@ class Decision(BaseModel):
     github_connection: dict | None = None
     slack_connection: dict | None = None
     jira_connection: dict | None = None
+    atlassian_connection: dict | None = None
     run_id: str | None = None
     workload_id: str | None = None
     run_expires_at: int | None = None
@@ -339,8 +340,50 @@ class AgentCoreClient:
             "arguments_sha256": hashlib.sha256(canonical(arguments)).hexdigest(),
             "issued_at": now, "expires_at": now + 30,
         }
-        if method == "tools/call" and gateway_tool.startswith(("knowledge___", "github___", "jira___", "slack___")):
+        if method == "tools/call" and gateway_tool.startswith(
+            ("knowledge___", "github___", "jira___", "slack___", "atlassian___")
+        ):
             claims["rpc_id"] = packet["id"]
+        connector = gateway_tool.split("___", 1)[0] if method == "tools/call" else None
+        legacy = (
+            connector in {"github", "jira", "slack"}
+            and os.environ.get("ADP_TOOL_ADAPTER_LEGACY_ENABLED") == "true"
+        )
+        if connector == "atlassian" or legacy:
+            if connector == "atlassian":
+                connection = decision.atlassian_connection
+                if (
+                    not isinstance(connection, dict)
+                    or set(connection) != {"id", "revision", "site_id"}
+                    or connection.get("id") != decision.connection_id
+                    or any(not isinstance(value, str) or not value for value in connection.values())
+                ):
+                    raise ValueError("Atlassian connection required")
+            else:
+                connection = getattr(decision, connector + "_connection")
+                if (
+                    not isinstance(connection, dict)
+                    or connection.get("connection_id") != decision.connection_id
+                    or not isinstance(connection.get("revision"), str)
+                    or not connection["revision"]
+                    or not isinstance(connection.get("account_id"), str)
+                    or not connection["account_id"]
+                ):
+                    raise ValueError("Legacy connection required")
+                if connector == "jira":
+                    claims["site_id"] = arguments.get("cloudId")
+                if gateway_tool == "slack___post_message":
+                    claims["run_marker"] = arguments.get("run_marker")
+            release = json.loads(os.environ["ADP_TOOL_ADAPTER_RELEASE"])
+            claims["audience"] = "tool-adapters:authorize"
+            claims["purpose"] = "tool_call"
+            claims["connector"] = connector
+            claims["adapter_release"] = release
+            claims["connection"] = connection
+            claims["binding"] = {
+                "operation_id": str(packet["id"]), "receipt_id": decision.receipt_id,
+                "payload_sha256": claims["arguments_sha256"], "release": release,
+            }
         if method == "tools/call" and gateway_tool in MEMORY_TOOLS:
             if (decision.run_id and decision.host_generation is None or decision.native_admission is not None
                     or decision._knowledge_memory is None):

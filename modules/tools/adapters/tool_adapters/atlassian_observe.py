@@ -22,9 +22,18 @@ def canonical(value):
     return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
 
 
+class ProviderResponseError(ValueError):
+    def __init__(self, code, retry_after=None):
+        super().__init__(code)
+        self.code = code
+        self.retry_after = retry_after
+
+
 class MCPTransport:
-    def __init__(self, *, deadline):
+    def __init__(self, *, deadline, catalogue_bytes=65536, result_bytes=65536):
         self.deadline = deadline
+        self.catalogue_bytes = catalogue_bytes
+        self.result_bytes = result_bytes
         self.session_id = None
         self.request_id = 0
 
@@ -46,7 +55,10 @@ class MCPTransport:
         try:
             raw = socket.create_connection((address, 443), timeout=min(2, remaining))
             connection.sock = ssl.create_default_context().wrap_socket(raw, server_hostname=host)
-            connection.sock.settimeout(min(5, self.deadline - time.monotonic()))
+            remaining = self.deadline - time.monotonic()
+            if remaining <= 0:
+                raise ValueError("provider deadline exceeded")
+            connection.sock.settimeout(min(5, remaining))
             headers = {
                 "Authorization": "Bearer " + token,
                 "Content-Type": "application/json",
@@ -56,17 +68,43 @@ class MCPTransport:
             if self.session_id:
                 headers["MCP-Session-Id"] = self.session_id
             connection.request("POST", RESOURCE_PATH, body=canonical(payload), headers=headers)
+            remaining = self.deadline - time.monotonic()
+            if remaining <= 0:
+                raise ValueError("provider deadline exceeded")
+            connection.sock.settimeout(min(5, remaining))
             response = connection.getresponse()
             if response.status not in (200, 202):
-                raise ValueError("provider response refused")
+                code = {
+                    401: "provider_unauthorized",
+                    403: "provider_forbidden",
+                    404: "not_found",
+                    429: "rate_limited",
+                }.get(response.status, "provider_unavailable")
+                retry_header = response.getheader("Retry-After", "")
+                retry_after = int(retry_header) if retry_header.isdecimal() and len(retry_header) <= 2 else None
+                raise ProviderResponseError(code, retry_after)
             session_id = response.getheader("MCP-Session-Id")
             if session_id:
                 if len(session_id) > 256 or not session_id.isascii() or not session_id.isprintable():
                     raise ValueError("invalid provider session")
                 self.session_id = session_id
-            body = response.read(65537)
-            if len(body) > 65536:
-                raise ValueError("provider response too large")
+            max_bytes = (
+                self.catalogue_bytes
+                if method == "tools/list"
+                else self.result_bytes
+                if method == "tools/call"
+                else 65536
+            )
+            remaining = self.deadline - time.monotonic()
+            if remaining <= 0:
+                raise ValueError("provider deadline exceeded")
+            connection.sock.settimeout(min(5, remaining))
+            body = response.read(max_bytes + 1)
+            if len(body) > max_bytes:
+                code = "catalogue_incomplete" if method == "tools/list" else "provider_response_too_large"
+                raise ProviderResponseError(code)
+            if time.monotonic() >= self.deadline:
+                raise ValueError("provider deadline exceeded")
             if method == "notifications/initialized":
                 return None
             content_type = response.getheader("Content-Type", "").split(";", 1)[0].lower()

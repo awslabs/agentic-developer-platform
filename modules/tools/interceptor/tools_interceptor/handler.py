@@ -24,6 +24,10 @@ AUDIT_FIELDS = frozenset({
 VENDOR_TOOL_SCOPES = {
     "github___get_user": "read:user",
     "jira___get_issue": "read:jira-work",
+    "atlassian___search_jira": "search:jira:agent-interface",
+    "atlassian___get_jira_issue": "read:jira:agent-interface",
+    "atlassian___search_confluence": "search:confluence:agent-interface",
+    "atlassian___get_confluence_page": "read:confluence:agent-interface",
     "slack___get_user": "users:read",
     "slack___post_message": "chat:write",
 }
@@ -140,7 +144,7 @@ def _check_binding(claims, request, headers):
         if not isinstance(arguments["adp_assertion"], str) or arguments["adp_assertion"] != headers.get("x-adp-assertion"):
             return "tool_mismatch"
         arguments = {key: value for key, value in arguments.items() if key != "adp_assertion"}
-    if method == "tools/call" and tool.startswith(("knowledge___", "github___", "jira___", "slack___")) and (
+    if method == "tools/call" and tool.startswith(("knowledge___", "github___", "jira___", "slack___", "atlassian___")) and (
         type(body.get("id")) not in {str, int} or not str(body["id"])
         or type(claims.get("rpc_id")) is not type(body["id"]) or claims["rpc_id"] != body["id"]
     ):
@@ -182,6 +186,28 @@ def handler(event, context):
             return _deny(request, reason)
         if claims["method"] == "tools/call":
             tool = claims["tool"]
+            if tool.startswith("atlassian___"):
+                scopes = claims.get("connection_scopes")
+                connection = claims.get("connection")
+                binding = claims.get("binding")
+                if (
+                    tool not in VENDOR_TOOL_SCOPES
+                    or not isinstance(scopes, list)
+                    or VENDOR_TOOL_SCOPES[tool] not in scopes
+                ):
+                    return _deny(request, "scope_not_granted")
+                if (
+                    not isinstance(connection, dict)
+                    or set(connection) != {"id", "revision", "site_id"}
+                    or any(not isinstance(value, str) or not value for value in connection.values())
+                    or connection["id"] != claims.get("connection_id")
+                    or not isinstance(binding, dict)
+                    or binding.get("release") != claims.get("adapter_release")
+                    or binding.get("operation_id") != str(claims.get("rpc_id"))
+                    or binding.get("receipt_id") != claims.get("receipt_id")
+                    or binding.get("payload_sha256") != claims.get("arguments_sha256")
+                ):
+                    return _deny(request, "connection_binding_required")
             if tool.split("___", 1)[0] in {"github", "jira", "slack"}:
                 scopes = claims.get("connection_scopes")
                 if (tool not in VENDOR_TOOL_SCOPES or not isinstance(scopes, list)
@@ -255,7 +281,7 @@ def handler(event, context):
             _audit("response_allowed", receipt_id=claims["receipt_id"], method=claims.get("method"))
             return {"interceptorOutputVersion": "1.0", "mcp": {"transformedGatewayResponse": transformed}}
         body = request["body"]
-        if body.get("method") == "tools/call" and body["params"]["name"].split("___", 1)[0] in {"websearch", "code-interpreter", "browser", "knowledge", "github", "jira", "slack"}:
+        if body.get("method") == "tools/call" and body["params"]["name"].split("___", 1)[0] in {"websearch", "code-interpreter", "browser", "knowledge", "github", "jira", "slack", "atlassian"}:
             arguments = body["params"]["arguments"]
             if "adp_assertion" in arguments:
                 return _deny(request, "tool_mismatch")

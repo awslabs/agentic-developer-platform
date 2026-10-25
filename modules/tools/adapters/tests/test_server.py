@@ -90,3 +90,59 @@ def test_loads_only_versioned_configuration(tmp_path, configuration):
     path.write_text(json.dumps(changed))
     with pytest.raises(ConfigurationError):
         load_configuration(str(path))
+
+
+def test_pinned_schema_config_accepts_64k_plus_but_rejects_oversized_snapshot(release, tmp_path):
+    import hashlib
+
+    from tool_adapters.atlassian import READ_TOOLS
+    from tool_adapters.atlassian_observe import canonical
+    from tool_adapters.config import MAX_CONFIGURATION_BYTES, AdapterConfiguration
+
+    schema = {"type": "object", "properties": {"cloudId": {"type": "string"}}, "description": "x" * 70_000}
+    digest = hashlib.sha256(canonical(schema)).hexdigest()
+    config = AdapterConfiguration.model_validate(
+        {
+            "schema_version": "1.0",
+            "mode": "observation",
+            "release": release,
+            "observation": {
+                "core_authorize_url": "https://core.example.test/internal/v1/tool-adapters/authorize",
+                "core_role_arn": "arn:aws:iam::123456789012:role/core",
+                "assertion_key_arn": "arn:aws:kms:us-east-1:123456789012:key/11111111-1111-1111-1111-111111111111",
+                "edge_provenance_sha256": "a" * 64,
+                "identity_workload": "adp-tools-fixture-atlassian-mcp-oauth-user",
+                "identity_provider": "adp-tools-fixture-atlassian-mcp-user",
+                "config_revision": "b" * 64,
+                "subject_schema_sha256": "c" * 64,
+                "sites_schema_sha256": "d" * 64,
+                "gateway_role_arn": "arn:aws:iam::123456789012:role/gateway",
+                "read_schemas": {
+                    name: schema if name == "search_jira" else {"type": "object", "properties": {}}
+                    for name in READ_TOOLS
+                },
+                "read_schemas_sha256": {
+                    name: digest
+                    if name == "search_jira"
+                    else hashlib.sha256(canonical({"type": "object", "properties": {}})).hexdigest()
+                    for name in READ_TOOLS
+                },
+            },
+        }
+    )
+    path = tmp_path / "pinned.json"
+    path.write_text(config.model_dump_json())
+    assert 65536 < path.stat().st_size < MAX_CONFIGURATION_BYTES
+    assert load_configuration(str(path)) == config
+    large_schema = {"type": "object", "properties": {"cloudId": {"type": "string", "description": "s" * 260_000}}}
+    large_digest = hashlib.sha256(canonical(large_schema)).hexdigest()
+    large = config.model_dump()
+    large["observation"]["read_schemas"] = {name: large_schema for name in READ_TOOLS}
+    large["observation"]["read_schemas_sha256"] = {name: large_digest for name in READ_TOOLS}
+    large_config = AdapterConfiguration.model_validate(large)
+    path.write_text(large_config.model_dump_json())
+    assert 256 * 1024 < path.stat().st_size < MAX_CONFIGURATION_BYTES
+    assert load_configuration(str(path)) == large_config
+    path.write_text(large_config.model_dump_json() + " " * MAX_CONFIGURATION_BYTES)
+    with pytest.raises(ConfigurationError, match="tool_adapter_configuration_invalid"):
+        load_configuration(str(path))

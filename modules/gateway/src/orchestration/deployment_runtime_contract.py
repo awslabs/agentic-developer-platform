@@ -237,6 +237,8 @@ class ReleaseArtifact(StrictEvidence):
                 payload = json.dumps(document, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
                 if len(payload) > 24 * 1024 or hashlib.sha256(payload).hexdigest() != self.assets[name]:
                     raise ValueError("adapter expected document is oversized or differs from its reviewed hash")
+            if self.compatibility is not None:
+                self._validate_adapter_compatibility()
         elif self.component == "tools-platform":
             if (
                 self.image_digest is not None
@@ -270,7 +272,9 @@ class ReleaseArtifact(StrictEvidence):
             raise ValueError("backend and migration releases require a container digest")
         if self.component != "qualification-client" and self.qualification_job is not None:
             raise ValueError("qualification Job identity belongs to client releases only")
-        if self.component != "tool-adapters" and (self.adapter_manifest is not None or self.adapter_contract is not None):
+        if self.component != "tool-adapters" and (
+            self.adapter_manifest is not None or self.adapter_contract is not None or self.compatibility is not None
+        ):
             raise ValueError("adapter expected documents belong to tool-adapters releases only")
         if self.component != "tool-adapters" and self.compatibility is not None:
             raise ValueError("adapter compatibility belongs to tool-adapters releases only")
@@ -288,6 +292,51 @@ class ReleaseArtifact(StrictEvidence):
         ):
             raise ValueError("gateway configuration fields belong to tools-platform releases only")
         return self
+
+    def _validate_adapter_compatibility(self):
+        try:
+            configurations = [
+                item["data"]["config.json"]
+                for item in self.adapter_manifest["items"]
+                if item["kind"] == "ConfigMap" and item["metadata"]["name"] == "tool-adapters-contract"
+            ]
+            if len(configurations) != 1:
+                raise ValueError("expected one adapter configuration")
+            raw = configurations[0]
+            configuration = json.loads(raw)
+            release = configuration["release"]
+            mode = configuration["mode"]
+            observation = configuration.get("observation")
+            if (
+                release["source_revision"] != self.source_revision
+                or release["image_digest"] != self.image_digest
+                or release["contract_version"] != self.adapter_contract["contract_version"]
+                or mode not in ("foundation", "observation")
+                or (mode == "observation") != (observation is not None)
+            ):
+                raise ValueError("adapter configuration differs from release")
+            expected = {
+                "adapter": {
+                    "release": release,
+                    "mode": mode,
+                    "contract": self.adapter_contract,
+                    "configuration_sha256": hashlib.sha256(raw.encode()).hexdigest(),
+                    "manifest_sha256": self.assets["adapter-manifest.json"],
+                }
+            }
+            if observation is not None:
+                expected["identity"] = {
+                    "provider": observation["identity_provider"],
+                    "workload": observation["identity_workload"],
+                    "config_revision": observation["config_revision"],
+                    "subject_schema_sha256": observation["subject_schema_sha256"],
+                    "sites_schema_sha256": observation["sites_schema_sha256"],
+                }
+            encoded = json.dumps(self.compatibility, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+            if len(encoded) > 24 * 1024 or encoded != json.dumps(expected, sort_keys=True, separators=(",", ":"), allow_nan=False).encode():
+                raise ValueError("adapter compatibility differs from reviewed documents")
+        except (KeyError, TypeError, ValueError):
+            raise ValueError("adapter compatibility must match the reviewed configuration and contract") from None
 
 
 class RuntimeComponent(StrictEvidence):

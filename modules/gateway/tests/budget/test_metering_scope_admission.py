@@ -18,9 +18,12 @@ import pytest
 import redis
 import rfc8785
 from moto import mock_aws
+from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
+from src.budget import metering_admission
 from src.budget.metering_admission import MeteringAccountingUnresolvedError, MeteringAdmission, MeteringBudgetExceededError
 from src.orchestration.provider_quotes import request_digest
 from src.shared.schemas.auth import TokenContext
@@ -123,18 +126,32 @@ def counts(pg_url, tenant_id):
     return attempts, scopes, exposure
 
 
-async def test_competing_admissions_respect_settled_spend_and_open_hold(metering_db, journal):
+async def test_competing_admissions_respect_settled_spend_and_open_hold(metering_db, journal, monkeypatch):
+    """Exercise budget serialization independently of runner-speed lock expiry."""
     with psycopg2.connect(metering_db) as connection, connection.cursor() as cursor:
         insert_budget(cursor, "tenant-1", "org", "tenant-1", Decimal("0.01"))
         insert_spend(cursor, "tenant-1", "org", "tenant-1", datetime.now(UTC).date(), Decimal("0.001"))
     admission, engine = admission_for(metering_db, journal)
+    admission_barrier = asyncio.Barrier(2)
+    original_lock = metering_admission.lock_admission_policy
+
+    async def lock_policy_for_budget_assertions(session, **kwargs):
+        await original_lock(session, **kwargs)
+        assert await session.scalar(text("SHOW lock_timeout")) == "500ms"
+        await session.execute(text("SET LOCAL lock_timeout = '30s'"))
+        await asyncio.wait_for(admission_barrier.wait(), 30)
+
+    monkeypatch.setattr(metering_admission, "lock_admission_policy", lock_policy_for_budget_assertions)
     try:
-        results = await asyncio.gather(
-            prepare(admission, context(), "competitor-1"),
-            prepare(admission, context(), "competitor-2"),
-            return_exceptions=True,
+        results = await asyncio.wait_for(
+            asyncio.gather(
+                prepare(admission, context(), "competitor-1"),
+                prepare(admission, context(), "competitor-2"),
+                return_exceptions=True,
+            ),
+            30,
         )
-        outcomes = [type(result).__name__ for result in results]
+        outcomes = [repr(result) if isinstance(result, Exception) else type(result).__name__ for result in results]
         assert sum(isinstance(result, MeteringBudgetExceededError) for result in results) == 1, outcomes
         assert sum(not isinstance(result, Exception) for result in results) == 1, outcomes
         assert counts(metering_db, "tenant-1") == (1, 3, Decimal("0.018000"))
@@ -142,6 +159,46 @@ async def test_competing_admissions_respect_settled_spend_and_open_hold(metering
             cursor.execute("SELECT total_cost_usd FROM budget_usage WHERE org_id='tenant-1'")
             assert cursor.fetchall() == [(Decimal("0.001000"),)]
     finally:
+        await engine.dispose()
+
+
+async def test_competing_admission_lock_timeout_preserves_budget_and_hold(metering_db, journal, monkeypatch):
+    """A real production lock timeout cannot reserve exposure or bypass a retry's cap."""
+    with psycopg2.connect(metering_db) as connection, connection.cursor() as cursor:
+        insert_budget(cursor, "tenant-1", "org", "tenant-1", Decimal("0.01"))
+        insert_spend(cursor, "tenant-1", "org", "tenant-1", datetime.now(UTC).date(), Decimal("0.001"))
+    admission, engine = admission_for(metering_db, journal)
+    entered, release = asyncio.Event(), asyncio.Event()
+    original_check = admission._check_scope
+
+    async def paused_check(session, **kwargs):
+        if not entered.is_set():
+            assert await session.scalar(text("SHOW lock_timeout")) == "500ms"
+            entered.set()
+            await asyncio.wait_for(release.wait(), 30)
+        return await original_check(session, **kwargs)
+
+    monkeypatch.setattr(admission, "_check_scope", paused_check)
+    admitted = asyncio.create_task(prepare(admission, context(), "lock-holder"))
+    try:
+        await asyncio.wait_for(entered.wait(), 30)
+        with pytest.raises(DBAPIError, match="lock timeout") as blocked:
+            await asyncio.wait_for(prepare(admission, context(), "lock-contender"), 30)
+        assert blocked.value.orig.sqlstate == "55P03"
+        assert counts(metering_db, "tenant-1") == (0, 0, Decimal("0"))
+        release.set()
+        await asyncio.wait_for(admitted, 30)
+        with pytest.raises(MeteringBudgetExceededError):
+            await prepare(admission, context(), "lock-contender")
+        assert counts(metering_db, "tenant-1") == (1, 3, Decimal("0.018000"))
+        with psycopg2.connect(metering_db) as connection, connection.cursor() as cursor:
+            cursor.execute("SELECT request_id, state, bound_usd FROM metering_attempts WHERE tenant_id='tenant-1'")
+            assert cursor.fetchall() == [("lock-holder", "prepared", Decimal("0.006000"))]
+            cursor.execute("SELECT total_cost_usd FROM budget_usage WHERE org_id='tenant-1'")
+            assert cursor.fetchall() == [(Decimal("0.001000"),)]
+    finally:
+        release.set()
+        await asyncio.gather(admitted, return_exceptions=True)
         await engine.dispose()
 
 

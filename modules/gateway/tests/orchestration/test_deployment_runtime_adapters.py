@@ -320,6 +320,94 @@ def release_document(runtime):
     }
 
 
+@pytest.fixture(params=["foundation", "observation"])
+def compatibility_release(runtime, request):
+    document = release_document(runtime)
+    configmap = next(item for item in document["adapter_manifest"]["items"] if item["kind"] == "ConfigMap")
+    configuration = json.loads(configmap["data"]["config.json"])
+    identity = {
+        "provider": "fixture-atlassian-mcp-user",
+        "workload": "fixture-atlassian-mcp-oauth-user",
+        "config_revision": "a" * 64,
+        "subject_schema_sha256": "b" * 64,
+        "sites_schema_sha256": "c" * 64,
+    }
+    if request.param == "observation":
+        configuration["mode"] = "observation"
+        configuration["observation"] = {
+            "core_authorize_url": "https://core.example.invalid/internal/v1/tool-adapters/authorize",
+            "core_role_arn": f"arn:aws:iam::{ACCOUNT}:role/core",
+            "assertion_key_arn": f"arn:aws:kms:us-east-1:{ACCOUNT}:key/11111111-1111-4111-8111-111111111111",
+            "edge_provenance_sha256": "d" * 64,
+            "identity_provider": identity["provider"],
+            "identity_workload": identity["workload"],
+            "config_revision": identity["config_revision"],
+            "subject_schema_sha256": identity["subject_schema_sha256"],
+            "sites_schema_sha256": identity["sites_schema_sha256"],
+        }
+        configmap["data"]["config.json"] = json.dumps(configuration, separators=(",", ":"))
+    document["assets"]["adapter-manifest.json"] = hashlib.sha256(adapters.canonical_bytes(document["adapter_manifest"])).hexdigest()
+    document["compatibility"] = {
+        "adapter": {
+            "release": copy.deepcopy(configuration["release"]),
+            "mode": request.param,
+            "contract": copy.deepcopy(CONTRACT),
+            "configuration_sha256": hashlib.sha256(configmap["data"]["config.json"].encode()).hexdigest(),
+            "manifest_sha256": document["assets"]["adapter-manifest.json"],
+        }
+    }
+    if request.param == "observation":
+        document["compatibility"]["identity"] = identity
+    return document
+
+
+def test_adapter_compatibility_preserves_bound_metadata_and_older_receipts(compatibility_release):
+    document = compatibility_release
+    artifact = ReleaseArtifact.model_validate(document)
+    assert artifact.model_dump(mode="json")["compatibility"] == document["compatibility"]
+    document.pop("compatibility")
+    assert ReleaseArtifact.model_validate(document).compatibility is None
+
+
+@pytest.mark.parametrize(
+    "path,value",
+    [
+        (("unexpected",), True),
+        (("compatibility", "unexpected"), True),
+        (("compatibility", "adapter", "unexpected"), True),
+        (("compatibility", "adapter", "release", "unexpected"), True),
+        (("compatibility", "adapter", "release", "source_revision"), "f" * 40),
+        (("compatibility", "adapter", "release", "image_digest"), "sha256:" + "f" * 64),
+        (("compatibility", "adapter", "release", "group"), "other-connectors"),
+        (("compatibility", "adapter", "release", "group_generation"), True),
+        (("compatibility", "adapter", "release", "backend_generation"), 2),
+        (("compatibility", "adapter", "mode"), "other"),
+        (("compatibility", "adapter", "contract", "unexpected"), True),
+        (("compatibility", "adapter", "contract", "schema_sha256"), "f" * 64),
+        (("compatibility", "adapter", "configuration_sha256"), "f" * 64),
+        (("compatibility", "adapter", "manifest_sha256"), "f" * 64),
+        (("compatibility", "identity"), {"provider": "other"}),
+        (("compatibility",), {}),
+    ],
+)
+def test_adapter_compatibility_rejects_extra_fields_and_mismatched_pins(compatibility_release, runtime, path, value):
+    target = compatibility_release
+    for key in path[:-1]:
+        target = target[key]
+    target[path[-1]] = value
+    with pytest.raises(ValidationError):
+        ReleaseArtifact.model_validate(compatibility_release)
+    assert not runtime.calls
+
+
+def test_adapter_compatibility_cannot_describe_another_component(compatibility_release):
+    compatibility_release.update(component="tools-facade", assets={})
+    compatibility_release.pop("adapter_manifest")
+    compatibility_release.pop("adapter_contract")
+    with pytest.raises(ValidationError, match="tool-adapters releases only"):
+        ReleaseArtifact.model_validate(compatibility_release)
+
+
 def inspect_release(runtime, artifact, *, digest=ARTIFACT_HASH, reference=EVIDENCE_REF, environment="dev"):
     def kubernetes(scoped, description, namespace):
         assert scoped is runtime.kube.scoped

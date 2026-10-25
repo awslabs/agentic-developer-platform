@@ -54,7 +54,7 @@ def signed_event(fixture, *, claims_update=None, body_update=None, tenant="tenan
         "arguments_sha256": hashlib.sha256(_encoded(args)).hexdigest(),
         "receipt_id": "receipt-1", "issued_at": now - 1, "expires_at": now + 30,
     }
-    if method == "tools/call" and claims["tool"].startswith(("knowledge___", "github___", "jira___")):
+    if method == "tools/call" and claims["tool"].startswith(("knowledge___", "github___", "jira___", "atlassian___")):
         claims["rpc_id"] = body["id"]
     if claims_update:
         claims.update(claims_update)
@@ -648,3 +648,30 @@ def test_knowledge_rpc_id_type_must_match_before_forwarding(kms, monkeypatch, si
         "name": "knowledge___search", "arguments": {"query": "fixture-sentinel"},
     }}, claims_update={"rpc_id": signed_id})
     assert_denied(event, "tool_mismatch")
+
+
+def test_atlassian_read_interception_binds_scope_site_connection_and_receipt(kms, monkeypatch):
+    monkeypatch.setattr("tools_interceptor.handler.time.time", lambda: 1000)
+    arguments = {"cloudId": "site-1"}
+    tool = "atlassian___get_jira_issue"
+    release = {"group_generation": 1, "backend_generation": 1}
+    connection = {"id": "connection-1", "revision": "revision-1", "site_id": "site-1"}
+    claims = {
+        "root_human_id": "user-1", "connection_id": "connection-1", "connection": connection,
+        "adapter_release": release, "connection_scopes": ["read:jira:agent-interface"],
+        "binding": {"operation_id": "1", "receipt_id": "receipt-1",
+                    "payload_sha256": hashlib.sha256(_encoded(arguments)).hexdigest(), "release": release},
+    }
+    packet = {"method": "tools/call", "params": {"name": tool, "arguments": arguments}}
+    event = signed_event("request.json", body_update=packet, claims_update=claims)
+    forwarded = handler(event, None)["mcp"]["transformedGatewayRequest"]["body"]
+    assert forwarded["params"]["arguments"] == {
+        **arguments, "adp_assertion": event["mcp"]["gatewayRequest"]["headers"]["x-adp-assertion"]
+    }
+    assert_denied(signed_event("request.json", body_update=packet,
+                              claims_update={**claims, "connection_scopes": []}), "scope_not_granted")
+    assert_denied(signed_event("request.json", body_update=packet,
+                              claims_update={**claims, "connection": {**connection, "site_id": ""}}), "connection_binding_required")
+    assert_denied(signed_event("request.json", body_update=packet,
+                              claims_update={**claims, "binding": {**claims["binding"], "receipt_id": "other"}}),
+                  "connection_binding_required")
