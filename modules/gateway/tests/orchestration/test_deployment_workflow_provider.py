@@ -564,6 +564,20 @@ async def test_s3_definition_uses_signed_store_without_github_artifact_quota(pro
     assert not any("/artifacts" in path for _, path in ctx.calls)
 
 
+@pytest.mark.parametrize("transport", ["s3-oidc-v1", "github-artifact", "unknown"])
+async def test_delivery_transport_is_read_from_verified_definition(provider, monkeypatch, transport):
+    monkeypatch.setitem(globals(), "YAML", YAML + f"\nenv:\n  ADP_DELIVERY_EVIDENCE_STORE: {transport}\n".encode())
+    ctx = provider
+    if transport == "unknown":
+        with pytest.raises(CycleBlockedError, match="transport_unknown"):
+            await ctx.provider.definition(ctx.binding, ctx.workflow, SOURCE)
+        return
+    ctx.definition = await ctx.provider.definition(ctx.binding, ctx.workflow, SOURCE)
+    assert ctx.definition.delivery_evidence_transport == transport
+    run, incomplete = await observe(ctx)
+    assert not incomplete and run.delivery_evidence_transport == transport
+
+
 async def test_s3_signature_failure_cannot_fall_back_to_github_artifact(provider):
     ctx = provider
     ctx.definition = replace(ctx.definition, evidence_transport="s3-oidc-v1")

@@ -31,10 +31,12 @@ class ReleaseProvider(WorkflowProvider):
     async def release(self, binding, run, component, *, delivery_contract=None):
         context = run.context
         evidence_type = WorkflowDeliveryEvidence if delivery_contract is not None else ReleaseArtifact
-        # The authenticated context's transport does not select the release
-        # transport. Generic delivery always verifies its GitHub artifact;
-        # legacy releases retain the context-selected S3 path.
-        if delivery_contract is None and getattr(run, "artifact_ref", None) is not None:
+        # Generic delivery opts in through its authenticated workflow definition.
+        # Existing workflows with S3 context and GitHub delivery remain compatible.
+        # A missing signed receipt never falls back to a different transport.
+        use_s3 = (getattr(run, "artifact_ref", None) is not None if delivery_contract is None
+                  else getattr(run, "delivery_evidence_transport", "github-artifact") == "s3-oidc-v1")
+        if use_s3:
             result = await self.s3_evidence(
                 account=context.account_id,
                 environment=context.inputs.get("environment") or "dev",
@@ -43,8 +45,8 @@ class ReleaseProvider(WorkflowProvider):
                 repository_id=binding.provider_repository_id,
                 run_id=run.run_id,
                 attempt=run.run_attempt,
-                kind="release",
-                name=component,
+                kind="delivery" if delivery_contract is not None else "release",
+                name=delivery_contract.evidence_artifact if delivery_contract is not None else component,
                 workflow_path=context.workflow_path,
                 workflow_revision=context.workflow_revision,
             )

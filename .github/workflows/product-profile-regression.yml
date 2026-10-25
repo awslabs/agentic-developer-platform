@@ -38,6 +38,10 @@ permissions:
   actions: read
   id-token: write
 
+env:
+  ADP_DEPLOYMENT_EVIDENCE_STORE: s3-oidc-v1
+  ADP_DELIVERY_EVIDENCE_STORE: s3-oidc-v1
+
 concurrency:
   group: product-profile-regression-dev
   cancel-in-progress: false
@@ -50,6 +54,11 @@ jobs:
     timeout-minutes: 180
     environment: adp-gateway-deploy-dev
     env:
+      ADP_WORKFLOW_REVISION: ${{ github.workflow_sha }}
+      ENVIRONMENT: dev
+      GH_TOKEN: ${{ github.token }}
+      PYTHONPATH: ${{ github.workspace }}/modules/gateway
+      PRODUCT_TARGET_REGION: ${{ vars.ADP_DEPLOY_REGION }}
       ADP_CORRELATION: ${{ inputs.adp_correlation }}
       ADP_SOURCE_REVISION: ${{ inputs.adp_source_revision }}
       ADP_DEFINITION_REVISION: ${{ inputs.adp_definition_revision }}
@@ -65,7 +74,6 @@ jobs:
       PRODUCT_DELIVERY_ROLE_ARN: ${{ vars.PRODUCT_PROFILE_DELIVERY_ROLE_ARN }}
       PRODUCT_MUTATION_ROLE_ARN: ${{ vars.PRODUCT_PROFILE_MUTATION_ROLE_ARN }}
       PRODUCT_ACCEPTED_CONTRACT_JSON: ${{ vars.PRODUCT_PROFILE_DELIVERY_CONTRACT }}
-      PRODUCT_TARGET_REGION: ${{ vars.PRODUCT_PROFILE_REGION }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -91,34 +99,31 @@ jobs:
           python3 -c 'import os; from tests.e2e.product_onboarding.product_completion_regression import guard_engine; guard_engine(os.environ, os.environ["RUNNER_TEMP"] + "/product-profile-regression/engine-authorization.json")'
       - name: Bind the accepted contract to the authenticated workflow
         run: python3 -m tests.e2e.product_onboarding.product_completion_context
-      - name: Retain provider-owned attempt context
-        uses: actions/upload-artifact@v4
+      - name: Establish trusted deployment identity
+        uses: ./.github/actions/trusted-deployment
         with:
-          name: adp-deployment-context-product-profile-regression.yml-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/product-profile-regression/deployment-context.json
-          if-no-files-found: error
-          retention-days: 90
-      - name: Resolve named release artifact
-        id: release
+          role_arn: ${{ vars.ADP_DEPLOY_ROLE_ARN }}
+          region: ${{ vars.ADP_DEPLOY_REGION }}
+      - name: Resolve the authorized evidence account
+        env:
+          EXPECTED_ROLE: ${{ vars.ADP_DEPLOY_ROLE_ARN }}
+        run: |
+          set -euo pipefail
+          account="$(aws sts get-caller-identity --query Account --output text)"
+          test "$account" = "$(cut -d: -f5 <<< "$EXPECTED_ROLE")"
+          echo "ACCOUNT_ID=$account" >> "$GITHUB_ENV"
+      - name: Retain provider-owned attempt context
+        run: python3 modules/gateway/scripts/publish-deployment-evidence.py context product-profile-regression.yml "$RUNNER_TEMP/product-profile-regression/deployment-context.json"
+      - name: Download the authenticated named release manifest
         env:
           PRODUCT_RELEASE_ID: ${{ vars.PRODUCT_PROFILE_RELEASE_ID }}
+          PRODUCT_RELEASE_MANIFEST_SHA256: ${{ vars.PRODUCT_PROFILE_RELEASE_MANIFEST_SHA256 }}
         run: |
           set -euo pipefail
-          python3 -c 'import os; from tests.e2e.product_onboarding.product_completion_regression import release_artifact; run, name = release_artifact(os.environ["PRODUCT_RELEASE_ID"]); print(f"run_id={run}\nartifact_name={name}")' >> "$GITHUB_OUTPUT"
-      - name: Download named release manifest
-        uses: actions/download-artifact@v4
-        with:
-          name: ${{ steps.release.outputs.artifact_name }}
-          run-id: ${{ steps.release.outputs.run_id }}
-          github-token: ${{ github.token }}
-          path: ${{ runner.temp }}/product-profile-regression
-      - name: Keep downloaded manifest private
-        run: |
-          set -euo pipefail
-          test -f "$RUNNER_TEMP/product-profile-regression/manifest.json"
-          test ! -L "$RUNNER_TEMP/product-profile-regression/manifest.json"
-          mv "$RUNNER_TEMP/product-profile-regression/manifest.json" "$RUNNER_TEMP/product-profile-regression/release-manifest.json"
-          chmod 600 "$RUNNER_TEMP/product-profile-regression/release-manifest.json"
+          mkdir -p "$RUNNER_TEMP/product-profile-regression"
+          chmod 700 "$RUNNER_TEMP/product-profile-regression"
+          python3 -m tests.e2e.product_onboarding.product_completion_manifest \
+            "$RUNNER_TEMP/product-profile-regression/release-manifest.json"
       - name: Select the verified shared Product release
         env:
           PRODUCT_RELEASE_ID: ${{ vars.PRODUCT_PROFILE_RELEASE_ID }}
@@ -138,9 +143,4 @@ jobs:
             "$RUNNER_TEMP/product-profile-regression/workflow-context.json" \
             "$RUNNER_TEMP/product-profile-regression/delivery-contract.json" product
       - name: Retain verified version-2 delivery artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: delivery-evidence-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/product-profile-regression/delivery.json
-          if-no-files-found: error
-          retention-days: 90
+        run: python3 modules/gateway/scripts/publish-deployment-evidence.py delivery delivery-evidence "$RUNNER_TEMP/product-profile-regression/delivery.json"
