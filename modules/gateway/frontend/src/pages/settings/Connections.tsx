@@ -40,13 +40,12 @@ import { GitHubTile } from "./components/GitHubTile";
 import { OAuthAppSetup } from "./components/OAuthAppSetup";
 import { listCredentials, setCredentialAgentConsent, type CredentialItem } from "@/services/credentials";
 import { extractCredentialError } from "@/services/credentials";
-import { startOAuthConnection, completeOAuthConnection, disconnectOAuthConnection, getOAuthProviders, type OAuthProviderStatus } from "@/services/oauthConnections";
+import { startOAuthConnection, completeOAuthConnection, disconnectOAuthConnection, getOAuthProviders, getAtlassianConnectionStatus, prepareAtlassianConnection, startAtlassianConnection, completeAtlassianConnection, selectAtlassianSite, disconnectAtlassianConnection, type AtlassianConnectionStatus, type OAuthProviderStatus } from "@/services/oauthConnections";
 
 /** Well-known org ID for the adp-default free-tier workspace. */
 const ADP_DEFAULT_ORG_ID = "00000000-0000-4000-a000-000000000001";
 const OAUTH_PROVIDERS = [
   { service: "github", provider: "github", name: "GitHub" },
-  { service: "jira", provider: "atlassian", name: "Atlassian (Jira)" },
   { service: "slack", provider: "slack", name: "Slack" },
 ];
 
@@ -66,6 +65,8 @@ export default function Connections() {
   const [oauthError, setOauthError] = useState(false);
   const [oauthBusy, setOauthBusy] = useState<string | null>(null);
   const [oauthProviders, setOauthProviders] = useState<OAuthProviderStatus[]>([]);
+  const [atlassianStatus, setAtlassianStatus] = useState<AtlassianConnectionStatus | null>(null);
+  const [atlassianLoading, setAtlassianLoading] = useState(true);
   const [providersLoading, setProvidersLoading] = useState(true);
   const [setupProvider, setSetupProvider] = useState<string | null>(null);
   // Issue #4016: deployment-wide onboarding checks. The API omits this for
@@ -164,6 +165,22 @@ export default function Connections() {
 
   useEffect(() => { loadOAuthProviders(); }, [loadOAuthProviders]);
 
+  const loadAtlassianStatus = useCallback(async () => {
+    setAtlassianLoading(true);
+    try {
+      const status = await getAtlassianConnectionStatus();
+      setAtlassianStatus(status);
+      return status;
+    } catch {
+      setAtlassianStatus(null);
+      return null;
+    } finally {
+      setAtlassianLoading(false);
+    }
+  }, []);
+
+  useEffect(() => { loadAtlassianStatus(); }, [loadAtlassianStatus]);
+
   useEffect(() => {
     const consent = searchParams.get("oauth_consent");
     if (!consent || handledOAuthReturn.current) return;
@@ -173,6 +190,7 @@ export default function Connections() {
     setSearchParams({}, { replace: true });
     if (consent !== "returned" || !pending) {
       loadOauthCredentials().catch(() => {});
+      loadAtlassianStatus();
       toast.error("Consent was cancelled or expired. The account was not connected.");
       return;
     }
@@ -182,10 +200,27 @@ export default function Connections() {
       if (!attempt.state || !attempt.session_uri || !attempt.service) throw new Error("Invalid session");
     } catch {
       loadOauthCredentials().catch(() => {});
+      loadAtlassianStatus();
       toast.error("Consent session was lost. Please connect again.");
       return;
     }
     setOauthBusy(attempt.service);
+    if (attempt.service === 'atlassian-mcp') {
+      completeAtlassianConnection(attempt.state, attempt.session_uri)
+        .then(loadAtlassianStatus)
+        .then((status) => {
+          if (!status?.connection) throw new Error('Connection not found after consent. Please refresh and try again.');
+        })
+        .then(() => loadOauthCredentials().catch(() => {}))
+        .then(() => toast.success('Atlassian consent completed. Select a site to use tools.'))
+        .catch((error: unknown) => {
+          toast.error(extractCredentialError(error));
+          loadAtlassianStatus();
+          loadOauthCredentials().catch(() => {});
+        })
+        .finally(() => setOauthBusy(null));
+      return;
+    }
     completeOAuthConnection(attempt.state, attempt.session_uri)
       .then(loadOauthCredentials)
       .then((pointers) => {
@@ -201,7 +236,90 @@ export default function Connections() {
         loadOauthCredentials().catch(() => {});
       })
       .finally(() => setOauthBusy(null));
-  }, [loadOauthCredentials, loadOAuthProviders, navigate, searchParams, setSearchParams, toast]);
+  }, [loadAtlassianStatus, loadOauthCredentials, loadOAuthProviders, navigate, searchParams, setSearchParams, toast]);
+
+  const handleAtlassianConnect = async (capabilitySet: 'reads' | 'jira-writes' = 'reads') => {
+    setOauthBusy('atlassian-mcp');
+    try {
+      const started = await startAtlassianConnection(capabilitySet, atlassianStatus?.connection?.revision);
+      if (!started.authorization_url.startsWith('https://') || !started.state || !started.session_uri) {
+        throw new Error('Consent could not be started. Please try again.');
+      }
+      window.sessionStorage.setItem('oauth_connection_pending', JSON.stringify({
+        state: started.state, session_uri: started.session_uri, service: 'atlassian-mcp',
+      }));
+      window.location.href = started.authorization_url;
+    } catch (error: unknown) {
+      toast.error(extractCredentialError(error));
+      await loadAtlassianStatus();
+      setOauthBusy(null);
+    }
+  };
+
+  const handleAtlassianSite = async (siteId: string) => {
+    const revision = atlassianStatus?.connection?.revision;
+    if (!revision) return;
+    setOauthBusy('atlassian-mcp');
+    try {
+      await selectAtlassianSite(revision, siteId);
+      await loadAtlassianStatus();
+    } catch (error: unknown) {
+      toast.error(extractCredentialError(error));
+      await loadAtlassianStatus();
+    } finally {
+      setOauthBusy(null);
+    }
+  };
+
+  const handleAtlassianDisconnect = async () => {
+    const revision = atlassianStatus?.connection?.revision;
+    if (!revision || !window.confirm('Disconnect Atlassian from agents? New calls will be blocked; provider consent may remain active.')) return;
+    setOauthBusy('atlassian-mcp');
+    try {
+      const result = await disconnectAtlassianConnection(revision);
+      await loadAtlassianStatus();
+      toast.success(result.revocation_pending ? 'Disconnected. Provider grant revocation is pending.' : 'Atlassian disconnected.');
+    } catch (error: unknown) {
+      toast.error(extractCredentialError(error));
+      await loadAtlassianStatus();
+    } finally {
+      setOauthBusy(null);
+    }
+  };
+
+  const handleAtlassianPrepare = async () => {
+    setOauthBusy('atlassian-mcp');
+    try {
+      await prepareAtlassianConnection();
+      await loadAtlassianStatus();
+    } catch (error: unknown) {
+      toast.error(extractCredentialError(error));
+      await loadAtlassianStatus();
+    } finally {
+      setOauthBusy(null);
+    }
+  };
+
+  const handleLegacyJiraDisconnect = async () => {
+    if (!atlassianStatus?.connection?.selected_site_id || atlassianStatus.status !== 'ready'
+      || !window.confirm('Disconnect your old Jira connection? Your selected Atlassian site will remain connected.')) return;
+    const expectedRevision = atlassianStatus.connection.revision;
+    setOauthBusy('jira');
+    try {
+      const current = await loadAtlassianStatus();
+      if (current?.status !== 'ready' || !current.connection?.selected_site_id || current.connection.revision !== expectedRevision) {
+        throw new Error('Atlassian connection changed or is unavailable. Your old Jira connection was kept.');
+      }
+      await disconnectOAuthConnection('atlassian');
+      await loadOauthCredentials();
+      toast.success('Old Jira connection disconnected. Your Atlassian site remains selected.');
+    } catch (error: unknown) {
+      toast.error(extractCredentialError(error));
+      loadOauthCredentials().catch(() => {});
+    } finally {
+      setOauthBusy(null);
+    }
+  };
 
   // #8555: GitHub repository access for the owner's own tools (Dev Box gh/git, adp github token).
   const [githubRepositoryAccess, setGithubRepositoryAccess] = useState(false);
@@ -714,6 +832,43 @@ export default function Connections() {
         <div className="space-y-3">
           {oauthError && <p role="alert">Could not load third-party connections. Refresh to try again.</p>}
           {oauthLoading && <p role="status">Loading third-party connections…</p>}
+          <div className="rounded-xl border border-gray-200 bg-white p-6 shadow-sm dark:border-gray-700 dark:bg-gray-900" aria-label="Atlassian — Jira & Confluence">
+            <div className="flex items-center justify-between">
+              <h3 className="font-semibold">Atlassian — Jira &amp; Confluence</h3>
+              <span role="status">{atlassianLoading ? 'Checking connection…' : atlassianStatus?.status === 'policy_blocked' ? 'Policy approval needed' : atlassianStatus?.status === 'setup_required' ? 'Admin setup needed' : atlassianStatus?.status !== 'ready' ? 'Unavailable' : !atlassianStatus.connection ? 'Not connected' : !atlassianStatus.connection.selected_site_id ? 'Choose a site' : 'Site selected'}</span>
+            </div>
+            {!atlassianLoading && atlassianStatus?.status !== 'ready' && <p className="mt-2 text-sm" role="alert">
+              {isPlatformAdmin && atlassianStatus?.status === 'setup_required' && atlassianStatus.owner === 'platform_admin'
+                ? 'Complete and verify the deployment setup before users connect.'
+                : isPlatformAdmin && atlassianStatus?.status === 'unavailable' && atlassianStatus.owner === 'platform_admin'
+                  ? 'Reconcile the deployment configuration before trying setup again.'
+                  : atlassianStatus?.action || 'Atlassian connection status is unavailable. Try again later.'}
+            </p>}
+            {isPlatformAdmin && atlassianStatus?.status === 'setup_required' && atlassianStatus.owner === 'platform_admin' && <button type="button" disabled={oauthBusy !== null} onClick={handleAtlassianPrepare} className="mt-2 rounded border px-3 py-1 text-sm disabled:opacity-50">Prepare Atlassian connection</button>}
+            {!atlassianLoading && <button type="button" disabled={oauthBusy !== null} onClick={loadAtlassianStatus} className="mt-2 ml-2 underline disabled:opacity-50">Refresh Atlassian status</button>}
+            {!atlassianLoading && atlassianStatus?.status === 'ready' && <>
+              {!atlassianStatus.connection && <p className="mt-2 text-sm">Connect using your Atlassian login and consent. No app credentials or MCP setup are needed.</p>}
+              <button type="button" disabled={oauthBusy !== null} onClick={() => handleAtlassianConnect()} className="mt-2 ml-2 rounded border px-3 py-1 text-sm disabled:opacity-50">
+                {atlassianStatus.connection ? 'Reconnect Atlassian' : 'Connect Atlassian'}
+              </button>
+              {atlassianStatus.connection && <>
+                {atlassianStatus.connection.sites.length > 0 && <label className="mt-3 block text-sm">Atlassian site
+                  <select value={atlassianStatus.connection.selected_site_id ?? ''} disabled={oauthBusy !== null} onChange={(event) => handleAtlassianSite(event.target.value)} className="ml-2 rounded border p-1 dark:bg-gray-900">
+                    <option value="" disabled>Choose a site</option>
+                    {atlassianStatus.connection.sites.map((site) => <option key={site} value={site}>{site}</option>)}
+                  </select>
+                </label>}
+                {atlassianStatus.connection.sites.length === 0 && <p className="mt-2 text-sm">No eligible sites were returned. Reconnect to check your Atlassian access.</p>}
+                {atlassianStatus.connection.selected_site_id && <p className="mt-2 text-sm">Your selected site is saved. Tool access depends on workspace permissions and service availability.</p>}
+                {atlassianStatus.capabilities?.jira_writes === true && <button type="button" disabled={oauthBusy !== null} onClick={() => handleAtlassianConnect('jira-writes')} className="mt-2 rounded border px-3 py-1 text-sm disabled:opacity-50">Request Jira write access</button>}
+                <button type="button" disabled={oauthBusy !== null} onClick={handleAtlassianDisconnect} className="mt-2 ml-2 rounded border px-3 py-1 text-sm disabled:opacity-50">Disconnect Atlassian</button>
+              </>}
+            </>}
+            {!oauthLoading && !oauthError && oauthCredentials.some((credential) => credential.service === 'jira') && <div className="mt-3 text-sm">
+              <p>Your existing Jira connection is unchanged while you move to Atlassian. Cancelling or failing consent does not remove it.</p>
+              {!atlassianLoading && atlassianStatus?.status === 'ready' && atlassianStatus.connection?.selected_site_id && <button type="button" disabled={oauthBusy !== null} onClick={handleLegacyJiraDisconnect} className="mt-2 underline disabled:opacity-50">Disconnect old Jira connection</button>}
+            </div>}
+          </div>
           {!oauthLoading && !oauthError && OAUTH_PROVIDERS.filter(({ service }) => service !== "github").map(renderOAuthAccount)}
         </div>
       </section>

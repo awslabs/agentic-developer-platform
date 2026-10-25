@@ -512,6 +512,9 @@ jobs:
       - name: Assert mocked graph renders before enrichment
         working-directory: modules/gateway/frontend
         run: npx playwright test --config tests/e2e/flow-read.config.ts
+      - name: Assert Atlassian Connections journeys against isolated API fixtures
+        working-directory: modules/gateway/frontend
+        run: npx playwright test --config tests/e2e/connections.config.ts
 
   frontend-test:
     name: Frontend Unit Tests

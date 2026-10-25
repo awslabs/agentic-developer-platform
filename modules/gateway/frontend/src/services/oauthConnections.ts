@@ -71,3 +71,45 @@ export function completeOAuthConnection(state: string, sessionUri: string): Prom
 export function disconnectOAuthConnection(provider: string): Promise<void> {
   return apiClient.delete<void>(`/auth/connections/oauth/${encodeURIComponent(provider)}`);
 }
+
+export interface AtlassianConnectionStatus {
+  status: 'ready' | 'setup_required' | 'policy_blocked' | 'unavailable';
+  owner?: string | null;
+  action?: string | null;
+  connection?: {
+    id: string;
+    revision: string;
+    selected_site_id: string | null;
+    sites: string[];
+  };
+  capabilities?: { jira_writes?: boolean };
+}
+
+const atlassianPath = '/auth/connections/atlassian-mcp';
+
+export function getAtlassianConnectionStatus(): Promise<AtlassianConnectionStatus> {
+  return apiClient.get(`${atlassianPath}/status`);
+}
+
+export function prepareAtlassianConnection(): Promise<{ status: string; owner?: string; action?: string }> {
+  return apiClient.post('/admin/connections/atlassian-mcp/prepare');
+}
+
+export function startAtlassianConnection(capabilitySet: 'reads' | 'jira-writes' = 'reads', reconnectRevision?: string): Promise<OAuthStartResponse> {
+  return apiClient.post(`${atlassianPath}/start`, {
+    capability_set: capabilitySet,
+    ...(reconnectRevision ? { reconnect_revision: reconnectRevision } : {}),
+  });
+}
+
+export function completeAtlassianConnection(state: string, sessionUri: string): Promise<void> {
+  return apiClient.post(`${atlassianPath}/complete`, { state, session_uri: sessionUri });
+}
+
+export function selectAtlassianSite(connectionRevision: string, siteId: string): Promise<void> {
+  return apiClient.post(`${atlassianPath}/select-site`, { connection_revision: connectionRevision, site_id: siteId });
+}
+
+export function disconnectAtlassianConnection(connectionRevision: string): Promise<{ revocation_pending: boolean }> {
+  return apiClient.delete(atlassianPath, { connection_revision: connectionRevision });
+}

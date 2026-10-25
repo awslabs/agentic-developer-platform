@@ -1,0 +1,518 @@
+{
+  "version": 2,
+  "issue": 8451,
+  "updated_at": "2026-10-25T12:40:22.437Z",
+  "node_address": "atlassian-adapters-8445-parallel/epic-8445/w05b-connections/story-8451",
+  "flow_id": "902b4409-f0a6-4b16-82ce-bd878cc45ad3",
+  "plan": [
+    {
+      "id": "journey",
+      "title": "Connect Atlassian through one truthful card",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "readiness",
+      "title": "Show accurate readiness and safe next actions",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "migration",
+      "title": "Keep existing access while upgrading",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "scenarios",
+      "title": "Prove the journeys in a controlled browser",
+      "status": "blocked",
+      "taskIds": [
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "SCN-03-c1",
+        "SCN-03-t1",
+        "SCN-01-i1"
+      ],
+      "completed": 0,
+      "total": 7
+    },
+    {
+      "id": "live",
+      "title": "Confirm released behavior in the final campaign",
+      "status": "blocked",
+      "taskIds": [
+        "AC-01-t-live",
+        "AC-02-t-live",
+        "AC-03-t-live"
+      ],
+      "completed": 0,
+      "total": 3
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Expose Atlassian connection status, consent, site and capability actions in the API client",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/services/oauthConnections.ts"
+      ],
+      "note": "Preserved through the prepared merge; focused API-client tests pass.",
+      "planStep": {
+        "id": "journey",
+        "title": "Connect Atlassian through one truthful card"
+      },
+      "commits": [
+        "302db31"
+      ],
+      "started_at": "2026-10-25T12:06:24.610Z",
+      "finished_at": "2026-10-25T12:12:16.862Z",
+      "run_id": "orch:acef4a5c-f9ea-581c-94b8-1bc41c9bd5aa",
+      "attempt": 1,
+      "checkpoint_note": "Preserved through the prepared merge; focused API-client tests pass."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Wire the Atlassian card to persisted backend status and actions",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/pages/settings/Connections.tsx"
+      ],
+      "note": "Preserved through the prepared merge; Connections component tests pass.",
+      "planStep": {
+        "id": "journey",
+        "title": "Connect Atlassian through one truthful card"
+      },
+      "started_at": "2026-10-25T12:12:16.862Z",
+      "finished_at": "2026-10-25T12:12:16.862Z",
+      "run_id": "orch:acef4a5c-f9ea-581c-94b8-1bc41c9bd5aa",
+      "attempt": 1,
+      "checkpoint_note": "Preserved through the prepared merge; Connections component tests pass."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run API-client and component tests with deterministic connection-state fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/services/oauthConnections.test.ts",
+        "modules/gateway/frontend/src/__tests__/pages/settings/Connections.test.tsx"
+      ],
+      "note": "Rerun on the prepared merge: both files pass, 73 tests total.",
+      "planStep": {
+        "id": "journey",
+        "title": "Connect Atlassian through one truthful card"
+      },
+      "started_at": "2026-10-25T12:12:16.862Z",
+      "finished_at": "2026-10-25T12:12:16.862Z",
+      "run_id": "orch:acef4a5c-f9ea-581c-94b8-1bc41c9bd5aa",
+      "attempt": 1,
+      "checkpoint_note": "Rerun on the prepared merge: both files pass, 73 tests total."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Present policy, setup, unavailable and retry actions according to role without exposing secrets",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/pages/settings/Connections.tsx",
+        "modules/gateway/frontend/src/services/oauthConnections.ts"
+      ],
+      "note": "Existing implementation preserved; role/state component regressions pass.",
+      "planStep": {
+        "id": "readiness",
+        "title": "Show accurate readiness and safe next actions"
+      },
+      "commits": [
+        "fe05942"
+      ],
+      "started_at": "2026-10-25T12:12:16.862Z",
+      "finished_at": "2026-10-25T12:14:22.114Z",
+      "run_id": "orch:acef4a5c-f9ea-581c-94b8-1bc41c9bd5aa",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation preserved; role/state component regressions pass."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run role and state component tests with explicit admin and user fixtures",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/pages/settings/Connections.test.tsx"
+      ],
+      "note": "Passed in the focused component suite on the prepared merge.",
+      "planStep": {
+        "id": "readiness",
+        "title": "Show accurate readiness and safe next actions"
+      },
+      "started_at": "2026-10-25T12:14:22.114Z",
+      "finished_at": "2026-10-25T12:14:22.114Z",
+      "run_id": "orch:acef4a5c-f9ea-581c-94b8-1bc41c9bd5aa",
+      "attempt": 1,
+      "checkpoint_note": "Passed in the focused component suite on the prepared merge."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Assert regular-user DOM excludes app secrets and admin setup in unavailable states",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/pages/settings/Connections.test.tsx"
+      ],
+      "note": "Negative-path component assertions pass on the prepared merge.",
+      "planStep": {
+        "id": "readiness",
+        "title": "Show accurate readiness and safe next actions"
+      },
+      "started_at": "2026-10-25T12:14:22.114Z",
+      "finished_at": "2026-10-25T12:14:22.114Z",
+      "run_id": "orch:acef4a5c-f9ea-581c-94b8-1bc41c9bd5aa",
+      "attempt": 1,
+      "checkpoint_note": "Negative-path component assertions pass on the prepared merge."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Preserve legacy Jira access until replacement succeeds across cancellation and reload",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/pages/settings/Connections.tsx"
+      ],
+      "note": "Existing implementation preserved; migration component regressions pass.",
+      "planStep": {
+        "id": "migration",
+        "title": "Keep existing access while upgrading"
+      },
+      "commits": [
+        "7081300"
+      ],
+      "started_at": "2026-10-25T12:14:22.114Z",
+      "finished_at": "2026-10-25T12:17:08.271Z",
+      "run_id": "orch:acef4a5c-f9ea-581c-94b8-1bc41c9bd5aa",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation preserved; migration component regressions pass."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run legacy migration and unchanged GitHub/Slack component regressions against server-state fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/pages/settings/Connections.test.tsx"
+      ],
+      "note": "Passed in the focused component suite on the prepared merge.",
+      "planStep": {
+        "id": "migration",
+        "title": "Keep existing access while upgrading"
+      },
+      "started_at": "2026-10-25T12:17:08.271Z",
+      "finished_at": "2026-10-25T12:17:08.271Z",
+      "run_id": "orch:acef4a5c-f9ea-581c-94b8-1bc41c9bd5aa",
+      "attempt": 1,
+      "checkpoint_note": "Passed in the focused component suite on the prepared merge."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Assert cancelled and failed replacement never disconnects a working legacy credential",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/pages/settings/Connections.test.tsx"
+      ],
+      "note": "Cancellation, failed-completion and stale-revision component assertions pass.",
+      "planStep": {
+        "id": "migration",
+        "title": "Keep existing access while upgrading"
+      },
+      "started_at": "2026-10-25T12:17:08.271Z",
+      "finished_at": "2026-10-25T12:17:08.271Z",
+      "run_id": "orch:acef4a5c-f9ea-581c-94b8-1bc41c9bd5aa",
+      "attempt": 1,
+      "checkpoint_note": "Cancellation, failed-completion and stale-revision component assertions pass."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Build isolated browser fixtures for the complete user card journey",
+      "status": "blocked",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/tests/e2e/connections.spec.ts"
+      ],
+      "note": "Prior status preserved. Fixture exists; browser execution was not performed in this merge-repair batch.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the journeys in a controlled browser"
+      },
+      "commits": [
+        "77e9dbf"
+      ],
+      "started_at": "2026-10-25T12:17:08.271Z",
+      "finished_at": null,
+      "run_id": "orch:acef4a5c-f9ea-581c-94b8-1bc41c9bd5aa",
+      "attempt": 1,
+      "checkpoint_note": "Prior status preserved. Fixture exists; browser execution was not performed in this merge-repair batch."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run atlassian_user_journey browser scenario with bounded refresh and backend record oracle",
+      "status": "blocked",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "modules/gateway/frontend/tests/e2e/connections.spec.ts"
+      ],
+      "note": "Prior status preserved; no browser execution or current CI result claimed.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the journeys in a controlled browser"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Prior status preserved; no browser execution or current CI result claimed."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Build isolated admin and user failure-state browser fixtures",
+      "status": "blocked",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/tests/e2e/connections.spec.ts"
+      ],
+      "note": "Prior status preserved. Fixture exists; browser execution remains unverified.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the journeys in a controlled browser"
+      },
+      "commits": [
+        "b9c528c"
+      ],
+      "started_at": "2026-10-25T12:21:22.398Z",
+      "finished_at": null,
+      "run_id": "orch:acef4a5c-f9ea-581c-94b8-1bc41c9bd5aa",
+      "attempt": 1,
+      "checkpoint_note": "Prior status preserved. Fixture exists; browser execution remains unverified."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run atlassian_admin_states browser scenario with role and accessible secret-free DOM assertions",
+      "status": "blocked",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "modules/gateway/frontend/tests/e2e/connections.spec.ts"
+      ],
+      "note": "Prior status preserved; browser assertions were not executed in this batch.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the journeys in a controlled browser"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Prior status preserved; browser assertions were not executed in this batch."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Build isolated legacy and pending-consent browser fixtures with restoration",
+      "status": "blocked",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/tests/e2e/connections.spec.ts"
+      ],
+      "note": "Prior status preserved. Fixture exists; browser execution remains unverified.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the journeys in a controlled browser"
+      },
+      "commits": [
+        "f111c12"
+      ],
+      "started_at": "2026-10-25T12:22:48.045Z",
+      "finished_at": null,
+      "run_id": "orch:acef4a5c-f9ea-581c-94b8-1bc41c9bd5aa",
+      "attempt": 1,
+      "checkpoint_note": "Prior status preserved. Fixture exists; browser execution remains unverified."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run atlassian_legacy_migration browser scenario with persisted-record version oracle",
+      "status": "blocked",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "modules/gateway/frontend/tests/e2e/connections.spec.ts"
+      ],
+      "note": "Prior status preserved; browser assertions were not executed in this batch.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the journeys in a controlled browser"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Prior status preserved; browser assertions were not executed in this batch."
+    },
+    {
+      "id": "AC-01-t-live",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Verify released UI and real provider consent against backend records",
+      "status": "blocked",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Unchanged: #8454 owns released/provider-live acceptance.",
+      "planStep": {
+        "id": "live",
+        "title": "Confirm released behavior in the final campaign"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: #8454 owns released/provider-live acceptance."
+    },
+    {
+      "id": "AC-02-t-live",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Verify released admin policy and outage states against real target",
+      "status": "blocked",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: #8454 owns released admin/policy acceptance.",
+      "planStep": {
+        "id": "live",
+        "title": "Confirm released behavior in the final campaign"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: #8454 owns released admin/policy acceptance."
+    },
+    {
+      "id": "AC-03-t-live",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Verify released legacy migration and retained access against real target",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: #8454 owns released legacy acceptance.",
+      "planStep": {
+        "id": "live",
+        "title": "Confirm released behavior in the final campaign"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: #8454 owns released legacy acceptance."
+    },
+    {
+      "id": "SCN-01-i1",
+      "kind": "infra",
+      "criterion": "SCN-01",
+      "title": "Reuse the existing Gateway CI browser job for Atlassian scenarios",
+      "status": "blocked",
+      "covers": [
+        "SCN-01-t1"
+      ],
+      "files": [
+        ".github/workflows/gateway-ci.yml",
+        "modules/gateway/frontend/tests/e2e/connections.config.ts"
+      ],
+      "note": "Existing workflow integration preserved. Execution remains controller-owned and was not verified here.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the journeys in a controlled browser"
+      },
+      "commits": [
+        "73c7852"
+      ],
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Existing workflow integration preserved. Execution remains controller-owned and was not verified here."
+    }
+  ]
+}
