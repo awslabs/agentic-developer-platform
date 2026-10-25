@@ -1,5 +1,7 @@
 # Agent capabilities and autonomous execution
 
+> **Current execution strategy (2026-10-25):** [Complete the remaining code, then qualify one release](batch-completion.md). It supersedes the per-story deployment sequence below. PR tests, review and CI remain required; all runtime acceptance moves to the combined final campaign. Earlier registration/status text below is historical.
+
 This delivery revision implements the user's requirement: use the agents' actual
 capabilities, deploy and verify every deliverable increment, and avoid routine
 human stage decisions. It supersedes the two human evidence checkpoints in the

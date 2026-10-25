@@ -1,5 +1,7 @@
 # Implementation backlog and story handoff
 
+> **Current execution strategy (2026-10-25):** [Complete the remaining code, then qualify one release](../../delivery-flow/plans/atlassian-adapters-8445/batch-completion.md). It supersedes the per-story deployment sequence below. PR tests, review and CI remain required; all runtime acceptance moves to the combined final campaign. Earlier registration/status text below is historical.
+
 This backlog is part of [canonical design v5](../atlassian-mcp-contract.md). It reuses the existing nine native children of [#8445](https://github.com/aws-e/adp/issues/8445); it creates no replacement issues or dispatches. All contracts are **proposed, awaiting design review**. Runtime work is not delivered by this PR. The epic delivery owner and child assignees must be named before execution; the retrieved epic has no assignee.
 
 Each story retains its six sections, lineage, native parent, stable AC and scenario IDs. Store this design at an immutable commit in Design and Deployment, and link the actual review once it exists. A new design revision requires affected checks to be revalidated; never attach an old pass to new requirements. Existing issue scenario selectors are planned; implementation must produce real executable selectors. Local `SCN-01` values are namespaced by issue in the runner, not globally reused. Detailed fixture/clock/cleanup controls are canonical section 8.

@@ -1,5 +1,7 @@
 # Autonomous delivery flow: Atlassian and shared adapters #8445
 
+> **Current execution strategy (2026-10-25):** [Complete the remaining code, then qualify one release](batch-completion.md). It supersedes the per-story deployment sequence below. PR tests, review and CI remain required; all runtime acceptance moves to the combined final campaign. Earlier registration/status text below is historical.
+
 Prepared for [epic #8445](https://github.com/aws-e/adp/issues/8445), revised
 2026-10-21 for autonomous execution based on the agents' actual capabilities.
 **Delivery plan registered as an inert draft on 2026-10-21. Initial acceptance
