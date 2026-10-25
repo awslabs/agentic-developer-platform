@@ -946,11 +946,7 @@ async def _capture_correlated_run(request, runtime, *, execution, binding, raw, 
         for_dispatch=False,
         generic_delivery=getattr(issued, "delivery_contract", None) is not None,
     )
-    transport = (
-        "github-artifact"
-        if getattr(issued, "delivery_contract", None) is not None
-        else await _evidence_transport(provider, binding, workflow=workflow, revision=pins["definition_revision"], token=token)
-    )
+    transport = await _evidence_transport(provider, binding, workflow=workflow, revision=pins["definition_revision"], token=token)
     reference = None
     if transport == "s3-oidc-v1":
         observed = await _s3_context(provider, binding, raw, workflow=workflow, revision=head, environment=defaults.get("environment") or "dev")

@@ -13,7 +13,8 @@ from tests.orchestration.test_generic_delivery import config, context_for
 
 @pytest.mark.parametrize("conclusion", ["failure", "cancelled", "timed_out", "startup_failure", "success"])
 @pytest.mark.parametrize("recovery", [True, False, "delivery_target_lease_changed"])
-async def test_actions_observation_reconciles_failed_generic_workflow(monkeypatch, conclusion, recovery):
+@pytest.mark.parametrize("transport", ["github-artifact", "s3-oidc-v1"])
+async def test_actions_observation_reconciles_failed_generic_workflow(monkeypatch, conclusion, recovery, transport):
     from src.orchestration.review_cycle import CycleBlockedError
 
     delivery = config()
@@ -51,7 +52,9 @@ async def test_actions_observation_reconciles_failed_generic_workflow(monkeypatc
     monkeypatch.setattr(actions_routes, "installation_token", AsyncMock(return_value="test-token"))
     monkeypatch.setattr(actions_routes, "_head_contains_pin", AsyncMock(return_value=True))
     monkeypatch.setattr(actions_routes, "_definition", AsyncMock(return_value={name: "" for name in delivery.inputs}))
-    monkeypatch.setattr(actions_routes, "_evidence_transport", AsyncMock(side_effect=AssertionError("generic contracts use GitHub artifacts")))
+    monkeypatch.setattr(actions_routes, "_evidence_transport", AsyncMock(return_value=transport))
+    signed_context = AsyncMock(return_value=(context, "f" * 64, "s3://evidence/context?versionId=original"))
+    monkeypatch.setattr(actions_routes, "_s3_context", signed_context)
     monkeypatch.setattr(operations_workflow_evidence, "record_correlated_workflow", AsyncMock(return_value="context-id"))
     reconcile, verify, diagnosis = AsyncMock(return_value=recovery), AsyncMock(), AsyncMock()
     if isinstance(recovery, str):
@@ -65,6 +68,15 @@ async def test_actions_observation_reconciles_failed_generic_workflow(monkeypatc
         result = await actions_routes._capture_correlated_run(None, None, execution=execution, binding=binding, raw=raw, provider=provider)
         assert result["runtime_hold_reason"] == "delivery_required_checks_missing"
         reconcile.assert_not_awaited()
+        if transport == "s3-oidc-v1":
+            signed_context.assert_awaited_once()
+            provider.context.assert_not_awaited()
+            assert (
+                operations_workflow_evidence.record_correlated_workflow.await_args.kwargs["reference"] == "s3://evidence/context?versionId=original"
+            )
+        else:
+            signed_context.assert_not_awaited()
+            provider.context.assert_awaited_once()
         return
 
     result = await actions_routes._capture_correlated_run(None, None, execution=execution, binding=binding, raw=raw, provider=provider)
