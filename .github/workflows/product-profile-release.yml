@@ -70,8 +70,15 @@ jobs:
         run: |
           set -euo pipefail
           python3 -c 'import os; from tests.e2e.product_onboarding.product_completion_release import release_identity; release_identity(os.environ)'
-          git fetch --no-tags origin main
-          test "$(git rev-parse HEAD)" = "$(git rev-parse FETCH_HEAD)"
+          # The full-history checkout already mirrored every branch and then
+          # dropped its credentials, so compare the pinned source against the
+          # observed main head locally instead of refetching unauthenticated.
+          main_head="$(git rev-parse --verify refs/remotes/origin/main)"
+          pinned="$(git rev-parse HEAD)"
+          if [ "$pinned" != "$main_head" ]; then
+            echo "::error::Pinned source $pinned is not the reviewed main head $main_head"
+            exit 1
+          fi
       - name: Choose matching artifacts for reuse
         run: |
           set -euo pipefail
