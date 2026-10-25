@@ -79,9 +79,9 @@ run "gateway_backend_profile_is_bounded" {
   assert {
     condition = (
       alltrue([for action in ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:DeleteItem"] :
-        contains(jsondecode(aws_iam_policy.gateway_backend_ceiling[0].policy).Statement[1].NotAction, action) &&
-        contains(jsondecode(aws_iam_policy.gateway_backend_ceiling[0].policy).Statement[0].Action, action)
+        contains(jsondecode(aws_iam_policy.gateway_backend_ceiling[0].policy).Statement[1].NotAction, action)
       ]) &&
+      jsondecode(aws_iam_policy.gateway_backend_ceiling[0].policy).Statement[0].NotAction == "kms:*" &&
       try(one([for s in jsondecode(aws_iam_policy.gateway_backend_ceiling[0].policy).Statement : s if try(s.Sid, "") == "DenyOtherCapacityTables"]).NotResource == "arn:aws:dynamodb:us-east-1:123456789012:table/adp-terraform-locks", false) &&
       try(one([for s in jsondecode(aws_iam_policy.gateway_backend_ceiling[0].policy).Statement : s if try(s.Sid, "") == "DenyOtherCapacityKeys"]).Condition["ForAnyValue:StringNotEquals"]["dynamodb:LeadingKeys"] == ["adp-gateway-capacity/123456789012/us-east-1/test/adp-test-eks-cluster/adp-gateway"], false) &&
       try(one([for s in jsondecode(aws_iam_policy.gateway_backend_ceiling[0].policy).Statement : s if try(s.Sid, "") == "DenyMissingCapacityKey"]).Condition.Null["dynamodb:LeadingKeys"] == "true", false) &&
@@ -91,6 +91,22 @@ run "gateway_backend_profile_is_bounded" {
       ])
     )
     error_message = "The capacity lock must not grant table-wide access, other target keys, or requests without a key."
+  }
+  assert {
+    condition = (
+      local.gateway_observer_api == "arn:aws:execute-api:us-east-1:123456789012:abc123def4/test/POST/internal/v1/runtime-proof/schema" &&
+      alltrue([for action in local.gateway_observer_actions : contains(jsondecode(aws_iam_policy.gateway_backend_ceiling[0].policy).Statement[1].NotAction, action)]) &&
+      toset(one([for s in jsondecode(aws_iam_policy.gateway_backend_ceiling[0].policy).Statement : s if try(s.Sid, "") == "DenyOtherObservations"]).NotResource) == toset([
+        "arn:aws:execute-api:us-east-1:123456789012:abc123def4/test/POST/internal/v1/runtime-proof/schema",
+        "arn:aws:s3:::adp-test-deployment-evidence-123456789012",
+        "arn:aws:s3:::adp-test-deployment-evidence-123456789012/deployment-evidence/v1/*",
+        "arn:aws:cloudfront::123456789012:distribution/E1234567890",
+      ]) &&
+      one([for s in jsondecode(aws_iam_policy.gateway_backend_ceiling[0].policy).Statement : s if try(s.Sid, "") == "DenyOtherEvidencePrefixes"]).Condition.StringNotLike["s3:prefix"] == "deployment-evidence/v1/*" &&
+      one([for s in jsondecode(aws_iam_role_policy.gateway_backend[0].policy).Statement : s if s.Action == "execute-api:Invoke"]).Resource == local.gateway_observer_api &&
+      one([for s in jsondecode(aws_iam_role_policy.gateway_backend[0].policy).Statement : s if s.Action == "s3:ListBucket"]).Condition.StringLike["s3:prefix"] == "deployment-evidence/v1/*"
+    )
+    error_message = "Release observation must read only this gateway proof, distribution and evidence prefix."
   }
   assert {
     condition = (

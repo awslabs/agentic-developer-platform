@@ -80,6 +80,14 @@ locals {
     "",
   ) : ""
   gateway_backend_api_arn = "arn:aws:apigateway:${var.aws_region}::/restapis/${local.gateway_backend_api_id}/*"
+  # The shared release observes these existing components after publication.
+  # Keep reads separate from deploy authority and bound them in the ceiling too.
+  gateway_observer_api          = "arn:aws:execute-api:${var.aws_region}:${local.gateway_backend_account}:${local.gateway_backend_api_id}/${var.environment}/POST/internal/v1/runtime-proof/schema"
+  gateway_observer_bucket       = "arn:aws:s3:::adp-${var.environment}-deployment-evidence-${local.gateway_backend_account}"
+  gateway_observer_prefix       = "deployment-evidence/v1/"
+  gateway_observer_distribution = "arn:aws:cloudfront::${local.gateway_backend_account}:distribution/${local.frontend_cloudfront_id}"
+  gateway_observer_actions      = ["execute-api:Invoke", "s3:GetObject", "s3:GetObjectVersion", "s3:ListBucket", "cloudfront:GetDistribution"]
+  gateway_observer_resources    = [local.gateway_observer_api, local.gateway_observer_bucket, "${local.gateway_observer_bucket}/${local.gateway_observer_prefix}*", local.gateway_observer_distribution]
   gateway_backend_ssm_read = [
     "arn:aws:ssm:${var.aws_region}:${local.gateway_backend_account}:parameter/adp/${var.environment}/gateway/*",
     "arn:aws:ssm:${var.aws_region}:${local.gateway_backend_account}:parameter/adp/${var.environment}/agent-context/ingestion-queue-url",
@@ -132,8 +140,15 @@ resource "aws_iam_policy" "gateway_backend_ceiling" {
   name        = "${var.name_prefix}-gateway-backend-ceiling"
   description = "Finite API ceiling for the gateway backend publisher"
   policy = jsonencode({ Version = "2012-10-17", Statement = [
-    { Sid = "AllowDeclaredAPIs", Effect = "Allow", Action = concat(local.gateway_backend_actions, local.gateway_capacity_actions), Resource = "*" },
-    { Sid = "DenyOtherAPIs", Effect = "Deny", NotAction = concat(local.gateway_backend_actions, local.gateway_capacity_actions, ["kms:Decrypt", "kms:DescribeKey"]), Resource = "*" },
+    # DenyOtherAPIs provides the finite non-KMS action ceiling. Avoid repeating
+    # its action list here so the managed boundary stays below IAM's 6144 bytes.
+    # KMS is excluded here and still needs the conditioned grants below.
+    { Sid = "AllowDeclaredAPIs", Effect = "Allow", NotAction = "kms:*", Resource = "*" },
+    { Sid = "DenyOtherAPIs", Effect = "Deny", NotAction = concat(local.gateway_backend_actions, local.gateway_capacity_actions, local.gateway_observer_actions, ["kms:Decrypt", "kms:DescribeKey"]), Resource = "*" },
+    { Sid = "DenyOtherObservations", Effect = "Deny", Action = local.gateway_observer_actions, NotResource = local.gateway_observer_resources },
+    { Sid       = "DenyOtherEvidencePrefixes", Effect = "Deny", Action = "s3:ListBucket", Resource = local.gateway_observer_bucket,
+      Condition = { StringNotLike = { "s3:prefix" = "${local.gateway_observer_prefix}*" } },
+    },
     # Explicit denies keep attached/resource policies from admitting other keys.
     { Sid = "DenyOtherCapacityTables", Effect = "Deny", Action = "dynamodb:*", NotResource = local.gateway_capacity_table },
     { Sid       = "DenyOtherCapacityKeys", Effect = "Deny", Action = "dynamodb:*", Resource = "*",
@@ -196,6 +211,12 @@ resource "aws_iam_role_policy" "gateway_backend" {
   policy = jsonencode({ Version = "2012-10-17", Statement = [
     { Effect = "Allow", Action = "sts:GetCallerIdentity", Resource = "*" },
     local.gateway_capacity_grant,
+    { Effect = "Allow", Action = "execute-api:Invoke", Resource = local.gateway_observer_api },
+    { Effect = "Allow", Action = ["s3:GetObject", "s3:GetObjectVersion"], Resource = "${local.gateway_observer_bucket}/${local.gateway_observer_prefix}*" },
+    { Effect    = "Allow", Action = "s3:ListBucket", Resource = local.gateway_observer_bucket,
+      Condition = { StringLike = { "s3:prefix" = "${local.gateway_observer_prefix}*" } },
+    },
+    { Effect = "Allow", Action = "cloudfront:GetDistribution", Resource = local.gateway_observer_distribution },
     # The clean-room evaluation's independent reference for the gateway's
     # count_tokens answer; reads nothing and writes nothing.
     { Effect = "Allow", Action = "bedrock:CountTokens", Resource = "*" },
