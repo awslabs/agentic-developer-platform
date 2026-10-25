@@ -42,7 +42,9 @@ async def retire_scope_product(db, manifest, create, product, default, actor_id,
     )
     tenant_id = product.tenant_id
     second = await db.scalar(select(Project).where(Project.tenant_id == tenant_id, Project.id == second_id).with_for_update())
-    require(second is not None and second.name == scope_name and second.owner_user_id == actor_id, "Second Project is not an owned evaluation fixture")
+    require(
+        second is not None and second.name == scope_name and second.owner_user_id == actor_id, "Second Project is not an owned evaluation fixture"
+    )
     projects = (default, second)
     bindings = (
         await db.scalars(
