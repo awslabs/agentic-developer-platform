@@ -645,8 +645,7 @@ async def _retire_superseded_delivery(session, provider, binding, *, workflow, c
             failed = [
                 run
                 for run in candidates
-                if run["head_sha"] == pinned
-                or await _head_contains_pin(provider, binding, pin=pinned, head=run["head_sha"], token=token)
+                if run["head_sha"] == pinned or await _head_contains_pin(provider, binding, pin=pinned, head=run["head_sha"], token=token)
             ]
             if failed:
                 break
