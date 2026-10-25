@@ -21,6 +21,7 @@ export default function ProductSources({ productId, projectId, onSaved, section 
   const [environmentName, setEnvironmentName] = useState('');
   const [environmentClass, setEnvironmentClass] = useState<'development' | 'test' | 'staging' | 'production' | 'other'>('development');
   const [repositoryName, setRepositoryName] = useState('');
+  const [documentPaths, setDocumentPaths] = useState<Record<string, string>>({});
   const [repositoryVisibility, setRepositoryVisibility] = useState<'private' | 'public' | 'internal'>('private');
   const [repositoryPreview, setRepositoryPreview] = useState<{ id: string; sessionId: string; revision: number; plan: RepositoryPlan; protections: Record<string, unknown>; receipt: string } | null>(null);
   const pending = useRef<{ resource: SourceResource; source: ProductSource; revision: number; receipt: string; environmentName: string; environmentClass: string } | null>(null);
@@ -37,6 +38,7 @@ export default function ProductSources({ productId, projectId, onSaved, section 
     setBindings([]);
     setMessage('');
     setRepositoryPreview(null);
+    setDocumentPaths({});
     try {
       const [page, saved] = await Promise.all([listProductSources(productId, projectId), listSourceBindings(productId, projectId)]);
       if (scopeRef.current !== scope || loadVersion.current !== version) return;
@@ -170,6 +172,27 @@ export default function ProductSources({ productId, projectId, onSaved, section 
     }
   }
 
+  async function connectDocument(source: ProductSource, repository: SourceResource) {
+    const path = documentPaths[repository.native_id]?.trim();
+    if (!path || busy || pending.current || source.connection_ref.kind !== 'github_installation') return;
+    const version = loadVersion.current;
+    setBusy(true);
+    setMessage('');
+    try {
+      const current = await getProduct(productId, projectId);
+      if (scopeRef.current !== scope || loadVersion.current !== version) return;
+      const resource: SourceResource = { kind: 'document', name: path, namespace: repository.namespace,
+        native_id: `${repository.native_id}:${path}`, repository_id: repository.native_id, source_revision: '' };
+      const write = { resource, source, revision: current.revision, receipt: productReceipt(), environmentName: '', environmentClass };
+      pending.current = write;
+      await submit(write);
+    } catch {
+      if (scopeRef.current === scope && loadVersion.current === version) setMessage('Could not connect the document. Check the saved sources before retrying.');
+    } finally {
+      if (scopeRef.current === scope && loadVersion.current === version) setBusy(false);
+    }
+  }
+
   async function submit(write: NonNullable<typeof pending.current>) {
     const version = loadVersion.current;
     setBusy(true);
@@ -286,6 +309,15 @@ export default function ProductSources({ productId, projectId, onSaved, section 
           <button type="button" disabled={busy} onClick={() => void inspectPipelines(resource)}>Inspect existing pipelines</button>}
         {section !== 'advanced' && resource.kind === 'repository' && selected.connection_ref.kind === 'github_installation' &&
           <button type="button" disabled={busy || !repositoryName.trim()} onClick={() => void prepareRepository(selected, resource)}>Preview creation from this template</button>}
+        {section !== 'advanced' && resource.kind === 'repository' && selected.connection_ref.kind === 'github_installation' &&
+          <details><summary>Connect a financial document</summary>
+            <p>Choose a JSON financial plan in this repository. Review its suggested amount and date in Financials.</p>
+            <label>Document path in {resource.name}<input placeholder="plans/financials.json" maxLength={400}
+              value={documentPaths[resource.native_id] ?? ''} disabled={busy || !!pending.current}
+              onChange={event => setDocumentPaths(current => ({ ...current, [resource.native_id]: event.target.value }))} /></label>
+            <button type="button" disabled={busy || !!pending.current || !documentPaths[resource.native_id]?.trim()}
+              onClick={() => void connectDocument(selected, resource)}>Connect document from {resource.name}</button>
+          </details>}
       </div>)}
       {selected.resource_cursor && <button type="button" disabled={busy} onClick={() => void moreResources()}>More resources</button>}
     </div>}

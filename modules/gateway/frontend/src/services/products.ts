@@ -250,13 +250,13 @@ export const confirmRepository = (productId: string, projectId: string, sessionI
 
 export interface OnboardingProposal {
   id: string; base_revision: number; product: Record<string, unknown>; remaining_paths: string[]; expires_at: string;
-  configuration?: { financials?: { release_target_date?: string } };
+  configuration?: { financials?: { release_target_date?: string; allocations?: FinancialAllocation[] } };
 }
-export interface OnboardingGuidance { revision: number; message: string; proposals: OnboardingProposal[]; mode: 'deterministic' | 'model' }
+export interface OnboardingGuidance { revision: number; message: string; proposals: OnboardingProposal[]; mode: 'deterministic' | 'model' | 'financial' }
 
 export const guideOnboarding = (
   productId: string, projectId: string, sessionId: string, revision: number, message: string,
-  mode: 'deterministic' | 'model' = 'deterministic', receipt = productReceipt(),
+  mode: 'deterministic' | 'model' | 'financial' = 'deterministic', receipt = productReceipt(),
 ) => apiClient.request<OnboardingGuidance>(`/v1${productPath(productId, projectId)}/onboarding-sessions/${encodeURIComponent(sessionId)}/guidance`, {
   method: 'POST', headers: { 'Idempotency-Key': receipt, 'If-Profile-Revision': String(revision) }, body: { message, mode },
 });

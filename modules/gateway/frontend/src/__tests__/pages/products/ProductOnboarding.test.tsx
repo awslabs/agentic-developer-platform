@@ -49,6 +49,28 @@ it('confirms only the suggested date and reloads authoritative session and profi
   expect(getProduct).toHaveBeenCalledTimes(2);
 });
 
+it('reads connected document suggestions without writing profile fields and retries an uncertain request', async () => {
+  vi.mocked(guideOnboarding).mockRejectedValueOnce(new Error('response lost')).mockResolvedValueOnce({
+    revision: 1, mode: 'financial', message: 'Review the suggested fields before accepting them.', proposals: [{
+      id: 'document-1', base_revision: 1, product: {}, expires_at: '2027-01-01T00:00:00Z',
+      remaining_paths: ['/configuration/financials/release_target_date'], configuration: { financials: { release_target_date: '2027-01-18' } },
+    }],
+  });
+  render(<ProductOnboarding {...props} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Start or resume onboarding' }));
+  const read = await screen.findByRole('button', { name: 'Suggest values from connected documents' });
+  fireEvent.click(read);
+  expect(await screen.findByText(/Could not confirm document suggestions/)).toBeInTheDocument();
+  fireEvent.click(read);
+  expect(await screen.findByRole('button', { name: 'Accept suggested date from document-1' })).toBeInTheDocument();
+  expect(guideOnboarding).toHaveBeenCalledTimes(2);
+  expect(vi.mocked(guideOnboarding).mock.calls[0]).toEqual(vi.mocked(guideOnboarding).mock.calls[1]);
+  expect(guideOnboarding).toHaveBeenCalledWith('product-1', 'project-1', saved.id, 1,
+    'Read connected financial documents', 'financial', 'browser_receipt_12345');
+  expect(saveFinancialsStep).not.toHaveBeenCalled();
+  expect(confirmFinancialDate).not.toHaveBeenCalled();
+});
+
 describe('Product onboarding', () => {
   it('starts via the shared API, independently reads the server result, and resumes after remount', async () => {
     const view = render(<ProductOnboarding {...props} />);

@@ -4,6 +4,7 @@ import asyncio
 from datetime import UTC, datetime, timedelta
 
 import httpx
+from fastapi import HTTPException
 
 from src.admin.connections.github_client import GitHubAppClient, github_account_id
 from src.products.models import ProductSourceBinding
@@ -29,6 +30,29 @@ async def observe_binding(
     now: datetime | None = None,
 ) -> dict:
     """Return observed metadata only after a live read proves both native IDs."""
+    if binding.kind == "document" and binding.provider == "github" and binding.installation_id is not None:
+        from src.product_onboarding.financial_documents import read_document
+
+        try:
+            _, revision = await read_document(binding, installation, client=github_client)
+        except HTTPException as error:
+            return denied() if error.status_code in (401, 403, 404) else unavailable("document_unavailable")
+        except httpx.HTTPStatusError as error:
+            return denied() if error.response.status_code in (401, 403, 404) else unavailable("provider_read_unavailable")
+        except (TimeoutError, httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError):
+            return unavailable("document_unavailable")
+        observed_at = now or datetime.now(UTC)
+        return {
+            "coverage": "complete",
+            "status": "healthy",
+            "observed": {
+                "observed_at": observed_at.isoformat(),
+                "stale_after": (observed_at + OBSERVATION_LIFETIME).isoformat(),
+                "source_revision": revision,
+                "native_id": binding.native_id,
+                "namespace": binding.namespace,
+            },
+        }
     if binding.kind != "repository" or binding.provider != "github" or binding.installation_id is None:
         return unavailable("unsupported_adapter")
     if (

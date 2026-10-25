@@ -5,6 +5,7 @@ import os
 import subprocess
 from copy import deepcopy
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import func, select
@@ -41,7 +42,7 @@ async def financial_fixture(test_client, db_session, member, monkeypatch):
     monkeypatch.setattr("src.product_onboarding.routes.utcnow", lambda: now)
 
     async def authorized(db, actor, binding, *, lock=False):
-        return object()
+        return SimpleNamespace(installation_id="789")
 
     monkeypatch.setattr("src.products.source_routes.connection_access", authorized)
     created = await test_client.post("/v1/products", json=REQUEST, headers=HEADERS)
@@ -137,7 +138,7 @@ async def financial_fixture(test_client, db_session, member, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def selective_confirmation(financial_fixture, test_client, db_session, record_property):
+async def selective_confirmation(financial_fixture, test_client, db_session, record_property, monkeypatch):
     root, path, candidate, allocation, reference, member = financial_fixture
     project = await db_session.get(Project, (member.org_id, reference["project_id"]))
     original_proof = next(proof for proof in project.provenance if "/configuration/financials/allocations" in proof["paths"])
@@ -177,6 +178,13 @@ async def selective_confirmation(financial_fixture, test_client, db_session, rec
         gateway,
     )
     assert cli_read["detail"]["proposals"][0]["remaining_paths"] == candidate["remaining_paths"][:2]
+
+    async def unavailable_document(*args, **kwargs):
+        from fastapi import HTTPException
+
+        raise HTTPException(503, detail={"code": "dependency_unavailable", "dependency": "document_provider"})
+
+    monkeypatch.setattr("src.product_onboarding.financial_documents.read_document", unavailable_document)
     unavailable = await test_client.post(
         path + "/guidance",
         json={"message": "Suggest financial fields", "mode": "financial"},
@@ -187,7 +195,7 @@ async def selective_confirmation(financial_fixture, test_client, db_session, rec
         record_property,
         "SCN-01",
         "Gateway read, CLI resume and persisted Project provenance",
-        "Manual 75.00 allocation unchanged; selected date sourced; two unconsumed paths; absent adapter unavailable",
+        "Manual 75.00 allocation unchanged; selected date sourced; two unconsumed paths; document outage unavailable",
     )
 
 

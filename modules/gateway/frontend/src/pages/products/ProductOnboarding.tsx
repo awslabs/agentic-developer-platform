@@ -23,6 +23,7 @@ export default function ProductOnboarding({ productId, projectId, revision, user
   const [meteredGuidance, setMeteredGuidance] = useState(false);
   const [guidanceProposals, setGuidanceProposals] = useState<OnboardingGuidance['proposals']>([]);
   const [guidanceMessage, setGuidanceMessage] = useState('');
+  const documentRequest = useRef<{ receipt: string; revision: number } | null>(null);
   const [profile, setProfile] = useState<ProductProfile | null>(null);
   const [targetRevision, setTargetRevision] = useState('');
   const [initiative, setInitiative] = useState('');
@@ -38,6 +39,7 @@ export default function ProductOnboarding({ productId, projectId, revision, user
     const sessionId = sessionStorage.getItem(storageKey);
     let active = true;
     setSession(null);
+    documentRequest.current = null;
     setGuidanceMessage('');
     setGuidanceProposals([]);
     setMeteredGuidance(false);
@@ -198,6 +200,29 @@ export default function ProductOnboarding({ productId, projectId, revision, user
     }
   }
 
+  async function importDocuments() {
+    if (!session || loading) return;
+    setLoading(true); setError('');
+    const request = documentRequest.current ?? { receipt: productReceipt(), revision: session.revision };
+    documentRequest.current = request;
+    try {
+      const result = await guideOnboarding(productId, projectId, session.id, request.revision,
+        'Read connected financial documents', 'financial', request.receipt);
+      if (scopeRef.current !== storageKey) return;
+      documentRequest.current = null;
+      setGuidanceMessage(result.message);
+      setGuidanceProposals(result.proposals);
+    } catch (failure) {
+      if (scopeRef.current !== storageKey) return;
+      const status = (failure as { status?: number }).status;
+      if (status && status >= 400 && status < 500) documentRequest.current = null;
+      setError(status === 404 ? 'Connect an accessible financial document in Connections & people first.'
+        : status === 422 ? 'The connected document needs a valid financial plan. Check its amount, currency and dates.'
+        : status === 412 ? 'The profile changed. Resume onboarding to read the latest values before importing.'
+        : 'Could not confirm document suggestions. Retry to check the same request. Saved values are unchanged.');
+    } finally { if (scopeRef.current === storageKey) setLoading(false); }
+  }
+
   async function resume() {
     if (loading) return;
     setLoading(true);
@@ -270,6 +295,7 @@ export default function ProductOnboarding({ productId, projectId, revision, user
         <li key={name}>{name}: {saved.steps[name]?.status ?? 'not_started'}</li>)}</ul>
     </div>}
     {saved && <form onSubmit={(event) => void askGuidance(event)} className="space-y-2">
+      <button type="button" disabled={loading} onClick={() => void importDocuments()}>Suggest values from connected documents</button>
       <label>Ask for guidance <input value={guidanceInput} maxLength={2000} onChange={(event) => setGuidanceInput(event.target.value)} /></label>
       <label><input type="checkbox" checked={meteredGuidance} onChange={(event) => setMeteredGuidance(event.target.checked)} /> Use metered model assistance (may incur a charge)</label>
       <button type="submit" disabled={loading || !guidanceInput.trim()}>Suggest next steps</button>
@@ -277,8 +303,9 @@ export default function ProductOnboarding({ productId, projectId, revision, user
       {guidanceProposals.length > 0 && <div aria-label="Review-only suggestions">
         <p>Review suggestions; nothing has been applied automatically. Select only the date below or use a direct edit.</p>
         <ul>{guidanceProposals.map((proposal) => <li key={proposal.id}>
-          <p>Proposal {proposal.id} at revision {proposal.base_revision}</p>
-          <p>Remaining paths: {proposal.remaining_paths.join(', ')}</p>
+          {proposal.configuration?.financials?.allocations?.map(entry => <p key={entry.id}>Suggested plan: {entry.amount.amount} {entry.amount.currency} · {entry.period_start}–{entry.period_end}</p>)}
+          <details><summary>Suggestion details</summary><p>Proposal {proposal.id} at revision {proposal.base_revision}</p>
+            <p>Remaining paths: {proposal.remaining_paths.join(', ')}</p></details>
           {proposal.remaining_paths.includes('/configuration/financials/release_target_date') &&
             proposal.configuration?.financials?.release_target_date && <button type="button" disabled={loading}
               onClick={() => void acceptSuggestedDate(proposal.id)}

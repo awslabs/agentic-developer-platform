@@ -36,6 +36,23 @@ beforeEach(() => {
 const renderPicker = () => render(<MemoryRouter><ProductSources productId="product-1" projectId="project-1" onSaved={vi.fn()} /></MemoryRouter>);
 
 describe('Product sources', () => {
+  it('connects a document using the chosen repository and connection without asking for IDs', async () => {
+    const github: ProductSource = { connection_ref: { kind: 'github_installation', id: 'connection-2' }, provider: 'github',
+      label: 'Existing GitHub', health: 'healthy', coverage: 'complete', capabilities: ['repository'] };
+    vi.mocked(listProductSources).mockResolvedValue({ items: [github], next_cursor: null });
+    vi.mocked(inspectProductSource).mockResolvedValue({ items: [{ ...github, resources: [
+      { kind: 'repository', namespace: '27', native_id: '35', name: 'existing', source_revision: 'repo-rev' },
+    ] }] });
+    renderPicker();
+    fireEvent.click(await screen.findByRole('button', { name: /Inspect Existing GitHub/ }));
+    fireEvent.click(await screen.findByText('Connect a financial document'));
+    fireEvent.change(screen.getByLabelText('Document path in existing'), { target: { value: 'plans/financials.json' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Connect document from existing' }));
+    await waitFor(() => expect(bindProductSource).toHaveBeenCalledWith('product-1', 'project-1', 1, {
+      kind: 'document', provider: 'github', namespace: '27', native_id: '35:plans/financials.json', connection_ref: github.connection_ref,
+    }, 'i10_browser_receipt_123'));
+    expect(screen.queryByLabelText(/repository id|account id/i)).not.toBeInTheDocument();
+  });
   it('shows partial coverage and missing adapters without inventing native IDs', async () => {
     renderPicker();
     expect(await screen.findByText(/Pipeline selection unavailable/)).toBeInTheDocument();
