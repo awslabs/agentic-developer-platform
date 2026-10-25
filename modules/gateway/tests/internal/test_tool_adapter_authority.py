@@ -13,6 +13,7 @@ from unittest.mock import MagicMock
 import pytest
 from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import StaticPool
 
@@ -26,7 +27,7 @@ from src.shared.models.base import Base
 from src.shared.models.onboarding import TenantMembership
 from src.shared.models.organization import Department, Organization, Team, TeamMembership, User
 from src.shared.models.tool_entitlement import ToolEntitlement
-from src.shared.models.vault import OAuthConnectionBinding, ToolAdapterActivation, UserCredential
+from src.shared.models.vault import OAuthConnectionBinding, OAuthToolReceipt, ToolAdapterActivation, UserCredential
 from tests.internal.test_tools_dynamic_catalogue import deployed
 
 RELEASE = {
@@ -41,6 +42,52 @@ KEY = "arn:aws:kms:us-east-1:123456789012:key/11111111-1111-1111-1111-1111111111
 ADAPTER_ROLE = "arn:aws:iam::123456789012:role/adp-adapter"
 FACADE_ROLE = "arn:aws:iam::123456789012:role/adp-facade"
 SCOPES = ["read:jira:agent-interface", "search:jira:agent-interface", "offline_access"]
+
+
+def test_jira_write_requires_original_operation_and_release(monkeypatch):
+    from fastapi import HTTPException
+
+    connection = {"id": "binding-one", "revision": "revision-one", "site_id": "site-one"}
+    tool = "atlassian___create_jira_issue"
+    claims = {
+        "tool": tool,
+        "principal": {"tenant_id": "org-one", "user_id": "owner-one"},
+        "receipt_id": "receipt-one",
+        "arguments_sha256": "a" * 64,
+        "connection": connection,
+    }
+    request_id = "00000000-0000-4000-8000-000000000099"
+    approval = {"tool": tool, "request_id": request_id, "payload_sha256": "a" * 64, "policy_revision": 1, "consent_source": "explicit"}
+    claims["atlassian_approval"] = approval
+    recorded = {
+        "tool": tool,
+        "operation_id": f"OP#org-one#owner-one#{tool}#{request_id}",
+        "execution_id": "00000000-0000-4000-8000-000000000098",
+        "request_id": request_id,
+        "receipt_id": "receipt-one",
+        "payload_sha256": "a" * 64,
+        "connection": connection,
+        "release": RELEASE,
+        "dispatch_intent": "dispatched",
+        "approval": approval,
+    }
+    monkeypatch.setenv("ADP_TOOLS_ATLASSIAN_WRITES_ENABLED", "true")
+    monkeypatch.setenv("ADP_TOOLS_ATLASSIAN_WRITES_SHA256", "c" * 64)
+    tool_adapter_authority.require_recorded_write({**claims, "atlassian_operation": recorded}, RELEASE)
+    for changed in (
+        {**recorded, "payload_sha256": "b" * 64},
+        {**recorded, "release": {**RELEASE, "backend_generation": 2}},
+        {**recorded, "operation_id": "OP#other"},
+        {**recorded, "dispatch_intent": "claimed"},
+        {**recorded, "receipt_id": "other"},
+        {**recorded, "approval": {**approval, "policy_revision": 2}},
+    ):
+        with pytest.raises(HTTPException) as refused:
+            tool_adapter_authority.require_recorded_write({**claims, "atlassian_operation": changed}, RELEASE)
+        assert refused.value.status_code == 403
+    monkeypatch.delenv("ADP_TOOLS_ATLASSIAN_WRITES_ENABLED")
+    with pytest.raises(HTTPException):
+        tool_adapter_authority.require_recorded_write({**claims, "atlassian_operation": recorded}, RELEASE)
 
 
 def canonical(value):
@@ -189,6 +236,153 @@ def request_body(*, claims_update=None, release=None, connection=None, operation
         "signed_assertion": encode(canonical({"claims": claims, "signature": encode(signature)})),
         "deadline_at_ms": int(time.time() * 1000) + 5000,
     }
+
+
+def write_request_body(operation):
+    body = request_body(operation=operation)
+    envelope = json.loads(base64.urlsafe_b64decode(body["signed_assertion"] + "=="))
+    claims = envelope["claims"]
+    request_id = "00000000-0000-4000-8000-000000000099"
+    approval = {
+        "tool": claims["tool"],
+        "request_id": request_id,
+        "payload_sha256": claims["arguments_sha256"],
+        "policy_revision": 1,
+        "consent_source": "explicit",
+    }
+    claims["atlassian_approval"] = approval
+    claims["atlassian_operation"] = {
+        "tool": claims["tool"],
+        "operation_id": f"OP#org-acme#alice#{claims['tool']}#{request_id}",
+        "execution_id": "00000000-0000-4000-8000-000000000098",
+        "request_id": request_id,
+        "receipt_id": claims["receipt_id"],
+        "payload_sha256": claims["arguments_sha256"],
+        "connection": claims["connection"],
+        "release": RELEASE,
+        "dispatch_intent": "dispatched",
+        "approval": approval,
+    }
+    body["signed_assertion"] = encode(
+        canonical(
+            {
+                "claims": claims,
+                "signature": encode(hmac.digest(b"fixture-key", canonical(claims), "sha256")),
+            }
+        )
+    )
+    return body
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("operation", ["create_jira_issue", "update_jira_issue", "comment_jira_issue", "transition_jira_issue"])
+@pytest.mark.parametrize(
+    "change", ["approved", "read_only", "revoked", "wrong_site", "foreign", "denied_policy", "changed_policy", "changed_approval", "changed_payload"]
+)
+async def test_jira_write_denials_leave_no_unauthorized_admission(authority, monkeypatch, operation, change):
+    client, db, credential, binding, _ = authority
+    permission = "atlassian." + operation
+    db.add(ToolEntitlement(org_id="org-acme", team_id="", tool_name=permission, enabled=True))
+    credential.scopes = {"oauth_scopes": [*SCOPES, "write:jira:agent-interface"]}
+    binding.observed_scopes = [*SCOPES, "write:jira:agent-interface"]
+    binding.observed_resources = [{"site_id": "site-1", "scopes": [*SCOPES, "write:jira:agent-interface"]}]
+    binding.credential_digest = credential_digest(credential)
+    await db.commit()
+    monkeypatch.setenv("ADP_TOOLS_ATLASSIAN_WRITES_ENABLED", "true")
+    monkeypatch.setenv("ADP_TOOLS_ATLASSIAN_WRITES_SHA256", "c" * 64)
+    policy = {
+        "status": "active",
+        "consent_mode": "explicit",
+        "allowed_tools": [permission],
+        "consented_tools": [permission],
+        "tool_max_cost_usd": {permission: "1.00"},
+        "revision": 1,
+    }
+    monkeypatch.setattr(tools_knowledge.ToolsPolicyStore, "get", lambda self, **kwargs: policy)
+    body = write_request_body(operation)
+    if change == "read_only":
+        credential.scopes = {"oauth_scopes": list(SCOPES)}
+        binding.credential_digest = credential_digest(credential)
+    elif change == "revoked":
+        credential.agent_consent = False
+        binding.credential_digest = credential_digest(credential)
+    elif change == "wrong_site":
+        binding.observed_resources = [{"site_id": "site-1", "scopes": list(SCOPES)}]
+    elif change == "foreign":
+        body = write_request_body(operation)
+        envelope = json.loads(base64.urlsafe_b64decode(body["signed_assertion"] + "=="))
+        claims = envelope["claims"]
+        claims["principal"]["user_id"] = "bob"
+        claims["root_human_id"] = "bob"
+        body["signed_assertion"] = encode(
+            canonical(
+                {
+                    "claims": claims,
+                    "signature": encode(hmac.digest(b"fixture-key", canonical(claims), "sha256")),
+                }
+            )
+        )
+    elif change == "denied_policy":
+        policy["consented_tools"] = []
+    elif change == "changed_policy":
+        policy["revision"] = 2
+    elif change == "changed_approval":
+        envelope = json.loads(base64.urlsafe_b64decode(body["signed_assertion"] + "=="))
+        claims = envelope["claims"]
+        claims["atlassian_approval"]["policy_revision"] = 2
+        body["signed_assertion"] = encode(
+            canonical(
+                {
+                    "claims": claims,
+                    "signature": encode(hmac.digest(b"fixture-key", canonical(claims), "sha256")),
+                }
+            )
+        )
+    elif change == "changed_payload":
+        body["binding"]["payload_sha256"] = "b" * 64
+    await db.commit()
+    before = len((await db.scalars(select(OAuthToolReceipt))).all())
+    response = client.post("/internal/v1/tool-adapters/authorize", json=body)
+    assert response.status_code == (200 if change == "approved" else 403), (operation, change, response.text)
+    after = len((await db.scalars(select(OAuthToolReceipt))).all())
+    assert after - before == (1 if change == "approved" else 0)
+
+
+@pytest.mark.asyncio
+async def test_jira_write_dispatch_rechecks_original_approval_before_effect(authority, monkeypatch):
+    client, db, credential, binding, _ = authority
+    permission = "atlassian.create_jira_issue"
+    db.add(ToolEntitlement(org_id="org-acme", team_id="", tool_name=permission, enabled=True))
+    credential.scopes = {"oauth_scopes": [*SCOPES, "write:jira:agent-interface"]}
+    binding.observed_scopes = [*SCOPES, "write:jira:agent-interface"]
+    binding.observed_resources = [{"site_id": "site-1", "scopes": [*SCOPES, "write:jira:agent-interface"]}]
+    binding.credential_digest = credential_digest(credential)
+    await db.commit()
+    monkeypatch.setenv("ADP_TOOLS_ATLASSIAN_WRITES_ENABLED", "true")
+    monkeypatch.setenv("ADP_TOOLS_ATLASSIAN_WRITES_SHA256", "c" * 64)
+    policy = {
+        "status": "active",
+        "consent_mode": "explicit",
+        "allowed_tools": [permission],
+        "consented_tools": [permission],
+        "tool_max_cost_usd": {permission: "1.00"},
+        "revision": 1,
+    }
+    monkeypatch.setattr(tools_knowledge.ToolsPolicyStore, "get", lambda self, **kwargs: policy)
+    admitted = client.post("/internal/v1/tool-adapters/authorize", json=write_request_body("create_jira_issue"))
+    assert admitted.status_code == 200, admitted.text
+    assert admitted.json()["context"]["scopes"] == [*SCOPES, "write:jira:agent-interface"]
+    payload = dispatch_body(admitted.json())
+    policy["revision"] = 2
+    denied = client.post("/internal/v1/tool-adapters/dispatch", json=payload)
+    assert denied.status_code == 403
+    receipt = await db.get(OAuthToolReceipt, admitted.json()["admission_id"])
+    assert receipt.consumed_at is None
+    policy["revision"] = 1
+    allowed = client.post("/internal/v1/tool-adapters/dispatch", json=payload)
+    assert allowed.status_code == 200, allowed.text
+    assert receipt.consumed_at is not None
+    assert client.post("/internal/v1/tool-adapters/dispatch", json=payload).status_code == 403
 
 
 @pytest.mark.asyncio
@@ -1886,3 +2080,69 @@ async def test_legacy_catalogue_matches_existing_gateway_and_never_publishes_par
         denied = client.post("/internal/v1/tool-adapters/catalogue/legacy", json=changed)
         assert denied.status_code in {403, 503}
         assert len(published) == 1
+
+
+@pytest.mark.asyncio
+async def test_jira_reconciliation_requires_signed_original_generation_and_current_read_scope(authority, monkeypatch):
+    client, db, credential, connection, _ = authority
+    monkeypatch.setenv("ADP_TOOLS_RECONCILER_ROLE_ARN", "arn:aws:iam::123456789012:role/adp-reconciler")
+    monkeypatch.setenv("ADP_TOOLS_RECONCILER_KEY_ARN", KEY)
+    read_arguments = {"cloudId": "site-1", "issueIdOrKey": "ISSUE-42"}
+    binding = {
+        "operation_id": "OP#org-acme#alice#atlassian___update_jira_issue#request-one",
+        "receipt_id": "receipt-one",
+        "payload_sha256": "b" * 64,
+        "release": RELEASE,
+    }
+    original = {
+        "operation_id": binding["operation_id"],
+        "receipt_id": binding["receipt_id"],
+        "payload_sha256": binding["payload_sha256"],
+        "tool": "atlassian___update_jira_issue",
+        "request_id": "request-one",
+        "release": RELEASE,
+        "connection": {"id": credential.id, "revision": connection.revision, "site_id": "site-1"},
+    }
+    claims = {
+        "purpose": "reconcile",
+        "audience": "tool-adapters:reconcile",
+        "caller_role_arn": "arn:aws:iam::123456789012:role/adp-reconciler",
+        "principal": {"tenant_id": "org-acme", "user_id": "alice", "team_id": "team-eng"},
+        "connection": original["connection"],
+        "atlassian_operation": original,
+        "reconcile_tool": "get_jira_issue",
+        "read_arguments_sha256": hashlib.sha256(canonical(read_arguments)).hexdigest(),
+        "deadline_at_ms": int(time.time() * 1000) + 5000,
+    }
+
+    def send(overrides=None, arguments=None, bind=None):
+        candidate = {**claims, **(overrides or {})}
+        signature = hmac.digest(b"fixture-key", canonical(candidate), "sha256")
+        body = {
+            "schema_version": "1.0",
+            "purpose": "reconcile",
+            "connector": "atlassian",
+            "operation": "get_jira_issue",
+            "binding": bind or binding,
+            "read_arguments": arguments or read_arguments,
+            "signed_assertion": encode(canonical({"claims": candidate, "signature": encode(signature)})),
+            "deadline_at_ms": claims["deadline_at_ms"],
+        }
+        return client.post("/internal/v1/tool-adapters/authorize", json=body)
+
+    granted = send()
+    assert granted.status_code == 200, granted.text
+    assert granted.json()["purpose"] == "reconcile"
+    assert granted.json()["context"]["scopes"] == ["read:jira:agent-interface"]
+    assert granted.json()["binding"]["release"]["backend_generation"] == 1
+    for denied in (
+        send(arguments={"cloudId": "site-2", "issueIdOrKey": "ISSUE-42"}),
+        send(bind={**binding, "release": {**RELEASE, "backend_generation": 2}}),
+        send(overrides={"principal": {**claims["principal"], "user_id": "bob"}}),
+        send(overrides={"read_arguments_sha256": "a" * 64}),
+    ):
+        assert denied.status_code == 403
+    credential.scopes = {"oauth_scopes": ["search:jira:agent-interface"]}
+    connection.credential_digest = credential_digest(credential)
+    await db.commit()
+    assert send().status_code == 403

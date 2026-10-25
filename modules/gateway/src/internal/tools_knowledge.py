@@ -362,6 +362,12 @@ async def check_policy(claims, operation, db, runtime, *, namespace="knowledge")
     )
     if policy is not None and policy.get("status") != "active":
         raise HTTPException(403, "knowledge authority refused")
+    if (
+        namespace == "atlassian"
+        and operation in {"create_jira_issue", "update_jira_issue", "comment_jira_issue", "transition_jira_issue"}
+        and permission not in (policy or {}).get("consented_tools", [])
+    ):
+        raise HTTPException(403, "knowledge authority refused")
     try:
         # #8387: consent may come from the tenant posture rather than the owner's own list.
         effective = await effective_tools_policy(
@@ -389,6 +395,7 @@ async def check_policy(claims, operation, db, runtime, *, namespace="knowledge")
     if not entitled or (grant_ceiling is not None and (not grant_ceiling.is_finite() or grant_ceiling <= 0)):
         raise HTTPException(403, "knowledge authority refused")
     check_fresh(claims)
+    return effective.revision
 
 
 def require_read_admission(operation, arguments, claims=None):

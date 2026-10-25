@@ -6,7 +6,7 @@ import time
 
 import pytest
 
-from tool_adapters.atlassian import READ_TOOLS, discover_reads, read_tool
+from tool_adapters.atlassian import READ_TOOLS, WRITE_TOOLS, discover_reads, discover_writes, read_tool, write_tool
 from tool_adapters.atlassian_observe import canonical
 
 SCHEMA = {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]}
@@ -95,6 +95,346 @@ def test_missing_or_changed_schema_does_not_publish_partial_catalogue():
             deadline=deadline,
             transport_factory=FixtureTransport,
         )
+
+
+def test_pinned_jira_writes_single_send_and_reject_unsafe_arguments():
+    schema = {
+        "type": "object",
+        "properties": {"cloudId": {"type": "string"}, "fields": {"type": "object"}},
+        "required": ["cloudId"],
+    }
+    pins = {alias: hashlib.sha256(canonical(schema)).hexdigest() for alias in WRITE_TOOLS}
+
+    class WriteTransport(FixtureTransport):
+        effects = []
+
+        def send(self, method, params, token):
+            if method == "tools/list":
+                return {
+                    "result": {
+                        "tools": [{"name": upstream, "inputSchema": schema} for upstream, _ in WRITE_TOOLS.values()]
+                    }
+                }
+            if method == "tools/call":
+                self.effects.append(params)
+                return {"result": {"structuredContent": {"id": "JIRA-ISSUE-42"}}}
+            return super().send(method, params, token)
+
+    deadline = time.monotonic() + 20
+    assert {
+        tool["name"]
+        for tool in discover_writes(
+            "fixture-transient-token", pins, deadline=deadline, transport_factory=WriteTransport
+        )
+    } == set(WRITE_TOOLS)
+    for alias, (upstream, _) in WRITE_TOOLS.items():
+        arguments = {"cloudId": "site-one"}
+        result = write_tool(
+            "fixture-transient-token", alias, arguments, pins, deadline=deadline, transport_factory=WriteTransport
+        )
+        assert result["structuredContent"]["id"] == "JIRA-ISSUE-42"
+        assert WriteTransport.effects[-1] == {"name": upstream, "arguments": arguments}
+    assert len(WriteTransport.effects) == 4
+    with pytest.raises(ValueError, match="unverified provider schema"):
+        discover_writes(
+            "fixture-transient-token",
+            {**pins, "create_jira_issue": "0" * 64},
+            deadline=deadline,
+            transport_factory=WriteTransport,
+        )
+    for alias, arguments in (
+        ("comment_jira_issue", {"cloudId": "site-one", "fields": {"commentId": "existing"}}),
+        ("transition_jira_issue", {"cloudId": "site-one", "fields": {"sprint": "different"}}),
+    ):
+        with pytest.raises(ValueError):
+            write_tool(
+                "fixture-transient-token", alias, arguments, pins, deadline=deadline, transport_factory=WriteTransport
+            )
+    assert len(WriteTransport.effects) == 4
+
+
+def test_approved_jira_writes_use_independent_controlled_readback():
+    schema = {
+        "type": "object",
+        "properties": {
+            "cloudId": {"type": "string"},
+            "issueKey": {"type": "string"},
+            "fields": {"type": "object"},
+            "comment": {"type": "string"},
+            "status": {"type": "string"},
+        },
+        "required": ["cloudId"],
+    }
+    pins = {alias: hashlib.sha256(canonical(schema)).hexdigest() for alias in WRITE_TOOLS}
+    provider = {"issues": {}, "effects": []}
+
+    class ProviderTransport(FixtureTransport):
+        def send(self, method, params, token):
+            if method == "tools/list":
+                return {
+                    "result": {
+                        "tools": [{"name": upstream, "inputSchema": schema} for upstream, _ in WRITE_TOOLS.values()]
+                    }
+                }
+            if method == "tools/call":
+                upstream, arguments = params["name"], params["arguments"]
+                provider["effects"].append(upstream)
+                if upstream == "createJiraIssue":
+                    provider["issues"]["OWNED-1"] = {
+                        "summary": arguments["fields"]["summary"],
+                        "comments": [],
+                        "status": "To Do",
+                    }
+                elif upstream == "editJiraIssue":
+                    provider["issues"][arguments["issueKey"]]["summary"] = arguments["fields"]["summary"]
+                elif upstream == "addOrEditJiraIssueComment":
+                    provider["issues"][arguments["issueKey"]]["comments"].append(arguments["comment"])
+                elif upstream == "transitionJiraIssue":
+                    provider["issues"][arguments["issueKey"]]["status"] = arguments["status"]
+                return {"result": {"structuredContent": {"issueKey": "OWNED-1"}}}
+            return super().send(method, params, token)
+
+    operations = (
+        ("create_jira_issue", {"cloudId": "site-one", "fields": {"summary": "initial"}}),
+        ("update_jira_issue", {"cloudId": "site-one", "issueKey": "OWNED-1", "fields": {"summary": "revised"}}),
+        ("comment_jira_issue", {"cloudId": "site-one", "issueKey": "OWNED-1", "comment": "note"}),
+        ("transition_jira_issue", {"cloudId": "site-one", "issueKey": "OWNED-1", "status": "Done"}),
+    )
+    for alias, arguments in operations:
+        receipt = write_tool(
+            "fixture-transient-token",
+            alias,
+            arguments,
+            pins,
+            deadline=time.monotonic() + 20,
+            transport_factory=ProviderTransport,
+        )
+        assert receipt["structuredContent"]["issueKey"] == "OWNED-1"
+    assert provider["issues"]["OWNED-1"] == {
+        "summary": "revised",
+        "comments": ["note"],
+        "status": "Done",
+    }
+    assert provider["effects"] == [method for method, _ in WRITE_TOOLS.values()]
+
+
+def test_write_configuration_defaults_off_and_rejects_unpinned_schemas(release):
+    from pydantic import ValidationError
+
+    from tool_adapters.config import AdapterConfiguration
+
+    config = {
+        "schema_version": "1.0",
+        "mode": "observation",
+        "release": release,
+        "observation": {
+            "core_authorize_url": "https://core.example.test/internal/v1/tool-adapters/authorize",
+            "core_role_arn": "arn:aws:iam::123456789012:role/core",
+            "assertion_key_arn": "arn:aws:kms:us-east-1:123456789012:key/11111111-1111-1111-1111-111111111111",
+            "edge_provenance_sha256": "a" * 64,
+            "identity_workload": "adp-tools-fixture-atlassian-mcp-oauth-user",
+            "identity_provider": "adp-tools-fixture-atlassian-mcp-user",
+            "config_revision": "b" * 64,
+            "subject_schema_sha256": "c" * 64,
+            "sites_schema_sha256": "d" * 64,
+            "gateway_role_arn": "arn:aws:iam::123456789012:role/gateway",
+        },
+    }
+    assert AdapterConfiguration.model_validate(config).observation.write_enabled is False
+    with pytest.raises(ValidationError, match="unverified write configuration"):
+        AdapterConfiguration.model_validate({**config, "observation": {**config["observation"], "write_enabled": True}})
+    with pytest.raises(ValidationError, match="unverified write configuration"):
+        AdapterConfiguration.model_validate(
+            {
+                **config,
+                "observation": {**config["observation"], "write_schemas": {alias: SCHEMA for alias in WRITE_TOOLS}},
+            }
+        )
+
+
+def test_write_transport_never_retries_provider_rate_limit(monkeypatch):
+    from tool_adapters.atlassian import WriteMCPTransport
+    from tool_adapters.atlassian_observe import MCPTransport, ProviderResponseError
+
+    calls = []
+
+    def unavailable(self, method, params, token):
+        calls.append(method)
+        raise ProviderResponseError("rate_limited", retry_after=0)
+
+    monkeypatch.setattr(MCPTransport, "send", unavailable)
+    with pytest.raises(ProviderResponseError, match="rate_limited"):
+        WriteMCPTransport(deadline=time.monotonic() + 20).send("tools/call", {}, "fixture-token")
+    assert calls == ["tools/call"]
+
+
+def test_approved_jira_writes_private_route_bind_dispatch_and_receipt(release, monkeypatch):
+    import base64
+    import json
+    from unittest.mock import AsyncMock
+
+    from adp_tools.adapter_contracts import Admission
+    from fastapi.testclient import TestClient
+
+    from tool_adapters import atlassian_route
+    from tool_adapters.config import AdapterConfiguration
+    from tool_adapters.server import create_app
+
+    gateway_role = "arn:aws:iam::123456789012:role/fixture-gateway"
+    schema = {"type": "object", "properties": {"cloudId": {"type": "string"}}, "required": ["cloudId"]}
+    digest = hashlib.sha256(canonical(schema)).hexdigest()
+    config = AdapterConfiguration.model_validate(
+        {
+            "schema_version": "1.0",
+            "mode": "observation",
+            "release": release,
+            "observation": {
+                "core_authorize_url": "https://core.example.test/internal/v1/tool-adapters/authorize",
+                "core_role_arn": "arn:aws:iam::123456789012:role/fixture-core",
+                "assertion_key_arn": "arn:aws:kms:us-east-1:123456789012:key/11111111-1111-1111-1111-111111111111",
+                "edge_provenance_sha256": hashlib.sha256(b"fixture-edge").hexdigest(),
+                "identity_workload": "adp-tools-fixture-atlassian-mcp-oauth-user",
+                "identity_provider": "adp-tools-fixture-atlassian-mcp-user",
+                "config_revision": "a" * 64,
+                "subject_schema_sha256": "b" * 64,
+                "sites_schema_sha256": "c" * 64,
+                "gateway_role_arn": gateway_role,
+                "read_schemas": {alias: schema for alias in READ_TOOLS},
+                "read_schemas_sha256": {alias: digest for alias in READ_TOOLS},
+                "write_enabled": True,
+                "write_schemas": {alias: schema for alias in WRITE_TOOLS},
+                "write_schemas_sha256": {alias: digest for alias in WRITE_TOOLS},
+            },
+        }
+    )
+    now = int(time.time() * 1000)
+    receipt_id = "receipt-one"
+    connection = {"id": "connection-one", "revision": "revision-one", "site_id": "site-one"}
+    arguments = {"cloudId": "site-one"}
+    payload_digest = hashlib.sha256(canonical(arguments)).hexdigest()
+    binding = {
+        "operation_id": "relay-one",
+        "receipt_id": receipt_id,
+        "payload_sha256": payload_digest,
+        "release": release,
+    }
+    admission = Admission.model_validate(
+        {
+            "schema_version": "1.0",
+            "admission_id": "admission-one",
+            "binding": binding,
+            "purpose": "tool_call",
+            "connector": "atlassian",
+            "operation": "create_jira_issue",
+            "identity": {
+                "workload": config.observation.identity_workload,
+                "provider": config.observation.identity_provider,
+                "canonical_user_id": "owner-one",
+            },
+            "context": {
+                "tenant_id": "tenant-one",
+                "canonical_user_id": "owner-one",
+                "connection_id": connection["id"],
+                "binding_revision": connection["revision"],
+                "site_id": "site-one",
+                "scopes": ["write:jira:agent-interface"],
+            },
+            "issued_at_ms": now,
+            "expires_at_ms": now + 5000,
+            "deadline_at_ms": now + 16000,
+        }
+    )
+    authorization = AsyncMock(return_value=admission)
+    dispatch = AsyncMock()
+    identity = AsyncMock(return_value="fixture-transient-token")
+    effects = []
+    monkeypatch.setattr(atlassian_route, "publish_reads", AsyncMock(return_value=[]))
+    monkeypatch.setattr(atlassian_route, "authorize_read", authorization)
+    monkeypatch.setattr(atlassian_route, "consume_dispatch", dispatch)
+    monkeypatch.setattr(atlassian_route, "retrieve_access_token", identity)
+
+    def mutate(token, alias, received, pins, *, deadline):
+        assert dispatch.await_count == len(effects) + 1
+        assert (token, received, pins) == (
+            "fixture-transient-token",
+            arguments,
+            config.observation.write_schemas_sha256,
+        )
+        assert deadline > time.monotonic()
+        effects.append(alias)
+        return {"structuredContent": {"id": f"JIRA-{len(effects)}"}}
+
+    monkeypatch.setattr(atlassian_route, "write_tool", mutate)
+    headers = {"x-adp-edge-provenance": "fixture-edge", "x-caller-identity": gateway_role}
+    with TestClient(create_app(config, source_revision="a" * 40)) as client:
+        listing = client.post(
+            "/internal/v1/tools/atlassian/mcp",
+            headers=headers,
+            json={"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}},
+        )
+        assert {tool["name"] for tool in listing.json()["result"]["tools"]} == set(READ_TOOLS) | set(WRITE_TOOLS)
+        for alias in WRITE_TOOLS:
+            authorization.return_value = admission.model_copy(update={"operation": alias})
+            operation_id = f"OP#tenant-one#owner-one#atlassian___{alias}#request-one"
+            approval = {
+                "tool": f"atlassian___{alias}",
+                "request_id": "request-one",
+                "payload_sha256": payload_digest,
+                "policy_revision": 1,
+                "consent_source": "explicit",
+            }
+            recorded = {
+                "tool": f"atlassian___{alias}",
+                "operation_id": operation_id,
+                "request_id": "request-one",
+                "receipt_id": receipt_id,
+                "execution_id": "execution-one",
+                "payload_sha256": payload_digest,
+                "release": release,
+                "connection": connection,
+                "dispatch_intent": "dispatched",
+                "approval": approval,
+            }
+            claims = {
+                "binding": binding,
+                "rpc_id": "relay-one",
+                "tool": f"atlassian___{alias}",
+                "principal": {"tenant_id": "tenant-one", "user_id": "owner-one"},
+                "connection": connection,
+                "arguments_sha256": payload_digest,
+                "atlassian_approval": approval,
+                "atlassian_operation": recorded,
+                "expires_at": (now // 1000) + 18,
+            }
+
+            def call(overrides=None):
+                assertion = base64.urlsafe_b64encode(json.dumps({"claims": {**claims, **(overrides or {})}}).encode())
+                return client.post(
+                    "/internal/v1/tools/atlassian/mcp",
+                    headers=headers,
+                    json={
+                        "jsonrpc": "2.0",
+                        "id": "relay-one",
+                        "method": "tools/call",
+                        "params": {
+                            "name": alias,
+                            "arguments": {**arguments, "adp_assertion": assertion.decode().rstrip("=")},
+                        },
+                    },
+                )
+
+            for invalid in (
+                {"atlassian_operation": None},
+                {"atlassian_operation": {**recorded, "release": {**release, "backend_generation": 2}}},
+                {"atlassian_operation": {**recorded, "payload_sha256": "b" * 64}},
+                {"atlassian_approval": {**approval, "policy_revision": 2}},
+            ):
+                assert call(invalid).status_code == 400
+            assert len(effects) == dispatch.await_count
+            result = call()
+            assert result.status_code == 200
+            assert result.json()["result"]["structuredContent"]["id"] == f"JIRA-{len(effects)}"
+    assert len(effects) == dispatch.await_count == len(WRITE_TOOLS)
 
 
 def test_authenticated_private_route_uses_pinned_catalogue_and_core_receipt(release, monkeypatch):
@@ -622,3 +962,202 @@ def test_empty_provider_result_requires_an_explicit_success_shape(result):
             )
             == result
         )
+
+
+def test_jira_uncertain_readback_is_core_authorized_on_original_backend_only(release, monkeypatch):
+    import base64
+    import json
+    from unittest.mock import AsyncMock
+
+    from adp_tools.adapter_contracts import Admission
+    from fastapi.testclient import TestClient
+
+    from tool_adapters import atlassian_route
+    from tool_adapters.config import AdapterConfiguration
+    from tool_adapters.server import create_app
+
+    schema = {
+        "type": "object",
+        "properties": {"cloudId": {"type": "string"}, "issueIdOrKey": {"type": "string"}},
+        "required": ["cloudId", "issueIdOrKey"],
+    }
+    digest = hashlib.sha256(canonical(schema)).hexdigest()
+    role = "arn:aws:iam::123456789012:role/fixture-reconciler"
+    config = AdapterConfiguration.model_validate(
+        {
+            "schema_version": "1.0",
+            "mode": "observation",
+            "release": release,
+            "observation": {
+                "core_authorize_url": "https://core.example.test/internal/v1/tool-adapters/authorize",
+                "core_role_arn": "arn:aws:iam::123456789012:role/fixture-core",
+                "assertion_key_arn": "arn:aws:kms:us-east-1:123456789012:key/11111111-1111-1111-1111-111111111111",
+                "edge_provenance_sha256": hashlib.sha256(b"fixture-edge").hexdigest(),
+                "identity_workload": "adp-tools-fixture-atlassian-mcp-oauth-user",
+                "identity_provider": "adp-tools-fixture-atlassian-mcp-user",
+                "config_revision": "a" * 64,
+                "subject_schema_sha256": "b" * 64,
+                "sites_schema_sha256": "c" * 64,
+                "gateway_role_arn": "arn:aws:iam::123456789012:role/fixture-gateway",
+                "reconciler_role_arn": role,
+                "read_schemas": {alias: schema for alias in READ_TOOLS},
+                "read_schemas_sha256": {alias: digest for alias in READ_TOOLS},
+                "write_enabled": True,
+                "write_schemas": {alias: schema for alias in WRITE_TOOLS},
+                "write_schemas_sha256": {alias: digest for alias in WRITE_TOOLS},
+            },
+        }
+    )
+    arguments = {"cloudId": "site-one", "issueIdOrKey": "ISSUE-42"}
+    connection = {"id": "connection-one", "revision": "revision-one", "site_id": "site-one"}
+    original = {
+        "tool": "atlassian___update_jira_issue",
+        "operation_id": "OP#tenant#owner#update#request-one",
+        "receipt_id": "receipt-one",
+        "payload_sha256": "c" * 64,
+        "connection": connection,
+        "release": release,
+        "request_id": "request-one",
+    }
+    binding = {
+        "operation_id": original["operation_id"],
+        "receipt_id": original["receipt_id"],
+        "payload_sha256": original["payload_sha256"],
+        "release": release,
+    }
+    claims = {
+        "principal": {"tenant_id": "tenant", "user_id": "owner"},
+        "connection": connection,
+        "atlassian_operation": original,
+        "read_arguments_sha256": hashlib.sha256(canonical(arguments)).hexdigest(),
+    }
+    assertion = base64.urlsafe_b64encode(json.dumps({"claims": claims}).encode()).decode().rstrip("=")
+    now = int(time.time() * 1000)
+    admission = Admission.model_validate(
+        {
+            "schema_version": "1.0",
+            "admission_id": "reconcile-one",
+            "binding": binding,
+            "purpose": "reconcile",
+            "connector": "atlassian",
+            "operation": "get_jira_issue",
+            "identity": {
+                "workload": config.observation.identity_workload,
+                "provider": config.observation.identity_provider,
+                "canonical_user_id": "owner",
+            },
+            "context": {
+                "tenant_id": "tenant",
+                "canonical_user_id": "owner",
+                "connection_id": connection["id"],
+                "binding_revision": connection["revision"],
+                "site_id": "site-one",
+                "scopes": ["read:jira:agent-interface"],
+            },
+            "issued_at_ms": now,
+            "expires_at_ms": now + 5000,
+            "deadline_at_ms": now + 16000,
+        }
+    )
+    authorize = AsyncMock(return_value=admission)
+    dispatch = AsyncMock()
+    reads = []
+    monkeypatch.setattr(atlassian_route, "authorize_read", authorize)
+    monkeypatch.setattr(atlassian_route, "consume_dispatch", dispatch)
+    monkeypatch.setattr(atlassian_route, "retrieve_access_token", AsyncMock(return_value="fixture-token"))
+
+    def read(token, alias, received, pins, *, deadline):
+        assert token == "fixture-token" and alias == "get_jira_issue"
+        assert received == arguments and pins == config.observation.read_schemas_sha256
+        reads.append(received)
+        return {"structuredContent": {"id": "ISSUE-42"}}
+
+    monkeypatch.setattr(atlassian_route, "read_tool", read)
+    headers = {"x-adp-edge-provenance": "fixture-edge", "x-caller-identity": role}
+    body = {
+        "schema_version": "1.0",
+        "purpose": "reconcile",
+        "connector": "atlassian",
+        "operation": "get_jira_issue",
+        "binding": binding,
+        "read_arguments": arguments,
+        "signed_assertion": assertion,
+        "deadline_at_ms": now + 16000,
+    }
+    with TestClient(create_app(config, source_revision=release["source_revision"])) as client:
+        path = "/internal/v1/tools/atlassian/reconcile"
+        for invalid in (
+            {"binding": {**binding, "release": {**release, "backend_generation": 2}}},
+            {"read_arguments": {**arguments, "issueIdOrKey": "ISSUE-OTHER"}},
+        ):
+            assert client.post(path, json={**body, **invalid}, headers=headers).status_code == 403
+        foreign = client.post(
+            path, json=body, headers={**headers, "x-caller-identity": "arn:aws:iam::123456789012:role/foreign"}
+        )
+        assert foreign.status_code == 403
+        assert reads == []
+        response = client.post(path, json=body, headers=headers)
+        assert response.status_code == 200, response.text
+        assert response.json() == {
+            "status": "unknown",
+            "operation_id": binding["operation_id"],
+            "backend_generation": 1,
+            "readback_performed": True,
+        }
+    assert reads == [arguments] and authorize.await_count == 1 and dispatch.await_count == 0
+
+
+def test_write_denials(release, monkeypatch):
+    from atlassian_write_scenarios import DENIALS, WriteDenialRoute
+
+    with WriteDenialRoute(release, monkeypatch) as scenario:
+        for alias in WRITE_TOOLS:
+            approved = scenario.call(alias)
+            assert approved.status_code == 200, (alias, approved.text)
+            before = scenario.provider_readback()
+            assert approved.json()["result"]["structuredContent"]["id"] in before["issues"]
+            dispatched = scenario.dispatch.await_count
+            for change in DENIALS:
+                denied = scenario.call(alias, change)
+                assert denied.status_code in {400, 403}, (alias, change, denied.text)
+                assert scenario.provider_readback() == before, (alias, change)
+                assert scenario.dispatch.await_count == dispatched, (alias, change)
+        assert scenario.provider_readback()["effects"] == len(WRITE_TOOLS)
+        assert scenario.identity.await_count == len(WRITE_TOOLS)
+
+
+def test_uncertain_write_recovery(release, monkeypatch):
+    from atlassian_recovery_scenarios import UncertainWriteRoute
+
+    scenario = UncertainWriteRoute(release, monkeypatch)
+    try:
+        scenario.restart()
+        lost = scenario.write()
+        assert lost.status_code == 503
+        assert scenario.effect_count == 1
+        assert scenario.provider["FIX-42"]["summary"] == "updated"
+        assert scenario.provider["FOREIGN-1"]["summary"] == "unrelated"
+        scenario.restart()
+        assert scenario.write().status_code == 503
+        assert scenario.effect_count == 1 and scenario.dispatch.await_count == 2
+        scenario.restart(generation=2)
+        assert scenario.write().status_code == 403
+        assert scenario.readback().status_code == 403
+        assert scenario.effect_count == 1
+        scenario.restart()
+        scenario.active_generation = 2
+        assert scenario.write().status_code == 403
+        assert scenario.readback().status_code == 403
+        scenario.active_generation = 1
+        assert scenario.write().status_code == 503
+        reconciled = scenario.readback()
+        assert reconciled.status_code == 200, reconciled.text
+        assert reconciled.json() == {
+            "status": "unknown",
+            "operation_id": scenario.operation_id,
+            "backend_generation": 1,
+            "readback_performed": True,
+        }
+        assert scenario.effect_count == 1 and scenario.read_count == 1
+    finally:
+        scenario.close()

@@ -291,6 +291,38 @@ def test_vendor_uses_its_own_pinned_private_target_and_catalogue(deployed, monke
     assert dynamic.read_catalogue(GATEWAY_ID, deployed.target, deployed.gateway) is None
 
 
+def test_atlassian_write_catalogue_requires_exact_eight_tool_digest(deployed, monkeypatch):
+    endpoint = ENDPOINT.replace("/knowledge/mcp", "/atlassian/mcp")
+    for name, value in {
+        "ADP_TOOLS_ATLASSIAN_MEDIATOR_ENABLED": "true",
+        "ADP_TOOLS_ATLASSIAN_WRITES_ENABLED": "true",
+        "ADP_TOOLS_ATLASSIAN_SOURCE_REVISION": "a" * 40,
+        "ADP_TOOLS_ATLASSIAN_MEDIATOR_URL": endpoint,
+        "ADP_TOOLS_ATLASSIAN_GATEWAY_ID": GATEWAY_ID,
+        "ADP_TOOLS_ATLASSIAN_TARGET_ID": TARGET_ID,
+    }.items():
+        monkeypatch.setenv(name, value)
+    deployed.target["name"] = "atlassian"
+    deployed.target["targetConfiguration"]["mcp"]["mcpServer"]["endpoint"] = endpoint
+    binding = dynamic.target_binding(GATEWAY_ID, deployed.target, deployed.gateway)
+    names = (
+        "search_jira",
+        "get_jira_issue",
+        "search_confluence",
+        "get_confluence_page",
+        "create_jira_issue",
+        "update_jira_issue",
+        "comment_jira_issue",
+        "transition_jira_issue",
+    )
+    tools = [{"name": name, "description": name, "inputSchema": TOOLS[0]["inputSchema"]} for name in names]
+    monkeypatch.setenv("ADP_TOOLS_ATLASSIAN_WRITES_SHA256", hashlib.sha256(dynamic.canonical(tools)).hexdigest())
+    dynamic.publish_catalogue(binding=binding, tools=tools, client=deployed.store, table_name="fixture-authority", now=1000)
+    assert dynamic.read_catalogue(GATEWAY_ID, deployed.target, deployed.gateway) == tools
+    monkeypatch.setenv("ADP_TOOLS_ATLASSIAN_WRITES_SHA256", "0" * 64)
+    assert dynamic.read_catalogue(GATEWAY_ID, deployed.target, deployed.gateway) is None
+
+
 def invalidate_provenance(deployed, monkeypatch, change):
     if change == "expired":
         monkeypatch.setattr(dynamic.time, "time", lambda: 1000 + dynamic.KNOWLEDGE_TTL_SECONDS)

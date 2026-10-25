@@ -1,4 +1,4 @@
-"""Generated, local-only release recovery fixtures for the shared Atlassian suite."""
+"""Local release recovery and run-owned Jira cleanup for the shared Atlassian suite."""
 
 import copy
 import json
@@ -292,3 +292,40 @@ class RecoveryFixture:
             "provider_writes": 0,
             "observed_effects": observed_effects,
         }
+
+
+def cleanup_recovery(ledger, provider, *, pending_operations, unrelated_issue_id):
+    """Resume the original fixture cleanup without accepting an unverified outcome."""
+    record = ledger.state()
+    if record is None or not isinstance(unrelated_issue_id, str) or not unrelated_issue_id:
+        raise ValueError("Original run-owned Jira cleanup and unrelated fixture required")
+    site_id = record["site_id"]
+    unrelated = provider.read_issue(unrelated_issue_id, site_id=site_id)
+    if (not isinstance(unrelated, dict) or unrelated.get("id") != unrelated_issue_id
+            or unrelated.get("owner_id") == record["owner_id"]
+            and unrelated.get("run_id") == record["run_id"]):
+        raise ValueError("Independent unrelated Jira fixture required")
+    try:
+        result = ledger.cleanup(provider, pending_operations=pending_operations)
+    except (OSError, ValueError, TimeoutError):
+        result = {"status": "pending"}
+    current = None
+    try:
+        observed = provider.read_issues(site_id=site_id, project_key=record["project_key"],
+                                        marker=record["marker"])
+        current = ledger.state()
+        owned_absent = (type(observed) is dict and observed.get("complete") is True
+                        and observed.get("issues") == []
+                        and all(provider.read_issue(issue_id, site_id=site_id) is None
+                                for issue_id in current["issue_ids"]))
+        unrelated_unchanged = provider.read_issue(unrelated_issue_id, site_id=site_id) == unrelated
+    except (OSError, ValueError, TimeoutError):
+        owned_absent = False
+        unrelated_unchanged = False
+    confirmed = (result["status"] == "confirmed" and current is not None
+                 and current["cleanup_status"] == "confirmed"
+                 and owned_absent and unrelated_unchanged)
+    cleanup_status = "unverified" if result["status"] == "confirmed" and not confirmed else result["status"]
+    return {"scenario": "SCN-04", "status": "pass" if confirmed else "blocked",
+            "cleanup": cleanup_status, "owned_absent": owned_absent,
+            "unrelated_unchanged": unrelated_unchanged}

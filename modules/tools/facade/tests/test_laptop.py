@@ -4,7 +4,7 @@ import hashlib
 import json
 from types import SimpleNamespace
 from unittest.mock import MagicMock
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import httpx
 import pytest
@@ -987,6 +987,72 @@ def test_atlassian_read_claim_carries_exact_owner_site_payload_and_release(monke
     assert len(signed) == 1
 
 
+def test_jira_write_claim_requires_original_durable_dispatch(monkeypatch):
+    monkeypatch.setenv("ADP_TOOLS_AGENTCORE_URL", "https://tools.gateway.bedrock-agentcore.us-east-1.amazonaws.com/mcp")
+    monkeypatch.setenv("ADP_TOOLS_FACADE_ROLE_ARN", "arn:aws:iam::123456789012:role/example-facade")
+    monkeypatch.setenv("ADP_TOOLS_ASSERTION_KEY_ARN", "arn:aws:kms:us-east-1:123456789012:key/example")
+    monkeypatch.setenv("AWS_REGION", "us-east-1")
+    release = {"contract_version": "1.0", "source_revision": "a" * 40, "image_digest": "sha256:" + "b" * 64,
+               "group": "tool-connectors", "group_generation": 1, "backend_generation": 1}
+    monkeypatch.setenv("ADP_TOOL_ADAPTER_RELEASE", json.dumps(release))
+    signed = []
+
+    def sign(**kwargs):
+        signed.append(json.loads(kwargs["Message"]))
+        return {"Signature": b"synthetic-signature"}
+
+    monkeypatch.setattr(server.boto3, "client", lambda service, region_name, config: SimpleNamespace(sign=sign))
+    monkeypatch.setattr(server, "signed_headers", lambda *args: {})
+
+    class Client:
+        def __init__(self, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def post(self, url, content, headers):
+            packet = json.loads(content)
+            return httpx.Response(200, json={"jsonrpc": "2.0", "id": packet["id"], "result": {"id": "JIRA-42"}},
+                                  request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(server.httpx, "AsyncClient", Client)
+    original = FakeGateway().decision({"authorization": BEARER["Authorization"]})
+    connection = {"id": "connection-alice", "revision": "revision-one", "site_id": "site-one"}
+    original.update(connection_scopes=["write:jira:agent-interface"], connection_id=connection["id"],
+                    atlassian_connection=connection)
+    decision = server.Decision.model_validate(original)
+    arguments = {"cloudId": "site-one", "fields": {"summary": "fixture"}}
+    with pytest.raises(ValueError, match="original Jira write dispatch required"):
+        asyncio.run(server.AgentCoreClient().invoke("atlassian___create_jira_issue", arguments, decision))
+    assert signed == []
+    request_id = "00000000-0000-4000-8000-000000000099"
+    decision.atlassian_approval = {
+        "tool": "atlassian___create_jira_issue", "request_id": request_id,
+        "payload_sha256": hashlib.sha256(server.canonical(arguments)).hexdigest(),
+        "policy_revision": 1, "consent_source": "explicit",
+    }
+    decision._atlassian_operation = {
+        "tool": "atlassian___create_jira_issue", "operation_id": f"OP#{decision.principal.tenant_id}#"
+        f"{decision.principal.user_id}#atlassian___create_jira_issue#{request_id}",
+        "execution_id": "00000000-0000-4000-8000-000000000098", "request_id": request_id,
+        "receipt_id": decision.receipt_id, "payload_sha256": hashlib.sha256(server.canonical(arguments)).hexdigest(),
+        "dispatch_intent": "dispatched", "connection": connection, "release": release,
+        "approval": decision.atlassian_approval,
+    }
+    assert asyncio.run(server.AgentCoreClient().invoke("atlassian___create_jira_issue", arguments, decision))[
+        "result"]["id"] == "JIRA-42"
+    assert signed[-1]["atlassian_operation"] == decision._atlassian_operation
+    assert signed[-1]["atlassian_approval"] == decision.atlassian_approval
+    decision._atlassian_operation["release"] = {**release, "backend_generation": 2}
+    with pytest.raises(ValueError, match="original Jira write dispatch required"):
+        asyncio.run(server.AgentCoreClient().invoke("atlassian___create_jira_issue", arguments, decision))
+    assert len(signed) == 1
+
+
 @pytest.mark.parametrize("connector,operation,arguments", [
     ("github", "get_user", {}),
     ("jira", "get_issue", {"cloudId": "site-one", "issueIdOrKey": "EX-1"}),
@@ -1054,3 +1120,54 @@ def test_legacy_adapter_claim_is_signed_only_with_owned_connection(monkeypatch, 
     monkeypatch.delenv("ADP_TOOL_ADAPTER_LEGACY_ENABLED")
     asyncio.run(server.AgentCoreClient().invoke(tool, arguments, server.Decision.model_validate(decision)))
     assert signed[-1].get("binding") is None
+
+
+def test_jira_write_lost_report_recovers_without_second_provider_effect(monkeypatch):
+    release = {"contract_version": "1.0", "source_revision": "a" * 40, "image_digest": "sha256:" + "b" * 64,
+               "group": "tool-connectors", "group_generation": 1, "backend_generation": 1}
+    monkeypatch.setenv("ADP_TOOL_ADAPTER_RELEASE", json.dumps(release))
+    arguments = {"cloudId": "site-one", "fields": {"summary": "owned"}}
+    call = {"tool": "atlassian___create_jira_issue", "request_id": CALL["request_id"], "arguments": arguments}
+    decision = FakeGateway().decision({"authorization": BEARER["Authorization"]})
+    connection = {"id": "connection-one", "revision": "revision-one", "site_id": "site-one"}
+    decision.update(connection_id=connection["id"], atlassian_connection=connection,
+                    atlassian_approval={"tool": call["tool"], "request_id": call["request_id"],
+                                        "payload_sha256": hashlib.sha256(canonical(arguments)).hexdigest(),
+                                        "policy_revision": 1, "consent_source": "explicit"})
+    available = False
+    delivered = []
+
+    async def authorize(self, body, headers, *, closing=False):
+        return decision
+
+    async def report(self, payload):
+        if not available:
+            raise httpx.ConnectError("report transport unavailable")
+        delivered.append(payload)
+        return {"status": "recorded"}
+
+    class Provider(FakeAgentCore):
+        async def invoke(self, tool, arguments, authority):
+            self.calls.append((tool, arguments, authority))
+            return {"jsonrpc": "2.0", "result": {"structuredContent": {"id": "JIRA-42"}}}
+
+    monkeypatch.setattr(GatewayAuthorizer, "authorize_call", authorize)
+    monkeypatch.setattr(GatewayAuthorizer, "record_outcome", report)
+    provider = Provider()
+    first = TestClient(create_app(agentcore=provider)).post("/agent/tools/call", json=call, headers=BEARER)
+    assert first.status_code == 200 and first.json()["status"] == "confirmed"
+    assert first.json()["report_status"] == "pending"
+    assert len(provider.calls) == 1 and delivered == []
+    store = ExecutionStore()
+    operation = store.lookup(UUID(first.json()["execution_id"]),
+                             UUID(call["request_id"]), call["tool"], server.Decision.model_validate(decision))
+    assert operation["write_report_status"]["S"] == "pending"
+    available = True
+    again = TestClient(create_app(agentcore=provider)).post("/agent/tools/call", json=call, headers=BEARER)
+    assert again.status_code == 200 and again.json()["report_status"] == "recorded"
+    assert len(delivered) == 1 and delivered[0]["result_status"] == "confirmed"
+    assert len(provider.calls) == 1
+    changed = TestClient(create_app(agentcore=provider)).post(
+        "/agent/tools/call", json={**call, "arguments": {**arguments, "fields": {"summary": "changed"}}},
+        headers=BEARER)
+    assert changed.status_code == 409 and len(provider.calls) == 1

@@ -1,4 +1,4 @@
-"""Authenticated private MCP boundary for schema-pinned Atlassian reads."""
+"""Authenticated private MCP boundary for schema-pinned Atlassian tools."""
 
 import asyncio
 import hashlib
@@ -7,11 +7,12 @@ import secrets
 import time
 
 import httpx
-from adp_tools.adapter_contracts import Admission, AuthorizeRequest, OperationBinding
+from adp_tools.adapter_contracts import Admission, AuthorizeRequest, OperationBinding, WireModel
 from fastapi import HTTPException, Request
+from pydantic import Field
 from starlette.responses import JSONResponse, Response
 
-from tool_adapters.atlassian import READ_TOOLS, read_tool
+from tool_adapters.atlassian import READ_TOOLS, WRITE_TOOLS, read_tool, write_tool
 from tool_adapters.atlassian_observe import ProviderResponseError, canonical
 from tool_adapters.dispatch import _sign_dispatch, consume_dispatch
 from tool_adapters.identity_access import retrieve_access_token
@@ -41,19 +42,31 @@ def require_gateway(request, configuration, *, require_reads=True):
         raise HTTPException(403, detail={"error": "adapter_authority_required"}) from None
 
 
-async def authorize_read(assertion, binding, operation, deadline_at_ms, configuration, *, connector="atlassian"):
+async def authorize_read(
+    assertion,
+    binding,
+    operation,
+    deadline_at_ms,
+    configuration,
+    *,
+    connector="atlassian",
+    purpose="tool_call",
+    read_arguments=None,
+):
     settings = configuration.observation
     body = AuthorizeRequest(
         schema_version="1.0",
         binding=binding,
-        purpose="tool_call",
+        purpose=purpose,
         connector=connector,
         operation=operation,
         signed_assertion=assertion,
         deadline_at_ms=deadline_at_ms,
     )
     try:
-        payload = body.model_dump_json().encode()
+        payload = canonical(
+            {**body.model_dump(mode="json"), **({"read_arguments": read_arguments} if purpose == "reconcile" else {})}
+        )
         headers = await asyncio.to_thread(_sign_dispatch, settings.core_authorize_url, payload)
         async with httpx.AsyncClient(timeout=5, follow_redirects=False, trust_env=False) as client:
             response = await client.post(settings.core_authorize_url, content=payload, headers=headers)
@@ -61,7 +74,7 @@ async def authorize_read(assertion, binding, operation, deadline_at_ms, configur
             raise ValueError("core denied")
         admission = Admission.model_validate(response.json())
         if (
-            admission.purpose != "tool_call"
+            admission.purpose != purpose
             or admission.connector != connector
             or admission.operation != operation
             or admission.binding != binding
@@ -85,12 +98,99 @@ async def authorize_read(assertion, binding, operation, deadline_at_ms, configur
         raise HTTPException(503, detail={"error": "authority_unavailable"}) from None
 
 
+class ReadbackRequest(WireModel):
+    schema_version: str
+    purpose: str
+    binding: OperationBinding
+    connector: str
+    operation: str
+    read_arguments: dict
+    signed_assertion: str = Field(min_length=1, max_length=16384, repr=False)
+    deadline_at_ms: int
+
+
+async def reconcile_readback(request: Request, body: ReadbackRequest, configuration):
+    settings = configuration.observation
+    try:
+        proof = request.headers.getlist("x-adp-edge-provenance")
+        caller = request.headers.getlist("x-caller-identity")
+        if (
+            settings is None
+            or not settings.write_enabled
+            or settings.read_schemas is None
+            or settings.reconciler_role_arn is None
+            or caller != [settings.reconciler_role_arn]
+            or len(proof) != 1
+            or not secrets.compare_digest(
+                hashlib.sha256(proof[0].encode()).hexdigest(),
+                settings.edge_provenance_sha256,
+            )
+            or body.purpose != "reconcile"
+            or body.connector != "atlassian"
+            or body.operation != "get_jira_issue"
+            or body.binding.release != configuration.release
+            or not int(time.time() * 1000) < body.deadline_at_ms <= int(time.time() * 1000) + 20_000
+            or not isinstance(body.read_arguments.get("cloudId"), str)
+        ):
+            raise ValueError("reconciliation refused")
+        claims = json.loads(decode(body.signed_assertion))["claims"]
+        if (
+            claims.get("read_arguments_sha256") != hashlib.sha256(canonical(body.read_arguments)).hexdigest()
+            or claims.get("atlassian_operation", {}).get("operation_id") != body.binding.operation_id
+            or claims.get("atlassian_operation", {}).get("receipt_id") != body.binding.receipt_id
+            or claims.get("atlassian_operation", {}).get("payload_sha256") != body.binding.payload_sha256
+            or claims.get("connection", {}).get("site_id") != body.read_arguments["cloudId"]
+        ):
+            raise ValueError("unbound readback")
+    except Exception:
+        raise HTTPException(403, detail={"error": "adapter_authority_required"}) from None
+    admission = await authorize_read(
+        body.signed_assertion,
+        body.binding,
+        body.operation,
+        body.deadline_at_ms,
+        configuration,
+        purpose="reconcile",
+        read_arguments=body.read_arguments,
+    )
+    if (
+        admission.identity.canonical_user_id != claims["principal"]["user_id"]
+        or admission.context.site_id != body.read_arguments["cloudId"]
+        or "read:jira:agent-interface" not in admission.context.scopes
+    ):
+        raise HTTPException(403, detail={"error": "site_denied"})
+    token = await retrieve_access_token(admission, configuration)
+    remaining = (min(admission.expires_at_ms, admission.deadline_at_ms) - int(time.time() * 1000)) / 1000
+    if remaining <= 0:
+        raise HTTPException(403, detail={"error": "adapter_authority_required"})
+    try:
+        await asyncio.wait_for(
+            asyncio.to_thread(
+                read_tool,
+                token,
+                "get_jira_issue",
+                body.read_arguments,
+                settings.read_schemas_sha256,
+                deadline=time.monotonic() + remaining,
+            ),
+            timeout=remaining,
+        )
+    except Exception:
+        raise HTTPException(503, detail={"error": "provider_readback_unavailable"}) from None
+    return {
+        "status": "unknown",
+        "operation_id": body.binding.operation_id,
+        "backend_generation": body.binding.release.backend_generation,
+        "readback_performed": True,
+    }
+
+
 async def publish_reads(configuration):
     settings = configuration.observation
-    tools = [
-        {"name": alias, "description": alias, "inputSchema": settings.read_schemas[alias]}
-        for alias in sorted(READ_TOOLS)
-    ]
+    schemas = dict(settings.read_schemas)
+    if settings.write_enabled:
+        schemas.update(settings.write_schemas)
+    tools = [{"name": alias, "description": alias, "inputSchema": schemas[alias]} for alias in sorted(schemas)]
     url = settings.core_authorize_url.removesuffix("/authorize") + "/catalogue"
     payload = canonical({"schema_version": "1.0", "release": configuration.release.model_dump(), "tools": tools})
     try:
@@ -133,6 +233,9 @@ async def atlassian_mcp(request: Request, configuration):
             }
         elif method == "tools/list" and params == {}:
             await publish_reads(configuration)
+            schemas = dict(configuration.observation.read_schemas)
+            if configuration.observation.write_enabled:
+                schemas.update(configuration.observation.write_schemas)
             result = {
                 "tools": [
                     {
@@ -143,12 +246,18 @@ async def atlassian_mcp(request: Request, configuration):
                             "properties": {**schema["properties"], "adp_assertion": {"type": "string"}},
                         },
                     }
-                    for alias, schema in configuration.observation.read_schemas.items()
+                    for alias, schema in schemas.items()
                 ]
             }
         elif method == "tools/call" and type(params) is dict:
             alias, supplied = params.get("name"), params.get("arguments")
-            if alias not in READ_TOOLS or type(supplied) is not dict or type(supplied.get("adp_assertion")) is not str:
+            write = alias in WRITE_TOOLS and configuration.observation.write_enabled
+            if (
+                alias not in READ_TOOLS
+                and not write
+                or type(supplied) is not dict
+                or type(supplied.get("adp_assertion")) is not str
+            ):
                 raise ValueError("unsupported operation")
             assertion = supplied["adp_assertion"]
             arguments = {name: value for name, value in supplied.items() if name != "adp_assertion"}
@@ -164,6 +273,26 @@ async def atlassian_mcp(request: Request, configuration):
                 or binding.payload_sha256 != claims["arguments_sha256"]
             ):
                 raise ValueError("unbound arguments")
+            if write:
+                recorded = claims.get("atlassian_operation")
+                principal = claims.get("principal")
+                if (
+                    type(recorded) is not dict
+                    or type(principal) is not dict
+                    or recorded.get("tool") != claims["tool"]
+                    or recorded.get("operation_id")
+                    != (
+                        f"OP#{principal.get('tenant_id')}#{principal.get('user_id')}#"
+                        f"{claims['tool']}#{recorded.get('request_id')}"
+                    )
+                    or recorded.get("receipt_id") != binding.receipt_id
+                    or recorded.get("payload_sha256") != binding.payload_sha256
+                    or recorded.get("release") != binding.release.model_dump()
+                    or recorded.get("connection") != claims.get("connection")
+                    or recorded.get("approval") != claims.get("atlassian_approval")
+                    or recorded.get("dispatch_intent") != "dispatched"
+                ):
+                    raise ValueError("unbound write dispatch")
             deadline = min(int(time.time() * 1000) + 20_000, claims["expires_at"] * 1000)
             admission = await authorize_read(assertion, binding, alias, deadline, configuration)
             principal = claims.get("principal")
@@ -183,9 +312,11 @@ async def atlassian_mcp(request: Request, configuration):
             if (
                 admission.context.site_id is None
                 or arguments.get("cloudId") != admission.context.site_id
-                or READ_TOOLS[alias][1] not in admission.context.scopes
+                or (WRITE_TOOLS if write else READ_TOOLS)[alias][1] not in admission.context.scopes
             ):
                 raise HTTPException(403, detail={"error": "site_denied"})
+            if write:
+                await publish_reads(configuration)
             await consume_dispatch(admission, configuration)
             token = await retrieve_access_token(admission, configuration)
             remaining = (min(admission.deadline_at_ms, admission.expires_at_ms) - int(time.time() * 1000)) / 1000
@@ -193,11 +324,15 @@ async def atlassian_mcp(request: Request, configuration):
                 raise ValueError("deadline exceeded")
             result = await asyncio.wait_for(
                 asyncio.to_thread(
-                    read_tool,
+                    write_tool if write else read_tool,
                     token,
                     alias,
                     arguments,
-                    configuration.observation.read_schemas_sha256,
+                    (
+                        configuration.observation.write_schemas_sha256
+                        if write
+                        else configuration.observation.read_schemas_sha256
+                    ),
                     deadline=time.monotonic() + remaining,
                 ),
                 timeout=remaining,

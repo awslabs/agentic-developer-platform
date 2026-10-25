@@ -57,6 +57,19 @@ class ToolAuthorization(BaseModel):
     deadline_at_ms: int
 
 
+class ReconcileAuthorization(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    schema_version: Literal["1.0"]
+    binding: dict
+    purpose: Literal["reconcile"]
+    connector: Literal["atlassian"]
+    operation: Literal["get_jira_issue"]
+    read_arguments: dict
+    signed_assertion: str = Field(min_length=1, max_length=16384, repr=False)
+    deadline_at_ms: int
+
+
 class ToolDispatch(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
@@ -76,12 +89,14 @@ def decode(value):
 
 @router.post("/authorize", dependencies=[Depends(verify_internal_or_irsa)])
 async def authorize_observation(
-    body: Annotated[ObservationAuthorization | ToolAuthorization, Body(discriminator="purpose")],
+    body: Annotated[ObservationAuthorization | ToolAuthorization | ReconcileAuthorization, Body(discriminator="purpose")],
     request: Request,
     db: AsyncSession = Depends(get_db),
 ):
     if isinstance(body, ToolAuthorization):
         return await authorize_tool(body, request, db)
+    if isinstance(body, ReconcileAuthorization):
+        return await authorize_reconciliation(body, request, db)
     require_service_operation(request, "tools:adapter:observe")
     adapter_role = os.environ.get("ADP_TOOL_ADAPTER_ADAPTER_ROLE_ARN", "")
     if not adapter_role or parse_assumed_role_arn(verified_caller_identity(request) or "") != adapter_role:
@@ -207,6 +222,105 @@ async def authorize_observation(
     }
 
 
+async def authorize_reconciliation(body: ReconcileAuthorization, request: Request, db: AsyncSession):
+    from src.internal.tools_human_authority import current_tools_human
+
+    require_service_operation(request, "tools:adapter:authorize")
+    adapter_role = os.environ.get("ADP_TOOL_ADAPTER_ADAPTER_ROLE_ARN", "")
+    if not adapter_role or parse_assumed_role_arn(verified_caller_identity(request) or "") != adapter_role:
+        raise HTTPException(403, detail={"error": "adapter_authority_required"})
+    _, _, _, release = observation_settings()
+    now = int(time.time() * 1000)
+    try:
+        envelope = json.loads(decode(body.signed_assertion))
+        claims = envelope["claims"]
+        principal = claims["principal"]
+        connection = claims["connection"]
+        original = claims["atlassian_operation"]
+        binding = body.binding
+        arguments = body.read_arguments
+        role = os.environ["ADP_TOOLS_RECONCILER_ROLE_ARN"]
+        key = os.environ["ADP_TOOLS_RECONCILER_KEY_ARN"]
+        if (
+            type(envelope) is not dict
+            or set(envelope) != {"claims", "signature"}
+            or type(claims) is not dict
+            or type(principal) is not dict
+            or type(original) is not dict
+            or type(connection) is not dict
+            or set(binding) != {"operation_id", "receipt_id", "payload_sha256", "release"}
+            or type(arguments) is not dict
+            or set(arguments) not in ({"cloudId", "issueIdOrKey"}, {"cloudId", "issueId"}, {"cloudId", "id"}, {"cloudId", "key"})
+            or any(type(value) is not str or not 0 < len(value) <= 512 for value in arguments.values())
+            or arguments["cloudId"] != connection.get("site_id")
+            or claims.get("purpose") != "reconcile"
+            or claims.get("audience") != "tool-adapters:reconcile"
+            or claims.get("caller_role_arn") != role
+            or claims.get("read_arguments_sha256") != hashlib.sha256(canonical(arguments)).hexdigest()
+            or claims.get("deadline_at_ms") != body.deadline_at_ms
+            or not now < body.deadline_at_ms <= now + 20_000
+            or original.get("tool") not in {"atlassian___" + name for name in WRITE_OPERATIONS}
+            or original.get("operation_id") != (f"OP#{principal['tenant_id']}#{principal['user_id']}#{original['tool']}#{original['request_id']}")
+            or original.get("connection") != connection
+            or original.get("release") != release
+            or original.get("payload_sha256") != binding["payload_sha256"]
+            or original.get("operation_id") != binding["operation_id"]
+            or original.get("receipt_id") != binding["receipt_id"]
+            or binding["release"] != release
+            or connection.get("id") is None
+            or claims.get("reconcile_tool") != "get_jira_issue"
+        ):
+            raise ValueError("unbound Jira readback")
+        valid = await asyncio.to_thread(
+            boto3.client("kms").verify,
+            KeyId=key,
+            Message=canonical(claims),
+            MessageType="RAW",
+            Signature=decode(envelope["signature"]),
+            SigningAlgorithm="RSASSA_PSS_SHA_256",
+        )
+        if valid.get("SignatureValid") is not True:
+            raise ValueError("invalid readback signature")
+    except Exception:
+        raise HTTPException(403, detail={"error": "adapter_authority_required"}) from None
+    if service_tenant(request, principal["tenant_id"], "tools:adapter:authorize") != principal["tenant_id"]:
+        raise HTTPException(403, detail={"error": "adapter_authority_required"})
+    activation = await db.get(ToolAdapterActivation, release["group"])
+    if activation is None or activation.status != "active" or activation.release != release:
+        raise HTTPException(403, detail={"error": "adapter_release_fenced"})
+    owner = await current_tools_human(db, principal)
+    credential, current, site, _, workload = await _current_binding(
+        db,
+        tenant_id=owner.org_id,
+        owner_id=owner.id,
+        operation="get_jira_issue",
+        expected_connection=connection,
+    )
+    issued = int(time.time() * 1000)
+    if issued >= body.deadline_at_ms:
+        raise HTTPException(403, detail={"error": "adapter_authority_required"})
+    return {
+        "schema_version": "1.0",
+        "admission_id": new_uuid(),
+        "binding": binding,
+        "purpose": "reconcile",
+        "connector": "atlassian",
+        "operation": "get_jira_issue",
+        "identity": {"workload": workload, "provider": workload.removesuffix("-oauth-user") + "-user", "canonical_user_id": owner.id},
+        "context": {
+            "tenant_id": owner.org_id,
+            "canonical_user_id": owner.id,
+            "connection_id": credential.id,
+            "binding_revision": current.revision,
+            "site_id": site,
+            "scopes": ["read:jira:agent-interface"],
+        },
+        "issued_at_ms": issued,
+        "expires_at_ms": min(issued + 5000, body.deadline_at_ms),
+        "deadline_at_ms": body.deadline_at_ms,
+    }
+
+
 TOOL_SCOPES = {
     "search_jira": "search:jira:agent-interface",
     "get_jira_issue": "read:jira:agent-interface",
@@ -217,6 +331,50 @@ TOOL_SCOPES = {
     "comment_jira_issue": "write:jira:agent-interface",
     "transition_jira_issue": "write:jira:agent-interface",
 }
+WRITE_OPERATIONS = frozenset({"create_jira_issue", "update_jira_issue", "comment_jira_issue", "transition_jira_issue"})
+
+
+def require_recorded_write(claims, release):
+    operation = claims.get("atlassian_operation")
+    approval = claims.get("atlassian_approval")
+    principal = claims.get("principal", {})
+    if (
+        type(operation) is not dict
+        or set(operation)
+        != {
+            "tool",
+            "operation_id",
+            "execution_id",
+            "request_id",
+            "receipt_id",
+            "payload_sha256",
+            "dispatch_intent",
+            "connection",
+            "release",
+            "approval",
+        }
+        or type(approval) is not dict
+        or set(approval) != {"tool", "request_id", "payload_sha256", "policy_revision", "consent_source"}
+        or type(approval["policy_revision"]) is not int
+        or approval["policy_revision"] < 0
+        or approval["consent_source"] != "explicit"
+        or approval["tool"] != claims["tool"]
+        or approval["request_id"] != operation["request_id"]
+        or approval["payload_sha256"] != claims["arguments_sha256"]
+        or operation["approval"] != approval
+        or operation["tool"] != claims["tool"]
+        or operation["operation_id"] != (f"OP#{principal['tenant_id']}#{principal['user_id']}#{claims['tool']}#{operation['request_id']}")
+        or not isinstance(operation["execution_id"], str)
+        or not operation["execution_id"]
+        or operation["receipt_id"] != claims["receipt_id"]
+        or operation["payload_sha256"] != claims["arguments_sha256"]
+        or operation["dispatch_intent"] != "dispatched"
+        or operation["connection"] != claims["connection"]
+        or operation["release"] != release
+        or os.environ.get("ADP_TOOLS_ATLASSIAN_WRITES_ENABLED") != "true"
+        or re.fullmatch(r"[a-f0-9]{64}", os.environ.get("ADP_TOOLS_ATLASSIAN_WRITES_SHA256", "")) is None
+    ):
+        raise HTTPException(403, detail={"error": "adapter_authority_required"})
 
 
 async def authorize_tool(
@@ -309,12 +467,17 @@ async def authorize_tool(
         or int(time.time() * 1000) >= body.deadline_at_ms
     ):
         raise HTTPException(403, detail={"error": "adapter_authority_required"})
+    if body.connector == "atlassian" and body.operation in WRITE_OPERATIONS:
+        require_recorded_write(claims, release)
     activation = await db.scalar(select(ToolAdapterActivation).where(ToolAdapterActivation.group == release["group"]).with_for_update(read=True))
     if activation is None or activation.status != "active" or activation.release != release:
         raise HTTPException(403, detail={"error": "adapter_release_fenced"})
     owner = await current_tools_human(db, principal)
     owner_id, tenant_id = owner.id, owner.org_id
-    await check_policy(claims, body.operation, db, get_agent_runtime(), namespace=body.connector)
+    policy_revision = await check_policy(claims, body.operation, db, get_agent_runtime(), namespace=body.connector)
+    if body.connector == "atlassian" and body.operation in WRITE_OPERATIONS:
+        if policy_revision != claims["atlassian_approval"]["policy_revision"]:
+            raise HTTPException(403, detail={"error": "approval_changed"})
     legacy = None
     if body.connector == "atlassian":
         credential, current, site, site_scopes, workload = await _current_binding(
@@ -358,6 +521,11 @@ async def authorize_tool(
                 "run_marker": claims.get("run_marker") if body.connector == "slack" and body.operation == "post_message" else None,
                 "principal": principal,
                 "connection": claims["connection"],
+                **(
+                    {"atlassian_approval": claims["atlassian_approval"]}
+                    if body.connector == "atlassian" and body.operation in WRITE_OPERATIONS
+                    else {}
+                ),
                 "issued_at": claims["issued_at"],
                 "expires_at": claims["expires_at"],
                 "deadline_at_ms": body.deadline_at_ms,
@@ -496,7 +664,10 @@ async def dispatch_tool(body: ToolDispatch, request: Request, db: AsyncSession =
         or os.environ.get("ADP_TOOL_ADAPTER_LEGACY_ENABLED") != "true"
     ):
         raise HTTPException(403, detail={"error": "adapter_dispatch_refused"})
-    await check_policy(authority, authority["operation"], db, get_agent_runtime(), namespace=connector)
+    policy_revision = await check_policy(authority, authority["operation"], db, get_agent_runtime(), namespace=connector)
+    if connector == "atlassian" and authority["operation"] in WRITE_OPERATIONS:
+        if not isinstance(authority.get("atlassian_approval"), dict) or policy_revision != authority["atlassian_approval"].get("policy_revision"):
+            raise HTTPException(403, detail={"error": "approval_changed"})
     if connector == "atlassian":
         await _current_binding(
             db,
@@ -585,7 +756,7 @@ class AtlassianReadCatalogue(BaseModel):
 
     schema_version: Literal["1.0"]
     release: dict
-    tools: list[dict] = Field(min_length=4, max_length=4)
+    tools: list[dict] = Field(min_length=4, max_length=8)
 
 
 @router.post("/catalogue", dependencies=[Depends(verify_internal_or_irsa)])
@@ -599,8 +770,11 @@ async def publish_atlassian_reads(body: AtlassianReadCatalogue, request: Request
     if not adapter_role or parse_assumed_role_arn(verified_caller_identity(request) or "") != adapter_role:
         raise HTTPException(403, detail={"error": "adapter_authority_required"})
     _, _, _, release = observation_settings()
-    expected = os.environ.get("ADP_TOOLS_ATLASSIAN_READS_SHA256", "")
+    writes = os.environ.get("ADP_TOOLS_ATLASSIAN_WRITES_ENABLED") == "true"
+    expected = os.environ.get("ADP_TOOLS_ATLASSIAN_WRITES_SHA256" if writes else "ADP_TOOLS_ATLASSIAN_READS_SHA256", "")
     names = {"search_jira", "get_jira_issue", "search_confluence", "get_confluence_page"}
+    if writes:
+        names.update(WRITE_OPERATIONS)
     try:
         tools = validate_tools(body.tools, namespace="atlassian")
         if (
@@ -682,7 +856,7 @@ async def publish_legacy_reads(body: LegacyReadCatalogue, request: Request):
 
 
 async def current_atlassian_read(db, *, tenant_id, owner_id, operation):
-    if operation not in {"search_jira", "get_jira_issue", "search_confluence", "get_confluence_page"}:
+    if operation not in TOOL_SCOPES or operation in WRITE_OPERATIONS and os.environ.get("ADP_TOOLS_ATLASSIAN_WRITES_ENABLED") != "true":
         raise HTTPException(403, detail={"error": "adapter_authority_required"})
     credential = await db.scalar(
         select(UserCredential).where(

@@ -1,8 +1,10 @@
 """Scheduled cleanup resumes durable closing rows without replaying provider work."""
 
 import base64
+import hashlib
 import io
 import json
+import os
 from types import SimpleNamespace
 from uuid import UUID, uuid4
 
@@ -468,3 +470,293 @@ def test_scheduled_worker_uses_scoped_signed_cleanup_call_after_owner_revocation
     assert len(calls) == 1
     assert row(execution_id)["cleanup_evidence"]["S"] == "provider_terminated"
     assert row(execution_id)["cleanup_attempts"]["N"] == "1"
+
+
+def test_jira_report_repair_retries_unknown_then_settles_original_generation(monkeypatch):
+    release = {"contract_version": "1.0", "source_revision": "a" * 40, "image_digest": "sha256:" + "b" * 64,
+               "group": "tool-connectors", "group_generation": 1, "backend_generation": 1}
+    monkeypatch.setenv("ADP_TOOL_ADAPTER_RELEASE", json.dumps(release))
+    authority = decision()
+    authority.atlassian_connection = {"id": "connection-one", "revision": "revision-one", "site_id": "site-one"}
+    authority.connection_id = "connection-one"
+    tool = "atlassian___comment_jira_issue"
+    request_id = uuid4()
+    arguments = {"cloudId": "site-one", "issueId": "ISSUE-42", "comment": "owned"}
+    authority.atlassian_approval = {"tool": tool, "request_id": str(request_id),
+                                    "payload_sha256": hashlib.sha256(reconciler.canonical(arguments)).hexdigest(),
+                                    "policy_revision": 1, "consent_source": "explicit"}
+    store = ExecutionStore(clock=lambda: 1000)
+    key, original, _ = store.claim(None, request_id, tool, arguments, authority)
+    store.dispatched(key)
+    reports = []
+
+    def report(item):
+        reports.append((item["status"]["S"], json.loads(item["atlassian_binding"]["S"])["release"]))
+        if len(reports) == 1:
+            raise ConnectionError("acknowledgement lost")
+        return True
+
+    run_once(ExecutionStore(clock=lambda: 1001), report_write=report)
+    assert row(key)["write_report_status"]["S"] == "pending"
+    assert row(key)["next_cleanup_at"]["N"] == "1061"
+    root = original["operation_execution_id"]["S"]
+    assert row(root)["unresolved_operations"]["N"] == "1"
+    run_once(ExecutionStore(clock=lambda: 1061), report_write=report)
+    assert row(key)["status"]["S"] == "unknown"
+    assert row(key)["write_report_status"]["S"] == "recorded"
+    store.confirmed(key, {"result": {"structuredContent": {"id": "COMMENT-42"}}})
+    assert row(root)["unresolved_operations"]["N"] == "1"
+    run_once(ExecutionStore(clock=lambda: 1062), report_write=report)
+    assert row(root)["unresolved_operations"]["N"] == "0"
+    assert row(key)["write_report_status"]["S"] == "recorded"
+    assert [status for status, _ in reports] == ["unknown", "unknown", "confirmed"]
+    assert all(saved_release == release for _, saved_release in reports)
+    assert ExecutionStore(clock=lambda: 1063).claim(None, request_id, tool, arguments, authority)[2] is False
+
+
+def test_jira_report_transport_signs_original_receipt_and_rejects_missing_ack(monkeypatch):
+    from unittest.mock import Mock
+
+    from tools_facade import server
+
+    release = {"contract_version": "1.0", "source_revision": "a" * 40, "image_digest": "sha256:" + "b" * 64,
+               "group": "tool-connectors", "group_generation": 1, "backend_generation": 3}
+    monkeypatch.setenv("ADP_TOOL_ADAPTER_RELEASE", json.dumps(release))
+    monkeypatch.setenv("ADP_TOOLS_OUTCOME_REPAIR_URL",
+                       "https://fixture.execute-api.us-east-1.amazonaws.com/dev/internal/v1/tools/outcome-repair")
+    authority = decision()
+    authority.atlassian_connection = {"id": "connection-one", "revision": "revision-one", "site_id": "site-one"}
+    authority.connection_id = "connection-one"
+    tool = "atlassian___update_jira_issue"
+    request_id = uuid4()
+    arguments = {"cloudId": "site-one", "issueId": "ISSUE-42"}
+    authority.atlassian_approval = {"tool": tool, "request_id": str(request_id),
+                                    "payload_sha256": hashlib.sha256(reconciler.canonical(arguments)).hexdigest(),
+                                    "policy_revision": 1, "consent_source": "explicit"}
+    store = ExecutionStore(clock=lambda: 1000)
+    key, _, _ = store.claim(None, request_id, tool, arguments, authority)
+    store.dispatched(key)
+    operation = row(key)
+    monkeypatch.setenv("ADP_TOOL_ADAPTER_RELEASE", json.dumps({**release, "backend_generation": 4}))
+    signed = []
+    def sign(url, body, service, region):
+        signed.append(json.loads(body))
+        return {}
+
+    monkeypatch.setattr(server, "signed_headers", sign)
+
+    class Client:
+        def __init__(self, **kwargs):
+            assert kwargs["trust_env"] is False and kwargs["follow_redirects"] is False
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def post(self, url, content, headers):
+            assert url == os.environ["ADP_TOOLS_OUTCOME_REPAIR_URL"]
+            return Mock(raise_for_status=lambda: None, json=lambda: {"status": "not-recorded"})
+
+    monkeypatch.setattr(reconciler.httpx, "Client", Client)
+    with pytest.raises(ValueError, match="acknowledgement"):
+        reconciler.repair_write_report(operation)
+    assert signed[0]["backend_generation"] == 3
+    assert signed[0]["operation_id"] == key
+    assert signed[0]["result_status"] == "unknown"
+    assert "atlassian_binding" not in signed[0]
+    assert row(key)["write_report_status"]["S"] == "pending"
+
+
+def test_jira_unknown_readback_survives_restart_route_change_and_failure(monkeypatch):
+    release = {"contract_version": "1.0", "source_revision": "a" * 40,
+               "image_digest": "sha256:" + "b" * 64, "group": "tool-connectors",
+               "group_generation": 1, "backend_generation": 3}
+    monkeypatch.setenv("ADP_TOOL_ADAPTER_RELEASE", json.dumps(release))
+    authority = decision()
+    authority.atlassian_connection = {"id": "connection-one", "revision": "revision-one", "site_id": "site-one"}
+    authority.connection_id = "connection-one"
+    tool = "atlassian___comment_jira_issue"
+    request_id = uuid4()
+    arguments = {"cloudId": "site-one", "issueId": "ISSUE-42", "comment": "owned"}
+    authority.atlassian_approval = {"tool": tool, "request_id": str(request_id),
+                                    "payload_sha256": hashlib.sha256(reconciler.canonical(arguments)).hexdigest(),
+                                    "policy_revision": 1, "consent_source": "explicit"}
+    store = ExecutionStore(clock=lambda: 1000)
+    key, original, _ = store.claim(None, request_id, tool, arguments, authority)
+    store.dispatched(key)
+    root = original["operation_execution_id"]["S"]
+    monkeypatch.setenv("ADP_TOOL_ADAPTER_RELEASE", json.dumps({**release, "backend_generation": 4}))
+    calls = []
+
+    def readback(item):
+        calls.append(item)
+        assert json.loads(item["atlassian_binding"]["S"])["release"] == release
+        raise ConnectionError("original adapter unavailable")
+
+    run_once(ExecutionStore(clock=lambda: 1001), report_write=lambda item: True, readback=readback)
+    saved = row(key)
+    assert saved["write_report_status"]["S"] == "recorded"
+    assert saved["write_readback_status"]["S"] == "pending"
+    assert saved["write_readback_evidence"]["S"] == "unavailable"
+    assert saved["next_cleanup_at"]["N"] == "1061"
+    assert saved["status"]["S"] == "unknown"
+    assert row(root)["unresolved_operations"]["N"] == "1"
+    assert len(calls) == 1
+    run_once(ExecutionStore(clock=lambda: 1061), readback=lambda item: True)
+    saved = row(key)
+    assert saved["write_readback_evidence"]["S"] == "inconclusive"
+    assert saved["next_cleanup_at"]["N"] == "1121"
+    assert saved["status"]["S"] == "unknown"
+    assert row(root)["unresolved_operations"]["N"] == "1"
+    assert ExecutionStore(clock=lambda: 1062).claim(None, request_id, tool, arguments, authority)[2] is False
+    assert ExecutionStore(clock=lambda: 1062).due_write_readbacks() == []
+    assert len(ExecutionStore(clock=lambda: 1121).due_write_readbacks()) == 1
+
+
+def test_jira_readback_transport_signs_original_generation_without_write(monkeypatch):
+    from unittest.mock import Mock
+
+    from tools_facade import server
+
+    release = {"contract_version": "1.0", "source_revision": "a" * 40,
+               "image_digest": "sha256:" + "b" * 64, "group": "tool-connectors",
+               "group_generation": 1, "backend_generation": 3}
+    monkeypatch.setenv("ADP_TOOL_ADAPTER_RELEASE", json.dumps(release))
+    monkeypatch.setenv("ADP_TOOLS_ATLASSIAN_READBACK_URL",
+                       "https://fixture.execute-api.us-east-1.amazonaws.com/dev/internal/v1/tools/atlassian/reconcile")
+    monkeypatch.setenv("ADP_TOOLS_ACCOUNT_ID", "123456789012")
+    monkeypatch.setenv("ADP_TOOLS_ENVIRONMENT", "dev")
+    monkeypatch.setenv("ADP_TOOLS_RECONCILER_ROLE_ARN", "arn:aws:iam::123456789012:role/adp-dev-role-tools-reconciler")
+    monkeypatch.setenv("ADP_TOOLS_RECONCILER_KEY_ARN",
+                       "arn:aws:kms:us-east-1:123456789012:key/11111111-1111-1111-1111-111111111111")
+    authority = decision()
+    authority.atlassian_connection = {"id": "connection-one", "revision": "revision-one", "site_id": "site-one"}
+    authority.connection_id = "connection-one"
+    tool = "atlassian___update_jira_issue"
+    request_id = uuid4()
+    arguments = {"cloudId": "site-one", "issueIdOrKey": "ISSUE-42"}
+    authority.atlassian_approval = {"tool": tool, "request_id": str(request_id),
+                                    "payload_sha256": hashlib.sha256(reconciler.canonical(arguments)).hexdigest(),
+                                    "policy_revision": 1, "consent_source": "explicit"}
+    store = ExecutionStore(clock=lambda: 1000)
+    key, _, _ = store.claim(None, request_id, tool, arguments, authority)
+    store.dispatched(key)
+    item = row(key)
+    monkeypatch.setenv("ADP_TOOL_ADAPTER_RELEASE", json.dumps({**release, "backend_generation": 4}))
+    signed = []
+    monkeypatch.setattr(server, "signed_headers",
+                        lambda url, body, service, region: signed.append(json.loads(body)) or {})
+
+    class Window:
+        def client(self, service):
+            assert service == "kms"
+            return Mock(sign=lambda **kwargs: signed.append(json.loads(kwargs["Message"])) or {"Signature": b"fixture"})
+
+        def permits(self, seconds):
+            return True
+
+    class Client:
+        def __init__(self, **kwargs):
+            assert kwargs["trust_env"] is False and kwargs["follow_redirects"] is False
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def post(self, url, content, headers):
+            assert url == os.environ["ADP_TOOLS_ATLASSIAN_READBACK_URL"]
+            body = json.loads(content)
+            assert body["purpose"] == "reconcile" and body["operation"] == "get_jira_issue"
+            return Mock(raise_for_status=lambda: None, content=b"{}", json=lambda: {
+                "status": "unknown", "operation_id": key, "backend_generation": 3,
+                "readback_performed": True})
+
+    monkeypatch.setattr(reconciler.httpx, "Client", Client)
+    assert reconciler.readback_write(item, window=Window()) is True
+    assert signed[0]["atlassian_operation"]["release"] == release
+    assert signed[0]["atlassian_operation"]["operation_id"] == key
+    assert signed[0]["read_arguments_sha256"] == hashlib.sha256(reconciler.canonical(arguments)).hexdigest()
+    assert signed[1]["binding"]["release"]["backend_generation"] == 3
+    assert row(key)["status"]["S"] == "unknown"
+    missing = {**item, "atlassian_binding": {"S": json.dumps({**json.loads(item["atlassian_binding"]["S"]),
+                                                            "readback_locator": None})}}
+    with pytest.raises(ValueError, match="original Jira readback"):
+        reconciler.readback_write(missing, window=Window())
+
+
+def test_uncertain_write_recovery_journal_survives_lost_report_and_backend_handoff(monkeypatch):
+    from fastapi import HTTPException
+
+    release = {"contract_version": "1.0", "source_revision": "a" * 40,
+               "image_digest": "sha256:" + "b" * 64, "group": "tool-connectors",
+               "group_generation": 1, "backend_generation": 1}
+    monkeypatch.setenv("ADP_TOOL_ADAPTER_RELEASE", json.dumps(release))
+    authority = decision()
+    authority.atlassian_connection = {"id": "connection-one", "revision": "revision-one", "site_id": "site-one"}
+    authority.connection_id = "connection-one"
+    tool = "atlassian___update_jira_issue"
+    request_id = uuid4()
+    arguments = {"cloudId": "site-one", "issueIdOrKey": "FIX-42", "fields": {"summary": "owned-update"}}
+    authority.atlassian_approval = {"tool": tool, "request_id": str(request_id),
+                                    "payload_sha256": hashlib.sha256(reconciler.canonical(arguments)).hexdigest(),
+                                    "policy_revision": 1, "consent_source": "explicit"}
+    store = ExecutionStore(clock=lambda: 1000)
+    key, operation, created = store.claim(None, request_id, tool, arguments, authority)
+    assert created is True
+    store.dispatched(key)
+    provider = {"effects": 1, "issue": {"id": "FIX-42", "summary": "owned-update"},
+                "unrelated": {"id": "FOREIGN-1", "summary": "unchanged"}}
+    root = operation["operation_execution_id"]["S"]
+    reports = []
+    readbacks = []
+    current_backend = [2]
+
+    def report(item):
+        reports.append(item)
+        assert json.loads(item["atlassian_binding"]["S"])["release"] == release
+        if len(reports) == 1:
+            raise ConnectionError("outcome report reply lost")
+        return True
+
+    def readback(item):
+        readbacks.append(item)
+        original = json.loads(item["atlassian_binding"]["S"])
+        assert original["release"] == release
+        assert original["readback_locator"] == {"cloudId": "site-one", "issueIdOrKey": "FIX-42"}
+        if current_backend[0] != release["backend_generation"]:
+            raise ConnectionError("original backend is fenced")
+        if len(readbacks) == 2:
+            raise ConnectionError("provider readback reply lost")
+        assert provider["issue"] == {"id": "FIX-42", "summary": "owned-update"}
+        return True
+
+    run_once(ExecutionStore(clock=lambda: 1001), report_write=report, readback=readback)
+    assert row(key)["write_report_status"]["S"] == "pending"
+    assert row(key)["next_cleanup_at"]["N"] == "1061"
+    assert readbacks == [] and provider["effects"] == 1
+    run_once(ExecutionStore(clock=lambda: 1061), report_write=report, readback=readback)
+    assert row(key)["write_report_status"]["S"] == "recorded"
+    assert row(key)["write_readback_evidence"]["S"] == "unavailable"
+    assert row(key)["next_cleanup_at"]["N"] == "1121"
+    monkeypatch.setenv("ADP_TOOL_ADAPTER_RELEASE", json.dumps({**release, "backend_generation": 2}))
+    assert ExecutionStore(clock=lambda: 1062).claim(None, request_id, tool, arguments, authority)[2] is False
+    with pytest.raises(HTTPException) as changed:
+        ExecutionStore(clock=lambda: 1062).claim(None, request_id, tool, {**arguments, "fields": {}}, authority)
+    assert changed.value.status_code == 409
+    current_backend[0] = 1
+    run_once(ExecutionStore(clock=lambda: 1121), readback=readback)
+    assert row(key)["write_readback_evidence"]["S"] == "unavailable"
+    assert row(key)["next_cleanup_at"]["N"] == "1181"
+    run_once(ExecutionStore(clock=lambda: 1181), readback=readback)
+    saved = row(key)
+    assert saved["write_readback_evidence"]["S"] == "inconclusive"
+    assert saved["status"]["S"] == "unknown"
+    assert saved["next_cleanup_at"]["N"] == "1241"
+    assert row(root)["unresolved_operations"]["N"] == "1"
+    assert provider == {"effects": 1, "issue": {"id": "FIX-42", "summary": "owned-update"},
+                        "unrelated": {"id": "FOREIGN-1", "summary": "unchanged"}}
+    assert len(reports) == 2 and len(readbacks) == 3

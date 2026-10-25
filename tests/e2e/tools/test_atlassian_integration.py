@@ -435,3 +435,102 @@ def test_four_route_activation_refuses_changed_generation_or_authority(
     assert fixture.reopen() == 4
     operation = correct["pending"][0]["id"]
     assert fixture.cleanup({operation: 0})["status"] == "cleaned"
+
+
+def test_cleanup_recovery(tmp_path):
+    from tests.e2e.tools.atlassian_fixture_cleanup import JiraFixtureLedger
+    from tests.e2e.tools.atlassian_integration import cleanup_recovery
+    from tests.e2e.tools.test_atlassian_fixture_cleanup import ProviderFixture
+
+    private = tmp_path / "jira-fixture"
+    private.mkdir(mode=0o700)
+    inputs = {"tenant_id": "tenant-one", "owner_id": "owner-one", "run_id": "run-one",
+              "site_id": "site-one", "project_key": "FIX", "operation_id": "create-one"}
+    ledger = JiraFixtureLedger(private / "ledger.json", **inputs)
+    reservation = ledger.reserve()
+    provider = ProviderFixture()
+    provider.add(reservation, "FIX-42")
+    provider.add({**reservation, "marker": "unrelated", "owner_id": "someone-else", "run_id": "another-run"},
+                 "FOREIGN-1")
+    foreign_before = provider.read_issue("FOREIGN-1", site_id="site-one")
+    ledger.confirm_created(provider, "FIX-42")
+    ledger.track_operation("update-one")
+    provider.lose_ack = True
+    first = cleanup_recovery(ledger, provider,
+                             pending_operations=lambda operation: operation == "update-one",
+                             unrelated_issue_id="FOREIGN-1")
+    assert first == {"scenario": "SCN-04", "status": "blocked", "cleanup": "pending",
+                     "owned_absent": True, "unrelated_unchanged": True}
+    assert ledger.state()["cleanup_status"] == "pending"
+    assert provider.deletions == ["FIX-42"]
+    restarted = JiraFixtureLedger(private / "ledger.json", **inputs)
+    pending = cleanup_recovery(restarted, provider,
+                               pending_operations=lambda operation: operation == "update-one",
+                               unrelated_issue_id="FOREIGN-1")
+    assert pending["status"] == "blocked" and pending["owned_absent"] is True
+    assert restarted.state()["cleanup_status"] == "pending"
+    final = cleanup_recovery(restarted, provider, pending_operations=lambda operation: False,
+                             unrelated_issue_id="FOREIGN-1")
+    assert final == {"scenario": "SCN-04", "status": "pass", "cleanup": "confirmed",
+                     "owned_absent": True, "unrelated_unchanged": True}
+    assert provider.read_issue("FIX-42", site_id="site-one") is None
+    assert provider.read_issue("FOREIGN-1", site_id="site-one") == foreign_before
+    assert provider.deletions == ["FIX-42"]
+
+
+def test_cleanup_recovery_rejects_foreign_collision_or_incomplete_readback(tmp_path):
+    from tests.e2e.tools.atlassian_fixture_cleanup import JiraFixtureLedger
+    from tests.e2e.tools.atlassian_integration import cleanup_recovery
+    from tests.e2e.tools.test_atlassian_fixture_cleanup import ProviderFixture
+
+    private = tmp_path / "jira-fixture"
+    private.mkdir(mode=0o700)
+    inputs = {"tenant_id": "tenant-one", "owner_id": "owner-one", "run_id": "run-one",
+              "site_id": "site-one", "project_key": "FIX", "operation_id": "create-one"}
+    ledger = JiraFixtureLedger(private / "ledger.json", **inputs)
+    reservation = ledger.reserve()
+    provider = ProviderFixture()
+    provider.add({**reservation, "owner_id": "someone-else"}, "COLLISION-1")
+    provider.add({**reservation, "marker": "unrelated", "owner_id": "someone-else"}, "FOREIGN-1")
+    foreign_before = provider.read_issue("FOREIGN-1", site_id="site-one")
+    blocked = cleanup_recovery(ledger, provider, pending_operations=lambda operation: False,
+                               unrelated_issue_id="FOREIGN-1")
+    assert blocked["status"] == "blocked"
+    assert provider.deletions == [] and provider.read_issue("FOREIGN-1", site_id="site-one") == foreign_before
+    provider.complete = False
+    incomplete = cleanup_recovery(ledger, provider, pending_operations=lambda operation: False,
+                                  unrelated_issue_id="FOREIGN-1")
+    assert incomplete["status"] == "blocked" and incomplete["owned_absent"] is False
+    assert ledger.state()["cleanup_status"] == "pending"
+
+
+def test_cleanup_recovery_cannot_pass_when_final_provider_readback_fails(tmp_path):
+    from tests.e2e.tools.atlassian_fixture_cleanup import JiraFixtureLedger
+    from tests.e2e.tools.atlassian_integration import cleanup_recovery
+    from tests.e2e.tools.test_atlassian_fixture_cleanup import ProviderFixture
+
+    class OutageProvider(ProviderFixture):
+        calls = 0
+
+        def read_issues(self, **kwargs):
+            self.calls += 1
+            if self.calls == 4:
+                raise TimeoutError("final provider readback unavailable")
+            return super().read_issues(**kwargs)
+
+    private = tmp_path / "jira-fixture"
+    private.mkdir(mode=0o700)
+    ledger = JiraFixtureLedger(private / "ledger.json", tenant_id="tenant-one", owner_id="owner-one",
+                               run_id="run-one", site_id="site-one", project_key="FIX", operation_id="create-one")
+    reservation = ledger.reserve()
+    provider = OutageProvider()
+    provider.add(reservation, "FIX-42")
+    provider.add({**reservation, "marker": "unrelated", "owner_id": "someone-else"}, "FOREIGN-1")
+    ledger.confirm_created(provider, "FIX-42")
+    result = cleanup_recovery(ledger, provider, pending_operations=lambda operation: False,
+                              unrelated_issue_id="FOREIGN-1")
+    assert result == {"scenario": "SCN-04", "status": "blocked", "cleanup": "unverified",
+                      "owned_absent": False, "unrelated_unchanged": False}
+    assert provider.deletions == ["FIX-42"]
+    assert cleanup_recovery(ledger, provider, pending_operations=lambda operation: False,
+                            unrelated_issue_id="FOREIGN-1")["status"] == "pass"

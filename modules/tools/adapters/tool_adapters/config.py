@@ -8,10 +8,10 @@ from typing import Literal
 from adp_tools.adapter_contracts import AdapterRelease, WireModel
 from pydantic import Field, model_validator
 
-from tool_adapters.atlassian import READ_TOOLS
+from tool_adapters.atlassian import READ_TOOLS, WRITE_TOOLS
 from tool_adapters.atlassian_observe import canonical
 
-MAX_CONFIGURATION_BYTES = 4 * 256 * 1024 + 64 * 1024
+MAX_CONFIGURATION_BYTES = 8 * 256 * 1024 + 64 * 1024
 
 
 class ObservationConfiguration(WireModel):
@@ -28,8 +28,12 @@ class ObservationConfiguration(WireModel):
     subject_schema_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     sites_schema_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     gateway_role_arn: str | None = Field(default=None, pattern=r"^arn:aws:iam::[0-9]{12}:role/[A-Za-z0-9/+=,.@_-]+$")
+    reconciler_role_arn: str | None = Field(default=None, pattern=r"^arn:aws:iam::[0-9]{12}:role/[A-Za-z0-9/+=,.@_-]+$")
     read_schemas_sha256: dict[str, str] | None = None
     read_schemas: dict[str, dict] | None = None
+    write_enabled: bool = False
+    write_schemas_sha256: dict[str, str] | None = None
+    write_schemas: dict[str, dict] | None = None
 
 
 class AdapterConfiguration(WireModel):
@@ -59,6 +63,26 @@ class AdapterConfiguration(WireModel):
                 )
             ):
                 raise ValueError("unverified read configuration")
+        if settings and (
+            settings.write_enabled or settings.write_schemas is not None or settings.write_schemas_sha256 is not None
+        ):
+            if (
+                not settings.write_enabled
+                or settings.read_schemas is None
+                or settings.gateway_role_arn is None
+                or not isinstance(settings.write_schemas, dict)
+                or not isinstance(settings.write_schemas_sha256, dict)
+                or set(settings.write_schemas) != set(WRITE_TOOLS)
+                or set(settings.write_schemas_sha256) != set(WRITE_TOOLS)
+                or any(
+                    not isinstance(schema, dict)
+                    or schema.get("type") != "object"
+                    or not isinstance(schema.get("properties"), dict)
+                    or hashlib.sha256(canonical(schema)).hexdigest() != settings.write_schemas_sha256[alias]
+                    for alias, schema in settings.write_schemas.items()
+                )
+            ):
+                raise ValueError("unverified write configuration")
         return self
 
 

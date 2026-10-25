@@ -46,6 +46,10 @@ spec:
                   value: __TOOLS_RECONCILER_SIGNING_KEY_ARN__
                 - name: ADP_TOOLS_NATIVE_CLEANUP_URL
                   value: __TOOLS_NATIVE_CLEANUP_URL__
+                - name: ADP_TOOLS_OUTCOME_REPAIR_URL
+                  value: __TOOLS_OUTCOME_REPAIR_URL__
+                - name: ADP_TOOLS_ATLASSIAN_READBACK_URL
+                  value: __TOOLS_ATLASSIAN_READBACK_URL__
                 - name: ADP_TOOLS_CLEANUP_BATCH_SIZE
                   value: "50"
               resources:

@@ -139,7 +139,7 @@ def target_binding(gateway_id: str, target: dict, gateway: dict, *, metadata_onl
 
 
 def validate_tools(tools: list, *, namespace=None) -> list:
-    max_bytes = 4 * MAX_BYTES + 8192 if namespace == "atlassian" else MAX_BYTES
+    max_bytes = 8 * MAX_BYTES + 8192 if namespace == "atlassian" else MAX_BYTES
     if not isinstance(tools, list) or not tools or len(tools) > MAX_TOOLS or len(canonical(tools)) > max_bytes:
         raise ValueError("dynamic schema list unavailable")
     names = set()
@@ -260,9 +260,17 @@ def read_catalogue(gateway_id: str, target: dict, gateway: dict) -> list | None:
                 binding["target_name"] != "atlassian"
                 or type(record.get("tool_digests")) is not dict
                 or type(record.get("tool_order")) is not list
-                or len(record["tool_order"]) != 4
+                or len(record["tool_order"]) != (8 if os.environ.get("ADP_TOOLS_ATLASSIAN_WRITES_ENABLED") == "true" else 4)
                 or set(record["tool_order"]) != set(record["tool_digests"])
-                or set(record["tool_digests"]) != {"search_jira", "get_jira_issue", "search_confluence", "get_confluence_page"}
+                or set(record["tool_digests"])
+                != (
+                    {"search_jira", "get_jira_issue", "search_confluence", "get_confluence_page"}
+                    | (
+                        {"create_jira_issue", "update_jira_issue", "comment_jira_issue", "transition_jira_issue"}
+                        if os.environ.get("ADP_TOOLS_ATLASSIAN_WRITES_ENABLED") == "true"
+                        else set()
+                    )
+                )
             ):
                 return None
             tools = []
@@ -284,12 +292,12 @@ def read_catalogue(gateway_id: str, target: dict, gateway: dict) -> list | None:
         if record.get("tools_sha256") != digest:
             return None
         if binding["target_name"] == "atlassian":
-            expected = os.environ.get("ADP_TOOLS_ATLASSIAN_READS_SHA256", "")
-            if (
-                not re.fullmatch(r"[a-f0-9]{64}", expected)
-                or digest != expected
-                or {tool["name"] for tool in tools} != {"search_jira", "get_jira_issue", "search_confluence", "get_confluence_page"}
-            ):
+            writes = os.environ.get("ADP_TOOLS_ATLASSIAN_WRITES_ENABLED") == "true"
+            expected = os.environ.get("ADP_TOOLS_ATLASSIAN_WRITES_SHA256" if writes else "ADP_TOOLS_ATLASSIAN_READS_SHA256", "")
+            names = {"search_jira", "get_jira_issue", "search_confluence", "get_confluence_page"}
+            if writes:
+                names.update({"create_jira_issue", "update_jira_issue", "comment_jira_issue", "transition_jira_issue"})
+            if not re.fullmatch(r"[a-f0-9]{64}", expected) or digest != expected or {tool["name"] for tool in tools} != names:
                 return None
         return tools
     except (BotoCoreError, ClientError, ValueError, KeyError, TypeError, OverflowError, AttributeError):

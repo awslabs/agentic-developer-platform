@@ -1,6 +1,7 @@
 """Owner-bound Identity consent and metadata for the separate Atlassian MCP connection."""
 
 import hashlib
+import os
 import secrets
 from datetime import UTC, datetime, timedelta
 from typing import Literal
@@ -36,6 +37,16 @@ SCOPES = (
     "search:confluence:agent-interface",
     "offline_access",
 )
+WRITE_SCOPES = (*SCOPES, "write:jira:agent-interface")
+
+
+def writes_available():
+    return (
+        os.environ.get("ADP_TOOLS_ATLASSIAN_WRITES_ENABLED") == "true"
+        and len(os.environ.get("ADP_TOOLS_ATLASSIAN_WRITES_SHA256", "")) == 64
+        and all(character in "0123456789abcdef" for character in os.environ["ADP_TOOLS_ATLASSIAN_WRITES_SHA256"])
+    )
+
 
 router = APIRouter(prefix="/auth/connections/atlassian-mcp", tags=["connections"])
 
@@ -123,8 +134,11 @@ async def start_connection(
         raise HTTPException(409, detail={"error": "connection_changed"})
     if not existing and body.reconnect_revision is not None:
         raise HTTPException(409, detail={"error": "connection_changed"})
-    if body.capability_set == "jira-writes":
+    if body.capability_set == "jira-writes" and (
+        not writes_available() or existing is None or previous is None or previous.selected_site_id is None or existing.agent_consent is not True
+    ):
         raise HTTPException(503, detail={"error": "write_consent_unavailable"})
+    requested_scopes = WRITE_SCOPES if body.capability_set == "jira-writes" else SCOPES
     state = secrets.token_urlsafe(32)
     workload = f"{setup.settings.oauth_workload_name.removesuffix('-oauth-user')}-atlassian-mcp-oauth-user"
     provider = f"{setup.settings.oauth_workload_name.removesuffix('-oauth-user')}-atlassian-mcp-user"
@@ -134,7 +148,7 @@ async def start_connection(
             identity.get_resource_oauth2_token,
             workloadIdentityToken=user_token["workloadAccessToken"],
             resourceCredentialProviderName=provider,
-            scopes=list(SCOPES),
+            scopes=list(requested_scopes),
             resources=["https://mcp.atlassian.com/v2/mcp"],
             oauth2Flow="USER_FEDERATION",
             forceAuthentication=True,
@@ -166,7 +180,7 @@ async def start_connection(
         user_id=caller.user_id,
         provider=SERVICE,
         session_uri=response["sessionUri"],
-        requested_scopes=list(SCOPES),
+        requested_scopes=list(requested_scopes),
         connection_snapshot={
             "credential_sha256": credential_digest(existing) if existing else None,
             "binding_revision": previous.revision if previous else None,
@@ -217,7 +231,9 @@ async def complete_connection(
         or attempt.superseded_at is not None
         or attempt.expires_at.replace(tzinfo=UTC) <= datetime.now(UTC)
         or not secrets.compare_digest(attempt.session_uri, body.session_uri)
-        or attempt.requested_scopes != list(SCOPES)
+        or attempt.requested_scopes not in (list(SCOPES), list(WRITE_SCOPES))
+        or attempt.requested_scopes == list(WRITE_SCOPES)
+        and not writes_available()
         or not isinstance(attempt.connection_snapshot, dict)
         or attempt.connection_snapshot.get("config_revision") != plan["metadata_sha256"]
     ):
@@ -289,8 +305,13 @@ async def complete_connection(
         or len({site.site_id for site in observation.sites}) != len(observation.sites)
         or any(not site.site_id or len(site.site_id) > 512 for site in observation.sites)
         or any(not set(site.scopes) <= set(observation.granted_scopes) for site in observation.sites)
-        or not {"read:me", "read:account"} <= set(observation.granted_scopes) <= set(SCOPES)
-        or not any(scope in SCOPES and scope.endswith(":agent-interface") for site in observation.sites for scope in site.scopes)
+        or not {"read:me", "read:account"} <= set(observation.granted_scopes) <= set(attempt.requested_scopes)
+        or not any(scope in attempt.requested_scopes and scope.endswith(":agent-interface") for site in observation.sites for scope in site.scopes)
+        or attempt.requested_scopes == list(WRITE_SCOPES)
+        and (
+            "write:jira:agent-interface" not in observation.granted_scopes
+            or not any("write:jira:agent-interface" in site.scopes for site in observation.sites)
+        )
         or previous is not None
         and previous.provider_account_id != observation.provider_user_id
     ):
@@ -305,7 +326,7 @@ async def complete_connection(
         provider="agentcore-identity",
         label="Atlassian MCP OAuth",
         secret_arn=f"agentcore-identity:{workload}:{SERVICE}",
-        scopes={"oauth_scopes": list(SCOPES)},
+        scopes={"oauth_scopes": list(attempt.requested_scopes)},
         strict=True,
         agent_consent=True,
     )
@@ -373,7 +394,9 @@ async def select_site(
     if (
         site is None
         or not isinstance(site.get("scopes"), list)
-        or not any(scope in SCOPES and scope.endswith(":agent-interface") and scope in granted and scope in requested for scope in site["scopes"])
+        or not any(
+            scope in WRITE_SCOPES and scope.endswith(":agent-interface") and scope in granted and scope in requested for scope in site["scopes"]
+        )
     ):
         raise HTTPException(403, detail={"error": "site_not_observed"})
     binding.selected_site_id = body.site_id

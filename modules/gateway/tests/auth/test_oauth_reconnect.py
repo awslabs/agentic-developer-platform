@@ -1,5 +1,6 @@
 """Reconnect requires a fresh explicit consent attempt and preserves old authority on failure."""
 
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -9,6 +10,7 @@ from sqlalchemy import select
 
 from src.auth import atlassian_mcp_routes
 from src.internal import jira_provider
+from src.internal.github_oauth import credential_digest
 from src.shared.identity.oauth_setup import get_oauth_setup
 from src.shared.models.vault import OAuthConnectionAttempt, OAuthConnectionBinding, UserCredential
 from tests.auth import test_connections_routes as connection_fixtures
@@ -84,6 +86,117 @@ async def test_atlassian_mcp_reconnect_fences_lost_completion_and_preserves_newe
     assert binding.provider_account_id == "subject-alice" and binding.revision == current.json()["revision"]
     assert client.post("/auth/connections/atlassian-mcp/complete", json=first_callback).status_code == 403
     assert identity.complete_resource_token_auth.call_count == 2
+
+
+@pytest.mark.asyncio
+async def test_jira_write_escalation_requires_fresh_owner_consent_and_observed_site_grant(api, session, monkeypatch):
+    from tests.auth.test_connections_routes import caller
+
+    client, app, identity = api
+    setup = SimpleNamespace(
+        settings=SimpleNamespace(oauth_workload_name="adp-tools-dev-oauth-user", atlassian_identity_compatibility_verified=True),
+        secret_store=object(),
+        atlassian_mcp_status=lambda **kwargs: {"status": "ready"},
+    )
+    app.dependency_overrides[get_oauth_setup] = lambda: setup
+    monkeypatch.setattr(atlassian_mcp_routes, "read_tenant_policy_observation", AsyncMock(return_value="allowed"))
+    monkeypatch.setattr(
+        atlassian_mcp_routes,
+        "atlassian_mcp_config",
+        lambda *_: {
+            "return_url": "https://example.test/api/auth/connections/atlassian-mcp/return",
+            "metadata_sha256": "a" * 64,
+        },
+    )
+    identity.get_resource_oauth2_token.return_value = {
+        "sessionStatus": "IN_PROGRESS",
+        "authorizationUrl": "https://example.test/authorize",
+        "sessionUri": "opaque-session",
+    }
+    credential = UserCredential(
+        id="00000000-0000-4000-8000-000000000030",
+        org_id="org-acme",
+        user_id="user-alice",
+        service="atlassian-mcp",
+        credential_type="oauth_token",
+        provider="agentcore-identity",
+        label="Atlassian MCP OAuth",
+        secret_arn="agentcore-identity:adp-tools-dev-atlassian-mcp-oauth-user:atlassian-mcp",
+        scopes={"oauth_scopes": list(atlassian_mcp_routes.SCOPES)},
+        strict=True,
+        agent_consent=True,
+    )
+    binding = OAuthConnectionBinding(
+        credential_id=credential.id,
+        org_id="org-acme",
+        user_id="user-alice",
+        provider="atlassian-mcp",
+        revision="revision-one",
+        credential_digest=credential_digest(credential),
+        provider_account_id="subject-alice",
+        observed_scopes=list(atlassian_mcp_routes.SCOPES),
+        observed_resources=[{"site_id": "site-one", "scopes": ["read:jira:agent-interface"]}],
+        selected_site_id="site-one",
+        verified_at=datetime.now(UTC),
+    )
+    session.add_all([credential, binding])
+    await session.commit()
+    request = {"capability_set": "jira-writes", "reconnect_revision": "revision-one"}
+    assert client.post("/auth/connections/atlassian-mcp/start", json=request).status_code == 503
+    monkeypatch.setenv("ADP_TOOLS_ATLASSIAN_WRITES_ENABLED", "true")
+    monkeypatch.setenv("ADP_TOOLS_ATLASSIAN_WRITES_SHA256", "b" * 64)
+    assert client.post("/auth/connections/atlassian-mcp/start", json={**request, "reconnect_revision": "other"}).status_code == 409
+    app.dependency_overrides[connection_fixtures.get_current_user_context] = lambda: caller(user_id="user-bob")
+    assert client.post("/auth/connections/atlassian-mcp/start", json=request).status_code == 409
+    app.dependency_overrides[connection_fixtures.get_current_user_context] = lambda: caller()
+    started = client.post("/auth/connections/atlassian-mcp/start", json=request)
+    assert started.status_code == 200, started.text
+    assert identity.get_resource_oauth2_token.call_args.kwargs["scopes"] == list(atlassian_mcp_routes.WRITE_SCOPES)
+    attempt = await session.get(OAuthConnectionAttempt, started.json()["attempt_id"])
+    assert attempt.requested_scopes == list(atlassian_mcp_routes.WRITE_SCOPES)
+    callback = {"state": started.json()["state"], "session_uri": started.json()["session_uri"]}
+
+    async def observe(*, attempt, user_id, tenant_id):
+        assert (user_id, tenant_id) == ("user-alice", "org-acme")
+        return SimpleNamespace(
+            attempt_id=attempt.state_digest,
+            config_revision="a" * 64,
+            purpose="connection_observe",
+            provider_user_id="subject-alice",
+            sites=(SimpleNamespace(site_id="site-one", scopes=("read:jira:agent-interface",)),),
+            granted_scopes=atlassian_mcp_routes.SCOPES,
+        )
+
+    monkeypatch.setattr(atlassian_mcp_routes, "observe_connection", observe)
+    refused = client.post("/auth/connections/atlassian-mcp/complete", json=callback)
+    assert refused.status_code == 403, refused.text
+    await session.refresh(credential)
+    assert credential.scopes == {"oauth_scopes": list(atlassian_mcp_routes.SCOPES)}
+    await session.refresh(binding)
+    assert binding.revision == "revision-one"
+
+    async def observed_write(*, attempt, user_id, tenant_id):
+        result = await observe(attempt=attempt, user_id=user_id, tenant_id=tenant_id)
+        result.sites = (
+            SimpleNamespace(
+                site_id="site-one",
+                scopes=(
+                    "read:jira:agent-interface",
+                    "write:jira:agent-interface",
+                ),
+            ),
+        )
+        result.granted_scopes = atlassian_mcp_routes.WRITE_SCOPES
+        return result
+
+    monkeypatch.setattr(atlassian_mcp_routes, "observe_connection", observed_write)
+    completed = client.post("/auth/connections/atlassian-mcp/complete", json=callback)
+    assert completed.status_code == 201, completed.text
+    await session.refresh(credential)
+    await session.refresh(binding)
+    assert credential.scopes == {"oauth_scopes": list(atlassian_mcp_routes.WRITE_SCOPES)}
+    assert binding.revision != "revision-one"
+    assert "write:jira:agent-interface" in binding.observed_resources[0]["scopes"]
 
 
 @pytest.mark.asyncio

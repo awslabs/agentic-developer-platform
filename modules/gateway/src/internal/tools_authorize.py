@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
@@ -320,9 +322,34 @@ async def native_dispatch(body: NativeDispatchBody, request: Request, db: AsyncS
     return JSONResponse(reply, headers={"Cache-Control": "no-store", "Pragma": "no-cache"})
 
 
+class JiraWriteRepairBody(ToolOutcomeBody):
+    model_config = ConfigDict(extra="forbid")
+    tool: Literal[
+        "atlassian___create_jira_issue", "atlassian___update_jira_issue", "atlassian___comment_jira_issue", "atlassian___transition_jira_issue"
+    ]
+    operation_id: str = Field(pattern=r"^OP#[^#]+#[^#]+#atlassian___[a-z_]+#[0-9a-f-]{36}$")
+    payload_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    backend_generation: int = Field(ge=1)
+
+
+@router.post("/tools/outcome-repair")
+async def tools_outcome_repair(body: JiraWriteRepairBody, request: Request):
+    role = os.environ.get("ADP_TOOLS_RECONCILER_ROLE_ARN", "")
+    verified = parse_assumed_role_arn(verified_caller_identity(request, settings=get_settings()) or "")
+    if not role or verified != role:
+        raise HTTPException(403, "tools reconciler identity required")
+    if body.operation_id != f"OP#{body.tenant_id}#{body.user_id}#{body.tool}#{body.request_id}":
+        raise HTTPException(403, "original Jira operation required")
+    return await _record_tools_outcome(body)
+
+
 @router.post("/tools/outcome")
 async def tools_outcome(body: ToolOutcomeBody, request: Request):
     require_facade(request)
+    return await _record_tools_outcome(body)
+
+
+async def _record_tools_outcome(body: ToolOutcomeBody):
     table_name = os.environ.get("WEBHOOK_EVENTS_TABLE")
     if not table_name:
         raise HTTPException(503, "tool activity unavailable")
@@ -518,6 +545,12 @@ async def tools_authorize(
 
     async def eligible(tool):
         permission = tool.replace("___", ".", 1)
+        if (
+            tool.startswith("atlassian___")
+            and tool.split("___", 1)[1] in {"create_jira_issue", "update_jira_issue", "comment_jira_issue", "transition_jira_issue"}
+            and permission not in (stored_policy or {}).get("consented_tools", [])
+        ):
+            return None, "tool_not_consented"
         if permission in {"credentials.assume_role", "credentials.materialize"}:
             return None, "private_delivery_unavailable"
         if is_platform_tool(permission):
@@ -595,6 +628,8 @@ async def tools_authorize(
         from src.internal.tool_adapter_authority import current_atlassian_read
 
         aliases = ("search_jira", "get_jira_issue", "search_confluence", "get_confluence_page")
+        if os.environ.get("ADP_TOOLS_ATLASSIAN_WRITES_ENABLED") == "true":
+            aliases += ("create_jira_issue", "update_jira_issue", "comment_jira_issue", "transition_jira_issue")
         for operation in aliases if body.action == "list" else (body.tool.split("___", 1)[1],):
             try:
                 selected, scopes = await current_atlassian_read(
@@ -651,6 +686,12 @@ async def tools_authorize(
     if body.action == "call":
         from src.internal.tools_knowledge_memory import MEMORY_TOOLS, validate_arguments
 
+        if (
+            body.tool.startswith("atlassian___")
+            and body.tool.split("___", 1)[1] in {"create_jira_issue", "update_jira_issue", "comment_jira_issue", "transition_jira_issue"}
+            and body.request_id is None
+        ):
+            raise HTTPException(422, "Jira write operation id required")
         if body.tool in MEMORY_TOOLS:
             if not (bearer or host):
                 raise HTTPException(403, "knowledge memory human admission required")
@@ -831,6 +872,25 @@ async def tools_authorize(
     }
     if body.tool == "jira___get_issue":
         decision["jira_connection"] = jira_connection
+    if (
+        body.action == "call"
+        and body.tool.startswith("atlassian___")
+        and body.tool.split("___", 1)[1] in {"create_jira_issue", "update_jira_issue", "comment_jira_issue", "transition_jira_issue"}
+    ):
+        decision["atlassian_approval"] = {
+            "tool": body.tool,
+            "request_id": str(body.request_id),
+            "payload_sha256": hashlib.sha256(
+                json.dumps(
+                    body.arguments,
+                    sort_keys=True,
+                    separators=(",", ":"),
+                    ensure_ascii=False,
+                ).encode()
+            ).hexdigest(),
+            "policy_revision": effective.revision,
+            "consent_source": "explicit",
+        }
     if body.action == "list":
         decision["tools"] = listing
         decision["dynamic_catalogue_unavailable"] = any(

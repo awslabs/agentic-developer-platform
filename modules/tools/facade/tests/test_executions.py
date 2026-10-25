@@ -1,3 +1,4 @@
+import hashlib
 import json
 from concurrent.futures import ThreadPoolExecutor
 from threading import Lock
@@ -9,6 +10,7 @@ import pytest
 from botocore.exceptions import ClientError
 from fastapi import HTTPException
 
+from tools_facade.encoding import canonical
 from tools_facade.executions import ADMISSION_KEY, ExecutionStore
 
 
@@ -78,6 +80,59 @@ def test_unavailable_store_and_expired_run_never_admit(monkeypatch):
 REQUEST = UUID("00000000-0000-4000-8000-000000000099")
 TOOL = "websearch___search"
 ARGUMENTS = {"query": "site:example.org"}
+
+
+def test_jira_write_journal_records_original_binding_before_dispatch_and_never_reclaims(monkeypatch):
+    release = {"contract_version": "1.0", "source_revision": "a" * 40, "image_digest": "sha256:" + "b" * 64,
+               "group": "tool-connectors", "group_generation": 1, "backend_generation": 1}
+    monkeypatch.setenv("ADP_TOOL_ADAPTER_RELEASE", json.dumps(release))
+    original = decision()
+    original.atlassian_connection = {"id": "connection-one", "revision": "revision-one", "site_id": "site-one"}
+    original.connection_id = "connection-one"
+    tool = "atlassian___create_jira_issue"
+    arguments = {"cloudId": "site-one", "fields": {"summary": "run-owned"}}
+    original.atlassian_approval = {
+        "tool": tool, "request_id": str(REQUEST),
+        "payload_sha256": hashlib.sha256(canonical(arguments)).hexdigest(),
+        "policy_revision": 1, "consent_source": "explicit",
+    }
+    store = ExecutionStore(clock=lambda: 1000)
+    key, item, created = store.claim(None, REQUEST, tool, arguments, original)
+    assert created is True
+    assert json.loads(item["atlassian_binding"]["S"]) == {
+        "connection": original.atlassian_connection, "release": release, "approval": original.atlassian_approval,
+        "readback_locator": None,
+    }
+    store.dispatched(key)
+    restarted = ExecutionStore(clock=lambda: 1001)
+    _, prior, created = restarted.claim(None, REQUEST, tool, arguments, original)
+    assert not created and prior["status"]["S"] == "unknown"
+    with pytest.raises(HTTPException) as conflict:
+        restarted.claim(None, REQUEST, tool, {**arguments, "fields": {"summary": "changed"}}, original)
+    assert conflict.value.status_code == 409
+    confirmed = store.confirmed(key, {"result": {"structuredContent": {"id": "JIRA-42"}}})
+    receipt = restarted.receipt(confirmed)
+    assert receipt["result"]["result"]["structuredContent"]["id"] == "JIRA-42"
+    assert receipt["site_id"] == "site-one" and receipt["backend_generation"] == 1
+    assert receipt["operation_id"] == key and receipt["tool"] == tool
+    assert receipt["payload_sha256"] == item["request_digest"]["S"]
+
+
+def test_jira_write_journal_requires_original_site_and_release(monkeypatch):
+    original = decision()
+    original.atlassian_connection = {"id": "connection-one", "revision": "revision-one", "site_id": "site-one"}
+    original.connection_id = "connection-one"
+    original.atlassian_approval = {
+        "tool": "atlassian___create_jira_issue", "request_id": str(REQUEST),
+        "payload_sha256": hashlib.sha256(canonical({"cloudId": "site-other"})).hexdigest(),
+        "policy_revision": 1, "consent_source": "explicit",
+    }
+    monkeypatch.setenv("ADP_TOOL_ADAPTER_RELEASE", "{}")
+    with pytest.raises(HTTPException) as denied:
+        ExecutionStore(clock=lambda: 1000).claim(
+            None, REQUEST, "atlassian___create_jira_issue", {"cloudId": "site-other"}, original,
+        )
+    assert denied.value.status_code == 403
 
 
 @pytest.mark.parametrize("family,arguments,ttl", [(TOOL, ARGUMENTS, None),
@@ -729,3 +784,57 @@ def test_start_on_existing_execution_uses_remaining_root_deadline():
             UUID("00000000-0000-4000-8000-000000000080"), "browser___start",
             {"url": "https://example.net"}, decision(), ttl_seconds=300)
     assert changed.value.status_code == 422
+
+@pytest.mark.parametrize("alias", ["create_jira_issue", "update_jira_issue",
+                                   "comment_jira_issue", "transition_jira_issue"])
+def test_jira_write_report_survives_restart_and_changed_payload_cannot_redispatch(monkeypatch, alias):
+    release = {"contract_version": "1.0", "source_revision": "a" * 40, "image_digest": "sha256:" + "b" * 64,
+               "group": "tool-connectors", "group_generation": 1, "backend_generation": 1}
+    monkeypatch.setenv("ADP_TOOL_ADAPTER_RELEASE", json.dumps(release))
+    owner = decision(run="run-one", pod="pod-one", expiry=3000)
+    owner.atlassian_connection = {"id": "connection-one", "revision": "revision-one", "site_id": "site-one"}
+    owner.connection_id = "connection-one"
+    tool = "atlassian___" + alias
+    arguments = {"cloudId": "site-one", "fields": {"summary": "owned"}}
+    owner.atlassian_approval = {"tool": tool, "request_id": str(REQUEST),
+                                "payload_sha256": hashlib.sha256(canonical(arguments)).hexdigest(),
+                                "policy_revision": 1, "consent_source": "explicit"}
+    store = ExecutionStore(clock=lambda: 1000)
+    key, claimed, created = store.claim(None, REQUEST, tool, arguments, owner)
+    assert created and claimed["dispatch_intent"]["S"] == "claimed"
+    assert store.due_write_reports() == []
+    store.dispatched(key)
+    restarted = ExecutionStore(clock=lambda: 1001)
+    unknown = restarted.due_write_reports()[0]
+    assert unknown["execution_id"]["S"] == key
+    assert restarted.receipt(unknown)["report_status"] == "pending"
+    assert restarted.receipt(unknown)["status"] == "unknown"
+    assert restarted.claim(None, REQUEST, tool, arguments, owner)[2] is False
+    with pytest.raises(HTTPException) as conflict:
+        restarted.claim(None, REQUEST, tool, {**arguments, "fields": {"summary": "changed"}}, owner)
+    assert conflict.value.status_code == 409
+    with pytest.raises(HTTPException):
+        restarted.dispatched(key)
+    with pytest.raises(HTTPException) as unverified:
+        store.confirmed(key, {"error": {"message": "provider unavailable"}})
+    assert unverified.value.status_code == 503
+    assert store.finish_write_report(unknown, recorded=False)["write_report_status"]["S"] == "pending"
+    assert restarted.due_write_reports() == []
+    restarted.clock = lambda: 1061
+    retry = restarted.due_write_reports()[0]
+    assert retry["status"]["S"] == "unknown"
+    assert restarted.finish_write_report(retry, recorded=True)["write_report_status"]["S"] == "recorded"
+    confirmed = store.confirmed(key, {"result": {"structuredContent": {"id": "JIRA-42"}}})
+    assert confirmed["write_report_status"]["S"] == "pending"
+    root_key = {"execution_id": {"S": confirmed["operation_execution_id"]["S"]}}
+    root = store._client().get_item(TableName=store._table(), Key=root_key)["Item"]
+    assert root["unresolved_operations"]["N"] == "1"
+    assert store.finish_write_report(retry, recorded=True) is None
+    assert restarted.due_write_reports()[0]["status"]["S"] == "confirmed"
+    final = restarted.finish_write_report(confirmed, recorded=True)
+    assert restarted.receipt(final)["report_status"] == "recorded"
+    assert restarted.receipt(final)["backend_generation"] == 1
+    root = store._client().get_item(TableName=store._table(), Key=root_key)["Item"]
+    assert root["unresolved_operations"]["N"] == "0"
+    assert restarted.finish_write_report(confirmed, recorded=True) is None
+    assert restarted.due_write_reports() == []

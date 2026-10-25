@@ -135,6 +135,7 @@ class Decision(BaseModel):
     slack_connection: dict | None = None
     jira_connection: dict | None = None
     atlassian_connection: dict | None = None
+    atlassian_approval: dict | None = None
     run_id: str | None = None
     workload_id: str | None = None
     run_expires_at: int | None = None
@@ -144,6 +145,7 @@ class Decision(BaseModel):
     native_cleanup: NativeCleanupAdmission | None = Field(default=None, repr=False, exclude=True)
     _native_handoff: object = PrivateAttr(default=None)
     _knowledge_memory: dict | None = PrivateAttr(default=None)
+    _atlassian_operation: dict | None = PrivateAttr(default=None)
 
 
 class ToolDescription(BaseModel):
@@ -384,6 +386,21 @@ class AgentCoreClient:
                 "operation_id": str(packet["id"]), "receipt_id": decision.receipt_id,
                 "payload_sha256": claims["arguments_sha256"], "release": release,
             }
+            if connector == "atlassian" and gateway_tool.split("___", 1)[1] in {
+                "create_jira_issue", "update_jira_issue", "comment_jira_issue", "transition_jira_issue"
+            }:
+                operation = decision._atlassian_operation
+                if (not isinstance(operation, dict)
+                        or operation.get("tool") != gateway_tool
+                        or operation.get("payload_sha256") != claims["arguments_sha256"]
+                        or operation.get("connection") != connection
+                        or operation.get("release") != release
+                        or operation.get("receipt_id") != decision.receipt_id
+                        or operation.get("approval") != decision.atlassian_approval
+                        or operation.get("dispatch_intent") != "dispatched"):
+                    raise ValueError("original Jira write dispatch required")
+                claims["atlassian_operation"] = operation
+                claims["atlassian_approval"] = decision.atlassian_approval
         if method == "tools/call" and gateway_tool in MEMORY_TOOLS:
             if (decision.run_id and decision.host_generation is None or decision.native_admission is not None
                     or decision._knowledge_memory is None):
@@ -465,7 +482,7 @@ class AgentCoreClient:
 
 
 def create_app(*, gateway=None, agentcore=None):
-    from tools_facade.executions import SYNCHRONOUS_TOOLS, ExecutionStore
+    from tools_facade.executions import ATLASSIAN_WRITES, SYNCHRONOUS_TOOLS, ExecutionStore
 
     app = FastAPI()
     authorizer = gateway or GatewayAuthorizer()
@@ -806,6 +823,27 @@ def create_app(*, gateway=None, agentcore=None):
         await asyncio.to_thread(executions.dispatched, operation_key)
         operation["dispatch_intent"] = {"S": "dispatched"}
         operation["status"] = {"S": "unknown"}
+        if body.tool in ATLASSIAN_WRITES:
+            operation["write_report_status"] = {"S": "pending"}
+        if body.tool in {
+            "atlassian___create_jira_issue", "atlassian___update_jira_issue",
+            "atlassian___comment_jira_issue", "atlassian___transition_jira_issue",
+        }:
+            try:
+                recorded = json.loads(operation["atlassian_binding"]["S"])
+                decision._atlassian_operation = {
+                    **recorded,
+                    "tool": body.tool,
+                    "operation_id": operation_key,
+                    "execution_id": operation["operation_execution_id"]["S"],
+                    "request_id": operation["request_id"]["S"],
+                    "receipt_id": operation["receipt_id"]["S"],
+                    "payload_sha256": operation["request_digest"]["S"],
+                    "dispatch_intent": "dispatched",
+                }
+            except (KeyError, TypeError, ValueError):
+                await record_operation(operation, executions.receipt(operation), decision)
+                return JSONResponse(status_code=202, content=executions.receipt(operation))
         if body.tool in MEMORY_TOOLS:
             decision._knowledge_memory = {
                 "schema_version": "1.0", "request_id": str(body.request_id),
@@ -919,10 +957,28 @@ def create_app(*, gateway=None, agentcore=None):
                               "confirmed" if receipt["status"] == "confirmed" else "unknown"),
             **({"cleanup_status": receipt["cleanup_status"]} if "cleanup_status" in receipt else {}),
         }
+        write = operation["tool"]["S"] in ATLASSIAN_WRITES
+        if write and operation.get("write_report_status", {}).get("S") != "pending":
+            return
         try:
-            await authorizer.record_outcome(payload)
+            acknowledgement = await authorizer.record_outcome(payload)
+            if write and (not isinstance(acknowledgement, dict) or acknowledgement.get("status") != "recorded"):
+                raise ValueError("Jira write report acknowledgement unavailable")
         except (HTTPException, httpx.HTTPError, BotoCoreError, ValueError, KeyError):
             logging.getLogger(__name__).warning("tool outcome not recorded; owner recovery can retry")
+            if write:
+                try:
+                    await asyncio.to_thread(executions.finish_write_report, operation, recorded=False)
+                except (HTTPException, ValueError):
+                    logging.getLogger(__name__).warning("Jira write report retry remains due")
+        else:
+            if write:
+                try:
+                    recorded = await asyncio.to_thread(executions.finish_write_report, operation, recorded=True)
+                    if recorded is not None:
+                        receipt["report_status"] = "recorded"
+                except (HTTPException, ValueError):
+                    logging.getLogger(__name__).warning("Jira write report acknowledgement remains due")
 
     async def record_original_cleanup(execution_id, tool, decision, cleanup_status):
         if (not isinstance(authorizer, GatewayAuthorizer) or decision.native_admission is not None

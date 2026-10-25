@@ -182,7 +182,9 @@ resource "aws_iam_role_policy" "reconciler_provider" {
   policy = jsonencode({ Version = "2012-10-17", Statement = [
     { Effect = "Allow", Action = "kms:Sign", Resource = aws_kms_key.reconciler[0].arn },
     { Effect = "Allow", Action = "lambda:InvokeFunction", Resource = "arn:aws:lambda:${var.aws_region}:${var.aws_account_id}:function:${local.shared_tools_function_name}" },
-    { Effect = "Allow", Action = "execute-api:Invoke", Resource = "${var.gateway_internal_api_execution_arn}/POST/internal/v1/tools/native-cleanup" }
+    { Effect = "Allow", Action = "execute-api:Invoke", Resource = "${var.gateway_internal_api_execution_arn}/POST/internal/v1/tools/native-cleanup" },
+    { Effect = "Allow", Action = "execute-api:Invoke", Resource = "${var.gateway_internal_api_execution_arn}/POST/internal/v1/tools/outcome-repair" },
+    { Effect = "Allow", Action = "execute-api:Invoke", Resource = "${var.gateway_internal_api_execution_arn}/POST/internal/v1/tools/atlassian/reconcile" }
   ] })
 }
 

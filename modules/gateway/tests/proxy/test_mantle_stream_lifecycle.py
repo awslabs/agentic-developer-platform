@@ -383,21 +383,21 @@ async def test_disconnect_does_not_cancel_usage_settlement(context, payload, sta
         return True
 
     service._log_usage.side_effect = settle
-    async with client:
+    async with asyncio.timeout(10), client:
         result = await open_stream(service, context)
-        if payload == COMPLETED:
-            consumer = asyncio.create_task(anext(result))
-            await asyncio.wait_for(started.wait(), 1)
-        else:
-            assert await anext(result) == payload
-            consumer = asyncio.create_task(result.aclose())
+        consumer = None
         try:
-            await asyncio.wait_for(started.wait(), 1)
+            if payload == COMPLETED:
+                consumer = asyncio.create_task(anext(result))
+            else:
+                assert await anext(result) == payload
+                consumer = asyncio.create_task(result.aclose())
+            await started.wait()
             consumer.cancel()
             with pytest.raises(asyncio.CancelledError):
                 await consumer
             release.set()
-            await asyncio.wait_for(settled.wait(), 1)
+            await settled.wait()
             if payload == COMPLETED:
                 await result.aclose()
             service._log_usage.assert_awaited_once()
@@ -406,9 +406,11 @@ async def test_disconnect_does_not_cancel_usage_settlement(context, payload, sta
             assert stream.closed
         finally:
             release.set()
-            if not consumer.done():
-                consumer.cancel()
+            if consumer is not None:
+                if not consumer.done():
+                    consumer.cancel()
                 await asyncio.gather(consumer, return_exceptions=True)
+            await result.aclose()
 
 
 @pytest.mark.parametrize("newline", [b"\n", b"\r\n", b"\r"])

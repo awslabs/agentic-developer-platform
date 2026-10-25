@@ -22,6 +22,12 @@ STATELESS_READ_TOOLS = frozenset({
     "knowledge___impact", "knowledge___browse", "knowledge___secure",
 })
 SYNCHRONOUS_TOOLS = STATELESS_READ_TOOLS | MEMORY_TOOLS
+ATLASSIAN_WRITES = frozenset({
+    "atlassian___create_jira_issue", "atlassian___update_jira_issue",
+    "atlassian___comment_jira_issue", "atlassian___transition_jira_issue",
+})
+WRITE_REPORT_PARTITION = "atlassian-write-report"
+WRITE_READBACK_PARTITION = "atlassian-write-readback"
 
 
 class ExecutionStore:
@@ -148,6 +154,20 @@ class ExecutionStore:
         digest = hashlib.sha256(canonical(
             {"arguments": arguments, "ttl_seconds": ttl_seconds} if ttl_seconds is not None else arguments
         )).hexdigest()
+        if tool in ATLASSIAN_WRITES:
+            try:
+                existing = self._client().get_item(
+                    TableName=self._table(), Key={"execution_id": {"S": operation_key}}, ConsistentRead=True,
+                ).get("Item")
+            except (ClientError, BotoCoreError):
+                raise HTTPException(503, "tool execution store unavailable") from None
+            if existing:
+                self.admit(UUID(existing["operation_execution_id"]["S"]), tool, decision)
+                if execution_id is not None and existing["operation_execution_id"]["S"] != str(execution_id):
+                    raise HTTPException(404, "not found")
+                if existing.get("request_digest", {}).get("S") != digest:
+                    raise HTTPException(409, "request id payload conflict")
+                return operation_key, existing, False
         if ttl_seconds is not None and execution_id is not None:
             self.admit(execution_id, tool, decision)
             try:
@@ -189,6 +209,37 @@ class ExecutionStore:
             "receipt_id": {"S": decision.receipt_id}, "status": {"S": "pending"},
             "dispatch_intent": {"S": "claimed"}, "retention_ttl": {"N": str(now + 31 * 86400)},
         }
+        if tool in ATLASSIAN_WRITES:
+            connection = decision.atlassian_connection
+            approval = decision.atlassian_approval
+            try:
+                release = json.loads(os.environ["ADP_TOOL_ADAPTER_RELEASE"])
+                if (not isinstance(connection, dict)
+                        or set(connection) != {"id", "revision", "site_id"}
+                        or connection.get("id") != decision.connection_id
+                        or not all(isinstance(value, str) and value for value in connection.values())
+                        or not isinstance(arguments.get("cloudId"), str)
+                        or arguments["cloudId"] != connection["site_id"]
+                        or not isinstance(release, dict)
+                        or not isinstance(approval, dict)
+                        or set(approval) != {
+                            "tool", "request_id", "payload_sha256", "policy_revision", "consent_source"
+                        }
+                        or approval["tool"] != tool
+                        or approval["request_id"] != str(request_id)
+                        or approval["payload_sha256"] != digest
+                        or type(approval["policy_revision"]) is not int
+                        or approval["policy_revision"] < 0
+                        or approval["consent_source"] != "explicit"):
+                    raise ValueError("unbound Jira write")
+            except (KeyError, ValueError, TypeError):
+                raise HTTPException(403, "Jira write authority unavailable") from None
+            locator = arguments.get("issueIdOrKey", arguments.get("issueId"))
+            operation["atlassian_binding"] = {"S": json.dumps({
+                "connection": connection, "release": release, "approval": approval,
+                "readback_locator": {"cloudId": connection["site_id"], "issueIdOrKey": locator}
+                if isinstance(locator, str) and 0 < len(locator) <= 512 else None,
+            })}
         if (tool in MEMORY_TOOLS and native is None
                 and (not decision.run_id or getattr(decision, "host_generation", None) is not None)):
             operation["memory_contract"] = {"S": "host" if decision.run_id else "1"}
@@ -341,6 +392,16 @@ class ExecutionStore:
                                         ConsistentRead=True).get("Item", {})
             require_generic_tool(operation.get("tool", {}).get("S"))
             identifier = operation["operation_execution_id"]["S"]
+            write = operation["tool"]["S"] in ATLASSIAN_WRITES
+            update_expression = "SET #status = :unknown, dispatch_intent = :dispatched"
+            update_values = {":unknown": {"S": "unknown"}, ":pending": {"S": "pending"},
+                             ":dispatched": {"S": "dispatched"}, ":claimed": {"S": "claimed"}}
+            if write:
+                update_expression += (", write_report_status = :report_pending, "
+                                      "cleanup_partition = :report, next_cleanup_at = :now")
+                update_values.update({":report_pending": {"S": "pending"},
+                                      ":report": {"S": WRITE_REPORT_PARTITION},
+                                      ":now": {"N": str(int(self.clock()))}})
             client.transact_write_items(TransactItems=[
                 self._admission_guard(),
                 {"ConditionCheck": {
@@ -352,12 +413,10 @@ class ExecutionStore:
                 }},
                 {"Update": {
                     "TableName": self._table(), "Key": {"execution_id": {"S": operation_key}},
-                    "UpdateExpression": "SET #status = :unknown, dispatch_intent = :dispatched",
+                    "UpdateExpression": update_expression,
                     "ConditionExpression": "#status = :pending AND dispatch_intent = :claimed",
                     "ExpressionAttributeNames": {"#status": "status"},
-                    "ExpressionAttributeValues": {":unknown": {"S": "unknown"}, ":pending": {"S": "pending"},
-                                                   ":dispatched": {"S": "dispatched"},
-                                                   ":claimed": {"S": "claimed"}},
+                    "ExpressionAttributeValues": update_values,
                 }},
             ])
         except KeyError:
@@ -380,6 +439,128 @@ class ExecutionStore:
                         raise HTTPException(403, "tool admission disabled") from None
                 except (ClientError, BotoCoreError):
                     raise HTTPException(503, "tool execution store unavailable") from None
+            raise HTTPException(503, "tool execution store unavailable") from None
+        except BotoCoreError:
+            raise HTTPException(503, "tool execution store unavailable") from None
+
+    def due_write_reports(self, max_records=50):
+        if type(max_records) is not int or not 1 <= max_records <= 50:
+            raise ValueError("report batch must contain 1 to 50 records")
+        now = int(self.clock())
+        try:
+            rows = self._client().query(
+                TableName=self._table(), IndexName="cleanup-due",
+                KeyConditionExpression="cleanup_partition = :report AND next_cleanup_at <= :now",
+                ExpressionAttributeValues={":report": {"S": WRITE_REPORT_PARTITION},
+                                           ":now": {"N": str(now)}},
+                Limit=max_records,
+            )["Items"]
+        except (ClientError, BotoCoreError):
+            raise HTTPException(503, "tool execution store unavailable") from None
+        return [row for row in rows if row.get("tool", {}).get("S") in ATLASSIAN_WRITES
+                and row.get("write_report_status", {}).get("S") == "pending"
+                and row.get("dispatch_intent", {}).get("S") == "dispatched"
+                and row.get("status", {}).get("S") in {"unknown", "confirmed"}]
+
+    def finish_write_report(self, operation, *, recorded):
+        if (operation.get("tool", {}).get("S") not in ATLASSIAN_WRITES
+                or operation.get("write_report_status", {}).get("S") != "pending"
+                or operation.get("status", {}).get("S") not in {"unknown", "confirmed"}):
+            raise ValueError("original pending Jira write report required")
+        values = {":report": {"S": WRITE_REPORT_PARTITION}, ":pending": {"S": "pending"},
+                  ":status": operation["status"]}
+        if recorded:
+            values.update({":now": {"N": str(int(self.clock()))}, ":recorded": {"S": "recorded"}})
+            if operation["status"]["S"] == "unknown":
+                values.update({":readback": {"S": WRITE_READBACK_PARTITION},
+                               ":readback_pending": {"S": "pending"}})
+        else:
+            values[":retry"] = {"N": str(int(self.clock()) + 60)}
+        condition = "cleanup_partition = :report AND write_report_status = :pending AND #status = :status"
+        if operation["status"]["S"] == "confirmed":
+            condition += " AND result_json = :result"
+            values[":result"] = operation["result_json"]
+        try:
+            update = {"TableName": self._table(), "Key": {"execution_id": operation["execution_id"]},
+                      "ConditionExpression": condition,
+                      "UpdateExpression": (
+                          "SET write_report_status = :recorded, write_reported_at = :now, "
+                          "write_readback_status = :readback_pending, cleanup_partition = :readback, "
+                          "next_cleanup_at = :now" if recorded and operation["status"]["S"] == "unknown" else
+                          "SET write_report_status = :recorded, write_reported_at = :now "
+                          "REMOVE cleanup_partition, next_cleanup_at" if recorded else
+                          "SET next_cleanup_at = :retry"),
+                      "ExpressionAttributeNames": {"#status": "status"},
+                      "ExpressionAttributeValues": values}
+            if recorded and operation["status"]["S"] == "confirmed":
+                self._client().transact_write_items(TransactItems=[
+                    {"Update": update},
+                    {"Update": {"TableName": self._table(),
+                                "Key": {"execution_id": operation["operation_execution_id"]},
+                                "UpdateExpression": "ADD unresolved_operations :minus_one",
+                                "ConditionExpression": ("operation_tracking = :tracked AND "
+                                                        "unresolved_operations > :zero"),
+                                "ExpressionAttributeValues": {":minus_one": {"N": "-1"},
+                                                              ":tracked": {"S": "1"}, ":zero": {"N": "0"}}}},
+                ])
+                return self._client().get_item(TableName=self._table(), Key=update["Key"], ConsistentRead=True)["Item"]
+            return self._client().update_item(**update, ReturnValues="ALL_NEW")["Attributes"]
+        except ClientError as exc:
+            if exc.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
+                return None
+            if exc.response.get("Error", {}).get("Code") == "TransactionCanceledException":
+                current = self._client().get_item(TableName=self._table(),
+                                                  Key={"execution_id": operation["execution_id"]},
+                                                  ConsistentRead=True).get("Item", {})
+                if (current.get("write_report_status", {}).get("S") != "pending"
+                        or current.get("status") != operation["status"]):
+                    return None
+            raise HTTPException(503, "tool execution store unavailable") from None
+        except BotoCoreError:
+            raise HTTPException(503, "tool execution store unavailable") from None
+
+    def due_write_readbacks(self, max_records=50):
+        if type(max_records) is not int or not 1 <= max_records <= 50:
+            raise ValueError("readback batch must contain 1 to 50 records")
+        try:
+            rows = self._client().query(
+                TableName=self._table(), IndexName="cleanup-due",
+                KeyConditionExpression="cleanup_partition = :partition AND next_cleanup_at <= :now",
+                ExpressionAttributeValues={":partition": {"S": WRITE_READBACK_PARTITION},
+                                           ":now": {"N": str(int(self.clock()))}}, Limit=max_records,
+            )["Items"]
+        except (ClientError, BotoCoreError):
+            raise HTTPException(503, "tool execution store unavailable") from None
+        return [row for row in rows if row.get("tool", {}).get("S") in ATLASSIAN_WRITES
+                and row.get("write_report_status", {}).get("S") == "recorded"
+                and row.get("write_readback_status", {}).get("S") == "pending"
+                and row.get("dispatch_intent", {}).get("S") == "dispatched"
+                and row.get("status", {}).get("S") == "unknown"]
+
+    def finish_write_readback(self, operation, *, performed):
+        if (operation.get("tool", {}).get("S") not in ATLASSIAN_WRITES
+                or operation.get("write_readback_status", {}).get("S") != "pending"
+                or operation.get("status", {}).get("S") != "unknown"):
+            raise ValueError("original unknown Jira readback required")
+        try:
+            return self._client().update_item(
+                TableName=self._table(), Key={"execution_id": operation["execution_id"]},
+                ConditionExpression=("cleanup_partition = :partition AND next_cleanup_at = :due "
+                                     "AND write_report_status = :recorded AND write_readback_status = :pending "
+                                     "AND #status = :unknown AND receipt_id = :receipt"),
+                UpdateExpression="SET write_readback_evidence = :evidence, next_cleanup_at = :retry",
+                ExpressionAttributeNames={"#status": "status"},
+                ExpressionAttributeValues={
+                    ":partition": {"S": WRITE_READBACK_PARTITION}, ":due": operation["next_cleanup_at"],
+                    ":recorded": {"S": "recorded"}, ":pending": {"S": "pending"},
+                    ":unknown": {"S": "unknown"}, ":receipt": operation["receipt_id"],
+                    ":evidence": {"S": "inconclusive" if performed else "unavailable"},
+                    ":retry": {"N": str(int(self.clock()) + 60)},
+                }, ReturnValues="ALL_NEW",
+            )["Attributes"]
+        except ClientError as exc:
+            if exc.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
+                return None
             raise HTTPException(503, "tool execution store unavailable") from None
         except BotoCoreError:
             raise HTTPException(503, "tool execution store unavailable") from None
@@ -883,6 +1064,11 @@ class ExecutionStore:
             require_generic_tool(operation.get("tool", {}).get("S"))
             tool_result = result.get("result")
             failed = "error" in result or (isinstance(tool_result, dict) and tool_result.get("isError") is True)
+            write = operation.get("tool", {}).get("S") in ATLASSIAN_WRITES
+            if write and (failed or not isinstance(tool_result, dict) or
+                          not isinstance(tool_result.get("structuredContent"), dict) and
+                          not isinstance(tool_result.get("content"), list)):
+                raise HTTPException(503, "Jira write outcome unverified")
             if (operation.get("tool", {}).get("S") in MEMORY_TOOLS and not failed
                     and not completion_matches(operation, result)):
                 raise HTTPException(503, "knowledge memory completion unavailable")
@@ -893,14 +1079,22 @@ class ExecutionStore:
             if (operation.get("tool", {}).get("S") in MEMORY_TOOLS
                     and operation.get("binding") != execution.get("binding")):
                 raise HTTPException(503, "knowledge memory completion unavailable")
+            update_expression = "SET #status = :confirmed, result_status = :outcome, result_json = :result"
+            update_values = {":confirmed": {"S": "confirmed"}, ":unknown": {"S": "unknown"},
+                             ":dispatched": {"S": "dispatched"}, ":outcome": {"S": outcome},
+                             ":result": {"S": json.dumps(result)}}
+            if write:
+                update_expression += (", write_report_status = :report_pending, "
+                                      "cleanup_partition = :report, next_cleanup_at = :now")
+                update_values.update({":report_pending": {"S": "pending"},
+                                      ":report": {"S": WRITE_REPORT_PARTITION},
+                                      ":now": {"N": str(int(self.clock()))}})
             update = {"TableName": self._table(), "Key": {"execution_id": {"S": operation_key}},
-                "UpdateExpression": "SET #status = :confirmed, result_status = :outcome, result_json = :result",
+                "UpdateExpression": update_expression,
                 "ConditionExpression": "#status = :unknown AND dispatch_intent = :dispatched",
                 "ExpressionAttributeNames": {"#status": "status"},
-                "ExpressionAttributeValues": {":confirmed": {"S": "confirmed"}, ":unknown": {"S": "unknown"},
-                                              ":dispatched": {"S": "dispatched"}, ":outcome": {"S": outcome},
-                                              ":result": {"S": json.dumps(result)}}}
-            if outcome == "success" and execution.get("operation_tracking", {}).get("S") == "1":
+                "ExpressionAttributeValues": update_values}
+            if outcome == "success" and not write and execution.get("operation_tracking", {}).get("S") == "1":
                 client.transact_write_items(TransactItems=[
                     {"Update": update},
                     {"Update": {"TableName": self._table(), "Key": {"execution_id": {"S": identifier}},
@@ -1004,6 +1198,16 @@ class ExecutionStore:
             "root_human_id": operation["owner_id"]["S"],
             "status": operation["status"]["S"],
         }
+        if "atlassian_binding" in operation:
+            original = json.loads(operation["atlassian_binding"]["S"])
+            response.update({
+                "operation_id": operation["execution_id"]["S"],
+                "tool": operation["tool"]["S"],
+                "payload_sha256": operation["request_digest"]["S"],
+                "site_id": original["connection"]["site_id"],
+                "backend_generation": original["release"]["backend_generation"],
+                "report_status": operation.get("write_report_status", {}).get("S", "pending"),
+            })
         if response["status"] == "confirmed":
             if private_result(operation):
                 return {**response, "result_status": "restricted", "result_unavailable": PRIVATE_DELIVERY_REQUIRED}

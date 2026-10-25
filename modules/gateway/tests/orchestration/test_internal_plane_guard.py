@@ -70,6 +70,7 @@ INTERNAL_ROUTE_MODULES = (
 EXPECTED_INTERNAL_ROUTES = {
     ("/internal/v1/tools/authorize", "POST"),
     ("/internal/v1/tools/outcome", "POST"),
+    ("/internal/v1/tools/outcome-repair", "POST"),
     # Native tool dispatch and cleanup consume existing owner-approved authority
     # and write bounded dispatch/cleanup claims, tool receipts and budget holds.
     # Their native-test adapters do not read or mutate release-promotion state.

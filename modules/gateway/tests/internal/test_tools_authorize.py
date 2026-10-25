@@ -1982,6 +1982,57 @@ def test_atlassian_named_reads_require_current_owned_site_for_list_and_call(deci
     assert refreshed_listing.json()["tools"] == []
 
 
+def test_jira_write_call_requires_owner_opt_in_and_emits_exact_approval(decision_api, monkeypatch):
+    import hashlib
+
+    from src.internal import tool_adapter_authority
+    from src.internal.tools_dynamic_catalogue import canonical
+
+    client, _, _, policy, budget, _ = decision_api
+    client.app.state.native_test_runtime.store.document = Mock(return_value=None)
+    permission = "atlassian.create_jira_issue"
+    policy.update(consent_mode="default", allowed_tools=[permission], consented_tools=[], tool_max_cost_usd={permission: "0.05"}, revision=7)
+    routes.entitled_tool_names.return_value = {permission: Decimal("0.05")}
+    monkeypatch.setenv("ADP_TOOLS_ATLASSIAN_MEDIATOR_ENABLED", "true")
+    monkeypatch.setenv("ADP_TOOLS_ATLASSIAN_WRITES_ENABLED", "true")
+    monkeypatch.setattr(
+        routes,
+        "gateway_catalogue",
+        lambda: {
+            "tools": [
+                {
+                    "name": "atlassian.create_jira_issue",
+                    "connector": "atlassian",
+                    "description": "Create Jira issue",
+                    "inputSchema": {"type": "object", "properties": {"cloudId": {"type": "string"}}},
+                }
+            ]
+        },
+    )
+    connection = {"id": "connection-one", "revision": "revision-one", "site_id": "site-one"}
+    monkeypatch.setattr(tool_adapter_authority, "current_atlassian_read", AsyncMock(return_value=(connection, ["write:jira:agent-interface"])))
+    request_id = str(uuid4())
+    arguments = {"cloudId": "site-one", "fields": {"summary": "Súmmary"}}
+    body = {"schema_version": "1.0", "tool": "atlassian___create_jira_issue", "request_id": request_id, "arguments": arguments}
+    denied = client.post("/internal/v1/tools/authorize", json=body, headers=HEADERS)
+    assert denied.status_code == 403 and denied.json()["detail"] == "tool_not_consented"
+    budget.assert_not_awaited()
+    policy["consented_tools"] = [permission]
+    admission = SimpleNamespace(receipt_id=str(uuid4()), claim=Mock(return_value=True), finish=Mock())
+    monkeypatch.setattr(routes, "ToolCallAdmission", lambda **kwargs: admission)
+    allowed = client.post("/internal/v1/tools/authorize", json=body, headers=HEADERS)
+    assert allowed.status_code == 200, allowed.text
+    assert allowed.json()["atlassian_approval"] == {
+        "tool": "atlassian___create_jira_issue",
+        "request_id": request_id,
+        "payload_sha256": hashlib.sha256(canonical(arguments)).hexdigest(),
+        "policy_revision": 7,
+        "consent_source": "explicit",
+    }
+    assert allowed.json()["atlassian_connection"] == connection
+    admission.finish.assert_called_once()
+
+
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("dispatch")
 async def test_mixed_catalogue_preserves_owned_legacy_jira_authorization_and_read(decision_api, request, monkeypatch):
@@ -2154,3 +2205,58 @@ async def test_mixed_catalogue_preserves_owned_legacy_jira_authorization_and_rea
         budget.assert_awaited()
     finally:
         tools_catalogue.invalidate_catalogue_cache()
+
+
+@mock_aws
+def test_jira_write_report_repair_requires_reconciler_and_original_receipt(decision_api, monkeypatch):
+    client = decision_api[0]
+    resource = boto3.resource("dynamodb", region_name="us-east-1")
+    resource.create_table(
+        TableName="write-repair-test",
+        BillingMode="PAY_PER_REQUEST",
+        KeySchema=[{"AttributeName": "event_id", "KeyType": "HASH"}, {"AttributeName": "arrived_at", "KeyType": "RANGE"}],
+        AttributeDefinitions=[{"AttributeName": "event_id", "AttributeType": "S"}, {"AttributeName": "arrived_at", "AttributeType": "S"}],
+    )
+    activity = ActivityService(table_name="write-repair-test", dynamodb_resource=resource)
+    receipt_id, request_id, execution_id = str(uuid4()), str(uuid4()), str(uuid4())
+    tool = "atlassian___create_jira_issue"
+    activity.record_tool_call(
+        receipt_id=receipt_id,
+        request_id=request_id,
+        user_id=HUMAN,
+        tenant_id="tenant-one",
+        team_id="team-one",
+        tool=tool,
+        estimated_cost_usd=Decimal("0.05"),
+        run_id="run-one",
+    )
+    monkeypatch.setenv("WEBHOOK_EVENTS_TABLE", "write-repair-test")
+    monkeypatch.setattr(routes, "ActivityService", lambda **kwargs: activity)
+    role = "arn:aws:iam::123456789012:role/tools-reconciler"
+    monkeypatch.setenv("ADP_TOOLS_RECONCILER_ROLE_ARN", role)
+    body = {
+        "schema_version": "1.0",
+        "receipt_id": receipt_id,
+        "tenant_id": "tenant-one",
+        "user_id": HUMAN,
+        "team_id": "team-one",
+        "run_id": "run-one",
+        "tool": tool,
+        "request_id": request_id,
+        "execution_id": execution_id,
+        "result_status": "unknown",
+        "operation_id": f"OP#tenant-one#{HUMAN}#{tool}#{request_id}",
+        "payload_sha256": "a" * 64,
+        "backend_generation": 1,
+    }
+    path = "/internal/v1/tools/outcome-repair"
+    assert client.post(path, json=body).status_code == 403
+    monkeypatch.setattr(routes, "verified_caller_identity", lambda request, settings: "arn:aws:sts::123456789012:assumed-role/tools-reconciler/pod")
+    for changed in ({"user_id": "other"}, {"receipt_id": str(uuid4())}, {"operation_id": "OP#other"}, {"request_id": str(uuid4())}):
+        assert client.post(path, json={**body, **changed}).status_code in {403, 404, 422}
+    assert client.post(path, json=body).json() == {"status": "recorded"}
+    assert client.post(path, json={**body, "result_status": "confirmed"}).status_code == 200
+    assert activity._table.scan()["Items"][0]["result_status"] == "confirmed"
+    assert client.post(path, json={**body, "tool": "jira___delete_issue"}).status_code == 422
+    monkeypatch.setattr(routes, "verified_caller_identity", lambda request, settings: None)
+    assert client.post(path, json=body).status_code == 403

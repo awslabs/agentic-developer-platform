@@ -82,7 +82,8 @@ run "shared_tools_verification_is_only_added_by_bootstrap_after_publication" {
       jsondecode(aws_kms_key.reconciler[0].policy).Statement[1].Principal.AWS == "arn:aws:iam::123456789012:role/adp-dev-role-tools-reconciler" &&
       jsondecode(aws_kms_key.reconciler[0].policy).Statement[2].Principal.AWS == data.aws_lambda_function.shared_tools[0].role &&
       jsondecode(aws_iam_role_policy.reconciler_provider[0].policy).Statement[0].Resource == aws_kms_key.reconciler[0].arn &&
-      jsondecode(aws_iam_role_policy.reconciler_provider[0].policy).Statement[1].Resource == "arn:aws:lambda:us-east-1:123456789012:function:adp-dev-shared-tools-shared"
+      jsondecode(aws_iam_role_policy.reconciler_provider[0].policy).Statement[1].Resource == "arn:aws:lambda:us-east-1:123456789012:function:adp-dev-shared-tools-shared" &&
+      jsondecode(aws_iam_role_policy.reconciler_provider[0].policy).Statement[3].Resource == "${var.gateway_internal_api_execution_arn}/POST/internal/v1/tools/outcome-repair"
     )
     error_message = "Only bootstrap grants the reviewed shared target verification key after real publication."
   }

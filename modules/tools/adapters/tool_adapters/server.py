@@ -12,7 +12,7 @@ from adp_tools.adapter_contracts import ObserveRequest, contract_metadata
 from fastapi import FastAPI, Request
 from starlette.responses import JSONResponse
 
-from tool_adapters.atlassian_route import atlassian_mcp
+from tool_adapters.atlassian_route import ReadbackRequest, atlassian_mcp, reconcile_readback
 from tool_adapters.config import AdapterConfiguration, ConfigurationError, load_configuration
 from tool_adapters.legacy_route import legacy_mcp
 from tool_adapters.observation import observe
@@ -72,6 +72,12 @@ def create_app(configuration: AdapterConfiguration | None = None, *, source_revi
             @app.post("/internal/v1/tools/atlassian/mcp")
             async def reads_route(request: Request):
                 return await atlassian_mcp(request, configuration)
+
+            if configuration.observation.write_enabled and configuration.observation.reconciler_role_arn:
+
+                @app.post("/internal/v1/tools/atlassian/reconcile")
+                async def reconciliation_route(body: ReadbackRequest, request: Request):
+                    return await reconcile_readback(request, body, configuration)
 
     @app.api_route("/internal/{path:path}", methods=["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"])
     async def refused(path: str):
