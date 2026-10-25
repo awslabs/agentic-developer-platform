@@ -20,34 +20,55 @@ def test_file_plan_round_trip_and_legacy_hash_compatibility():
     explicit = {**baseline, "nodes": [{**node, "file_groups": []} for node in baseline["nodes"]]}
     assert plan_hash(LoopProposal.model_validate(explicit)) == plan_hash(proposal)
 
-    baseline["nodes"][0]["file_groups"] = [{
-        "group": "API and storage", "purpose": "Persist configuration",
-        "create": ["modules/service/api.py"], "modify": ["modules/gateway/src/app.py"],
-        "modify_after": [{"path": "modules/service/models.py", "created_by": "SA02"}],
-    }]
+    baseline["nodes"][0]["file_groups"] = [
+        {
+            "group": "API and storage",
+            "purpose": "Persist configuration",
+            "create": ["modules/service/api.py"],
+            "modify": ["modules/gateway/src/app.py"],
+            "modify_after": [{"path": "modules/service/models.py", "created_by": "SA02"}],
+        }
+    ]
     annotated = LoopProposal.model_validate(baseline)
     assert annotated.model_dump(mode="json") == baseline
     assert plan_hash(annotated) != plan_hash(proposal)
 
 
-@pytest.mark.parametrize("path", [
-    "/etc/passwd", "../file.py", "a/../file.py", "a//b", "./a", "a/", "a\\b", "a/*.py", "https://host/a", "a\nb", " a", "a" * 513,
-])
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/etc/passwd",
+        "../file.py",
+        "a/../file.py",
+        "a//b",
+        "./a",
+        "a/",
+        "a\\b",
+        "a/*.py",
+        "https://host/a",
+        "a\nb",
+        " a",
+        "a" * 513,
+    ],
+)
 def test_nonliteral_or_unbounded_paths_are_rejected(path):
     with pytest.raises(ValidationError):
         story(file_groups=[{"group": "API", "create": [path]}])
 
 
-@pytest.mark.parametrize("groups", [
-    [{"group": "Empty"}],
-    [{"group": " ", "create": ["a.py"]}],
-    [{"group": "API", "create": ["a.py"], "modify": ["a.py"]}],
-    [{"group": "API", "create": ["a.py"]}, {"group": "API", "create": ["b.py"]}],
-    [{"group": "API", "create": ["a.py"]}, {"group": "Tests", "modify_after": [{"path": "a.py", "created_by": "SA01"}]}],
-    [{"group": str(i), "create": [f"file-{i}.py"]} for i in range(17)],
-    [{"group": "API", "create": [f"a-{i}.py" for i in range(129)]}],
-    [{"group": str(i), "create": [f"a-{i}-{j}.py" for j in range(100)]} for i in range(3)],
-])
+@pytest.mark.parametrize(
+    "groups",
+    [
+        [{"group": "Empty"}],
+        [{"group": " ", "create": ["a.py"]}],
+        [{"group": "API", "create": ["a.py"], "modify": ["a.py"]}],
+        [{"group": "API", "create": ["a.py"]}, {"group": "API", "create": ["b.py"]}],
+        [{"group": "API", "create": ["a.py"]}, {"group": "Tests", "modify_after": [{"path": "a.py", "created_by": "SA01"}]}],
+        [{"group": str(i), "create": [f"file-{i}.py"]} for i in range(17)],
+        [{"group": "API", "create": [f"a-{i}.py" for i in range(129)]}],
+        [{"group": str(i), "create": [f"a-{i}-{j}.py" for j in range(100)]} for i in range(3)],
+    ],
+)
 def test_invalid_or_unbounded_file_groups_are_rejected(groups):
     with pytest.raises(ValidationError):
         story(file_groups=groups)

@@ -232,7 +232,8 @@ DEPLOY_POOL_JOBS = RUNNER_POOLS['arc-runner-deploy-jobs']
 def test_ordinary_ci_uploads_use_s3_and_handoffs_remain_explicit():
     # These transports have authenticated runtime readers or restore consumers.
     # Remove an exception only together with its reader migration and rollout.
-    # Identity proof now uses the signed repository-artifact publisher/reader.
+    # Identity also publishes correlated GitHub handoffs for the repository
+    # evaluator and generic delivery reader (modules/tools/adapters/README.md).
     handoffs = {
         'dev-box-deploy.yml': {
             'adp-deployment-context-dev-box-deploy.yml-${{ github.run_attempt }}',
@@ -252,6 +253,10 @@ def test_ordinary_ci_uploads_use_s3_and_handoffs_remain_explicit():
         'orchestration-live-tests.yml': {
             'orchestration-evaluation-${{ github.run_id }}-${{ github.run_attempt }}',
             'qualification-${{ github.event.inputs.mode }}-${{ github.run_id }}',
+        },
+        'tools-platform-deploy.yml': {
+            'atlassian-identity-${{ github.run_id }}-${{ github.run_attempt }}',
+            'delivery-evidence-${{ github.run_attempt }}',
         },
     }
     actual = {}
