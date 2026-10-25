@@ -528,6 +528,27 @@ class TestNodeStateOutcomes:
         assert after[address("story-a")].attempts == 3, "run history must survive the amendment"
 
     @pytest.mark.asyncio
+    async def test_file_plan_update_preserves_completed_work(self, session, approval, amender):
+        original = await compile_original(session, approval)
+        nodes = await nodes_by_address(session)
+        story_id = nodes[address("story-a")].id
+        nodes[address("story-a")].state = NodeState.PASSED.value
+        nodes[address("story-a")].attempts = 3
+        await session.flush()
+
+        payload = amended_proposal().model_dump(mode="json")
+        next(node for node in payload["nodes"] if node["address"] == address("story-a"))["file_groups"] = [
+            {"group": "Configuration", "create": ["src/config.py"]}
+        ]
+        await amend_plan(session, original.flow_id, LoopProposal.model_validate(payload), amender)
+
+        after = (await nodes_by_address(session))[address("story-a")]
+        assert (after.id, after.state, after.attempts) == (story_id, NodeState.PASSED.value, 3)
+        current = await OrchestrationRepository(session).get_accepted_plan(org_id=ORG_A, flow_id=original.flow_id)
+        story = next(node for node in current.plan_document["nodes"] if node["address"] == address("story-a"))
+        assert story["file_groups"][0]["create"] == ["src/config.py"]
+
+    @pytest.mark.asyncio
     async def test_passed_node_dropped_by_a_human_amendment_is_superseded(self, session, approval, amender):
         """`passed -> superseded` is legal for a HUMAN actor (explicit re-plan)."""
         original = await compile_original(session, approval)

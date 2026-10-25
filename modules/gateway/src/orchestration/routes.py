@@ -107,6 +107,7 @@ from src.orchestration.flow_controls import router as flow_controls_router
 from src.orchestration.legacy_binding_routes import router as legacy_binding_router
 from src.orchestration.models import DecisionKind, NodeState, OrchestrationAmendmentIssueBinding, OrchestrationNode
 from src.orchestration.node_activity import NodeActivity, StoryExecution, load_bounded_story_execution, load_story_execution
+from src.orchestration.node_files import NodeFileGroup, project_file_groups
 from src.orchestration.plan_lineage import PlanLineageResolver
 from src.orchestration.policy_admission import load_in_force_policy
 from src.orchestration.pr_bindings import (
@@ -1415,6 +1416,7 @@ class GraphNodeResponse(BaseModel):
     readiness_hold: str | None = None
     lineage: NodeLineage | None = None
     labels: dict[str, str] = Field(default_factory=dict)
+    file_groups: list[NodeFileGroup] = Field(default_factory=list)
     attempts: int
     run_id: str | None = None
     activity: NodeActivity | None = None
@@ -1746,10 +1748,13 @@ async def _flow_graph_core(*, db: AsyncSession, current_user: TokenContext, flow
     ]
     epic_issues = {reference["address"]: reference["issue"] for reference in planning_epics if isinstance(reference.get("address"), str)}
 
-    accepted_plan = await repo.get_accepted_plan(org_id=current_user.org_id, flow_id=flow.id) if flow.product_id else None
+    accepted_plan = await repo.get_accepted_plan(org_id=current_user.org_id, flow_id=flow.id)
     accepted_document = accepted_plan.plan_document if accepted_plan is not None else {}
+    file_groups_by_address = project_file_groups(accepted_document or {})
     accepted_nodes = {
-        item["address"]: item for item in accepted_document.get("nodes", []) if isinstance(item, dict) and isinstance(item.get("address"), str)
+        item["address"]: item
+        for item in (accepted_document.get("nodes", []) if flow.product_id else [])
+        if isinstance(item, dict) and isinstance(item.get("address"), str)
     }
     publication_keys = {
         (item["provider_repository_id"], item["proposal_identity"])
@@ -2036,6 +2041,7 @@ async def _flow_graph_core(*, db: AsyncSession, current_user: TokenContext, flow
                 readiness_hold=flow_hold if node.kind == "story" else None,
                 lineage=node.lineage,
                 labels=node.labels or {},
+                file_groups=file_groups_by_address.get(address, []) if node.kind == "story" else [],
                 attempts=node.attempts,
                 run_id=dispatch.get("run_id"),
                 issue_url=issue_url,

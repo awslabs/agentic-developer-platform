@@ -65,6 +65,7 @@ from .delivery_contract import DeliveryContract
 from .execution_policy import ExecutionPolicy
 from .executor_assignment import ExecutorAssignment, validate_executor
 from .models import NodeKind
+from .node_files import NodeFileGroups
 from .product_case_selection import PRODUCT_CASE_BINDINGS, ProductCases
 from .state import NodeState
 
@@ -274,6 +275,7 @@ class ProposedNode(BaseModel):
     issue_ref: str | None = None
     lineage: NodeLineage | None = None
     labels: dict[str, str] = Field(default_factory=dict)
+    file_groups: NodeFileGroups = Field(default_factory=list)
 
     _parse_lineage = field_validator("lineage", mode="before")(parse_node_lineage)
     # Stored in the accepted plan document; absence retains human mode.
@@ -298,6 +300,8 @@ class ProposedNode(BaseModel):
 
     @model_validator(mode="after")
     def _supported_executor(self):
+        if self.file_groups and self.kind != "story":
+            raise ValueError("file groups are supported only on story nodes")
         if self.delivery_mode is not None and not (
             self.kind == "story"
             and self.executor is not None
@@ -321,6 +325,8 @@ class ProposedNode(BaseModel):
             document.pop("lineage", None)
         if not self.labels:
             document.pop("labels", None)
+        if not self.file_groups:
+            document.pop("file_groups", None)
         if self.delivery_mode is None:
             document.pop("delivery_mode", None)
         if self.operational_release_binding is None:

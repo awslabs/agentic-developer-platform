@@ -251,6 +251,14 @@ export interface PlanningEpicReference {
   issue: PlanningIssueReference;
 }
 
+export interface NodeFileGroup {
+  group: string;
+  purpose?: string | null;
+  create: string[];
+  modify: string[];
+  modify_after: Array<{ path: string; created_by: string }>;
+}
+
 export interface GraphNode {
   evaluation_waiver?: {
     decision_id: string;
@@ -266,6 +274,8 @@ export interface GraphNode {
   node_ref: string;
   kind: NodeKind;
   title: string;
+  /** Planned repository changes; not observed edits or execution permission. */
+  file_groups?: NodeFileGroup[];
   executor?: { role: 'develop' | 'operate'; persona: string } | null;
   state: NodeEngineState;
   /** Current server projection shared by list, wave and graph counts. */
