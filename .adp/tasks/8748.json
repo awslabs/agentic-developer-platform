@@ -1,0 +1,1109 @@
+{
+  "version": 2,
+  "issue": 8748,
+  "updated_at": "2026-10-25T10:50:32.152Z",
+  "node_address": null,
+  "flow_id": null,
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Limit box GitHub access to the owner's installed repositories",
+      "status": "blocked",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-t2",
+        "AC-01-t3",
+        "AC-07-c1",
+        "AC-07-c-wire",
+        "AC-07-t1",
+        "AC-07-t2"
+      ],
+      "completed": 8,
+      "total": 9
+    },
+    {
+      "id": "P2",
+      "title": "Stop local and GitHub access when consent ends",
+      "status": "blocked",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-c-wire",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-08-c1",
+        "AC-08-t1",
+        "AC-08-t2",
+        "AC-08-t3"
+      ],
+      "completed": 6,
+      "total": 8
+    },
+    {
+      "id": "P3",
+      "title": "Make box consent understandable and one-click",
+      "status": "blocked",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-c-wire",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3"
+      ],
+      "completed": 4,
+      "total": 5
+    },
+    {
+      "id": "P4",
+      "title": "Expire box-held credentials promptly",
+      "status": "blocked",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-t1",
+        "AC-04-t2",
+        "AC-05-c1",
+        "AC-05-t1",
+        "AC-05-t2"
+      ],
+      "completed": 4,
+      "total": 6
+    },
+    {
+      "id": "P5",
+      "title": "Register the existing App without exposing its secret",
+      "status": "blocked",
+      "taskIds": [
+        "AC-06-c1",
+        "AC-06-c-wire",
+        "AC-06-t1",
+        "AC-06-t2",
+        "AC-06-t3"
+      ],
+      "completed": 4,
+      "total": 5
+    },
+    {
+      "id": "P6",
+      "title": "Prove the integrated owner journey before review",
+      "status": "blocked",
+      "taskIds": [
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "SCN-03-c1",
+        "SCN-03-t1",
+        "SCN-04-c1",
+        "SCN-04-t1",
+        "SCN-05-c1",
+        "SCN-05-t1",
+        "SCN-06-c1",
+        "SCN-06-t1",
+        "SCN-06-t2"
+      ],
+      "completed": 12,
+      "total": 13
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Verify GitHub App user tokens and record installation evidence",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Pushed efa56ca; covered by AC-01-t2.",
+      "planStep": {
+        "id": "P1",
+        "title": "Limit box GitHub access to the owner's installed repositories"
+      },
+      "commits": [
+        "efa56ca"
+      ],
+      "started_at": "2026-10-25T09:44:48.264Z",
+      "finished_at": "2026-10-25T09:46:49.085Z",
+      "run_id": "da74f396-279f-5625-bc7a-198647a9fbf9",
+      "attempt": 1,
+      "checkpoint_note": "Pushed efa56ca; covered by AC-01-t2."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Wire App grant evidence through connection and box selection",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Pushed fe7c3e4; covered by AC-01-t1.",
+      "planStep": {
+        "id": "P1",
+        "title": "Limit box GitHub access to the owner's installed repositories"
+      },
+      "commits": [
+        "fe7c3e4"
+      ],
+      "started_at": "2026-10-25T09:46:49.085Z",
+      "finished_at": "2026-10-25T09:51:27.248Z",
+      "run_id": "da74f396-279f-5625-bc7a-198647a9fbf9",
+      "attempt": 1,
+      "checkpoint_note": "Pushed fe7c3e4; covered by AC-01-t1."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run stubbed GitHub connection and box-selection tests",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "71 affected gateway tests passed.",
+      "planStep": {
+        "id": "P1",
+        "title": "Limit box GitHub access to the owner's installed repositories"
+      },
+      "started_at": "2026-10-25T09:51:27.248Z",
+      "finished_at": "2026-10-25T09:51:27.248Z",
+      "run_id": "da74f396-279f-5625-bc7a-198647a9fbf9",
+      "attempt": 1,
+      "checkpoint_note": "71 affected gateway tests passed."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Accept verified App tokens without OAuth scopes headers in unit tests",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [],
+      "note": "Observer suite passed.",
+      "planStep": {
+        "id": "P1",
+        "title": "Limit box GitHub access to the owner's installed repositories"
+      },
+      "started_at": "2026-10-25T09:46:49.085Z",
+      "finished_at": "2026-10-25T09:46:49.085Z",
+      "run_id": "da74f396-279f-5625-bc7a-198647a9fbf9",
+      "attempt": 1,
+      "checkpoint_note": "Observer suite passed."
+    },
+    {
+      "id": "AC-01-t3",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Verify installed versus uninstalled repositories on a deployed box",
+      "status": "blocked",
+      "covers": [
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "deployed-target: Dev Box delivery owner after merge and operator setup.",
+      "planStep": {
+        "id": "P1",
+        "title": "Limit box GitHub access to the owner's installed repositories"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "deployed-target: Dev Box delivery owner after merge and operator setup."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Commit local disconnect denial before revoking the GitHub grant",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Pushed 6738b94; covered by AC-02-t1.",
+      "planStep": {
+        "id": "P2",
+        "title": "Stop local and GitHub access when consent ends"
+      },
+      "commits": [
+        "6738b94"
+      ],
+      "started_at": "2026-10-25T09:51:27.248Z",
+      "finished_at": "2026-10-25T09:54:47.477Z",
+      "run_id": "da74f396-279f-5625-bc7a-198647a9fbf9",
+      "attempt": 1,
+      "checkpoint_note": "Pushed 6738b94; covered by AC-02-t1."
+    },
+    {
+      "id": "AC-02-c-wire",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Wire grant revocation and outcome auditing into disconnect and pause",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Covered by AC-02-t1.",
+      "planStep": {
+        "id": "P2",
+        "title": "Stop local and GitHub access when consent ends"
+      },
+      "started_at": "2026-10-25T09:54:47.477Z",
+      "finished_at": "2026-10-25T09:54:47.477Z",
+      "run_id": "da74f396-279f-5625-bc7a-198647a9fbf9",
+      "attempt": 1,
+      "checkpoint_note": "Covered by AC-02-t1."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run unit tests for denial-before-revoke and confirmed audit",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "136 affected gateway tests passed, including ordering checks.",
+      "planStep": {
+        "id": "P2",
+        "title": "Stop local and GitHub access when consent ends"
+      },
+      "started_at": "2026-10-25T09:54:47.477Z",
+      "finished_at": "2026-10-25T09:54:47.477Z",
+      "run_id": "da74f396-279f-5625-bc7a-198647a9fbf9",
+      "attempt": 1,
+      "checkpoint_note": "136 affected gateway tests passed, including ordering checks."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Check revoked copied token at GitHub after deployed disconnect",
+      "status": "blocked",
+      "covers": [
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "deployed-target: Dev Box delivery owner after deployment and connection.",
+      "planStep": {
+        "id": "P2",
+        "title": "Stop local and GitHub access when consent ends"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "deployed-target: Dev Box delivery owner after deployment and connection."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Show consent, connected, paused and reconnect states on the box page",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Pushed a6e1779; paused App card updated at f729972.",
+      "planStep": {
+        "id": "P3",
+        "title": "Make box consent understandable and one-click"
+      },
+      "commits": [
+        "a6e1779"
+      ],
+      "started_at": "2026-10-25T09:54:47.477Z",
+      "finished_at": "2026-10-25T09:58:23.953Z",
+      "run_id": "da74f396-279f-5625-bc7a-198647a9fbf9",
+      "attempt": 1,
+      "checkpoint_note": "Pushed a6e1779; paused App card updated at f729972."
+    },
+    {
+      "id": "AC-03-c-wire",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Start repository consent and return owners to the box page",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Pushed 8691734; callback journey checked at 72f9202.",
+      "planStep": {
+        "id": "P3",
+        "title": "Make box consent understandable and one-click"
+      },
+      "commits": [
+        "8691734"
+      ],
+      "started_at": "2026-10-25T09:58:23.953Z",
+      "finished_at": "2026-10-25T10:01:07.177Z",
+      "run_id": "da74f396-279f-5625-bc7a-198647a9fbf9",
+      "attempt": 1,
+      "checkpoint_note": "Pushed 8691734; callback journey checked at 72f9202."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run mocked Dev Box page state and click tests",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [],
+      "note": "87 frontend and 42 gateway route tests passed previously; return checks rerun at 72f9202.",
+      "planStep": {
+        "id": "P3",
+        "title": "Make box consent understandable and one-click"
+      },
+      "started_at": "2026-10-25T10:01:07.177Z",
+      "finished_at": "2026-10-25T10:01:07.177Z",
+      "run_id": "da74f396-279f-5625-bc7a-198647a9fbf9",
+      "attempt": 1,
+      "checkpoint_note": "87 frontend and 42 gateway route tests passed previously; return checks rerun at 72f9202."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Check card does not misstate grant or hide consent action",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "39 Dev Box tests passed with paused and retry checks.",
+      "planStep": {
+        "id": "P3",
+        "title": "Make box consent understandable and one-click"
+      },
+      "started_at": "2026-10-25T09:58:23.953Z",
+      "finished_at": "2026-10-25T09:58:23.953Z",
+      "run_id": "da74f396-279f-5625-bc7a-198647a9fbf9",
+      "attempt": 1,
+      "checkpoint_note": "39 Dev Box tests passed with paused and retry checks."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Capture deployed consent and paused-state screenshots",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "deployed-target: Dev Box delivery owner after deployment.",
+      "planStep": {
+        "id": "P3",
+        "title": "Make box consent understandable and one-click"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "deployed-target: Dev Box delivery owner after deployment."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Limit held box credentials to ten minutes and refuse paused grants",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Pushed e58dc5d; covered by AC-04-t1.",
+      "planStep": {
+        "id": "P4",
+        "title": "Expire box-held credentials promptly"
+      },
+      "commits": [
+        "e58dc5d"
+      ],
+      "started_at": "2026-10-25T10:01:07.177Z",
+      "finished_at": "2026-10-25T10:03:12.396Z",
+      "run_id": "da74f396-279f-5625-bc7a-198647a9fbf9",
+      "attempt": 1,
+      "checkpoint_note": "Pushed e58dc5d; covered by AC-04-t1."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run unit and adapter stale-token remint tests",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [],
+      "note": "Nine gateway host tests and 56 adapter Jest tests passed; adapter rerun at 3bd31da passed 57.",
+      "planStep": {
+        "id": "P4",
+        "title": "Expire box-held credentials promptly"
+      },
+      "started_at": "2026-10-25T10:03:12.396Z",
+      "finished_at": "2026-10-25T10:03:12.396Z",
+      "run_id": "da74f396-279f-5625-bc7a-198647a9fbf9",
+      "attempt": 1,
+      "checkpoint_note": "Nine gateway host tests and 56 adapter Jest tests passed; adapter rerun at 3bd31da passed 57."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Check paused box access after eleven minutes on dev",
+      "status": "blocked",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [],
+      "note": "deployed-target: Dev Box delivery owner after deployment.",
+      "planStep": {
+        "id": "P4",
+        "title": "Expire box-held credentials promptly"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "deployed-target: Dev Box delivery owner after deployment."
+    },
+    {
+      "id": "AC-05-c1",
+      "kind": "code",
+      "criterion": "AC-05",
+      "title": "Report an expired or unrefreshable App grant as reconnect required",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Pushed 934e187; covered by AC-05-t1.",
+      "planStep": {
+        "id": "P4",
+        "title": "Expire box-held credentials promptly"
+      },
+      "commits": [
+        "934e187"
+      ],
+      "started_at": "2026-10-25T10:03:12.396Z",
+      "finished_at": "2026-10-25T10:05:56.369Z",
+      "run_id": "da74f396-279f-5625-bc7a-198647a9fbf9",
+      "attempt": 1,
+      "checkpoint_note": "Pushed 934e187; covered by AC-05-t1."
+    },
+    {
+      "id": "AC-05-t1",
+      "kind": "test",
+      "criterion": "AC-05",
+      "title": "Run aged-connection refresh and readable-error unit tests",
+      "status": "done",
+      "covers": [
+        "AC-05-c1"
+      ],
+      "files": [],
+      "note": "65 affected gateway tests passed.",
+      "planStep": {
+        "id": "P4",
+        "title": "Expire box-held credentials promptly"
+      },
+      "started_at": "2026-10-25T10:05:56.369Z",
+      "finished_at": "2026-10-25T10:05:56.369Z",
+      "run_id": "da74f396-279f-5625-bc7a-198647a9fbf9",
+      "attempt": 1,
+      "checkpoint_note": "65 affected gateway tests passed."
+    },
+    {
+      "id": "AC-05-t2",
+      "kind": "test",
+      "criterion": "AC-05",
+      "title": "Mint after eight hours on deployed dev box",
+      "status": "blocked",
+      "covers": [
+        "AC-05-c1"
+      ],
+      "files": [],
+      "note": "deployed-target: Dev Box delivery owner; live AgentCore refresh remains unverified.",
+      "planStep": {
+        "id": "P4",
+        "title": "Expire box-held credentials promptly"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "deployed-target: Dev Box delivery owner; live AgentCore refresh remains unverified."
+    },
+    {
+      "id": "AC-06-c1",
+      "kind": "code",
+      "criterion": "AC-06",
+      "title": "Register or replace the App-backed provider and retain rollback configuration",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Pushed 88194b6; covered by AC-06-t3 and AC-06-t1.",
+      "planStep": {
+        "id": "P5",
+        "title": "Register the existing App without exposing its secret"
+      },
+      "commits": [
+        "88194b6"
+      ],
+      "started_at": "2026-10-25T10:05:56.369Z",
+      "finished_at": "2026-10-25T10:11:12.978Z",
+      "run_id": "da74f396-279f-5625-bc7a-198647a9fbf9",
+      "attempt": 1,
+      "checkpoint_note": "Pushed 88194b6; covered by AC-06-t3 and AC-06-t1."
+    },
+    {
+      "id": "AC-06-c-wire",
+      "kind": "code",
+      "criterion": "AC-06",
+      "title": "Wire user-access and rollback options into the registration script",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Pushed 19d755e; covered by AC-06-t1.",
+      "planStep": {
+        "id": "P5",
+        "title": "Register the existing App without exposing its secret"
+      },
+      "commits": [
+        "19d755e"
+      ],
+      "started_at": "2026-10-25T10:11:12.978Z",
+      "finished_at": "2026-10-25T10:14:25.953Z",
+      "run_id": "da74f396-279f-5625-bc7a-198647a9fbf9",
+      "attempt": 1,
+      "checkpoint_note": "Pushed 19d755e; covered by AC-06-t1."
+    },
+    {
+      "id": "AC-06-t1",
+      "kind": "test",
+      "criterion": "AC-06",
+      "title": "Run fake-AWS/GitHub user-access and rollback script tests",
+      "status": "done",
+      "covers": [
+        "AC-06-c1",
+        "AC-06-c-wire"
+      ],
+      "files": [],
+      "note": "Seven fake-AWS tests passed at the earlier checkpoint.",
+      "planStep": {
+        "id": "P5",
+        "title": "Register the existing App without exposing its secret"
+      },
+      "started_at": "2026-10-25T10:14:25.953Z",
+      "finished_at": "2026-10-25T10:14:25.953Z",
+      "run_id": "da74f396-279f-5625-bc7a-198647a9fbf9",
+      "attempt": 1,
+      "checkpoint_note": "Seven fake-AWS tests passed at the earlier checkpoint."
+    },
+    {
+      "id": "AC-06-t2",
+      "kind": "test",
+      "criterion": "AC-06",
+      "title": "Check provider setup and consent on deployed dev",
+      "status": "blocked",
+      "covers": [
+        "AC-06-c-wire"
+      ],
+      "files": [],
+      "note": "deployed-target: Dev Box delivery owner after operator supplies the existing App client secret and adds the AgentCore callback; confirm manifest-created App callback requirements.",
+      "planStep": {
+        "id": "P5",
+        "title": "Register the existing App without exposing its secret"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "deployed-target: Dev Box delivery owner after operator supplies the existing App client secret and adds the AgentCore callback; confirm manifest-created App callback requirements."
+    },
+    {
+      "id": "AC-07-c1",
+      "kind": "code",
+      "criterion": "AC-07",
+      "title": "Reject wrong client, wrong owner and missing App installations",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Pushed b2057a5; covered by AC-07-t2.",
+      "planStep": {
+        "id": "P1",
+        "title": "Limit box GitHub access to the owner's installed repositories"
+      },
+      "commits": [
+        "b2057a5"
+      ],
+      "started_at": "2026-10-25T10:14:25.953Z",
+      "finished_at": "2026-10-25T10:17:56.897Z",
+      "run_id": "da74f396-279f-5625-bc7a-198647a9fbf9",
+      "attempt": 1,
+      "checkpoint_note": "Pushed b2057a5; covered by AC-07-t2."
+    },
+    {
+      "id": "AC-07-c-wire",
+      "kind": "code",
+      "criterion": "AC-07",
+      "title": "Preserve legacy GitHub user tool while refusing legacy box mints",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Pushed 0a81eec; covered by AC-07-t1.",
+      "planStep": {
+        "id": "P1",
+        "title": "Limit box GitHub access to the owner's installed repositories"
+      },
+      "commits": [
+        "0a81eec"
+      ],
+      "started_at": "2026-10-25T10:17:56.897Z",
+      "finished_at": "2026-10-25T10:21:43.972Z",
+      "run_id": "da74f396-279f-5625-bc7a-198647a9fbf9",
+      "attempt": 1,
+      "checkpoint_note": "Pushed 0a81eec; covered by AC-07-t1."
+    },
+    {
+      "id": "AC-07-t1",
+      "kind": "test",
+      "criterion": "AC-07",
+      "title": "Run client, account, installation and legacy-tool unit cases",
+      "status": "done",
+      "covers": [
+        "AC-07-c1",
+        "AC-07-c-wire"
+      ],
+      "files": [],
+      "note": "69 affected gateway tests passed; comment-only follow-up 14f8bb1.",
+      "planStep": {
+        "id": "P1",
+        "title": "Limit box GitHub access to the owner's installed repositories"
+      },
+      "commits": [
+        "14f8bb1"
+      ],
+      "started_at": "2026-10-25T10:21:43.972Z",
+      "finished_at": "2026-10-25T10:21:43.972Z",
+      "run_id": "da74f396-279f-5625-bc7a-198647a9fbf9",
+      "attempt": 1,
+      "checkpoint_note": "69 affected gateway tests passed; comment-only follow-up 14f8bb1."
+    },
+    {
+      "id": "AC-07-t2",
+      "kind": "test",
+      "criterion": "AC-07",
+      "title": "Assert each substituted App token fails connection and mint",
+      "status": "done",
+      "covers": [
+        "AC-07-c1"
+      ],
+      "files": [],
+      "note": "70 affected gateway tests passed at b2057a5.",
+      "planStep": {
+        "id": "P1",
+        "title": "Limit box GitHub access to the owner's installed repositories"
+      },
+      "started_at": "2026-10-25T10:17:56.897Z",
+      "finished_at": "2026-10-25T10:17:56.897Z",
+      "run_id": "da74f396-279f-5625-bc7a-198647a9fbf9",
+      "attempt": 1,
+      "checkpoint_note": "70 affected gateway tests passed at b2057a5."
+    },
+    {
+      "id": "AC-08-c1",
+      "kind": "code",
+      "criterion": "AC-08",
+      "title": "Keep disconnect successful when GitHub revocation fails",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Pushed 40051b1; covered by AC-08-t1 and AC-08-t2.",
+      "planStep": {
+        "id": "P2",
+        "title": "Stop local and GitHub access when consent ends"
+      },
+      "commits": [
+        "40051b1"
+      ],
+      "started_at": "2026-10-25T10:21:43.972Z",
+      "finished_at": "2026-10-25T10:24:55.725Z",
+      "run_id": "da74f396-279f-5625-bc7a-198647a9fbf9",
+      "attempt": 1,
+      "checkpoint_note": "Pushed 40051b1; covered by AC-08-t1 and AC-08-t2."
+    },
+    {
+      "id": "AC-08-t1",
+      "kind": "test",
+      "criterion": "AC-08",
+      "title": "Run stubbed timeout, 5xx and 404 revocation tests",
+      "status": "done",
+      "covers": [
+        "AC-08-c1"
+      ],
+      "files": [],
+      "note": "Stubbed 404, 503 and timeout cases passed; 130 affected tests passed.",
+      "planStep": {
+        "id": "P2",
+        "title": "Stop local and GitHub access when consent ends"
+      },
+      "started_at": "2026-10-25T10:24:55.725Z",
+      "finished_at": "2026-10-25T10:24:55.725Z",
+      "run_id": "da74f396-279f-5625-bc7a-198647a9fbf9",
+      "attempt": 1,
+      "checkpoint_note": "Stubbed 404, 503 and timeout cases passed; 130 affected tests passed."
+    },
+    {
+      "id": "AC-08-t2",
+      "kind": "test",
+      "criterion": "AC-08",
+      "title": "Check failure audit, local denial and operator warning",
+      "status": "done",
+      "covers": [
+        "AC-08-c1"
+      ],
+      "files": [],
+      "note": "Audits, local denial and credential-free warnings asserted.",
+      "planStep": {
+        "id": "P2",
+        "title": "Stop local and GitHub access when consent ends"
+      },
+      "started_at": "2026-10-25T10:24:55.725Z",
+      "finished_at": "2026-10-25T10:24:55.725Z",
+      "run_id": "da74f396-279f-5625-bc7a-198647a9fbf9",
+      "attempt": 1,
+      "checkpoint_note": "Audits, local denial and credential-free warnings asserted."
+    },
+    {
+      "id": "AC-08-t3",
+      "kind": "test",
+      "criterion": "AC-08",
+      "title": "Exercise stubbed revocation failure against deployed dev",
+      "status": "blocked",
+      "covers": [
+        "AC-08-c1"
+      ],
+      "files": [],
+      "note": "deployed-target: Dev Box delivery owner after deployment and authorized isolated-stub setup.",
+      "planStep": {
+        "id": "P2",
+        "title": "Stop local and GitHub access when consent ends"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "deployed-target: Dev Box delivery owner after deployment and authorized isolated-stub setup."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Connect stubbed GitHub evidence flow to the connection endpoint",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Pushed 6ccb4aa; covered by SCN-01-t1.",
+      "planStep": {
+        "id": "P6",
+        "title": "Prove the integrated owner journey before review"
+      },
+      "commits": [
+        "6ccb4aa"
+      ],
+      "started_at": "2026-10-25T10:24:55.725Z",
+      "finished_at": "2026-10-25T10:30:00.742Z",
+      "run_id": "da74f396-279f-5625-bc7a-198647a9fbf9",
+      "attempt": 1,
+      "checkpoint_note": "Pushed 6ccb4aa; covered by SCN-01-t1."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run paginated and rejected stubbed-connection integration cases",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [],
+      "note": "Seven focused cases and 195 affected gateway tests passed.",
+      "planStep": {
+        "id": "P6",
+        "title": "Prove the integrated owner journey before review"
+      },
+      "started_at": "2026-10-25T10:30:00.742Z",
+      "finished_at": "2026-10-25T10:30:00.742Z",
+      "run_id": "da74f396-279f-5625-bc7a-198647a9fbf9",
+      "attempt": 1,
+      "checkpoint_note": "Seven focused cases and 195 affected gateway tests passed."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Connect disconnect and pause paths to audited revocation",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Pushed f729972; covered by SCN-02-t1.",
+      "planStep": {
+        "id": "P6",
+        "title": "Prove the integrated owner journey before review"
+      },
+      "commits": [
+        "f729972"
+      ],
+      "started_at": "2026-10-25T10:30:00.742Z",
+      "finished_at": "2026-10-25T10:36:22.773Z",
+      "run_id": "da74f396-279f-5625-bc7a-198647a9fbf9",
+      "attempt": 1,
+      "checkpoint_note": "Pushed f729972; covered by SCN-02-t1."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run stubbed disconnect and pause integration cases",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [],
+      "note": "Four lifecycle variants passed; 247 affected gateway and 37 Dev Box tests passed.",
+      "planStep": {
+        "id": "P6",
+        "title": "Prove the integrated owner journey before review"
+      },
+      "started_at": "2026-10-25T10:36:22.773Z",
+      "finished_at": "2026-10-25T10:36:22.773Z",
+      "run_id": "da74f396-279f-5625-bc7a-198647a9fbf9",
+      "attempt": 1,
+      "checkpoint_note": "Four lifecycle variants passed; 247 affected gateway and 37 Dev Box tests passed."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Connect Dev Box card to consent and return routing",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Pushed 72f9202; covered by SCN-03-t1.",
+      "planStep": {
+        "id": "P6",
+        "title": "Prove the integrated owner journey before review"
+      },
+      "commits": [
+        "72f9202"
+      ],
+      "started_at": "2026-10-25T10:36:22.773Z",
+      "finished_at": "2026-10-25T10:39:43.247Z",
+      "run_id": "da74f396-279f-5625-bc7a-198647a9fbf9",
+      "attempt": 1,
+      "checkpoint_note": "Pushed 72f9202; covered by SCN-03-t1."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run frontend card interaction and state tests",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [],
+      "note": "91 Dev Box and Connections tests passed.",
+      "planStep": {
+        "id": "P6",
+        "title": "Prove the integrated owner journey before review"
+      },
+      "started_at": "2026-10-25T10:39:43.247Z",
+      "finished_at": "2026-10-25T10:39:43.247Z",
+      "run_id": "da74f396-279f-5625-bc7a-198647a9fbf9",
+      "attempt": 1,
+      "checkpoint_note": "91 Dev Box and Connections tests passed."
+    },
+    {
+      "id": "SCN-04-c1",
+      "kind": "code",
+      "criterion": "SCN-04",
+      "title": "Connect adapter caching to the shortened token horizon",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Pushed 3bd31da; covered by SCN-04-t1.",
+      "planStep": {
+        "id": "P6",
+        "title": "Prove the integrated owner journey before review"
+      },
+      "commits": [
+        "3bd31da"
+      ],
+      "started_at": "2026-10-25T10:39:43.247Z",
+      "finished_at": "2026-10-25T10:42:48.004Z",
+      "run_id": "da74f396-279f-5625-bc7a-198647a9fbf9",
+      "attempt": 1,
+      "checkpoint_note": "Pushed 3bd31da; covered by SCN-04-t1."
+    },
+    {
+      "id": "SCN-04-t1",
+      "kind": "test",
+      "criterion": "SCN-04",
+      "title": "Run cached-token expiry adapter unit test",
+      "status": "done",
+      "covers": [
+        "SCN-04-c1"
+      ],
+      "files": [],
+      "note": "57 adapter Jest tests and TypeScript build passed.",
+      "planStep": {
+        "id": "P6",
+        "title": "Prove the integrated owner journey before review"
+      },
+      "started_at": "2026-10-25T10:42:48.004Z",
+      "finished_at": "2026-10-25T10:42:48.004Z",
+      "run_id": "da74f396-279f-5625-bc7a-198647a9fbf9",
+      "attempt": 1,
+      "checkpoint_note": "57 adapter Jest tests and TypeScript build passed."
+    },
+    {
+      "id": "SCN-05-c1",
+      "kind": "code",
+      "criterion": "SCN-05",
+      "title": "Connect user-access script to provider replacement and rollback",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-factory/webhook-ingress/scripts/register-github-app.sh"
+      ],
+      "note": "Pushed 6f88d54; covered by SCN-05-t1. Live callback configuration is unverified.",
+      "planStep": {
+        "id": "P6",
+        "title": "Prove the integrated owner journey before review"
+      },
+      "commits": [
+        "6f88d54"
+      ],
+      "started_at": "2026-10-25T10:42:48.004Z",
+      "finished_at": "2026-10-25T10:46:57.092Z",
+      "run_id": "da74f396-279f-5625-bc7a-198647a9fbf9",
+      "attempt": 1,
+      "checkpoint_note": "Pushed 6f88d54; covered by SCN-05-t1. Live callback configuration is unverified."
+    },
+    {
+      "id": "SCN-05-t1",
+      "kind": "test",
+      "criterion": "SCN-05",
+      "title": "Run fake-command registration and secret-redaction tests",
+      "status": "done",
+      "covers": [
+        "SCN-05-c1"
+      ],
+      "files": [
+        "modules/agent-factory/webhook-ingress/tests/test_register_github_app_user_access.py"
+      ],
+      "note": "15 focused fake-AWS tests passed. Wider package suite had one unrelated IAM assertion failure.",
+      "planStep": {
+        "id": "P6",
+        "title": "Prove the integrated owner journey before review"
+      },
+      "started_at": "2026-10-25T10:46:57.092Z",
+      "finished_at": "2026-10-25T10:46:57.092Z",
+      "run_id": "da74f396-279f-5625-bc7a-198647a9fbf9",
+      "attempt": 1,
+      "checkpoint_note": "15 focused fake-AWS tests passed. Wider package suite had one unrelated IAM assertion failure."
+    },
+    {
+      "id": "SCN-06-c1",
+      "kind": "code",
+      "criterion": "SCN-06",
+      "title": "Prepare reproducible live Dev Box verification steps",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/runbooks/dev-box-github-owner-acceptance.md"
+      ],
+      "note": "Pushed 9dff9d0; covers repository boundaries, aged grant, pause, disconnect, stubbed failure and private evidence. Covered by added offline SCN-06-t2; live SCN-06-t1 remains blocked.",
+      "planStep": {
+        "id": "P6",
+        "title": "Prove the integrated owner journey before review"
+      },
+      "commits": [
+        "9dff9d0"
+      ],
+      "started_at": "2026-10-25T10:46:57.092Z",
+      "finished_at": "2026-10-25T10:50:32.152Z",
+      "run_id": "da74f396-279f-5625-bc7a-198647a9fbf9",
+      "attempt": 1,
+      "checkpoint_note": "Pushed 9dff9d0; covers repository boundaries, aged grant, pause, disconnect, stubbed failure and private evidence. Covered by added offline SCN-06-t2; live SCN-06-t1 remains blocked."
+    },
+    {
+      "id": "SCN-06-t1",
+      "kind": "test",
+      "criterion": "SCN-06",
+      "title": "Record deployed GitHub and box probes with timestamps",
+      "status": "blocked",
+      "covers": [
+        "SCN-06-c1"
+      ],
+      "files": [],
+      "note": "deployed-target: Dev Box delivery owner after merge, deployment and operator setup; procedure prepared, no live probes performed.",
+      "planStep": {
+        "id": "P6",
+        "title": "Prove the integrated owner journey before review"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "deployed-target: Dev Box delivery owner after merge, deployment and operator setup; procedure prepared, no live probes performed."
+    },
+    {
+      "id": "AC-06-t3",
+      "kind": "test",
+      "criterion": "AC-06",
+      "title": "Run GitHub-only provider replacement and IAM-budget unit tests",
+      "status": "done",
+      "covers": [
+        "AC-06-c1"
+      ],
+      "files": [],
+      "note": "68 provider, identity-policy and IAM-budget tests passed.",
+      "planStep": {
+        "id": "P5",
+        "title": "Register the existing App without exposing its secret"
+      },
+      "started_at": "2026-10-25T10:11:12.978Z",
+      "finished_at": "2026-10-25T10:11:12.978Z",
+      "run_id": "da74f396-279f-5625-bc7a-198647a9fbf9",
+      "attempt": 1,
+      "checkpoint_note": "68 provider, identity-policy and IAM-budget tests passed."
+    },
+    {
+      "id": "SCN-06-t2",
+      "kind": "test",
+      "criterion": "SCN-06",
+      "title": "Validate procedure shell syntax and public-documentation safety offline",
+      "status": "done",
+      "covers": [
+        "SCN-06-c1"
+      ],
+      "files": [
+        "docs/runbooks/dev-box-github-owner-acceptance.md"
+      ],
+      "note": "Added because SCN-06-t1 requires a deployed box and cannot cover pre-review procedure work. At 9dff9d0, extracted Bash blocks passed bash -n; public-docs checker reported zero findings across 1,720 files.",
+      "planStep": {
+        "id": "P6",
+        "title": "Prove the integrated owner journey before review"
+      },
+      "started_at": "2026-10-25T10:50:32.152Z",
+      "finished_at": "2026-10-25T10:50:32.152Z",
+      "run_id": "da74f396-279f-5625-bc7a-198647a9fbf9",
+      "attempt": 1,
+      "checkpoint_note": "Added because SCN-06-t1 requires a deployed box and cannot cover pre-review procedure work. At 9dff9d0, extracted Bash blocks passed bash -n; public-docs checker reported zero findings across 1,720 files."
+    }
+  ]
+}

@@ -9,7 +9,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { StrictMode } from 'react';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import Connections from '@/pages/settings/Connections';
 import { ToastProvider } from '@/contexts/ToastContext';
 
@@ -69,6 +69,11 @@ function renderConnections(initialEntries: string[] = ['/settings/connections'])
       </ToastProvider>
     </MemoryRouter>,
   );
+}
+
+function LocationProbe() {
+  const { pathname } = useLocation();
+  return <output data-testid="current-path">{pathname}</output>;
 }
 
 describe('Connections Page', () => {
@@ -392,6 +397,52 @@ describe('Connections Page', () => {
       expect(await screen.findByRole('button', { name: 'Disconnect Atlassian (Jira)' })).toBeInTheDocument();
       expect(await screen.findByText('Third-party account connected.')).toBeInTheDocument();
       expect(window.sessionStorage.getItem('oauth_connection_pending')).toBeNull();
+    });
+
+    it('returns completed Dev Box consent to the box', async () => {
+      window.sessionStorage.setItem('oauth_connection_pending', JSON.stringify({
+        state: 'nonce', session_uri: 'opaque', service: 'github', return_to: '/settings/dev-box',
+      }));
+      let finish!: () => void;
+      vi.mocked(completeOAuthConnection).mockImplementation(() => new Promise<void>((resolve) => { finish = resolve; }));
+      vi.mocked(listCredentials).mockResolvedValue([{
+        ...pointer, service: 'github', scopes: { github_app_grant: { schema_version: 1, repository_access: true } },
+      }] as never);
+      render(<MemoryRouter initialEntries={['/settings/connections?oauth_consent=returned']}>
+        <ToastProvider><Connections /><LocationProbe /></ToastProvider>
+      </MemoryRouter>);
+      await waitFor(() => expect(completeOAuthConnection).toHaveBeenCalledExactlyOnceWith('nonce', 'opaque'));
+      expect(screen.getByTestId('current-path')).toHaveTextContent('/settings/connections');
+      expect(listCredentials).not.toHaveBeenCalled();
+      finish();
+      await waitFor(() => expect(screen.getByTestId('current-path')).toHaveTextContent('/settings/dev-box'));
+      expect(window.sessionStorage.getItem('oauth_connection_pending')).toBeNull();
+    });
+
+    it('does not return to the box on a rejected App callback despite a stale pointer', async () => {
+      window.sessionStorage.setItem('oauth_connection_pending', JSON.stringify({
+        state: 'nonce', session_uri: 'opaque', service: 'github', return_to: '/settings/dev-box',
+      }));
+      vi.mocked(completeOAuthConnection).mockRejectedValue(new Error('Consent rejected'));
+      vi.mocked(listCredentials).mockResolvedValue([{ ...pointer, service: 'github' }] as never);
+      render(<MemoryRouter initialEntries={['/settings/connections?oauth_consent=returned']}>
+        <ToastProvider><Connections /><LocationProbe /></ToastProvider>
+      </MemoryRouter>);
+      expect(await screen.findByText('Consent rejected')).toBeInTheDocument();
+      expect(screen.getByTestId('current-path')).toHaveTextContent('/settings/connections');
+      expect(window.sessionStorage.getItem('oauth_connection_pending')).toBeNull();
+    });
+
+    it('does not follow an untrusted return destination', async () => {
+      window.sessionStorage.setItem('oauth_connection_pending', JSON.stringify({
+        state: 'nonce', session_uri: 'opaque', service: 'github', return_to: 'https://untrusted.example/elsewhere',
+      }));
+      vi.mocked(listCredentials).mockResolvedValue([{ ...pointer, service: 'github' }] as never);
+      render(<MemoryRouter initialEntries={['/settings/connections?oauth_consent=returned']}>
+        <ToastProvider><Connections /><LocationProbe /></ToastProvider>
+      </MemoryRouter>);
+      await waitFor(() => expect(completeOAuthConnection).toHaveBeenCalledExactlyOnceWith('nonce', 'opaque'));
+      expect(screen.getByTestId('current-path')).toHaveTextContent('/settings/connections');
     });
 
     it('does not complete an unsolicited provider return', async () => {

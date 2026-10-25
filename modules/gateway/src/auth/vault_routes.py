@@ -27,7 +27,7 @@ from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, model_validator
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from starlette.concurrency import run_in_threadpool
 
@@ -227,8 +227,60 @@ async def update_agent_consent(
     )
     if credential is None:
         raise HTTPException(404, "credential not found")
+    from src.internal.github_oauth import credential_digest, is_github_app_grant
+    from src.shared.models.base import new_uuid
+    from src.shared.models.vault import OAuthConnectionAttempt, OAuthConnectionBinding
+
+    if (
+        credential.service == "github"
+        and credential.provider == "agentcore-identity"
+        and is_github_app_grant(credential.scopes)
+        and credential.agent_consent is False
+        and body.agent_consent is True
+    ):
+        raise HTTPException(409, detail={"error": "github_reconnect_required", "message": "Reconnect GitHub to approve access again."})
+
+    pause_app = (
+        credential.service == "github"
+        and credential.provider == "agentcore-identity"
+        and is_github_app_grant(credential.scopes)
+        and credential.agent_consent is True
+        and body.agent_consent is False
+    )
+    if pause_app:
+        from .connections_routes import github_revocation_pointer
+
+        revocation_pointer = github_revocation_pointer(credential)
     credential.agent_consent = body.agent_consent
+    if pause_app:
+        binding = await db.get(OAuthConnectionBinding, credential.id)
+        if binding is not None:
+            binding.revision = new_uuid()
+            binding.credential_digest = credential_digest(credential)
+        await db.execute(
+            delete(OAuthConnectionAttempt).where(
+                OAuthConnectionAttempt.org_id == token_context.org_id,
+                OAuthConnectionAttempt.user_id == token_context.user_id,
+                OAuthConnectionAttempt.provider == "github",
+            )
+        )
+        db.add(
+            AuditLog(
+                org_id=token_context.org_id,
+                actor_id=token_context.user_id,
+                event_type="github_consent_paused",
+                details={"connection_id": credential.id},
+            )
+        )
     await db.commit()
+    if pause_app:
+        from .connections_routes import get_identity_client, revoke_disconnected_github
+
+        try:
+            identity = get_identity_client()
+        except Exception:
+            identity = None
+        await revoke_disconnected_github(db, pointer=revocation_pointer, identity=identity, actor_id=token_context.user_id)
     await db.refresh(credential)
     return CredentialResponse.from_model(credential)
 

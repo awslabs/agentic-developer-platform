@@ -218,7 +218,10 @@ async def _identity_access_token(cred: UserCredential, user: User, client) -> st
     """Exchange the owned pointer for a user token after broker authority and egress checks."""
     provider = cred.secret_arn.rsplit(":", 1)[-1]
     expected = PROVIDER_SCOPES.get(provider)
-    scopes = approved_oauth_scopes(provider, cred.scopes)
+    from src.internal.github_oauth import is_github_app_grant
+
+    app_grant = provider == "github" and is_github_app_grant(cred.scopes)
+    scopes = [] if app_grant else approved_oauth_scopes(provider, cred.scopes)
     settings = get_settings()
     workload_name = settings.oauth_workload_name
     if (

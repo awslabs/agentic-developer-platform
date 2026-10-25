@@ -15,7 +15,7 @@ import { deploymentSetting } from '@/config/runtime';
 
 import { switchWorkspace } from "@/services/workspaces";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { useToast } from "@/contexts/ToastContext";
 import { FreeTierBanner } from "@/components/FreeTierBanner";
 import { PostInstallPanel } from "@/components/PostInstallPanel";
@@ -51,6 +51,7 @@ const OAUTH_PROVIDERS = [
 ];
 
 export default function Connections() {
+  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const initialOAuthReturn = useRef(searchParams.has("oauth_consent")).current;
   const handledOAuthReturn = useRef(false);
@@ -175,7 +176,7 @@ export default function Connections() {
       toast.error("Consent was cancelled or expired. The account was not connected.");
       return;
     }
-    let attempt: { state: string; session_uri: string; service: string };
+    let attempt: { state: string; session_uri: string; service: string; return_to?: string };
     try {
       attempt = JSON.parse(pending);
       if (!attempt.state || !attempt.session_uri || !attempt.service) throw new Error("Invalid session");
@@ -193,13 +194,14 @@ export default function Connections() {
         }
         loadOAuthProviders();
         toast.success("Third-party account connected.");
+        if (attempt.service === 'github' && attempt.return_to === '/settings/dev-box') navigate('/settings/dev-box', { replace: true });
       })
       .catch((error: unknown) => {
         toast.error(extractCredentialError(error));
         loadOauthCredentials().catch(() => {});
       })
       .finally(() => setOauthBusy(null));
-  }, [loadOauthCredentials, loadOAuthProviders, searchParams, setSearchParams, toast]);
+  }, [loadOauthCredentials, loadOAuthProviders, navigate, searchParams, setSearchParams, toast]);
 
   // #8555: GitHub repository access for the owner's own tools (Dev Box gh/git, adp github token).
   const [githubRepositoryAccess, setGithubRepositoryAccess] = useState(false);

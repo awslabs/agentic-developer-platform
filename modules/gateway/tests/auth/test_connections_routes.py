@@ -6,6 +6,7 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
+import httpx
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -1217,15 +1218,617 @@ async def test_atlassian_status_reads_only_matching_tenant_policy(api, session):
 # ---------------------------------------------------------------------------
 
 
+async def connect_app_owner(api, session, monkeypatch):
+    from src.internal import github_oauth
+
+    monkeypatch.setattr(github_oauth, "get_settings", lambda: SimpleNamespace(oauth_workload_name="adp-tools-dev-oauth-user", github_app_id="123"))
+    monkeypatch.setattr(
+        github_oauth,
+        "github_app_client",
+        AsyncMock(
+            return_value={
+                "client_id": "Iv1fixture",
+                "client_secret": "synthetic-secret",
+                "app_id": "123",
+            }
+        ),
+    )
+    monkeypatch.setattr(
+        github_oauth,
+        "observe_github_app_user",
+        AsyncMock(
+            return_value=github_oauth.GithubObservation(
+                "213",
+                (),
+                {"id": 213, "login": "alice-gh"},
+                ({"kind": "github_app_user", "schema_version": 1, "app_id": 123, "installation_ids": [42, 43], "account_id": "213"},),
+            )
+        ),
+    )
+    client, _, _ = api
+    started = client.post("/auth/connections/oauth/github/start", json={"repository_access": True})
+    assert started.status_code == 200
+    connected = client.post("/auth/connections/oauth/return", json={"state": started.json()["state"], "session_uri": started.json()["session_uri"]})
+    assert connected.status_code == 201, connected.text
+    return (await session.execute(select(UserCredential))).scalar_one()
+
+
 @pytest.mark.asyncio
-async def test_github_repository_consent_records_the_grant_and_issues_the_owner_token(api, session, monkeypatch):
+async def test_app_provider_reports_only_a_reverified_owner_login(api, session, monkeypatch):
+    from src.auth import connections_routes
+    from src.internal import github_oauth
+    from src.shared.identity.oauth_setup import get_oauth_setup
+
+    await connect_app_owner(api, session, monkeypatch)
+    client, app, identity = api
+    monkeypatch.setattr(connections_routes, "get_identity_client", lambda: identity)
+    setup = MagicMock()
+    setup.status.side_effect = lambda provider: {"provider": provider, "service": provider, "status": "registered"}
+    app.dependency_overrides[get_oauth_setup] = lambda: setup
+    response = client.get("/auth/connections/oauth/providers")
+    assert response.status_code == 200
+    github = response.json()["providers"][0]
+    assert github["connection_status"] == "verified" and github["login"] == "alice-gh"
+    assert "synthetic-owner-token" not in response.text
+    github_oauth.observe_github_app_user.return_value = github_oauth.GithubObservation(
+        "214",
+        (),
+        {"id": 214, "login": "other-owner"},
+        ({"kind": "github_app_user", "schema_version": 1, "app_id": 123, "installation_ids": [42], "account_id": "214"},),
+    )
+    denied = client.get("/auth/connections/oauth/providers").json()["providers"][0]
+    assert denied["connection_status"] == "reconnect_required" and "login" not in denied
+
+
+@pytest.mark.asyncio
+async def test_nine_hour_old_app_connection_mints_or_reports_a_readable_refresh_failure(api, session, monkeypatch):
+    from fastapi import HTTPException
+
+    from src.crew.github_access import SWITCH
+    from src.internal import credential_routes, github_oauth
+
+    credential = await connect_app_owner(api, session, monkeypatch)
+    binding = await session.get(OAuthConnectionBinding, credential.id)
+    credential.created_at = datetime.now(UTC) - timedelta(hours=9)
+    binding.verified_at = datetime.now(UTC) - timedelta(hours=9)
+    await session.commit()
+    monkeypatch.setenv(SWITCH, "true")
+    success = api[0].post("/auth/connections/oauth/github/token")
+    assert success.status_code == 200, success.text
+    assert success.json()["login"] == "alice-gh"
+    assert success.json()["token"] == "synthetic-owner-token"
+    assert success.json()["expires_at"] <= int(datetime.now(UTC).timestamp()) + 600
+    github_oauth.observe_github_app_user.assert_awaited()
+
+    exchange = AsyncMock(side_effect=HTTPException(502, detail={"error": "identity_unavailable"}))
+    monkeypatch.setattr(credential_routes, "_identity_access_token", exchange)
+    failed = api[0].post("/auth/connections/oauth/github/token")
+    assert failed.status_code == 409
+    assert failed.json()["detail"]["error"] == "github_reconnect_required"
+    assert "Reconnect GitHub from the Dev Box page" in failed.json()["detail"]["message"]
+    assert "synthetic-owner-token" not in failed.text
+    assert failed.headers["cache-control"] == "no-store"
+    assert exchange.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_disconnect_commits_app_denial_before_revocation(api, session, monkeypatch):
+    from src.auth import connections_routes
+    from src.crew.github_access import SWITCH
+
+    credential = await connect_app_owner(api, session, monkeypatch)
+    monkeypatch.setenv(SWITCH, "true")
+    monkeypatch.setattr(connections_routes, "get_identity_client", lambda: api[2])
+    observed = []
+
+    async def revoke(client_id, client_secret, token):
+        assert (client_id, client_secret, token) == ("Iv1fixture", "synthetic-secret", "synthetic-owner-token")
+        assert await session.get(UserCredential, credential.id) is None
+        assert await session.get(OAuthConnectionBinding, credential.id) is None
+        assert (await session.execute(select(AuditLog).where(AuditLog.event_type == "oauth_connection_disconnected"))).scalar_one()
+        observed.append("local-denial-committed")
+        return "confirmed", 204
+
+    monkeypatch.setattr(connections_routes, "revoke_github_grant", revoke)
+    disconnected = api[0].delete("/auth/connections/oauth/github")
+    assert disconnected.status_code == 200, disconnected.text
+    assert disconnected.json()["provider_token_revocation"] == "confirmed"
+    assert observed == ["local-denial-committed"]
+    audits = (await session.execute(select(AuditLog).where(AuditLog.event_type == "github_token_revoked"))).scalars().all()
+    assert len(audits) == 1 and audits[0].details == {"connection_id": credential.id, "outcome": "confirmed", "http_status": 204}
+    assert "synthetic-owner-token" not in str(audits[0].details)
+    denied = api[0].post("/auth/connections/oauth/github/token")
+    assert denied.status_code == 404 and denied.json()["detail"]["error"] == "github_not_connected"
+
+
+@pytest.mark.asyncio
+async def test_pause_commits_app_denial_and_rotates_binding_before_revocation(api, session, monkeypatch):
+    from src.auth import connections_routes, vault_routes
+    from src.crew.github_access import SWITCH
+
+    credential = await connect_app_owner(api, session, monkeypatch)
+    monkeypatch.setenv(SWITCH, "true")
+    binding = await session.get(OAuthConnectionBinding, credential.id)
+    original_revision = binding.revision
+    observed = []
+
+    async def revoke(client_id, client_secret, token):
+        await session.refresh(credential)
+        await session.refresh(binding)
+        assert credential.agent_consent is False
+        assert binding.revision != original_revision
+        assert (await session.execute(select(AuditLog).where(AuditLog.event_type == "github_consent_paused"))).scalar_one()
+        assert (await session.execute(select(OAuthConnectionAttempt))).scalars().all() == []
+        observed.append("local-denial-committed")
+        return "confirmed", 204
+
+    monkeypatch.setattr(connections_routes, "get_identity_client", lambda: api[2])
+    monkeypatch.setattr(connections_routes, "revoke_github_grant", revoke)
+    api[1].include_router(vault_routes.router)
+    paused = api[0].put(f"/auth/credentials/{credential.id}/agent-consent", json={"agent_consent": False})
+    assert paused.status_code == 200, paused.text
+    assert observed == ["local-denial-committed"]
+    audits = (await session.execute(select(AuditLog).where(AuditLog.event_type == "github_token_revoked"))).scalars().all()
+    assert len(audits) == 1 and audits[0].details["outcome"] == "confirmed"
+    denied = api[0].post("/auth/connections/oauth/github/token")
+    assert denied.status_code == 403 and denied.json()["detail"]["error"] == "github_consent_required"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("action", ["pause", "disconnect"])
+@pytest.mark.parametrize("revocation_status", [204, 503])
+async def test_github_app_owner_lifecycle_audits_revocation_and_requires_fresh_consent(
+    api,
+    session,
+    monkeypatch,
+    action,
+    revocation_status,
+):
+    from src.auth import vault_routes
+    from src.crew.github_access import SWITCH
+    from src.internal import credential_routes
+
+    credential = await connect_app_owner(api, session, monkeypatch)
+    monkeypatch.setenv(SWITCH, "true")
+    client, app, identity = api
+    app.include_router(vault_routes.router)
+    monkeypatch.setattr(connections_routes, "get_identity_client", lambda: identity)
+    monkeypatch.setattr(credential_routes, "_validate_proxy_url", lambda url, settings: httpx.URL(url))
+    assert client.post("/auth/connections/oauth/github/token").status_code == 200
+    pending = client.post("/auth/connections/oauth/github/start", json={"reconnect": True}).json()
+    revisions = (await session.get(OAuthConnectionBinding, credential.id)).revision
+    await session.commit()
+    requests = []
+
+    def provider(request):
+        assert request.method == "DELETE" and request.url.path == "/applications/Iv1fixture/grant"
+        assert request.headers["authorization"].startswith("Basic ")
+        assert json.loads(request.content) == {"access_token": "synthetic-owner-token"}
+        requests.append(request)
+        return httpx.Response(revocation_status)
+
+    original_client = httpx.AsyncClient
+    monkeypatch.setattr(connections_routes.httpx, "AsyncClient", lambda **kwargs: original_client(transport=httpx.MockTransport(provider), **kwargs))
+    if action == "pause":
+        changed = client.put(f"/auth/credentials/{credential.id}/agent-consent", json={"agent_consent": False})
+        assert changed.status_code == 200, changed.text
+        assert (await session.get(OAuthConnectionBinding, credential.id)).revision != revisions
+    else:
+        changed = client.delete("/auth/connections/oauth/github")
+        assert changed.status_code == 200, changed.text
+        assert changed.json()["provider_token_revocation"] == ("confirmed" if revocation_status == 204 else "failed")
+        assert await session.get(UserCredential, credential.id) is None
+        assert await session.get(OAuthConnectionBinding, credential.id) is None
+    assert len(requests) == 1
+    audit = (await session.execute(select(AuditLog).where(AuditLog.event_type == "github_token_revoked"))).scalar_one()
+    assert audit.details == {
+        "connection_id": credential.id,
+        "outcome": "confirmed" if revocation_status == 204 else "failed",
+        "http_status": revocation_status,
+    }
+    assert "synthetic-owner-token" not in str(audit.details) and "synthetic-secret" not in str(audit.details)
+    denied = client.post("/auth/connections/oauth/github/token")
+    assert denied.status_code == (403 if action == "pause" else 404)
+    assert (
+        client.post(
+            "/auth/connections/oauth/return",
+            json={
+                "state": pending["state"],
+                "session_uri": pending["session_uri"],
+            },
+        ).status_code
+        == 403
+    )
+    if action == "pause":
+        reenabled = client.put(f"/auth/credentials/{credential.id}/agent-consent", json={"agent_consent": True})
+        assert reenabled.status_code == 409 and reenabled.json()["detail"]["error"] == "github_reconnect_required"
+        started = client.post("/auth/connections/oauth/github/start", json={"repository_access": True})
+        assert started.status_code == 200, started.text
+        if revocation_status == 503:
+            from src.internal import github_oauth
+
+            original = github_oauth.observe_github_app_user.return_value
+            github_oauth.observe_github_app_user.return_value = github_oauth.GithubObservation(
+                "214",
+                (),
+                {"id": 214, "login": "other-owner"},
+                original.resources,
+            )
+            refused = client.post(
+                "/auth/connections/oauth/return",
+                json={
+                    "state": started.json()["state"],
+                    "session_uri": started.json()["session_uri"],
+                },
+            )
+            assert refused.status_code == 403 and refused.json()["detail"]["error"] == "github_account_changed"
+            await session.refresh(credential)
+            assert credential.agent_consent is False
+            github_oauth.observe_github_app_user.return_value = original
+        returned = client.post(
+            "/auth/connections/oauth/return",
+            json={
+                "state": started.json()["state"],
+                "session_uri": started.json()["session_uri"],
+            },
+        )
+        assert returned.status_code == 201, returned.text
+        await session.refresh(credential)
+        assert credential.agent_consent is True
+        assert (await session.get(OAuthConnectionBinding, credential.id)).revision != revisions
+        assert client.post("/auth/connections/oauth/github/token").status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_github_app_revoke_uses_basic_client_auth_and_access_token_body(monkeypatch):
+    import httpx
+
+    from src.auth import connections_routes
+    from src.internal import credential_routes
+
+    requests = []
+
+    def provider(request):
+        requests.append(request)
+        return httpx.Response(204)
+
+    original_client = httpx.AsyncClient
+    monkeypatch.setattr(connections_routes.httpx, "AsyncClient", lambda **kwargs: original_client(transport=httpx.MockTransport(provider), **kwargs))
+    monkeypatch.setattr(credential_routes, "_validate_proxy_url", lambda url, settings: httpx.URL(url))
+    monkeypatch.setattr(connections_routes, "get_settings", lambda: object())
+    outcome, status = await connections_routes.revoke_github_grant("Iv1fixture", "synthetic-secret", "synthetic-owner-token")
+    assert (outcome, status) == ("confirmed", 204)
+    assert len(requests) == 1
+    assert requests[0].method == "DELETE"
+    assert str(requests[0].url) == "https://api.github.com/applications/Iv1fixture/grant"
+    assert requests[0].headers["authorization"].startswith("Basic ")
+    assert requests[0].content == b'{"access_token":"synthetic-owner-token"}'
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure,expected_status", [(404, 404), (503, 503), ("timeout", None)])
+async def test_github_revoke_reports_404_5xx_and_timeout_without_exposing_credentials(monkeypatch, failure, expected_status):
+    from src.internal import credential_routes
+
+    def provider(request):
+        if failure == "timeout":
+            raise httpx.ReadTimeout("synthetic timeout", request=request)
+        return httpx.Response(failure)
+
+    original_client = httpx.AsyncClient
+    monkeypatch.setattr(connections_routes.httpx, "AsyncClient", lambda **kwargs: original_client(transport=httpx.MockTransport(provider), **kwargs))
+    monkeypatch.setattr(credential_routes, "_validate_proxy_url", lambda url, settings: httpx.URL(url))
+    monkeypatch.setattr(connections_routes, "get_settings", lambda: object())
+    outcome = await connections_routes.revoke_github_grant("Iv1fixture", "synthetic-secret", "synthetic-owner-token")
+    assert outcome == ("failed", expected_status)
+    assert "synthetic-secret" not in str(outcome) and "synthetic-owner-token" not in str(outcome)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure,expected_status", [(404, 404), (503, 503), ("timeout", None)])
+async def test_disconnect_keeps_denial_and_audits_failed_github_revoke(api, session, monkeypatch, caplog, failure, expected_status):
+    from src.crew.github_access import SWITCH
+    from src.internal import credential_routes
+
+    credential = await connect_app_owner(api, session, monkeypatch)
+    monkeypatch.setenv(SWITCH, "true")
+    monkeypatch.setattr(connections_routes, "get_identity_client", lambda: api[2])
+    monkeypatch.setattr(connections_routes, "get_settings", lambda: object())
+    monkeypatch.setattr(credential_routes, "_validate_proxy_url", lambda url, settings: httpx.URL(url))
+
+    def provider(request):
+        if failure == "timeout":
+            raise httpx.ReadTimeout("synthetic timeout", request=request)
+        return httpx.Response(failure)
+
+    original_client = httpx.AsyncClient
+    monkeypatch.setattr(connections_routes.httpx, "AsyncClient", lambda **kwargs: original_client(transport=httpx.MockTransport(provider), **kwargs))
+    disconnected = api[0].delete("/auth/connections/oauth/github")
+    assert disconnected.status_code == 200, disconnected.text
+    assert disconnected.json()["provider_token_revocation"] == "failed"
+    assert await session.get(UserCredential, credential.id) is None
+    assert await session.get(OAuthConnectionBinding, credential.id) is None
+    audits = (await session.execute(select(AuditLog).where(AuditLog.event_type == "github_token_revoked"))).scalars().all()
+    assert len(audits) == 1 and audits[0].details == {
+        "connection_id": credential.id,
+        "outcome": "failed",
+        "http_status": expected_status,
+    }
+    assert f"GitHub grant revocation failed for connection {credential.id} (HTTP {expected_status})" in caplog.text
+    assert "synthetic-secret" not in caplog.text and "synthetic-owner-token" not in caplog.text
+    denied = api[0].post("/auth/connections/oauth/github/token")
+    assert denied.status_code == 404 and denied.json()["detail"]["error"] == "github_not_connected"
+
+
+@pytest.mark.asyncio
+async def test_disconnect_denies_before_identity_client_setup_failure(api, session, monkeypatch, caplog):
+    credential = await connect_app_owner(api, session, monkeypatch)
+
+    def unavailable():
+        assert session.get_transaction() is None
+        raise RuntimeError("identity client unavailable")
+
+    monkeypatch.setattr(connections_routes, "get_identity_client", unavailable)
+    disconnected = api[0].delete("/auth/connections/oauth/github")
+    assert disconnected.status_code == 200, disconnected.text
+    assert disconnected.json()["provider_token_revocation"] == "failed"
+    assert await session.get(UserCredential, credential.id) is None
+    audit = (await session.execute(select(AuditLog).where(AuditLog.event_type == "github_token_revoked"))).scalar_one()
+    assert audit.details == {"connection_id": credential.id, "outcome": "failed", "http_status": None}
+    assert "GitHub grant revocation failed" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_pause_keeps_denial_and_audits_failed_github_revoke(api, session, monkeypatch, caplog):
+    from src.auth import vault_routes
+    from src.crew.github_access import SWITCH
+    from src.internal import credential_routes
+
+    credential = await connect_app_owner(api, session, monkeypatch)
+    monkeypatch.setenv(SWITCH, "true")
+    original_revision = (await session.get(OAuthConnectionBinding, credential.id)).revision
+    monkeypatch.setattr(connections_routes, "get_identity_client", lambda: api[2])
+    monkeypatch.setattr(connections_routes, "get_settings", lambda: object())
+    monkeypatch.setattr(credential_routes, "_validate_proxy_url", lambda url, settings: httpx.URL(url))
+    original_client = httpx.AsyncClient
+    monkeypatch.setattr(
+        connections_routes.httpx,
+        "AsyncClient",
+        lambda **kwargs: original_client(transport=httpx.MockTransport(lambda request: httpx.Response(503)), **kwargs),
+    )
+    api[1].include_router(vault_routes.router)
+    paused = api[0].put(f"/auth/credentials/{credential.id}/agent-consent", json={"agent_consent": False})
+    assert paused.status_code == 200, paused.text
+    await session.refresh(credential)
+    binding = await session.get(OAuthConnectionBinding, credential.id)
+    await session.refresh(binding)
+    assert credential.agent_consent is False and binding.revision != original_revision
+    audit = (await session.execute(select(AuditLog).where(AuditLog.event_type == "github_token_revoked"))).scalar_one()
+    assert audit.details == {"connection_id": credential.id, "outcome": "failed", "http_status": 503}
+    assert "GitHub grant revocation failed" in caplog.text
+    denied = api[0].post("/auth/connections/oauth/github/token")
+    assert denied.status_code == 403 and denied.json()["detail"]["error"] == "github_consent_required"
+
+
+@pytest.mark.asyncio
+async def test_github_app_consent_wires_installation_evidence_to_box_mint(api, session, monkeypatch):
+    from src.crew import github_access
+    from src.internal import credential_routes, github_oauth
+
+    monkeypatch.setenv(github_access.SWITCH, "true")
+    monkeypatch.setattr(github_oauth, "get_settings", lambda: SimpleNamespace(oauth_workload_name="adp-tools-dev-oauth-user", github_app_id="123"))
+    app_client = {"client_id": "Iv1fixture", "client_secret": "synthetic-secret", "app_id": "123"}
+    monkeypatch.setattr(github_oauth, "github_app_client", AsyncMock(return_value=app_client))
+    observed = github_oauth.GithubObservation(
+        "213",
+        (),
+        {"id": 213, "login": "alice-gh"},
+        ({"kind": "github_app_user", "schema_version": 1, "app_id": 123, "installation_ids": [42, 43], "account_id": "213"},),
+    )
+    app_observe = AsyncMock(return_value=observed)
+    monkeypatch.setattr(github_oauth, "observe_github_app_user", app_observe)
+    monkeypatch.setattr(credential_routes, "_identity_access_token", AsyncMock(return_value="synthetic-owner-token"))
+    client, _, identity = api
+    started = client.post("/auth/connections/oauth/github/start", json={"repository_access": True})
+    assert started.status_code == 200, started.text
+    assert identity.get_resource_oauth2_token.call_args.kwargs["scopes"] == []
+    attempt = (await session.execute(select(OAuthConnectionAttempt))).scalar_one()
+    assert attempt.requested_scopes == []
+    connected = client.post("/auth/connections/oauth/return", json={"state": started.json()["state"], "session_uri": started.json()["session_uri"]})
+    assert connected.status_code == 201, connected.text
+    credential = (await session.execute(select(UserCredential))).scalar_one()
+    binding = (await session.execute(select(OAuthConnectionBinding))).scalar_one()
+    assert credential.scopes == {"github_app_grant": {"schema_version": 1, "repository_access": True}}
+    assert binding.observed_scopes == []
+    assert binding.observed_resources == list(observed.resources)
+    minted = client.post("/auth/connections/oauth/github/token")
+    assert minted.status_code == 200, minted.text
+    assert minted.json()["login"] == "alice-gh"
+    assert app_observe.await_count == 2
+    binding.observed_resources[0]["installation_ids"] = []
+    from sqlalchemy.orm.attributes import flag_modified
+
+    flag_modified(binding, "observed_resources")
+    await session.commit()
+    denied = client.post("/auth/connections/oauth/github/token")
+    assert denied.status_code == 409 and denied.json()["detail"]["error"] == "github_reconnect_required"
+    assert app_observe.await_count == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fault", [None, "client", "owner", "no_installation", "incomplete_page", "incomplete_last_page", "oversized_page"])
+async def test_app_consent_endpoint_requires_complete_paginated_installation_evidence(api, session, monkeypatch, fault):
+    from src.internal import credential_routes, github_oauth
+
+    monkeypatch.setattr(github_oauth, "get_settings", lambda: SimpleNamespace(oauth_workload_name="fixture-oauth-user", github_app_id="123"))
+    monkeypatch.setattr(
+        github_oauth,
+        "github_app_client",
+        AsyncMock(
+            return_value={
+                "client_id": "Iv1fixture",
+                "client_secret": "synthetic-secret",
+                "app_id": "123",
+            }
+        ),
+    )
+    monkeypatch.setattr(credential_routes, "_identity_access_token", AsyncMock(return_value="synthetic-owner-token"))
+    monkeypatch.setattr(credential_routes, "_validate_proxy_url", lambda url, settings: httpx.URL(url))
+    pages = []
+
+    def provider(request):
+        if request.url.path == "/user":
+            return httpx.Response(200, json={"id": 213, "login": "fixture-user", "type": "User"})
+        if request.url.path == "/applications/Iv1fixture/token":
+            return httpx.Response(
+                200,
+                json={
+                    "app": {"client_id": "wrong-client" if fault == "client" else "Iv1fixture"},
+                    "user": {"id": 214 if fault == "owner" else 213},
+                },
+            )
+        if request.url.path == "/user/installations":
+            assert request.url.params["per_page"] == "100"
+            page = int(request.url.params["page"])
+            pages.append(page)
+            if page == 1:
+                installations = [
+                    {
+                        "id": index,
+                        "app_id": 456 if fault == "no_installation" else 123,
+                        "description": "fixture" * (1600 if fault == "oversized_page" else 110),
+                    }
+                    for index in range(1, 101 if fault != "incomplete_page" else 100)
+                ]
+            else:
+                installations = [] if fault == "incomplete_last_page" else [{"id": 101, "app_id": 456}]
+            return httpx.Response(200, json={"total_count": 101, "installations": installations})
+        return httpx.Response(404)
+
+    original_client = httpx.AsyncClient
+    monkeypatch.setattr(github_oauth.httpx, "AsyncClient", lambda **kwargs: original_client(transport=httpx.MockTransport(provider), **kwargs))
+    client, _, identity = api
+    started = client.post("/auth/connections/oauth/github/start", json={"repository_access": True})
+    assert started.status_code == 200, started.text
+    assert identity.get_resource_oauth2_token.call_args.kwargs["scopes"] == []
+    attempt = (await session.execute(select(OAuthConnectionAttempt))).scalar_one()
+    returned = client.post(
+        "/auth/connections/oauth/return",
+        json={
+            "state": started.json()["state"],
+            "session_uri": started.json()["session_uri"],
+        },
+    )
+    if fault is None:
+        assert returned.status_code == 201, returned.text
+        binding = (await session.execute(select(OAuthConnectionBinding))).scalar_one()
+        credential = (await session.execute(select(UserCredential))).scalar_one()
+        assert binding.provider_account_id == "213"
+        assert binding.observed_resources[0]["installation_ids"] == list(range(1, 101))
+        assert credential.scopes == {"github_app_grant": {"schema_version": 1, "repository_access": True}}
+        assert attempt.consumed_at is not None
+        assert pages == [1, 2]
+    else:
+        assert returned.status_code == 403 and returned.json()["detail"]["error"] == "github_reconnect_required"
+        assert await session.scalar(select(OAuthConnectionBinding)) is None
+        assert await session.scalar(select(UserCredential)) is None
+        assert attempt.consumed_at is None
+        assert pages == ([] if fault in ("client", "owner") else [1] if fault in ("incomplete_page", "oversized_page") else [1, 2])
+    assert "synthetic-owner-token" not in returned.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fault", ["client", "owner", "installations"])
+async def test_app_substitution_refuses_connection_and_mint(api, session, monkeypatch, fault):
+    from src.crew.github_access import SWITCH
+    from src.internal import credential_routes, github_oauth
+
+    monkeypatch.setenv(SWITCH, "true")
+    monkeypatch.setattr(github_oauth, "get_settings", lambda: SimpleNamespace(oauth_workload_name="adp-tools-dev-oauth-user", github_app_id="123"))
+    monkeypatch.setattr(
+        github_oauth,
+        "github_app_client",
+        AsyncMock(
+            return_value={
+                "client_id": "Iv1fixture",
+                "client_secret": "synthetic-secret",
+                "app_id": "123",
+            }
+        ),
+    )
+    monkeypatch.setattr(credential_routes, "_validate_proxy_url", lambda url, settings: httpx.URL(url))
+    mode = {"fault": fault}
+
+    def provider(request):
+        if request.url.path == "/user":
+            return httpx.Response(
+                200,
+                json={
+                    "id": 214 if mode["fault"] in ("owner", "owner_changed") else 213,
+                    "login": "fixture-user",
+                    "type": "User",
+                },
+            )
+        if request.url.path == "/applications/Iv1fixture/token":
+            return httpx.Response(
+                200,
+                json={
+                    "app": {"client_id": "other-client" if mode["fault"] == "client" else "Iv1fixture"},
+                    "user": {"id": 214 if mode["fault"] == "owner_changed" else 213},
+                },
+            )
+        if request.url.path == "/user/installations":
+            return httpx.Response(
+                200,
+                json={
+                    "total_count": 1,
+                    "installations": [
+                        {
+                            "id": 42,
+                            "app_id": 456 if mode["fault"] == "installations" else 123,
+                        }
+                    ],
+                },
+            )
+        return httpx.Response(404)
+
+    original_client = httpx.AsyncClient
+    monkeypatch.setattr(github_oauth.httpx, "AsyncClient", lambda **kwargs: original_client(transport=httpx.MockTransport(provider), **kwargs))
+    client, _, _ = api
+    started = client.post("/auth/connections/oauth/github/start", json={"repository_access": True}).json()
+    refused = client.post("/auth/connections/oauth/return", json={"state": started["state"], "session_uri": started["session_uri"]})
+    assert refused.status_code == 403 and refused.json()["detail"]["error"] == "github_reconnect_required"
+    assert await session.scalar(select(OAuthConnectionBinding)) is None
+    assert await session.scalar(select(UserCredential)) is None
+
+    mode["fault"] = None
+    started = client.post("/auth/connections/oauth/github/start", json={"repository_access": True}).json()
+    connected = client.post("/auth/connections/oauth/return", json={"state": started["state"], "session_uri": started["session_uri"]})
+    assert connected.status_code == 201, connected.text
+    assert client.post("/auth/connections/oauth/github/token").status_code == 200
+
+    mode["fault"] = "owner_changed" if fault == "owner" else fault
+    if fault == "owner":
+        started = client.post("/auth/connections/oauth/github/start", json={"reconnect": True}).json()
+        refused = client.post("/auth/connections/oauth/return", json={"state": started["state"], "session_uri": started["session_uri"]})
+        assert refused.status_code == 403 and refused.json()["detail"]["error"] == "github_account_changed"
+        assert (await session.scalar(select(OAuthConnectionBinding))).provider_account_id == "213"
+    refused = client.post("/auth/connections/oauth/github/token")
+    assert refused.status_code == 403 and refused.json()["detail"]["error"] == "github_reconnect_required"
+    assert refused.headers["cache-control"] == "no-store"
+    assert "synthetic-owner-token" not in refused.text
+
+
+@pytest.mark.asyncio
+async def test_legacy_github_repository_grant_remains_bound_but_requires_app_reconnect_for_token(api, session, monkeypatch):
     from src.crew import github_access
     from src.internal import credential_routes, github_oauth
     from src.shared.identity.oauth_providers import GITHUB_REPOSITORY_SCOPES
 
     monkeypatch.setenv(github_access.SWITCH, "true")
     monkeypatch.setattr(github_oauth, "get_settings", lambda: SimpleNamespace(oauth_workload_name="adp-tools-dev-oauth-user"))
-    monkeypatch.setattr(credential_routes, "_identity_access_token", AsyncMock(return_value="gho_fixture_owner_token"))
+    exchange = AsyncMock(return_value="gho_fixture_owner_token")
+    monkeypatch.setattr(credential_routes, "_identity_access_token", exchange)
     granted = github_oauth.GithubObservation("213", ("read:user", "repo", "workflow"), {"id": 213, "login": "alice-gh"})
     monkeypatch.setattr(github_oauth, "observe_github_user", AsyncMock(return_value=granted))
     client, _, identity = api
@@ -1240,15 +1843,14 @@ async def test_github_repository_consent_records_the_grant_and_issues_the_owner_
     binding = (await session.execute(select(OAuthConnectionBinding))).scalar_one()
     assert credential.scopes == {"oauth_scopes": GITHUB_REPOSITORY_SCOPES} and credential.agent_consent is True
     assert binding.observed_scopes == ["read:user", "repo", "workflow"]
-    # The owner's own machine (no Dev Box) asks for the token with their session.
+    exchanges = exchange.await_count
     issued = client.post("/auth/connections/oauth/github/token")
-    assert issued.status_code == 200, issued.text
-    assert issued.json()["token"] == "gho_fixture_owner_token" and issued.json()["login"] == "alice-gh"
+    assert issued.status_code == 409 and issued.json()["detail"]["error"] == "github_reconnect_required"
+    assert "gho_fixture_owner_token" not in issued.text
     assert issued.headers["cache-control"] == "no-store"
+    assert exchange.await_count == exchanges
     events = [row.event_type for row in (await session.execute(select(AuditLog))).scalars().all()]
-    assert events == ["oauth_connection_created", "github_token_issued"]
-    audit = (await session.execute(select(AuditLog).where(AuditLog.event_type == "github_token_issued"))).scalar_one()
-    assert audit.actor_id == "user-alice" and audit.details["login"] == "alice-gh" and "gho_" not in str(audit.details)
+    assert events == ["oauth_connection_created"]
     # Reconnecting keeps the repository grant without asking for it again.
     session.expire_all()
     restarted = client.post("/auth/connections/oauth/github/start", json={"reconnect": True})

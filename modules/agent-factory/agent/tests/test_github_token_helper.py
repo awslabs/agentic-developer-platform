@@ -183,3 +183,5 @@ def test_scripts_are_executable_and_wrap_the_helper():
         and 'GH_TOKEN="$token" exec "$real"' in (host / "gh").read_text()
     )
     assert '--git-credential "$@"' in (host / "git-credential-adp").read_text()
+    wrapper = (host / "gh").read_text()
+    assert '"auth login"' in wrapper and "unsupported" in wrapper and "hosts.yml" in wrapper, "manual login notice (#8748)"

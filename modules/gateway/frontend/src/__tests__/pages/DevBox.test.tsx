@@ -14,7 +14,7 @@ import { resolveCrewDashboardDestination } from '@/services/crewDashboard';
 import { enrollCrewHost } from '@/services/crewHostEnrollment';
 import { DEV_BOX_OPEN_PATH, consumeDevBoxOpenIntent } from '@/services/devBoxOpen';
 
-vi.mock('@/services/api', () => ({ apiClient: { get: vi.fn(), request: vi.fn() } }));
+vi.mock('@/services/api', () => ({ apiClient: { get: vi.fn(), post: vi.fn(), request: vi.fn() } }));
 vi.mock('@/services/crewDashboard', () => ({ resolveCrewDashboardDestination: vi.fn() }));
 vi.mock('@/services/crewHostEnrollment', () => ({ enrollCrewHost: vi.fn() }));
 vi.mock('@/hooks/useFeatures', () => ({ useFeatures: () => ({ crew_dashboard: true, crew_dashboard_origin: 'https://crew.example.test' }) }));
@@ -45,6 +45,8 @@ const backupRecord = (sequence: number, status = 'verified') => ({
 });
 let backupRows: ReturnType<typeof backupRecord>[] = [];
 let selectedBackupId: string | null = null;
+let githubCredential: Record<string, unknown> | null = null;
+let githubProvider: Record<string, unknown> | null = null;
 const notEnrolled = () => { throw { status: 404, detail: { error: 'crew_target_missing' } }; };
 const fenced = () => { throw { status: 409, detail: { error: 'lease_fenced' } }; };
 
@@ -61,13 +63,18 @@ beforeEach(() => {
   backupUnavailable = false;
   backupRows = [];
   selectedBackupId = null;
+  githubCredential = null;
+  githubProvider = null;
   api.operation = { desktop_id: 'owned', operation_id: 'op', status: 'succeeded', progress: 'running' };
   api.policy = { contract_version: 1, admission_allowed: true, reason: null };
   api.target = () => ready;
   localStorage.clear();
   vi.spyOn(window, 'open').mockReturnValue(openedTab());
   vi.mocked(enrollCrewHost).mockReset().mockResolvedValue(undefined);
+  vi.mocked(apiClient.post).mockReset();
   vi.mocked(apiClient.get).mockReset().mockImplementation(async endpoint => {
+    if (endpoint === '/auth/credentials') return githubCredential ? [githubCredential] : [];
+    if (endpoint === '/auth/connections/oauth/providers') return { providers: githubProvider ? [githubProvider] : [] };
     if (endpoint === '/v1/crew/checkpoints') {
       if (backupUnavailable) throw { status: 503 };
       return { checkpoints: backupRows };
@@ -95,6 +102,130 @@ beforeEach(() => {
     return { contract_version: 1, desktop_id: 'owned', operation_id: 'op', status: 'pending', progress: `${action}:${JSON.stringify(options?.body ?? null)}` };
   });
   vi.mocked(resolveCrewDashboardDestination).mockReset().mockResolvedValue(DESTINATION);
+});
+
+describe('GitHub on this box', () => {
+  const credential = (scopes: Record<string, unknown>, consent = true) => ({
+    id: 'owned-github', service: 'github', provider: 'agentcore-identity', scope: 'user', scopes, agent_consent: consent,
+  });
+  const appGrant = { github_app_grant: { schema_version: 1, repository_access: true } };
+  const card = () => screen.getByRole('region', { name: 'GitHub on this box' });
+
+  it('shows exactly one consent button when the owner has no connection', async () => {
+    githubProvider = { provider: 'github', service: 'github', status: 'registered', connection_status: 'not_connected' };
+    renderPage();
+    await waitFor(() => expect(within(card()).getByRole('button', { name: 'Use GitHub as you on this box' })).toBeInTheDocument());
+    expect(within(card()).getAllByRole('button')).toHaveLength(1);
+  });
+
+  it('starts repository consent and retains a return-to-box intent', async () => {
+    githubProvider = { provider: 'github', service: 'github', status: 'registered', connection_status: 'not_connected' };
+    vi.mocked(apiClient.post).mockResolvedValue({ authorization_url: 'https://github.example.test/authorize', state: 'nonce', session_uri: 'opaque' });
+    const location = { ...window.location, href: '' };
+    vi.spyOn(window, 'location', 'get').mockReturnValue(location as Location);
+    renderPage();
+    fireEvent.click(await within(card()).findByRole('button', { name: 'Use GitHub as you on this box' }));
+    await waitFor(() => expect(apiClient.post).toHaveBeenCalledWith('/auth/connections/oauth/github/start', { repository_access: true }));
+    expect(JSON.parse(window.sessionStorage.getItem('oauth_connection_pending')!)).toEqual({
+      state: 'nonce', session_uri: 'opaque', service: 'github', return_to: '/settings/dev-box',
+    });
+    expect(location.href).toBe('https://github.example.test/authorize');
+  });
+
+  it.each(['request rejected', 'invalid response'])('keeps paused App consent retryable after %s', async (failure) => {
+    githubCredential = credential(appGrant, false);
+    githubProvider = { provider: 'github', status: 'registered', connection_status: 'consent_paused' };
+    window.sessionStorage.removeItem('oauth_connection_pending');
+    if (failure === 'request rejected') vi.mocked(apiClient.post).mockRejectedValueOnce(new Error('private fixture'));
+    else vi.mocked(apiClient.post).mockResolvedValueOnce({ authorization_url: '', state: 'nonce', session_uri: 'opaque' });
+    vi.mocked(apiClient.post).mockResolvedValueOnce({ authorization_url: 'https://github.example.test/authorize', state: 'nonce', session_uri: 'opaque' });
+    const location = { ...window.location, href: '' };
+    vi.spyOn(window, 'location', 'get').mockReturnValue(location as Location);
+    renderPage();
+    const button = await within(card()).findByRole('button', { name: 'Reconnect GitHub for this box' });
+    fireEvent.click(button);
+    expect(await within(card()).findByRole('alert')).toHaveTextContent('Could not start GitHub consent. Try again.');
+    expect(button).toBeEnabled();
+    expect(window.sessionStorage.getItem('oauth_connection_pending')).toBeNull();
+    expect(within(card()).queryByText(/private fixture/)).not.toBeInTheDocument();
+    fireEvent.click(button);
+    await waitFor(() => expect(apiClient.post).toHaveBeenCalledTimes(2));
+    expect(JSON.parse(window.sessionStorage.getItem('oauth_connection_pending')!)).toEqual({
+      state: 'nonce', session_uri: 'opaque', service: 'github', return_to: '/settings/dev-box',
+    });
+    expect(within(card()).queryByRole('alert')).not.toBeInTheDocument();
+    expect(location.href).toBe('https://github.example.test/authorize');
+  });
+
+  it('shows a connected login without a second consent button', async () => {
+    githubCredential = credential(appGrant);
+    githubProvider = { provider: 'github', status: 'registered', connection_status: 'verified', login: 'fixture-owner' };
+    renderPage();
+    await waitFor(() => expect(within(card()).getByText('Connected as @fixture-owner')).toBeInTheDocument());
+    expect(within(card()).queryByRole('button')).not.toBeInTheDocument();
+  });
+
+  it('offers fresh repository consent for a paused App grant', async () => {
+    githubCredential = credential(appGrant, false);
+    githubProvider = { provider: 'github', status: 'registered', connection_status: 'consent_paused' };
+    vi.mocked(apiClient.post).mockResolvedValue({ authorization_url: 'https://github.example.test/authorize', state: 'nonce', session_uri: 'opaque' });
+    const location = { ...window.location, href: '' };
+    vi.spyOn(window, 'location', 'get').mockReturnValue(location as Location);
+    renderPage();
+    await waitFor(() => expect(within(card()).getByText(/Paused\. Reconnect GitHub/)).toBeInTheDocument());
+    const reconnect = within(card()).getByRole('button', { name: 'Reconnect GitHub for this box' });
+    fireEvent.click(reconnect);
+    await waitFor(() => expect(apiClient.post).toHaveBeenCalledWith('/auth/connections/oauth/github/start', {
+      reconnect: true, repository_access: true,
+    }));
+    expect(JSON.parse(window.sessionStorage.getItem('oauth_connection_pending')!)).toEqual({
+      state: 'nonce', session_uri: 'opaque', service: 'github', return_to: '/settings/dev-box',
+    });
+    expect(location.href).toBe('https://github.example.test/authorize');
+  });
+
+  it('keeps legacy paused consent on its existing resume route', async () => {
+    githubCredential = credential({ oauth_scopes: ['read:user'] }, false);
+    githubProvider = { provider: 'github', status: 'registered', connection_status: 'consent_paused' };
+    renderPage();
+    await waitFor(() => expect(within(card()).getByText(/Paused\. Resume access/)).toBeInTheDocument());
+    expect(within(card()).queryByRole('button')).not.toBeInTheDocument();
+  });
+
+  it('asks legacy-only owners to reconnect rather than declaring box access', async () => {
+    githubCredential = credential({ oauth_scopes: ['read:user', 'repo', 'workflow'] });
+    githubProvider = { provider: 'github', status: 'registered', connection_status: 'verified' };
+    renderPage();
+    await waitFor(() => expect(within(card()).getByText(/Reconnect to use GitHub on your box/)).toBeInTheDocument());
+    expect(within(card()).getByRole('button', { name: 'Reconnect GitHub for this box' })).toBeInTheDocument();
+  });
+
+  it('offers one consent button for an App profile-only connection', async () => {
+    githubCredential = credential({ github_app_grant: { schema_version: 1, repository_access: false } });
+    githubProvider = { provider: 'github', status: 'registered', connection_status: 'verified' };
+    renderPage();
+    await waitFor(() => expect(within(card()).getByRole('button', { name: 'Use GitHub as you on this box' })).toBeInTheDocument());
+    expect(within(card()).getAllByRole('button')).toHaveLength(1);
+  });
+
+  it('does not offer consent when provider status or credential loading fails', async () => {
+    githubProvider = { provider: 'github', status: 'setup_required', connection_status: 'not_connected' };
+    renderPage();
+    await waitFor(() => expect(within(card()).getByText(/GitHub connection setup is unavailable/)).toBeInTheDocument());
+    expect(within(card()).queryByRole('button')).not.toBeInTheDocument();
+  });
+
+  it('does not mistake a failed credential read for a missing grant', async () => {
+    githubProvider = { provider: 'github', status: 'registered', connection_status: 'not_connected' };
+    const read = vi.mocked(apiClient.get).getMockImplementation()!;
+    vi.mocked(apiClient.get).mockImplementation(async endpoint => {
+      if (endpoint === '/auth/credentials') throw new Error('credential read failed');
+      return read(endpoint);
+    });
+    renderPage();
+    await waitFor(() => expect(within(card()).getByText(/GitHub connection setup is unavailable/)).toBeInTheDocument());
+    expect(within(card()).queryByRole('button')).not.toBeInTheDocument();
+  });
 });
 
 it('shows workspace snapshots next to distinct Crew context backups on the owner page', async () => {

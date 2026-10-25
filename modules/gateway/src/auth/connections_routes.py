@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
+import logging
 import os
 import re
 import secrets
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from urllib.parse import urlparse
 
 import boto3
+import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, ConfigDict
@@ -29,10 +33,68 @@ from .middleware import get_current_user_context
 from .vault_routes import _resolve_user_id_in_context
 
 router = APIRouter(prefix="/auth/connections/oauth", tags=["connections"])
+logger = logging.getLogger(__name__)
 
 
 def get_identity_client():
     return boto3.client("bedrock-agentcore", region_name=get_settings().aws_region)
+
+
+def github_revocation_pointer(pointer):
+    return SimpleNamespace(
+        **{
+            field: getattr(pointer, field)
+            for field in ("id", "org_id", "user_id", "service", "credential_type", "agent_consent", "expires_at", "secret_arn", "scopes")
+        }
+    )
+
+
+async def revoke_github_grant(client_id: str, client_secret: str, access_token: str) -> tuple[str, int | None]:
+    from src.internal.credential_routes import _validate_proxy_url
+
+    try:
+        endpoint = f"https://api.github.com/applications/{client_id}/grant"
+        destination = await asyncio.to_thread(_validate_proxy_url, endpoint, get_settings())
+        async with httpx.AsyncClient(timeout=httpx.Timeout(10, connect=3), trust_env=False, follow_redirects=False) as client:
+            async with client.stream(
+                "DELETE",
+                destination,
+                auth=httpx.BasicAuth(client_id, client_secret),
+                json={"access_token": access_token},
+                headers={"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "Host": "api.github.com"},
+                extensions={"sni_hostname": "api.github.com"},
+            ) as response:
+                return ("confirmed" if response.status_code == 204 else "failed", response.status_code)
+    except (httpx.HTTPError, ValueError):
+        return "failed", None
+
+
+async def revoke_disconnected_github(db: AsyncSession, *, pointer, identity, actor_id: str) -> str:
+    from src.internal.credential_routes import _identity_access_token
+    from src.internal.github_oauth import github_app_client
+    from src.shared.models.organization import User
+
+    outcome, status = "failed", None
+    try:
+        client = await github_app_client()
+        owner = await db.scalar(select(User).where(User.id == pointer.user_id, User.org_id == pointer.org_id))
+        if client is not None and owner is not None and identity is not None:
+            token = await _identity_access_token(pointer, owner, identity)
+            outcome, status = await revoke_github_grant(client["client_id"], client["client_secret"], token)
+    except Exception:
+        outcome, status = "failed", None
+    db.add(
+        AuditLog(
+            org_id=pointer.org_id,
+            actor_id=actor_id,
+            event_type="github_token_revoked",
+            details={"connection_id": pointer.id, "outcome": outcome, "http_status": status},
+        )
+    )
+    await db.commit()
+    if outcome == "failed":
+        logger.warning("GitHub grant revocation failed for connection %s (HTTP %s); local access remains denied", pointer.id, status)
+    return outcome
 
 
 def _identity_config():
@@ -97,6 +159,25 @@ async def provider_status(
             status["connection_status"] = await connection_status(db, caller=caller, provider=provider, service=service)
         except Exception:
             status["connection_status"] = "unavailable"
+        if provider == "github" and status["status"] == "registered" and status["connection_status"] == "verified":
+            from src.internal.credential_routes import _identity_access_token
+            from src.internal.github_oauth import github_app_client, is_github_app_grant, observe_github_app_user, selected_github_connection
+            from src.shared.models.organization import User
+
+            try:
+                credential, binding, _ = await selected_github_connection(db, user_id=caller.user_id, tenant_id=caller.org_id)
+                if is_github_app_grant(credential.scopes):
+                    owner = await db.scalar(select(User).where(User.id == caller.user_id, User.org_id == caller.org_id))
+                    client = await github_app_client()
+                    if owner is None or client is None:
+                        raise ValueError("GitHub App unavailable")
+                    token = await _identity_access_token(credential, owner, get_identity_client())
+                    observation = await observe_github_app_user(token, **client)
+                    if observation.account_id != binding.provider_account_id or list(observation.resources) != binding.observed_resources:
+                        raise ValueError("GitHub App account changed")
+                    status["login"] = observation.profile["login"]
+            except Exception:
+                status["connection_status"] = "reconnect_required"
         status["tool_setup_required"] = os.environ.get(f"ADP_TOOLS_{service.upper()}_MEDIATOR_ENABLED") != "true"
         providers.append(status)
     return {"providers": providers}
@@ -134,11 +215,16 @@ async def start_connection(
         raise HTTPException(status_code=400, detail={"error": "unsupported_repository_consent"})
     if wants_write and os.environ.get("ADP_TOOLS_SLACK_MEDIATOR_ENABLED") != "true":
         raise HTTPException(status_code=503, detail={"error": "oauth_unavailable"})
+    from src.internal.github_oauth import github_app_client, is_github_app_grant
+
+    app_client = await github_app_client() if provider == "github" else None
     scopes = _scope_snapshot(
         (["users:read", "chat:write"] if wants_write else ["users:read"])
         if provider == "slack"
         else (list(GITHUB_REPOSITORY_SCOPES) if wants_repository else configured_scopes)
     )
+    if app_client:
+        scopes = []
     if scopes is None:
         raise HTTPException(status_code=503, detail={"error": "oauth_unavailable"})
     existing = await db.scalar(
@@ -156,15 +242,17 @@ async def start_connection(
     if existing:
         from src.internal.github_oauth import credential_digest
 
-        if existing.agent_consent is not True:
+        if existing.agent_consent is not True and not (app_client and is_github_app_grant(existing.scopes)):
             raise HTTPException(409, detail={"error": "agent_consent_required", "message": "Allow agents to use this account before reconnecting."})
         previous = await db.get(OAuthConnectionBinding, existing.id)
         snapshot = {"credential_sha256": credential_digest(existing), "binding_revision": previous.revision if previous else None}
         # An ordinary reconnect retains optional permissions previously granted.
         if provider == "slack" and "chat:write" in (existing.scopes or {}).get("oauth_scopes", []):
             scopes = ["users:read", "chat:write"]
-        if provider == "github" and "repo" in (existing.scopes or {}).get("oauth_scopes", []):
+        if provider == "github" and "repo" in (existing.scopes or {}).get("oauth_scopes", []) and not app_client:
             scopes = list(GITHUB_REPOSITORY_SCOPES)
+        if provider == "github" and is_github_app_grant(existing.scopes) and not app_client:
+            raise HTTPException(503, detail={"error": "oauth_unavailable"})
     if provider == "slack" and "chat:write" in scopes and os.environ.get("ADP_TOOLS_SLACK_MEDIATOR_ENABLED") != "true":
         raise HTTPException(status_code=503, detail={"error": "oauth_unavailable"})
     state = secrets.token_urlsafe(32)
@@ -199,7 +287,18 @@ async def start_connection(
             provider=provider,
             session_uri=response["sessionUri"],
             requested_scopes=scopes,
-            connection_snapshot=snapshot,
+            connection_snapshot=(
+                {
+                    "previous": snapshot,
+                    "github_app_grant": {
+                        "schema_version": 1,
+                        "repository_access": wants_repository
+                        or bool(existing and is_github_app_grant(existing.scopes) and existing.scopes["github_app_grant"]["repository_access"]),
+                    },
+                }
+                if app_client
+                else snapshot
+            ),
             expires_at=datetime.now(UTC) + timedelta(minutes=10),
         )
     )
@@ -238,13 +337,20 @@ async def complete_connection(
         or not secrets.compare_digest(attempt.session_uri, body.session_uri)
     ):
         raise HTTPException(status_code=403, detail={"error": "invalid_consent"})
-    scopes = _scope_snapshot(attempt.requested_scopes)
+    from src.internal.github_oauth import github_app_client, is_github_app_grant
+
+    app_snapshot = attempt.connection_snapshot if attempt.provider == "github" and attempt.requested_scopes == [] else None
+    app_grant = app_snapshot.get("github_app_grant") if isinstance(app_snapshot, dict) else None
+    app_client = await github_app_client() if app_grant else None
+    scopes = [] if app_client and is_github_app_grant({"github_app_grant": app_grant}) else _scope_snapshot(attempt.requested_scopes)
     if scopes is None or attempt.provider not in PROVIDER_SCOPES:
         raise HTTPException(status_code=403, detail={"error": "invalid_consent"})
     write_consent = attempt.provider == "slack" and scopes == ["users:read", "chat:write"]
     if attempt.provider == "slack" and scopes not in (["users:read"], ["users:read", "chat:write"]):
         raise HTTPException(status_code=403, detail={"error": "invalid_consent"})
-    if attempt.provider == "github" and scopes not in (["read:user"], list(GITHUB_REPOSITORY_SCOPES)):
+    if attempt.provider == "github" and scopes not in ([], ["read:user"], list(GITHUB_REPOSITORY_SCOPES)):
+        raise HTTPException(status_code=403, detail={"error": "invalid_consent"})
+    if attempt.provider == "github" and scopes == [] and not app_client:
         raise HTTPException(status_code=403, detail={"error": "invalid_consent"})
     if write_consent and os.environ.get("ADP_TOOLS_SLACK_MEDIATOR_ENABLED") != "true":
         raise HTTPException(status_code=503, detail={"error": "oauth_unavailable"})
@@ -270,9 +376,9 @@ async def complete_connection(
             "binding_revision": previous_binding.revision if previous_binding else None,
         }
     )
-    if current_snapshot != attempt.connection_snapshot:
+    if current_snapshot != (app_snapshot.get("previous") if app_grant else attempt.connection_snapshot):
         raise HTTPException(409, detail={"error": "connection_changed", "message": "The connection changed. Start consent again."})
-    if existing and existing.agent_consent is not True:
+    if existing and existing.agent_consent is not True and not (app_client and is_github_app_grant(existing.scopes)):
         raise HTTPException(403, detail={"error": "agent_consent_required"})
     if attempt.provider == "atlassian" and not {"read:jira-work", "read:me"} <= set(scopes):
         raise HTTPException(403, detail={"error": "reconnect_required", "message": "Connect Jira again to approve identity verification."})
@@ -289,7 +395,7 @@ async def complete_connection(
         provider="agentcore-identity",
         label="AgentCore OAuth",
         secret_arn=f"agentcore-identity:{workload_name}:{attempt.provider}",
-        scopes={"oauth_scopes": scopes},
+        scopes={"github_app_grant": app_grant} if app_client else {"oauth_scopes": scopes},
         strict=True,
         agent_consent=True,
     )
@@ -317,6 +423,7 @@ async def complete_connection(
     else:
         existing.scopes = credential.scopes
         existing.expires_at = None
+        existing.agent_consent = credential.agent_consent
         credential = existing
     if previous_binding:
         for field in ("revision", "credential_digest", "observed_scopes", "observed_resources", "verified_at"):
@@ -404,6 +511,9 @@ async def disconnect_connection(
             OAuthConnectionAttempt.provider == provider,
         )
     )
+    from src.internal.github_oauth import is_github_app_grant
+
+    revocation_pointer = github_revocation_pointer(pointer) if pointer and is_github_app_grant(pointer.scopes) else None
     if pointer:
         await db.execute(delete(OAuthConnectionBinding).where(OAuthConnectionBinding.credential_id == pointer.id))
         await db.delete(pointer)
@@ -431,4 +541,12 @@ async def disconnect_connection(
             )
         )
     await db.commit()
+    if revocation_pointer:
+        try:
+            identity = get_identity_client()
+        except Exception:
+            identity = None
+        capability["provider_token_revocation"] = await revoke_disconnected_github(
+            db, pointer=revocation_pointer, identity=identity, actor_id=caller.user_id
+        )
     return {"status": "disconnected", **capability}

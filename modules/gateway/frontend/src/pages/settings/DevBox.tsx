@@ -36,12 +36,15 @@ import type { SnapshotSummary } from '@/components/devbox/WorkspaceSnapshots';
 import { useAuth } from '@/hooks/useAuth';
 import { useFeatures } from '@/hooks/useFeatures';
 import { CREW_TARGET_SENTENCE, boxState, costSummary, describeFailure, useDevBox, type WorkspaceRetention, hostReadinessSentence } from '@/hooks/useDevBox';
+import { listCredentials } from '@/services/credentials';
 import { openDevBoxTab } from '@/services/devBoxOpen';
+import { getOAuthProviders, startOAuthConnection } from '@/services/oauthConnections';
 import { AdminRole } from '@/types';
 
 /** While the interstitial tab works, re-read the box this often, for at most this long. */
 const WATCH_INTERVAL_MS = 5_000;
 const WATCH_MAX_MS = 15 * 60_000;
+type GithubState = 'loading' | 'unavailable' | 'not_connected' | 'connected' | 'paused' | 'reconnect';
 
 export default function DevBoxPage() {
   const features = useFeatures();
@@ -56,7 +59,52 @@ export default function DevBoxPage() {
   const [blockedHref, setBlockedHref] = useState<string | null>(null);
   /** Set while a tab opened from here is connecting; drives the watch below and the status line. */
   const [watchingSince, setWatchingSince] = useState<number | null>(null);
+  const [github, setGithub] = useState<{ state: GithubState; login?: string; reconnect?: boolean }>({ state: 'loading' });
+  const [githubBusy, setGithubBusy] = useState(false);
+  const [githubError, setGithubError] = useState(false);
   const openedTab = useRef<Window | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    Promise.all([getOAuthProviders(), listCredentials()]).then(([response, credentials]) => {
+      if (!active) return;
+      const provider = response.providers.find(item => item.provider === 'github');
+      const credential = credentials.find(item => item.service === 'github' && item.provider === 'agentcore-identity' && item.scope === 'user');
+      const appGrant = (credential?.scopes as Record<string, unknown> | null)?.github_app_grant as Record<string, unknown> | undefined;
+      if (!provider || provider.status !== 'registered' || provider.connection_status === 'unavailable') {
+        setGithub({ state: 'unavailable' });
+      } else if (!credential) {
+        setGithub({ state: 'not_connected' });
+      } else if (!credential.agent_consent || provider.connection_status === 'consent_paused') {
+        setGithub({ state: 'paused', reconnect: appGrant?.schema_version === 1 });
+      } else {
+        if (appGrant?.schema_version === 1 && appGrant.repository_access === true && provider.connection_status === 'verified') {
+          setGithub({ state: 'connected', login: provider.login });
+        } else if (appGrant?.schema_version === 1 && appGrant.repository_access === false && provider.connection_status === 'verified') {
+          setGithub({ state: 'not_connected', reconnect: true });
+        } else {
+          setGithub({ state: 'reconnect' });
+        }
+      }
+    }).catch(() => { if (active) setGithub({ state: 'unavailable' }); });
+    return () => { active = false; };
+  }, []);
+
+  const connectGithub = async () => {
+    setGithubBusy(true);
+    setGithubError(false);
+    try {
+      const started = await startOAuthConnection('github', false, github.reconnect || github.state === 'reconnect' || github.state === 'paused', true);
+      if (!started.authorization_url.startsWith('https://') || !started.state || !started.session_uri) throw new Error('Consent could not be started.');
+      window.sessionStorage.setItem('oauth_connection_pending', JSON.stringify({
+        state: started.state, session_uri: started.session_uri, service: 'github', return_to: '/settings/dev-box',
+      }));
+      window.location.href = started.authorization_url;
+    } catch {
+      setGithubError(true);
+      setGithubBusy(false);
+    }
+  };
 
   const handoffUrl = features.crew_dashboard_origin ? `${features.crew_dashboard_origin}/crew/handoff` : null;
   const state = boxState(box);
@@ -114,6 +162,20 @@ export default function DevBoxPage() {
       Your EC2 box for Kiro Crew: one box per owner, running on your organisation's approved Crew template.
       One click starts it, enrolls this host and opens the Crew dashboard.
     </p>
+
+    <section aria-label="GitHub on this box" className="mt-6 rounded-lg border border-gray-200 p-4 dark:border-gray-700">
+      <h2 className="font-semibold">GitHub on this box</h2>
+      {github.state === 'loading' && <p role="status">Checking GitHub connection…</p>}
+      {github.state === 'unavailable' && <p>GitHub connection setup is unavailable. Ask a platform administrator to check the GitHub App.</p>}
+      {github.state === 'connected' && <p>{github.login ? `Connected as @${github.login}` : 'Connected'}</p>}
+      {github.state === 'paused' && <p>{github.reconnect ? 'Paused. Reconnect GitHub to approve access again.' : 'Paused. Resume access in Connections to use GitHub on this box.'}</p>}
+      {github.state === 'reconnect' && <p>Reconnect to use GitHub on your box. Your previous connection cannot provide App-scoped tokens.</p>}
+      {(github.state === 'not_connected' || github.state === 'reconnect' || (github.state === 'paused' && github.reconnect)) &&
+        <Button type="button" disabled={githubBusy} onClick={() => void connectGithub()}>
+          {github.state === 'reconnect' || github.state === 'paused' ? 'Reconnect GitHub for this box' : 'Use GitHub as you on this box'}
+        </Button>}
+      {githubError && <p role="alert">Could not start GitHub consent. Try again.</p>}
+    </section>
 
     {loading && <p role="status" className="mt-6 flex items-center gap-2"><Spinner size="sm" /> Checking your Dev Box…</p>}
 

@@ -28,7 +28,8 @@ locals {
 
 # Deployment-owned provider apps: the human platform-admin route can create
 # only the three named apps and their dedicated external secrets. No provider
-# update or delete permission: registration cannot replace an existing app.
+# update permission except for the GitHub provider: only an explicit admin
+# replacement may rotate that provider and its dedicated secret.
 locals {
   gateway_oauth_app_statements = [
     {
@@ -63,6 +64,20 @@ locals {
       Resource = [for provider in ["github", "atlassian", "slack"] :
         "arn:aws:secretsmanager:${var.aws_region}:${data.aws_caller_identity.current.account_id}:secret:adp/${var.environment}/connections/oauth/${provider}-??????"
       ]
+    }
+  ]
+  gateway_oauth_app_replacement_statements = [
+    {
+      Sid      = "OauthAppGithubReplacement"
+      Effect   = "Allow"
+      Action   = ["bedrock-agentcore:UpdateOauth2CredentialProvider"]
+      Resource = ["arn:aws:bedrock-agentcore:${var.aws_region}:${data.aws_caller_identity.current.account_id}:token-vault/default/oauth2credentialprovider/adp-tools-${var.environment}-github-user"]
+    },
+    {
+      Sid      = "GithubAppSecretRotation"
+      Effect   = "Allow"
+      Action   = ["secretsmanager:PutSecretValue"]
+      Resource = ["arn:aws:secretsmanager:${var.aws_region}:${data.aws_caller_identity.current.account_id}:secret:adp/${var.environment}/connections/oauth/github-??????"]
     }
   ]
 }

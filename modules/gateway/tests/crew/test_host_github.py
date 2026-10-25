@@ -41,12 +41,13 @@ async def session(monkeypatch):
         db.add(User(id="owner-a", org_id="tenant-a", team_id="team", email="owner@example.com"))
         await db.commit()
         monkeypatch.setattr(host_github, "get_session_factory", lambda: factory)
-        monkeypatch.setattr(github_oauth, "get_settings", lambda: SimpleNamespace(oauth_workload_name=WORKLOAD))
+        monkeypatch.setattr(github_oauth, "get_settings", lambda: SimpleNamespace(oauth_workload_name=WORKLOAD, github_app_id="123"))
         yield db
     await engine.dispose()
 
 
 async def connect(session, *, scopes=None, observed=None, consent=True, account="213"):
+    app_grant = scopes is None
     scopes = list(GITHUB_REPOSITORY_SCOPES) if scopes is None else scopes
     credential = UserCredential(
         id="conn-1",
@@ -57,7 +58,7 @@ async def connect(session, *, scopes=None, observed=None, consent=True, account=
         provider="agentcore-identity",
         label="AgentCore OAuth",
         secret_arn=f"agentcore-identity:{WORKLOAD}:github",
-        scopes={"oauth_scopes": scopes},
+        scopes={"github_app_grant": {"schema_version": 1, "repository_access": True}} if app_grant else {"oauth_scopes": scopes},
         strict=True,
         agent_consent=consent,
     )
@@ -72,7 +73,10 @@ async def connect(session, *, scopes=None, observed=None, consent=True, account=
             revision="00000000-0000-4000-8000-000000000001",
             credential_digest=github_oauth.credential_digest(credential),
             provider_account_id=account,
-            observed_scopes=sorted(scopes if observed is None else observed),
+            observed_scopes=[] if app_grant else sorted(scopes if observed is None else observed),
+            observed_resources=[{"kind": "github_app_user", "schema_version": 1, "app_id": 123, "installation_ids": [42], "account_id": account}]
+            if app_grant
+            else None,
             verified_at=datetime.now(UTC),
         )
     )
@@ -84,9 +88,25 @@ async def connect(session, *, scopes=None, observed=None, consent=True, account=
 def api(active, session, monkeypatch):  # noqa: F811
     monkeypatch.setenv(github_access.SWITCH, "true")
     monkeypatch.setattr(credential_routes, "_identity_access_token", AsyncMock(return_value="gho_fixture_owner_token"))
-    observation = github_oauth.GithubObservation("213", tuple(sorted(GITHUB_REPOSITORY_SCOPES)), {"id": 213, "login": "owner-login"})
+    observation = github_oauth.GithubObservation(
+        "213",
+        (),
+        {"id": 213, "login": "owner-login"},
+        ({"kind": "github_app_user", "schema_version": 1, "app_id": 123, "installation_ids": [42], "account_id": "213"},),
+    )
     observe = AsyncMock(return_value=observation)
-    monkeypatch.setattr(github_oauth, "observe_github_user", observe)
+    monkeypatch.setattr(github_oauth, "observe_github_app_user", observe)
+    monkeypatch.setattr(
+        github_oauth,
+        "github_app_client",
+        AsyncMock(
+            return_value={
+                "client_id": "Iv1fixture",
+                "client_secret": "synthetic-secret",
+                "app_id": "123",
+            }
+        ),
+    )
     app = FastAPI()
     app.include_router(host_github.router)
     identity = SimpleNamespace(context=host_context())
@@ -119,9 +139,10 @@ async def test_current_host_receives_the_owners_token_and_an_audit_row_without_t
     assert response.status_code == 200, response.text
     body = response.json()
     assert body["token"] == "gho_fixture_owner_token" and body["login"] == "owner-login"
+    assert github_access.TOKEN_HORIZON_SECONDS == 600
     assert active.now + github_access.TOKEN_HORIZON_SECONDS - 5 <= body["expires_at"] <= int(time.time()) + github_access.TOKEN_HORIZON_SECONDS
     assert response.headers["cache-control"] == "no-store"
-    api.observe.assert_awaited_once_with("gho_fixture_owner_token")
+    api.observe.assert_awaited_once_with("gho_fixture_owner_token", client_id="Iv1fixture", client_secret="synthetic-secret", app_id="123")
     audit = (await session.execute(select(AuditLog))).scalar_one()
     assert audit.event_type == "crew_github_token_minted" and audit.actor_id == "owner-a" and audit.org_id == "tenant-a"
     assert audit.details["run_id"] == active.run_id and audit.details["instance_id"] == INSTANCE and audit.details["login"] == "owner-login"
@@ -146,8 +167,9 @@ async def test_switch_off_refuses_before_any_identity_or_provider_call(api, acti
         (dict(), 404, "github_not_connected"),
         (dict(consent=False), 403, "github_consent_required"),
         (dict(scopes=["read:user"]), 403, "github_repository_consent_required"),
+        (dict(scopes=list(GITHUB_REPOSITORY_SCOPES)), 409, "github_reconnect_required"),
         # The owner asked for repository access but unticked `repo` on GitHub's screen.
-        (dict(observed=["read:user"]), 403, "github_repository_consent_required"),
+        (dict(scopes=list(GITHUB_REPOSITORY_SCOPES), observed=["read:user"]), 403, "github_repository_consent_required"),
         # An unreviewed grant shape never qualifies.
         (dict(scopes=["read:user", "repo"]), 409, "github_reconnect_required"),
     ],
@@ -171,9 +193,11 @@ async def test_identity_or_account_change_requires_reconnect(api, active, sessio
     response = await mint(api, active, token)
     assert response.status_code == 409 and response.json()["detail"]["error"] == "github_reconnect_required"
     monkeypatch.setattr(credential_routes, "_identity_access_token", AsyncMock(return_value="gho_other"))
-    api.observe.return_value = github_oauth.GithubObservation("999", api.observation.scopes, {"id": 999, "login": "someone-else"})
+    api.observe.return_value = github_oauth.GithubObservation(
+        "999", api.observation.scopes, {"id": 999, "login": "someone-else"}, api.observation.resources
+    )
     response = await mint(api, active, token)
-    assert response.status_code == 409 and response.json()["detail"]["error"] == "github_reconnect_required"
+    assert response.status_code == 403 and response.json()["detail"]["error"] == "github_reconnect_required"
     assert "gho_other" not in response.text
     assert (await session.execute(select(AuditLog))).scalars().all() == []
 

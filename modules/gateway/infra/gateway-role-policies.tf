@@ -398,6 +398,7 @@ locals {
         Resource = var.agent_context_ingestion_queue_arn != "" ? var.agent_context_ingestion_queue_arn : "arn:${data.aws_partition.current.partition}:sqs:${var.aws_region}:${local.gateway_role_policy_account}:${local.cluster_name}-context-ingestion"
       }
     ] : [],
+    local.gateway_oauth_app_replacement_statements,
   )
 
   # ---------------------------------------------------------------------------

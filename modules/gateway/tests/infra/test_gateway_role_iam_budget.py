@@ -442,7 +442,7 @@ class TestStatementsSurviveTheMove:
             if group == "agents":
                 added = {"ProductEvaluatorRoleIdentity"}
             elif group == "data":
-                added = {"InsightsResultsRead", "InsightsResultsDecrypt"}
+                added = {"InsightsResultsRead", "InsightsResultsDecrypt", "OauthAppGithubReplacement", "GithubAppSecretRotation"}
             assert sorted(sids) == sorted(expected | added), f"{group}: {sorted(set(sids) ^ (expected | added))}"
             assert len(sids) == len(set(sids)), f"{group} repeats a Sid: {sids}"
 

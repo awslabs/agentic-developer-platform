@@ -33,7 +33,7 @@ SWITCH = "ADP_GITHUB_USER_ACCESS_ENABLED"
 # How long a consumer may keep a minted token before asking again. The gateway re-checks
 # consent, the connection and the account on every mint, so a revoked consent stops
 # new work within this horizon; the provider token itself is AgentCore's to refresh.
-TOKEN_HORIZON_SECONDS = 3600
+TOKEN_HORIZON_SECONDS = 600
 NO_STORE = {"Cache-Control": "no-store"}
 
 
@@ -64,7 +64,14 @@ async def owner_github_token(db: AsyncSession, *, org_id: str, user_id: str, ide
       account changed, identity unavailable); reconnect.
     """
     from src.internal.credential_routes import _identity_access_token
-    from src.internal.github_oauth import grants_repository_access, observe_github_user, selected_github_connection
+    from src.internal.github_oauth import (
+        github_app_client,
+        grants_repository_access,
+        is_github_app_grant,
+        observe_github_app_user,
+        observe_github_user,
+        selected_github_connection,
+    )
 
     owner = await db.scalar(select(User).where(User.id == user_id, User.org_id == org_id, User.user_kind == "human", User.is_shadow.is_(False)))
     pointer = await db.scalar(
@@ -85,18 +92,41 @@ async def owner_github_token(db: AsyncSession, *, org_id: str, user_id: str, ide
         if exc.status_code != 403:
             raise
         raise HTTPException(409, detail={"error": "github_reconnect_required"}, headers=NO_STORE) from None
+    if not is_github_app_grant(credential.scopes) and grants_repository_access(credential, binding):
+        raise HTTPException(409, detail={"error": "github_reconnect_required"}, headers=NO_STORE)
     if not grants_repository_access(credential, binding):
+        if (
+            not is_github_app_grant(credential.scopes)
+            and credential.scopes.get("oauth_scopes") == ["read:user", "repo", "workflow"]
+            and {"repo", "workflow"} <= set(binding.observed_scopes)
+        ):
+            raise HTTPException(409, detail={"error": "github_reconnect_required"}, headers=NO_STORE)
         raise HTTPException(403, detail={"error": "github_repository_consent_required"}, headers=NO_STORE)
     try:
         token = await _identity_access_token(credential, owner, identity)
-        observation = await observe_github_user(token)
+        if is_github_app_grant(credential.scopes):
+            client = await github_app_client()
+            if client is None:
+                raise HTTPException(403, detail={"error": "github_reconnect_required"})
+            observation = await observe_github_app_user(token, **client)
+        else:
+            observation = await observe_github_user(token)
     except HTTPException as exc:
+        if is_github_app_grant(credential.scopes) and exc.status_code == 403 and exc.detail == {"error": "github_reconnect_required"}:
+            raise HTTPException(403, detail=exc.detail, headers=NO_STORE) from None
         if exc.status_code >= 500 and exc.status_code != 502:
             raise
-        raise HTTPException(409, detail={"error": "github_reconnect_required"}, headers=NO_STORE) from None
+        detail = {"error": "github_reconnect_required"}
+        if is_github_app_grant(credential.scopes):
+            detail["message"] = "GitHub could not refresh or verify your connection. Reconnect GitHub from the Dev Box page."
+        raise HTTPException(409, detail=detail, headers=NO_STORE) from None
     # The token must belong to the account the owner bound at consent, with the same grant.
-    if observation.account_id != binding.provider_account_id or list(observation.scopes) != list(binding.observed_scopes):
-        raise HTTPException(409, detail={"error": "github_reconnect_required"}, headers=NO_STORE)
+    if (
+        observation.account_id != binding.provider_account_id
+        or list(observation.scopes) != list(binding.observed_scopes)
+        or (is_github_app_grant(credential.scopes) and list(observation.resources) != binding.observed_resources)
+    ):
+        raise HTTPException(403 if is_github_app_grant(credential.scopes) else 409, detail={"error": "github_reconnect_required"}, headers=NO_STORE)
     await db.execute(update(UserCredential).where(UserCredential.id == credential.id).values(last_used_at=datetime.fromtimestamp(now, UTC)))
     return OwnerGithubToken(
         token=token,

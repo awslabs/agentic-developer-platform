@@ -29,6 +29,8 @@ class RegisterOAuthApp(BaseModel):
 
     client_id: str = Field(min_length=1, max_length=1024, pattern=r"^[\x21-\x7e]+$")
     client_secret: SecretStr = Field(min_length=1, max_length=4096)
+    replace: bool = False
+    app_id: str | None = None
 
 
 class CreateSlackApp(BaseModel):
@@ -115,7 +117,13 @@ async def register_oauth_app(
 ):
     try:
         result = await run_in_threadpool(
-            setup.register, provider, body.client_id, body.client_secret.get_secret_value(), before_effects=mark_admin_effects
+            setup.register,
+            provider,
+            body.client_id,
+            body.client_secret.get_secret_value(),
+            before_effects=mark_admin_effects,
+            replace=body.replace,
+            app_id=body.app_id,
         )
         await write_admin_audit(
             db, actor=caller, action="connection_register_oauth_app", target_type="oauth_app", target_id=provider, org_id="platform"

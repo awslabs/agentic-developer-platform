@@ -5,6 +5,7 @@ export interface OAuthProviderStatus {
   service: string;
   status: 'setup_required' | 'deployment_incomplete' | 'registered' | 'unavailable';
   connection_status?: 'not_connected' | 'consent_paused' | 'reconnect_required' | 'verified' | 'unavailable';
+  login?: string;
   tool_setup_required?: boolean;
 }
 

@@ -115,14 +115,23 @@ async def serve(packet, runtime):
         await claim_receipt(claims)
         check_fresh(claims)
         token = await _identity_access_token(credential, user, get_identity_client())
-    async with current_authority(claims, runtime):
-        observation = await observe_github_user(token)
+    async with current_authority(claims, runtime) as (credential, _, _):
+        from src.internal.github_oauth import github_app_client, is_github_app_grant, observe_github_app_user
+
+        if is_github_app_grant(getattr(credential, "scopes", None)):
+            client = await github_app_client()
+            if client is None:
+                raise HTTPException(403, "GitHub connection unqualified")
+            observation = await observe_github_app_user(token, **client)
+        else:
+            observation = await observe_github_user(token)
     async with current_authority(claims, runtime) as (_, connection, _):
         if (
             observation.account_id != connection.provider_account_id
             or type(observation.profile.get("id")) is not int
             or str(observation.profile["id"]) != observation.account_id
             or list(observation.scopes) != connection.observed_scopes
+            or (is_github_app_grant(getattr(credential, "scopes", None)) and list(observation.resources) != connection.observed_resources)
         ):
             raise HTTPException(403, "GitHub provider identity changed")
         if await asyncio.to_thread(current_binding, namespace="github") != deployment:

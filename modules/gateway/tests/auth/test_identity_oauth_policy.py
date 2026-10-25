@@ -25,19 +25,35 @@ def test_identity_policy_limits_user_token_and_consent_to_gateway_service():
     assert 'Resource = "*"' not in policy
 
 
-def test_registration_does_not_allow_replacement_or_general_secret_access():
+def test_registration_allows_only_github_replacement_and_no_general_secret_access():
     from tests.infra.test_gateway_role_iam_budget import DEV, consolidated_documents
 
-    policy = consolidated_documents(*DEV, everything_on=True)["identity"]
-    additions = {row["Sid"]: row for row in policy["Statement"] if row["Sid"].startswith("OauthApp")}
-    assert set(additions) == {"OauthAppExternalSecrets", "OauthAppRegistration", "OauthAppWorkloadSetup"}
+    documents = consolidated_documents(*DEV, everything_on=True)
+    policy = documents["identity"]
+    additions = {
+        row["Sid"]: row
+        for document in documents.values()
+        for row in document["Statement"]
+        if row["Sid"].startswith(("OauthApp", "GithubAppSecretRotation"))
+    }
+    assert set(additions) == {
+        "OauthAppExternalSecrets",
+        "OauthAppRegistration",
+        "OauthAppWorkloadSetup",
+        "OauthAppGithubReplacement",
+        "GithubAppSecretRotation",
+    }
     assert additions["OauthAppExternalSecrets"]["Action"] == ["secretsmanager:CreateSecret", "secretsmanager:GetSecretValue"]
     assert len(additions["OauthAppExternalSecrets"]["Resource"]) == 3
     for arn in additions["OauthAppExternalSecrets"]["Resource"]:
         assert ":connections/" not in arn
         assert "/connections/oauth/" in arn and arn.endswith("-??????")
     for row in additions.values():
-        assert all(not any(word in action for word in ["Delete", "Update", "Put", "*"]) for action in row["Action"])
+        assert all(not any(word in action for word in ["Delete", "*"]) for action in row["Action"])
+    assert additions["OauthAppGithubReplacement"]["Action"] == ["bedrock-agentcore:UpdateOauth2CredentialProvider"]
+    assert additions["OauthAppGithubReplacement"]["Resource"][0].endswith("-github-user")
+    assert additions["GithubAppSecretRotation"]["Action"] == ["secretsmanager:PutSecretValue"]
+    assert additions["GithubAppSecretRotation"]["Resource"][0].endswith("/github-??????")
     progress = next(row for row in policy["Statement"] if row["Sid"] == "SlackAppSetupProgress")
     assert progress["Action"] == ["secretsmanager:PutSecretValue"]
     assert len(progress["Resource"]) == 1

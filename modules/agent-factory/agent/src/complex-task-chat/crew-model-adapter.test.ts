@@ -1,5 +1,5 @@
 import { ChatDataClient, ChatDataError } from './gateway/chat-data-client';
-import { startCrewModelAdapter } from './crew-model-adapter';
+import { GITHUB_TOKEN_HORIZON_SECONDS, startCrewModelAdapter } from './crew-model-adapter';
 import { HOST_MODEL_REQUEST_LIMITS } from './gateway/chat-model-contract';
 import { connect } from 'node:net';
 
@@ -716,7 +716,25 @@ describe('SDK-facing failure statuses (#8223 cause 48)', () => {
 
 describe("the owner's GitHub token for the box's gh/git (#8555)", () => {
   const model = 'us.anthropic.example-v1:0';
-  const minted = { token: 'gho_fixture_owner', login: 'owner', expires_at: Math.floor(Date.now() / 1000) + 3600 };
+  const minted = { token: 'gho_fixture_owner', login: 'owner', expires_at: Math.floor(Date.now() / 1000) + 600 };
+
+  it('caps an oversized gateway expiry and re-mints before a paused grant can remain cached ten minutes', async () => {
+    let clock = Date.now();
+    const clockSpy = jest.spyOn(Date, 'now').mockImplementation(() => clock);
+    const claimed = { ...minted, expires_at: Math.floor(clock / 1000) + 3600 };
+    const requestGithubToken = jest.fn().mockResolvedValueOnce(claimed).mockRejectedValueOnce(new ChatDataError('denied', 403));
+    const adapter = await startCrewModelAdapter({ invokeModel: jest.fn(), requestGithubToken } as unknown as ChatDataClient, model);
+    try {
+      const first = await fetch(`${adapter.baseUrl}/github/token`, { headers: { 'x-api-key': adapter.secret } });
+      expect(first.status).toBe(200);
+      const initial = await first.json() as { expires_at: number };
+      expect(initial.expires_at).toBe(Math.floor(clock / 1000) + GITHUB_TOKEN_HORIZON_SECONDS);
+      clock += 301_000;
+      const refused = await fetch(`${adapter.baseUrl}/github/token`, { headers: { 'x-api-key': adapter.secret } });
+      expect(refused.status).toBe(403);
+      expect(requestGithubToken).toHaveBeenCalledTimes(2);
+    } finally { await adapter.close(); clockSpy.mockRestore(); }
+  });
 
   it('serves the token from the signed mint, reuses it inside its horizon and never writes it anywhere', async () => {
     const requestGithubToken = jest.fn().mockResolvedValue(minted);
@@ -766,6 +784,46 @@ describe("the owner's GitHub token for the box's gh/git (#8555)", () => {
       expect(lines.map(line => JSON.parse(line))).toEqual([expect.objectContaining({ event: 'crew_model_adapter_failure', route: 'github', status, gateway_status: status })]);
       expect((await fetch(`${adapter.baseUrl}/github/token`, { headers: { 'x-api-key': adapter.secret } })).status).toBe(200);
     } finally { await adapter.close(); }
+  });
+
+  it('discards the held token on turn rebind and re-mints inside the ten-minute horizon', async () => {
+    let clock = Date.now();
+    const clockSpy = jest.spyOn(Date, 'now').mockImplementation(() => clock);
+    const firstMint = jest.fn().mockResolvedValue({ token: 'gho_first_owner', login: 'first', expires_at: Math.floor(clock / 1000) + 3600 });
+    const secondMint = jest.fn().mockRejectedValueOnce(new ChatDataError('denied', 403))
+      .mockImplementation(() => Promise.resolve({ token: 'gho_second_owner', login: 'second', expires_at: Math.floor(clock / 1000) + 3600 }));
+    const first = { invokeModel: jest.fn(), requestGithubToken: firstMint } as unknown as ChatDataClient;
+    const second = { invokeModel: jest.fn(), requestGithubToken: secondMint } as unknown as ChatDataClient;
+    second.withSignal = jest.fn().mockReturnValue(second);
+    const logs: string[] = [];
+    const adapter = await startCrewModelAdapter(first, model, undefined, true, HOST_MODEL_REQUEST_LIMITS, line => logs.push(line));
+    const url = `${adapter.baseUrl}/github/token`;
+    const options = { headers: { 'x-api-key': adapter.secret } };
+    try {
+      const original = await (await fetch(url, options)).json() as { token: string; expires_at: number };
+      expect(original.token).toBe('gho_first_owner');
+      expect(original.expires_at).toBe(Math.floor(clock / 1000) + GITHUB_TOKEN_HORIZON_SECONDS);
+      clock += 1000;
+      adapter.bindTurn(second, model, new AbortController().signal);
+      const refused = await fetch(url, options);
+      expect(refused.status).toBe(403);
+      expect(JSON.stringify(await refused.json())).not.toContain('gho_first_owner');
+      expect(secondMint).toHaveBeenCalledTimes(1);
+      const renewed = await (await fetch(url, options)).json() as { token: string; expires_at: number };
+      expect(renewed.token).toBe('gho_second_owner');
+      expect(renewed.expires_at).toBe(Math.floor(clock / 1000) + GITHUB_TOKEN_HORIZON_SECONDS);
+      expect(secondMint).toHaveBeenCalledTimes(2);
+      expect(await (await fetch(url, options)).json()).toEqual(renewed);
+      expect(secondMint).toHaveBeenCalledTimes(2);
+      clock += 301_000;
+      secondMint.mockRejectedValueOnce(new ChatDataError('denied', 403));
+      const stale = await fetch(url, options);
+      expect(stale.status).toBe(403);
+      expect(JSON.stringify(await stale.json())).not.toContain('gho_second_owner');
+      expect(secondMint).toHaveBeenCalledTimes(3);
+      expect(logs).toHaveLength(2);
+      expect(logs.join('')).not.toMatch(/gho_first_owner|gho_second_owner/);
+    } finally { await adapter.close(); clockSpy.mockRestore(); }
   });
 
   it('answers 503 when the client has no GitHub mint (a sandbox client), without crashing the adapter', async () => {

@@ -223,6 +223,7 @@ const defaultReport = (line: string) => { process.stderr.write(`${line}\n`); };
 
 /** A served GitHub token is reused until this close to the gateway's horizon, then minted again (#8555). */
 export const GITHUB_TOKEN_REFRESH_MARGIN_SECONDS = 300;
+export const GITHUB_TOKEN_HORIZON_SECONDS = 600;
 
 type GithubTokenMint = { requestGithubToken?: () => Promise<{ token: string; login: string; expires_at: number }> };
 
@@ -321,6 +322,7 @@ export async function startCrewModelAdapter(client: ChatDataClient, modelId: str
   let scopeCancellation = new AbortController();
   const bindTurn = (client: ChatDataClient, modelId: string, signal: AbortSignal, deliverResponse = true) => {
     scopeCancellation.abort();
+    githubToken = undefined;
     scopeCancellation = new AbortController();
     const bounded = AbortSignal.any([signal, scopeCancellation.signal]);
     scope = { client: client.withSignal(bounded), modelId, signal: bounded, deliverResponse };
@@ -352,7 +354,9 @@ export async function startCrewModelAdapter(client: ChatDataClient, modelId: str
           const minted = await mint.call(current.client);
           current.signal?.throwIfAborted();
           if (current !== scope || scopeCancellation.signal.aborted) throw new ChatDataError('scope_mismatch');
-          githubToken = minted;
+          const issuedAt = Math.floor(Date.now() / 1000);
+          if (!Number.isSafeInteger(minted.expires_at) || minted.expires_at <= issuedAt) throw new ChatDataError('unavailable', 409);
+          githubToken = { ...minted, expires_at: Math.min(minted.expires_at, issuedAt + GITHUB_TOKEN_HORIZON_SECONDS) };
         }
         response.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
         response.end(JSON.stringify(githubToken));

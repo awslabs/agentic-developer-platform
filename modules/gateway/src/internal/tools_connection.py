@@ -46,7 +46,9 @@ async def connection_scopes(db, *, tenant_id, owner_id, tool, workload_name):
         and credential.expires_at.replace(tzinfo=UTC) <= datetime.now(UTC)
     ):
         return [], "disconnected"
-    scopes = approved_oauth_scopes(provider, credential.scopes)
+    from src.internal.github_oauth import is_github_app_grant
+
+    scopes = ["read:user"] if provider == "github" and is_github_app_grant(credential.scopes) else approved_oauth_scopes(provider, credential.scopes)
     if scopes is None or required not in scopes:
         return [], "missing_scope"
     return scopes, None

@@ -344,12 +344,22 @@ class OAuthAppSetup:
                     result["callback_url"] = callback
         return result
 
-    def register(self, provider, client_id, client_secret, *, before_effects):
-        """Create only. Existing apps are never changed, including after a timeout."""
+    def register(self, provider, client_id, client_secret, *, before_effects, replace=False, app_id=None):
+        """Create a provider, or explicitly replace the existing GitHub client."""
         name = self.provider_name(provider)
         workload_name, return_url = identity_config(self.settings)
-        if self._get(self.control.get_oauth2_credential_provider, name=name) is not None:
+        existing = self._get(self.control.get_oauth2_credential_provider, name=name)
+        if replace and (
+            provider != "github"
+            or not isinstance(app_id, str)
+            or re.fullmatch(r"[1-9][0-9]{0,18}", app_id) is None
+            or getattr(self.settings, "github_app_id", "") != app_id
+        ):
+            raise HTTPException(400, detail={"error": "invalid_github_app_client"})
+        if existing is not None and not replace:
             raise HTTPException(409, detail={"error": "oauth_app_exists", "message": "An app is already registered. Refresh to view its setup."})
+        if existing is not None and existing.get("credentialProviderVendor") != PROVIDER_APPS[provider][0]:
+            raise HTTPException(409, detail={"error": "oauth_app_conflict"})
         workload = self._get(self.control.get_workload_identity, name=workload_name)
         if workload and return_url not in workload.get("allowedResourceOauth2ReturnUrls", []):
             raise HTTPException(409, detail={"error": "oauth_return_mismatch", "message": "The deployment return URL needs an operator update."})
@@ -357,6 +367,10 @@ class OAuthAppSetup:
         # A prior interrupted attempt may have stored the secret. Resume only
         # with identical credentials; never overwrite a pre-existing secret.
         stored = self._get(self.secret_store.get_secret_value, SecretId=secret_name)
+        if existing is not None and replace and stored is None:
+            raise HTTPException(409, detail={"error": "oauth_secret_missing"})
+        saved = None
+        matches = False
         if stored:
             try:
                 saved = json.loads(stored["SecretString"])
@@ -364,11 +378,16 @@ class OAuthAppSetup:
                     saved["client_secret"].encode(), client_secret.encode()
                 )
             except (KeyError, TypeError, ValueError, AttributeError):
-                matches = False
-            if not matches:
+                if replace:
+                    raise HTTPException(409, detail={"error": "invalid_oauth_secret"}) from None
+            if not matches and not replace:
                 raise HTTPException(
                     409, detail={"error": "oauth_secret_exists", "message": "Stored app credentials differ. Ask an operator to reconcile this setup."}
                 )
+        if replace and matches and saved.get("app_id") == app_id and existing is not None:
+            current = existing.get("oauth2ProviderConfigOutput", {}).get("githubOauth2ProviderConfig", {}).get("clientId")
+            if current == client_id:
+                return self.status(provider, admin=True)
         before_effects()
         if not workload:
             try:
@@ -379,8 +398,13 @@ class OAuthAppSetup:
                 workload = self.control.get_workload_identity(name=workload_name)
                 if return_url not in workload.get("allowedResourceOauth2ReturnUrls", []):
                     raise HTTPException(409, detail={"error": "oauth_return_mismatch"}) from None
+        secret_value = {"client_id": client_id, "client_secret": client_secret}
+        if replace:
+            secret_value["app_id"] = app_id
         if not stored:
-            self.secret_store.create_secret(Name=secret_name, SecretString=json.dumps({"client_id": client_id, "client_secret": client_secret}))
+            self.secret_store.create_secret(Name=secret_name, SecretString=json.dumps(secret_value))
+        elif replace:
+            self.secret_store.put_secret_value(SecretId=secret_name, SecretString=json.dumps(secret_value))
         config = {
             "clientId": client_id,
             "clientSecretSource": "EXTERNAL",
@@ -390,7 +414,8 @@ class OAuthAppSetup:
             config.update(
                 {"oauthDiscovery": {"authorizationServerMetadata": SLACK_USER_METADATA}, "clientAuthenticationMethod": "CLIENT_SECRET_BASIC"}
             )
-        self.control.create_oauth2_credential_provider(
+        operation = self.control.update_oauth2_credential_provider if existing is not None else self.control.create_oauth2_credential_provider
+        operation(
             name=name,
             credentialProviderVendor=PROVIDER_APPS[provider][0],
             oauth2ProviderConfigInput={f"{'custom' if provider == 'slack' else provider}Oauth2ProviderConfig": config},

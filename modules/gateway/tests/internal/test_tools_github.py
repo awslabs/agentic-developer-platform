@@ -82,6 +82,83 @@ async def test_private_mediator_uses_exact_connection_and_refuses_replay_or_prov
     assert exchange.await_count == observe.await_count == 3
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("grant", ["legacy", "app"])
+async def test_get_user_accepts_legacy_and_app_bindings_without_returning_provider_token(receipts, monkeypatch, grant):
+    from src.internal import github_oauth
+    from src.shared.models.vault import UserCredential
+
+    resources = ({"kind": "github_app_user", "schema_version": 1, "app_id": 123, "installation_ids": [42], "account_id": "213"},)
+    observation = (
+        GithubObservation("213", (), {"id": 213, "login": "fixture-owner"}, resources)
+        if grant == "app"
+        else GithubObservation("213", ("read:user", "repo", "workflow"), {"id": 213, "login": "fixture-owner"})
+    )
+    credential = UserCredential(
+        id="00000000-0000-4000-8000-000000000001",
+        org_id="org-acme",
+        user_id="user-alice",
+        service="github",
+        provider="agentcore-identity",
+        credential_type="oauth_token",
+        label="AgentCore OAuth",
+        agent_consent=True,
+        secret_arn="agentcore-identity:adp-tools-dev-oauth-user:github",
+        scopes={"github_app_grant": {"schema_version": 1, "repository_access": True}}
+        if grant == "app"
+        else {"oauth_scopes": ["read:user", "repo", "workflow"]},
+    )
+    binding = github_oauth.new_github_binding(credential, observation)
+    factory = tools_github.get_session_factory()
+    async with factory() as database:
+        database.add(credential)
+        database.add(binding)
+        await database.commit()
+    claim = {
+        "principal": {"user_id": "user-alice", "tenant_id": "org-acme"},
+        "connection_id": credential.id,
+        "github_connection": github_oauth.binding_claim(binding),
+        "receipt_id": "get-user-" + grant,
+        "expires_at": 3000000000,
+    }
+    monkeypatch.setattr(github_oauth, "get_settings", lambda: SimpleNamespace(oauth_workload_name="adp-tools-dev-oauth-user", github_app_id="123"))
+    monkeypatch.setattr(tools_github, "verify_facade", AsyncMock(return_value=claim))
+    monkeypatch.setattr(tools_github, "check_policy", AsyncMock())
+    monkeypatch.setattr(tools_github, "check_fresh", lambda claims: None)
+    monkeypatch.setattr(tools_github, "current_tools_human", AsyncMock(return_value=SimpleNamespace(id="user-alice", org_id="org-acme")))
+    monkeypatch.setattr(tools_github, "current_binding", lambda **kwargs: {"target_status": "READY"})
+    monkeypatch.setattr(tools_github, "get_identity_client", Mock(return_value=object()))
+    exchange = AsyncMock(return_value="synthetic-private-token")
+    legacy_observe = AsyncMock(return_value=observation)
+    app_observe = AsyncMock(return_value=observation)
+    monkeypatch.setattr(tools_github, "_identity_access_token", exchange)
+    monkeypatch.setattr(tools_github, "observe_github_user", legacy_observe)
+    monkeypatch.setattr(github_oauth, "observe_github_app_user", app_observe)
+    monkeypatch.setattr(
+        github_oauth,
+        "github_app_client",
+        AsyncMock(
+            return_value={
+                "client_id": "Iv1fixture",
+                "client_secret": "synthetic-secret",
+                "app_id": "123",
+            }
+        ),
+    )
+    packet = {"method": "tools/call", "id": 17, "params": {"name": "get_user", "arguments": {"adp_assertion": "signed"}}}
+    response = await tools_github.serve(packet, SimpleNamespace())
+    assert response.status_code == 200
+    assert json.loads(json.loads(response.body)["result"]["content"][0]["text"])["login"] == "fixture-owner"
+    assert "synthetic-private-token" not in response.body.decode()
+    exchange.assert_awaited_once()
+    if grant == "app":
+        app_observe.assert_awaited_once_with("synthetic-private-token", client_id="Iv1fixture", client_secret="synthetic-secret", app_id="123")
+        legacy_observe.assert_not_awaited()
+    else:
+        legacy_observe.assert_awaited_once_with("synthetic-private-token")
+        app_observe.assert_not_awaited()
+
+
 def test_private_route_rejects_unverified_transport_without_calling_identity(monkeypatch):
     exchange = AsyncMock()
     monkeypatch.setattr(tools_github, "_identity_access_token", exchange)

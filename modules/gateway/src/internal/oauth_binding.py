@@ -35,8 +35,14 @@ async def connection_status(db, *, caller, provider, service):
 
 async def observe_connection(credential, provider, token):
     if provider == "github":
-        from src.internal.github_oauth import new_github_binding, observe_github_user
+        from src.internal.github_oauth import github_app_client, is_github_app_grant, new_github_binding, observe_github_app_user, observe_github_user
 
+        if is_github_app_grant(credential.scopes):
+            client = await github_app_client()
+            if client is None:
+                raise HTTPException(403, detail={"error": "github_reconnect_required"})
+            observation = await observe_github_app_user(token, **client)
+            return new_github_binding(credential, observation)
         observation = await observe_github_user(token)
         # #8555: repository access is only real when GitHub granted every requested
         # scope; an owner who unticks `repo` on GitHub's screen gets a profile-only
