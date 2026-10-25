@@ -325,11 +325,14 @@ async def test_scoped_workflow_repair_can_change_step_without_expanding_authorit
 
 
 @pytest.mark.parametrize("expression", ["secrets.TOKEN", "secrets['TOKEN']", "secrets [ 'TOKEN' ]", "secrets . TOKEN", "SECRETS['TOKEN']", "secrets"])
-async def test_merge_refuses_credential_context_in_any_spelling(provider_data, expression):
+@pytest.mark.parametrize("remove", [False, True])
+async def test_merge_refuses_credential_context_in_any_spelling(provider_data, expression, remove):
     recorder, _, _, files = provider_data
     files[:] = [{"filename": ".github/workflows/deploy.yml"}]
     original = "on: push\njobs:\n  deploy:\n    runs-on: self-hosted\n    steps:\n      - run: echo original\n"
     updated = original.replace("echo original", "echo ${{ " + expression + " }}")
+    if remove:
+        original, updated = updated, original
     documents = iter([original, updated, original, updated])
 
     def workflow():
@@ -344,7 +347,10 @@ async def test_merge_refuses_credential_context_in_any_spelling(provider_data, e
 
 
 @pytest.mark.parametrize("operation", ["validate_repair_edit", "publish_commit"])
-@pytest.mark.parametrize("change", ["trigger", "permissions", "secret", "bracket_secret", "delete", "symlink", "safe"])
+@pytest.mark.parametrize(
+    "change",
+    ["trigger", "permissions", "secret", "bracket_secret", "condition", "remove_condition", "failure", "shell", "delete", "symlink", "safe"],
+)
 @pytest.mark.parametrize("padding", [0, 40000])
 async def test_workflow_authority_is_checked_before_publication(monkeypatch, operation, change, padding):
     from src.agentauth.github_operation_routes import OperationRequest, _perform
@@ -354,6 +360,8 @@ async def test_workflow_authority_is_checked_before_publication(monkeypatch, ope
         "permissions": {"contents": "read"},
         "jobs": {"deploy": {"runs-on": "self-hosted", "steps": [{"run": "echo original"}]}},
     }
+    if change == "remove_condition":
+        original["jobs"]["deploy"]["steps"][0]["if"] = "${{ inputs.release_permit != '' }}"
     baseline = yaml.safe_dump(original).encode()
     if change == "trigger":
         original["on"] = "push"
@@ -362,6 +370,14 @@ async def test_workflow_authority_is_checked_before_publication(monkeypatch, ope
     elif change in {"secret", "bracket_secret"}:
         expression = "secrets.NEW_CREDENTIAL" if change == "secret" else "secrets [ 'NEW_CREDENTIAL' ]"
         original["jobs"]["deploy"]["steps"][0]["run"] = "echo ${{ " + expression + " }}"
+    elif change == "condition":
+        original["jobs"]["deploy"]["steps"][0]["if"] = "${{ always() }}"
+    elif change == "remove_condition":
+        del original["jobs"]["deploy"]["steps"][0]["if"]
+    elif change == "failure":
+        original["jobs"]["deploy"]["steps"][0]["continue-on-error"] = True
+    elif change == "shell":
+        original["jobs"]["deploy"]["steps"][0]["shell"] = "bash {0}"
     else:
         original["jobs"]["deploy"]["steps"][0]["run"] = "echo fixed"
     proposed = yaml.safe_dump(original).encode() + (b"#" + b"x" * padding + b"\n" if padding else b"")
