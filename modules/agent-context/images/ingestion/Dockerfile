@@ -1,3 +1,5 @@
+ARG PILLOW_SECURITY_IMAGE=879318057152.dkr.ecr.us-east-1.amazonaws.com/adp-superplane-skypilot@sha256:7b3df072a13b928bddbf70d71735fdc8572006442048868914627ebc8e635b68
+FROM ${PILLOW_SECURITY_IMAGE} AS pillow-security
 # Unified Ingestion Pipeline — enrichment image
 # Runs: ingest-repo.py, ingest-url.py, ingest-doc.py, refresh-repos.py,
 #        discover-infra.py, sqs-worker.py, publish-ingestion.py,
@@ -118,6 +120,10 @@ RUN pip install --no-cache-dir \
     tree-sitter-typescript \
     tree-sitter-go \
     requests \
+    "certifi>=2026.10.19" \
+    "pip==26.2.2" \
+    "brotli==1.2.1" \
+    "Pillow>=13.0.0,<14" \
     defusedxml>=0.7.1 \
     crawl4ai \
     boto3 \
@@ -257,6 +263,12 @@ RUN python /tmp/patch-dotnet.py && rm /tmp/xml.8.0.4.nupkg /tmp/patch-dotnet.py 
     && HOME=/tmp/adp-dotnet-validation DOTNET_CLI_HOME=/tmp/adp-dotnet-validation XDG_CACHE_HOME=/tmp/adp-dotnet-validation/.cache dotnet format --version \
     && rm -rf /tmp/adp-dotnet-validation
 
+# The source-built Pillow 13 wheel also fixes its bundled Brotli decoder.
+RUN --network=none --mount=type=bind,from=pillow-security,source=/wheels,target=/pillow-wheels \
+    python -m pip install --no-index --no-deps --force-reinstall --no-cache-dir /pillow-wheels/pillow-13.0.0+adp1-cp313-*.whl \
+    && python -m pip check
+COPY --from=pillow-security /maintenance/pillow/ /opt/adp-security/pillow/
+COPY --from=pillow-security /maintenance/pillow-wheel-lock.json /opt/adp-security/pillow/wheel-lock.json
 USER appuser
 
 # Default: run refresh (CronJob entrypoint)

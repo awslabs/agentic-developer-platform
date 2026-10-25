@@ -36,6 +36,9 @@ def main():
         raise RuntimeError("Acceptance requires assertions")
     assert sys.version_info[:3] == (3, 10, 22)
     root = Path(__file__).resolve().parent
+    run(sys.executable, str(root / "verify_critical.py"))
+    run(sys.executable, str(root / "verify_tls.py"))
+    run(sys.executable, str(root / "verify_brotli.py"))
     go = json.loads((root / "go-lock.json").read_text())
     uv = json.loads((root / "uv-lock.json").read_text())
     assert (
@@ -60,7 +63,9 @@ def main():
         namespace["kind"] == "Namespace"
         and namespace["metadata"]["name"] == "maintenance-fixture"
     )
-    for w in json.loads((root / "wheel-lock.json").read_text()):
+    for w in json.loads((root / "wheel-lock.json").read_text()) + json.loads(
+        (root / "seed-wheel-lock.json").read_text()
+    ):
         assert metadata.version(w["name"]) == w["version"]
     for name, path in go["installed_paths"].items():
         assert (
@@ -121,13 +126,23 @@ def main():
             sys.executable,
             "-m",
             "virtualenv",
-            "--no-seed",
+            "--no-download",
+            "--no-periodic-update",
             "--python",
             sys.executable,
             str(venv),
             env=env,
         )
         assert run(str(venv / "bin/python"), "-c", "print(6*7)") == "42"
+        assert (
+            run(str(venv / "bin/python"), "-m", "pip", "--version").split()[1]
+            == "26.2.2"
+        )
+        run(
+            str(venv / "bin/python"),
+            "-c",
+            "from pip._vendor import certifi; assert certifi.__version__ == '2026.10.19'",
+        )
         uv_env = home / "uv-env"
         run("uv", "venv", "--offline", "--python", sys.executable, str(uv_env), env=env)
         wheel = home / "adp_local_fixture-1.0-py3-none-any.whl"

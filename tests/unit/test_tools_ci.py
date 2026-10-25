@@ -331,7 +331,7 @@ def test_adapter_ci_uses_locked_isolated_tests_and_existing_nonpublishing_role()
         if step.get("working-directory") == "modules/tools/adapters"
     )
     assert package_check["if"] == "steps.packages.outputs.adapters == 'true'"
-    assert "pip install uv==0.12.23" in package_check["run"]
+    assert "pip install uv==0.13.4" in package_check["run"]
     for command in ("ruff check", "ruff format --check", "pytest -q"):
         assert (
             f"env -u PYTHONPATH uv run --frozen --group dev {command}"
