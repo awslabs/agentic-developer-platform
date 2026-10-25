@@ -44,6 +44,16 @@ async def accepted_release_pins(session, *, node, execution, contract, report):
     # tagged with that same pinned source revision (#8723), so a repaired source
     # has to produce its own matching gateway release. Nothing here changes the
     # pins; the note records why an adapter repair touches gateway source too.
+    #
+    # Concretely: gateway-deploy.yml starts only for the paths it filters on, so
+    # an adapter-only repair merge advances source_revision to a commit that has
+    # no adp-gateway image tagged with it. foundation_release.readback then reads
+    # ECR for imageTag=<pinned source> and refuses with gateway_source_mismatch,
+    # and the reservation below has no matching release to dispatch at all. A
+    # repair that moves these pins must therefore carry gateway source with it,
+    # which is why this note lives under modules/gateway/src rather than beside
+    # the adapter check it explains: editing it re-releases the gateway at the
+    # same merge sha the adapter stage will be pinned to.
     try:
         return await repair_revisions(
             session,
