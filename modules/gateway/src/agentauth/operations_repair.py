@@ -354,13 +354,15 @@ def compare_workflow_authority(original, proposed):
             if (
                 not isinstance(old_step, dict)
                 or not isinstance(new_step, dict)
-                or {key: value for key, value in old_step.items() if key in {"uses", "env", "with"}}
-                != {key: value for key, value in new_step.items() if key in {"uses", "env", "with"}}
+                # Commands and display names can be repaired. Execution controls
+                # (including conditions, credentials and failure handling) stay
+                # bound to the reviewed workflow, regardless of input names.
+                or {key: value for key, value in old_step.items() if key not in {"run", "name"}}
+                != {key: value for key, value in new_step.items() if key not in {"run", "name"}}
             ):
                 raise OperationRefusedError("repair workflow authority changed")
-            if any(
-                (re.search(r"\bsecrets\b", str(value), re.IGNORECASE) or "adp_approved_revision" in str(value)) and old_step.get(key) != value
-                for key, value in new_step.items()
+            if old_step.get("run") != new_step.get("run") and any(
+                re.search(r"\bsecrets\b", str(step.get("run", "")), re.IGNORECASE) for step in (old_step, new_step)
             ):
                 raise OperationRefusedError("repair workflow credential authority changed")
 
