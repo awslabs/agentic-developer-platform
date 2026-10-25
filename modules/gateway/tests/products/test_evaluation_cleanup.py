@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+from copy import deepcopy
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
@@ -12,6 +13,7 @@ from src.product_onboarding.routes import fingerprint
 from src.products.evaluation_cleanup import FixtureOwnershipError, retire_run_product
 from src.products.evaluation_cleanup_routes import CAPABILITY, EVALUATOR_REGISTRY_ID
 from src.products.models import Product, ProductChange, ProductOperation, ProductProjectBinding, ProductSourceBinding, Project
+from src.products.routes import record_financial_edits
 from src.shared.models.organization import Organization, Team, User
 
 RUN = "test-run-0001"
@@ -27,6 +29,8 @@ TEST_HEADERS = {
 RETIRE_PATH = "/internal/v1/product-evaluation/retire"
 PRODUCT = "owned-product-id"
 PROJECT = "owned-project-id"
+# Public bindProject create mode mints a UUID Project ID that never equals the display name.
+SECOND_PROJECT = "6f1a2b3c-4d5e-4f60-8a71-9b2c3d4e5f60"
 
 
 async def fixture(db, *, name=None):
@@ -365,10 +369,10 @@ async def test_run_owned_second_scope_requires_explicit_retirement_proof(db_sess
 
 async def scope_fixture(db_session, *, name=None):
     manifest = await fixture(db_session, name=name)
-    second = "eval-scope-" + RUN
+    second, scope_name = SECOND_PROJECT, "eval-scope-" + RUN
     db_session.add_all(
         [
-            Project(tenant_id=TENANT, id=second, name=second, owner_user_id=ACTOR, configuration={}, provenance=[]),
+            Project(tenant_id=TENANT, id=second, name=scope_name, owner_user_id=ACTOR, configuration={}, provenance=[]),
             ProductProjectBinding(
                 tenant_id=TENANT, id="second-binding", product_id=PRODUCT, project_id=second, provenance={"actor_id": ACTOR, "source": "direct_input"}
             ),
@@ -422,7 +426,7 @@ async def scope_fixture(db_session, *, name=None):
         "bindProject",
         second,
         1,
-        {"product_id": PRODUCT, "project_id": second, "expected_revision": 1, "name": second},
+        {"product_id": PRODUCT, "project_id": None, "expected_revision": 1, "name": scope_name},
         {"profile": {"project_id": second}},
         ["/project/binding"],
     )
@@ -468,7 +472,10 @@ async def scope_fixture(db_session, *, name=None):
             "financials": {"release_target_date": release_date},
         }
         project = await db_session.get(Project, (TENANT, project_id))
+        owned = await db_session.get(Product, (TENANT, PRODUCT))
         project.configuration = configuration
+        # The public configuration route writes an accepted manual financial proof.
+        record_financial_edits(project, owned, {}, configuration, ACTOR, revision + 2)
         operation(
             f"source_{index}",
             "createBinding",
@@ -486,7 +493,7 @@ async def scope_fixture(db_session, *, name=None):
             project_id,
             revision,
             {"product_id": PRODUCT, "project_id": project_id, "expected_revision": revision, "patch": {"configuration": configuration}},
-            {"profile": {"project_id": project_id}},
+            {"profile": {"project_id": project_id, "provenance": deepcopy(project.provenance)}},
             ["/project/configuration"],
         )
         scope["intents"][f"configuration_{index}"]["body"] = {"configuration": configuration}
@@ -505,7 +512,8 @@ async def test_scope_retirement_preserves_history_and_reconciles_lost_response(d
     original = dict(first_change.snapshot)
     receipt = await retire_run_product(db_session, manifest)
     await db_session.commit()
-    assert receipt["scope_project_id"] == "eval-scope-" + RUN
+    assert receipt["scope_project_id"] == SECOND_PROJECT
+    assert (await db_session.get(Project, (TENANT, SECOND_PROJECT))).name == "eval-scope-" + RUN
     assert await retire_run_product(db_session, manifest) == receipt
     assert (await db_session.get(ProductChange, (TENANT, "first-change"))).snapshot == original
     assert (await db_session.get(Project, (TENANT, manifest["scope"]["project_id"]))).archived_at is not None
@@ -555,6 +563,49 @@ async def test_scope_retirement_refuses_unowned_mutations(db_session, corruption
     with pytest.raises(FixtureOwnershipError):
         await retire_run_product(db_session, manifest)
     assert (await db_session.get(Product, (TENANT, PRODUCT))).archived_at is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "corruption,reason",
+    [
+        ("name_as_id", "identities differ"),
+        ("renamed_scope", "owned evaluation fixture"),
+        ("bound_uuid_request", "owned public-route intent"),
+        ("receipt_project", "owned public-route intent"),
+        ("cleared_provenance", "original configuration receipt"),
+        ("forged_provenance", "original configuration receipt"),
+    ],
+)
+async def test_scope_retirement_requires_route_shaped_identity_and_provenance(db_session, corruption, reason):
+    manifest = await scope_fixture(db_session)
+    if corruption == "name_as_id":
+        manifest["scope"]["project_id"] = "eval-scope-" + RUN
+    elif corruption == "renamed_scope":
+        project = await db_session.get(Project, (TENANT, SECOND_PROJECT))
+        project.name = SECOND_PROJECT
+    elif corruption == "bound_uuid_request":
+        bound = await db_session.scalar(select(ProductOperation).where(ProductOperation.id == "operation-second_project"))
+        bound.request = {**bound.request, "project_id": SECOND_PROJECT}
+    elif corruption == "receipt_project":
+        bound = await db_session.scalar(select(ProductOperation).where(ProductOperation.id == "operation-second_project"))
+        bound.receipt = {"profile": {"project_id": "eval-scope-" + RUN}}
+    elif corruption == "cleared_provenance":
+        project = await db_session.get(Project, (TENANT, PROJECT))
+        project.provenance = []
+    else:
+        project = await db_session.get(Project, (TENANT, SECOND_PROJECT))
+        project.provenance = [
+            *project.provenance,
+            {"paths": ["/configuration/financials/release_target_date"], "state": "accepted", "method": "manual"},
+        ]
+    await db_session.flush()
+    with pytest.raises(FixtureOwnershipError, match=reason):
+        await retire_run_product(db_session, manifest)
+    await db_session.rollback()
+    assert (await db_session.get(Product, (TENANT, PRODUCT))).archived_at is None
+    assert (await db_session.get(Project, (TENANT, SECOND_PROJECT))).archived_at is None
+    assert (await db_session.scalar(select(ProductProjectBinding).where(ProductProjectBinding.id == "second-binding"))).valid_to is None
 
 
 @pytest.mark.asyncio

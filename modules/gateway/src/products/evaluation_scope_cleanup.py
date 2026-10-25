@@ -22,10 +22,12 @@ async def retire_scope_product(db, manifest, create, product, default, actor_id,
         "Scope retirement requires an exact original fixture journal",
     )
     second_id, intents, inputs, sources = (scope[field] for field in ("project_id", "intents", "inputs", "sources"))
+    scope_name = "eval-scope-" + manifest["run_id"]
     require(
         isinstance(second_id, str)
         and second_id != default.id
-        and second_id == "eval-scope-" + manifest["run_id"]
+        and second_id != scope_name
+        and re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", second_id) is not None
         and isinstance(intents, dict)
         and set(intents) == {"second_project", "source_0", "source_1", "configuration_0", "configuration_1"}
         and isinstance(inputs, list)
@@ -40,7 +42,7 @@ async def retire_scope_product(db, manifest, create, product, default, actor_id,
     )
     tenant_id = product.tenant_id
     second = await db.scalar(select(Project).where(Project.tenant_id == tenant_id, Project.id == second_id).with_for_update())
-    require(second is not None and second.name == second_id and second.owner_user_id == actor_id, "Second Project is not an owned evaluation fixture")
+    require(second is not None and second.name == scope_name and second.owner_user_id == actor_id, "Second Project is not an owned evaluation fixture")
     projects = (default, second)
     bindings = (
         await db.scalars(
@@ -101,7 +103,7 @@ async def retire_scope_product(db, manifest, create, product, default, actor_id,
         actor_id,
         second.id,
         lambda request, receipt, intent: request
-        == {"product_id": product.id, "project_id": second.id, "expected_revision": intent["revision"], "name": second.id}
+        == {"product_id": product.id, "project_id": None, "expected_revision": intent["revision"], "name": scope_name}
         and receipt.get("profile", {}).get("project_id") == second.id,
     )
     source_rows = (
@@ -160,7 +162,6 @@ async def retire_scope_product(db, manifest, create, product, default, actor_id,
             and isinstance(project.configuration, dict)
             and isinstance(project.configuration.get("financials"), dict)
             and project.configuration.get("financials", {}).get("release_target_date") == input_value.get("release_target_date")
-            and not project.provenance
             and project.execution_policy_ref is None
             and project.budget_policy_ref is None,
             "Scope source or configuration changed outside the owned fixture",
@@ -180,7 +181,7 @@ async def retire_scope_product(db, manifest, create, product, default, actor_id,
             and isinstance(configuration_intent["body"].get("configuration"), dict),
             "Scope configuration compensation lacks its original request",
         )
-        accept(
+        configured = accept(
             f"configuration_{index}",
             "updateProject",
             actor_id,
@@ -191,6 +192,11 @@ async def retire_scope_product(db, manifest, create, product, default, actor_id,
             and request.get("patch") == {"configuration": intent["body"]["configuration"]}
             and receipt.get("profile", {}).get("project_id") == project.id
             and project.configuration == intent["body"]["configuration"],
+        )
+        recorded = configured.receipt.get("profile", {}).get("provenance")
+        require(
+            isinstance(recorded, list) and (project.provenance or []) == recorded,
+            "Scope provenance differs from its original configuration receipt",
         )
     team = scope["team_share"]
     require(product.domain is None and not product.goals and product.starting_point == "idea", "Scope Product has unowned configuration")

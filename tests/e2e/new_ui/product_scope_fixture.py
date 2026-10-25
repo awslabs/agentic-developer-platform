@@ -271,6 +271,14 @@ def prepare_scope_fixture(
             "basic": {"repositories": [reference]},
             "financials": {"release_target_date": inputs[index]["release_target_date"]},
         }
+        if index == 1:
+            configuration["applicability"] = [
+                {
+                    "check_id": "financials",
+                    "state": "later",
+                    "reason": "Review this scope's financial plan later.",
+                }
+            ]
         configured = mutate(
             f"configuration_{index}",
             "patch",
