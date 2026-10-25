@@ -28,6 +28,7 @@ def test_base_ami_installs_tmux_with_owner_config_and_login_notice():
     assert 'source      = "${path.root}/prepare_shell.sh"' in packer
     assert 'sudo bash /tmp/adp-prepare-shell.sh' in packer
     assert 'dnf install -y tmux' in shell and 'rpm -q tmux' in shell
+    assert 'bubblewrap' in shell, 'Codex 0.164 warns on every start without bubblewrap'
     assert 'install -m 0600 -o ec2-user -g ec2-user' in shell
     assert 'default-command "env -u TMOUT /bin/bash -l"' in shell
     assert 'not instance stop/start or Replace' in shell
@@ -111,6 +112,7 @@ def test_owner_codex_uses_nonsecret_profile_and_runtime_adapter(tmp_path):
     assert settings['model_provider'] == 'adp-shell'
     assert settings['model_providers']['adp-shell']['wire_api'] == 'responses'
     assert settings['model_providers']['adp-shell']['env_key'] == 'OPENAI_API_KEY'
+    assert settings['projects']['/home/ec2-user']['trust_level'] == 'trusted', 'owner home pre-trusted: no Codex setup screen (#8719)'
     assert settings['model_providers']['adp-shell']['base_url'] == 'http://127.0.0.1:1/v1'
     assert 'install -m 0600 -o ec2-user -g ec2-user /dev/null /home/ec2-user/.codex/config.toml' in source
     assert 'synthetic-boot-key' not in config

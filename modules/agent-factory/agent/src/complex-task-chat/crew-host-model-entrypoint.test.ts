@@ -51,7 +51,7 @@ it('boots Crew with only an ephemeral loopback key and refuses model calls after
     if (!active) throw new Error('rotated');
     return { runId, modelId, region: 'us-east-1', gatewayUrl };
   }, publishShell, removeShell, credentials: async () => ({ accessKeyId: 'TESTACCESSKEY', secretAccessKey: 'synthetic', sessionToken: 'temporary' }),
-  send, modelToken: async () => 'eyJ0ZXN0IjoidG9rZW4ifQ.signature', verifyProfile: () => modelId, renderTools,
+  send, modelToken: async () => 'eyJ0ZXN0IjoidG9rZW4ifQ.signature', verifyProfile: () => modelId, renderTools, ensureGhWrapper: async () => undefined,
   launch: (env, args) => { environment = env; command = args; return child; } });
   try {
     // #8380: the ADP tools shim is registered for this boot's adapter and run before Crew starts.
@@ -187,7 +187,7 @@ test('stopping the host cancels an in-flight owner shell call without an auth pr
   const supervisor = await startCrewHostModel({ config: () => ({ runId, modelId, region: 'us-east-1', gatewayUrl }),
     credentials: async () => ({ accessKeyId: 'TESTACCESSKEY', secretAccessKey: 'synthetic', sessionToken: 'temporary' }),
     send, modelToken: async () => 'eyJ0ZXN0IjoidG9rZW4ifQ.signature', verifyProfile: () => modelId,
-    renderTools: async () => undefined, publishShell: async () => undefined, removeShell: async () => undefined,
+    renderTools: async () => undefined, ensureGhWrapper: async () => undefined, publishShell: async () => undefined, removeShell: async () => undefined,
     probeBackend: async () => [], launch: () => child });
   const ongoing = fetch(`${supervisor.adapter.baseUrl}/v1/messages`, { method: 'POST', headers: {
     'content-type': 'application/json', 'x-api-key': supervisor.adapter.secret },
@@ -208,7 +208,7 @@ test('failed owner credential publication closes the adapter without starting Cr
   const removeShell = jest.fn(async () => undefined);
   const launch = jest.fn();
   await expect(startCrewHostModel({ config: () => ({ runId, modelId, region: 'us-east-1', gatewayUrl }),
-    verifyProfile: () => modelId, renderTools: async () => undefined,
+    verifyProfile: () => modelId, renderTools: async () => undefined, ensureGhWrapper: async () => undefined,
     publishShell: async () => { throw new Error('synthetic publisher refused'); }, removeShell, launch,
   })).rejects.toThrow('synthetic publisher refused');
   expect(removeShell).toHaveBeenCalledTimes(1);

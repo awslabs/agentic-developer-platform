@@ -1,7 +1,7 @@
 import { execFile as runFile, spawn, type ChildProcess } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { constants, createReadStream } from 'node:fs';
-import { mkdir, mkdtemp, open, readFile, realpath, rename, rm, stat, symlink } from 'node:fs/promises';
+import { mkdir, mkdtemp, open, readFile, readlink, realpath, rename, rm, stat, symlink } from 'node:fs/promises';
 import { isIPv4 } from 'node:net';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -213,6 +213,33 @@ export async function renderCrewToolsServer(home: string, shim: CrewToolsServer)
   if (agent.name !== 'kirocrew' || !Array.isArray(agent.tools)) throw new Error('Invalid Kiro Crew agent specification');
   await writeClaudeToolsServer(home, shim);
   await writeConfig(agentFile, withToolsServer(agent, shim));
+}
+
+/**
+ * Keep the bundle's `gh` wrapper first for Kiro Crew's agents (#8748).
+ *
+ * Kiro Crew prepends `~/.local/bin` to the PATH of the agents it spawns, ahead of the bundle's
+ * `host/` directory. On dev (2026-10-21) an agent had installed its own `gh` there, so after the
+ * owner connected GitHub every Crew turn still saw an unauthenticated `gh` while the owner's
+ * SSH shell worked. At every host start, any `~/.local/bin/gh` that is not a link to the bundle
+ * wrapper is moved aside (kept, never deleted) and replaced by the link. Only that one name is
+ * touched; a symlink pointing elsewhere is treated like a foreign file.
+ */
+export async function ensureGhWrapperFirst(home: string, wrapper = '/opt/adp/crew/current/host/gh',
+  report: (line: string) => void = () => undefined): Promise<void> {
+  const bin = join(home, '.local', 'bin');
+  const target = join(bin, 'gh');
+  await mkdir(bin, { recursive: true, mode: 0o755 });
+  let current: string | undefined;
+  try { current = await readlink(target); } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') { await symlink(wrapper, target); return; }
+    if ((error as NodeJS.ErrnoException).code !== 'EINVAL') throw error;  // EINVAL: a regular file
+  }
+  if (current === wrapper) return;
+  const aside = `${target}.agent-installed-${Date.now()}`;
+  await rename(target, aside);
+  await symlink(wrapper, target);
+  report(JSON.stringify({ event: 'crew_gh_wrapper_restored', moved_aside: aside }));
 }
 
 export async function startKiroCrew(

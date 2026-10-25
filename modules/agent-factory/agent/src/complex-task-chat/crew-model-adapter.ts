@@ -25,14 +25,20 @@ function buildSdkRequestSchema(limits: ModelRequestLimits) {
     : z.union([modelOutputBlock, sdkToolResult]);
   const sdkMessage = z.union([
     z.object({ role: z.enum(['user', 'assistant']), content: z.union([z.string().min(1).max(limits.contentChars),
-      z.array(z.preprocess(normalize, sdkBlock)).min(1).max(limits.blocks)]) }).strict(),
+      z.array(z.preprocess(normalize, sdkBlock)).min(1).max(limits.blocks)]),
+      // Claude Code 2.1.296 puts `output_config: { effort }` on the last user message whenever a
+      // non-default model is selected (dev 2026-10-25: every `--model opus/haiku` turn answered 400
+      // messages.1:unrecognized_keys). Accepted here, dropped before forwarding like the top-level key.
+      output_config: z.record(z.string(), z.unknown()).optional() }).strict(),
     z.object({ role: z.literal('system'), content: systemSchema }).strict()]);
   const toolSchema = buildModelRequestSchema(limits).shape.tools.unwrap().element;
   return z.object({
     model: z.string().min(1).max(256),
     messages: z.array(sdkMessage).min(1).max(limits.messages),
     system: systemSchema.optional(),
-    max_tokens: z.number().int().min(1).max(64_000),
+    // Clamped to `limits.maxTokens` when forwarded (below); Claude Code asks for 128000 on Opus and the
+    // old 64000 ceiling answered 400 max_tokens:too_big for every non-default model (dev 2026-10-25).
+    max_tokens: z.number().int().min(1),
     tools: z.array(z.preprocess(normalize, toolSchema)).max(limits.tools).optional(),
     stream: z.boolean().optional(),
     temperature: z.number().min(0).max(1).optional(),
@@ -433,7 +439,11 @@ export async function startCrewModelAdapter(client: ChatDataClient, modelId: str
       signal?.throwIfAborted();
       if (current !== scope || scopeCancellation.signal.aborted) throw new ChatDataError('scope_mismatch');
       if (!parsed.success) throw new Error(`Unsupported Messages payload: ${parsed.error.issues.map(issue => `${issue.path.join('.')}:${issue.code}`).join(', ')}`);
-      if (parsed.data.model !== modelId && parsed.data.model !== wireModelId) throw new Error('Unsupported Messages model');
+      // A Dev Box serves exactly its run's model; the gateway admits no other on the host route. Name
+      // it, so `claude --model opus` reads "this box serves X" instead of a bare refusal (dev 2026-10-25).
+      if (parsed.data.model !== modelId && parsed.data.model !== wireModelId) {
+        throw new Error(`Unsupported Messages model: this Dev Box serves ${modelId}; use /model ${modelId} or the default`);
+      }
       const { model: _model, stream, temperature: _temperature, system, messages,
         metadata: _metadata, thinking: _thinking, context_management: _management, output_config: _output, ...data } = parsed.data;
       const reminders = messages.filter(message => message.role === 'system');
@@ -451,6 +461,7 @@ export async function startCrewModelAdapter(client: ChatDataClient, modelId: str
       const conversation = limits.cacheMarkers ? messages : messages.filter(message => message.role !== 'system');
       const modelRequest: ChatModelRequest = {
         ...data, messages: conversation.map(message => message.role === 'system' ? message : ({
+          // `output_config` on a message is never forwarded; `role` and `content` are the contract.
           role: message.role, content: typeof message.content === 'string' ? message.content : message.content.map(block =>
             block.type === 'tool_result' && Array.isArray(block.content)
               ? { ...block, content: block.content.map(item => item.text).join('\n') } : block),

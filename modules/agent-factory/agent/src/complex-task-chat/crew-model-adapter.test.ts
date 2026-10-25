@@ -835,3 +835,41 @@ describe("the owner's GitHub token for the box's gh/git (#8555)", () => {
     } finally { await adapter.close(); }
   });
 });
+
+
+describe('Claude Code non-default model request shape (dev 2026-10-25)', () => {
+  const model = 'us.anthropic.example-v1:0';
+  const invokeModel = jest.fn().mockResolvedValue({ modelId: model, stopReason: 'end_turn',
+    content: [{ type: 'text', text: 'pong' }], usage: { input_tokens: 1, output_tokens: 1 } });
+  beforeEach(() => invokeModel.mockClear());
+  const started = () => startCrewModelAdapter({ invokeModel } as unknown as ChatDataClient, model, undefined, true, HOST_MODEL_REQUEST_LIMITS);
+  const post = (adapter: Awaited<ReturnType<typeof started>>, body: Record<string, unknown>) =>
+    fetch(`${adapter.baseUrl}/v1/messages`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-api-key': adapter.secret },
+      body: JSON.stringify({ stream: false, thinking: { type: 'adaptive', display: 'updates' }, output_config: { effort: 'medium' },
+        messages: [{ role: 'user', content: 'ping' }, { role: 'user', content: 'pong?', output_config: { effort: 'medium' } }], ...body }) });
+
+  it('accepts message-level output_config and a 128000 max_tokens for the box model, forwarding neither as sent', async () => {
+    // Claude Code sends `output_config: { effort }` on the last user message and max_tokens 128000 for Opus;
+    // the strict message schema answered 400 "messages.1:unrecognized_keys, max_tokens:too_big".
+    const adapter = await started();
+    try {
+      const response = await post(adapter, { model, max_tokens: 128_000 });
+      expect(response.status).toBe(200);
+      const forwarded = invokeModel.mock.calls[0][1] as { max_tokens: number; messages: Array<Record<string, unknown>> };
+      expect(forwarded.max_tokens).toBe(HOST_MODEL_REQUEST_LIMITS.maxTokens);
+      expect(forwarded.messages.map(message => Object.keys(message).sort())).toEqual([['content', 'role'], ['content', 'role']]);
+      expect(forwarded).not.toHaveProperty('output_config');
+    } finally { await adapter.close(); }
+  });
+
+  it('names the box model when Claude Code asks for another one', async () => {
+    const adapter = await started();
+    try {
+      const response = await post(adapter, { model: 'claude-opus-5-5', max_tokens: 128_000 });
+      expect(response.status).toBe(400);
+      const body = (await response.json()) as { error: { message: string } };
+      expect(body.error.message).toContain(`this Dev Box serves ${model}`);
+      expect(body.error.message).not.toContain('unrecognized_keys');
+    } finally { await adapter.close(); }
+  });
+});

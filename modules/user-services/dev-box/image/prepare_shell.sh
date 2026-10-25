@@ -3,8 +3,9 @@ set -euo pipefail
 
 # git from the AL2023 repository (the build instance reaches those, not cli.github.com: the
 # GitHub CLI ships in the Crew bundle as host/gh-cli/gh behind the host/gh wrapper, #8555).
-dnf install -y tmux git
-rpm -q tmux git >/dev/null
+# bubblewrap: Codex 0.164 warns on every start without it and falls back to a bundled copy.
+dnf install -y tmux git bubblewrap
+rpm -q tmux git bubblewrap >/dev/null
 
 # git on the box authenticates to github.com as the owner through the bundle's credential helper
 # (#8555): system-wide so Kiro Crew, Claude Code, Codex and the owner shell all use it, no token
@@ -57,6 +58,9 @@ requires_openai_auth = false
 [mcp_servers.adp-tools]
 command = "/opt/adp/crew/current/venv/bin/python3"
 args = ["/opt/adp/crew/current/host/adp/adp-mcp.py"]
+# The owner's home is theirs: skip Codex's first-run "trust this folder?" setup screen there (#8719).
+[projects."/home/ec2-user"]
+trust_level = "trusted"
 CONFIG
 fi
 

@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawn, type ChildProcess } from 'node:child_process';
-import { ADP_TOOLS_AUTO_APPROVE, CREW_MODEL_SHA256, KIRO_CLI_SETUP_MARKER, consolidateKiroCrew, renderCrewConfig, renderCrewToolsServer, startKiroCrew, withClaudeOnboarding } from './crew-kirocrew';
+import { ADP_TOOLS_AUTO_APPROVE, CREW_MODEL_SHA256, KIRO_CLI_SETUP_MARKER, consolidateKiroCrew, ensureGhWrapperFirst, renderCrewConfig, renderCrewToolsServer, startKiroCrew, withClaudeOnboarding } from './crew-kirocrew';
 import { crewHostToolsServer, crewToolsServer } from './crew-tools';
 import { crewHostModelClient } from './crew-host-model-client';
 import { startCrewModelAdapter } from './crew-model-adapter';
@@ -448,4 +448,42 @@ test('a rejected adapter key is approved again on the next render and the owner 
     mcpServers: { 'adp-tools': { command: 'x' } } }, secret);
   expect(seeded).toEqual({ theme: 'light', hasCompletedOnboarding: true,
     customApiKeyResponses: { approved: ['old-key-digest-xxxxx', secret.slice(-20)], rejected: [] }, mcpServers: { 'adp-tools': { command: 'x' } } });
+});
+
+
+describe("the bundle's gh wrapper stays first on Kiro Crew's PATH (#8748)", () => {
+  const wrapper = '/opt/adp/crew/current/host/gh';
+
+  it('links ~/.local/bin/gh to the wrapper when absent and leaves a correct link alone', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'crew-gh-'));
+    try {
+      const reported: string[] = [];
+      await ensureGhWrapperFirst(home, wrapper, line => reported.push(line));
+      expect(readlinkSync(join(home, '.local', 'bin', 'gh'))).toBe(wrapper);
+      await ensureGhWrapperFirst(home, wrapper, line => reported.push(line));
+      expect(readlinkSync(join(home, '.local', 'bin', 'gh'))).toBe(wrapper);
+      expect(reported).toEqual([]);
+    } finally { rmSync(home, { recursive: true, force: true }); }
+  });
+
+  it('moves an agent-installed gh binary or a foreign link aside, keeps it, and reports once', async () => {
+    // Dev 2026-10-21: a Crew agent downloaded gh 2.103.0 into ~/.local/bin, which Kiro Crew puts ahead of
+    // the bundle on PATH; every Crew turn then saw an unauthenticated gh after the owner connected GitHub.
+    const home = mkdtempSync(join(tmpdir(), 'crew-gh-'));
+    try {
+      mkdirSync(join(home, '.local', 'bin'), { recursive: true });
+      writeFileSync(join(home, '.local', 'bin', 'gh'), '#!/bin/sh\necho stale gh\n', { mode: 0o755 });
+      const reported: string[] = [];
+      await ensureGhWrapperFirst(home, wrapper, line => reported.push(line));
+      expect(readlinkSync(join(home, '.local', 'bin', 'gh'))).toBe(wrapper);
+      const moved = JSON.parse(reported[0]) as { event: string; moved_aside: string };
+      expect(moved.event).toBe('crew_gh_wrapper_restored');
+      expect(readFileSync(moved.moved_aside, 'utf8')).toContain('stale gh');
+      rmSync(join(home, '.local', 'bin', 'gh'));
+      symlinkSync('/usr/bin/gh', join(home, '.local', 'bin', 'gh'));
+      await ensureGhWrapperFirst(home, wrapper, line => reported.push(line));
+      expect(readlinkSync(join(home, '.local', 'bin', 'gh'))).toBe(wrapper);
+      expect(reported).toHaveLength(2);
+    } finally { rmSync(home, { recursive: true, force: true }); }
+  });
 });

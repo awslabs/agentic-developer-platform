@@ -8,7 +8,7 @@ import { z } from 'zod';
 import { startCrewModelAdapter } from './crew-model-adapter';
 import { HOST_MODEL_REQUEST_LIMITS } from './gateway/chat-model-contract';
 import { crewHostModelClient } from './crew-host-model-client';
-import { renderCrewToolsServer } from './crew-kirocrew';
+import { ensureGhWrapperFirst, renderCrewToolsServer } from './crew-kirocrew';
 import { crewHostToolsServer, type CrewToolsServer } from './crew-tools';
 import { currentCrewHostAuthority, readTrustedJson } from './crew-host-trusted';
 
@@ -91,6 +91,7 @@ export async function startCrewHostModel(options: {
   send?: typeof fetch;
   verifyProfile?: (home: string, modelId: string) => string;
   renderTools?: (home: string, shim: CrewToolsServer) => Promise<void>;
+  ensureGhWrapper?: (home: string) => Promise<void>;
   publishShell?: (payload: { run_id: string; model_id: string; base_url: string; secret: string }) => Promise<void>;
   removeShell?: () => Promise<void>;
   probeBackend?: typeof probeClaudeBackend;
@@ -132,6 +133,9 @@ export async function startCrewHostModel(options: {
     // #8380: Kiro Crew and Claude Code reach ADP tools through this adapter; register the shim
     // now that the adapter's address and secret exist for this boot and this run.
     await (options.renderTools ?? renderCrewToolsServer)('/mnt/crew', crewHostToolsServer(adapter, initial.runId));
+    // #8748: an agent-installed ~/.local/bin/gh must not shadow the bundle wrapper on Crew's PATH.
+    await (options.ensureGhWrapper ?? (home => ensureGhWrapperFirst(home, undefined,
+      options.report ?? (text => process.stderr.write(`${text}\n`)))))('/mnt/crew');
     currentRun();
     shellPublished = true;
     await (options.publishShell ?? publishOwnerShellModel)({ run_id: initial.runId, model_id: initial.modelId,
