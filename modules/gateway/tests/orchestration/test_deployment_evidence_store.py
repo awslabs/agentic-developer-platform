@@ -243,6 +243,10 @@ def test_adapter_producer_signed_store_and_core_schema_roundtrip(tmp_path, monke
     schema = ReleaseArtifact if kind == "release" else WorkflowContext
     parsed = schema.model_validate_json(payload)
     assert parsed.resource_id == "example-cluster/adp-tools"
+    if kind == "release":
+        assert parsed.compatibility == release["compatibility"]
+        legacy = {key: value for key, value in release.items() if key != "compatibility"}
+        assert ReleaseArtifact.model_validate(legacy).compatibility is None
     assert digest == result["sha256"] == hashlib.sha256(path.read_bytes()).hexdigest()
     assert reference.endswith("?versionId=adapter-receipt-v1")
     assert calls == [

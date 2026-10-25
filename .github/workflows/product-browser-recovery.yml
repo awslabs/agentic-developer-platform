@@ -24,6 +24,11 @@ on:
         description: Original fixture includes two scopes and the ordinary editor
         type: boolean
         default: false
+      suite_id:
+        description: Original browser suite namespace; legacy retains unnamespaced runs
+        type: choice
+        options: [legacy, issue-8250, issue-8252, issue-8258, issue-8268]
+        default: legacy
 
 permissions:
   contents: read
@@ -52,6 +57,7 @@ jobs:
       PRODUCT_RELEASE_ATTEMPT: ${{ inputs.frontend_attempt }}
       PRODUCT_RELEASE_WORKFLOW_REVISION: ${{ inputs.frontend_workflow_revision }}
       PRODUCT_B03_MODE: ${{ inputs.scope_fixture && 'true' || 'false' }}
+      PRODUCT_SUITE_ID: ${{ inputs.suite_id != 'legacy' && inputs.suite_id || '' }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -65,6 +71,7 @@ jobs:
           [[ "$PRODUCT_RELEASE_WORKFLOW_REVISION" =~ ^[a-f0-9]{40}$ ]]
           [[ "$PRODUCT_RELEASE_RUN_ID" =~ ^[1-9][0-9]{0,19}$ ]]
           [[ "$PRODUCT_RELEASE_ATTEMPT" =~ ^[1-9][0-9]{0,5}$ ]]
+          [[ -z "$PRODUCT_SUITE_ID" || "$PRODUCT_SUITE_ID" =~ ^issue-(8250|8252|8258|8268)$ ]]
           git merge-base --is-ancestor "$PRODUCT_EXPECTED_REVISION" HEAD
           git merge-base --is-ancestor "$PRODUCT_RELEASE_WORKFLOW_REVISION" HEAD
       - uses: ./.github/actions/trusted-checks
@@ -92,7 +99,9 @@ jobs:
           run_id = os.environ['PRODUCT_RECOVERY_RUN_ID']
           path = Path('test-results') / ('product-recovery-' + run_id + '.json')
           receipt = json.loads(path.read_text())
-          if receipt.get('run_id') != run_id or not isinstance(receipt.get('cases'), dict):
+          if (receipt.get('run_id') != run_id or not isinstance(receipt.get('cases'), dict)
+                  or 'suite_id' not in receipt
+                  or receipt['suite_id'] != (os.environ['PRODUCT_SUITE_ID'] or None)):
               raise SystemExit('Recovery receipt does not match the original run')
           print('Original Product fixture recovery completed; private receipt retained.')
           PY

@@ -34,18 +34,18 @@ def matching_rows(rows, fixture, portfolio):
 
 
 @pytest.mark.preview_on
-def test_catalog_membership(page, base_url, deployed_features, product_provider):
+def test_catalog_membership(page, base_url, deployed_features, product_catalog_provider):
     from playwright.sync_api import expect
 
     assert deployed_features.get("product_profile") is True
-    fixture = load_membership_fixture(os.environ["PRODUCT_CATALOG_FIXTURE_PATH"], product_provider.binding,
+    fixture = load_membership_fixture(os.environ["PRODUCT_CATALOG_FIXTURE_PATH"], product_catalog_provider.binding,
                                       os.environ["PRODUCT_EXPECTED_REVISION"])
-    check_served_assets(product_provider.request, base_url, product_provider.frontend,
+    check_served_assets(product_catalog_provider.request, base_url, product_catalog_provider.frontend,
                         fixture["source_revision"])
-    owner = product_provider.owner
+    owner = product_catalog_provider.owner
     headers = {"Authorization": "Bearer " + owner["access_token"]}
     product_path = f"/products/{quote(fixture['product_id'], safe='')}/projects/{quote(fixture['project_id'], safe='')}"
-    profile = product_provider.request.get(base_url + "/api/v1" + product_path,
+    profile = product_catalog_provider.request.get(base_url + "/api/v1" + product_path,
                                            headers=headers, timeout=30_000)
     assert profile.status == 200, f"Independent Product read failed: HTTP {profile.status}"
     if (profile.json()["product_id"], profile.json()["project_id"], profile.json()["product"]["name"]) != (
@@ -53,7 +53,7 @@ def test_catalog_membership(page, base_url, deployed_features, product_provider)
         raise AssertionError("Protected Product identity changed")
     expected = {}
     for portfolio in fixture["portfolios"]:
-        response = product_provider.request.get(
+        response = product_catalog_provider.request.get(
             base_url + f"/api/v1/catalog/portfolios/{quote(portfolio['id'], safe='')}",
             headers=headers, timeout=30_000,
         )
@@ -62,7 +62,7 @@ def test_catalog_membership(page, base_url, deployed_features, product_provider)
         if (data["id"], data["revision"], data["data"]["name"]) != (
             portfolio["id"], portfolio["revision"], portfolio["name"]):
             raise AssertionError("Portfolio receipt differs from current catalog")
-        rows = matching_rows(membership_rows(product_provider.request, base_url, headers, portfolio["id"]), fixture, portfolio)
+        rows = matching_rows(membership_rows(product_catalog_provider.request, base_url, headers, portfolio["id"]), fixture, portfolio)
         assert len(rows) == 1, "Expected exactly one current membership for each Portfolio"
         row = rows[0]
         if (row["relationship_id"], row["relationship_revision"], row["valid_from"]) != (

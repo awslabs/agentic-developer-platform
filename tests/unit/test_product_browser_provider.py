@@ -4,6 +4,10 @@ from copy import deepcopy
 import hashlib
 import io
 import json
+import os
+from pathlib import Path
+import subprocess
+import sys
 from types import SimpleNamespace
 
 from botocore.credentials import Credentials
@@ -168,11 +172,12 @@ def state(s3, binding=None):
     return BrowserRunState(s3, "private-test-state", "test-key", binding or BINDING)
 
 
-def provider(api, s3, *, recover=False):
+def provider(api, s3, *, recover=False, namespace=None):
     credentials = {name: {"username": name, "password": "synthetic", "cognito_user_pool_id": "pool",
                           "cognito_client_id": "client"} for name in ("owner", "nonmember")}
     return BrowserFixtureProvider(
-        api, ORIGIN, {"access_token": "control"}, state=state(s3), retire=api.retire,
+        api, ORIGIN, {"access_token": "control"},
+        state=BrowserRunState(s3, "private-test-state", "test-key", BINDING, namespace=namespace), retire=api.retire,
         frontend={"verified": True}, evidence_context={"plan_revision": SOURCE}, credentials=credentials,
         recover=recover, authenticate=lambda value: {"access_token": value.username},
     )
@@ -287,9 +292,10 @@ def test_failed_persistence_aborts_browser_dispatch(tmp_path):
     assert api.products == {}
 
 
-def test_refused_retirement_keeps_owned_state_for_recovery(tmp_path):
+@pytest.mark.parametrize("namespace", [None, "issue-8252"])
+def test_refused_retirement_keeps_owned_state_for_recovery(tmp_path, namespace):
     api, s3 = API(), S3()
-    selected = provider(api, s3)
+    selected = provider(api, s3, namespace=namespace)
     api.fail_retire = True
     record = collector(tmp_path).records["live_browser_evidence"]
     with pytest.raises(RuntimeError, match="retirement refusal"):
@@ -297,8 +303,14 @@ def test_refused_retirement_keeps_owned_state_for_recovery(tmp_path):
             pass
     assert record.cleanup == []
     assert selected.state.read(selected.state.lock_key)[0]["run_id"] == BINDING["run_id"]
+    with pytest.raises(RuntimeError, match="retirement refusal"):
+        provider(api, s3, recover=True, namespace=namespace).recover()
+    assert selected.state.read(selected.state.lock_key)[0]["run_id"] == BINDING["run_id"]
+    assert not selected.state.read(selected.state.key)[0]["cases"]["evidence"].get("cleanup")
     api.fail_retire = False
-    assert provider(api, s3, recover=True).recover()["cases"]["evidence"]["owned_absent"]
+    receipt = provider(api, s3, recover=True, namespace=namespace).recover()
+    assert receipt["suite_id"] == namespace
+    assert receipt["cases"]["evidence"]["owned_absent"]
 
 
 def test_wrong_peer_cannot_claim_or_mutate():
@@ -585,6 +597,33 @@ def test_production_builder_refuses_mismatch_before_claim_or_product_mutation(bu
         module.build_provider(environment, "https://example.cloudfront.net", api, {"access_token": "control"})
     assert s3.writes == []
     assert api.events == []
+
+
+def test_production_builder_uses_the_same_suite_namespace_on_recovery(builder):
+    module, environment, config, frontend, backend, api, s3, calls = builder
+    environment["PRODUCT_SUITE_ID"] = "issue-8252"
+    selected = module.build_provider(environment, config["base_url"], api,
+                                     {"access_token": "control"})
+    assert selected.state.key.endswith("/product-42-1-issue-8252.json")
+    with pytest.raises(ValueError, match="original suite namespace"):
+        module.build_provider({key: value for key, value in environment.items()
+                               if key != "PRODUCT_SUITE_ID"}, config["base_url"], api,
+                              {"access_token": "control"}, recovery_run_id="product-42-1")
+    recovered = module.build_provider(environment, config["base_url"], api,
+                                      {"access_token": "control"}, recovery_run_id="product-42-1")
+    recovered.recover()
+
+
+def test_production_builder_recovers_legacy_suite_from_explicit_empty_namespace(builder):
+    module, environment, config, frontend, backend, api, s3, calls = builder
+    environment["PRODUCT_SUITE_ID"] = ""
+    selected = module.build_provider(environment, config["base_url"], api, {"access_token": "control"})
+    assert selected.state.namespace is None
+    assert selected.recover()["suite_id"] is None
+    resumed = module.build_provider(environment, config["base_url"], api,
+                                    {"access_token": "control"}, recovery_run_id="product-42-1")
+    assert resumed.state.namespace is None
+    assert resumed.recover()["suite_id"] is None
 
 
 def test_package_fixture_runs_all_three_cases_through_signed_cleanup_and_collector(builder, tmp_path, monkeypatch):
@@ -984,3 +1023,158 @@ def test_scope_producer_isolation_uses_real_progress_rules(tmp_path):
     ]
     assert prepare_scope_fixture(state, api, "https://example.invalid", owner, product, inputs, path) == fixture
     assert api.mutations == 5
+
+
+def test_suite_namespaces_preserve_attempt_identity_and_serialize_shared_membership():
+    s3 = S3()
+    scope = BrowserRunState(s3, "private-test-state", "test-key", BINDING,
+                            namespace="issue-8250")
+    resume = BrowserRunState(s3, "private-test-state", "test-key", BINDING,
+                             namespace="issue-8252")
+    legacy = state(s3)
+    assert scope.key != resume.key != legacy.key
+    assert scope.lock_key == resume.lock_key == legacy.lock_key
+    assert scope.binding == resume.binding == BINDING
+
+    scope.claim()
+    with pytest.raises(ValueError, match="recover the active browser run"):
+        resume.claim()
+    with pytest.raises(ValueError, match="original suite namespace"):
+        resume.claim(recover=True)
+    with pytest.raises(ValueError, match="original suite namespace"):
+        legacy.claim(recover=True)
+    scope.release()
+    resume.claim()
+    assert scope.key in s3.objects and resume.key in s3.objects
+    resume.release()
+
+    historical = BrowserRunState(s3, "private-test-state", "test-key", BINDING,
+                                 namespace="issue-8250")
+    assert historical.document == scope.document
+    with pytest.raises(ValueError, match="existing browser run"):
+        historical.claim()
+    historical.claim(recover=True)
+    historical.release()
+
+
+def test_suite_recovery_refuses_a_wrong_namespace_after_lock_before_document():
+    s3 = S3()
+    owned = BrowserRunState(s3, "private-test-state", "test-key", BINDING,
+                            namespace="issue-8250")
+    s3.put_object(Bucket=owned.bucket, Key=owned.lock_key,
+                  Body=json.dumps({"run_id": BINDING["run_id"],
+                                   "namespace": "issue-8250", "holder": "aborted"}).encode(),
+                  ServerSideEncryption="aws:kms", SSEKMSKeyId="test-key")
+    wrong = BrowserRunState(s3, "private-test-state", "test-key", BINDING,
+                            namespace="issue-8252")
+    with pytest.raises(ValueError, match="original suite namespace"):
+        wrong.claim(recover=True)
+    assert wrong.key not in s3.objects
+    owned.claim(recover=True)
+    owned.release()
+
+
+@pytest.mark.parametrize("namespace", ["", "../foreign", "ISSUE-8250", "0issue", "x" * 41, True])
+def test_suite_namespace_rejects_unowned_or_unbounded_state_keys(namespace):
+    s3 = S3()
+    with pytest.raises(ValueError, match="bounded suite identifier"):
+        BrowserRunState(s3, "private-test-state", "test-key", BINDING,
+                        namespace=namespace)
+    assert not s3.objects
+
+
+@pytest.mark.parametrize("namespace", [None, "issue-8252"])
+def test_interrupted_suite_recovery_retains_verified_cleanup_and_original_namespace(namespace):
+    api, s3 = API(), S3()
+    selected = provider(api, s3, namespace=namespace)
+    selected.state.save({**selected.state.document, "cases": {
+        "create": {"before": {}, "document": None, "manifest": None}}})
+    create_intent(selected).reconcile(api, ORIGIN)
+    selected.membership.revoke(selected.state)
+    if namespace is not None:
+        with pytest.raises(ValueError, match="original suite namespace"):
+            provider(api, s3, recover=True).recover()
+        assert api.status == "revoked"
+    recovered = provider(api, s3, recover=True, namespace=namespace)
+    receipt = recovered.recover()
+    assert receipt["run_id"] == BINDING["run_id"]
+    assert receipt["suite_id"] == namespace
+    assert receipt["cases"]["create"]["owned_absent"] is True
+    assert receipt["cases"]["create"]["shared_unchanged"] is True
+    assert recovered.state.document["cases"]["create"]["cleanup"] == receipt["cases"]["create"]
+    assert recovered.state.read(recovered.state.lock_key)[0] == {"run_id": None}
+    assert api.status == "active"
+    assert next(iter(api.products.values()))["retired"] is True
+
+
+@pytest.mark.parametrize("namespace,receipt_namespace,accepted", [
+    ("issue-8252", "issue-8252", True), ("", None, True),
+    ("issue-8252", "issue-8250", False), ("issue-8252", None, False),
+    ("", "issue-8252", False), ("", "missing", False),
+])
+def test_recovery_workflow_checks_original_suite_and_receipt(tmp_path, namespace, receipt_namespace, accepted):
+    import yaml
+
+    workflow = yaml.safe_load((Path(__file__).resolve().parents[2] /
+                               ".github/workflows/product-browser-recovery.yml").read_text())
+    inputs = workflow.get("on", workflow.get(True))["workflow_dispatch"]["inputs"]
+    assert inputs["suite_id"]["default"] == "legacy"
+    assert set(inputs["suite_id"]["options"]) == {
+        "legacy", "issue-8250", "issue-8252", "issue-8258", "issue-8268"}
+    job = workflow["jobs"]["recover"]
+    assert job["env"]["PRODUCT_SUITE_ID"] == "${{ inputs.suite_id != 'legacy' && inputs.suite_id || '' }}"
+    assert workflow["concurrency"]["group"] == "cli-live-eval-dev"
+    script = next(step["run"] for step in job["steps"]
+                  if step.get("name") == "Reconcile original ownership and retain cleanup receipt")
+    receipt_check = script.split("python - <<'PY'\n", 1)[1].split("\nPY", 1)[0]
+    run_id = BINDING["run_id"]
+    (tmp_path / "test-results").mkdir()
+    receipt = {"run_id": run_id, "cases": {"create": {"owned_absent": True}}}
+    if receipt_namespace != "missing":
+        receipt["suite_id"] = receipt_namespace
+    (tmp_path / "test-results" / f"product-recovery-{run_id}.json").write_text(json.dumps(receipt))
+    result = subprocess.run([sys.executable, "-c", receipt_check], cwd=tmp_path,
+                            env={**os.environ, "PRODUCT_RECOVERY_RUN_ID": run_id, "PRODUCT_SUITE_ID": namespace},
+                            capture_output=True, text=True)
+    assert (result.returncode == 0) is accepted, result.stderr
+
+
+def test_independent_suites_cannot_concurrently_claim_shared_membership():
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    class RacingS3(S3):
+        def __init__(self):
+            super().__init__()
+            self.barrier = Barrier(2)
+            self.lock_key = None
+
+        def get_object(self, *, Bucket, Key):
+            if Key == self.lock_key:
+                self.barrier.wait(timeout=5)
+                self.lock_key = None
+            return super().get_object(Bucket=Bucket, Key=Key)
+
+    s3 = RacingS3()
+    first = BrowserRunState(s3, "private-test-state", "test-key", BINDING, namespace="issue-8250")
+    second = BrowserRunState(s3, "private-test-state", "test-key",
+                             {**BINDING, "run_id": "product-43-1"}, namespace="issue-8252")
+    s3.lock_key = first.lock_key
+    assert first.lock_key == second.lock_key
+
+    def attempt_claim(selected):
+        try:
+            selected.claim()
+            return True
+        except (ClientError, ValueError):
+            return False
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        outcomes = list(executor.map(attempt_claim, (first, second)))
+    assert outcomes.count(True) == 1
+    winner, loser = (first, second) if outcomes[0] else (second, first)
+    assert json.loads(s3.objects[winner.lock_key][0])["run_id"] == winner.binding["run_id"]
+    assert loser.key not in s3.objects
+    winner.release()
+    loser.claim()
+    loser.release()

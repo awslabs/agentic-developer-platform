@@ -1,0 +1,631 @@
+{
+  "version": 2,
+  "issue": 8774,
+  "updated_at": "2026-10-25T17:00:24.695Z",
+  "node_address": "product-onboarding-8141/epic-8141/completion/wire-regression",
+  "flow_id": "52c055f7-2892-4e7a-a662-b037eacea222",
+  "plan": [
+    {
+      "id": "inventory",
+      "title": "Run every existing Product criterion on its required surface",
+      "status": "blocked",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c2",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-t2",
+        "AC-01-t3"
+      ],
+      "completed": 5,
+      "total": 6
+    },
+    {
+      "id": "evidence",
+      "title": "Make evidence truthful and reject incomplete runs",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "workflows",
+      "title": "Publish one reusable release and run regression against it",
+      "status": "blocked",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-c2",
+        "AC-03-c-wire",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3",
+        "AC-03-t4"
+      ],
+      "completed": 4,
+      "total": 7
+    },
+    {
+      "id": "recovery",
+      "title": "Recover interrupted suites without crossing fixture ownership",
+      "status": "done",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-t1",
+        "AC-04-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "handoff",
+      "title": "Make the release repeatable and ensure required CI runs",
+      "status": "in_progress",
+      "taskIds": [
+        "AC-05-c1",
+        "AC-05-c2",
+        "AC-05-t1",
+        "AC-05-t2",
+        "CI-shard-7-c1",
+        "CI-shard-7-t1",
+        "CI-lint-t1",
+        "CI-shard-5-t1"
+      ],
+      "completed": 5,
+      "total": 8
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Map V04–V11 functional assertions to executable gateway and browser selectors, fixture owners and evidence paths",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; unchanged and not independently reverified in this repair.",
+      "planStep": {
+        "id": "inventory",
+        "title": "Run every existing Product criterion on its required surface"
+      },
+      "started_at": "2026-10-25T17:00:24.695Z",
+      "finished_at": "2026-10-25T17:00:24.695Z",
+      "run_id": "2a74fe2b-7640-5c28-bb1d-928091211352",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; unchanged and not independently reverified in this repair."
+    },
+    {
+      "id": "AC-01-c2",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Connect V12–V13 Catalog and Insights selectors to real API and installed-CLI checks",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; offline checks are not deployed evidence.",
+      "planStep": {
+        "id": "inventory",
+        "title": "Run every existing Product criterion on its required surface"
+      },
+      "started_at": "2026-10-25T17:00:24.695Z",
+      "finished_at": "2026-10-25T17:00:24.695Z",
+      "run_id": "2a74fe2b-7640-5c28-bb1d-928091211352",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; offline checks are not deployed evidence."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Wire the complete original-issue inventory into the regression runner",
+      "status": "blocked",
+      "covers": [],
+      "files": [],
+      "note": "Prior unfinished status retained: Catalog provider-native resolution, source-owned Insights snapshots, eight live producers and nine fixture adapters remain. Not expanded into this CI repair.",
+      "planStep": {
+        "id": "inventory",
+        "title": "Run every existing Product criterion on its required surface"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Prior unfinished status retained: Catalog provider-native resolution, source-owned Insights snapshots, eight live producers and nine fixture adapters remain. Not expanded into this CI repair."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run offline selector and fixture-ownership tests for gateway and browser cases",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [],
+      "note": "Prior completion retained; not independently rerun.",
+      "planStep": {
+        "id": "inventory",
+        "title": "Run every existing Product criterion on its required surface"
+      },
+      "started_at": "2026-10-25T17:00:24.695Z",
+      "finished_at": "2026-10-25T17:00:24.695Z",
+      "run_id": "2a74fe2b-7640-5c28-bb1d-928091211352",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; not independently rerun."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run offline Catalog and Insights selector tests including CLI and API surfaces",
+      "status": "done",
+      "covers": [
+        "AC-01-c2"
+      ],
+      "files": [],
+      "note": "Prior offline completion retained; no deployed tests ran.",
+      "planStep": {
+        "id": "inventory",
+        "title": "Run every existing Product criterion on its required surface"
+      },
+      "started_at": "2026-10-25T17:00:24.695Z",
+      "finished_at": "2026-10-25T17:00:24.695Z",
+      "run_id": "2a74fe2b-7640-5c28-bb1d-928091211352",
+      "attempt": 1,
+      "checkpoint_note": "Prior offline completion retained; no deployed tests ran."
+    },
+    {
+      "id": "AC-01-t3",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Reject missing, collect-only or not-run required selectors in inventory tests",
+      "status": "done",
+      "covers": [
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Prior refusal-test completion retained; positive producer wiring remains unfinished.",
+      "planStep": {
+        "id": "inventory",
+        "title": "Run every existing Product criterion on its required surface"
+      },
+      "started_at": "2026-10-25T17:00:24.695Z",
+      "finished_at": "2026-10-25T17:00:24.695Z",
+      "run_id": "2a74fe2b-7640-5c28-bb1d-928091211352",
+      "attempt": 1,
+      "checkpoint_note": "Prior refusal-test completion retained; positive producer wiring remains unfinished."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Assemble real commands and publish attempt-scoped delivery evidence only from verified results",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation and verification retained unchanged.",
+      "planStep": {
+        "id": "evidence",
+        "title": "Make evidence truthful and reject incomplete runs"
+      },
+      "started_at": "2026-10-25T17:00:24.695Z",
+      "finished_at": "2026-10-25T17:00:24.695Z",
+      "run_id": "2a74fe2b-7640-5c28-bb1d-928091211352",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation and verification retained unchanged."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run offline command-assembly and version-2 evidence-adapter tests",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Prior completion retained; not independently rerun.",
+      "planStep": {
+        "id": "evidence",
+        "title": "Make evidence truthful and reject incomplete runs"
+      },
+      "started_at": "2026-10-25T17:00:24.695Z",
+      "finished_at": "2026-10-25T17:00:24.695Z",
+      "run_id": "2a74fe2b-7640-5c28-bb1d-928091211352",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; not independently rerun."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Reject missing cases, failures, skips, wrong releases, stale correlation and failed cleanup",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Prior refusal-test completion retained.",
+      "planStep": {
+        "id": "evidence",
+        "title": "Make evidence truthful and reject incomplete runs"
+      },
+      "started_at": "2026-10-25T17:00:24.695Z",
+      "finished_at": "2026-10-25T17:00:24.695Z",
+      "run_id": "2a74fe2b-7640-5c28-bb1d-928091211352",
+      "attempt": 1,
+      "checkpoint_note": "Prior refusal-test completion retained."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Create fixed-input release workflow with matching-artifact reuse and immutable shared manifest",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior offline release implementation retained; deployment wiring remains separate.",
+      "planStep": {
+        "id": "workflows",
+        "title": "Publish one reusable release and run regression against it"
+      },
+      "started_at": "2026-10-25T17:00:24.695Z",
+      "finished_at": "2026-10-25T17:00:24.695Z",
+      "run_id": "2a74fe2b-7640-5c28-bb1d-928091211352",
+      "attempt": 1,
+      "checkpoint_note": "Prior offline release implementation retained; deployment wiring remains separate."
+    },
+    {
+      "id": "AC-03-c2",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Create engine and standalone regression workflow with exact required check names",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior offline implementation and verification retained.",
+      "planStep": {
+        "id": "workflows",
+        "title": "Publish one reusable release and run regression against it"
+      },
+      "started_at": "2026-10-25T17:00:24.695Z",
+      "finished_at": "2026-10-25T17:00:24.695Z",
+      "run_id": "2a74fe2b-7640-5c28-bb1d-928091211352",
+      "attempt": 1,
+      "checkpoint_note": "Prior offline implementation and verification retained."
+    },
+    {
+      "id": "AC-03-c-wire",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Connect workflow jobs to existing deployments, release manifest, runner and evidence adapter",
+      "status": "blocked",
+      "covers": [],
+      "files": [],
+      "note": "Prior unfinished status retained: component snapshots/readbacks and authorized deployment integration remain outside this repair.",
+      "planStep": {
+        "id": "workflows",
+        "title": "Publish one reusable release and run regression against it"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Prior unfinished status retained: component snapshots/readbacks and authorized deployment integration remain outside this repair."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Validate both workflow contracts and release checks with offline workflow fixtures",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [],
+      "note": "Prior release unit-test results retained; complete positive integration remains unfinished.",
+      "planStep": {
+        "id": "workflows",
+        "title": "Publish one reusable release and run regression against it"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Prior release unit-test results retained; complete positive integration remains unfinished."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Validate regression checks, engine authentication and standalone non-impersonation",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c2",
+        "AC-03-c-wire"
+      ],
+      "files": [],
+      "note": "Prior offline authentication results retained; complete positive 35-check execution remains unverified.",
+      "planStep": {
+        "id": "workflows",
+        "title": "Publish one reusable release and run regression against it"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Prior offline authentication results retained; complete positive 35-check execution remains unverified."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run offline fixed-input release, verified reuse and immutable-manifest tests",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Prior focused completion retained; not independently rerun.",
+      "planStep": {
+        "id": "workflows",
+        "title": "Publish one reusable release and run regression against it"
+      },
+      "started_at": "2026-10-25T17:00:24.695Z",
+      "finished_at": "2026-10-25T17:00:24.695Z",
+      "run_id": "2a74fe2b-7640-5c28-bb1d-928091211352",
+      "attempt": 1,
+      "checkpoint_note": "Prior focused completion retained; not independently rerun."
+    },
+    {
+      "id": "AC-03-t4",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run offline engine/standalone mode, named-release and check-inventory tests",
+      "status": "done",
+      "covers": [
+        "AC-03-c2"
+      ],
+      "files": [],
+      "note": "Prior focused completion retained; not independently rerun.",
+      "planStep": {
+        "id": "workflows",
+        "title": "Publish one reusable release and run regression against it"
+      },
+      "started_at": "2026-10-25T17:00:24.695Z",
+      "finished_at": "2026-10-25T17:00:24.695Z",
+      "run_id": "2a74fe2b-7640-5c28-bb1d-928091211352",
+      "attempt": 1,
+      "checkpoint_note": "Prior focused completion retained; not independently rerun."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Resume owned fixtures safely, serialize shared mutations and retain cleanup journals",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior namespace-bound recovery implementation and verification retained.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Recover interrupted suites without crossing fixture ownership"
+      },
+      "started_at": "2026-10-25T17:00:24.695Z",
+      "finished_at": "2026-10-25T17:00:24.695Z",
+      "run_id": "2a74fe2b-7640-5c28-bb1d-928091211352",
+      "attempt": 1,
+      "checkpoint_note": "Prior namespace-bound recovery implementation and verification retained."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run offline interruption, journal-resume and verified-cleanup fixture tests",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [],
+      "note": "Prior provider and recovery results retained; no live recovery ran.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Recover interrupted suites without crossing fixture ownership"
+      },
+      "started_at": "2026-10-25T17:00:24.695Z",
+      "finished_at": "2026-10-25T17:00:24.695Z",
+      "run_id": "2a74fe2b-7640-5c28-bb1d-928091211352",
+      "attempt": 1,
+      "checkpoint_note": "Prior provider and recovery results retained; no live recovery ran."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Test concurrent independent suites and serialized membership mutations",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [],
+      "note": "Prior ownership-lock results retained.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Recover interrupted suites without crossing fixture ownership"
+      },
+      "started_at": "2026-10-25T17:00:24.695Z",
+      "finished_at": "2026-10-25T17:00:24.695Z",
+      "run_id": "2a74fe2b-7640-5c28-bb1d-928091211352",
+      "attempt": 1,
+      "checkpoint_note": "Prior ownership-lock results retained."
+    },
+    {
+      "id": "AC-05-c1",
+      "kind": "code",
+      "criterion": "AC-05",
+      "title": "Document operator commands and release-to-issue evidence inventory",
+      "status": "blocked",
+      "covers": [],
+      "files": [],
+      "note": "Documentation and prior validation unchanged; existing unfinished board status retained pending controller-owned CI.",
+      "planStep": {
+        "id": "handoff",
+        "title": "Make the release repeatable and ensure required CI runs"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Documentation and prior validation unchanged; existing unfinished board status retained pending controller-owned CI."
+    },
+    {
+      "id": "AC-05-c2",
+      "kind": "code",
+      "criterion": "AC-05",
+      "title": "Trigger required Lint and Test checks for workflow, runner and test changes",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior trigger-configuration completion retained. Triggering checks does not establish a passing repaired-head gate.",
+      "planStep": {
+        "id": "handoff",
+        "title": "Make the release repeatable and ensure required CI runs"
+      },
+      "started_at": "2026-10-25T17:00:24.695Z",
+      "finished_at": "2026-10-25T17:00:24.695Z",
+      "run_id": "2a74fe2b-7640-5c28-bb1d-928091211352",
+      "attempt": 1,
+      "checkpoint_note": "Prior trigger-configuration completion retained. Triggering checks does not establish a passing repaired-head gate."
+    },
+    {
+      "id": "AC-05-t1",
+      "kind": "test",
+      "criterion": "AC-05",
+      "title": "Run maintained offline checks, public-doc validation and required PR CI",
+      "status": "in_progress",
+      "covers": [
+        "AC-05-c1",
+        "AC-05-c2"
+      ],
+      "files": [],
+      "note": "Both exact Gateway CI Ruff commands pass, including formatting across 2,464 files. Native diagnostic suite: 69 passed with a Python 3.13 recipient substitution; PID-wait subset: four passed without substitution. Default native wrapper requires absent distro Python 3.12. Remote required checks remain controller-owned and unverified. Documentation was not changed.",
+      "planStep": {
+        "id": "handoff",
+        "title": "Make the release repeatable and ensure required CI runs"
+      },
+      "started_at": "2026-10-25T17:00:24.695Z",
+      "finished_at": null,
+      "run_id": "2a74fe2b-7640-5c28-bb1d-928091211352",
+      "attempt": 1,
+      "checkpoint_note": "Both exact Gateway CI Ruff commands pass, including formatting across 2,464 files. Native diagnostic suite: 69 passed with a Python 3.13 recipient substitution; PID-wait subset: four passed without substitution. Default native wrapper requires absent distro Python 3.12. Remote required checks remain controller-owned and unverified. Documentation was not changed."
+    },
+    {
+      "id": "AC-05-t2",
+      "kind": "test",
+      "criterion": "AC-05",
+      "title": "Execute two full live regression passes against the deployed identical release",
+      "status": "blocked",
+      "covers": [
+        "AC-05-c1"
+      ],
+      "files": [],
+      "note": "Not run. Deployment and both live passes remain owned by #8775 and #8776, outside this repair assignment.",
+      "planStep": {
+        "id": "handoff",
+        "title": "Make the release repeatable and ensure required CI runs"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Not run. Deployment and both live passes remain owned by #8775 and #8776, outside this repair assignment."
+    },
+    {
+      "id": "CI-shard-7-c1",
+      "kind": "code",
+      "criterion": "Required CI",
+      "title": "Accept adapter compatibility metadata without weakening release validation",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior repair at 00111c1 retained unchanged.",
+      "planStep": {
+        "id": "handoff",
+        "title": "Make the release repeatable and ensure required CI runs"
+      },
+      "started_at": "2026-10-25T17:00:24.695Z",
+      "finished_at": "2026-10-25T17:00:24.695Z",
+      "run_id": "2a74fe2b-7640-5c28-bb1d-928091211352",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair at 00111c1 retained unchanged."
+    },
+    {
+      "id": "CI-shard-7-t1",
+      "kind": "test",
+      "criterion": "Required CI",
+      "title": "Verify signed metadata, legacy receipts and rejection boundaries",
+      "status": "done",
+      "covers": [
+        "CI-shard-7-c1"
+      ],
+      "files": [],
+      "note": "Prior focused completion retained; not independently rerun.",
+      "planStep": {
+        "id": "handoff",
+        "title": "Make the release repeatable and ensure required CI runs"
+      },
+      "started_at": "2026-10-25T17:00:24.695Z",
+      "finished_at": "2026-10-25T17:00:24.695Z",
+      "run_id": "2a74fe2b-7640-5c28-bb1d-928091211352",
+      "attempt": 1,
+      "checkpoint_note": "Prior focused completion retained; not independently rerun."
+    },
+    {
+      "id": "CI-lint-t1",
+      "kind": "test",
+      "criterion": "Required CI",
+      "title": "Correct test formatting and verify the complete Ruff CI step",
+      "status": "done",
+      "covers": [
+        "CI-shard-7-t1"
+      ],
+      "files": [],
+      "note": "Prior formatting repair retained. Re-ran Ruff check and format --check over src/, tests/, pricing_policy/ and deployment_evidence/: both pass; 2,464 files already formatted.",
+      "planStep": {
+        "id": "handoff",
+        "title": "Make the release repeatable and ensure required CI runs"
+      },
+      "started_at": "2026-10-25T17:00:24.695Z",
+      "finished_at": "2026-10-25T17:00:24.695Z",
+      "run_id": "2a74fe2b-7640-5c28-bb1d-928091211352",
+      "attempt": 1,
+      "checkpoint_note": "Prior formatting repair retained. Re-ran Ruff check and format --check over src/, tests/, pricing_policy/ and deployment_evidence/: both pass; 2,464 files already formatted."
+    },
+    {
+      "id": "CI-shard-5-t1",
+      "kind": "test",
+      "criterion": "required-checks-failed",
+      "title": "Prevent the native cleanup test from exiting before its child publishes a PID",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/cli/native_private_credentials_cases.py"
+      ],
+      "note": "Reproduced ValueError from an empty PID file by delaying publication. Added immediate/delayed-write cases and made the parent wait for contents. All 69 native cases pass with the explicitly disclosed local Python 3.13 recipient substitution. Signature, environment-isolation and descendant-cleanup assertions remain intact. The remote shard failure's cause and resolution still require controller CI.",
+      "planStep": {
+        "id": "handoff",
+        "title": "Make the release repeatable and ensure required CI runs"
+      },
+      "started_at": "2026-10-25T17:00:24.695Z",
+      "finished_at": "2026-10-25T17:00:24.695Z",
+      "run_id": "2a74fe2b-7640-5c28-bb1d-928091211352",
+      "attempt": 1,
+      "checkpoint_note": "Reproduced ValueError from an empty PID file by delaying publication. Added immediate/delayed-write cases and made the parent wait for contents. All 69 native cases pass with the explicitly disclosed local Python 3.13 recipient substitution. Signature, environment-isolation and descendant-cleanup assertions remain intact. The remote shard failure's cause and resolution still require controller CI."
+    }
+  ]
+}

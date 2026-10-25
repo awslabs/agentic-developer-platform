@@ -8,6 +8,7 @@ Ordinary repository runs skip only this package.
 from __future__ import annotations
 
 import os
+import stat
 from pathlib import Path
 
 import pytest
@@ -158,6 +159,31 @@ def product_provider(browser_instance, cognito_tokens, base_url, request):
 
                 scope_evidence.record_cleanup(provider, receipt)
                 write_cli_report(scope_evidence)
+    finally:
+        context.close()
+
+
+@pytest.fixture
+def product_catalog_provider(browser_instance, cognito_tokens, base_url):
+    from .product_fixture_provider import build_provider
+
+    required = ("PRODUCT_CATALOG_LIVE_ENABLED", "PRODUCT_RECOVERY_RUN_ID",
+                "PRODUCT_CATALOG_FIXTURE_PATH", "PRODUCT_EXPECTED_REVISION")
+    if (os.environ.get(required[0]) != "1"
+            or any(not os.environ.get(name) for name in required[1:])):
+        pytest.fail("Catalog readback needs a selected, run-owned live fixture")
+    fixture_path = Path(os.environ["PRODUCT_CATALOG_FIXTURE_PATH"])
+    if not fixture_path.is_absolute() or fixture_path.is_symlink() or not fixture_path.is_file():
+        pytest.fail("Catalog readback needs the protected membership fixture")
+    metadata = fixture_path.stat()
+    if metadata.st_uid != os.getuid() or stat.S_IMODE(metadata.st_mode) != 0o600:
+        pytest.fail("Catalog readback needs the protected membership fixture")
+    context = browser_instance.new_context(service_workers="block")
+    try:
+        yield build_provider(
+            os.environ, base_url, context.request, cognito_tokens,
+            recovery_run_id=os.environ["PRODUCT_RECOVERY_RUN_ID"],
+        )
     finally:
         context.close()
 

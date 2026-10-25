@@ -171,6 +171,7 @@ class ReleaseArtifact(StrictEvidence):
     # Runtime state must never supply its own expected manifest or contract.
     adapter_manifest: dict[str, JsonValue] | None = None
     adapter_contract: dict[str, JsonValue] | None = None
+    compatibility: dict[str, JsonValue] | None = None
     produced_at: datetime
 
     @model_validator(mode="after")
@@ -271,6 +272,8 @@ class ReleaseArtifact(StrictEvidence):
             raise ValueError("qualification Job identity belongs to client releases only")
         if self.component != "tool-adapters" and (self.adapter_manifest is not None or self.adapter_contract is not None):
             raise ValueError("adapter expected documents belong to tool-adapters releases only")
+        if self.component != "tool-adapters" and self.compatibility is not None:
+            raise ValueError("adapter compatibility belongs to tool-adapters releases only")
         if self.component != "tools-platform" and (
             self.gateway_arn
             or self.targets

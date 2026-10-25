@@ -597,15 +597,18 @@ def test_no_synthetic_worker_selector_in_native_selection(selection, root, issue
     assert list(root.iterdir()) == []
 
 
-def test_normal_exit_also_kills_background_descendants(selection, root, issuer, tmp_path):
+@pytest.mark.parametrize("pid_write_delay", [0, 0.1])
+def test_normal_exit_also_kills_background_descendants(selection, root, issuer, tmp_path, pid_write_delay):
     childfile = tmp_path / "background-pid"
     selection["argv"][2] = f"""
 import os,time
 if os.fork()==0:
- open({str(childfile)!r},'w').write(str(os.getpid()))
+ with open({str(childfile)!r},'w') as pidfile:
+  time.sleep({pid_write_delay})
+  pidfile.write(str(os.getpid()))
  time.sleep(60)
 else:
- while not os.path.exists({str(childfile)!r}): time.sleep(0.01)
+ while not os.path.exists({str(childfile)!r}) or not open({str(childfile)!r}).read(): time.sleep(0.01)
 """
     with prepare(selection, root, issuer) as client:
         result = consume(client, envelope(client, issuer))

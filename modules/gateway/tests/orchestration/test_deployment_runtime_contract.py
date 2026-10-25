@@ -82,6 +82,7 @@ def test_adapter_reader_is_scoped_to_its_component():
         ("insights", {"assets": {"platform/evidence.tf": "c" * 64}}, True),
         ("insights", {"image_digest": DIGEST}, False),
         ("tools-facade", {"image_digest": DIGEST}, True),
+        ("tools-facade", {"image_digest": DIGEST, "compatibility": {}}, False),
         ("tools-facade", {"assets": {"platform/evidence.tf": "c" * 64}}, False),
         (
             "tool-adapters",

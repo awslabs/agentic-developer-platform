@@ -3,6 +3,7 @@
 from copy import deepcopy
 import hashlib
 import json
+import re
 from uuid import uuid4
 
 from botocore.exceptions import ClientError
@@ -11,12 +12,17 @@ from tests.e2e.cli_uplift.statestore import ENCRYPTION, PREFIX
 
 
 class BrowserRunState:
-    def __init__(self, s3, bucket, kms_key_id, binding):
+    def __init__(self, s3, bucket, kms_key_id, binding, *, namespace=None):
+        if namespace is not None and (type(namespace) is not str
+                                      or not re.fullmatch(r"[a-z][a-z0-9-]{0,39}", namespace)):
+            raise ValueError("browser fixture namespace must be a bounded suite identifier")
         self.s3, self.bucket, self.kms_key_id = s3, bucket, kms_key_id
         self.binding = deepcopy(binding)
+        self.namespace = namespace
         scope = hashlib.sha256((binding["tenant_id"] + ":" + binding["actor_id"]).encode()).hexdigest()
         self.lock_key = f"{PREFIX}/product-browser/{scope}/owner.json"
-        self.key = f"{PREFIX}/product-browser/{scope}/{binding['run_id']}.json"
+        suffix = f"-{namespace}" if namespace is not None else ""
+        self.key = f"{PREFIX}/product-browser/{scope}/{binding['run_id']}{suffix}.json"
         self.document, self.version = self.read(self.key)
         if self.document is not None and self.document.get("binding") != binding:
             raise ValueError("durable browser binding differs from the selected run")
@@ -68,7 +74,11 @@ class BrowserRunState:
         if lock and lock.get("run_id") is not None:
             if not recover or lock.get("run_id") != self.binding["run_id"]:
                 raise ValueError("recover the active browser run before claiming this fixture")
+            if lock.get("namespace") != self.namespace:
+                raise ValueError("browser recovery requires the original suite namespace")
         self.lease = {"run_id": self.binding["run_id"], "holder": uuid4().hex}
+        if self.namespace is not None:
+            self.lease["namespace"] = self.namespace
         self.lock_version = self.put(self.lock_key, self.lease, version)
         if self.document is None:
             self.save({"binding": self.binding, "cases": {}, "restore_required": False})

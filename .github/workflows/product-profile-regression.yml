@@ -1,0 +1,145 @@
+name: Product Profile Regression
+run-name: ${{ format('ADP deployment {0}', inputs.adp_correlation) }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      adp_correlation:
+        description: Engine delivery correlation
+        type: string
+        required: true
+      adp_source_revision:
+        description: Pinned reviewed source
+        type: string
+        required: true
+      adp_definition_revision:
+        description: Pinned workflow revision
+        type: string
+        required: true
+      adp_contract_digest:
+        description: Accepted version-2 delivery digest
+        type: string
+        required: true
+      environment:
+        type: choice
+        options: [dev]
+        default: dev
+      suite:
+        type: choice
+        options: [product-profile]
+        default: product-profile
+      max_parallel:
+        type: choice
+        options: ['8']
+        default: '8'
+
+permissions:
+  contents: read
+  actions: read
+  id-token: write
+
+concurrency:
+  group: product-profile-regression-dev
+  cancel-in-progress: false
+
+jobs:
+  regression:
+    name: Product regression (engine)
+    if: github.ref == 'refs/heads/main'
+    runs-on: arc-runner-org
+    timeout-minutes: 180
+    environment: adp-gateway-deploy-dev
+    env:
+      ADP_CORRELATION: ${{ inputs.adp_correlation }}
+      ADP_SOURCE_REVISION: ${{ inputs.adp_source_revision }}
+      ADP_DEFINITION_REVISION: ${{ inputs.adp_definition_revision }}
+      ADP_CONTRACT_DIGEST: ${{ inputs.adp_contract_digest }}
+      PRODUCT_ENVIRONMENT: ${{ inputs.environment }}
+      PRODUCT_SUITE: ${{ inputs.suite }}
+      PRODUCT_MAX_PARALLEL: ${{ inputs.max_parallel }}
+      PRODUCT_CORRELATION: ${{ inputs.adp_correlation }}
+      PRODUCT_EXPECTED_REVISION: ${{ inputs.adp_source_revision }}
+      PRODUCT_BROWSER_WORKFLOW_REVISION: ${{ github.workflow_sha }}
+      GITHUB_WORKFLOW_SHA: ${{ github.workflow_sha }}
+      ADP_GATEWAY_BASE_URL: ${{ vars.ADP_FOUNDATION_GATEWAY_URL }}
+      PRODUCT_DELIVERY_ROLE_ARN: ${{ vars.PRODUCT_PROFILE_DELIVERY_ROLE_ARN }}
+      PRODUCT_MUTATION_ROLE_ARN: ${{ vars.PRODUCT_PROFILE_MUTATION_ROLE_ARN }}
+      PRODUCT_ACCEPTED_CONTRACT_JSON: ${{ vars.PRODUCT_PROFILE_DELIVERY_CONTRACT }}
+      PRODUCT_TARGET_REGION: ${{ vars.PRODUCT_PROFILE_REGION }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.adp_source_revision }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Refuse source outside reviewed main
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin main
+          test "$(git rev-parse HEAD)" = "$(git rev-parse FETCH_HEAD)"
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - name: Install pinned gateway contract dependencies
+        run: python -m pip install ./modules/gateway
+      - name: Verify source and authenticated engine ownership
+        run: |
+          set -euo pipefail
+          mkdir -m 700 "$RUNNER_TEMP/product-profile-regression"
+          python3 -m tests.e2e.product_onboarding.product_completion_authorization
+          python3 -c 'import os; from tests.e2e.product_onboarding.product_completion_regression import guard_engine; guard_engine(os.environ, os.environ["RUNNER_TEMP"] + "/product-profile-regression/engine-authorization.json")'
+      - name: Bind the accepted contract to the authenticated workflow
+        run: python3 -m tests.e2e.product_onboarding.product_completion_context
+      - name: Retain provider-owned attempt context
+        uses: actions/upload-artifact@v4
+        with:
+          name: adp-deployment-context-product-profile-regression.yml-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/product-profile-regression/deployment-context.json
+          if-no-files-found: error
+          retention-days: 90
+      - name: Resolve named release artifact
+        id: release
+        env:
+          PRODUCT_RELEASE_ID: ${{ vars.PRODUCT_PROFILE_RELEASE_ID }}
+        run: |
+          set -euo pipefail
+          python3 -c 'import os; from tests.e2e.product_onboarding.product_completion_regression import release_artifact; run, name = release_artifact(os.environ["PRODUCT_RELEASE_ID"]); print(f"run_id={run}\nartifact_name={name}")' >> "$GITHUB_OUTPUT"
+      - name: Download named release manifest
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ steps.release.outputs.artifact_name }}
+          run-id: ${{ steps.release.outputs.run_id }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/product-profile-regression
+      - name: Keep downloaded manifest private
+        run: |
+          set -euo pipefail
+          test -f "$RUNNER_TEMP/product-profile-regression/manifest.json"
+          test ! -L "$RUNNER_TEMP/product-profile-regression/manifest.json"
+          mv "$RUNNER_TEMP/product-profile-regression/manifest.json" "$RUNNER_TEMP/product-profile-regression/release-manifest.json"
+          chmod 600 "$RUNNER_TEMP/product-profile-regression/release-manifest.json"
+      - name: Select the verified shared Product release
+        env:
+          PRODUCT_RELEASE_ID: ${{ vars.PRODUCT_PROFILE_RELEASE_ID }}
+          PRODUCT_RELEASE_MANIFEST_SHA256: ${{ vars.PRODUCT_PROFILE_RELEASE_MANIFEST_SHA256 }}
+        run: |
+          set -euo pipefail
+          python3 -m tests.e2e.product_onboarding.product_completion_regression engine \
+            --authorization "$RUNNER_TEMP/product-profile-regression/engine-authorization.json" \
+            --manifest "$RUNNER_TEMP/product-profile-regression/release-manifest.json" \
+            --release-id "$PRODUCT_RELEASE_ID" --manifest-sha256 "$PRODUCT_RELEASE_MANIFEST_SHA256" \
+            --output "$RUNNER_TEMP/product-profile-regression/required-checks.json"
+      - name: Execute all selected Product cases and verify delivery
+        run: |
+          set -euo pipefail
+          python3 -m tests.e2e.product_onboarding.product_completion_delivery \
+            "$RUNNER_TEMP/product-profile-regression" \
+            "$RUNNER_TEMP/product-profile-regression/workflow-context.json" \
+            "$RUNNER_TEMP/product-profile-regression/delivery-contract.json" product
+      - name: Retain verified version-2 delivery artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: delivery-evidence-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/product-profile-regression/delivery.json
+          if-no-files-found: error
+          retention-days: 90

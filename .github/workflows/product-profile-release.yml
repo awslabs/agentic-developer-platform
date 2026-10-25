@@ -1,0 +1,99 @@
+name: Product Profile Release
+run-name: ${{ inputs.adp_correlation && format('ADP deployment {0}', inputs.adp_correlation) || '' }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      adp_correlation:
+        description: Engine delivery correlation
+        required: true
+        type: string
+      adp_source_revision:
+        description: Pinned approved main source revision
+        required: true
+        type: string
+      adp_definition_revision:
+        description: Pinned workflow definition revision
+        required: true
+        type: string
+      adp_contract_digest:
+        description: Accepted version-2 delivery contract digest
+        required: true
+        type: string
+      environment:
+        description: Fixed Product target
+        type: choice
+        options: [dev]
+        default: dev
+      suite:
+        description: Fixed Product suite
+        type: choice
+        options: [product-profile]
+        default: product-profile
+      max_parallel:
+        description: Fixed suite concurrency
+        type: choice
+        options: ['8']
+        default: '8'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: product-profile-release-dev
+  cancel-in-progress: false
+
+jobs:
+  release-manifest:
+    if: github.ref == 'refs/heads/main'
+    runs-on: arc-runner-org
+    timeout-minutes: 20
+    outputs:
+      manifest_sha256: ${{ steps.manifest.outputs.manifest_sha256 }}
+      release_id: ${{ steps.manifest.outputs.release_id }}
+    env:
+      ADP_CORRELATION: ${{ inputs.adp_correlation }}
+      ADP_SOURCE_REVISION: ${{ inputs.adp_source_revision }}
+      ADP_DEFINITION_REVISION: ${{ inputs.adp_definition_revision }}
+      ADP_CONTRACT_DIGEST: ${{ inputs.adp_contract_digest }}
+      PRODUCT_ENVIRONMENT: ${{ inputs.environment }}
+      PRODUCT_SUITE: ${{ inputs.suite }}
+      PRODUCT_MAX_PARALLEL: ${{ inputs.max_parallel }}
+      GITHUB_WORKFLOW_SHA: ${{ github.workflow_sha }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.adp_source_revision }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Refuse a stale or unapproved source
+        run: |
+          set -euo pipefail
+          python3 -c 'import os; from tests.e2e.product_onboarding.product_completion_release import release_identity; release_identity(os.environ)'
+          git fetch --no-tags origin main
+          test "$(git rev-parse HEAD)" = "$(git rev-parse FETCH_HEAD)"
+      - name: Choose matching artifacts for reuse
+        run: |
+          set -euo pipefail
+          mkdir -m 700 "$RUNNER_TEMP/product-profile-release"
+          python3 -m tests.e2e.product_onboarding.product_completion_release \
+            --desired "$RUNNER_TEMP/product-profile-release/desired.json" \
+            --current "$RUNNER_TEMP/product-profile-release/current.json" \
+            --plan "$RUNNER_TEMP/product-profile-release/plan.json"
+      - name: Verify deployed and reused components
+        id: manifest
+        run: |
+          set -euo pipefail
+          python3 -m tests.e2e.product_onboarding.product_completion_release \
+            --desired "$RUNNER_TEMP/product-profile-release/desired.json" \
+            --current "$RUNNER_TEMP/product-profile-release/current.json" \
+            --plan "$RUNNER_TEMP/product-profile-release/plan.json" \
+            --receipts "$RUNNER_TEMP/product-profile-release/component-receipts.json" \
+            --output "$RUNNER_TEMP/product-profile-release/manifest.json"
+      - name: Retain immutable shared manifest
+        uses: actions/upload-artifact@v4
+        with:
+          name: product-profile-release-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/product-profile-release/manifest.json
+          if-no-files-found: error
+          retention-days: 90

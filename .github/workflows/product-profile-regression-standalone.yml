@@ -1,0 +1,75 @@
+name: Standalone Product Profile Regression
+run-name: ${{ format('Standalone Product regression {0}', inputs.release_id || 'scheduled') }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_id:
+        description: Named immutable Product release
+        type: string
+        required: true
+      manifest_sha256:
+        description: Published manifest SHA256 for the named release
+        type: string
+        required: true
+  schedule:
+    - cron: '31 4 * * 2'
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: standalone-product-regression-dev
+  cancel-in-progress: false
+
+jobs:
+  regression:
+    name: Product regression (standalone)
+    if: github.ref == 'refs/heads/main'
+    runs-on: arc-runner-org
+    timeout-minutes: 180
+    environment: adp-gateway-deploy-dev
+    env:
+      PRODUCT_RELEASE_ID: ${{ github.event_name == 'schedule' && vars.PRODUCT_PROFILE_RELEASE_ID || inputs.release_id }}
+      PRODUCT_RELEASE_MANIFEST_SHA256: ${{ github.event_name == 'schedule' && vars.PRODUCT_PROFILE_RELEASE_MANIFEST_SHA256 || inputs.manifest_sha256 }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Refuse engine transport on an independent regression
+        run: python3 -c 'import os; from tests.e2e.product_onboarding.product_completion_regression import guard_standalone; guard_standalone(os.environ)'
+      - name: Resolve named release artifact
+        id: release
+        run: |
+          set -euo pipefail
+          mkdir -m 700 "$RUNNER_TEMP/product-profile-regression"
+          python3 -c 'import os; from tests.e2e.product_onboarding.product_completion_regression import release_artifact; run, name = release_artifact(os.environ["PRODUCT_RELEASE_ID"]); print(f"run_id={run}\nartifact_name={name}")' >> "$GITHUB_OUTPUT"
+      - name: Download named release manifest
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ steps.release.outputs.artifact_name }}
+          run-id: ${{ steps.release.outputs.run_id }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/product-profile-regression
+      - name: Keep downloaded manifest private
+        run: |
+          set -euo pipefail
+          test -f "$RUNNER_TEMP/product-profile-regression/manifest.json"
+          test ! -L "$RUNNER_TEMP/product-profile-regression/manifest.json"
+          mv "$RUNNER_TEMP/product-profile-regression/manifest.json" "$RUNNER_TEMP/product-profile-regression/release-manifest.json"
+          chmod 600 "$RUNNER_TEMP/product-profile-regression/release-manifest.json"
+      - name: Select a named, verified shared release
+        run: |
+          set -euo pipefail
+          python3 -m tests.e2e.product_onboarding.product_completion_regression standalone \
+            --manifest "$RUNNER_TEMP/product-profile-regression/release-manifest.json" \
+            --release-id "$PRODUCT_RELEASE_ID" --manifest-sha256 "$PRODUCT_RELEASE_MANIFEST_SHA256" \
+            --output "$RUNNER_TEMP/product-profile-regression/required-checks.json"
+      - name: Retain verified standalone results without engine correlation
+        uses: actions/upload-artifact@v4
+        with:
+          name: product-regression-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/product-profile-regression/standalone-results.json
+          if-no-files-found: error
+          retention-days: 90

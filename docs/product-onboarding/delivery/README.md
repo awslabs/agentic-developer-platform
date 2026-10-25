@@ -25,6 +25,10 @@ design/readiness/release/final human gates. Deployment advances automatically wh
 conditions pass; the documented release-receipt handoff must be qualified before
 activation. The shared limits remain $2,000 and eight concurrent engine actions.
 
+The [Product release and regression operator handoff](product-regression-operations.md)
+tracks the shared release commands and private evidence expected for V04–V13;
+it is a procedure, not a deployed acceptance record.
+
 ## BOLTs and story sequence
 
 | BOLT | Delivered outcome | Stories | Depends on |

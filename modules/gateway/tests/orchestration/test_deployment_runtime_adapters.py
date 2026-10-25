@@ -425,7 +425,20 @@ async def test_central_reader_consumes_authenticated_release_expectations(runtim
         assert not reads
 
 
-@pytest.mark.parametrize("difference", ["missing_manifest", "missing_contract", "manifest", "hash", "oversized", "nonfinite", "other_component"])
+@pytest.mark.parametrize(
+    "difference",
+    [
+        "missing_manifest",
+        "missing_contract",
+        "manifest",
+        "hash",
+        "oversized",
+        "nonfinite",
+        "other_component",
+        "compatibility_not_object",
+        "unknown_field",
+    ],
+)
 def test_unbound_or_invalid_expected_documents_fail_before_cluster_access(runtime, difference):
     document = release_document(runtime)
     if difference == "missing_manifest":
@@ -443,6 +456,10 @@ def test_unbound_or_invalid_expected_documents_fail_before_cluster_access(runtim
         }
     elif difference == "nonfinite":
         document["adapter_contract"]["schema_sha256"] = float("nan")
+    elif difference == "compatibility_not_object":
+        document["compatibility"] = "unstructured"
+    elif difference == "unknown_field":
+        document["unrecognized_metadata"] = {}
     else:
         document.update(component="tools-facade", assets={})
     with pytest.raises(ValidationError):

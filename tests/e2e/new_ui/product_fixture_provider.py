@@ -261,7 +261,7 @@ class BrowserFixtureProvider:
         self.membership.restore(self.state)
         receipts = {case: self.cleanup(case, self.request) for case in self.state.document["cases"]}
         self.state.release()
-        return {"run_id": self.run_id, "cases": receipts}
+        return {"run_id": self.run_id, "suite_id": self.state.namespace, "cases": receipts}
 
 
 PAIRING_IDENTITY = (
@@ -408,7 +408,8 @@ def build_provider(environment, base_url, request, control, *, recovery_run_id=N
             binding["scope_fixture_mode"] = "connected_scope"
         binding.update(editor_id=editor["actor_id"], editor_subject=editor["subject"],
                        editor_team_id=editor["team_id"])
-    state = BrowserRunState(session.client("s3"), config["state_bucket"], config["state_kms_key_id"], binding)
+    state = BrowserRunState(session.client("s3"), config["state_bucket"], config["state_kms_key_id"],
+                            binding, namespace=environment.get("PRODUCT_SUITE_ID") or None)
     account = frontend["release"]["account_id"]
     role = config["retirement_role"]
     if not re.fullmatch(rf"arn:aws:iam::{re.escape(account)}:role/[A-Za-z0-9_+=,.@/-]+", role) or role == selection["checks_role"]:
