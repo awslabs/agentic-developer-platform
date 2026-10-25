@@ -18,7 +18,7 @@ vi.mock('@/services/api', () => ({
   },
 }));
 
-import { startFlowIntake, getIntakeSession, sendIntakeTurn, deriveIntakePlan, listFlows, getFlowGraph, getFlowActivity, getGatePlanPreview, approveGate, rejectGate, acceptAmendment, editAmendment, previewAmendment } from '@/services/orchestration';
+import { startFlowIntake, getIntakeSession, sendIntakeTurn, deriveIntakePlan, listFlows, getFlowGraph, getFlowActivity, getGatePlanPreview, approveGate, rejectGate, acceptAmendment, editAmendment, previewAmendment, bindDraftProduct } from '@/services/orchestration';
 import { apiClient } from '@/services/api';
 
 const mockGet = apiClient.get as ReturnType<typeof vi.fn>;
@@ -93,6 +93,13 @@ it('requests a bounded activity batch with repeated node_ids and a forwarded abo
 describe('gate revision contract', () => {
   const plan = {version: 1, plan_hash: 'a'.repeat(64), superseded_at: null,
     plan_document: {title: 'Repair', nodes: [{address: 'f/e/w/g', title: 'Gate', kind: 'gate'}]}};
+  it('saves a Product against the reviewed version without submitting or approving a plan', async () => {
+    await bindDraftProduct('flow/1', 'product-1', plan);
+    expect(apiClient.post).toHaveBeenCalledExactlyOnceWith('/orchestration/flows/flow%2F1/draft/product', {
+      product_id: 'product-1', expected_plan_version: 1, expected_plan_hash: plan.plan_hash,
+    });
+    expect(apiClient.get).not.toHaveBeenCalled();
+  });
   it.each([approveGate, rejectGate])('sends the reviewed hash without actor fields', async decide => {
     await decide('gate-1', 'Reviewed', plan.plan_hash);
     expect(apiClient.post).toHaveBeenCalledWith(expect.stringMatching(/gates\/gate-1\/(approve|reject)$/),

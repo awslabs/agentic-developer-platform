@@ -468,6 +468,7 @@ class TestOrchestrationRouterIsOperatorPlane:
             ("/orchestration/flows/{flow_id}/legacy-migration", "POST"): "Permission.PLAN_APPROVE",
             ("/orchestration/flows/{flow_id}/draft/preview", "POST"): "Permission.PLAN_APPROVE",
             ("/orchestration/flows/{flow_id}/draft/revise", "POST"): "Permission.PLAN_APPROVE",
+            ("/orchestration/flows/{flow_id}/draft/product", "POST"): "Permission.PLAN_APPROVE",
             ("/orchestration/flows/{flow_id}/plans", "GET"): "Permission.PLAN_APPROVE",
             # Read-only cost rollup. Reads usage_logs, never promotion state.
             ("/orchestration/flows/{flow_id}/cost", "GET"): "Permission.USAGE_READ",

@@ -34,7 +34,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { usePermissions } from '@/hooks/usePermissions';
 import { useFeatures } from '@/hooks/useFeatures';
 import { Permission } from '@/types';
-import { approveGate, rejectGate, resumeNode, getGatePlanPreview } from '@/services/orchestration';
+import { approveGate, rejectGate, resumeNode, getGatePlanPreview, bindDraftProduct } from '@/services/orchestration';
+import { DraftProductSelector } from './DraftProductSelector';
 import { shortTime } from '@/utils/openGates';
 import type { GraphNode, GateDecisionResult, ResumeResult } from '@/types/orchestration';
 import { Alert, Button, Spinner } from '@/components/ui';
@@ -69,6 +70,7 @@ export function GateControls({ node, flowId }: GateControlsProps) {
   const queryClient = useQueryClient();
   const [reason, setReason] = useState('');
   const [feedback, setFeedback] = useState('');
+  const [dirtyProductRevision, setDirtyProductRevision] = useState<string | null>(null);
 
   const mode = controlModeFor(node);
   const preview = useQuery({
@@ -81,8 +83,27 @@ export function GateControls({ node, flowId }: GateControlsProps) {
     refetchOnReconnect: false,
   });
   const reviewed = preview.data;
+  const reviewedRevision = reviewed ? `${reviewed.version}:${reviewed.plan_hash}` : null;
+  const productDirty = dirtyProductRevision !== null && dirtyProductRevision === reviewedRevision;
   const nodeInPlan = reviewed?.plan_document.nodes.some(item =>
     item.address.split('/').slice(1).join('/') === `${node.epic_ref}/${node.wave_ref}/${node.node_ref}`);
+
+  const productBinding = useMutation({
+    mutationFn: (productId: string) => {
+      if (!reviewed || preview.isError) throw new Error('Reload the plan before saving its Product.');
+      return bindDraftProduct(flowId, productId, reviewed);
+    },
+    onSuccess: async () => {
+      setDirtyProductRevision(null);
+      setFeedback('Product saved. Review the updated plan before approving execution.');
+      mutation.reset();
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['orchestration', 'gate-plan-preview', flowId, node.id] }),
+        queryClient.invalidateQueries({ queryKey: ['orchestration', 'flow-graph', flowId] }),
+        queryClient.invalidateQueries({ queryKey: ['orchestration', 'flows'] }),
+      ]);
+    },
+  });
 
   // The two result shapes differ (a resume always produces a decision id; a gate
   // answer may not), so the union is declared rather than inferred from whichever
@@ -124,8 +145,8 @@ export function GateControls({ node, flowId }: GateControlsProps) {
   if (!hasPermission(Permission.PLAN_APPROVE)) return null;
   if (mode === null) return feedback ? <p role="status" className="mt-2 text-sm">{feedback}</p> : null;
 
-  const busy = mutation.isPending;
-  const decisionDisabled = busy || preview.isFetching || preview.isError || !reviewed || !nodeInPlan;
+  const busy = mutation.isPending || productBinding.isPending;
+  const decisionDisabled = busy || productDirty || preview.isFetching || preview.isError || !reviewed || !nodeInPlan;
 
   return (
     <div className="mt-2 space-y-2" data-testid={`gate-controls-${node.node_ref}`}>
@@ -133,6 +154,11 @@ export function GateControls({ node, flowId }: GateControlsProps) {
         {preview.isPending && <p>Loading the plan for review…</p>}
         {reviewed && <>
           <p className="font-medium">Review plan version {reviewed.version}: {reviewed.plan_document.title}</p>
+          {reviewed.execution?.product?.can_bind_draft && <DraftProductSelector
+            key={reviewedRevision} flowId={flowId} productId={reviewed.execution.product.product_id}
+            disabled={busy || preview.isFetching || preview.isError} onChange={dirty => setDirtyProductRevision(dirty ? reviewedRevision : null)}
+            onSave={productId => productBinding.mutate(productId)} />}
+          {productBinding.isError && <Alert variant="error" title="Product was not saved">{refusalMessage(productBinding.error)}</Alert>}
           <ul className="list-disc pl-5">{reviewed.plan_document.nodes.map(item =>
             <li key={item.address}>{item.title} ({item.kind})</li>)}</ul>
           <p>{reviewed.plan_document.proposed_execution_policy ? 'Proposed execution authority — not yet granted'
@@ -151,8 +177,8 @@ export function GateControls({ node, flowId }: GateControlsProps) {
               <p>Evidence: {run.criteria.join(', ')}. Final acceptance remains human.</p>
             </div>)}
             {reviewed.execution.window_request && <div><p>Approval also renews the expired execution window:</p><pre className="overflow-auto whitespace-pre-wrap text-xs">{JSON.stringify(reviewed.execution.window_request, null, 2)}</pre></div>}
-            {reviewed.execution.problems.map(problem => <Alert key={problem} variant="error" title="Next step needs configuration">{problem}</Alert>)}
           </div>}
+          {reviewed.execution?.problems.map(problem => <Alert key={problem} variant="error" title="Next step needs configuration">{problem}</Alert>)}
           <details><summary>Full plan and dependencies</summary>
             <pre className="max-h-80 overflow-auto whitespace-pre-wrap text-xs">{JSON.stringify(reviewed.plan_document, null, 2)}</pre>
           </details>
@@ -161,7 +187,7 @@ export function GateControls({ node, flowId }: GateControlsProps) {
         </>}
         {preview.isError && <Alert variant="error" title="Plan preview unavailable">{refusalMessage(preview.error)}</Alert>}
         <Button size="sm" variant="secondary" disabled={busy || preview.isFetching}
-          onClick={() => { mutation.reset(); void preview.refetch(); }}>Reload plan preview</Button>
+          onClick={() => { mutation.reset(); productBinding.reset(); void preview.refetch(); }}>Reload plan preview</Button>
       </div>}
       {feedback && <p role="status" className="text-sm">{feedback}</p>}
       {mode === 'gate' && node.updated_at && (

@@ -52,13 +52,29 @@ async def wait_until_locked(factory, pid):
 
 
 @pytest.mark.parametrize("scenario", ["same_save", "different_save", "approval_first", "save_first"])
-async def test_save_and_approval_races(database, operator, scenario):  # noqa: F811
+@pytest.mark.parametrize("operation", ["revision", "product"])
+async def test_save_and_approval_races(database, operator, scenario, operation):  # noqa: F811
     factory, original, request, gate_id = database
+    save = revision.save_draft_revision
+    if operation == "product":
+        async with factory() as db:
+            for product_id in ("replacement-product", "competing-product"):
+                await seed_product(db, org_id=reg.ORG_A, actor_id=operator.actor_id, user_id=f"user-{reg.HUMAN_USER_ID}", product_id=product_id)
+            await db.commit()
+        request = revision.BindDraftProductRequest(
+            product_id="replacement-product",
+            expected_plan_version=original.plan_version,
+            expected_plan_hash=original.plan_hash,
+        )
+        save = revision.bind_draft_product
     loser_request = request
     if scenario == "different_save":
-        proposal = request.proposal.model_copy(update={"title": "Competing edit"})
-        effective, _ = revision.transform_for_registration(proposal)
-        loser_request = request.model_copy(update={"proposal": proposal, "expected_proposal_hash": revision.draft_hash(effective)})
+        if operation == "product":
+            loser_request = request.model_copy(update={"product_id": "competing-product"})
+        else:
+            proposal = request.proposal.model_copy(update={"title": "Competing edit"})
+            effective, _ = revision.transform_for_registration(proposal)
+            loser_request = request.model_copy(update={"proposal": proposal, "expected_proposal_hash": revision.draft_hash(effective)})
 
     async def approve(db):
         return await apply_gate_answer_for_context(
@@ -81,11 +97,7 @@ async def test_save_and_approval_races(database, operator, scenario):  # noqa: F
 
         async def contend():
             try:
-                result = (
-                    await approve(second)
-                    if scenario == "save_first"
-                    else await revision.save_draft_revision(second, original.flow_id, loser_request, operator)
-                )
+                result = await approve(second) if scenario == "save_first" else await save(second, original.flow_id, loser_request, operator)
                 await second.commit()
                 return result
             except revision.DraftRevisionConflictError as exc:
@@ -95,11 +107,7 @@ async def test_save_and_approval_races(database, operator, scenario):  # noqa: F
         task = asyncio.create_task(contend())
         try:
             await wait_until_locked(factory, pid)
-            winner = (
-                await approve(first)
-                if scenario == "approval_first"
-                else await revision.save_draft_revision(first, original.flow_id, request, operator)
-            )
+            winner = await approve(first) if scenario == "approval_first" else await save(first, original.flow_id, request, operator)
             await first.commit()
             loser = await asyncio.wait_for(task, timeout=5)
         finally:

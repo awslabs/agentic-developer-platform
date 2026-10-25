@@ -506,6 +506,7 @@ async def test_revised_gate_accepts_only_the_new_hash(session, draft, operator, 
     request = request_for(draft)
     request.proposal.product_id = f"product-{reg.ORG_A}"
     result, _ = await save(session, draft, operator, request)
+    assert (await session.get(OrchestrationFlow, draft[0].flow_id)).product_id == request.proposal.product_id
     gate = (await reg.nodes_by_ref(session))["accept"]
     context = reg.token_context(reg.ORG_A, user_id=reg.HUMAN_USER_ID, account_type="human")
     stale = await apply_gate_answer_for_context(

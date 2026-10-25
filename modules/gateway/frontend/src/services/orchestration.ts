@@ -158,6 +158,7 @@ export async function rejectGate(gateId: string, reason?: string, expectedPlanHa
 }
 
 export interface GateExecutionPreview {
+  product?: { required: boolean; product_id: string | null; can_bind_draft: boolean; ready: boolean; problem: string | null };
   required: boolean;
   ready: boolean;
   snapshot?: string;
@@ -180,6 +181,14 @@ export interface GatePlanPreview {
     execution_policy?: Record<string, unknown>;
     [key: string]: unknown;
   };
+}
+
+export async function bindDraftProduct(flowId: string, productId: string, plan: GatePlanPreview): Promise<void> {
+  await apiClient.post(`/orchestration/flows/${encodeURIComponent(flowId)}/draft/product`, {
+    product_id: productId,
+    expected_plan_version: plan.version,
+    expected_plan_hash: plan.plan_hash,
+  });
 }
 
 export async function getGatePlanPreview(flowId: string, gateId?: string): Promise<GatePlanPreview> {

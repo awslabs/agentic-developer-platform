@@ -1265,6 +1265,7 @@ async def gate_execution_preview(
     from ..agentauth.bootstrap import BootstrapRefusedError
     from ..agentauth.human_control import authorize_human_session
     from .compile import ApprovalContext
+    from .draft_revision import preview_product_binding
     from .evaluation_acceptance import EvaluationAcceptanceError
     from .gate_execution import prepare_gate_execution
     from .review_cycle import CycleBlockedError
@@ -1279,9 +1280,19 @@ async def gate_execution_preview(
         human = await authorize_human_session(current_user, db)
     except BootstrapRefusedError:
         raise HTTPException(403, "An authenticated human plan approver is required.") from None
-    actor = ApprovalContext(org_id=human.tenant_id, actor_id=human.user_id, actor_role=await _resolve_actor_role(access, current_user))
+    actor = ApprovalContext(
+        org_id=human.tenant_id,
+        actor_id=human.user_id,
+        actor_role=await _resolve_actor_role(access, current_user),
+        username=current_user.cognito_username,
+    )
     try:
         result = await prepare_gate_execution(db, gate=node, actor=actor)
+        product = await preview_product_binding(db, node.flow_id, actor)
+        result["product"] = product
+        if not product["ready"]:
+            result["ready"] = False
+            result["problems"] = [*result.get("problems", []), product["problem"]]
         return {key: value for key, value in result.items() if key != "grants"}
     except (EvaluationAcceptanceError, WindowRenewalError, CycleBlockedError, PolicyNotAcceptableError) as error:
         raise HTTPException(409, {"message": "The next step is not executable: " + str(error)}) from None

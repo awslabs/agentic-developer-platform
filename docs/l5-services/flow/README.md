@@ -130,7 +130,7 @@ not claim to have repaired it or quietly add a human checkpoint.
 ## Registration and verification
 
 Use private binding data to replace the illustrative tenant, environment
-connection and namespace. Verify GitHub repository identity, current connection
+connection and namespace, and set `product_id` to an accessible Product. Verify GitHub repository identity, current connection
 metadata, CI workflow identity and installed verifier digest. Preview through
 `POST /orchestration/flows/drafts/preview`; inspect the transformed graph for
 exactly one initial gate, four machine evaluations and the optional file groups.
@@ -141,3 +141,15 @@ Read back the stored plan and execution state. The initial trigger uses its
 current gate ID and exact plan hash. Do not reuse a hash from the sanitized
 public proposal. Registration and local checks prove plan consistency, not
 live implementation, provider eligibility or completed delivery.
+
+If a registered draft has no Product, select one in its initial approval panel
+and choose **Save Product**. Create Product opens onboarding in another tab;
+**Reload Products** refreshes the selection afterward. Saving creates a new inert
+plan revision; review that revision before approving it.
+
+API clients can repair the same draft through
+`POST /orchestration/flows/{flow_id}/draft/product`, with `product_id`,
+`expected_plan_version` and `expected_plan_hash` from the current plan. This
+operation preserves the graph, machine specifications, proposed execution bounds
+and planned files. It requires a human plan approver with access to the Product
+and refuses stale, approved or started drafts. It does not grant execution.
