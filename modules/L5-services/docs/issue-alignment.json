@@ -1,17 +1,18 @@
 {
-  "design_revision": "89c3ab6046434aa042c67fd0ffade9af4e133f72",
-  "supersedes_design_revision": "181951c6b3e18d074ab50787030407f02497ca0a",
+  "design_revision": "4eacbd97edfd6f832f056796bab71745d44ba1ad",
+  "supersedes_design_revision": "89c3ab6046434aa042c67fd0ffade9af4e133f72",
   "review_url": "https://github.com/aws-e/adp/pull/8725#pullrequestreview-5640168210",
+  "update_reason": "Immediate dispatch, ten-minute polling and evidence-based monitoring",
   "native_children_preserved": true,
   "parent_epic_link_verified": true,
   "issues": [
     {
       "issue": 8150,
       "url": "https://github.com/aws-e/adp/issues/8150",
-      "design_revision": "89c3ab6046434aa042c67fd0ffade9af4e133f72",
+      "design_revision": "4eacbd97edfd6f832f056796bab71745d44ba1ad",
       "body_bytes": 7710,
-      "before_sha256": "34c18c283c3f8acd69c454a66814a87a5f403e33abfe7f464525741377335f64",
-      "after_sha256": "38cffd321d811c7fd6c3d459df80ddba2dd7b3b99b88d20d29ada445ad91bd4d",
+      "before_sha256": "38cffd321d811c7fd6c3d459df80ddba2dd7b3b99b88d20d29ada445ad91bd4d",
+      "after_sha256": "379bfc166c20a7f9aa26502bce8c1309aeeab157f8ce068a709c961b93d96957",
       "acceptance_ids": [
         "AC-01",
         "AC-02",
@@ -31,10 +32,10 @@
     {
       "issue": 8682,
       "url": "https://github.com/aws-e/adp/issues/8682",
-      "design_revision": "89c3ab6046434aa042c67fd0ffade9af4e133f72",
+      "design_revision": "4eacbd97edfd6f832f056796bab71745d44ba1ad",
       "body_bytes": 8147,
-      "before_sha256": "5a28cc42cf9a7f7b7d5a1024846a51883c801e96ad7c1bef0d26aec9030c7fbd",
-      "after_sha256": "9e95e391896cfc17f4c328117d0315b0cee040eb007995b02d4594900a26c386",
+      "before_sha256": "9e95e391896cfc17f4c328117d0315b0cee040eb007995b02d4594900a26c386",
+      "after_sha256": "aef0d9d42d08b87a42b0fc37fc9c4cf2238add9d52c1ea3889886fd063fa8c8b",
       "acceptance_ids": [
         "AC-01",
         "AC-02",
@@ -57,10 +58,10 @@
     {
       "issue": 8683,
       "url": "https://github.com/aws-e/adp/issues/8683",
-      "design_revision": "89c3ab6046434aa042c67fd0ffade9af4e133f72",
-      "body_bytes": 6545,
-      "before_sha256": "31f67207bfb4a846ece29f593a6791ee62fb9def3b20173fc10a6ae15378ddb1",
-      "after_sha256": "41d731a492fd81dc39d575aa9f8216e2470a03aebd51cbee1fc3dfa61b7485bd",
+      "design_revision": "4eacbd97edfd6f832f056796bab71745d44ba1ad",
+      "body_bytes": 6764,
+      "before_sha256": "41d731a492fd81dc39d575aa9f8216e2470a03aebd51cbee1fc3dfa61b7485bd",
+      "after_sha256": "30f131257ce5347cb97bad3e13ee73d8678c560d07c21c755d8fe6fa2d96bf29",
       "acceptance_ids": [
         "AC-01",
         "AC-02",
@@ -77,10 +78,10 @@
     {
       "issue": 8684,
       "url": "https://github.com/aws-e/adp/issues/8684",
-      "design_revision": "89c3ab6046434aa042c67fd0ffade9af4e133f72",
+      "design_revision": "4eacbd97edfd6f832f056796bab71745d44ba1ad",
       "body_bytes": 6569,
-      "before_sha256": "bbb481fe473615274d267ae26548435b1cd58ed7ec3ca804ee055cf77f79b9fd",
-      "after_sha256": "eff72930063f3b0441ceffc68d4d556692f37b8988b809a3d2f48d6f0c89cfc5",
+      "before_sha256": "eff72930063f3b0441ceffc68d4d556692f37b8988b809a3d2f48d6f0c89cfc5",
+      "after_sha256": "2d81e1ab3970022dccc0ee0b3713bbc47752dd242373e0e2e62c3ffb8e733da6",
       "acceptance_ids": [
         "AC-01",
         "AC-02",
@@ -97,10 +98,10 @@
     {
       "issue": 8685,
       "url": "https://github.com/aws-e/adp/issues/8685",
-      "design_revision": "89c3ab6046434aa042c67fd0ffade9af4e133f72",
-      "body_bytes": 6537,
-      "before_sha256": "e8dc9619c568adee362d632e56a1f87b359798065b2475d0b088557da8939ed8",
-      "after_sha256": "c3c60e91d55bc78eb33b4acb5105edcc639d34967547fe8f02ec3afe6151349b",
+      "design_revision": "4eacbd97edfd6f832f056796bab71745d44ba1ad",
+      "body_bytes": 6759,
+      "before_sha256": "c3c60e91d55bc78eb33b4acb5105edcc639d34967547fe8f02ec3afe6151349b",
+      "after_sha256": "b0479e7feb5fcd0516ce0153959e992968af95d363f6392ba343ebe7719ae885",
       "acceptance_ids": [
         "AC-01",
         "AC-02",
@@ -117,10 +118,10 @@
     {
       "issue": 8686,
       "url": "https://github.com/aws-e/adp/issues/8686",
-      "design_revision": "89c3ab6046434aa042c67fd0ffade9af4e133f72",
-      "body_bytes": 6538,
-      "before_sha256": "c792a0d576dfba9de8b0c09dca2d684689ac262a2697ac613f4e6d8b5a6451d5",
-      "after_sha256": "0189bd939fb5fc863689baa81d35379851d8e2051517bc5e4bb9a67f9a350406",
+      "design_revision": "4eacbd97edfd6f832f056796bab71745d44ba1ad",
+      "body_bytes": 6690,
+      "before_sha256": "0189bd939fb5fc863689baa81d35379851d8e2051517bc5e4bb9a67f9a350406",
+      "after_sha256": "66ac86f4cd2d5bbd7d4c4ee5f4dea123c37555addb0a4c3cddff9cd49d56e34f",
       "acceptance_ids": [
         "AC-01",
         "AC-02",
@@ -137,10 +138,10 @@
     {
       "issue": 8687,
       "url": "https://github.com/aws-e/adp/issues/8687",
-      "design_revision": "89c3ab6046434aa042c67fd0ffade9af4e133f72",
-      "body_bytes": 6458,
-      "before_sha256": "5290a803fdc47743d6bbfd3ada02d60f7bac2534a41a725ba31ca9ca5009addc",
-      "after_sha256": "5ad3f4eb734a28abf4e7125d66486f680c33e8ee1484658c725a763554d32ac5",
+      "design_revision": "4eacbd97edfd6f832f056796bab71745d44ba1ad",
+      "body_bytes": 6664,
+      "before_sha256": "5ad3f4eb734a28abf4e7125d66486f680c33e8ee1484658c725a763554d32ac5",
+      "after_sha256": "badc37639efd702c793669d0e055f819f5c6721070232e74d0ef10f1ec0ce3e7",
       "acceptance_ids": [
         "AC-01",
         "AC-02",
@@ -157,10 +158,10 @@
     {
       "issue": 8688,
       "url": "https://github.com/aws-e/adp/issues/8688",
-      "design_revision": "89c3ab6046434aa042c67fd0ffade9af4e133f72",
-      "body_bytes": 6602,
-      "before_sha256": "c61679e4c29b5fe3d9fe8df1050ce3dcc62e26b843b03df815967b2112828d7d",
-      "after_sha256": "000e93d50362c978a8cf623ee816c1b740eae94b9e853e2129a13d724aa13cf1",
+      "design_revision": "4eacbd97edfd6f832f056796bab71745d44ba1ad",
+      "body_bytes": 6899,
+      "before_sha256": "000e93d50362c978a8cf623ee816c1b740eae94b9e853e2129a13d724aa13cf1",
+      "after_sha256": "d3ae11b1b72deaf2079a2b608f14f1067fb52ab59f83b5c130db528a3a001f6d",
       "acceptance_ids": [
         "AC-01",
         "AC-02",
@@ -177,10 +178,10 @@
     {
       "issue": 8689,
       "url": "https://github.com/aws-e/adp/issues/8689",
-      "design_revision": "89c3ab6046434aa042c67fd0ffade9af4e133f72",
-      "body_bytes": 6503,
-      "before_sha256": "57122997ebe80f312ee9ea8d586563ba2f460c538b24fd35d8147e57cab1d9c4",
-      "after_sha256": "5062abb3921cfe2fc9b23527f5c9f5933154c02503f41830ad797a4591319435",
+      "design_revision": "4eacbd97edfd6f832f056796bab71745d44ba1ad",
+      "body_bytes": 6731,
+      "before_sha256": "5062abb3921cfe2fc9b23527f5c9f5933154c02503f41830ad797a4591319435",
+      "after_sha256": "2313c97dbc3093394915d845c09907ce8254eb1c0cdde65a257c3eaf1c9841de",
       "acceptance_ids": [
         "AC-01",
         "AC-02",
@@ -197,10 +198,10 @@
     {
       "issue": 8690,
       "url": "https://github.com/aws-e/adp/issues/8690",
-      "design_revision": "89c3ab6046434aa042c67fd0ffade9af4e133f72",
-      "body_bytes": 6639,
-      "before_sha256": "b2cf1f411389f90bef1929509698d7aaadbdd77c9cbcee4c8fdc31c038d7183b",
-      "after_sha256": "1e8a15f7febba24eb01eb7c10cd8b8b9499aefd950245bad282d4a77c7476459",
+      "design_revision": "4eacbd97edfd6f832f056796bab71745d44ba1ad",
+      "body_bytes": 6863,
+      "before_sha256": "1e8a15f7febba24eb01eb7c10cd8b8b9499aefd950245bad282d4a77c7476459",
+      "after_sha256": "c6720fe6cbf27c31d75de801b95b27cb06dd8fcc7d3358915f676d8cf2abf08a",
       "acceptance_ids": [
         "AC-01",
         "AC-02",
@@ -217,10 +218,10 @@
     {
       "issue": 8691,
       "url": "https://github.com/aws-e/adp/issues/8691",
-      "design_revision": "89c3ab6046434aa042c67fd0ffade9af4e133f72",
-      "body_bytes": 6567,
-      "before_sha256": "d442d2f47ea8ed927a7edb991944e57ae07ab6bdb66483fc4837921b9b3bb7fa",
-      "after_sha256": "0c76ac96ffc189102486b17e3552edd520d508086a63ef1679d1b5c84130f8b5",
+      "design_revision": "4eacbd97edfd6f832f056796bab71745d44ba1ad",
+      "body_bytes": 6778,
+      "before_sha256": "0c76ac96ffc189102486b17e3552edd520d508086a63ef1679d1b5c84130f8b5",
+      "after_sha256": "00532d463911b884fef67e124dd6d07118fac386762d8c6dc09b19bef75e0e33",
       "acceptance_ids": [
         "AC-01",
         "AC-02",
@@ -237,10 +238,10 @@
     {
       "issue": 8692,
       "url": "https://github.com/aws-e/adp/issues/8692",
-      "design_revision": "89c3ab6046434aa042c67fd0ffade9af4e133f72",
+      "design_revision": "4eacbd97edfd6f832f056796bab71745d44ba1ad",
       "body_bytes": 6303,
-      "before_sha256": "4ab9f81de46d7788375ac74007c5dc804c16d61145ca728c9b1a441f4d3175c1",
-      "after_sha256": "995785eb966f2499f786967088749f154a2c5ca56d59de21e329b61b45cb13ff",
+      "before_sha256": "995785eb966f2499f786967088749f154a2c5ca56d59de21e329b61b45cb13ff",
+      "after_sha256": "bac79d0e3bd01cc7e38f913b9eea155477a4af5e9b0b4a72dbe30514c2101aa5",
       "acceptance_ids": [
         "AC-01",
         "AC-02",
@@ -257,10 +258,10 @@
     {
       "issue": 8693,
       "url": "https://github.com/aws-e/adp/issues/8693",
-      "design_revision": "89c3ab6046434aa042c67fd0ffade9af4e133f72",
+      "design_revision": "4eacbd97edfd6f832f056796bab71745d44ba1ad",
       "body_bytes": 6382,
-      "before_sha256": "92a8508be8830f6cf0407b1a688ef4dfe6c3fd1650bbed1cf68a6ef2122d87cb",
-      "after_sha256": "8c879266e1b010cde27728dc7b876bb617e9fc1d6886c5ea6995b5be20b99b1a",
+      "before_sha256": "8c879266e1b010cde27728dc7b876bb617e9fc1d6886c5ea6995b5be20b99b1a",
+      "after_sha256": "277dde579f8d9b8a6e59823560f88261673771bf79ce2821ffcad265c30dc1d9",
       "acceptance_ids": [
         "AC-01",
         "AC-02",
@@ -277,10 +278,10 @@
     {
       "issue": 8694,
       "url": "https://github.com/aws-e/adp/issues/8694",
-      "design_revision": "89c3ab6046434aa042c67fd0ffade9af4e133f72",
-      "body_bytes": 6252,
-      "before_sha256": "ea4605117e81667aa1f5e2cb5afe67aab3a1707b3de622ab004ebc550215c434",
-      "after_sha256": "0403a60ed11fda7bd371ea3c57f9fe73f94c02a0516629680057471c4c6e1255",
+      "design_revision": "4eacbd97edfd6f832f056796bab71745d44ba1ad",
+      "body_bytes": 6473,
+      "before_sha256": "0403a60ed11fda7bd371ea3c57f9fe73f94c02a0516629680057471c4c6e1255",
+      "after_sha256": "640bdd20e9744876414308c9d918679ab348acadd04c1d8bceee6d53f52ced43",
       "acceptance_ids": [
         "AC-01",
         "AC-02",
@@ -297,10 +298,10 @@
     {
       "issue": 8695,
       "url": "https://github.com/aws-e/adp/issues/8695",
-      "design_revision": "89c3ab6046434aa042c67fd0ffade9af4e133f72",
-      "body_bytes": 6411,
-      "before_sha256": "4c31dd7002476af86a65595621a929d160ec1947745ccc70e10acd29328e8570",
-      "after_sha256": "8f350a2b9e6133564b949fca8b4baa9e2539e156d222c4b87709f88147650bab",
+      "design_revision": "4eacbd97edfd6f832f056796bab71745d44ba1ad",
+      "body_bytes": 6599,
+      "before_sha256": "8f350a2b9e6133564b949fca8b4baa9e2539e156d222c4b87709f88147650bab",
+      "after_sha256": "99f10f6fb8ccd8080391d583ec8a62bee9849b0721b3e7d47b3c11545bee3e14",
       "acceptance_ids": [
         "AC-01",
         "AC-02",
@@ -317,10 +318,10 @@
     {
       "issue": 8696,
       "url": "https://github.com/aws-e/adp/issues/8696",
-      "design_revision": "89c3ab6046434aa042c67fd0ffade9af4e133f72",
-      "body_bytes": 6565,
-      "before_sha256": "337556661ad75183fa985be203536442cb0997da50c40e113c861cb96ce90900",
-      "after_sha256": "96271bd18fcec77b073910df3655b17e4e9634912ab9aa682edc12bf7eda8635",
+      "design_revision": "4eacbd97edfd6f832f056796bab71745d44ba1ad",
+      "body_bytes": 6777,
+      "before_sha256": "96271bd18fcec77b073910df3655b17e4e9634912ab9aa682edc12bf7eda8635",
+      "after_sha256": "423853364657c6f4bfb30ff2d93039d6fbe604d37a80219454b5295a3276aad6",
       "acceptance_ids": [
         "AC-01",
         "AC-02",
@@ -337,10 +338,10 @@
     {
       "issue": 8698,
       "url": "https://github.com/aws-e/adp/issues/8698",
-      "design_revision": "89c3ab6046434aa042c67fd0ffade9af4e133f72",
-      "body_bytes": 6620,
-      "before_sha256": "e84ab0fb8ceec7041e876f0af8544db66d60f04df5f72559d5a09993c65facc5",
-      "after_sha256": "4903ab242d8ab356d313b0025bdcb7ae149be71c98be1ecb7667c1cdab14d822",
+      "design_revision": "4eacbd97edfd6f832f056796bab71745d44ba1ad",
+      "body_bytes": 6863,
+      "before_sha256": "4903ab242d8ab356d313b0025bdcb7ae149be71c98be1ecb7667c1cdab14d822",
+      "after_sha256": "940885f653564c73565fa1a82585385d040069b4767c955a2cb27d56a2ebe26b",
       "acceptance_ids": [
         "AC-01",
         "AC-02",
@@ -357,10 +358,10 @@
     {
       "issue": 8699,
       "url": "https://github.com/aws-e/adp/issues/8699",
-      "design_revision": "89c3ab6046434aa042c67fd0ffade9af4e133f72",
-      "body_bytes": 7487,
-      "before_sha256": "4d4adc880d975c6b73d8b22f395edc56138fa8f29f95aa0d8f038c2f6e8c7e1e",
-      "after_sha256": "b30bdcb23b4b6d9ecfce1a16da4c9825f5669ff1a8eef7bdb74b873ad2d5791b",
+      "design_revision": "4eacbd97edfd6f832f056796bab71745d44ba1ad",
+      "body_bytes": 7732,
+      "before_sha256": "b30bdcb23b4b6d9ecfce1a16da4c9825f5669ff1a8eef7bdb74b873ad2d5791b",
+      "after_sha256": "4beed1ff09722ab9b897d7a167ce053af6ee00983cc22642c3e3a91a619bf1c3",
       "acceptance_ids": [
         "AC-01",
         "AC-02",

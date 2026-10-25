@@ -196,6 +196,10 @@ publication checkpoint and issue alignment receipts identify the governing revis
 Validation for this refinement passes: 74 schemas, 29 API/MCP operation mappings,
 nine schema fixtures, 15 specification scenarios, 15 independent contract regression
 checks and 41 local links. Pinned-tree inventory regeneration and the public-data
-scans also pass. The prepared 18 issue bodies preserve acceptance/scenario IDs,
-original Validation sections and the 8 KiB limit; publication readback is recorded
-after the new design commit is pushed.
+scans also pass. Published design revision
+`4eacbd97edfd6f832f056796bab71745d44ba1ad` now governs both epics and all 16 Security
+stories. All 18 bodies passed draft validation and publication readback, preserving
+acceptance/scenario IDs, original Validation sections and the 8 KiB limit. Native
+child membership and the #8682 → #8150 → #5411 hierarchy were independently read
+back. Current body hashes and revision are retained in `issue-alignment.json`.
+This checkpoint supersedes the prior design revision; approval remains pending.
