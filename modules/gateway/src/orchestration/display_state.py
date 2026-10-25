@@ -95,15 +95,15 @@ ENGINE_TO_DISPLAY: dict[NodeState, DisplayState | None] = {
 NODE_STATE_OVERRIDES_EXECUTION = ("passed", "superseded", "failed", "halted", "rejected_at_gate", "awaiting_gate")
 
 
-# Render order, intent→done. Matches `DISPLAY_STATE_ORDER` in `nodeState.ts`; the
-# parity test asserts that too, so the rollup segments on the list page appear in
-# the same order as on the graph page.
+# Render completed work first so progress grows from left to right. Matches
+# `DISPLAY_STATE_ORDER` in `nodeState.ts`; the parity test keeps the list and
+# graph rollup segments in the same order.
 DISPLAY_STATE_ORDER: tuple[DisplayState, ...] = (
-    DisplayState.QUEUED,
+    DisplayState.COMPLETE,
     DisplayState.IN_PROGRESS,
     DisplayState.GATE,
     DisplayState.STALLED,
-    DisplayState.COMPLETE,
+    DisplayState.QUEUED,
 )
 
 

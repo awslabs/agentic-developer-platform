@@ -128,6 +128,7 @@ from src.orchestration.shared_budget_routes import router as shared_budget_route
 from src.orchestration.shared_concurrency_routes import router as shared_concurrency_router
 from src.orchestration.shared_retry_routes import router as shared_retry_router
 from src.orchestration.shared_window_routes import router as shared_window_router
+from src.orchestration.timeline_read import MAX_TIMELINE_NODES, FlowTimelineResponse, load_flow_timeline
 from src.shared.database import get_db
 from src.shared.schemas.auth import TokenContext
 
@@ -2442,3 +2443,20 @@ router.include_router(draft_revision_router)
 # Registered onto THIS router deliberately, so the PLAN_APPROVE guard in
 # test_internal_plane_guard.py covers every one of its handlers.
 router.include_router(amendment_review_router)
+
+
+@router.get("/flows/{flow_id}/timeline", response_model=FlowTimelineResponse)
+async def get_flow_timeline(
+    flow_id: Annotated[str, Path(min_length=1, max_length=36)],
+    current_user: Annotated[TokenContext, Depends(get_current_user)],
+    access: Annotated[AccessControl, Depends(get_access_control)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    limit: Annotated[int, Query(ge=1, le=MAX_TIMELINE_NODES)] = MAX_TIMELINE_NODES,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> FlowTimelineResponse:
+    """Read story wall times; resolve authorization and tenant before history."""
+    await access.check_permission(current_user, Permission.USAGE_READ, target_org_id=current_user.org_id)
+    flow = await OrchestrationRepository(db).get_flow(org_id=current_user.org_id, flow_id=flow_id)
+    if flow is None:
+        raise HTTPException(status_code=404, detail=f"no orchestration flow {flow_id!r} in this tenant")
+    return await load_flow_timeline(db, org_id=current_user.org_id, flow_id=flow.id, limit=limit, offset=offset)

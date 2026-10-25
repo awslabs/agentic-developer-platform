@@ -493,6 +493,9 @@ class TestOrchestrationRouterIsOperatorPlane:
             # sibling guard exists to stop.
             ("/orchestration/flows/{flow_id}", "GET"): "Permission.USAGE_READ",
             ("/orchestration/flows/{flow_id}/activity", "GET"): "Permission.USAGE_READ",
+            # Story elapsed time, dispatch counts and state transitions only;
+            # no approval identities, reason text or plan content are exposed.
+            ("/orchestration/flows/{flow_id}/timeline", "GET"): "Permission.USAGE_READ",
             ("/orchestration/flows/{flow_id}/archive", "POST"): "Permission.PLAN_APPROVE",
             ("/orchestration/flows/{flow_id}/unarchive", "POST"): "Permission.PLAN_APPROVE",
             # Issue #5145: the delivery ledger's read model — per node and cycle,

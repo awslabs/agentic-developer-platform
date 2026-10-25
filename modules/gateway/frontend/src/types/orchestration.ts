@@ -668,6 +668,7 @@ export interface DesignHistory {
 
 /** One flow as the list page reads it: identity plus everything derived. */
 export interface FlowSummary {
+  product_id?: string | null;
   archived_at?: string | null;
   execution_paused?: boolean;
   id: string;
@@ -1014,4 +1015,29 @@ export interface ExecutionWindow {
   reason?: string;
   renewal_unavailable?: string;
   renewal_request?: WindowRenewalRequest;
+}
+
+
+export interface TimelineTransition {
+  id: string;
+  from_state: string | null;
+  to_state: string;
+  at: string;
+}
+export interface StoryTiming {
+  node_id: string;
+  state: string;
+  attempts: number;
+  started_at: string | null;
+  finished_at: string | null;
+  transitions: TimelineTransition[];
+  transitions_truncated: boolean;
+}
+export interface FlowTimeline {
+  flow_id: string;
+  server_time: string;
+  nodes: StoryTiming[];
+  total: number;
+  limit: number;
+  offset: number;
 }

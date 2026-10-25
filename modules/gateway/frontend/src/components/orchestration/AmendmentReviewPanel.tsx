@@ -269,9 +269,9 @@ export function AmendmentReviewPanel({ flow }: { flow: FlowGraph }) {
     setDocumentText(null);
   }, [flow.flow_id, selectedId]);
 
-  if (!allowed) return null;
+  if (!allowed) return <p className="text-sm text-gray-600 dark:text-gray-400">Plan changes require plan approval permission in this workspace.</p>;
   return (
-    <section className="space-y-4 rounded-lg border border-gray-200 p-4 dark:border-gray-700" aria-label="Plan amendments">
+    <section className="min-w-0 max-w-full space-y-4 rounded-lg border border-gray-200 p-4 [overflow-wrap:anywhere] [&_input]:min-w-0 [&_input]:max-w-full [&_select]:min-w-0 [&_select]:max-w-full dark:border-gray-700" aria-label="Plan amendments">
       <h2 className="text-lg font-semibold">Plan amendments</h2>
       <p className="text-sm text-gray-600 dark:text-gray-400">Propose placement, inspect the complete graph and authority diff, then approve only the exact revision shown.</p>
       {mutation.error && <Alert variant="error" title="Amendment action failed">{mutation.error.message}</Alert>}
@@ -297,10 +297,11 @@ export function AmendmentReviewPanel({ flow }: { flow: FlowGraph }) {
       </div>
       <p className="text-sm text-gray-600 dark:text-gray-400">These dependencies add to the placement's connections; they never replace existing edges. New waves inherit no connections, so specify where the work starts and where it rejoins the graph.</p>
       <Button onClick={() => mutation.mutate('propose')} disabled={mutation.isPending || !requestText || !ref || !title || (kind !== 'gate' && !issueRef && !repositoryIdentity)}>Propose without applying</Button>
-      <select aria-label="Pending amendment" value={selectedId} disabled={mutation.isPending} onChange={(event) => setSelectedId(event.target.value)}>
+      <select className="block w-full min-w-0 max-w-full rounded border p-2" aria-label="Pending amendment" value={selectedId} disabled={mutation.isPending} onChange={(event) => setSelectedId(event.target.value)}>
         <option value="">Select an amendment</option>
-        {(list.data ?? []).map((draft) => <option key={draft.draft_id} value={draft.draft_id}>{draft.state}: {draft.request_text || draft.draft_id}</option>)}
+        {(list.data ?? []).map((draft) => <option key={draft.draft_id} value={draft.draft_id}>{draft.state}: {(draft.request_text || draft.draft_id).slice(0, 72)}{(draft.request_text?.length ?? 0) > 72 ? '…' : ''} · {draft.draft_id.slice(0, 8)}</option>)}
       </select>
+      {current?.request_text && <p className="whitespace-pre-wrap text-sm">{current.request_text}</p>}
       {current && <p className="text-xs">Revision {current.proposal_hash} · base v{current.base_plan_version} ({current.base_plan_hash}) · actor {current.decision_actor ?? 'undecided'} · decision {current.decision_reason ?? 'pending'} · accepted plan {current.accepted_plan_version ?? 'none'}</p>}
       {mutation.data && 'plan_version' in mutation.data && mutation.data.draft_id === selectedId && <section aria-label="Committed receipt outcome">
         <h3>Accepted plan v{mutation.data.plan_version}{mutation.data.already_accepted ? ' (replayed)' : ''}</h3>
@@ -312,7 +313,7 @@ export function AmendmentReviewPanel({ flow }: { flow: FlowGraph }) {
         {hasUnsavedEdits && <Alert variant="warning" title="Unsaved proposal edits">Save your edits and review the new preview before accepting. The graph shown is the saved revision.</Alert>}
         <textarea aria-label="Proposal document" className="h-48 w-full font-mono text-xs" value={documentText ?? savedDocumentText} disabled={mutation.isPending} onChange={(event) => setDocumentText(event.target.value)} />
         <input aria-label="Decision reason" value={reason} onChange={(event) => setReason(event.target.value)} placeholder="Reason" />
-        <div className="flex gap-2"><Button variant="secondary" onClick={() => mutation.mutate('edit')} disabled={mutation.isPending || current.state !== 'pending'}>Save new revision</Button><Button variant="danger" onClick={() => mutation.mutate('reject')} disabled={mutation.isPending || current.state !== 'pending'}>Reject</Button><Button onClick={() => mutation.mutate('accept')} disabled={mutation.isPending || !canAccept}>Accept exact revision</Button></div>
+        <div className="flex flex-wrap gap-2"><Button variant="secondary" onClick={() => mutation.mutate('edit')} disabled={mutation.isPending || current.state !== 'pending'}>Save new revision</Button><Button variant="danger" onClick={() => mutation.mutate('reject')} disabled={mutation.isPending || current.state !== 'pending'}>Reject</Button><Button onClick={() => mutation.mutate('accept')} disabled={mutation.isPending || !canAccept}>Accept exact revision</Button></div>
       </>}
     </section>
   );

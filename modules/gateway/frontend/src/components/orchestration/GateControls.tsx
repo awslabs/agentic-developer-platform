@@ -159,8 +159,7 @@ export function GateControls({ node, flowId }: GateControlsProps) {
             disabled={busy || preview.isFetching || preview.isError} onChange={dirty => setDirtyProductRevision(dirty ? reviewedRevision : null)}
             onSave={productId => productBinding.mutate(productId)} />}
           {productBinding.isError && <Alert variant="error" title="Product was not saved">{refusalMessage(productBinding.error)}</Alert>}
-          <ul className="list-disc pl-5">{reviewed.plan_document.nodes.map(item =>
-            <li key={item.address}>{item.title} ({item.kind})</li>)}</ul>
+          <p>{reviewed.plan_document.nodes.length} planned steps. This decision applies to the reviewed plan version.</p>
           <p>{reviewed.plan_document.proposed_execution_policy ? 'Proposed execution authority — not yet granted'
             : reviewed.plan_document.execution_policy ? 'Recorded execution-policy bounds' : 'This plan has no execution-policy bounds.'}</p>
           {(reviewed.plan_document.proposed_execution_policy || reviewed.plan_document.execution_policy) &&
@@ -176,13 +175,13 @@ export function GateControls({ node, flowId }: GateControlsProps) {
               <p>Account {run.target.account_id}, {run.target.region}, environment {run.target.resource_id}.</p>
               <p>Evidence: {run.criteria.join(', ')}. Final acceptance remains human.</p>
             </div>)}
-            {reviewed.execution.window_request && <div><p>Approval also renews the expired execution window:</p><pre className="overflow-auto whitespace-pre-wrap text-xs">{JSON.stringify(reviewed.execution.window_request, null, 2)}</pre></div>}
+            {reviewed.execution.window_request && <div><p>Approval also renews the expired execution window until {typeof reviewed.execution.window_request.expires_at === 'string' ? new Date(reviewed.execution.window_request.expires_at).toLocaleString() : 'the requested deadline'}. {typeof reviewed.execution.window_request.max_wall_clock_seconds === 'number' && <>Maximum elapsed time: {Math.round(reviewed.execution.window_request.max_wall_clock_seconds / 3600 * 10) / 10} hours.</>}</p><details><summary className="cursor-pointer py-1">Exact window renewal request</summary><pre className="max-h-64 overflow-auto whitespace-pre-wrap break-all text-xs">{JSON.stringify(reviewed.execution.window_request, null, 2)}</pre></details></div>}
           </div>}
           {reviewed.execution?.problems.map(problem => <Alert key={problem} variant="error" title="Next step needs configuration">{problem}</Alert>)}
           <details><summary>Full plan and dependencies</summary>
             <pre className="max-h-80 overflow-auto whitespace-pre-wrap text-xs">{JSON.stringify(reviewed.plan_document, null, 2)}</pre>
           </details>
-          <p className="break-all text-xs">Decision applies to revision {reviewed.plan_hash}.</p>
+          <details><summary className="cursor-pointer py-1">Technical details and exact revision</summary><p className="break-all text-xs">Decision applies to revision {reviewed.plan_hash}.</p></details>
           {!nodeInPlan && <p>This gate is absent from the current plan. Reload the graph.</p>}
         </>}
         {preview.isError && <Alert variant="error" title="Plan preview unavailable">{refusalMessage(preview.error)}</Alert>}
@@ -195,6 +194,7 @@ export function GateControls({ node, flowId }: GateControlsProps) {
           Waiting for your decision since {shortTime(node.updated_at)}.
         </p>
       )}
+      {mode === 'gate' && reviewed?.execution?.ready === false && <p role="status" className="text-sm text-amber-800 dark:text-amber-200">Approval is unavailable until the configuration problems above are resolved. Reload the preview after updating the configuration.</p>}
       {mode === 'gate' && (
         <p className="text-xs text-gray-600 dark:text-gray-400">
           Add a note to request changes. This pauses work behind the gate; it does not start a revision agent.

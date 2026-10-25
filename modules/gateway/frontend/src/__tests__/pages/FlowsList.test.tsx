@@ -346,7 +346,7 @@ describe('a flow card', () => {
     );
     renderFlowsList();
 
-    await waitFor(() => expect(screen.getByTestId('awaiting-you')).toHaveTextContent('1 waiting on you'));
+    await waitFor(() => expect(screen.getByTestId('awaiting-you')).toHaveTextContent('1 awaiting review'));
   });
 
   it('names the wave that holds the open gate, so consecutive gates read as different decisions', async () => {
@@ -366,7 +366,7 @@ describe('a flow card', () => {
     );
     renderFlowsList();
 
-    await waitFor(() => expect(screen.getByTestId('awaiting-you')).toHaveTextContent('1 waiting on you · Qualification'));
+    await waitFor(() => expect(screen.getByTestId('awaiting-you')).toHaveTextContent('1 awaiting review · Qualification'));
   });
 
   it('shows both calls to action when a flow is stalled AND gated', async () => {
@@ -377,7 +377,7 @@ describe('a flow card', () => {
     );
     renderFlowsList();
 
-    await waitFor(() => expect(screen.getByTestId('awaiting-you')).toHaveTextContent('1 waiting on you'));
+    await waitFor(() => expect(screen.getByTestId('awaiting-you')).toHaveTextContent('1 awaiting review'));
     expect(screen.getByTestId('stalled-count')).toHaveTextContent('2 stalled');
     // Scoped to the card: the chip row carries the same label tenant-wide, so an
     // unscoped query matches both and says nothing about what the card reports.
@@ -397,6 +397,7 @@ describe('a flow card', () => {
     expect(screen.getByTestId('legend-stalled')).toHaveTextContent('3');
     expect(screen.getByTestId('legend-in_progress')).toHaveTextContent('4');
     expect(screen.getByTestId('legend-complete')).toHaveTextContent('5');
+    await userEvent.click(screen.getByText('More details and controls'));
     expect(screen.getByText('All 26 work items, including implementation stories, evaluations and approval gates')).toBeVisible();
   });
 
@@ -414,8 +415,8 @@ describe('a flow card', () => {
     await waitFor(() => expect(screen.getByTestId('flows-list')).toBeInTheDocument());
 
     const card = screen.getByTestId(`flow-card-${makeFlow().id}`);
-    expect(card).toHaveTextContent('aidlc-delivery-loop-4645');
-    expect(card).toHaveTextContent('from intent #4645');
+    expect(screen.getByText('aidlc-delivery-loop-4645')).toBeInTheDocument();
+    expect(card).toHaveTextContent('Intent #4645');
     // §7.2: the joined `flow/epic/wave/node` address is the cost join key and is
     // internal. Rendering it invites someone to depend on its format.
     expect(card.textContent).not.toContain('aidlc-delivery-loop-4645/epic-1');
@@ -1060,6 +1061,7 @@ it('shows the current capability description when two epics reuse the same wave 
   })] }));
   renderFlowsList();
   expect(await screen.findByTestId('wave-rail-caption')).toHaveTextContent('Now on Worker execution');
+  await userEvent.click(screen.getByText('More details and controls'));
   expect(screen.getByText('Build and qualify the worker.')).toBeVisible();
   expect(screen.getByTestId('wave-segment-epic-1-wave-1')).toHaveAttribute('data-current', 'false');
   expect(screen.getByTestId('wave-segment-epic-2-wave-1')).toHaveAttribute('data-current', 'true');
@@ -1109,4 +1111,14 @@ it('restores the archived list from a shared URL and returns to live-only on unc
   await waitFor(() => expect(mockListFlows).toHaveBeenLastCalledWith(expect.objectContaining({ include_archived: false, offset: 0 })));
   expect(screen.getByTestId('location').textContent).toBe('/flows');
   await waitFor(() => expect(screen.queryByTestId(`flow-card-${archived.id}`)).not.toBeInTheDocument());
+});
+
+
+it('clears search and status together and provides a retry after a read failure', async () => {
+  mockListFlows.mockRejectedValueOnce(new Error('Network unavailable')).mockResolvedValue(makeList());
+  renderFlowsList('/flows?q=missing&status=running&needs_me=true');
+  await userEvent.click(await screen.findByRole('button', { name: 'Retry loading flows' }));
+  await screen.findByTestId('flows-list');
+  await userEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
+  await waitFor(() => expect(mockListFlows).toHaveBeenLastCalledWith(expect.objectContaining({ q: undefined, status: undefined, needs_me: false, offset: 0 })));
 });

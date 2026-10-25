@@ -286,3 +286,8 @@ export async function getFlowExecution(
     signal
   );
 }
+
+
+export async function getFlowTimeline(flowId: string, offset = 0, signal?: AbortSignal): Promise<import('@/types/orchestration').FlowTimeline> {
+  return apiClient.get(`/orchestration/flows/${encodeURIComponent(flowId)}/timeline${buildQueryString({ limit: 100, offset })}`, signal);
+}

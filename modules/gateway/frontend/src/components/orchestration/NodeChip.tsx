@@ -95,6 +95,8 @@ export function NodeChip({ node, blockedBy = [], dependencies, dependencyWaveTit
 
   return (
     <li
+      id={`flow-node-${node.id}`}
+      tabIndex={-1}
       data-testid={`node-${node.node_ref}`}
       data-node-kind={node.kind}
       data-display-state={display ?? 'none'}
@@ -103,7 +105,7 @@ export function NodeChip({ node, blockedBy = [], dependencies, dependencyWaveTit
       className={[
         // Evidence paths and IDs must wrap inside the grid cell, including the
         // nested journey, execution details and dependency list.
-        'min-w-0 rounded-lg border p-3 text-left [overflow-wrap:anywhere]',
+        'min-w-0 scroll-mt-24 rounded-lg border p-3 text-left [overflow-wrap:anywhere]',
         // Dashed border for queued: "not yet real" is legible before any colour
         // is perceived, which also survives greyscale printing.
         isQueued ? 'border-dashed border-gray-400 dark:border-gray-600' : 'border-gray-200 dark:border-gray-700',
@@ -129,11 +131,11 @@ export function NodeChip({ node, blockedBy = [], dependencies, dependencyWaveTit
               {node.executor.persona}
             </span>
           )}
-          <div className="flex items-start gap-2">
+          <div className="flex flex-wrap items-start gap-2">
             <span className="min-w-0 break-words font-medium text-gray-900 dark:text-gray-100">{node.title}</span>
             {node.issue_ref && (
               <span
-                className="shrink-0 font-mono text-xs text-gray-500 dark:text-gray-400"
+                className="min-w-0 break-all font-mono text-xs text-gray-500 dark:text-gray-400"
                 data-testid={`node-issue-${node.node_ref}`}
               >
                 {node.kind === 'story' && node.repository_status === 'verified' && node.repository_identity
@@ -170,12 +172,13 @@ export function NodeChip({ node, blockedBy = [], dependencies, dependencyWaveTit
             </div>
           )}
           {node.kind === 'story' && node.repository_status && (
-            <div className="mt-1 text-xs" data-testid={`node-repository-${node.node_ref}`}>
+            <details open={node.repository_status !== 'verified' || Boolean(node.readiness_hold)} className="mt-1 text-xs" data-testid={`node-repository-${node.node_ref}`}>
+              <summary className="cursor-pointer py-1">Repository and publication details</summary>
               <p>Story target: {node.repository_identity ?? 'unbound'} · provider ID {node.provider_repository_id ?? 'unbound'} · connection {node.repository_connection?.installation_id ?? 'unbound'}</p>
               <p>Repository binding: {{ verified: 'verified binding', unbound: 'unbound', denied: 'denied by admission', stale: 'stale; review required' }[node.repository_status]}</p>
               {node.issue_publication_status && <p>Issue publication: {{ issue_pending: 'not yet confirmed', issue_created: 'issue created; no planning epic', issue_created_link_pending: 'issue created; native epic link pending', linked: 'native epic link confirmed', unconfirmed: 'publication cannot be confirmed' }[node.issue_publication_status]}</p>}
               {node.readiness_hold && <p>Execution hold: {{ amendment_issue_link_unconfirmed: 'native epic link unconfirmed', repository_verification_pending: 'repository verification pending', repository_execution_withheld: 'compatible execution readers not enabled' }[node.readiness_hold] ?? node.readiness_hold}</p>}
-            </div>
+            </details>
           )}
           {node.kind !== 'story' && !!node.delivery_progress?.validations?.length && <DeliveryChecks checks={node.delivery_progress.validations} />}
           {node.kind === 'story' && <StoryJourney node={node} execution={execution} />}
@@ -198,7 +201,7 @@ export function NodeChip({ node, blockedBy = [], dependencies, dependencyWaveTit
               className="mt-1 inline-block rounded bg-orange-100 px-1.5 py-0.5 text-xs font-medium text-orange-900 dark:bg-orange-900/40 dark:text-orange-200"
               data-testid={`node-reason-${node.node_ref}`}
             >
-              {badge}
+              {node.kind === 'story' && 'Delivery state: '}<span>{badge}</span>
             </p>
           )}
 

@@ -384,7 +384,7 @@ describe('actionable delivery status', () => {
       ...held.delivery_progress!, actor: 'reviewer', automation: 'engine', blocker: null, blockers: [],
       detail: 'Reviewing the current PR head in a distinct execution.', next_action: 'Reconcile the recorded delivery stage.',
     } }));
-    expect(screen.getByTestId('node-stage-u1')).toHaveTextContent(/^Review$/);
+    expect(screen.getByTestId('node-stage-u1')).toHaveTextContent(/^Current stage: Review$/);
     expect(screen.queryByText('Budget blocked')).not.toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'View review run' })).toBeVisible();
   });

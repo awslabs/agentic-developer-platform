@@ -4,8 +4,12 @@ import { FlowExecutionControl } from '@/components/orchestration/FlowExecutionCo
 import { FlowArchiveControl } from '@/components/orchestration/FlowArchiveControl';
 import { openGates, shortTime } from '@/utils/openGates';
 /** Delivery flow: BOLTs contain their engine phases; other waves retain their cards. */
-import { useMemo, useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { useEffect, useMemo, useState } from 'react';
+import { Link, useLocation, useParams, useSearchParams } from 'react-router-dom';
+import { StoryProgress } from '@/components/orchestration/StoryProgress';
+import { FlowTimeline } from '@/components/orchestration/FlowTimeline';
+import { AmendmentCount } from '@/components/orchestration/AmendmentCount';
+import { flowSummary, intentLabel, nodeNextStep } from '@/utils/flowSummary';
 import { useFlowGraph } from '@/hooks/useFlowGraph';
 import { useFlowActivity } from '@/hooks/useFlowActivity';
 import { useFlowExecution } from '@/hooks/useFlowExecution';
@@ -24,8 +28,36 @@ import { withStoryActivity } from '@/utils/runtimeBudgetWait';
 import { LastUpdated } from '@/components/LastUpdated';
 import { Alert, Spinner } from '@/components/ui';
 
+const TABS = ['Overview', 'Timeline', 'Evidence', 'Settings', 'Plan changes'] as const;
+
 export function GraphView() {
   const { flowId } = useParams<{ flowId: string }>();
+  const location = useLocation();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const rawTab = searchParams.get('tab');
+  const activeTab = TABS.find(tab => tab.toLowerCase().replace(' ', '-') === rawTab) ?? 'Overview';
+  const [visitedTabs, setVisitedTabs] = useState<Record<string, boolean>>({});
+  const tabKey = (tab: string) => `${flowId}:${tab}`;
+  const selectTab = (tab: typeof TABS[number]) => {
+    setVisitedTabs(current => ({ ...current, [tabKey(activeTab)]: true, [tabKey(tab)]: true }));
+    const next = new URLSearchParams(searchParams);
+    if (tab === 'Overview') next.delete('tab'); else next.set('tab', tab.toLowerCase().replace(' ', '-'));
+    setSearchParams(next, { replace: true });
+  };
+  const [focusNode, setFocusNode] = useState<string>();
+  useEffect(() => {
+    if (!focusNode || activeTab !== 'Overview') return;
+    const element = document.getElementById(`flow-node-${focusNode}`);
+    if (element) {
+      // The application header wraps on narrow screens. Measure it at the
+      // moment of navigation so long plans never scroll a decision behind it.
+      const headerHeight = document.querySelector('.blueprint-header')?.getBoundingClientRect().height ?? 80;
+      element.style.scrollMarginTop = `${headerHeight + 16}px`;
+      element.scrollIntoView?.({ block: 'start' });
+      element.focus({ preventScroll: true });
+      setFocusNode(undefined);
+    }
+  }, [focusNode, activeTab]);
   const [expandedWaves, setExpandedWaves] = useState<Record<string, boolean>>({});
   const [historyFlowId, setHistoryFlowId] = useState<string>();
   const { data, isPending, isError, error, dataUpdatedAt, isFetching, refetch } = useFlowGraph(flowId);
@@ -40,7 +72,7 @@ export function GraphView() {
     const needsAttention = wave.nodes.some((node) => ['running', 'awaiting_merge', 'awaiting_gate', 'rejected_at_gate', 'failed', 'halted'].includes(node.state) || node.stalled);
     return expandedWaves[waveKey(epicRef, wave.waveRef)] ?? (needsAttention || (firstUnfinished?.epicRef === epicRef && firstUnfinished.wave.waveRef === wave.waveRef));
   };
-  const visibleNodes = waves.flatMap(({ epicRef, wave }) => waveExpanded(epicRef, wave)
+  const visibleNodes = activeTab !== 'Overview' ? [] : waves.flatMap(({ epicRef, wave }) => waveExpanded(epicRef, wave)
     ? wave.nodes.filter((node) => node.kind === 'story') : []);
   const activity = useFlowActivity(flowId, data, visibleNodes, dataUpdatedAt);
   // The delivery ledger (issue #5145), queried once for the whole flow and handed
@@ -88,6 +120,14 @@ export function GraphView() {
     );
   }
 
+  const returnTo = location.state?.flowsReturn;
+  const flowsReturn = typeof returnTo === 'string' && (returnTo === '/flows' || returnTo.startsWith('/flows?')) ? returnTo : '/flows';
+  const openNode = (nodeId: string) => {
+    const containing = waves.find(({ wave }) => wave.nodes.some(node => node.id === nodeId));
+    if (containing) setExpandedWaves(current => ({ ...current, [waveKey(containing.epicRef, containing.wave.waveRef)]: true }));
+    selectTab('Overview');
+    setFocusNode(nodeId);
+  };
   const productContextReported = Boolean(data.product_id || data.product_status);
   const counts = countByDisplayState(data.nodes);
   const segmented = Object.values(counts).reduce((sum, n) => sum + n, 0);
@@ -106,6 +146,7 @@ export function GraphView() {
   } : data;
   // Activity changes node details, never dependency order. Reuse the layout
   // instead of traversing the dependency graph again for every activity batch.
+  const summary = flowSummary(displayGraph);
   const displayById = new Map(displayGraph.nodes.map((node) => [node.id, node]));
   const displayNodes = (nodes: typeof activeNodes) => nodes.map((node) => displayById.get(node.id) ?? node);
   const displayWave = (wave: WaveGroup): WaveGroup => ({
@@ -118,7 +159,7 @@ export function GraphView() {
   // exactly what it shows today: an absence panel here would claim "no execution
   // record" — which means the flow predates the ledger — about a flow whose record
   // simply has not arrived yet.
-  const renderExecution = executionView
+  const renderExecution = executionView?.flow_id === flowId
     ? (node: typeof activeNodes[number]) => {
         if (node.kind !== 'story') return null;
         const { execution, earlierCycles } = executionForNode(executionView, node.id);
@@ -140,16 +181,19 @@ export function GraphView() {
         );
       }
     : undefined;
+  const nodesWithEvidence = new Set(executionView?.flow_id === flowId ? executionView.executions.filter(execution => execution.actions.length > 0).map(execution => execution.node_id) : []);
+  const evidenceNodes = activeNodes.filter(node => node.kind === 'eval' || node.kind === 'gate' || node.issue_url || node.bound_pull_request || nodesWithEvidence.has(node.id));
   const setAllExpanded = (expanded: boolean) => setExpandedWaves(Object.fromEntries(
     waves.map(({ epicRef, wave }) => [waveKey(epicRef, wave.waveRef), expanded])
   ));
 
   return (
-    <div className="space-y-6 p-6">
+    <div className="min-w-0 space-y-4 p-3 [overflow-wrap:anywhere] sm:p-6">
+      <Link className="inline-block py-1 text-sm text-primary-700 underline dark:text-primary-300" to={flowsReturn}>← Delivery flows</Link>
       <header className="space-y-3">
         <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <h1 className="text-xl font-semibold text-gray-900 dark:text-gray-100">{data.title}</h1>
+          <div className="min-w-0 flex-1">
+            <h1 title={data.title} className="line-clamp-3 text-xl font-semibold text-gray-900 dark:text-gray-100">{data.title}</h1>
             {/* The origin strip: the intent this whole journey traces back to.
                 `slug` is shown, never the internal graph address (§7.2). */}
             {/* Same reasoning as the node chips: the intent is shown as a number,
@@ -157,37 +201,33 @@ export function GraphView() {
             <p className="mt-1 text-sm text-gray-600 dark:text-gray-400" data-testid="origin-strip">
               <span className="font-mono">{data.slug}</span>
               {data.intent_ref && (
-                <span className="font-mono"> · from intent #{String(data.intent_ref).replace(/^#/, '')}</span>
+                <span className="font-mono"> · {intentLabel(String(data.intent_ref))}</span>
               )}
             </p>
           </div>
           <div className="flex flex-col items-end gap-1">
-            <CostFigureDisplay figure={data.cost} label="Total" showScope />
+            <CostFigureDisplay figure={data.cost} label="Agent spend" />
             <LastUpdated dataUpdatedAt={dataUpdatedAt} isFetching={isFetching} />
           </div>
         </div>
 
-        <ExecutionWindowControl key={`window-${flowId}`} flowId={flowId!} window={data.execution_window} />
-        {!data.archived_at && <FlowExecutionControl flowId={flowId!} paused={data.execution_paused} />}
-        <FlowArchiveControl flowId={flowId!} archived={Boolean(data.archived_at)} />
-        <BudgetEnforcementControl key={`budget-${flowId}`} flowId={flowId} />
-
-        <PlanSummary
-          stories={stories.implementation}
-          evaluationStories={stories.evaluation}
-          waves={standaloneWaveCount}
-          bolts={boltCount}
-          gates={activeNodes.filter((node) => node.kind === 'gate').length}
-          evaluations={activeNodes.filter((node) => node.kind === 'eval').length}
-          policy={data.execution_policy}
-          product={productContextReported ? { id: data.product_id, name: data.product_name, status: data.product_status } : null}
-          planningEpics={productContextReported ? data.planning_epics : undefined}
-          storyTargets={productContextReported ? data.nodes : undefined}
-        />
-        <RollupBar counts={counts} total={segmented} stories={{
-          complete: stories.complete,
-          total: stories.total,
-        }} />
+        <div className="flex flex-wrap items-center gap-3">
+          <p className="rounded bg-gray-100 px-3 py-1 text-sm font-semibold dark:bg-gray-800" data-testid="flow-status">{summary.state}</p>
+          {data.product_name && <p className="text-sm text-gray-600 dark:text-gray-400">Product: {data.product_name}</p>}
+        </div>
+        <StoryProgress complete={stories.complete} total={stories.total} />
+        {!summary.complete && data.execution_paused && !data.archived_at && <p className="text-sm">New work is paused. <button type="button" className="underline" onClick={() => selectTab('Settings')}>Review execution settings</button></p>}
+        {!summary.complete && data.execution_window?.status === 'expired' && <Alert variant="warning" title="Execution window expired">
+          Further execution needs a renewed window. <button type="button" className="underline" onClick={() => selectTab('Settings')}>Review execution settings</button>
+        </Alert>}
+        {summary.attention.length > 0 && <div className="rounded-lg border border-amber-300 p-3 text-sm" aria-label="Current blockers">
+          <p className="font-medium">{summary.attention.length} {summary.attention.length === 1 ? 'step needs' : 'steps need'} attention</p>
+          <ul className="mt-2 space-y-2">{summary.attention.slice(0, 3).map(node => <li key={node.id}>
+            <button type="button" className="font-medium underline" onClick={() => openNode(node.id)}>{node.title}</button>: {nodeNextStep(node)}
+            {node.delivery_progress?.actor && node.delivery_progress.actor !== 'none' && <span className="block text-xs">Responsible: {node.delivery_progress.actor.replace(/-/g, ' ')}</span>}
+          </li>)}</ul>
+          {summary.attention.length > 3 && <p className="mt-2">{summary.attention.length - 3} more affected steps in the plan below.</p>}
+        </div>}
       </header>
 
       {/* Gates chain: the engine presents the next one within a minute of an approval,
@@ -195,14 +235,11 @@ export function GraphView() {
           when it appeared, so "waiting on you" is never mistaken for a lost decision. */}
       {openGates(data).length > 0 && (
         <div data-testid="open-gates">
-          <Alert variant="warning" title={openGates(data).length === 1 ? 'One decision is waiting on you' : `${openGates(data).length} decisions are waiting on you`}>
+          <Alert variant="warning" title={openGates(data).length === 1 ? 'One decision is awaiting review' : `${openGates(data).length} decisions are awaiting review`}>
             <ul className="list-disc pl-5">
               {openGates(data).map(({ node, waveTitle, since }) => (
                 <li key={node.id} data-testid={`open-gate-${node.node_ref}`}>
-                  <a className="underline" onClick={() => {
-                    const containing = waves.find(({ epicRef, wave }) => epicRef === node.epic_ref && wave.nodes.some((item) => item.id === node.id));
-                    if (containing) setExpandedWaves((current) => ({ ...current, [waveKey(containing.epicRef, containing.wave.waveRef)]: true }));
-                  }} href={`#wave-body-${encodeURIComponent(node.epic_ref)}-${encodeURIComponent(node.wave_ref)}-heading`}>{node.title}</a>
+                  <a className="underline" onClick={(event) => { event.preventDefault(); openNode(node.id); }} href={`#flow-node-${node.id}`}>{node.title}</a>
                   {' '}— {waveTitle}{since ? <> · presented at <time dateTime={since}>{shortTime(since)}</time></> : null}
                 </li>
               ))}
@@ -218,6 +255,35 @@ export function GraphView() {
         </Alert>
       )}
 
+      <div role="tablist" aria-label="Flow views" className="flex gap-1 overflow-x-auto border-b border-gray-200 dark:border-gray-700">
+        {TABS.map((tab, index) => <button key={tab} type="button" role="tab" id={`flow-tab-${index}`} aria-controls={`flow-panel-${index}`}
+          aria-selected={activeTab === tab} tabIndex={activeTab === tab ? 0 : -1}
+          className={`shrink-0 border-b-2 px-3 py-3 text-sm focus:ring-2 focus:ring-primary-500 ${activeTab === tab ? 'border-primary-500 font-semibold text-primary-700 dark:text-primary-300' : 'border-transparent text-gray-600 dark:text-gray-400'}`}
+          onClick={() => selectTab(tab)} onKeyDown={event => {
+            const next = event.key === 'ArrowRight' ? (index + 1) % TABS.length : event.key === 'ArrowLeft' ? (index + TABS.length - 1) % TABS.length : event.key === 'Home' ? 0 : event.key === 'End' ? TABS.length - 1 : null;
+            if (next !== null) { event.preventDefault(); selectTab(TABS[next]); document.getElementById(`flow-tab-${next}`)?.focus(); }
+          }}>{tab}{tab === 'Plan changes' && <AmendmentCount flowId={flowId!} />}</button>)}
+      </div>
+      <section id="flow-panel-0" role="tabpanel" aria-labelledby="flow-tab-0" hidden={activeTab !== 'Overview'} className="space-y-4">
+      {(activeTab === 'Overview' || visitedTabs[tabKey('Overview')]) && <>
+      <details className="rounded border border-gray-200 p-3 dark:border-gray-700">
+        <summary className="cursor-pointer text-sm">Plan structure, targets and permissions</summary>
+        <div className="mt-3 space-y-3">
+        <PlanSummary
+          stories={stories.implementation}
+          evaluationStories={stories.evaluation}
+          waves={standaloneWaveCount}
+          bolts={boltCount}
+          gates={activeNodes.filter((node) => node.kind === 'gate').length}
+          evaluations={activeNodes.filter((node) => node.kind === 'eval').length}
+          policy={data.execution_policy}
+          product={productContextReported ? { id: data.product_id, name: data.product_name, status: data.product_status } : null}
+          planningEpics={productContextReported ? data.planning_epics : undefined}
+          storyTargets={productContextReported ? data.nodes : undefined}
+        />
+          <RollupBar counts={counts} total={segmented} />
+        </div>
+      </details>
       {/* A ledger read that failed says so, rather than vanishing. `warning`, not
           `error`: the plan below is intact and current, and only the delivery-progress
           detail is missing — styling this as an error would overstate the damage. It is
@@ -305,7 +371,40 @@ export function GraphView() {
           </ul>}
         </details>
       )}
-      <AmendmentReviewPanel flow={data} />
+      </>}
+      </section>
+      <section id="flow-panel-1" role="tabpanel" aria-labelledby="flow-tab-1" hidden={activeTab !== 'Timeline'}>
+        {(activeTab === 'Timeline' || visitedTabs[tabKey('Timeline')]) && <FlowTimeline key={`timeline-${flowId}`} flow={data} active={activeTab === 'Timeline'} onOpenNode={openNode} />}
+      </section>
+      <section id="flow-panel-2" role="tabpanel" aria-labelledby="flow-tab-2" hidden={activeTab !== 'Evidence'} className="space-y-3">
+        {(activeTab === 'Evidence' || visitedTabs[tabKey('Evidence')]) && <>
+          <h2 className="text-lg font-semibold">Delivery evidence</h2>
+          <p className="text-sm text-gray-600 dark:text-gray-400">Execution results and acceptance are separate. A successful run can still need evidence or human review.</p>
+          {executionFailed && <p role="alert">Execution evidence could not be loaded.</p>}
+          <ul className="space-y-3">{evidenceNodes.map(node => <li key={node.id} className="rounded border p-3 text-sm">
+            <button type="button" className="font-medium underline" onClick={() => openNode(node.id)}>{node.title}</button>
+            <p>Acceptance: {node.state === 'passed' ? 'Accepted' : node.state === 'waived' ? 'Waived by owner approval' : 'Pending'}</p>
+            {node.issue_url && <a className="mr-3 underline" href={node.issue_url} target="_blank" rel="noreferrer">Issue and evidence</a>}
+            {node.bound_pull_request && <a className="underline" href={node.bound_pull_request.url} target="_blank" rel="noreferrer">Pull request #{node.bound_pull_request.pr_number}</a>}
+            {renderExecution?.(node)}
+          </li>)}</ul>
+          {!evidenceNodes.length && <p>No linked delivery evidence is available yet.</p>}
+        </>}
+      </section>
+      <section id="flow-panel-3" role="tabpanel" aria-labelledby="flow-tab-3" hidden={activeTab !== 'Settings'} className="space-y-4">
+        {(activeTab === 'Settings' || visitedTabs[tabKey('Settings')]) && <>
+          <h2 className="text-lg font-semibold">Execution settings</h2>
+        <ExecutionWindowControl key={`window-${flowId}`} flowId={flowId!} window={data.execution_window} />
+        {!data.archived_at && <FlowExecutionControl flowId={flowId!} paused={data.execution_paused} />}
+        <FlowArchiveControl flowId={flowId!} archived={Boolean(data.archived_at)} />
+        <BudgetEnforcementControl key={`budget-${flowId}`} flowId={flowId} />
+
+        </>}
+      </section>
+      <section id="flow-panel-4" role="tabpanel" aria-labelledby="flow-tab-4" hidden={activeTab !== 'Plan changes'}>
+        {(activeTab === 'Plan changes' || visitedTabs[tabKey('Plan changes')]) && <AmendmentReviewPanel key={`amendment-${flowId}`} flow={data} />}
+      </section>
+
     </div>
   );
 }

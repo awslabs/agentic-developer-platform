@@ -22,7 +22,7 @@ const graph = {
   edges: [{ from_node_id: 'story-a', to_node_id: 'story-b' }],
 };
 
-async function installAuthAndRoutes(page: Page, core = graph) {
+async function installAuthAndRoutes(page: Page, core = graph, permissions: string[] = []) {
   await page.addInitScript(() => {
     const expiry = Date.now() + 3_600_000;
     const token = `${btoa('{}')}.${btoa(JSON.stringify({
@@ -45,7 +45,7 @@ async function installAuthAndRoutes(page: Page, core = graph) {
       return route.fulfill({ json: { items: [{ org_id: 'fixture-tenant-a', name: 'Fixture workspace' }] } });
     }
     if (path.endsWith('/auth/workflow-permissions')) {
-      return route.fulfill({ json: { org_id: 'fixture-tenant-a', permissions: [] } });
+      return route.fulfill({ json: { org_id: 'fixture-tenant-a', permissions } });
     }
     return route.fulfill({ json: {} });
   });
@@ -163,4 +163,88 @@ test('unopened waves do not mount story components', async ({ page }) => {
   await expect(page.locator('[data-node-kind]')).toHaveCount(1);
   await page.getByRole('button', { name: 'Expand all waves' }).click();
   await expect(page.locator('[data-node-kind]')).toHaveCount(80);
+});
+
+
+for (const width of [1440, 390]) {
+  test(`flow views preserve review notes and fit a ${width}px viewport`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    const gate = { ...graph.nodes[0], id: 'gate', node_ref: 'gate', kind: 'gate', title: 'Approve delivery', state: 'awaiting_gate' };
+    const laterSteps = Array.from({ length: 12 }, (_, i) => ({ ...graph.nodes[1], id: `later-${i}`, node_ref: `later-${i}`, title: `Later step ${i}`, wave_ref: `wave-${i + 2}` }));
+    const core = { ...graph, nodes: [{ ...graph.nodes[0], state: 'passed', attempts: 2 }, graph.nodes[1], gate, ...laterSteps], edges: [] };
+    await installAuthAndRoutes(page, core, ['plan:approve']);
+    await page.route('**/api/orchestration/flows/*/plans', route => route.fulfill({ json: [{
+      version: 1, plan_hash: 'a'.repeat(64), superseded_at: null,
+      plan_document: { title: 'Reviewed delivery', nodes: [{ address: `${flowId}/epic-1/wave-1/gate`, title: gate.title, kind: 'gate' }] },
+    }] }));
+    await page.route('**/api/orchestration/gates/*/execution-preview*', route => route.fulfill({ json: { required: false, ready: true, runs: [], problems: [] } }));
+    await page.route('**/api/orchestration/flows/*/amendments/drafts', route => route.fulfill({ json: [{
+      draft_id: 'draft-fixture', flow_id: flowId, state: 'pending', request_text: 'Detailed change request '.repeat(100), proposal_hash: 'b'.repeat(64), base_is_current: true,
+    }] }));
+    let timelineReads = 0;
+    await page.route('**/api/orchestration/flows/*/timeline*', route => {
+      timelineReads++;
+      return route.fulfill({ json: { flow_id: flowId, server_time: '2026-01-01T12:00:00Z', total: 2 + laterSteps.length, limit: 100, offset: 0, nodes: [
+        { node_id: 'story-a', state: 'passed', attempts: 2, started_at: '2026-01-01T10:00:00Z', finished_at: '2026-01-01T11:00:00Z', transitions: [], transitions_truncated: false },
+        { node_id: 'story-b', state: 'pending', attempts: 0, started_at: null, finished_at: null, transitions: [], transitions_truncated: false },
+        ...laterSteps.map(node => ({ node_id: node.id, state: 'pending', attempts: 0, started_at: null, finished_at: null, transitions: [], transitions_truncated: false })),
+      ] } });
+    });
+    await page.goto(`/flows/${flowId}`);
+    const approve = page.getByTestId('gate-approve');
+    await expect(approve).toBeEnabled();
+    expect(timelineReads).toBe(0);
+    await page.getByTestId('gate-controls-reason').fill('Keep this note while comparing story timings');
+    await page.getByRole('tab', { name: 'Timeline', exact: true }).click();
+    await expect(page.getByTestId('timeline-story-a')).toContainText('1h 0m');
+    await expect(page.getByTestId('timeline-story-a')).toContainText('2 attempts');
+    if (width === 390) expect((await page.getByTestId('timeline-story-a').getByRole('button').boundingBox())!.width).toBeGreaterThan(200);
+    await expect(page.getByTestId('timeline-story-b')).toContainText('Timing unavailable');
+    expect(timelineReads).toBe(1);
+    await page.screenshot({ path: test.info().outputPath('timeline.png'), fullPage: true });
+    await page.getByRole('tab', { name: /Plan changes/ }).click();
+    await expect(page.getByRole('combobox', { name: 'Pending amendment' })).toBeVisible();
+    await expect(page.getByRole('tab', { name: /Plan changes/ })).toContainText('(1)');
+    await page.screenshot({ path: test.info().outputPath('plan-changes.png'), fullPage: true });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await page.getByRole('tab', { name: 'Overview', exact: true }).click();
+    await expect(page.getByTestId('gate-controls-reason')).toHaveValue('Keep this note while comparing story timings');
+    await page.getByRole('link', { name: 'Approve delivery', exact: true }).click();
+    await expect(page.getByTestId('node-gate')).toBeFocused();
+    const gateTop = await page.getByTestId('node-gate').evaluate(element => element.getBoundingClientRect().top);
+    const headerBottom = await page.locator('header.blueprint-header').evaluate(element => element.getBoundingClientRect().bottom);
+    expect(gateTop).toBeGreaterThanOrEqual(headerBottom + 8);
+    await page.screenshot({ path: test.info().outputPath('decision.png'), fullPage: true });
+    await page.getByRole('tab', { name: 'Overview', exact: true }).focus();
+    await page.keyboard.press('ArrowRight');
+    await expect(page.getByRole('tab', { name: 'Timeline', exact: true })).toBeFocused();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  });
+}
+
+test('compact list grows completed progress from the left and preserves filters on return', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await installAuthAndRoutes(page);
+  await page.route('**/api/orchestration/flows?*', route => route.fulfill({ json: {
+    flows: Array.from({ length: 4 }, (_, i) => ({ id: i === 0 ? flowId : `fixture-${i}`, slug: `fixture-${i}`, title: `Delivery ${i + 1}`, status: 'running',
+      story_count: 10, completed_story_count: 4, eval_story_count: 0, completed_eval_story_count: 0,
+      total_nodes: 10, waves: [], wave_count: 0, current_wave_ref: null,
+      display_counts: { queued: 5, in_progress: 1, gate: 0, stalled: 0, complete: 4 },
+      delivery_cost: { status: 'unknown', reason: 'no_usage_rows' } })), total: 4, limit: 25, offset: 0, status_counts: { running: 4 },
+  } }));
+  await page.goto('/flows?status=running&q=Delivery');
+  const first = page.getByTestId(`flow-card-${flowId}`);
+  await expect(first).toBeVisible();
+  const progress = first.getByRole('progressbar');
+  const bounds = await progress.boundingBox();
+  const fill = await first.getByTestId('story-progress-fill').boundingBox();
+  expect(fill!.x).toBeCloseTo(bounds!.x, 1);
+  expect(fill!.width / bounds!.width).toBeCloseTo(0.4, 2);
+  expect((await page.getByTestId('flow-card-fixture-2').boundingBox())!.y).toBeLessThan(1000);
+  await page.screenshot({ path: test.info().outputPath('flow-list.png'), fullPage: true });
+  await first.click();
+  await page.getByRole('link', { name: '← Delivery flows', exact: true }).click();
+  await expect(page).toHaveURL(/status=running&q=Delivery/);
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });

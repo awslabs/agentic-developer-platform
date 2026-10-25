@@ -90,7 +90,7 @@ export const DISPLAY_STATES: Record<DisplayState, DisplayStateStyle> = {
 };
 
 /** Render order for the bar and the legend. See the note on `DISPLAY_STATES`. */
-export const DISPLAY_STATE_ORDER: DisplayState[] = ['queued', 'in_progress', 'gate', 'stalled', 'complete'];
+export const DISPLAY_STATE_ORDER: DisplayState[] = ['complete', 'in_progress', 'gate', 'stalled', 'queued'];
 
 /**
  * Project one node onto its display state.

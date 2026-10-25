@@ -38,6 +38,7 @@ vi.mock('@/services/orchestration', () => ({
   // instead of simply having no data, which is a different code path.
   getFlowExecution: vi.fn(),
   getFlowActivity: vi.fn(),
+  getFlowTimeline: vi.fn(),
 }));
 
 // Without a permission the controls render nothing, which is the correct
@@ -49,7 +50,7 @@ vi.mock('@/hooks/useAuth', () => ({
   useAuth: () => ({ user: { id: 'reader', orgId: authFixture.orgId, role: 'member' }, isLoading: false }),
 }));
 
-import { getFlowGraph, getFlowExecution, getFlowActivity } from '@/services/orchestration';
+import { getFlowGraph, getFlowExecution, getFlowActivity, getFlowTimeline } from '@/services/orchestration';
 
 const mockGetFlowGraph = getFlowGraph as ReturnType<typeof vi.fn>;
 const mockGetFlowActivity = getFlowActivity as ReturnType<typeof vi.fn>;
@@ -140,6 +141,7 @@ it('renders Product, planning epic and each accepted story target before dispatc
   }));
   renderGraph();
   expect(await screen.findByTestId('plan-product')).toHaveTextContent('Checkout (product-a)');
+  fireEvent.click(screen.getByText('Plan structure, targets and permissions'));
   expect(screen.getByText('Planning epic: planning/epics#21')).toBeVisible();
   expect(within(screen.getByTestId('plan-summary')).getByRole('link', { name: 'delivery/api#42' })).toBeVisible();
   expect(within(screen.getByTestId('plan-summary')).getByRole('link', { name: 'delivery/web#43' })).toBeVisible();
@@ -161,6 +163,7 @@ it('renders distinct server-qualified issue links in story cards without treatin
   }));
   renderGraph();
   expect(await screen.findByTestId('plan-product')).toHaveTextContent('Checkout (product-a)');
+  fireEvent.click(screen.getByText('Plan structure, targets and permissions'));
   expect(screen.getByText('Planning epic: planning/epics#21')).toBeVisible();
   for (const [ref, repo, number] of [['api', 'delivery/api', '42'], ['web', 'delivery/web', '43']]) {
     const card = screen.getByTestId(`node-${ref}`);
@@ -265,6 +268,7 @@ it.each([
   renderGraph();
   expect(await screen.findByTestId('open-gates')).toHaveTextContent('Accept plan');
   expect(screen.getByTestId('plan-product')).toHaveTextContent('unavailable or inaccessible');
+  fireEvent.click(screen.getByText('Plan structure, targets and permissions'));
   expect(screen.getByText('Planning epic: planning/epics#21')).toBeVisible();
   const summary = screen.getByTestId('plan-story-readiness-api');
   expect(summary).toHaveTextContent(`Repository binding: ${expectedBinding}`);
@@ -546,6 +550,8 @@ it('AC-01 runs at most one 20-story batch at a time for an expanded wave', async
 it('shows archive state and recovery guidance on the graph after archiving', async () => {
   mockGetFlowGraph.mockResolvedValue(makeGraph({ archived_at: '2026-10-13T12:00:00Z' }));
   renderGraph();
+  await screen.findByTestId('flow-status');
+  fireEvent.click(screen.getByRole('tab', { name: 'Settings' }));
   expect(await screen.findByRole('region', { name: 'Flow archive' })).toHaveTextContent('Archived');
   expect(screen.queryByRole('button', { name: 'Unarchive flow' })).not.toBeInTheDocument();
 });
@@ -773,12 +779,12 @@ describe('AC-3: current position, and stalled/halted distinguishable from runnin
     renderGraph();
 
     await waitFor(() => expect(screen.getByTestId('open-gates')).toBeInTheDocument());
-    expect(screen.getByText('One decision is waiting on you')).toBeInTheDocument();
+    expect(screen.getByText('One decision is awaiting review')).toBeInTheDocument();
     const item = screen.getByTestId('open-gate-g2');
     expect(item).toHaveTextContent('Deploy integrated review release');
     expect(item).toHaveTextContent('Qualification');
     expect(item).toHaveTextContent('presented at');
-    expect(item.querySelector('a')).toHaveAttribute('href', '#wave-body-epic-1-wave-1-heading');
+    expect(item.querySelector('a')).toHaveAttribute('href', '#flow-node-id-g2');
     expect(screen.queryByTestId('open-gate-g1')).not.toBeInTheDocument();
   });
 
@@ -925,9 +931,9 @@ describe('AC-4/AC-22: cost is three-valued and unknown never renders $0.00', () 
     );
     renderGraph();
 
-    // Visible on the headline figure — the one most likely to be screenshotted
-    // into a budget conversation without its caveat.
-    expect(await screen.findByText(/agent run costs only; excludes build\/infra/)).toBeInTheDocument();
+    // The headline names the cost scope; each figure retains its full definition.
+    expect(await screen.findByText('Agent spend')).toBeVisible();
+    expect(screen.getAllByTestId('cost-figure')[0]).toHaveAttribute('title', expect.stringContaining('agent run costs only; excludes build/infra'));
     const node = screen.getByTestId('node-a');
     expect(within(node).getByTestId('cost-figure')).toHaveAttribute('title', expect.stringContaining('agent run costs only'));
   });
@@ -1037,10 +1043,10 @@ describe('accessibility: the bar is described in render order (§9.4)', () => {
 
     const bar = await screen.findByTestId('rollup-bar');
     const label = bar.getAttribute('aria-label') ?? '';
-    // Render order is queued → in progress → complete, regardless of the order
+    // Render order is complete → in progress → queued, regardless of the order
     // the nodes arrived in. A hand-written label would drift from the segments.
-    expect(label.indexOf('Queued')).toBeLessThan(label.indexOf('In progress'));
-    expect(label.indexOf('In progress')).toBeLessThan(label.indexOf('Complete'));
+    expect(label.indexOf('Complete')).toBeLessThan(label.indexOf('In progress'));
+    expect(label.indexOf('In progress')).toBeLessThan(label.indexOf('Queued'));
     expect(label).toContain('3 work items');
   });
 
@@ -1438,6 +1444,7 @@ it('shows the persisted per-flow pause state alongside graph progress', async ()
   mockGetFlowGraph.mockResolvedValue(makeGraph({ execution_paused: true }));
   renderGraph();
   expect(await screen.findByText('Paused')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('tab', { name: 'Settings' }));
   expect(screen.getByText(/Resume preserves progress and attempts/)).toBeInTheDocument();
 });
 
@@ -1524,7 +1531,7 @@ describe('one expandable card per BOLT', () => {
     expect(screen.getByTestId('node-b02-run')).not.toBeVisible();
     fireEvent.click(screen.getByRole('link', { name: 'Evidence review 2' }));
     expect(screen.getByTestId('node-b02-run')).toBeVisible();
-    expect(screen.getByRole('link', { name: 'Evidence review 2' })).toHaveAttribute('href', '#wave-body-epic-1-b02-live-heading');
+    expect(screen.getByRole('link', { name: 'Evidence review 2' })).toHaveAttribute('href', '#flow-node-b02-review');
     const ids = [...document.querySelectorAll('[id]')].map((element) => element.id);
     expect(new Set(ids).size).toBe(ids.length);
   });
@@ -1542,4 +1549,39 @@ it('mounts superseded history only when opened, and uses the latest graph', asyn
   history.open = true;
   fireEvent(history, new Event('toggle'));
   expect(await screen.findByTestId('node-old')).toHaveTextContent('Updated history');
+});
+
+
+it('loads timeline only when opened, keeps Overview mounted and returns to the exact step', async () => {
+  vi.mocked(getFlowTimeline).mockResolvedValue({ flow_id: 'flow-1', server_time: '2026-10-01T12:00:00Z', nodes: [{
+    node_id: 'id-story-a', state: 'passed', attempts: 2, started_at: '2026-10-01T10:00:00Z', finished_at: '2026-10-01T11:00:00Z', transitions: [], transitions_truncated: false,
+  }], total: 1, limit: 100, offset: 0 });
+  renderGraph();
+  const original = await screen.findByTestId('node-story-a');
+  expect(getFlowTimeline).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('tab', { name: 'Timeline' }));
+  expect(await screen.findByTestId('timeline-id-story-a')).toHaveTextContent('1h 0m');
+  expect(original).not.toBeVisible();
+  fireEvent.click(within(screen.getByTestId('timeline-id-story-a')).getByRole('button', { name: 'Story A' }));
+  expect(original).toBeVisible();
+  expect(original).toHaveFocus();
+  expect(screen.getByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true');
+});
+
+it('reports a completed delivery without leading with enablement controls', async () => {
+  mockGetFlowGraph.mockResolvedValue(makeGraph({ nodes: [makeNode({ state: 'passed' })] }));
+  renderGraph();
+  expect(await screen.findByTestId('flow-status')).toHaveTextContent('Complete');
+  expect(screen.queryByText('Execution: Enabled')).not.toBeInTheDocument();
+  expect(screen.getByRole('tab', { name: 'Settings' })).toBeVisible();
+});
+
+
+it('keeps accepted gates available in the Evidence view', async () => {
+  mockGetFlowGraph.mockResolvedValue(makeGraph({ nodes: [makeNode({ kind: 'gate', state: 'passed', title: 'Final acceptance' })] }));
+  renderGraph();
+  fireEvent.click(await screen.findByRole('tab', { name: 'Evidence', exact: true }));
+  const panel = screen.getByRole('tabpanel', { name: 'Evidence' });
+  expect(within(panel).getByRole('button', { name: 'Final acceptance' })).toBeVisible();
+  expect(within(panel).getByText('Acceptance: Accepted')).toBeVisible();
 });

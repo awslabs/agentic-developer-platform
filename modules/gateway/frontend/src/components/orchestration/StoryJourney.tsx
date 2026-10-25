@@ -91,7 +91,8 @@ export function StoryJourney({ node, execution }: { node: GraphNode; execution?:
   return (
     <div className="mt-2" data-testid={`story-journey-${node.node_ref}`}>
       <p className="text-sm font-medium text-blue-700 dark:text-blue-300" data-testid={`node-stage-${node.node_ref}`}>
-        {progress?.blocker === 'budget_exhausted' ? `${stageLabels[progress.stage] ?? words(progress.stage)} blocked by budget` : progress ? stageLabels[progress.stage] ?? words(progress.stage) : headline}
+        {progress && <span className="text-xs font-normal">Current stage: </span>}
+        <span>{progress?.blocker === 'budget_exhausted' ? `${stageLabels[progress.stage] ?? words(progress.stage)} blocked by budget` : progress ? stageLabels[progress.stage] ?? words(progress.stage) : headline}</span>
       </p>
       {progress && <DeliveryDiagnosis progress={progress} />}
       {node.executor?.role === 'operate' && node.run_id && <Link to={`/activity?id=${encodeURIComponent(node.run_id)}`} className="mt-2 inline-block text-xs text-blue-600 underline dark:text-blue-400">View operations run</Link>}
