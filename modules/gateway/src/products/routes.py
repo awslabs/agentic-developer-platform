@@ -1075,22 +1075,35 @@ async def list_products(
         query = query.where(or_(Product.created_at > created_at, and_(Product.created_at == created_at, Product.id > product_id)))
     products = (await db.scalars(query.order_by(Product.created_at, Product.id).limit(limit + 1))).all()
     visible = products[:limit]
-    project_ids = (
+    scope_rows = (
         (
             await db.execute(
-                select(ProductProjectBinding.product_id, ProductProjectBinding.project_id).where(
+                select(ProductProjectBinding.product_id, Project.id, Project.name)
+                .join(Project, (Project.tenant_id == ProductProjectBinding.tenant_id) & (Project.id == ProductProjectBinding.project_id))
+                .where(
                     ProductProjectBinding.tenant_id == actor.org_id,
                     ProductProjectBinding.product_id.in_([product.id for product in visible]),
                     ProductProjectBinding.valid_to.is_(None),
                 )
+                .order_by(Project.name, Project.id)
             )
         ).all()
         if visible
         else []
     )
-    by_product: dict[str, list[str]] = {product.id: [] for product in visible}
-    for product_id, project_id in project_ids:
-        by_product[product_id].append(project_id)
+    by_product: dict[str, list[dict]] = {product.id: [] for product in visible}
+    for product_id, project_id, name in scope_rows:
+        by_product[product_id].append({"id": project_id, "name": name})
+    teams = (
+        (
+            await db.scalars(
+                select(Team).where(Team.org_id == actor.org_id, Team.id.in_([product.team_id for product in visible if product.team_id]))
+            )
+        ).all()
+        if visible
+        else []
+    )
+    team_names = {team.id: {"id": team.id, "name": team.name} for team in teams}
     next_cursor = None
     if len(products) > limit:
         last = visible[-1]
@@ -1104,7 +1117,9 @@ async def list_products(
                 "name": product.name,
                 "revision": product.revision,
                 "lifecycle_status": product.lifecycle_status,
-                "project_ids": by_product[product.id],
+                "project_ids": [scope["id"] for scope in by_product[product.id]],
+                "projects": by_product[product.id],
+                "team": team_names.get(product.team_id),
             }
             for product in visible
         ],
@@ -1126,6 +1141,23 @@ class BindProject(BaseModel):
         elif self.project_id is None or self.name is not None:
             raise ValueError("Selecting a Project requires its ID and no new name")
         return self
+
+
+@router.get("/{product_id}/projects/{project_id}/people", operation_id="getProductPeople", dependencies=[Depends(require_profile_admission)])
+async def get_product_people(
+    product_id: str,
+    project_id: str,
+    response: Response,
+    offset: int = Query(default=0, ge=0),
+    limit: int = Query(default=50, ge=1, le=100),
+    db: AsyncSession = Depends(get_db),
+    actor: TokenContext = Depends(get_current_user),
+):
+    from src.products.people import product_people
+
+    member, product, _ = await scoped_product(db, actor, product_id, project_id)
+    response.headers["Cache-Control"] = "no-store"
+    return await product_people(db, actor, member, product, offset=offset, limit=limit)
 
 
 async def binding_owner(db: AsyncSession, actor: TokenContext, product_id: str, project_id: str):

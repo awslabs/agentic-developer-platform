@@ -16,6 +16,7 @@ import pytest
 
 from modules.gateway.tests.products.product_resume import assert_resume
 from tests.e2e.chat.helpers import inject_tokens_and_navigate
+from tests.e2e.new_ui.product_navigation import open_product_section, product_session_status
 from tests.e2e.new_ui.product_session_recovery import SessionRecovery
 from tests.e2e.new_ui.product_release import check_served_assets
 
@@ -176,30 +177,33 @@ def exercise_resume(page, base_url, deployed_features, product_resume_fixture, p
         assert_resume(first, started, first, product_id=fixture["product_id"], project_id=fixture["project_id"])
     inject_tokens_and_navigate(page, fixture["owner"], path=route)
     if cli_first:
+        page.get_by_role("button", name="Context & services", exact=True).click()
         peer_section = page.get_by_role("region", name="Context and Services")
         for peer, name in (("context", "Product Context"), ("l5", "L5 services")):
             expect(peer_section.get_by_role("heading", name=f"{name}: unavailable")).to_be_visible()
             expect(peer_section).to_contain_text(availability[peer]["message"])
+    open_product_section(page, "Financials")
     expect(page.get_by_role("button", name="Start or resume onboarding")).to_be_visible()
     page.get_by_role("button", name="Start or resume onboarding").click()
-    expect(page.get_by_role("status")).to_contain_text("Session ")
+    expect(product_session_status(page)).to_contain_text("Session ")
     if not cli_first:
-        session_id = re.search(r"Session ([^ ]+) · Revision", page.get_by_role("status").inner_text()).group(1)
+        session_id = re.search(r"Session ([^ ]+) · Revision", product_session_status(page).inner_text()).group(1)
         first = read_session(product_resume_provider, base_url, fixture, session_id)
     else:
         session_id = started["id"]
-    expect(page.get_by_role("status")).to_contain_text(f"Session {session_id} · Revision {first['revision']}")
+    expect(product_session_status(page)).to_contain_text(f"Session {session_id} · Revision {first['revision']}")
     if not cli_first:
         resumed = installed_cli(binary, checksums, fixture["owner"], base_url,
                                 ["resume", *scope, "--session", session_id], record=fixture["evidence_record"])
         assert_resume(first, resumed, read_session(product_resume_provider, base_url, fixture, session_id),
                       product_id=fixture["product_id"], project_id=fixture["project_id"])
     page.reload(wait_until="domcontentloaded")
-    expect(page.get_by_role("status")).to_contain_text(f"Session {session_id} · Revision {first['revision']}")
+    expect(product_session_status(page)).to_contain_text(f"Session {session_id} · Revision {first['revision']}")
     assert_resume(first, read_session(product_resume_provider, base_url, fixture, session_id),
                   read_session(product_resume_provider, base_url, fixture, session_id),
                   product_id=fixture["product_id"], project_id=fixture["project_id"])
     if cli_first:
+        page.get_by_role("button", name="Context & services", exact=True).click()
         peer_section = page.get_by_role("region", name="Context and Services")
         for peer, name in (("context", "Product Context"), ("l5", "L5 services")):
             expect(peer_section.get_by_role("heading", name=f"{name}: unavailable")).to_be_visible()
@@ -207,6 +211,7 @@ def exercise_resume(page, base_url, deployed_features, product_resume_fixture, p
         before = read_profile(product_resume_provider, base_url, fixture)
         assert assert_deferred_profile(before, fixture) == availability
         purpose = before["product"]["purpose"] + " after unavailable peer resume"
+        open_product_section(page)
         page.get_by_label("Purpose").fill(purpose)
         page.get_by_role("button", name="Save changes").click()
         expect(page.get_by_text(f"Saved revision {before['revision'] + 1}")).to_be_visible()
@@ -217,7 +222,7 @@ def exercise_resume(page, base_url, deployed_features, product_resume_fixture, p
         page.reload(wait_until="domcontentloaded")
         expect(page.get_by_label("Purpose")).to_have_value(purpose)
         final = read_session(product_resume_provider, base_url, fixture, session_id)
-        expect(page.get_by_role("status")).to_contain_text(f"Session {session_id} · Revision {final['revision']}")
+        expect(product_session_status(page)).to_contain_text(f"Session {session_id} · Revision {final['revision']}")
         assert final["id"] == first["id"] and final["resume_path"] == first["resume_path"]
         assert final["operation_ids"] == []
         return {"started": started, "first": first, "final": final, "before": before, "after": after}
@@ -285,12 +290,13 @@ def test_progress_math(page, base_url, deployed_features, product_resume_fixture
     binary = os.environ["PRODUCT_RESUME_CLI_PATH"]
     checksums = json.loads(os.environ["PRODUCT_RESUME_CLI_HASHES"])
     inject_tokens_and_navigate(page, fixture["owner"], path=route)
+    open_product_section(page, "Financials")
     page.get_by_role("button", name="Start or resume onboarding").click()
-    expect(page.get_by_role("status")).to_contain_text("Session ")
-    session_id = re.search(r"Session ([^ ]+) · Revision", page.get_by_role("status").inner_text()).group(1)
+    expect(product_session_status(page)).to_contain_text("Session ")
+    session_id = re.search(r"Session ([^ ]+) · Revision", product_session_status(page).inner_text()).group(1)
     initial = read_session(product_resume_provider, base_url, fixture, session_id)
     assert_progress(initial, read_profile(product_resume_provider, base_url, fixture), "initial")
-    assert "2/2 checks · 100%" in page.get_by_role("status").inner_text()
+    assert "2/2 checks · 100%" in product_session_status(page).inner_text()
 
     selected = installed_cli(binary, checksums, fixture["owner"], base_url,
         ["step", *scope, "--session", session_id, "--section", "financials", "--revision", str(initial["revision"]),
@@ -300,9 +306,9 @@ def test_progress_math(page, base_url, deployed_features, product_resume_fixture
     assert_resume(selected, selected_read, selected_read, product_id=fixture["product_id"], project_id=fixture["project_id"])
     assert_progress(selected_read, read_profile(product_resume_provider, base_url, fixture), "selected")
     page.reload(wait_until="domcontentloaded")
-    expect(page.get_by_role("status")).to_contain_text(f"Session {session_id} · Revision {selected['revision']}")
+    expect(product_session_status(page)).to_contain_text(f"Session {session_id} · Revision {selected['revision']}")
     page.get_by_role("button", name="Financials Later").click()
-    expect(page.get_by_role("status")).to_contain_text("2/3 checks · 66%")
+    expect(product_session_status(page)).to_contain_text("2/3 checks · 66%")
     later = read_session(product_resume_provider, base_url, fixture, session_id)
     assert_progress(later, read_profile(product_resume_provider, base_url, fixture), "later")
     cli_later = installed_cli(binary, checksums, fixture["owner"], base_url,
@@ -319,8 +325,8 @@ def test_progress_math(page, base_url, deployed_features, product_resume_fixture
                   product_id=fixture["product_id"], project_id=fixture["project_id"])
     assert_progress(excluded_read, read_profile(product_resume_provider, base_url, fixture), "not_applicable")
     page.reload(wait_until="domcontentloaded")
-    expect(page.get_by_role("status")).to_contain_text(f"Session {session_id} · Revision {not_applicable['revision']}")
-    expect(page.get_by_role("status")).to_contain_text("2/2 checks · 100%")
+    expect(product_session_status(page)).to_contain_text(f"Session {session_id} · Revision {not_applicable['revision']}")
+    expect(product_session_status(page)).to_contain_text("2/2 checks · 100%")
 
 
 @pytest.mark.preview_on
@@ -350,9 +356,10 @@ def test_resume_recovery(page, base_url, deployed_features, product_resume_fixtu
         return read_session(product_resume_provider, base_url, fixture, session_id)
 
     inject_tokens_and_navigate(page, fixture["owner"], path=route)
+    open_product_section(page, "Financials")
     page.get_by_role("button", name="Start or resume onboarding").click()
-    expect(page.get_by_role("status")).to_contain_text("Session ")
-    session_id = re.search(r"Session ([^ ]+) · Revision", page.get_by_role("status").inner_text()).group(1)
+    expect(product_session_status(page)).to_contain_text("Session ")
+    session_id = re.search(r"Session ([^ ]+) · Revision", product_session_status(page).inner_text()).group(1)
     initial = session(session_id)
     selected = installed_cli(binary, checksums, fixture["owner"], base_url,
         ["step", *scope, "--session", session_id, "--section", "financials", "--revision", str(initial["revision"]),
@@ -360,7 +367,7 @@ def test_resume_recovery(page, base_url, deployed_features, product_resume_fixtu
         input_body={"action": "save", "configuration": {"financials": {}}}, record=fixture["evidence_record"])
     assert_progress(session(session_id), read_profile(product_resume_provider, base_url, fixture), "selected")
     page.reload(wait_until="domcontentloaded")
-    expect(page.get_by_role("status")).to_contain_text(f"Session {session_id} · Revision {selected['revision']}")
+    expect(product_session_status(page)).to_contain_text(f"Session {session_id} · Revision {selected['revision']}")
 
     recovery = SessionRecovery(fixture, session, changes)
     intercepted = []
@@ -399,4 +406,4 @@ def test_resume_recovery(page, base_url, deployed_features, product_resume_fixtu
     resumed = installed_cli(binary, checksums, fixture["owner"], base_url,
                             ["resume", *scope, "--session", session_id], record=fixture["evidence_record"])
     assert_resume(current, resumed, session(session_id), product_id=fixture["product_id"], project_id=fixture["project_id"])
-    expect(page.get_by_role("status")).to_contain_text(f"Session {session_id} · Revision {result['revision']}")
+    expect(product_session_status(page)).to_contain_text(f"Session {session_id} · Revision {result['revision']}")

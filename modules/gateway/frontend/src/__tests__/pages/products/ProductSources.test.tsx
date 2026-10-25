@@ -61,7 +61,7 @@ describe('Product sources', () => {
     ] }] });
     renderPicker();
     fireEvent.click(await screen.findByRole('button', { name: /Inspect Existing GitHub/ }));
-    expect(await screen.findByText('repository: existing · 35')).toBeInTheDocument();
+    expect(await screen.findByText('repository: existing')).toBeInTheDocument();
     expect(screen.queryByLabelText(/repository id|account id/i)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Select repository' }));
     await waitFor(() => expect(bindProductSource).toHaveBeenCalledWith('product-1', 'project-1', 1, {
@@ -92,10 +92,10 @@ describe('Product sources', () => {
     expect(screen.queryByText(/Pipeline selection unavailable/)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'More connections' }));
     fireEvent.click(await screen.findByRole('button', { name: /Inspect Existing GitHub/ }));
-    expect(await screen.findByText('repository: first · 101')).toBeInTheDocument();
+    expect(await screen.findByText('repository: first')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'More resources' }));
-    expect(await screen.findByText('repository: second · 102')).toBeInTheDocument();
-    expect(screen.getByText('repository: first · 101')).toBeInTheDocument();
+    expect(await screen.findByText('repository: second')).toBeInTheDocument();
+    expect(screen.getByText('repository: first')).toBeInTheDocument();
     expect(inspectProductSource).toHaveBeenCalledWith('product-1', 'project-1', nextConnection.connection_ref, '2');
   });
 
@@ -126,8 +126,8 @@ describe('Product sources', () => {
     expect(await screen.findByText(/Source access changed/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /Inspect Existing GitHub/ }));
     fireEvent.click(await screen.findByRole('button', { name: 'More resources' }));
-    expect(await screen.findByText('repository: second · 36')).toBeInTheDocument();
-    expect(screen.getAllByText('repository: first · 35')).toHaveLength(1);
+    expect(await screen.findByText('repository: second')).toBeInTheDocument();
+    expect(screen.getAllByText('repository: first')).toHaveLength(1);
     expect(inspectProductSource).toHaveBeenLastCalledWith('product-1', 'project-1', github.connection_ref, '2');
     fireEvent.click(screen.getByRole('button', { name: 'Refresh sources' }));
     expect(await screen.findByText('repository: 35 · unlinked')).toBeInTheDocument();

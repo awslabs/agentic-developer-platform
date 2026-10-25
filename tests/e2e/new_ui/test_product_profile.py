@@ -10,6 +10,7 @@ from uuid import uuid4
 import pytest
 
 from tests.e2e.chat.helpers import inject_tokens_and_navigate
+from tests.e2e.new_ui.product_navigation import open_product_section
 from tests.e2e.new_ui.product_release import check_served_assets, capture_product_viewports, private_capture_directory
 from tests.e2e.new_ui.product_recovery import ProductRun, dispatch_owned_product
 
@@ -83,6 +84,7 @@ def test_product_full_journey(page, base_url, deployed_features, product_resume_
             page.set_viewport_size({"width": width, "height": 900})
             inject_tokens_and_navigate(page, owner, path=path)
             expect(page.get_by_role("heading", name=name)).to_be_visible()
+            open_product_section(page)
             expect(page.get_by_label("Name")).to_have_value(name)
             expect(page.get_by_label("Purpose")).to_have_value(purpose)
             expect(page.get_by_label("Intended users")).to_have_value(users[0])
@@ -159,6 +161,7 @@ def test_v11_release_regressions(page, base_url, deployed_features, product_resu
         inject_tokens_and_navigate(page, owner, path=path)
         expect(page.get_by_role("heading", name=name)).to_be_visible()
         drafted_purpose = purpose + " from V11 browser"
+        open_product_section(page)
         page.get_by_label("Purpose").fill(drafted_purpose)
         other_purpose = purpose + " from another client"
         other = patch_product(request, base_url, owner, path, baseline["revision"], other_purpose)
@@ -363,6 +366,7 @@ def test_product_conflict_denial(page, base_url, deployed_features, product_case
     inject_tokens_and_navigate(page, cognito_tokens, path=path)
     expect(page.get_by_role("heading", name=name)).to_be_visible()
     drafted_purpose = purpose + " from browser"
+    open_product_section(page)
     page.get_by_label("Purpose").fill(drafted_purpose)
     other_purpose = purpose + " from another client"
     other = patch_product(request, base_url, owner, path, profile["revision"], other_purpose)

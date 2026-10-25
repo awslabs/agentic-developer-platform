@@ -258,13 +258,13 @@ export default function ProductOnboarding({ productId, projectId, revision, user
     : [];
   const maturity = saved && ({ saved: 'Saved', getting_started: 'Getting Started', advanced: 'Advanced', pro: 'Pro' }[saved.progress.maturity] ?? saved.progress.maturity);
   return <section aria-label="Product onboarding" className="space-y-3 rounded-lg border p-4">
-    <h2 className="text-xl font-semibold">Onboarding</h2>
+    <h2 className="text-xl font-semibold">Financials</h2><p>Plan costs and a target date when you are ready. You can come back to this later.</p>
     <button type="button" className="rounded bg-primary-600 px-4 py-2 text-white disabled:opacity-50" disabled={loading} onClick={() => void resume()}>
       {loading ? 'Checking saved session…' : 'Start or resume onboarding'}
     </button>
     {error && <p role="alert">{error}</p>}
     {saved && <div role="status">
-      <p>Session {saved.id} · Revision {saved.revision} · {saved.state}</p>
+      <details><summary>Saved session details</summary><p>Session {saved.id} · Revision {saved.revision} · {saved.state}</p></details>
       <p>{saved.progress.completed}/{saved.progress.applicable} checks · {saved.progress.percentage}% · {maturity}</p>
       <ul>{(['information', 'basic', 'advanced', 'financials'] as const).map((name) =>
         <li key={name}>{name}: {saved.steps[name]?.status ?? 'not_started'}</li>)}</ul>
@@ -296,7 +296,7 @@ export default function ProductOnboarding({ productId, projectId, revision, user
     </div>}
     {saved && profile && targetRevision && <form onSubmit={(event) => void saveFinancials(event)} aria-label="Financials" className="space-y-2">
       <h3>Financials · proposed plan</h3>
-      <p>Product: {profile.product.name} · Owner: {profile.project?.owner_user_id ?? profile.product.owner_ref.id}</p>
+      <p>Product: {profile.product.name}</p>
       <label>Name <input required value={allocation.name} onChange={(event) => setAllocation({ ...allocation, name: event.target.value })} /></label>
       <label>Amount <input required inputMode="decimal" value={allocation.amount} onChange={(event) => setAllocation({ ...allocation, amount: event.target.value })} /></label>
       <label>Currency <input required maxLength={3} value={allocation.currency} onChange={(event) => setAllocation({ ...allocation, currency: event.target.value })} /></label>

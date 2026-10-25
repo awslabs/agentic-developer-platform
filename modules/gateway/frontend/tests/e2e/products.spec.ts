@@ -32,6 +32,7 @@ async function installFixture(page: Page) {
     if (path === '/api/features') return respond({ features: { product_profile: true } });
     if (path === '/api/access/status') return respond({ status: 'registered' });
     if (path === '/api/auth/workspaces') return respond({ items: [{ org_id: 'tenant-a', name: 'Example organization' }] });
+    if (path.endsWith('/people')) return respond({ product_id: 'product-1', revision: 1, owner: { id: 'actor-a', name: 'Example owner', github_username: null }, team: null, members: [], next_offset: null, is_owner: true, permissions: { manage_team: false, manage_people: false, enroll_github: false } });
     if (path === '/api/v1/products' && method === 'POST') {
       const body = route.request().postDataJSON();
       const receipt = route.request().headers()['idempotency-key'];
@@ -86,6 +87,7 @@ test('ui_minimal_save: create from three fields, independently read and reload',
   });
   await page.reload();
   await expect(page.getByRole('heading', { name: 'Example Planner' })).toBeVisible();
+  await page.getByText('CLI & saved details').click();
   await expect(page.getByText('Saved revision 1')).toBeVisible();
   expect(api.readCount()).toBeGreaterThan(1);
 });
@@ -172,6 +174,7 @@ test('optional_portfolio_ui: optional dated collections survive reload without c
   await expect(page.getByRole('heading', { name: 'Example Planner' })).toBeVisible();
   expect(api.profiles.get('product-1')?.revision).toBe(1);
   expect([...memberships.values()].flat()).toHaveLength(0);
+  await page.getByRole('button', { name: 'Profile setup', exact: true }).click();
   await page.getByText('Organization and Portfolios').click();
   const organization = page.getByRole('region', { name: 'Portfolio organization' });
   await expect(organization.getByText('No visible Portfolio memberships for this Product.')).toBeVisible();
@@ -185,6 +188,7 @@ test('optional_portfolio_ui: optional dated collections survive reload without c
       product_ref: { record_id: 'product-1', project_id: 'project-1', record_revision: '1' } });
   }
   await page.reload();
+  await page.getByRole('button', { name: 'Profile setup', exact: true }).click();
   await page.getByText('Organization and Portfolios').click();
   await expect(organization.getByText('Commerce: 2020-01-01 to ongoing')).toBeVisible();
   await expect(organization.getByText('Shared services: 2020-01-01 to ongoing')).toBeVisible();
@@ -249,6 +253,8 @@ test('initiative_selection_ui: choose existing Initiative and view only this Pro
   await page.getByRole('textbox', { name: 'Purpose' }).fill('Coordinate small releases');
   await page.getByRole('textbox', { name: 'Intended users' }).fill('Maintainers');
   await page.getByRole('button', { name: 'Save product' }).click();
+  await page.getByRole('button', { name: 'Profile setup', exact: true }).click();
+  await page.getByRole('button', { name: /Financials/ }).click();
   await page.getByRole('button', { name: 'Start or resume onboarding' }).click();
   const form = page.getByRole('form', { name: 'Financials' });
   await expect(form.getByRole('option', { name: 'Improve signup' })).toBeAttached();
@@ -327,6 +333,7 @@ test('catalog_ui_failure_states: optional coverage fails safely while Product ed
   await page.getByRole('textbox', { name: 'Intended users' }).fill('Maintainers');
   await page.getByRole('button', { name: 'Save product' }).click();
   await expect(page.getByRole('heading', { name: 'Catalog Fallback' })).toBeVisible();
+  await page.getByRole('button', { name: 'Profile setup', exact: true }).click();
   await page.getByText('Organization and Portfolios').click();
   const organization = page.getByRole('region', { name: 'Portfolio organization' });
   await expect(organization.getByRole('alert')).toContainText('Portfolio coverage unavailable');
@@ -363,3 +370,58 @@ test('catalog_ui_failure_states: optional coverage fails safely while Product ed
   expect(api.profiles.get('product-1')?.revision).toBe(2);
   expect(api.readCount()).toBeGreaterThan(1);
 });
+
+for (const width of [390, 1440]) {
+  test(`workspace_people at ${width}px: product team and GitHub member are visible and editable`, async ({ page }, testInfo) => {
+    const api = await installFixture(page);
+    api.profiles.set('product-1', { tenant_id: 'tenant-a', configuration: {}, product_id: 'product-1', project_id: 'project-1', revision: 1,
+      product: { name: 'Example Planner', purpose: 'Help teams coordinate small releases.', intended_users: ['Maintainers'], owner_ref: { kind: 'user', id: 'actor-a' } } });
+    let team = { id: 'platform', name: 'Platform team' };
+    let githubMember = '';
+    let revision = 1;
+    await page.route('**/api/v1/products/product-1/projects/project-1/people*', route => route.fulfill({ json: {
+      product_id: 'product-1', revision, owner: { id: 'actor-a', name: 'Maya Chen', github_username: 'maya' },
+      team, members: [{ id: 'actor-a', name: 'Maya Chen', github_username: 'maya' }, ...(githubMember ? [{ id: 'new-person', name: 'New member', github_username: githubMember }] : [])],
+      next_offset: null, is_owner: true, permissions: { manage_team: true, manage_people: true, enroll_github: true },
+    } }));
+    await page.route('**/api/admin/organizations/tenant-a/teams*', route => route.fulfill({ json: { items: [team, { id: 'design', name: 'Design team' }], has_more: false } }));
+    await page.route('**/api/admin/organizations/tenant-a/users*', route => route.fulfill({ json: { items: [{ id: 'actor-a', name: 'Maya Chen', email: 'maya@example.test', github_username: 'maya' }], has_more: false } }));
+    await page.route('**/api/admin/identity/organizations/tenant-a/github-members', route => {
+      const body = route.request().postDataJSON();
+      expect(body).toEqual({ github_username: 'octocat', team_id: 'design', role: 'member' });
+      githubMember = body.github_username;
+      return route.fulfill({ json: { id: 'new-person', github_username: githubMember } });
+    });
+    await page.route('**/api/v1/products/product-1/projects/project-1', route => {
+      if (route.request().method() !== 'PATCH') return route.fallback();
+      expect(route.request().postDataJSON()).toEqual({ team_id: 'design' });
+      expect(route.request().headers()['if-profile-revision']).toBe('1');
+      team = { id: 'design', name: 'Design team' }; revision++;
+      return route.fulfill({ json: { ...api.profiles.get('product-1'), revision } });
+    });
+    await page.setViewportSize({ width, height: 1000 });
+    await page.goto('/products/product-1/projects/project-1');
+    const people = page.getByRole('region', { name: 'People and access' });
+    await expect(people.getByText('Platform team', { exact: true })).toBeVisible();
+    await expect(page.getByRole('textbox', { name: 'Purpose' })).toBeHidden();
+    await page.screenshot({ path: testInfo.outputPath(`workspace-${width}.png`), fullPage: true });
+    await people.getByRole('button', { name: 'Manage people' }).click();
+    await people.getByRole('combobox', { name: 'Product team', exact: true }).selectOption('design');
+    await people.getByRole('button', { name: 'Save people', exact: true }).click();
+    await expect(people.getByText('Design team', { exact: true })).toBeVisible();
+    await people.getByRole('button', { name: 'Manage people' }).click();
+    await people.getByRole('combobox', { name: 'Add using', exact: true }).selectOption('github');
+    await people.getByLabel('GitHub username', { exact: true }).fill('@octocat');
+    await people.getByRole('button', { name: 'Add to team' }).click();
+    await expect(people.getByText('New member (@octocat)')).toBeVisible();
+    await page.getByRole('button', { name: 'Profile setup', exact: true }).click();
+    await expect(page.getByRole('textbox', { name: 'Purpose' })).toBeVisible();
+    await page.getByRole('textbox', { name: 'Purpose' }).fill('Unsaved purpose');
+    await page.getByRole('button', { name: 'Overview', exact: true }).click();
+    await page.getByRole('button', { name: 'Profile setup', exact: true }).click();
+    await expect(page.getByRole('textbox', { name: 'Purpose' })).toHaveValue('Unsaved purpose');
+    await page.screenshot({ path: testInfo.outputPath(`setup-${width}.png`), fullPage: true });
+    const dimensions = await page.evaluate(() => ({ viewport: window.innerWidth, content: document.documentElement.scrollWidth }));
+    expect(dimensions.content).toBeLessThanOrEqual(dimensions.viewport);
+  });
+}

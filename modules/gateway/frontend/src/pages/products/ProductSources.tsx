@@ -2,9 +2,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { bindProductSource, confirmRepository, getProduct, inspectProductPipelines, inspectProductSource, listProductSources, listSourceBindings, previewRepository, productReceipt, repositoryOptions, startOnboarding, type ProductSource, type RepositoryPlan, type SourceBinding, type SourceResource } from '@/services/products';
 
-type Props = { productId: string; projectId: string; onSaved: () => void };
+type Props = { productId: string; projectId: string; onSaved: () => void; section?: 'basic' | 'advanced' };
 
-export default function ProductSources({ productId, projectId, onSaved }: Props) {
+export default function ProductSources({ productId, projectId, onSaved, section }: Props) {
   const scope = `${productId}:${projectId}`;
   const scopeRef = useRef(scope);
   scopeRef.current = scope;
@@ -200,6 +200,7 @@ export default function ProductSources({ productId, projectId, onSaved }: Props)
     }
   }
 
+  const accepts = (kind: string) => !section || (section === 'basic' ? ['repository', 'tracker', 'document'] : ['environment', 'pipeline', 'support']).includes(kind);
   const hasAdapter = (kind: string) => sources.some((source) => source.capabilities.includes(kind));
 
   async function prepareRepository(source: ProductSource, resource: SourceResource) {
@@ -255,8 +256,8 @@ export default function ProductSources({ productId, projectId, onSaved }: Props)
   }
 
   return <section aria-label="Project sources" className="space-y-2 rounded-lg border p-4">
-    <h2 className="text-xl font-semibold">Existing Project sources</h2>
-    <p>Sources are read-only until you choose a discovered native ID. Product saving does not require a source.</p>
+    <h2 className="text-xl font-semibold">{section === 'basic' ? 'Connections' : section === 'advanced' ? 'Environments & delivery' : 'Existing Project sources'}</h2>
+    <p>Choose from your organization’s connected tools. You can save your product and connect tools later.</p>
     {coverage === 'loading' && <p role="status">Checking authorized connections…</p>}
     {coverage === 'unavailable' && <p role="alert">Sources unavailable. Retry or check your connections; Product saving remains available.</p>}
     {coverage === 'ready' && !sources.length && !nextCursor && <p>No connected sources yet. <Link to="/settings/connections">Connect a source</Link> or <Link to="/settings/credentials/aws/connect">verify an AWS connection</Link>.</p>}
@@ -265,14 +266,14 @@ export default function ProductSources({ productId, projectId, onSaved }: Props)
     </div>)}
     {coverage === 'ready' && nextCursor && <button type="button" disabled={busy} onClick={() => void moreConnections()}>More connections</button>}
     {coverage === 'ready' && nextCursor && <p>Other connections may have additional adapters; load them to check coverage.</p>}
-    {coverage === 'ready' && !nextCursor && !hasAdapter('pipeline') && <p>Pipeline selection unavailable: connect a supported existing pipeline adapter when available. No pipeline will be created.</p>}
-    {coverage === 'ready' && !nextCursor && !hasAdapter('support') && <p>Support selection unavailable: connect a supported existing support adapter when available.</p>}
+    {section !== 'basic' && coverage === 'ready' && !nextCursor && !hasAdapter('pipeline') && <p>Pipeline selection unavailable: connect a supported existing pipeline adapter when available. No pipeline will be created.</p>}
+    {section !== 'basic' && coverage === 'ready' && !nextCursor && !hasAdapter('support') && <p>Support selection unavailable: connect a supported existing support adapter when available.</p>}
     {selected && <div aria-label="Source coverage">
       <p>{selected.label} · {selected.provider} · {selected.coverage} coverage · {selected.health}</p>
       {selected.coverage === 'partial' && <p>Only listed native IDs are covered. Verify other regions or add a supported adapter before selecting them.</p>}
       {(selected.coverage === 'unavailable' || selected.coverage === 'denied') && <p role="alert">Connection metadata unavailable. Verify or reconnect before selecting; Product saving remains available.</p>}
-      {selected.resources?.map((resource) => <div key={`${resource.kind}:${resource.namespace}:${resource.native_id}:${resource.source_revision}`}>
-        <p>{resource.kind}: {resource.name} · {resource.native_id}</p>
+      {selected.resources?.filter(resource => accepts(resource.kind) || (section === 'advanced' && resource.kind === 'repository')).map((resource) => <div key={`${resource.kind}:${resource.namespace}:${resource.native_id}:${resource.source_revision}`}>
+        <p>{resource.kind}: {resource.name}</p><details><summary>Source identity</summary><p>{resource.native_id}</p></details>
         {resource.verified_environment && <p>Verified account {resource.verified_environment.account_id} · role {resource.verified_environment.role_ref} · regions {resource.verified_environment.regions.join(', ')}</p>}
         {resource.kind === 'environment' && <>
           <label>Environment name <input value={environmentName} onChange={(event) => setEnvironmentName(event.target.value)} /></label>
@@ -280,10 +281,10 @@ export default function ProductSources({ productId, projectId, onSaved }: Props)
             {(['development', 'test', 'staging', 'production', 'other'] as const).map((kind) => <option key={kind} value={kind}>{kind}</option>)}
           </select></label>
         </>}
-        <button type="button" disabled={busy || (resource.kind === 'environment' && !environmentName.trim())} onClick={() => void choose(selected, resource)}>Select {resource.kind}</button>
+        {accepts(resource.kind) && <button type="button" disabled={busy || (resource.kind === 'environment' && !environmentName.trim())} onClick={() => void choose(selected, resource)}>Select {resource.kind}</button>}
         {resource.kind === 'repository' && selected.connection_ref.kind === 'github_installation' &&
           <button type="button" disabled={busy} onClick={() => void inspectPipelines(resource)}>Inspect existing pipelines</button>}
-        {resource.kind === 'repository' && selected.connection_ref.kind === 'github_installation' &&
+        {section !== 'advanced' && resource.kind === 'repository' && selected.connection_ref.kind === 'github_installation' &&
           <button type="button" disabled={busy || !repositoryName.trim()} onClick={() => void prepareRepository(selected, resource)}>Preview creation from this template</button>}
       </div>)}
       {selected.resource_cursor && <button type="button" disabled={busy} onClick={() => void moreResources()}>More resources</button>}
@@ -297,7 +298,7 @@ export default function ProductSources({ productId, projectId, onSaved }: Props)
       </div>)}
       {pipelineSelection.source.resource_cursor && <button type="button" disabled={busy} onClick={() => void morePipelines()}>More pipelines</button>}
     </div>}
-    {selected?.connection_ref.kind === 'github_installation' && <div>
+    {section !== 'advanced' && selected?.connection_ref.kind === 'github_installation' && <div>
       <label>New repository name <input value={repositoryName} onChange={(event) => { setRepositoryName(event.target.value); setRepositoryPreview(null); }} /></label>
       <label>Visibility <select value={repositoryVisibility} onChange={(event) => { setRepositoryVisibility(event.target.value as typeof repositoryVisibility); setRepositoryPreview(null); }}>
         <option value="private">Private</option><option value="public">Public</option><option value="internal">Internal</option>

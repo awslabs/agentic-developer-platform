@@ -6,6 +6,7 @@ from urllib.parse import quote, urlsplit
 import pytest
 
 from tests.e2e.chat.helpers import inject_tokens_and_navigate
+from tests.e2e.new_ui.product_navigation import open_product_section
 from tests.e2e.new_ui.product_release import check_served_assets
 from tests.e2e.product_onboarding.product_catalog_fixture import load_membership_fixture
 
@@ -86,6 +87,7 @@ def test_catalog_membership(page, base_url, deployed_features, product_catalog_p
     page.on("response", capture)
     inject_tokens_and_navigate(page, owner, path=product_path)
     expect(page.get_by_role("heading", name=fixture["product_name"])).to_be_visible()
+    open_product_section(page)
     page.get_by_text("Organization and Portfolios").click()
     expect(page.get_by_role("region", name="Portfolio organization")).to_be_visible()
     for portfolio in fixture["portfolios"]:

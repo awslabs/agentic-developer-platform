@@ -202,7 +202,7 @@ def main():
     require(len({operation[2] for operation in OPERATIONS}) == len(OPERATIONS), "Duplicate operation ID")
     for method, path, operation_id, request, response, status, command, conditional in OPERATIONS:
         require(operation_id in api, f"Undocumented operation: {operation_id}")
-        if operation_id != "applyCallback":
+        if command and operation_id != "applyCallback":
             require(command.split(" --")[0] in experience, f"Missing client mapping: {command}")
         if method not in {"GET"} and operation_id != "applyCallback":
             parameters = spec["paths"][path][method.lower()]["parameters"]

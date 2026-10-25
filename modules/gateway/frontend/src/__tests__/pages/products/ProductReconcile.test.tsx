@@ -4,11 +4,12 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import ProductCreate from '@/pages/products/ProductCreate';
 import ProductOverview from '@/pages/products/ProductOverview';
-import { createProduct, getProduct, updateProduct, type ProductProfile } from '@/services/products';
+import { getProductPeople, createProduct, getProduct, updateProduct, type ProductProfile } from '@/services/products';
 
 vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ user: { id: 'actor-a', orgId: 'tenant-a' } }) }));
 vi.mock('@/services/products', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/services/products')>(),
+  getProductPeople: vi.fn(),
   createProduct: vi.fn(), getProduct: vi.fn(), updateProduct: vi.fn(),
 }));
 
@@ -16,11 +17,15 @@ const first: ProductProfile = { product_id: 'one', project_id: 'two', revision: 
   name: 'Planner', purpose: 'Old purpose', intended_users: ['Maintainers'], owner_ref: { kind: 'user', id: 'owner' },
 } };
 
-function renderPage(path: string) {
-  return render(<MemoryRouter initialEntries={[path]}><Routes>
+async function renderPage(path: string) {
+  const view = render(<MemoryRouter initialEntries={[path]}><Routes>
     <Route path="/products/new" element={<ProductCreate />} />
     <Route path="/products/:productId/projects/:projectId" element={<ProductOverview />} />
   </Routes></MemoryRouter>);
+  if (path.includes('/projects/')) {
+    await userEvent.click(await screen.findByRole('button', { name: 'Profile setup' }));
+  }
+  return view;
 }
 
 async function fillCreate() {
@@ -34,6 +39,7 @@ async function fillCreate() {
 describe('uncertain Product saves', () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    vi.mocked(getProductPeople).mockResolvedValue({ product_id: 'product-1', revision: 1, owner: { id: 'actor-a', name: 'Owner', github_username: null }, team: null, members: [], next_offset: null, is_owner: true, permissions: { manage_team: false, manage_people: false, enroll_github: false } });
     sessionStorage.clear();
   });
 
@@ -41,13 +47,13 @@ describe('uncertain Product saves', () => {
     const user = userEvent.setup();
     vi.mocked(createProduct).mockRejectedValueOnce(new TypeError('Response dropped')).mockResolvedValue(first);
     vi.mocked(getProduct).mockResolvedValue(first);
-    const page = renderPage('/products/new');
+    const page = await renderPage('/products/new');
     await fillCreate();
     expect(await screen.findByRole('alert')).toHaveTextContent(/couldn't confirm/i);
     expect(screen.getByRole('button', { name: 'Save product' })).toBeDisabled();
     const original = vi.mocked(createProduct).mock.calls[0];
     page.unmount();
-    renderPage('/products/new');
+    await renderPage('/products/new');
     expect(screen.getByRole('textbox', { name: 'Name' })).toHaveValue('Planner');
     await user.click(screen.getByRole('button', { name: 'Check save status' }));
     await waitFor(() => expect(createProduct).toHaveBeenCalledTimes(2));
@@ -59,7 +65,7 @@ describe('uncertain Product saves', () => {
     const user = userEvent.setup();
     vi.mocked(createProduct).mockResolvedValue(first);
     vi.mocked(getProduct).mockRejectedValueOnce(new TypeError('Read response dropped')).mockResolvedValue(first);
-    renderPage('/products/new');
+    await renderPage('/products/new');
     await fillCreate();
     expect(await screen.findByRole('alert')).toHaveTextContent(/couldn't confirm/i);
     await user.click(screen.getByRole('button', { name: 'Check save status' }));
@@ -73,7 +79,7 @@ describe('uncertain Product saves', () => {
     const updated: ProductProfile = { ...first, revision: 2, product: { ...first.product, purpose: 'My edit' } };
     vi.mocked(getProduct).mockResolvedValueOnce(first).mockResolvedValue(updated);
     vi.mocked(updateProduct).mockRejectedValueOnce(new TypeError('Response dropped')).mockResolvedValue(updated);
-    renderPage('/products/one/projects/two');
+    await renderPage('/products/one/projects/two');
     const field = await screen.findByRole('textbox', { name: 'Purpose' });
     await user.clear(field);
     await user.type(field, 'My edit');
@@ -92,7 +98,7 @@ describe('uncertain Product saves', () => {
     const user = userEvent.setup();
     vi.mocked(createProduct).mockRejectedValueOnce(new TypeError('Offline')).mockResolvedValue(first);
     vi.mocked(getProduct).mockResolvedValue(first);
-    const view = renderPage('/products/new');
+    const view = await renderPage('/products/new');
     await user.click(screen.getByRole('button', { name: 'Save product' }));
     expect(screen.getByRole('textbox', { name: 'Name' })).toHaveFocus();
     expect(screen.getByRole('alert')).toHaveTextContent('Check the highlighted fields');
@@ -105,7 +111,7 @@ describe('uncertain Product saves', () => {
     expect(screen.getByRole('textbox', { name: 'Purpose' })).toHaveValue('Old purpose');
     const original = vi.mocked(createProduct).mock.calls[0];
     view.unmount();
-    renderPage('/products/new');
+    await renderPage('/products/new');
     expect(screen.getByRole('textbox', { name: 'Name' })).toHaveValue('Planner');
     await user.click(screen.getByRole('button', { name: 'Check save status' }));
     expect(await screen.findByRole('heading', { name: 'Planner' })).toBeInTheDocument();

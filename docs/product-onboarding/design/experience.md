@@ -392,3 +392,21 @@ and a concurrent CLI edit. Product screens use ordinary messages and actions;
 request IDs and revision mechanics belong in the CLI/export or review controls.
 The conflict dialog shows the saved and edited values and requires an explicit
 choice; saving edits retains unrelated current values.
+
+
+### Workspace implementation: people and navigation
+
+Overview shows the product purpose, actions, saved progress and People & access.
+Profile setup groups Product information, Connections & people, Environments &
+delivery, and Financials. The current setup section survives a reload in the same
+signed-in session. Hidden sections retain unfinished edits. Context & services
+shows the reported unavailable state when integration is deferred. CLI commands
+and record identifiers are available under saved details.
+
+People & access uses `getProductPeople`. Organization administrators can choose a
+Product team and owner; platform administrators can also enroll a GitHub account.
+An existing ADP member can be added through the shared team membership API. The UI
+explains that adding a person affects other products shared with the team. It does
+not imply that a repository collaborator automatically receives Product access.
+The Product list shows the team and scope count, and the scope selector uses
+Project names. A single scope does not require a selector.

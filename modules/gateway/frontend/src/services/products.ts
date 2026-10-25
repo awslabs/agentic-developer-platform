@@ -66,6 +66,7 @@ export interface ProductProfile {
   product_id: string;
   project_id: string;
   revision: number;
+  progress?: { completed: number; applicable: number; percentage: number; maturity: string };
   peer_availability?: Record<'context' | 'l5', { status: 'unavailable'; reason: 'integration_deferred'; message: string }>;
   project?: { id: string; name: string; owner_user_id: string };
   tenant_id: string;
@@ -76,6 +77,9 @@ export interface ProductProfile {
     purpose: string;
     intended_users: string[];
     owner_ref: { kind: string; id: string };
+    team_id?: string;
+    lifecycle_status?: string;
+    starting_point?: 'idea' | 'existing_assets' | 'running_product';
   };
 }
 
@@ -84,7 +88,27 @@ export interface ProductSummary {
   name: string;
   revision: number;
   project_ids: string[];
+  projects?: { id: string; name: string }[];
+  lifecycle_status?: string;
+  team?: { id: string; name: string };
 }
+
+export interface ProductPerson { id: string; name: string; github_username: string | null }
+export interface ProductPeople {
+  product_id: string; revision: number; owner: ProductPerson;
+  team: { id: string; name: string } | null; members: ProductPerson[];
+  next_offset: number | null; is_owner: boolean;
+  permissions: { manage_team: boolean; manage_people: boolean; enroll_github: boolean };
+}
+
+export const getProductPeople = (productId: string, projectId: string, offset = 0) =>
+  apiClient.get<ProductPeople>(`/v1${productPath(productId, projectId)}/people?offset=${offset}`);
+
+export const updateProductPeople = (productId: string, projectId: string, revision: number,
+  patch: { team_id?: string | null; owner_user_id?: string }, receipt = productReceipt()) =>
+  apiClient.request<ProductProfile>(`/v1${productPath(productId, projectId)}`, {
+    method: 'PATCH', headers: { 'Idempotency-Key': receipt, 'If-Profile-Revision': String(revision) }, body: patch,
+  });
 
 export interface ProductPage {
   items: ProductSummary[];
@@ -97,12 +121,15 @@ export const productPath = (productId: string, projectId: string) =>
 export const listProducts = (cursor?: string) =>
   apiClient.get<ProductPage>(`/v1/products${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`);
 
-export async function listProductScopes(productId: string): Promise<string[]> {
+export async function listProductScopes(productId: string, onNames?: (names: Record<string, string>) => void): Promise<string[]> {
   let cursor: string | undefined;
   do {
     const page = await listProducts(cursor);
     const product = page.items.find((item) => item.id === productId);
-    if (product) return product.project_ids;
+    if (product) {
+      onNames?.(Object.fromEntries((product.projects ?? []).map(scope => [scope.id, scope.name])));
+      return product.project_ids;
+    }
     cursor = page.next_cursor ?? undefined;
   } while (cursor);
   return [];
