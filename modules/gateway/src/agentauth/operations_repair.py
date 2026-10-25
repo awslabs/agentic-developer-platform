@@ -243,7 +243,6 @@ async def repair_status(provider, pull_number, *, expected_head=None, required_c
         and pull.get("draft") is False
         and pull.get("mergeable") is True
         and pull.get("mergeable_state") == "clean"
-        and pull["base"]["sha"] == state["default_branch_head"]
         and head == state["branch_head"]
         and result["checks_verified"]
     )
@@ -273,19 +272,14 @@ async def repair_status(provider, pull_number, *, expected_head=None, required_c
     if pull.get("merged") is not True:
         if pull.get("mergeable") is not True or pull.get("mergeable_state") != "clean":
             blockers.append({"code": "branch_not_mergeable", "state": pull.get("mergeable_state")})
-        if pull["base"]["sha"] != state["default_branch_head"] or head != state["branch_head"]:
+        if head != state["branch_head"]:
             blockers.append({"code": "branch_changed"})
         if pull.get("draft") is not False or pull.get("state") != "open":
             blockers.append({"code": "pull_request_not_open_for_merge"})
     result["blockers"] = blockers[:100]
-    if (
-        result["checks_verified"]
-        and result["base"] != result["base_head"]
-        and head == state["branch_head"]
-        and blockers == [{"code": "branch_changed"}]
-    ):
+    if result["checks_verified"] and head == state["branch_head"] and blockers == [{"code": "branch_not_mergeable", "state": "behind"}]:
         result["next_action"] = (
-            "Call repair_merge with this observed head to request a checked branch refresh. "
+            "GitHub requires this branch to be updated. Call repair_merge with this observed head to request a checked branch refresh. "
             "The tool revalidates repair authority, paths and ancestry before updating. "
             "Then observe the new head and wait for its checks before merging. Waiting alone will not refresh this branch."
         )
@@ -390,30 +384,30 @@ async def check_workflow_authority(provider, paths, *, base, head):
 
 
 async def refresh_repair_base(provider, body, authorized, reauthorize, status):
-    """Let the agent's merge tool refresh its own tested PR, then wait for new CI.
+    """Refresh a tested PR only when GitHub requires an up-to-date branch.
 
-    A PR can retain its old base SHA after main advances. Republishing its title
-    and body does not refresh the branch. GitHub performs the ordinary branch
-    update; it must produce a newly checked head before a later merge call.
+    A clean, mergeable PR may retain an older base SHA. Moving main alone must
+    not restart CI indefinitely. An actual GitHub 'behind' prerequisite uses
+    the ordinary branch update and requires checks on the resulting new head.
     """
     if not (
         status["checks_verified"]
-        and status["base"] != status["base_head"]
-        and status["blockers"] == [{"code": "branch_changed"}]
+        and status["blockers"] == [{"code": "branch_not_mergeable", "state": "behind"}]
         and all(authorized.policy.permits(action) for action in (Action.OPERATE, Action.REPAIR, Action.MERGE))
     ):
         return None
     state = await provider.read_repository()
     if state["branch_head"] != body.expected_head or state["default_branch_head"] != status["base_head"]:
         raise ProviderConflictError("repair branch changed before refresh")
-    comparison = await provider._call("GET", f"/repos/{provider.repo}/compare/{status['base']}...{status['base_head']}")
-    if comparison.get("status") != "ahead" or comparison.get("merge_base_commit", {}).get("sha") != status["base"]:
-        return None
+    if status["base"] != status["base_head"]:
+        comparison = await provider._call("GET", f"/repos/{provider.repo}/compare/{status['base']}...{status['base_head']}")
+        if comparison.get("status") != "ahead" or comparison.get("merge_base_commit", {}).get("sha") != status["base"]:
+            return None
     paths = await repair_paths(provider, body.pull_number)
     if not paths:
         raise OperationRefusedError("repair diff is empty")
     check_paths(paths, authorized)
-    await check_workflow_authority(provider, paths, base=status["base"], head=status["head"])
+    await check_workflow_authority(provider, paths, base=status["base_head"], head=status["head"])
     await reauthorize()
     fresh = await repair_status(
         provider, body.pull_number, expected_head=body.expected_head, required_checks=authorized.policy.repair_required_checks
@@ -468,18 +462,18 @@ async def merge_repair(provider, body, authorized, reauthorize):
     if not paths:
         raise OperationRefusedError("repair diff is empty")
     check_paths(paths, authorized)
-    await check_workflow_authority(provider, paths, base=status["base"], head=status["head"])
+    await check_workflow_authority(provider, paths, base=status["base_head"], head=status["head"])
 
     async def checked():
         await reauthorize()
         fresh = await repair_status(provider, body.pull_number, expected_head=body.expected_head, required_checks=required_checks)
-        if not fresh["ready"] or fresh["base"] != status["base"]:
+        if not fresh["ready"] or any(fresh[key] != status[key] for key in ("base", "base_head")):
             raise ProviderConflictError("repair checks or base changed before merge")
         updated_paths = await repair_paths(provider, body.pull_number)
         if updated_paths != paths:
             raise ProviderConflictError("repair diff changed before merge")
         check_paths(updated_paths, authorized)
-        await check_workflow_authority(provider, updated_paths, base=fresh["base"], head=fresh["head"])
+        await check_workflow_authority(provider, updated_paths, base=fresh["base_head"], head=fresh["head"])
 
     # GitHub enforces branch protections too. There is no bypass/admin merge.
     return await provider.merge_pull_request(pull_number=body.pull_number, expected_head=body.expected_head, reauthorize=checked, method="merge")

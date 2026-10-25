@@ -76,6 +76,7 @@ async def test_operations_merges_after_checks_without_reviewer(provider_data):
 def advanced_main(provider_data):
     rec, pull, checks, files = provider_data
     main = "f" * 40
+    pull["mergeable_state"] = "behind"
     rec.overrides["GET /repos/acme/widgets/git/ref/heads/main"] = httpx.Response(200, json={"object": {"sha": main}})
     rec.overrides[f"GET /repos/acme/widgets/compare/{DEFAULT_HEAD}...{main}"] = httpx.Response(
         200, json={"status": "ahead", "merge_base_commit": {"sha": DEFAULT_HEAD}}
@@ -83,13 +84,45 @@ def advanced_main(provider_data):
     return rec, pull, checks, files, main
 
 
-async def test_agent_refreshes_own_branch_then_requires_new_head_checks(provider_data):
+async def test_clean_checked_repair_merges_when_main_advanced_without_restarting_ci(provider_data):
+    rec, pull, _, _, _ = advanced_main(provider_data)
+    pull["mergeable_state"] = "clean"
+    async with provider(rec) as gh:
+        observed = await repair_status(gh, 7, expected_head=HEAD, required_checks=["tests"])
+        assert observed["base"] != observed["base_head"]
+        assert observed["ready"] is True and observed["checks_verified"] is True
+        assert observed["blockers"] == [] and "next_action" not in observed
+        result = await merge_repair(gh, SimpleNamespace(pull_number=7, expected_head=HEAD), authorization(), Counter())
+    assert result == {"merged": True, "sha": "d" * 40}
+    assert [(path, body) for method, path, body in rec.requests if method == "PUT"] == [
+        ("/repos/acme/widgets/pulls/7/merge", {"sha": HEAD, "merge_method": "merge"})
+    ]
+
+
+async def test_clean_repair_rechecks_current_main_before_merging(provider_data):
+    rec, pull, _, _, _ = advanced_main(provider_data)
+    pull["mergeable_state"] = "clean"
+
+    async def moved():
+        rec.overrides["GET /repos/acme/widgets/git/ref/heads/main"] = httpx.Response(200, json={"object": {"sha": "a" * 40}})
+
+    async with provider(rec) as gh:
+        with pytest.raises(ProviderConflictError, match="before merge"):
+            await merge_repair(gh, SimpleNamespace(pull_number=7, expected_head=HEAD), authorization(), moved)
+    assert not any(method == "PUT" for method, _, _ in rec.requests)
+
+
+@pytest.mark.parametrize("current_base", [False, True])
+async def test_agent_refreshes_own_branch_then_requires_new_head_checks(provider_data, current_base):
     rec, pull, checks, _, main = advanced_main(provider_data)
+    if current_base:
+        pull["base"]["sha"] = main
     refreshed_head = "e" * 40
 
     def updated():
         rec.branch_head = pull["head"]["sha"] = refreshed_head
         pull["base"]["sha"] = main
+        pull["mergeable_state"] = "clean"
         checks["check_runs"] = [{"name": "tests", "head_sha": refreshed_head, "status": "queued", "conclusion": None}]
         return httpx.Response(202, json={"message": "Updating pull request branch"})
 
@@ -136,7 +169,7 @@ async def test_branch_refresh_preserves_repair_authority(provider_data, invalid)
         auth.policy.permits = lambda action: action.value != "repair"
 
     async with provider(rec) as gh:
-        if invalid in {"scope", "changed_head", "revoked"}:
+        if invalid in {"scope", "revoked"}:
             with pytest.raises((OperationRefusedError, ProviderConflictError)):
                 await merge_repair(
                     gh, SimpleNamespace(pull_number=7, expected_head=HEAD), auth, Counter(fail_after=0 if invalid == "revoked" else None)
@@ -192,7 +225,7 @@ async def test_agent_can_distinguish_failed_and_missing_required_checks(provider
 
 
 @pytest.mark.parametrize(
-    "failure", ["failure", "cancelled", "in_progress", "wrong_head", "no_checks", "required_missing", "protected", "base_moved", "branch_moved"]
+    "failure", ["failure", "cancelled", "in_progress", "wrong_head", "no_checks", "required_missing", "protected", "branch_moved"]
 )
 async def test_not_ready_never_merges(provider_data, failure):
     rec, pull, checks, _ = provider_data
@@ -210,8 +243,6 @@ async def test_not_ready_never_merges(provider_data, failure):
         pull["mergeable_state"] = "blocked"
     elif failure == "branch_moved":
         rec.branch_head = "e" * 40
-    else:
-        pull["base"]["sha"] = "e" * 40
     async with provider(rec) as gh:
         result = await merge_repair(gh, SimpleNamespace(pull_number=7, expected_head=HEAD), authorization(), Counter())
     assert result["merged"] is False
@@ -266,8 +297,13 @@ async def test_workflow_repair_refuses_expanded_authority(provider_data, updated
     assert not any(method == "PUT" for method, _, _ in rec.requests)
 
 
-async def test_scoped_workflow_repair_can_change_step_without_expanding_authority(provider_data):
+@pytest.mark.parametrize("main_advanced", [False, True])
+async def test_scoped_workflow_repair_can_change_step_without_expanding_authority(provider_data, main_advanced):
     rec, _, _, files = provider_data
+    current_main = DEFAULT_HEAD
+    if main_advanced:
+        rec, pull, _, files, current_main = advanced_main(provider_data)
+        pull["mergeable_state"] = "clean"
     files[:] = [{"filename": ".github/workflows/deploy.yml"}]
     original = "name: deploy\non: push\npermissions: {contents: read}\njobs: {deploy: {runs-on: self-hosted, steps: [{run: 'echo original'}]}}\n"
     updated = original.replace("echo original", "echo fixed")
@@ -283,6 +319,9 @@ async def test_scoped_workflow_repair_can_change_step_without_expanding_authorit
         result = await merge_repair(gh, SimpleNamespace(pull_number=7, expected_head=HEAD), authorization(), Counter())
     assert result == {"merged": True, "sha": "d" * 40}
     assert len([method for method, _, _ in rec.requests if method == "PUT"]) == 1
+    assert [path for method, path, _ in rec.requests if method == "GET" and "/contents/" in path] == [
+        f"/repos/acme/widgets/contents/.github/workflows/deploy.yml?ref={revision}" for revision in (current_main, HEAD, current_main, HEAD)
+    ]
 
 
 @pytest.mark.parametrize("expression", ["secrets.TOKEN", "secrets['TOKEN']", "secrets [ 'TOKEN' ]", "secrets . TOKEN", "SECRETS['TOKEN']", "secrets"])
