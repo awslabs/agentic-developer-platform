@@ -9,6 +9,114 @@
     "Instant": {"type": "string", "format": "date-time", "pattern": "Z$"},
     "HttpsUrl": {"type": "string", "format": "uri", "pattern": "^https://[^/@]+(?:/|$)", "maxLength": 2048},
     "Revision": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
+    "ProductPerson": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "github_username"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/Id"
+        },
+        "name": {
+          "type": "string"
+        },
+        "github_username": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "ProductPeople": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "product_id",
+        "revision",
+        "owner",
+        "team",
+        "members",
+        "next_offset",
+        "is_owner",
+        "permissions"
+      ],
+      "properties": {
+        "product_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "revision": {
+          "$ref": "#/$defs/Revision"
+        },
+        "owner": {
+          "$ref": "#/$defs/ProductPerson"
+        },
+        "team": {
+          "anyOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "id",
+                "name"
+              ],
+              "properties": {
+                "id": {
+                  "$ref": "#/$defs/Id"
+                },
+                "name": {
+                  "type": "string"
+                }
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "members": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ProductPerson"
+          }
+        },
+        "next_offset": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "is_owner": {
+          "type": "boolean"
+        },
+        "permissions": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "manage_team",
+            "manage_people",
+            "enroll_github"
+          ],
+          "properties": {
+            "manage_team": {
+              "type": "boolean"
+            },
+            "manage_people": {
+              "type": "boolean"
+            },
+            "enroll_github": {
+              "type": "boolean"
+            }
+          }
+        }
+      }
+    }
+,
     "PrincipalRef": {
       "type": "object", "additionalProperties": false, "required": ["kind", "id"],
       "properties": {"kind": {"enum": ["user", "team", "service"]}, "id": {"$ref": "#/$defs/Id"}}

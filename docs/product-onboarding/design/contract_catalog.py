@@ -9,6 +9,7 @@ HOME = Path(__file__).resolve().parent
 SCOPE = "/products/{product_id}/projects/{project_id}"
 SESSION = SCOPE + "/onboarding-sessions/{session_id}"
 OPERATIONS = [
+    ("GET", SCOPE + "/people", "getProductPeople", None, "ProductPeople", 200, None, False),
     ("GET", "/products", "listProducts", None, "ProductPage", 200, "product list", False),
     ("POST", "/products", "createProduct", "CreateProduct", "Profile", 201, "product create", False),
     ("GET", "/projects", "listProjects", None, "ProjectPage", 200, "product project list", False),
@@ -63,6 +64,11 @@ def generate():
                 {"name": "cursor", "in": "query", "schema": {"type": "string", "maxLength": 2048}},
                 {"name": "limit", "in": "query", "schema": {"type": "integer", "minimum": 1, "maximum": 100, "default": 50}},
             ])
+        if operation_id == "getProductPeople":
+            parameters.extend([
+                {"name": "offset", "in": "query", "schema": {"type": "integer", "minimum": 0, "default": 0}},
+                {"name": "limit", "in": "query", "schema": {"type": "integer", "minimum": 1, "maximum": 100, "default": 50}},
+            ])
         if operation_id == "listSources":
             parameters.extend([
                 {"name": "connection_id", "in": "query", "schema": schema("Id")},
@@ -86,7 +92,7 @@ def generate():
             responses["200"] = responses["201"]
         for code, description in {400: "Invalid syntax/cursor", 401: "Authentication required", 403: "Known resource; operation denied", 404: "Not found or scope not visible", 409: "Semantic conflict / idempotency mismatch / stale callback generation", 410: "Expired receipt or historical revision", 412: "Stale revision", 422: "Typed or semantic validation failure", 428: "Required precondition missing", 429: "Rate bound exceeded", 503: "Dependency unavailable; saved profile unaffected"}.items():
             responses[str(code)] = {"description": description, "content": {"application/json": {"schema": schema("Error")}}}
-        operation = {"operationId": operation_id, "summary": command, "x-cli-command": command, "parameters": parameters, "responses": responses}
+        operation = {"operationId": operation_id, "summary": command or operation_id, **({"x-cli-command": command} if command else {}), "parameters": parameters, "responses": responses}
         if request:
             operation["requestBody"] = {"required": True, "content": {"application/json": {"schema": schema(request)}}}
         if operation_id == "applyCallback":

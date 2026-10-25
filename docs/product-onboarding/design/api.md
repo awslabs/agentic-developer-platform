@@ -3,8 +3,9 @@
 **Proposed v1.** [openapi.json](openapi.json) is the route/method/schema authority;
 [schemas.json](schemas.json) owns strict request/response shapes;
 [examples.json](examples.json) supplies executable positive and negative cases.
-The OpenAPI catalog contains 26 operations, all mapped to CLI commands or the
-authenticated callback producer. UI and agent adapters call these operations,
+The OpenAPI catalog includes shared Product operations mapped to CLI commands,
+the authenticated callback producer, and the current-people read projection used
+by the workspace UI. UI and agent adapters call these operations,
 not direct SQL or a second workflow backend.
 
 ## Transport, scope and compatibility
@@ -338,3 +339,28 @@ create a Contribution or authorize access to other Products. Catalog lookup/CRUD
 membership mutation, pagination and physical storage contracts remain owned
 catalog/Context implementation work; the mockup's fictional selector and relationship
 explanation are not new Profile endpoints. See the [consistency review](consistency-review.md).
+
+
+## Current people and access
+
+`getProductPeople`: `GET P/people?offset=0&limit=50` returns `ProductPeople`.
+It uses the same current tenant, owner/team membership and active Project binding
+as a Product read. A foreign or revoked scope returns 404. Responses are
+`Cache-Control: no-store`; pagination is bounded to 100 members per read.
+
+The projection contains the named owner, selected ADP team, current human members,
+verified GitHub usernames, `is_owner`, and management permissions. It excludes
+shadow/service users and unproven or foreign-organization identity claims. GitHub
+labels follow the canonical primary identity ordering. Explicit membership rows
+supersede the legacy primary-team pointer, matching Product authorization.
+
+Team and owner changes reuse `updateProduct` with `team_id` / `owner_user_id`,
+`If-Profile-Revision` and `Idempotency-Key`. Team assignment requires `ORG_UPDATE`;
+owner changes require `USER_MANAGE`. Existing-person membership uses the existing
+organization team API without changing their primary team. New GitHub enrollment
+uses the existing platform-admin-only GitHub enrollment API; `enroll_github` follows
+that permission, and never grants it. Archived products show no management actions.
+
+The Product list includes optional `team` and named `projects` projections alongside
+its existing `project_ids`. These names do not grant additional access. None of
+these projections creates a second membership model, Product role or lineage ID.

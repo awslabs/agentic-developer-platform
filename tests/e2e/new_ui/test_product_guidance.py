@@ -9,6 +9,7 @@ from urllib.parse import quote, urlencode
 import pytest
 
 from tests.e2e.chat.helpers import inject_tokens_and_navigate
+from tests.e2e.new_ui.product_navigation import open_product_section, product_session_status
 from tests.e2e.cli_uplift.product_guidance import (
     capture_guidance_effects, guide_with_installed_cli, verify_direct_save, verify_guided_journey,
 )
@@ -113,9 +114,10 @@ def test_guided_journeys(page, base_url, deployed_features, product_resume_provi
         profile = read_profile(product_resume_provider, base_url, fixture)
         route = "/products/" + quote(fixture["product_id"], safe="") + "/projects/" + quote(fixture["project_id"], safe="")
         inject_tokens_and_navigate(page, fixture["owner"], path=route)
+        open_product_section(page, "Financials")
         page.get_by_role("button", name="Start or resume onboarding").click()
-        expect(page.get_by_role("status")).to_contain_text("Session ")
-        session_id = re.search(r"Session ([^ ]+) · Revision", page.get_by_role("status").inner_text()).group(1)
+        expect(product_session_status(page)).to_contain_text("Session ")
+        session_id = re.search(r"Session ([^ ]+) · Revision", product_session_status(page).inner_text()).group(1)
         session = read_session(product_resume_provider, base_url, fixture, session_id)
         expect(page.get_by_label("Ask for guidance")).to_be_visible()
         expect(page.get_by_role("form", name="Financials")).to_be_visible()

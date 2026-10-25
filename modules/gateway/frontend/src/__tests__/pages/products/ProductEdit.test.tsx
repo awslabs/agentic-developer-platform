@@ -3,12 +3,13 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import ProductOverview from '@/pages/products/ProductOverview';
-import { getProduct, updateProduct, type ProductProfile } from '@/services/products';
+import { getProductPeople, getProduct, updateProduct, type ProductProfile } from '@/services/products';
 
 vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ user: { id: 'actor-a', orgId: 'tenant-a' } }) }));
 
 vi.mock('@/services/products', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/services/products')>(),
+  getProductPeople: vi.fn(),
   getProduct: vi.fn(), updateProduct: vi.fn(),
 }));
 
@@ -17,10 +18,12 @@ const first: ProductProfile = { product_id: 'one', project_id: 'two', revision: 
 } };
 const latest: ProductProfile = { ...first, revision: 2, product: { ...first.product, purpose: 'Updated from CLI' } };
 
-function renderOverview() {
-  return render(<MemoryRouter initialEntries={['/products/one/projects/two']}><Routes>
+async function renderOverview() {
+  const view = render(<MemoryRouter initialEntries={['/products/one/projects/two']}><Routes>
     <Route path="/products/:productId/projects/:projectId" element={<ProductOverview />} />
   </Routes></MemoryRouter>);
+  await userEvent.click(await screen.findByRole('button', { name: 'Profile setup' }));
+  return view;
 }
 
 async function refresh() {
@@ -31,6 +34,7 @@ async function refresh() {
 describe('revision-aware information editing', () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    vi.mocked(getProductPeople).mockResolvedValue({ product_id: 'product-1', revision: 1, owner: { id: 'actor-a', name: 'Owner', github_username: null }, team: null, members: [], next_offset: null, is_owner: true, permissions: { manage_team: false, manage_people: false, enroll_github: false } });
     sessionStorage.clear();
     vi.mocked(getProduct).mockResolvedValueOnce(first).mockResolvedValue(latest);
   });
@@ -41,17 +45,19 @@ describe('revision-aware information editing', () => {
       l5: { status: 'unavailable' as const, reason: 'integration_deferred' as const, message: 'L5 integration is deferred; your saved Product remains available.' },
     };
     vi.mocked(getProduct).mockReset().mockResolvedValue({ ...first, peer_availability: availability });
-    renderOverview();
+    await renderOverview();
+    await userEvent.click(screen.getByRole('button', { name: 'Context & services' }));
     const section = await screen.findByRole('region', { name: 'Context and Services' });
     expect(within(section).getByText('Product Context: unavailable')).toBeInTheDocument();
     expect(within(section).getByText('L5 services: unavailable')).toBeInTheDocument();
     expect(within(section).getByText(availability.context.message)).toBeInTheDocument();
     expect(within(section).getByText(availability.l5.message)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Profile setup' }));
     expect(screen.getByRole('button', { name: 'Save changes' })).toBeInTheDocument();
   });
 
   it('refreshes an untouched form when another client saves', async () => {
-    renderOverview();
+    await renderOverview();
     expect(await screen.findByRole('textbox', { name: 'Purpose' })).toHaveValue('Old purpose');
     await refresh();
     expect(await screen.findByRole('textbox', { name: 'Purpose' })).toHaveValue('Updated from CLI');
@@ -63,7 +69,7 @@ describe('revision-aware information editing', () => {
     const saved = { ...latest, revision: 3, product: { ...latest.product, purpose: 'My edit' } };
     vi.mocked(updateProduct).mockResolvedValue(saved);
     vi.mocked(getProduct).mockReset().mockResolvedValueOnce(first).mockResolvedValueOnce(latest).mockResolvedValue(saved);
-    renderOverview();
+    await renderOverview();
     const field = await screen.findByRole('textbox', { name: 'Purpose' });
     await user.clear(field);
     await user.type(field, 'My edit');
@@ -82,7 +88,7 @@ describe('revision-aware information editing', () => {
   it('never shows saved after 412 and keeps the draft for review', async () => {
     const user = userEvent.setup();
     vi.mocked(updateProduct).mockRejectedValue({ status: 412, detail: { code: 'stale_revision' } });
-    renderOverview();
+    await renderOverview();
     const field = await screen.findByRole('textbox', { name: 'Purpose' });
     await user.clear(field);
     await user.type(field, 'My edit');
@@ -102,7 +108,7 @@ describe('revision-aware information editing', () => {
       remote = { ...remote, revision: revision + 1, product: { ...remote.product, ...fields } };
       return remote;
     });
-    renderOverview();
+    await renderOverview();
     const field = await screen.findByRole('textbox', { name: 'Purpose' });
     remote = latest;
     await refresh();

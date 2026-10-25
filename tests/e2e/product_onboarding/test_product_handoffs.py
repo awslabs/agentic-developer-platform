@@ -9,6 +9,12 @@ from tests.e2e.cli_uplift.test_product_handoffs import FakeRequest, receipt
 from tests.e2e.new_ui.test_product_handoffs import browser_admin_resume
 
 
+@pytest.fixture(autouse=True)
+def workspace_navigation(monkeypatch):
+    monkeypatch.setattr("tests.e2e.new_ui.test_product_handoffs.open_product_section", lambda *args: None)
+    monkeypatch.setattr("tests.e2e.new_ui.test_product_handoffs.product_session_status", lambda page: page.get_by_role("status"))
+
+
 class Browser:
     def __init__(self, request):
         self.request = request
@@ -149,7 +155,7 @@ class RepositoryBrowser:
         self.visibility = value
 
     def get_by_text(self, text):
-        assert text == "repository: owned-template · template-owned"
+        assert text == "repository: owned-template"
         return self
 
     def locator(self, selector):

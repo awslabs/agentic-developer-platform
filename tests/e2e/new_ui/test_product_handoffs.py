@@ -1,5 +1,6 @@
 """Browser/CLI observation of the same administrator handoff operation."""
 
+from tests.e2e.new_ui.product_navigation import open_product_section, product_session_status
 from tests.e2e.cli_uplift.product_handoffs import finish_admin_handoff, start_admin_handoff
 
 
@@ -7,12 +8,12 @@ def browser_admin_resume(page, provider, base_url, fixture, session_id, key, *, 
                          complete_admin, receipt_observer, resume_cli):
     """The browser resumes the API handoff; the admin workflow remains external."""
     navigate()
-    status = page.get_by_role("status")
+    open_product_section(page, "Financials")
     page.get_by_role("button", name="Start or resume onboarding").click()
-    status.filter(has_text="Session " + session_id).wait_for(timeout=30_000)
+    product_session_status(page).filter(has_text="Session " + session_id).wait_for(timeout=30_000)
     started = start_admin_handoff(provider.request, base_url, fixture, session_id, key)
     page.reload(wait_until="domcontentloaded")
-    status.filter(has_text="Session " + session_id).wait_for(timeout=30_000)
+    product_session_status(page).filter(has_text="Session " + session_id).wait_for(timeout=30_000)
     complete_admin(started["operation_id"])
     completed = finish_admin_handoff(provider.request, fixture, started, receipt_observer)
     cli_session = resume_cli(session_id)
@@ -27,7 +28,7 @@ def browser_admin_resume(page, provider, base_url, fixture, session_id, key, *, 
             or observed.get("steps", {}).get("financials") != started["before"].get("steps", {}).get("financials")):
         raise AssertionError("Browser, CLI and independent observer differ on saved progress")
     page.reload(wait_until="domcontentloaded")
-    status.filter(has_text="Session " + session_id).wait_for(timeout=30_000)
+    product_session_status(page).filter(has_text="Session " + session_id).wait_for(timeout=30_000)
     visible = page.locator("body").inner_text()
     if any(token and token in visible for token in (fixture["owner"]["access_token"],
                                                  fixture["observer"]["access_token"])):
@@ -42,11 +43,12 @@ def browser_repository_recovery(page, provider, base_url, fixture, session_id, p
 
     def preview_action(expected):
         navigate()
+        open_product_section(page, "Connections & people")
         source = fixture["source_label"] + " · " + fixture["source_provider"]
         page.get_by_role("button", name="Inspect " + source).click()
         page.get_by_label("New repository name").fill(expected["name"])
         page.get_by_label("Visibility").select_option(value=expected["visibility"])
-        template = "repository: " + fixture["template_name"] + " · " + expected["template_ref"]["record_id"]
+        template = "repository: " + fixture["template_name"]
         with page.expect_response(lambda response: response.request.method == "POST"
                                   and response.url.endswith("/repository-plans"), timeout=30_000) as captured:
             page.get_by_text(template).locator("..").get_by_role(
