@@ -387,7 +387,11 @@
             "required_checks": [
               {
                 "name": "L5 contract and module tests",
-                "app_id": 15368
+                "app_id": 15368,
+                "workflow": {
+                  "workflow_id": 395944459,
+                  "workflow_path": ".github/workflows/l5-services-ci.yml"
+                }
               }
             ]
           },
@@ -396,7 +400,19 @@
             "required_checks": [
               {
                 "name": "L5 contract and module tests",
-                "app_id": 15368
+                "app_id": 15368,
+                "workflow": {
+                  "workflow_id": 395944459,
+                  "workflow_path": ".github/workflows/l5-services-ci.yml"
+                }
+              },
+              {
+                "name": "Test",
+                "app_id": 15368,
+                "workflow": {
+                  "workflow_id": 248828769,
+                  "workflow_path": ".github/workflows/gateway-ci.yml"
+                }
               }
             ]
           },
@@ -405,7 +421,19 @@
             "required_checks": [
               {
                 "name": "L5 contract and module tests",
-                "app_id": 15368
+                "app_id": 15368,
+                "workflow": {
+                  "workflow_id": 395944459,
+                  "workflow_path": ".github/workflows/l5-services-ci.yml"
+                }
+              },
+              {
+                "name": "Test",
+                "app_id": 15368,
+                "workflow": {
+                  "workflow_id": 248828769,
+                  "workflow_path": ".github/workflows/gateway-ci.yml"
+                }
               }
             ]
           },
@@ -414,7 +442,11 @@
             "required_checks": [
               {
                 "name": "L5 contract and module tests",
-                "app_id": 15368
+                "app_id": 15368,
+                "workflow": {
+                  "workflow_id": 395944459,
+                  "workflow_path": ".github/workflows/l5-services-ci.yml"
+                }
               }
             ]
           },
@@ -423,7 +455,11 @@
             "required_checks": [
               {
                 "name": "L5 contract and module tests",
-                "app_id": 15368
+                "app_id": 15368,
+                "workflow": {
+                  "workflow_id": 395944459,
+                  "workflow_path": ".github/workflows/l5-services-ci.yml"
+                }
               }
             ]
           }
@@ -784,7 +820,11 @@
             "required_checks": [
               {
                 "name": "L5 contract and module tests",
-                "app_id": 15368
+                "app_id": 15368,
+                "workflow": {
+                  "workflow_id": 395944459,
+                  "workflow_path": ".github/workflows/l5-services-ci.yml"
+                }
               }
             ]
           },
@@ -793,7 +833,19 @@
             "required_checks": [
               {
                 "name": "L5 contract and module tests",
-                "app_id": 15368
+                "app_id": 15368,
+                "workflow": {
+                  "workflow_id": 395944459,
+                  "workflow_path": ".github/workflows/l5-services-ci.yml"
+                }
+              },
+              {
+                "name": "Test",
+                "app_id": 15368,
+                "workflow": {
+                  "workflow_id": 248828769,
+                  "workflow_path": ".github/workflows/gateway-ci.yml"
+                }
               }
             ]
           },
@@ -802,7 +854,11 @@
             "required_checks": [
               {
                 "name": "L5 contract and module tests",
-                "app_id": 15368
+                "app_id": 15368,
+                "workflow": {
+                  "workflow_id": 395944459,
+                  "workflow_path": ".github/workflows/l5-services-ci.yml"
+                }
               }
             ]
           },
@@ -811,7 +867,19 @@
             "required_checks": [
               {
                 "name": "L5 contract and module tests",
-                "app_id": 15368
+                "app_id": 15368,
+                "workflow": {
+                  "workflow_id": 395944459,
+                  "workflow_path": ".github/workflows/l5-services-ci.yml"
+                }
+              },
+              {
+                "name": "Test",
+                "app_id": 15368,
+                "workflow": {
+                  "workflow_id": 248828769,
+                  "workflow_path": ".github/workflows/gateway-ci.yml"
+                }
               }
             ]
           }
@@ -1156,7 +1224,11 @@
             "required_checks": [
               {
                 "name": "L5 contract and module tests",
-                "app_id": 15368
+                "app_id": 15368,
+                "workflow": {
+                  "workflow_id": 395944459,
+                  "workflow_path": ".github/workflows/l5-services-ci.yml"
+                }
               }
             ]
           },
@@ -1165,7 +1237,11 @@
             "required_checks": [
               {
                 "name": "L5 contract and module tests",
-                "app_id": 15368
+                "app_id": 15368,
+                "workflow": {
+                  "workflow_id": 395944459,
+                  "workflow_path": ".github/workflows/l5-services-ci.yml"
+                }
               }
             ]
           },
@@ -1174,7 +1250,19 @@
             "required_checks": [
               {
                 "name": "L5 contract and module tests",
-                "app_id": 15368
+                "app_id": 15368,
+                "workflow": {
+                  "workflow_id": 395944459,
+                  "workflow_path": ".github/workflows/l5-services-ci.yml"
+                }
+              },
+              {
+                "name": "Frontend Unit Tests",
+                "app_id": 15368,
+                "workflow": {
+                  "workflow_id": 248828769,
+                  "workflow_path": ".github/workflows/gateway-ci.yml"
+                }
               }
             ]
           },
@@ -1183,7 +1271,19 @@
             "required_checks": [
               {
                 "name": "L5 contract and module tests",
-                "app_id": 15368
+                "app_id": 15368,
+                "workflow": {
+                  "workflow_id": 395944459,
+                  "workflow_path": ".github/workflows/l5-services-ci.yml"
+                }
+              },
+              {
+                "name": "Test",
+                "app_id": 15368,
+                "workflow": {
+                  "workflow_id": 248828769,
+                  "workflow_path": ".github/workflows/gateway-ci.yml"
+                }
               }
             ]
           },
@@ -1192,7 +1292,19 @@
             "required_checks": [
               {
                 "name": "L5 contract and module tests",
-                "app_id": 15368
+                "app_id": 15368,
+                "workflow": {
+                  "workflow_id": 395944459,
+                  "workflow_path": ".github/workflows/l5-services-ci.yml"
+                }
+              },
+              {
+                "name": "Test",
+                "app_id": 15368,
+                "workflow": {
+                  "workflow_id": 248828769,
+                  "workflow_path": ".github/workflows/gateway-ci.yml"
+                }
               }
             ]
           },
@@ -1201,7 +1313,11 @@
             "required_checks": [
               {
                 "name": "L5 contract and module tests",
-                "app_id": 15368
+                "app_id": 15368,
+                "workflow": {
+                  "workflow_id": 395944459,
+                  "workflow_path": ".github/workflows/l5-services-ci.yml"
+                }
               }
             ]
           }
@@ -1293,7 +1409,11 @@
             "required_checks": [
               {
                 "name": "L5 contract and module tests",
-                "app_id": 15368
+                "app_id": 15368,
+                "workflow": {
+                  "workflow_id": 395944459,
+                  "workflow_path": ".github/workflows/l5-services-ci.yml"
+                }
               }
             ]
           },
@@ -1551,115 +1671,6 @@
       },
       "evidence_expectations": [
         "runtime_verified:l5-security"
-      ],
-      "file_groups": [
-        {
-          "group": "Module infrastructure",
-          "purpose": "Keep workers/queues/repair, IAM, alarms and variables in the L5 Terraform child module.",
-          "create": [
-            "modules/L5-services/infra/main.tf",
-            "modules/L5-services/infra/variables.tf",
-            "modules/L5-services/infra/outputs.tf",
-            "modules/L5-services/infra/workers.tf",
-            "modules/L5-services/infra/queues.tf",
-            "modules/L5-services/infra/recovery.tf",
-            "modules/L5-services/infra/iam.tf",
-            "modules/L5-services/infra/alarms.tf"
-          ],
-          "modify": [
-            "modules/gateway/infra/main.tf"
-          ]
-        },
-        {
-          "group": "Package and worker artifacts",
-          "purpose": "Package versioned schemas into the shared wheel, build locked worker artifacts and publish one grouped release.",
-          "create": [
-            "modules/L5-services/scripts/build-package.sh",
-            "modules/L5-services/scripts/build-workers.sh",
-            "modules/L5-services/scripts/publish-workers.sh",
-            "modules/L5-services/requirements-security.lock"
-          ],
-          "modify_after": [
-            {
-              "path": "modules/L5-services/pyproject.toml",
-              "created_by": "SA02"
-            }
-          ]
-        },
-        {
-          "group": "Gateway build and schema integration",
-          "purpose": "Stage the identical wheel, register L5 metadata/version locations and preserve compatibility checks.",
-          "modify": [
-            "modules/gateway/Dockerfile",
-            "modules/gateway/pyproject.toml",
-            "modules/gateway/scripts/stage-contracts.sh",
-            "modules/gateway/alembic/env.py",
-            "modules/gateway/alembic.ini",
-            "modules/gateway/scripts/migrate-before-rollout.py",
-            "modules/gateway/scripts/sync-gateway-engine.py",
-            "modules/gateway/scripts/sync-gateway-writers.py",
-            "modules/gateway/scripts/pricing-rollout.py",
-            "modules/gateway/src/products/runtime_proof_routes.py",
-            "codebuild/bs-gateway-build.yml",
-            "platform/scripts/publish-shared-image.sh"
-          ]
-        },
-        {
-          "group": "CI and deployment workflows",
-          "purpose": "Select exact-case module/contracts, preserve gateway/frontend auto-deployments and make initial worker publication explicitly grouped.",
-          "create": [
-            ".github/workflows/l5-services-release.yml"
-          ],
-          "modify": [
-            ".github/workflows/gateway-ci.yml",
-            ".github/workflows/gateway-deploy.yml",
-            ".github/workflows/gateway-frontend-deploy.yml",
-            ".github/workflows/gateway-infra-plan.yml",
-            ".github/workflows/gateway-infra-apply.yml",
-            ".github/workflows/run-gateway-migrations.yml",
-            ".github/workflows/postgres-schema-check.yml",
-            ".github/workflows/_build-python.yml",
-            "codebuild/security_image_targets.py",
-            "codebuild/security-image-recipes.json"
-          ]
-        },
-        {
-          "group": "Operations registration and runtime proof",
-          "purpose": "Register allowed L5 workflows/component readback under existing authority; target values remain private.",
-          "modify": [
-            "modules/gateway/src/agentauth/actions_routes.py",
-            "modules/gateway/src/orchestration/deployment_runtime_reader.py",
-            "modules/gateway/src/orchestration/deployment_manifest.py",
-            "modules/gateway/src/orchestration/manifests/orchestration-deployments.yaml"
-          ]
-        },
-        {
-          "group": "Published release, launcher and lifecycle integration",
-          "purpose": "Include L5 artifacts and ordered schema/worker rollout, status and safe teardown in existing delivery paths.",
-          "modify": [
-            "deploy.sh",
-            "remove.sh",
-            "status.sh",
-            "platform/scripts/deploy-all.sh",
-            "platform/scripts/undeploy.sh",
-            "platform/scripts/release/build.py",
-            "platform/scripts/release/artifacts.py",
-            "platform/scripts/release/upgrade.py",
-            ".github/workflows/adp-release.yml",
-            ".github/workflows/adp-release-promote.yml",
-            ".github/workflows/adp-release-upgrade.yml",
-            ".github/workflows/adp-release-tests.yml",
-            ".github/workflows/undeploy.yml"
-          ]
-        },
-        {
-          "group": "Deployment verification and operations guide",
-          "purpose": "Preserve installed-package, recovery/rollback and scope/cleanup selectors.",
-          "create": [
-            "modules/L5-services/tests/deployment/test_l5_security_release.py",
-            "docs/l5-services/operations.md"
-          ]
-        }
       ],
       "required_inputs": [
         {

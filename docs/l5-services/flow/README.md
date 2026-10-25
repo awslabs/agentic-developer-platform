@@ -5,6 +5,8 @@ This bundle turns [epic #8682](https://github.com/aws-e/adp/issues/8682) and the
 [public proposal](proposal.authored.json) has illustrative tenant and target
 bindings; it must not be submitted unchanged. The authenticated Delivery Flows
 page holds the registered instance and its exact initial-trigger hash.
+The [registration summary](submission.json) records the inert draft and checks;
+it is not an execution or live-acceptance receipt.
 
 There are **16 development nodes, one later SA15 operations node, and four
 machine evaluations**. The server adds the initial acceptance node. SA15's two
@@ -91,6 +93,8 @@ contains the workflow provenance fields required by the repository verifier and:
 | Field | Required result |
 |---|---|
 | `schema_version` | `1` |
+| `source_revision`, `definition_revision`, `gateway_revision` | Actual revisions matching the verifier's resolved source/definition; gateway source matches the qualified candidate |
+| `run_id`, `run_attempt` | Strings identifying this workflow run and attempt |
 | `epic_criteria` | Exactly EC-01 through EC-09, each with `id`, `outcome: passed` and `evidence_verified: true` |
 | `story_criteria` | All 49 qualified IDs, `SA01/AC-01` through each story's existing ACs; SA16 has four |
 | `scenarios` | All 49 corresponding qualified SCN IDs; preserve each scenario's required verification layer |

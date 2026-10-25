@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "kind": "delivery_wave_plan",
-  "status": "planned_not_registered",
+  "status": "registered_draft_not_activated",
   "epic": "https://github.com/aws-e/adp/issues/8682",
   "human_wave_checkpoints": [],
   "wave_evaluation": "machine",
@@ -1088,5 +1088,6 @@
         ]
       }
     ]
-  }
+  },
+  "flow_bundle": "flow/README.md"
 }
