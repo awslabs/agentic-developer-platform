@@ -20,9 +20,9 @@ MAX_PAYLOAD = 65536
 MAX_ENVELOPE = 128 * 1024
 MAX_SCAN_ARCHIVE = 16 * 1024 * 1024
 PREFIX = "deployment-evidence/v1"
-# Workflows whose deployment context and components whose release receipts the
-# engine reads from this store (#7624). A name outside these sets is refused by
-# both the publisher and the reader, so adding a workflow here is a reviewed step.
+# Legacy release components remain explicitly registered. Workflow contexts and
+# version-2 delivery artifacts are generic: the verified definition and GitHub
+# signature, rather than a product-specific workflow list, authorize their origin.
 CONTEXT_WORKFLOWS = frozenset(
     {
         "gateway-deploy.yml",
@@ -72,7 +72,7 @@ def object_key(repository_id, run_id, attempt, kind, name):
     if any(type(v) is not int or v <= 0 for v in (repository_id, run_id, attempt)):
         raise ValueError("invalid evidence run identity")
     if kind == "context":
-        if name not in CONTEXT_WORKFLOWS:
+        if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,119}\.ya?ml", name):
             raise ValueError("unsupported context workflow")
     elif kind == "release":
         if name not in RELEASE_COMPONENTS:
@@ -80,6 +80,9 @@ def object_key(repository_id, run_id, attempt, kind, name):
     elif kind == "repository-artifact":
         if name not in REPOSITORY_ARTIFACT_WORKFLOWS:
             raise ValueError("unsupported repository artifact")
+    elif kind in {"delivery", "workflow-artifact"}:
+        if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", name):
+            raise ValueError("unsupported workflow artifact name")
     else:
         raise ValueError("unsupported evidence kind")
     return f"{PREFIX}/{repository_id}/{run_id}/{attempt}/{kind}/{name}.json"
@@ -150,7 +153,11 @@ class EvidenceStore:
         """Authenticate the descriptor before reading its exact archive version."""
         import boto3
 
-        if (
+        if expected.get("kind") == "workflow-artifact":
+            workflow = expected.get("workflow_path", "")
+            if not re.fullmatch(r"\.github/workflows/[A-Za-z0-9_][A-Za-z0-9_.-]{0,119}\.ya?ml", workflow):
+                raise ValueError("unsupported workflow archive")
+        elif (
             expected.get("kind") != "repository-artifact"
             or expected.get("name") not in REPOSITORY_ARTIFACT_WORKFLOWS
             or expected.get("workflow_path") != REPOSITORY_ARTIFACT_WORKFLOWS[expected["name"]]

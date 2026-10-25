@@ -104,6 +104,7 @@ class WorkflowDefinition:
     caller_path: str | None = None
     caller_blob_sha: str | None = None
     evidence_transport: str = "github-artifact"
+    delivery_evidence_transport: str = "github-artifact"
 
 
 @dataclass(frozen=True)
@@ -119,6 +120,7 @@ class WorkflowRun:
     observed_at: str
     artifact_ref: str | None = None
     started_at: str | None = None
+    delivery_evidence_transport: str = "github-artifact"
 
 
 class WorkflowProvider:
@@ -270,7 +272,8 @@ class WorkflowProvider:
             caller = await self.definition(binding, replace(workflow, path=caller_path), source_revision, for_dispatch=for_dispatch)
             caller_blob = caller.blob_sha
         transport = doc.get("env", {}).get("ADP_DEPLOYMENT_EVIDENCE_STORE", "github-artifact")
-        if transport not in {"github-artifact", "s3-oidc-v1"}:
+        delivery_transport = doc.get("env", {}).get("ADP_DELIVERY_EVIDENCE_STORE", "github-artifact")
+        if any(value not in {"github-artifact", "s3-oidc-v1"} for value in (transport, delivery_transport)):
             raise CycleBlockedError("deployment_evidence_transport_unknown")
         return WorkflowDefinition(
             workflow.definition_revision,
@@ -283,6 +286,7 @@ class WorkflowProvider:
             caller_path,
             caller_blob,
             transport,
+            delivery_transport,
         )
 
     async def runs(self, binding, source_revision, correlation=None):
@@ -458,6 +462,7 @@ class WorkflowProvider:
                     self.clock().isoformat(),
                     artifact_ref,
                     run.get("run_started_at"),
+                    definition.delivery_evidence_transport,
                 )
             )
         if len(matches) > 1:

@@ -19,7 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from deployment_evidence.store import MAX_PAYLOAD, MAX_SCAN_ARCHIVE, REPOSITORY_ARTIFACT_WORKFLOWS, audience, bucket_name, envelope, object_key
 
 
-def publish_archive(env, path, name, *, aws, request_token):
+def publish_archive(env, path, name, *, aws, request_token, kind="repository-artifact"):
     """Keep the original archive layout, signing a bounded immutable descriptor."""
     if path.is_symlink() or not path.exists() or any(p.is_symlink() for p in path.parents):
         raise ValueError("regular archive source required")
@@ -33,12 +33,24 @@ def publish_archive(env, path, name, *, aws, request_token):
         or sum(p.stat().st_size for p in files) > 32 * 1024 * 1024
     ):
         raise ValueError("archive contents exceed bounds")
-    workflow = REPOSITORY_ARTIFACT_WORKFLOWS.get(name)
+    if kind == "workflow-artifact":
+        prefix = env["GITHUB_REPOSITORY"] + "/"
+        reference = env["GITHUB_WORKFLOW_REF"]
+        workflow = reference.removeprefix(prefix).removesuffix("@refs/heads/main")
+        if not re.fullmatch(r"\.github/workflows/[A-Za-z0-9_][A-Za-z0-9_.-]{0,119}\.ya?ml", workflow):
+            raise ValueError("workflow evidence requires its maintained main workflow")
+    elif kind == "repository-artifact":
+        workflow = REPOSITORY_ARTIFACT_WORKFLOWS.get(name)
+    else:
+        raise ValueError("unsupported archive kind")
     if workflow is None or env["GITHUB_WORKFLOW_REF"] != env["GITHUB_REPOSITORY"] + "/" + workflow + "@refs/heads/main":
         raise ValueError("repository evidence requires its maintained main workflow")
     checkout = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
     source = env["EXPECTED_SOURCE_REVISION"]
-    if name == "identity-proof":
+    if kind == "workflow-artifact":
+        if not re.fullmatch(r"[0-9a-f]{40}", source) or checkout != source:
+            raise ValueError("workflow evidence checkout mismatch")
+    elif name == "identity-proof":
         if (
             re.fullmatch(r"[0-9a-f]{40}", source) is None
             or checkout != env["ADP_WORKFLOW_REVISION"]
@@ -88,7 +100,7 @@ def publish_archive(env, path, name, *, aws, request_token):
     elif checkout != source:
         raise ValueError("repository evidence checkout mismatch")
     bucket = bucket_name(env["ACCOUNT_ID"], env["ENVIRONMENT"])
-    base = object_key(int(env["GITHUB_REPOSITORY_ID"]), int(env["GITHUB_RUN_ID"]), int(env["GITHUB_RUN_ATTEMPT"]), "repository-artifact", name)
+    base = object_key(int(env["GITHUB_REPOSITORY_ID"]), int(env["GITHUB_RUN_ID"]), int(env["GITHUB_RUN_ATTEMPT"]), kind, name)
     with tempfile.TemporaryDirectory() as temp:
         packed = Path(temp) / "archive.zip"
         with zipfile.ZipFile(packed, "w", compression=zipfile.ZIP_DEFLATED) as archive:
@@ -138,7 +150,7 @@ def publish_archive(env, path, name, *, aws, request_token):
         )
         target = Path(temp) / "descriptor.json"
         target.write_text(json.dumps(descriptor))
-        return publish(env, target, "repository-artifact", name, aws=aws, request_token=request_token)
+        return publish(env, target, kind, name, aws=aws, request_token=request_token)
 
 
 def publish(env, path, kind, name, *, aws, request_token):
@@ -152,7 +164,11 @@ def publish(env, path, kind, name, *, aws, request_token):
     if doc.get("workflow_revision") != env["ADP_WORKFLOW_REVISION"]:
         raise ValueError("evidence workflow revision mismatch")
     expected_name = doc["workflow_path"].rsplit("/", 1)[-1] if kind == "context" else doc.get("component")
-    if expected_name != name:
+    if kind == "delivery":
+        from src.orchestration.delivery_contract import WorkflowDeliveryEvidence
+
+        WorkflowDeliveryEvidence.model_validate(doc)
+    elif expected_name != name:
         raise ValueError("evidence kind/name mismatch")
     if aws(["sts", "get-caller-identity"])["Account"] != env["ACCOUNT_ID"]:
         raise ValueError("evidence account differs from deployment identity")
@@ -190,7 +206,7 @@ def publish(env, path, kind, name, *, aws, request_token):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("kind", choices=["context", "release", "repository-artifact"])
+    parser.add_argument("kind", choices=["context", "release", "delivery", "repository-artifact", "workflow-artifact"])
     parser.add_argument("name")
     parser.add_argument("path", type=Path)
     args = parser.parse_args()
@@ -221,8 +237,8 @@ def main():
         with build_opener(NoRedirect()).open(request, timeout=15) as response:
             return json.loads(response.read(32769))["value"]
 
-    if args.kind == "repository-artifact":
-        receipt = publish_archive(os.environ, args.path, args.name, aws=aws, request_token=request_token)
+    if args.kind in {"repository-artifact", "workflow-artifact"}:
+        receipt = publish_archive(os.environ, args.path, args.name, aws=aws, request_token=request_token, kind=args.kind)
     else:
         receipt = publish(os.environ, args.path, args.kind, args.name, aws=aws, request_token=request_token)
     print(json.dumps(receipt))

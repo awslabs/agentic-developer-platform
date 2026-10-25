@@ -115,6 +115,45 @@ async def test_provider_artifact_is_authenticated_and_generic(repo, component, w
     provider.s3_evidence.assert_not_awaited()
 
 
+@pytest.mark.parametrize("repo,component,workflow,check", PRODUCTS)
+async def test_opted_in_signed_delivery_is_generic_and_never_falls_back(repo, component, workflow, check):
+    delivery = config(check)
+    context = context_for(component, workflow, delivery)
+    payload = evidence_for(component, delivery, context)
+    raw = payload.model_dump_json().encode()
+    digest = hashlib.sha256(raw).hexdigest()
+    reference = "s3://evidence/delivery?versionId=verified-delivery-version"
+    provider = ReleaseProvider()
+    provider.s3_evidence = AsyncMock(return_value=(raw, digest, reference))
+    provider.pages = AsyncMock(side_effect=AssertionError("Do not substitute GitHub evidence"))
+    run = SimpleNamespace(context=context, run_id=42, run_attempt=1, delivery_evidence_transport="s3-oidc-v1")
+    binding = SimpleNamespace(repo=repo, provider_repository_id=123)
+    artifact, actual_hash, actual_ref = await provider.release(binding, run, component, delivery_contract=delivery)
+    verified = verify_delivery_evidence(artifact, contract=delivery, context=context, component=component, digest=actual_hash, reference=actual_ref)
+    assert verified.component == component and actual_ref == reference and actual_hash == digest
+    expected = provider.s3_evidence.await_args.kwargs
+    assert expected == dict(
+        account=context.account_id,
+        environment="test",
+        region=context.region,
+        repository=repo,
+        repository_id=123,
+        run_id=42,
+        attempt=1,
+        kind="delivery",
+        name=delivery.evidence_artifact,
+        workflow_path=context.workflow_path,
+        workflow_revision=context.workflow_revision,
+    )
+    provider.s3_evidence.return_value = None
+    with pytest.raises(CycleBlockedError, match="artifact_missing_or_ambiguous"):
+        await provider.release(binding, run, component, delivery_contract=delivery)
+    provider.s3_evidence.return_value = (payload.model_copy(update={"run_attempt": 2}).model_dump_json(), digest, reference)
+    with pytest.raises(CycleBlockedError, match="identity_mismatch"):
+        await provider.release(binding, run, component, delivery_contract=delivery)
+    provider.pages.assert_not_awaited()
+
+
 @pytest.mark.parametrize(
     "field,value,reason",
     [

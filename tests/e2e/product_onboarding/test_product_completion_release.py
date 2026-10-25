@@ -283,6 +283,6 @@ def test_workflow_exposes_fixed_inputs_and_refuses_placeholder_manifest():
         "--plan" in step.get("run", "") and "--receipts" not in step.get("run", "")
         for step in steps
     )
-    assert any(
-        step.get("with", {}).get("if-no-files-found") == "error" for step in steps
-    )
+    assert workflow["env"]["ADP_DELIVERY_EVIDENCE_STORE"] == "s3-oidc-v1"
+    assert any("publish-deployment-evidence.py workflow-artifact product-profile-manifest" in step.get("run", "") for step in steps)
+    assert not any(step.get("continue-on-error") for step in steps)

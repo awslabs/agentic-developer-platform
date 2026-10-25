@@ -41,6 +41,10 @@ permissions:
   actions: read
   id-token: write
 
+env:
+  ADP_DEPLOYMENT_EVIDENCE_STORE: s3-oidc-v1
+  ADP_DELIVERY_EVIDENCE_STORE: s3-oidc-v1
+
 concurrency:
   group: product-profile-release-dev
   cancel-in-progress: false
@@ -63,6 +67,9 @@ jobs:
       PRODUCT_SUITE: ${{ inputs.suite }}
       PRODUCT_MAX_PARALLEL: ${{ inputs.max_parallel }}
       GITHUB_WORKFLOW_SHA: ${{ github.workflow_sha }}
+      ADP_WORKFLOW_REVISION: ${{ github.workflow_sha }}
+      EXPECTED_SOURCE_REVISION: ${{ inputs.adp_source_revision }}
+      ENVIRONMENT: ${{ inputs.environment }}
       ADP_GATEWAY_BASE_URL: ${{ vars.ADP_FOUNDATION_GATEWAY_URL }}
       PRODUCT_DELIVERY_ROLE_ARN: ${{ vars.ADP_FOUNDATION_CONNECTION_ROLE_ARN }}
       PRODUCT_MUTATION_ROLE_ARN: ${{ vars.ADP_DEPLOY_ROLE_ARN }}
@@ -97,13 +104,6 @@ jobs:
           mkdir -m 700 "$RUNNER_TEMP/product-profile-release"
           python3 -m tests.e2e.product_onboarding.product_completion_authorization
           python3 -m tests.e2e.product_onboarding.product_completion_context
-      - name: Retain provider-owned attempt context
-        uses: actions/upload-artifact@v4
-        with:
-          name: adp-deployment-context-product-profile-release.yml-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/product-profile-release/deployment-context.json
-          if-no-files-found: error
-          retention-days: 90
       - name: Establish trusted deployment identity
         uses: ./.github/actions/trusted-deployment
         with:
@@ -115,6 +115,8 @@ jobs:
           account="$(aws sts get-caller-identity --query Account --output text)"
           test "$account" = "$(cut -d: -f5 <<< "$PRODUCT_MUTATION_ROLE_ARN")"
           echo "ACCOUNT_ID=$account" >> "$GITHUB_ENV"
+      - name: Retain provider-owned attempt context
+        run: python3 modules/gateway/scripts/publish-deployment-evidence.py context product-profile-release.yml "$RUNNER_TEMP/product-profile-release/deployment-context.json"
       - name: Observe matching Actions deployments and installed CLI
         run: python3 -m tests.e2e.product_onboarding.product_completion_observe
       - name: Choose matching artifacts for reuse
@@ -137,25 +139,8 @@ jobs:
       - name: Publish verified version-2 delivery receipt
         run: python3 -m tests.e2e.product_onboarding.product_completion_release_delivery
       - name: Retain immutable shared manifest
-        uses: actions/upload-artifact@v4
-        with:
-          name: product-profile-release-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/product-profile-release/manifest.json
-          if-no-files-found: error
-          retention-days: 90
+        run: python3 modules/gateway/scripts/publish-deployment-evidence.py workflow-artifact product-profile-manifest "$RUNNER_TEMP/product-profile-release/manifest.json"
       - name: Retain verified delivery receipt and observations
-        uses: actions/upload-artifact@v4
-        with:
-          name: delivery-evidence-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/product-profile-release/delivery.json
-          if-no-files-found: error
-          retention-days: 90
+        run: python3 modules/gateway/scripts/publish-deployment-evidence.py delivery delivery-evidence "$RUNNER_TEMP/product-profile-release/delivery.json"
       - name: Retain component observations
-        uses: actions/upload-artifact@v4
-        with:
-          name: product-profile-observations-${{ github.run_id }}-${{ github.run_attempt }}
-          path: |
-            ${{ runner.temp }}/product-profile-release/manifest.json
-            ${{ runner.temp }}/product-profile-release/evidence/
-          if-no-files-found: error
-          retention-days: 90
+        run: python3 modules/gateway/scripts/publish-deployment-evidence.py workflow-artifact product-profile-observations "$RUNNER_TEMP/product-profile-release/evidence"

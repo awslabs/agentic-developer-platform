@@ -18,6 +18,7 @@ on:
 permissions:
   contents: read
   actions: read
+  id-token: write
 
 concurrency:
   group: standalone-product-regression-dev
@@ -31,34 +32,46 @@ jobs:
     timeout-minutes: 180
     environment: adp-gateway-deploy-dev
     env:
+      ADP_WORKFLOW_REVISION: ${{ github.workflow_sha }}
+      EXPECTED_SOURCE_REVISION: ${{ github.sha }}
+      ENVIRONMENT: dev
+      GH_TOKEN: ${{ github.token }}
+      PYTHONPATH: ${{ github.workspace }}/modules/gateway
+      PRODUCT_TARGET_REGION: ${{ vars.ADP_DEPLOY_REGION }}
       PRODUCT_RELEASE_ID: ${{ github.event_name == 'schedule' && vars.PRODUCT_PROFILE_RELEASE_ID || inputs.release_id }}
       PRODUCT_RELEASE_MANIFEST_SHA256: ${{ github.event_name == 'schedule' && vars.PRODUCT_PROFILE_RELEASE_MANIFEST_SHA256 || inputs.manifest_sha256 }}
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - name: Install pinned gateway contract dependencies
+        run: python -m pip install ./modules/gateway
       - name: Refuse engine transport on an independent regression
         run: python3 -c 'import os; from tests.e2e.product_onboarding.product_completion_regression import guard_standalone; guard_standalone(os.environ)'
-      - name: Resolve named release artifact
-        id: release
-        run: |
-          set -euo pipefail
-          mkdir -m 700 "$RUNNER_TEMP/product-profile-regression"
-          python3 -c 'import os; from tests.e2e.product_onboarding.product_completion_regression import release_artifact; run, name = release_artifact(os.environ["PRODUCT_RELEASE_ID"]); print(f"run_id={run}\nartifact_name={name}")' >> "$GITHUB_OUTPUT"
-      - name: Download named release manifest
-        uses: actions/download-artifact@v4
+      - name: Establish trusted deployment identity
+        uses: ./.github/actions/trusted-deployment
         with:
-          name: ${{ steps.release.outputs.artifact_name }}
-          run-id: ${{ steps.release.outputs.run_id }}
-          github-token: ${{ github.token }}
-          path: ${{ runner.temp }}/product-profile-regression
-      - name: Keep downloaded manifest private
+          role_arn: ${{ vars.ADP_DEPLOY_ROLE_ARN }}
+          region: ${{ vars.ADP_DEPLOY_REGION }}
+      - name: Resolve the authorized evidence account
+        env:
+          EXPECTED_ROLE: ${{ vars.ADP_DEPLOY_ROLE_ARN }}
         run: |
           set -euo pipefail
-          test -f "$RUNNER_TEMP/product-profile-regression/manifest.json"
-          test ! -L "$RUNNER_TEMP/product-profile-regression/manifest.json"
-          mv "$RUNNER_TEMP/product-profile-regression/manifest.json" "$RUNNER_TEMP/product-profile-regression/release-manifest.json"
-          chmod 600 "$RUNNER_TEMP/product-profile-regression/release-manifest.json"
+          account="$(aws sts get-caller-identity --query Account --output text)"
+          test "$account" = "$(cut -d: -f5 <<< "$EXPECTED_ROLE")"
+          echo "ACCOUNT_ID=$account" >> "$GITHUB_ENV"
+      - name: Download the authenticated named release manifest
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/product-profile-regression"
+          chmod 700 "$RUNNER_TEMP/product-profile-regression"
+          python3 -m tests.e2e.product_onboarding.product_completion_manifest \
+            "$RUNNER_TEMP/product-profile-regression/release-manifest.json"
       - name: Select a named, verified shared release
         run: |
           set -euo pipefail
@@ -67,9 +80,4 @@ jobs:
             --release-id "$PRODUCT_RELEASE_ID" --manifest-sha256 "$PRODUCT_RELEASE_MANIFEST_SHA256" \
             --output "$RUNNER_TEMP/product-profile-regression/required-checks.json"
       - name: Retain verified standalone results without engine correlation
-        uses: actions/upload-artifact@v4
-        with:
-          name: product-regression-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/product-profile-regression/standalone-results.json
-          if-no-files-found: error
-          retention-days: 90
+        run: python3 modules/gateway/scripts/publish-deployment-evidence.py workflow-artifact product-regression "$RUNNER_TEMP/product-profile-regression/standalone-results.json"

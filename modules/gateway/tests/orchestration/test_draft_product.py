@@ -11,6 +11,7 @@ from src.orchestration.models import DecisionKind, OrchestrationFlow
 from src.orchestration.proposal import LoopProposal
 from src.orchestration.registration import register_draft_proposal
 from src.orchestration.repository import OrchestrationRepository
+from src.orchestration.repository_evaluation_contract import harness_digest
 from src.products.models import Product
 from tests.orchestration import test_draft_revision as rev
 from tests.orchestration import test_registration as reg
@@ -38,6 +39,13 @@ def binding(original, product_id=None):
 async def test_product_binding_preserves_security_contract_and_replays(session, registrar, operator):
     raw = json.loads((Path(__file__).parents[4] / "docs/l5-services/flow/proposal.authored.json").read_text())
     raw["org_id"] = raw["proposed_execution_policy"]["org_id"] = reg.ORG_A
+    # This test creates a fresh draft to exercise Product binding. Use the
+    # installed verifier for that test draft; the authored example deliberately
+    # retains its historical pin and must not change whenever transport code
+    # changes. Binding below must still preserve this complete contract.
+    for node in raw["nodes"]:
+        if node.get("evaluation"):
+            node["evaluation"]["runner"]["harness_sha256"] = harness_digest()
     await reg.seed_org(session)
     await seed_product(session, org_id=reg.ORG_A, actor_id=operator.actor_id)
     original, _ = await register_draft_proposal(session, LoopProposal.model_validate(raw), registrar)

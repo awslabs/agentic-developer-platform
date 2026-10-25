@@ -279,8 +279,6 @@ def test_unbound_contract_or_stale_attempt_cannot_publish_context(
 
 
 def test_context_artifact_uses_provider_name_and_precedes_delivery_run():
-    from src.orchestration.deployment_workflow_provider import CONTEXT_ARTIFACT
-
     workflow = yaml.safe_load(
         (
             Path(__file__).resolve().parents[3]
@@ -304,7 +302,7 @@ def test_context_artifact_uses_provider_name_and_precedes_delivery_run():
         for step in steps
         if step.get("name") == "Retain provider-owned attempt context"
     )
-    assert upload["with"]["name"] == (
-        CONTEXT_ARTIFACT + "-product-profile-regression.yml-${{ github.run_attempt }}"
-    )
-    assert upload["with"]["path"].endswith("/deployment-context.json")
+    assert workflow["env"]["ADP_DEPLOYMENT_EVIDENCE_STORE"] == "s3-oidc-v1"
+    assert names.index("Establish trusted deployment identity") < names.index("Retain provider-owned attempt context")
+    assert "publish-deployment-evidence.py context product-profile-regression.yml" in upload["run"]
+    assert upload["run"].endswith('/deployment-context.json"')

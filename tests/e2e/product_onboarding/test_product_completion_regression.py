@@ -287,9 +287,9 @@ def test_entrypoints_separate_engine_delivery_from_standalone_results():
         "ADP deployment" in engine["run-name"]
         and "ADP deployment" not in standalone["run-name"]
     )
-    assert "delivery-evidence-" in str(engine["jobs"]["regression"]["steps"])
-    assert "delivery-evidence-" not in str(standalone["jobs"]["regression"]["steps"])
-    assert "product-regression-" in str(standalone["jobs"]["regression"]["steps"])
+    assert "delivery delivery-evidence " in str(engine["jobs"]["regression"]["steps"])
+    assert "delivery delivery-evidence " not in str(standalone["jobs"]["regression"]["steps"])
+    assert "workflow-artifact product-regression " in str(standalone["jobs"]["regression"]["steps"])
 
 
 @pytest.mark.parametrize(
@@ -321,14 +321,9 @@ def test_both_modes_download_exact_named_release_before_selection():
         workflow = yaml.safe_load((root / filename).read_text())
         steps = workflow["jobs"]["regression"]["steps"]
         download = next(
-            step for step in steps if step.get("uses") == "actions/download-artifact@v4"
+            step for step in steps if step.get("name") == "Download the authenticated named release manifest"
         )
-        assert download["with"] == {
-            "name": "${{ steps.release.outputs.artifact_name }}",
-            "run-id": "${{ steps.release.outputs.run_id }}",
-            "github-token": "${{ github.token }}",
-            "path": "${{ runner.temp }}/product-profile-regression",
-        }
+        assert "tests.e2e.product_onboarding.product_completion_manifest" in download["run"]
         names = [step.get("name") for step in steps]
         selection = (
             "Select the verified shared Product release"
@@ -336,8 +331,8 @@ def test_both_modes_download_exact_named_release_before_selection():
             else "Select a named, verified shared release"
         )
         assert (
-            names.index("Download named release manifest")
-            < names.index("Keep downloaded manifest private")
+            names.index("Establish trusted deployment identity")
+            < names.index("Download the authenticated named release manifest")
             < names.index(selection)
         )
         assert workflow["permissions"]["actions"] == "read"
