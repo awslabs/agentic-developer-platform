@@ -139,6 +139,12 @@ assignments. A GitHub login to ADP does not register GitHub repositories with
 DevOps Agent. Do not treat a custom ADP/Cognito issuer as an AWS-supported OIDC
 provider merely because the SDK accepts a provider string.
 
+For ADP-authenticated launch, follow the [R3 Human access contract](../architecture.md#human-access):
+the Product tab uses the existing authenticated L5 `launchNativeBrowser` API.
+Do not provision a Lambda Function URL or separate public launcher. The service
+checks current membership, action permission and binding scope before scoped
+AWS federation. The POC's CloudFront/Lambda path is historical test infrastructure.
+
 **Done when:** intended people can reach the correct space with their intended
 permissions, unauthorized people are denied, and the chosen session/revocation
 behavior is recorded. An admin's successful login alone does not qualify team access.

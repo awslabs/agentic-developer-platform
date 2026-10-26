@@ -1,10 +1,11 @@
 # Product DevOps Agent architecture
 
-Status: implementation proposal, requirements R2 (project portability), 2026-10-26.
-This is the common design for the DevOps implementation backlog, not a claim of deployed functionality or
-approved live access. DA01 publishes the reviewed contract revision before
-dependent implementations freeze interfaces. Normal repository review supplies
-design approval; filing an issue does not do so.
+Status: authoritative implementation design, requirements R3 (secure native UI
+ingress), 2026-10-26. R3 incorporates the requested SSO security correction into
+DA08, DA18 and DA19; the R2 project-portability requirements remain in force.
+This is the common design for the DevOps backlog, not a claim of deployed
+functionality or approved live access. DA01's merged contract (#8897), including
+`launchNativeBrowser`, remains the interface baseline.
 
 This extends the [shared L5 architecture](../architecture.md) and
 [versioned contracts](../contracts/v1/README.md). The [configuration manual](configuration/README.md)
@@ -260,10 +261,53 @@ exercise these boundaries; they do not qualify a live connector.
 
 ## Human access
 
-DA08 productionizes the demonstrated IAM federation route behind a current
-Product/DevOps access check. Launch from the normal authenticated Product tab;
-use a top-level browser transition and the existing ADP sign-in handoff. Do not
-build another identity provider or assume arbitrary OIDC issuers are supported.
+DA08 implements the existing `launchNativeBrowser` operation: authenticated
+`POST /v1/products/{product_id}/projects/{project_id}/services/{service_id}/bindings/{binding_id}/browser-launch`.
+The normal Product DevOps tab calls the shared L5 router through ADP's existing
+gateway. Reuse the POC's scoped federation logic, not its separate ingress.
+
+```mermaid
+sequenceDiagram
+    participant UI as Authenticated Product DevOps tab
+    participant L5 as Existing ADP gateway and L5 service
+    participant Scope as Product API and L5 binding
+    participant AWS as Scoped AWS federation
+    participant Native as DevOps native UI
+    UI->>L5: launchNativeBrowser for selected binding
+    L5->>Scope: Check current human, membership, action and binding scope
+    Scope-->>L5: Authorized account, space and role
+    L5->>AWS: Create bounded session with stable person attribution
+    AWS-->>L5: Short-lived launch result
+    L5-->>UI: Non-cacheable browser handoff
+    UI->>Native: Top-level AWS federation transition
+```
+
+**Required ingress boundary:** no SSO Lambda Function URL (including `AWS_IAM`),
+standalone public launcher endpoint, or dedicated CloudFront-to-Lambda behavior.
+Run the federation adapter in the existing L5 service using the platform's scoped
+credential path and existing AWS client dependencies. If a helper Lambda is
+justified for isolation, invoke it only server-to-server through the AWS SDK with
+an exact service-role/function permission and no Function URL or public resource
+grant. If network-private SDK transit is required, use the Lambda API interface
+endpoint and qualify its policy. A Lambda VPC attachment does not make a Function
+URL private; CloudFront OAC authenticates the origin request, not the end user.
+
+Require a current human ADP session, Product/project membership, DevOps launch
+action permission and an active binding in that exact scope before obtaining
+provider credentials or minting a session. Fail closed on missing, invalid,
+expired, revoked or unavailable authorization. Resolve account, space, role and
+destination server-side from the authorized binding; caller-supplied identity,
+role ARN or redirect cannot broaden access. Apply request-size, request-rate and
+CSRF controls through the existing platform ingress/session model before provider
+work; CORS or an Origin header is not authentication. Keep launch and native
+operator permissions separate and least-privileged.
+
+Return the short-lived handoff only to the first-party UI with `Cache-Control:
+no-store` and `Referrer-Policy: no-referrer`. Never place credentials or launch
+tickets in Profile, logs, traces, analytics, artifacts or ordinary CLI/MCP output.
+Audit stable person identity, scope and outcome without secrets. Use a top-level
+browser transition and existing ADP sign-in; do not build another identity provider
+or assume arbitrary OIDC issuers are supported.
 
 Persist stable per-person provider attribution and explicit action policy. Test
 two real users, cross-Product denial, repeat sessions, expiry, logout and membership
@@ -274,6 +318,22 @@ versioned compatibility probe and operational failure state. If its support or
 required identity isolation cannot be qualified, DA08 records a concrete blocker
 and a reviewed supported alternative before native access is enabled; unrelated
 backend work continues. An authenticated empty UI shell is insufficient.
+
+DA08's AC-01/SCN-01 and AC-02/SCN-02 cover this entry point, denials before any
+provider call and destination/scope tampering. DA18's AC-02/SCN-02 independently
+checks the complete Terraform plan and effective permissions for the forbidden
+ingress above, including aliases and any helper role. DA19's AC-01/SCN-01 and
+AC-02/SCN-02 verify deployed ingress, unauthorized/throttled requests causing no
+provider session, and cleanup of superseded owned POC routes without changing
+other routes or retained spaces. Existing two-user, cross-Product and session
+lifecycle evidence is still required.
+
+DA19 emits `requirements_revision: R3-secure-native-ui-ingress` and independent
+`live_checks` entries `sso-gateway-only-ingress` and `sso-denial-before-federation`,
+alongside every existing check. The final evaluator must require both entries and
+the R3 revision. Preserve all 63 AC/SCN pairs and ten epic criteria. The
+[security review](sso-security-review.md) records the POC evidence and rationale;
+its historical public endpoint is not an implementation precedent.
 
 ## Operations, monitoring and result semantics
 
@@ -385,3 +445,13 @@ criteria without renumbering IDs. All story architecture links and planning
 metadata must identify this revision. Previous POC or R1 passes do not accept
 changed criteria; reassess against R2 with independent non-ADP evidence. This
 revision changes requirements, not the set of already proven provider capabilities.
+
+**R3 — secure native UI ingress (2026-10-26):** Adopts the requested gateway-only
+SSO design. Refines DA08 AC-01/02, DA18 AC-02 and DA19 AC-01/02 and their existing
+scenario IDs; no IDs are added or renumbered. DA01's merged API/schema contract
+and unrelated R2 criteria remain unchanged. Prior POC or affected R2 evidence
+cannot accept the revised ingress criteria; unaffected evidence retains its
+original provenance. DA08, DA18, both DA19 phases and the final evaluator must
+receive the pinned R3 architecture before their dispatch. Update the accepted
+flow through its amendment boundary without resetting active work, budgets or
+receipts; no recurring human checkpoint or extra deployment is introduced.
