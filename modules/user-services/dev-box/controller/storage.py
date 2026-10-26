@@ -42,7 +42,20 @@ def volume_tags(box, resource):
     }
 
 
-def observed_volume(ec2, box, resource, zone, kms_key):
+# Retained disks are gp3: a 100 GB gp2 disk has a 300 IOPS baseline, gp3 has 3000 IOPS and 125 MB/s at
+# any size and costs less per GB (dev 2026-10-26: the owner's disk was gp2).
+WORKSPACE_VOLUME_TYPE = "gp3"
+# EBS reports the new size seconds after ModifyVolume is accepted; the attach waits this long for it.
+GROW_OBSERVATIONS = 15
+GROW_POLL_SECONDS = 2
+# ModifyVolume refusals that mean "not now" (one modification per volume per six hours; a
+# modification still optimizing): the box starts on its current size and the next operation retries.
+GROW_DEFERRED_CODES = frozenset({"VolumeModificationRateExceeded", "IncorrectModificationState"})
+
+
+def observed_volume(ec2, box, resource, zone, kms_key, grow_to=None):
+    """The owned disk, or None. `grow_to`: a size the disk may already report after an accepted ModifyVolume
+    whose record was lost (#8835 disk growth); the recorded size is the other admitted value."""
     tags = volume_tags(box, resource)
     filters = [{"Name": f"tag:{key}", "Values": [value]} for key, value in tags.items()]
     if resource.provider_resource_id.startswith("vol-"):
@@ -58,7 +71,7 @@ def observed_volume(ec2, box, resource, zone, kms_key):
     actual = {tag["Key"]: tag["Value"] for tag in volume.get("Tags", [])}
     if (any(actual.get(key) != value for key, value in tags.items())
             or not volume.get("Encrypted") or volume.get("KmsKeyId") != kms_key
-            or volume.get("Size") != resource.size_gb or volume.get("AvailabilityZone") != zone
+            or volume.get("Size") not in ({resource.size_gb, grow_to} if grow_to else {resource.size_gb}) or volume.get("AvailabilityZone") != zone
             or (resource.provider_resource_id.startswith("vol-") and volume.get("VolumeId") != resource.provider_resource_id)):
         raise ValueError("Workspace disk ownership or encryption does not match intent")
     return volume
@@ -74,8 +87,11 @@ def restore_volume_from_snapshot(ec2, box, snapshot_resource, source_disk, targe
                    for row in (snapshot_resource, source_disk, target_disk))
             or source_disk.machine_generation != snapshot_resource.machine_generation
             or target_disk.machine_generation <= source_disk.machine_generation
-            or any(row.encrypted is not True or row.size_gb != snapshot_resource.size_gb
-                   for row in (snapshot_resource, source_disk, target_disk))
+            or any(row.encrypted is not True for row in (snapshot_resource, source_disk, target_disk))
+            or source_disk.size_gb != snapshot_resource.size_gb
+            # The template may have grown since the snapshot: a larger target is filled by the guest's
+            # xfs_growfs; a smaller one cannot hold the snapshot.
+            or target_disk.size_gb < snapshot_resource.size_gb
             or not zone or not kms_key or not account_id):
         raise ValueError("Workspace snapshot restore ownership is unverified")
     response = ec2.describe_snapshots(SnapshotIds=[snapshot_resource.provider_resource_id])
@@ -99,7 +115,7 @@ def restore_volume_from_snapshot(ec2, box, snapshot_resource, source_disk, targe
         token = hashlib.sha256(f"dev-box-restore:{box.id}:{target_disk.machine_generation}:{snapshot_resource.provider_resource_id}".encode()).hexdigest()
         ec2.create_volume(
             AvailabilityZone=zone, SnapshotId=snapshot_resource.provider_resource_id,
-            Size=target_disk.size_gb, Encrypted=True, KmsKeyId=kms_key, ClientToken=token,
+            Size=target_disk.size_gb, VolumeType=WORKSPACE_VOLUME_TYPE, Encrypted=True, KmsKeyId=kms_key, ClientToken=token,
             TagSpecifications=[{"ResourceType": "volume", "Tags": tag_list}],
         )
         volume = observed_volume(ec2, box, target_disk, zone, kms_key)
@@ -138,6 +154,23 @@ def attached_elsewhere(volume, target_id, previous_id):
 
 def not_yet(code, volume, where, state):
     return ObservationError(code, f"workspace volume {volume.get('VolumeId')} is {state} on the {where} instance")
+
+
+def grow_volume(ec2, volume_id, size_gb):
+    """Ask EBS to grow (and move to gp3) the owned disk; True when accepted, False when deferred.
+
+    Growth is online: EBS enlarges an attached volume in place and the guest's mount command runs
+    `xfs_growfs` on every boot (identity.py), so the owner's files are never copied or re-created.
+    A refusal with a GROW_DEFERRED_CODES code is not an error of this operation: the box starts on
+    its current size and a later operation grows it.
+    """
+    try:
+        ec2.modify_volume(VolumeId=volume_id, Size=size_gb, VolumeType=WORKSPACE_VOLUME_TYPE)
+    except ClientError as error:
+        if error.response.get("Error", {}).get("Code") in GROW_DEFERRED_CODES:
+            return False
+        raise
+    return True
 
 
 async def workspace(session_factory, ec2, operation_id, worker_id, lease_generation, instance, launch_template, *, allow_create=True, restore_snapshot_id=None):
@@ -189,7 +222,15 @@ async def workspace(session_factory, ec2, operation_id, worker_id, lease_generat
                 size_gb=launch_template.disk_gb, encrypted=True, retention_state="retained", deletion_state="unknown",
             )
             db.add(resource)
-        if resource.size_gb != launch_template.disk_gb or resource.encrypted is not True or resource.retention_state != "retained":
+        # #8835 disk growth: a template larger than the recorded disk grows the disk in place (below);
+        # a template smaller than the disk is a policy mismatch, EBS never shrinks a volume.
+        grow_to = None
+        if resource.size_gb < launch_template.disk_gb:
+            if resource.provider_resource_id.startswith("vol-"):
+                grow_to = launch_template.disk_gb
+            else:
+                resource.size_gb = launch_template.disk_gb  # nothing exists yet: the intent simply follows the template
+        if resource.size_gb > launch_template.disk_gb or resource.encrypted is not True or resource.retention_state != "retained":
             await db.rollback()
             return "workspace_policy_mismatch"
         previous_id = await db.scalar(select(DevBoxInstance.provider_instance_id).where(
@@ -202,7 +243,7 @@ async def workspace(session_factory, ec2, operation_id, worker_id, lease_generat
     zone = instance["Placement"]["AvailabilityZone"]
     target_id = instance["InstanceId"]
     try:
-        volume = await asyncio.to_thread(observed_volume, ec2, box, resource, zone, launch_template.kms_key_arn)
+        volume = await asyncio.to_thread(observed_volume, ec2, box, resource, zone, launch_template.kms_key_arn, grow_to)
         if restore_snapshot_id and allow_create:
             async with maintained_lease(session_factory, operation_id, worker_id, lease_generation):
                 volume = await asyncio.to_thread(
@@ -213,13 +254,40 @@ async def workspace(session_factory, ec2, operation_id, worker_id, lease_generat
             tag_list = [{"Key": key, "Value": value} for key, value in volume_tags(box, resource).items()]
             async with maintained_lease(session_factory, operation_id, worker_id, lease_generation):
                 await asyncio.to_thread(
-                    ec2.create_volume, AvailabilityZone=zone, Size=resource.size_gb, Encrypted=True,
+                    ec2.create_volume, AvailabilityZone=zone, Size=resource.size_gb, VolumeType=WORKSPACE_VOLUME_TYPE, Encrypted=True,
                     KmsKeyId=launch_template.kms_key_arn, ClientToken=disk_token(box.id),
                     TagSpecifications=[{"ResourceType": "volume", "Tags": tag_list}],
                 )
             volume = await asyncio.to_thread(observed_volume, ec2, box, resource, zone, launch_template.kms_key_arn)
         if volume is None:
             return "workspace_not_observed"
+        if grow_to is not None and volume.get("Size") != grow_to:
+            async with maintained_lease(session_factory, operation_id, worker_id, lease_generation):
+                accepted = await asyncio.to_thread(grow_volume, ec2, volume["VolumeId"], grow_to)
+                for _ in range(GROW_OBSERVATIONS if accepted else 0):
+                    described = await asyncio.to_thread(ec2.describe_volumes, VolumeIds=[volume["VolumeId"]])
+                    if described.get("Volumes", [{}])[0].get("Size") == grow_to:
+                        break
+                    await asyncio.sleep(GROW_POLL_SECONDS)
+                else:
+                    if accepted:
+                        return ObservationError("workspace_growing", f"workspace volume {volume['VolumeId']} still reports {volume.get('Size')} GB while growing to {grow_to} GB")
+            if not accepted:
+                grow_to = None  # deferred by EBS: start on the current size, a later operation grows it
+        if grow_to is not None:
+            # Record the new size before any further observation compares against it.
+            async with session_factory() as db:
+                _, _, error = await current(db, operation_id, worker_id, lease_generation)
+                if error:
+                    await db.rollback()
+                    return error
+                recorded = await db.get(DevBoxResource, resource.id)
+                recorded.size_gb = grow_to
+                await db.commit()
+            resource.size_gb = grow_to
+            volume = await asyncio.to_thread(observed_volume, ec2, box, resource, zone, launch_template.kms_key_arn)
+            if volume is None:
+                return "workspace_not_observed"
         async with session_factory() as db:
             _, _, error = await current(db, operation_id, worker_id, lease_generation)
             if error:
@@ -326,6 +394,9 @@ async def prepare_replacement(session_factory, ec2, operation_id, worker_id, lea
         await db.commit()
     if launch_template.disk_gb is None or not launch_template.kms_key_arn or not previous.availability_zone:
         return "workspace_policy_missing"
+    # #8835 disk growth: EBS may already report the template's larger size after an accepted ModifyVolume
+    # whose record was lost; the attach step records it (workspace()).
+    grow_to = launch_template.disk_gb if launch_template.disk_gb > disk.size_gb else None
     try:
         response = await asyncio.to_thread(ec2.describe_instances, InstanceIds=[previous.provider_instance_id])
         instances = [item for group in response.get("Reservations", []) for item in group.get("Instances", [])]
@@ -337,7 +408,7 @@ async def prepare_replacement(session_factory, ec2, operation_id, worker_id, lea
         actual_tags = {item["Key"]: item["Value"] for item in instances[0].get("Tags", [])}
         if any(actual_tags.get(key) != value for key, value in old_tags.items()):
             return "replacement_old_instance_unverified"
-        volume = await asyncio.to_thread(observed_volume, ec2, box, disk, previous.availability_zone, launch_template.kms_key_arn)
+        volume = await asyncio.to_thread(observed_volume, ec2, box, disk, previous.availability_zone, launch_template.kms_key_arn, grow_to)
         if restore_snapshot_id:
             if volume is None:
                 return "workspace_not_observed"

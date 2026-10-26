@@ -231,6 +231,9 @@ def test_workspace_mount_command_addresses_the_disk_by_volume_id_and_never_forma
     assert command.index("= xfs ]") < command.index("mkfs.xfs")
     assert "mountpoint -q /mnt/crew || mount -t xfs -o noatime,nodev,nosuid" in command
     assert "LABEL=adp-crew /mnt/crew xfs noatime,nodev,nosuid,nofail 0 2" in command
+    # #8835 disk growth: the filesystem follows an enlarged volume on every boot; unchanged disks are a no-op
+    assert "{ xfs_growfs -d /mnt/crew >/dev/null 2>&1 || true; }" in command
+    assert command.index("mount -t xfs") < command.index("xfs_growfs") < command.index("chown root:root")
     assert command.endswith('{ [ -n "$(ls -A /mnt/crew)" ] || chown root:root /mnt/crew; }'), (
         "an EMPTY home goes back to root for the restore helper's trust check; content is never touched"
     )

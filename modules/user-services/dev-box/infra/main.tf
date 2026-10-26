@@ -390,6 +390,8 @@ resource "aws_iam_role_policy" "controller" {
       { Sid = "RestoreOwnedSnapshot", Effect = "Allow", Action = ["ec2:CreateVolume"], Resource = "${local.resource_prefix}:snapshot/*", Condition = local.owned },
       { Sid = "OperateOwnedInstances", Effect = "Allow", Action = ["ec2:StartInstances", "ec2:StopInstances", "ec2:TerminateInstances"], Resource = "${local.resource_prefix}:instance/*", Condition = local.owned },
       { Sid = "OperateOwnedDisks", Effect = "Allow", Action = ["ec2:AttachVolume", "ec2:DetachVolume", "ec2:DeleteVolume"], Resource = "${local.resource_prefix}:volume/*", Condition = local.owned },
+      # #8835 disk growth: enlarge (and move to gp3) an owned retained disk in place; the controller bounds the size by the policy's max_disk_gb.
+      { Sid = "GrowOwnedDisk", Effect = "Allow", Action = ["ec2:ModifyVolume"], Resource = "${local.resource_prefix}:volume/*", Condition = local.owned },
       { Sid = "OperateOwnedAttachments", Effect = "Allow", Action = ["ec2:AttachVolume", "ec2:DetachVolume"], Resource = "${local.resource_prefix}:instance/*", Condition = local.owned },
       { Sid = "SendOwnedCommand", Effect = "Allow", Action = ["ssm:SendCommand"], Resource = "arn:aws:ssm:${var.region}::document/AWS-RunShellScript" },
       { Sid = "SendOwnedInstanceCommand", Effect = "Allow", Action = ["ssm:SendCommand"], Resource = "${local.resource_prefix}:instance/*", Condition = local.owned },

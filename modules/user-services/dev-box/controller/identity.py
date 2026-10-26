@@ -249,6 +249,9 @@ def workspace_mount_command(volume_id):
         f" && mkdir -p -m 0755 {WORKSPACE_HOME}"
         f" && {{ mountpoint -q {WORKSPACE_HOME} || mount -t xfs -o noatime,nodev,nosuid \"$WS\" {WORKSPACE_HOME}; }}"
         f" && {{ grep -q ' {WORKSPACE_HOME} ' /etc/fstab || printf '%s\\n' {shlex.quote(fstab)} >> /etc/fstab; }}"
+        # #8835 disk growth: the controller enlarges the retained volume in place (storage.py grow_volume);
+        # the filesystem follows here. A disk that did not grow is a no-op ("data size unchanged").
+        f" && {{ xfs_growfs -d {WORKSPACE_HOME} >/dev/null 2>&1 || true; }}"
         # restore_crew_host.py needs an EMPTY home owned by root; a failed restore leaves an
         # empty home owned by agent (it chowns before configuring), so hand it back to root.
         # A home with content is never touched.

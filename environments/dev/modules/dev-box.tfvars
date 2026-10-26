@@ -41,7 +41,9 @@ dashboard_enabled   = true
 # (CloudTrail 13:45 UTC, setup op 623235a1 provider_refused) while c6a/m6a capacity
 # was available in the same subnet. Same vCPU/memory class; AMD.
 instance_size     = "m6a.xlarge"
-workspace_disk_gb = 100
+# 2026-10-26: 100 GB was too small for a developer (repos, node_modules, images, models); retained
+# disks grow in place on the next Start/Replace (controller/storage.py grow_volume), gp3.
+workspace_disk_gb = 500
 template_revision = "r1"
 
 # Admission policy for the aws-e tenant (organizations.id), seeded through the
@@ -53,10 +55,10 @@ allowed_sizes     = ["m6a.xlarge", "m6i.xlarge"]
 # fresh box leave a zone that has no capacity. A retained workspace disk pins its zone.
 instance_hour_rates_usd = { "m6i.xlarge" = "0.192" }
 private_subnet_ids      = ["subnet-0860c744097c41a03", "subnet-03ae2ea2ebdf611bb"]
-max_disk_gb       = 100
+max_disk_gb       = 1000
 max_live_boxes    = 3
 max_running_boxes = 2
-max_storage_gb    = 600
+max_storage_gb    = 6000
 max_running_hours = 400
 budget_usd        = "250"
 max_lease_minutes = 600

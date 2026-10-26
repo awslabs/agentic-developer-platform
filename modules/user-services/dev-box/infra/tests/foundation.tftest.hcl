@@ -77,6 +77,10 @@ run "private_base" {
     condition     = length([for statement in jsondecode(aws_iam_role_policy.controller.policy).Statement : statement if try(statement.Sid == "OperateOwnedInstances" && statement.Condition.StringEquals["aws:ResourceTag/adp:deployment-id"] == var.deployment_id && statement.Condition.Null["aws:ResourceTag/adp:owner-id"] == "false", false)]) == 1
     error_message = "Controller operations must require deployment and owner tags."
   }
+  assert {
+    condition     = length([for statement in jsondecode(aws_iam_role_policy.controller.policy).Statement : statement if try(statement.Sid == "GrowOwnedDisk" && statement.Action == ["ec2:ModifyVolume"] && statement.Condition.StringEquals["aws:ResourceTag/adp:deployment-id"] == var.deployment_id && statement.Condition.Null["aws:ResourceTag/adp:owner-id"] == "false", false)]) == 1
+    error_message = "The controller may grow only owned retained disks (#8835)."
+  }
 }
 
 run "workspace_snapshot_policy" {

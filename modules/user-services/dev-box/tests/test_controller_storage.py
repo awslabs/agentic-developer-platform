@@ -87,6 +87,14 @@ class WorkspaceEC2:
         self.volume["State"] = "available"
         self.volume["Attachments"] = []
 
+    def modify_volume(self, **kwargs):
+        self.calls.append(("modify", kwargs["VolumeId"], kwargs["Size"], kwargs["VolumeType"]))
+        if getattr(self, "defer_growth", None):
+            from botocore.exceptions import ClientError
+            raise ClientError({"Error": {"Code": self.defer_growth, "Message": "synthetic"}}, "ModifyVolume")
+        self.volume["Size"] = kwargs["Size"]
+        self.volume["VolumeType"] = kwargs["VolumeType"]
+
 
 async def admit_replace(factory, *, progress, retries=0, error_class=None, target_recorded=True):
     """Generation 2 replace admitted; `target_recorded` None omits the new generation row, False leaves its provider id unset."""
@@ -122,6 +130,75 @@ async def read(factory):
 
 async def reconcile(factory, ec2, worker):
     return await LAUNCH.reconcile_setup(factory, ec2, "replace", worker, LAUNCH_TEMPLATE)
+
+
+async def admit_template_disk(factory, disk_gb):
+    """The seeded template grew (operator raised workspace_disk_gb); the launch template carries the same size."""
+    from dataclasses import replace
+    from src.shared.models.dev_box import DevBoxTemplate
+    async with factory() as db:
+        template = await db.get(DevBoxTemplate, "template")
+        template.disk_gb = disk_gb  # within the seeded policy (max_disk_gb 50, max_storage_gb 100)
+        await db.commit()
+    return replace(LAUNCH_TEMPLATE, disk_gb=disk_gb)
+
+
+async def recorded_disk_size(factory):
+    async with factory() as db:
+        return await db.scalar(select(DevBoxResource.size_gb).where(DevBoxResource.id == "disk"))
+
+
+@pytest.mark.asyncio
+async def test_replace_grows_the_retained_disk_in_place_to_the_larger_template(controller_database):
+    """#8835 disk growth: 100 GB was too small for a developer. The template grew to 48; the owner's 40 GB
+    disk is enlarged by ModifyVolume (gp3) before the attach, its record follows, nothing is re-created."""
+    ec2 = WorkspaceEC2()
+    template = await admit_template_disk(controller_database, 48)
+    await admit_replace(controller_database, progress="instance_observed")
+    assert await LAUNCH.reconcile_setup(controller_database, ec2, "replace", "worker", template)
+    operation, box, _, _ = await read(controller_database)
+    assert operation.status == "succeeded" and operation.error_class is None and box.status == "running"
+    assert ec2.calls == [("modify", "vol-owned", 48, "gp3"), ("attach", "i-replacement")]
+    assert ec2.volume["Size"] == 48 and ec2.volume["VolumeType"] == "gp3"
+    assert await recorded_disk_size(controller_database) == 48
+    assert not await LAUNCH.reconcile_setup(controller_database, ec2, "replace", "worker", template)
+
+
+@pytest.mark.asyncio
+async def test_growth_already_applied_by_a_lost_modify_is_recorded_without_a_second_modify(controller_database):
+    ec2 = WorkspaceEC2()
+    ec2.volume["Size"] = 48  # EBS accepted the previous attempt's ModifyVolume; the record still says 40
+    template = await admit_template_disk(controller_database, 48)
+    await admit_replace(controller_database, progress="instance_observed")
+    assert await LAUNCH.reconcile_setup(controller_database, ec2, "replace", "worker", template)
+    operation, _, _, _ = await read(controller_database)
+    assert operation.status == "succeeded" and ec2.calls == [("attach", "i-replacement")]
+    assert await recorded_disk_size(controller_database) == 48
+
+
+@pytest.mark.asyncio
+async def test_deferred_growth_starts_the_box_on_its_current_size_and_keeps_the_intent(controller_database):
+    """EBS allows one modification per six hours: a refusal is not this operation's failure."""
+    ec2 = WorkspaceEC2()
+    ec2.defer_growth = "VolumeModificationRateExceeded"
+    template = await admit_template_disk(controller_database, 48)
+    await admit_replace(controller_database, progress="instance_observed")
+    assert await LAUNCH.reconcile_setup(controller_database, ec2, "replace", "worker", template)
+    operation, box, _, _ = await read(controller_database)
+    assert operation.status == "succeeded" and box.status == "running"
+    assert ec2.calls == [("modify", "vol-owned", 48, "gp3"), ("attach", "i-replacement")]
+    assert ec2.volume["Size"] == 40 and await recorded_disk_size(controller_database) == 40, "the next operation grows it"
+
+
+@pytest.mark.asyncio
+async def test_a_template_smaller_than_the_disk_is_still_a_policy_mismatch(controller_database):
+    ec2 = WorkspaceEC2()
+    template = await admit_template_disk(controller_database, 20)
+    await admit_replace(controller_database, progress="instance_observed")
+    assert await LAUNCH.reconcile_setup(controller_database, ec2, "replace", "worker", template)
+    operation, _, _, _ = await read(controller_database)
+    assert operation.error_class == "workspace_policy_mismatch" and operation.status != "succeeded"
+    assert ec2.calls == [] and ec2.volume["Size"] == 40
 
 
 @pytest.mark.parametrize("target_recorded", [True, False], ids=["row-has-provider-id", "provider-id-only-in-inventory"])
@@ -538,10 +615,25 @@ def test_snapshot_restore_creates_target_zone_volume_once_without_touching_previ
     assert len(ec2.creations) == 1
     request = ec2.creations[0]
     assert request["AvailabilityZone"] == "us-east-1b" and request["SnapshotId"] == "snap-owned"
-    assert request["Encrypted"] and request["KmsKeyId"] == "kms-example"
+    assert request["Encrypted"] and request["KmsKeyId"] == "kms-example" and request["VolumeType"] == "gp3"
     assert {tag["Key"]: tag["Value"] for tag in request["TagSpecifications"][0]["Tags"]}["adp:generation"] == "2"
     assert ec2.previous_volume["Attachments"] == [{"InstanceId": "i-previous", "State": "attached"}]
     assert volume["Attachments"] == []
+
+
+def test_snapshot_restore_fills_a_larger_template_disk_and_refuses_a_smaller_one():
+    """#8835 disk growth: the template grew after the snapshot; the guest's xfs_growfs fills the extra space."""
+    ec2 = RestoreEC2()
+    records = list(restore_records())
+    records[3].size_gb = 120
+    volume = STORAGE.restore_volume_from_snapshot(ec2, *records, "us-east-1b", "kms-example", "000000000000")
+    assert volume["Size"] == 120 and ec2.creations[0]["Size"] == 120
+    ec2 = RestoreEC2()
+    records = list(restore_records())
+    records[3].size_gb = 20
+    with pytest.raises(ValueError, match="unverified"):
+        STORAGE.restore_volume_from_snapshot(ec2, *records, "us-east-1b", "kms-example", "000000000000")
+    assert ec2.creations == []
 
 
 @pytest.mark.parametrize("unsafe_change", [
