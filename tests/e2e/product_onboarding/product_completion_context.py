@@ -48,22 +48,27 @@ def verify_contract_pins(contract, environment):
             timeout=30,
         )
         if expected != observed:
-            drift = "".join(
-                difflib.unified_diff(
-                    expected.decode("utf-8", "replace").splitlines(keepends=True),
-                    observed.decode("utf-8", "replace").splitlines(keepends=True),
-                    fromfile="accepted:" + path,
-                    tofile="observed:" + path,
-                    n=0,
-                )
-            )
+            accepted_side = []
+            for line in difflib.unified_diff(
+                expected.decode("utf-8", "replace").splitlines(),
+                observed.decode("utf-8", "replace").splitlines(),
+                n=0,
+                lineterm="",
+            ):
+                if line.startswith("@@"):
+                    accepted_side.append(line)
+                elif line.startswith("-") and not line.startswith("---"):
+                    body = line[1:]
+                    indent = len(body) - len(body.lstrip(" "))
+                    accepted_side.append("[%d]%s" % (indent, body.strip()))
             raise ValueError(
                 "Product workflow differs from the accepted definition"
                 f" (accepted {contract.definition_revision}"
-                f" sha256 {hashlib.sha256(expected).hexdigest()};"
+                f" sha {hashlib.sha256(expected).hexdigest()[:12]};"
                 f" observed {definition}"
-                f" sha256 {hashlib.sha256(observed).hexdigest()})\n"
-                + drift[:2000]
+                f" sha {hashlib.sha256(observed).hexdigest()[:12]};"
+                " accepted-side lines only, [n]=n leading spaces, ||=newline) "
+                + " || ".join(accepted_side)[:3000]
             )
 
 
