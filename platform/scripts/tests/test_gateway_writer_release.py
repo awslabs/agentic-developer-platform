@@ -205,6 +205,65 @@ def test_optional_chat_absence_is_supported():
     assert len(cluster.run()["pods"]) == 1
 
 
+def recovery_pod():
+    manifest = yaml.safe_load((ROOT / "modules/gateway/k8s/atlassian-mcp-recovery.yaml").read_text())
+    spec = copy.deepcopy(manifest["spec"]["jobTemplate"]["spec"]["template"]["spec"])
+    spec["containers"][0]["image"] = OLD
+    return {
+        "metadata": {
+            "name": "atlassian-mcp-recovery-job-pod",
+            "namespace": "adp-gateway",
+            "uid": "recovery-pod-uid",
+            "ownerReferences": [{"kind": "Job", "name": "recovery-job", "uid": "recovery-job-uid", "controller": True}],
+        },
+        "spec": spec,
+        "status": {"phase": "Running"},
+    }
+
+
+def test_active_identity_recovery_job_does_not_block_or_join_application_rollout():
+    cluster = Cluster()
+    pod = recovery_pod()
+    before = copy.deepcopy(pod)
+    cluster.data["pods"].append(pod)
+    report = cluster.run()
+    assert report["status"] == "verified"
+    assert {p["deployment"] for p in report["pods"]} == {PRIMARY, CHAT, AUX}
+    assert len(cluster.patches) == 2
+    assert pod == before
+    assert not any(pod["metadata"]["name"] in call for call in cluster.calls if call[0] == "exec")
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda c: c.update(command=["python", "-m", "src.app"]),
+        lambda c: c.update(command=["sh", "-c", "python -m src.shared.identity.oauth_setup_worker --once"]),
+        lambda c: c.update(args=["unexpected"]),
+        lambda c: c.update(image="example.invalid/unknown:v1"),
+    ],
+)
+def test_recovery_job_name_does_not_exempt_unknown_processes(change):
+    cluster = Cluster()
+    pod = recovery_pod()
+    change(pod["spec"]["containers"][0])
+    cluster.data["pods"].append(pod)
+    with pytest.raises(ValueError, match="Unregistered or uncertain active writer pod"):
+        cluster.run()
+    assert not cluster.patches
+
+
+@pytest.mark.parametrize("field", ["containers", "initContainers", "ephemeralContainers"])
+def test_recovery_job_does_not_hide_other_active_processes(field):
+    cluster = Cluster()
+    pod = recovery_pod()
+    pod["spec"].setdefault(field, []).append({"name": "unexpected", "image": OLD})
+    cluster.data["pods"].append(pod)
+    with pytest.raises(ValueError, match="Unregistered or uncertain active writer pod"):
+        cluster.run()
+    assert not cluster.patches
+
+
 @pytest.mark.parametrize(
     "raw",
     [
