@@ -98,3 +98,13 @@ def test_observation_archive_comes_from_exact_signed_release(setup_input, proble
         repository_id=123, run_id=42, attempt=2, workflow_path=".github/workflows/product-profile-release.yml",
         workflow_revision="f" * 40, source_revision="e" * 40,
         kind="workflow-artifact", name="product-profile-observations")
+
+
+def test_export_reuses_the_release_when_its_source_is_in_the_engine_lineage(setup_input):
+    manifest, observations, config, environment = setup_input
+    environment["ADP_SOURCE_REVISION"] = "9" * 40
+    with pytest.raises(ValueError):
+        fixture_environment(manifest, observations, config, environment)
+    values = fixture_environment(manifest, observations, config, environment,
+                                 lineage_verified=True)
+    assert values["PRODUCT_EXPECTED_REVISION"] == "e" * 40
