@@ -1,9 +1,21 @@
 {
   "schema_version": 1,
   "status": "planning_not_registered",
+  "requirements_revision": "R2-project-portability",
   "epic_url": "https://github.com/aws-e/adp/issues/8865",
   "source_baseline": "33fa3ffbb2c428fc67f70d5514cb62099ed9517e",
   "architecture": "docs/l5-services/devopsagnent/architecture.md",
+  "project_portability": {
+    "scope": "any_onboarded_product_project",
+    "configuration_source": "authorized_product_source_apis_and_explicit_overrides",
+    "prerequisites": "per_capability_and_supported_connector",
+    "same_platform_artifacts": true,
+    "per_project_platform_redeployment": false,
+    "minimum_non_adp_live_projects": 2,
+    "non_eks_live_fixture_required": true,
+    "epic_acceptance": "EC-10",
+    "story_acceptance": "DA19#AC-04"
+  },
   "initial_execution_authorization": true,
   "recurring_human_gates": 0,
   "planned_grouped_l5_releases": 1,
@@ -12,14 +24,15 @@
     {
       "alias": "DA01",
       "title": "Publish the DevOps architecture, schemas and capability qualification contract",
-      "outcome": "Publish compatible DevOps contracts and an explicit qualification plan for each committed capability.",
+      "outcome": "Freeze shared contracts, conditional prerequisites and project portability rules.",
       "depends_on": [],
       "shared": [
         8683
       ],
       "wave": 1,
       "epic_criteria": [
-        "EC-01"
+        "EC-01",
+        "EC-10"
       ],
       "file_groups": [
         {
@@ -45,12 +58,14 @@
       "acceptance_ids": [
         "AC-01",
         "AC-02",
-        "AC-03"
+        "AC-03",
+        "AC-04"
       ],
       "scenario_ids": [
         "SCN-01",
         "SCN-02",
-        "SCN-03"
+        "SCN-03",
+        "SCN-04"
       ]
     },
     {
@@ -103,7 +118,7 @@
     {
       "alias": "DA03",
       "title": "Implement DevOps configuration, readiness and delegated access",
-      "outcome": "Provide versioned DevOps configuration and capability readiness through the shared L5 APIs.",
+      "outcome": "Configure any onboarded project and report only its capability-specific readiness gaps.",
       "depends_on": [
         "DA01",
         "DA02"
@@ -116,7 +131,8 @@
       "wave": 1,
       "epic_criteria": [
         "EC-01",
-        "EC-02"
+        "EC-02",
+        "EC-10"
       ],
       "file_groups": [
         {
@@ -149,12 +165,14 @@
       "acceptance_ids": [
         "AC-01",
         "AC-02",
-        "AC-03"
+        "AC-03",
+        "AC-04"
       ],
       "scenario_ids": [
         "SCN-01",
         "SCN-02",
-        "SCN-03"
+        "SCN-03",
+        "SCN-04"
       ]
     },
     {
@@ -213,8 +231,8 @@
     },
     {
       "alias": "DA05",
-      "title": "Configure and verify DevOps AWS, EKS and resource access",
-      "outcome": "Associate selected workload accounts and verify effective AWS/EKS access within Product scope.",
+      "title": "Configure DevOps AWS resource access with conditional EKS support",
+      "outcome": "Verify selected AWS resource access; require EKS setup only for Kubernetes workloads.",
       "depends_on": [
         "DA04"
       ],
@@ -224,7 +242,8 @@
       ],
       "wave": 2,
       "epic_criteria": [
-        "EC-02"
+        "EC-02",
+        "EC-10"
       ],
       "file_groups": [
         {
@@ -255,18 +274,20 @@
       "acceptance_ids": [
         "AC-01",
         "AC-02",
-        "AC-03"
+        "AC-03",
+        "AC-04"
       ],
       "scenario_ids": [
         "SCN-01",
         "SCN-02",
-        "SCN-03"
+        "SCN-03",
+        "SCN-04"
       ]
     },
     {
       "alias": "DA06",
       "title": "Connect DevOps repositories, pipelines and telemetry with verified readiness",
-      "outcome": "Create scoped native integrations and prove that their selected sources are usable.",
+      "outcome": "Connect each project\u2019s supported sources and deployment evidence without ADP layout assumptions.",
       "depends_on": [
         "DA04",
         "DA05"
@@ -365,7 +386,8 @@
       ],
       "wave": 2,
       "epic_criteria": [
-        "EC-03"
+        "EC-03",
+        "EC-10"
       ],
       "file_groups": [
         {
@@ -398,12 +420,14 @@
       "acceptance_ids": [
         "AC-01",
         "AC-02",
-        "AC-03"
+        "AC-03",
+        "AC-04"
       ],
       "scenario_ids": [
         "SCN-01",
         "SCN-02",
-        "SCN-03"
+        "SCN-03",
+        "SCN-04"
       ]
     },
     {
@@ -863,7 +887,7 @@
     {
       "alias": "DA18",
       "title": "Package and deploy DevOps through the shared L5 release pipeline",
-      "outcome": "Extend shared L5 packaging, Terraform and GitHub Actions for a coordinated DevOps release.",
+      "outcome": "Ship one shared runtime; onboard further projects through configuration and scoped resource setup.",
       "depends_on": [
         "DA01",
         "DA03"
@@ -874,7 +898,8 @@
       "wave": 2,
       "epic_criteria": [
         "EC-08",
-        "EC-09"
+        "EC-09",
+        "EC-10"
       ],
       "file_groups": [
         {
@@ -915,18 +940,20 @@
       "acceptance_ids": [
         "AC-01",
         "AC-02",
-        "AC-03"
+        "AC-03",
+        "AC-04"
       ],
       "scenario_ids": [
         "SCN-01",
         "SCN-02",
-        "SCN-03"
+        "SCN-03",
+        "SCN-04"
       ]
     },
     {
       "alias": "DA19",
-      "title": "Qualify complete Product DevOps journeys and reusable context in one release",
-      "outcome": "Build the independent live harness, then own the combined release through acceptance, recovery and cleanup.",
+      "title": "Qualify DevOps across projects and reusable context on one shared release",
+      "outcome": "Qualify all capabilities plus two non-ADP projects, including non-EKS, on the same release.",
       "depends_on": [
         "DA04",
         "DA05",
@@ -957,7 +984,8 @@
         "EC-06",
         "EC-07",
         "EC-08",
-        "EC-09"
+        "EC-09",
+        "EC-10"
       ],
       "file_groups": [
         {
@@ -995,12 +1023,14 @@
       "acceptance_ids": [
         "AC-01",
         "AC-02",
-        "AC-03"
+        "AC-03",
+        "AC-04"
       ],
       "scenario_ids": [
         "SCN-01",
         "SCN-02",
-        "SCN-03"
+        "SCN-03",
+        "SCN-04"
       ]
     }
   ],

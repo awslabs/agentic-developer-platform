@@ -1,7 +1,7 @@
 # Product DevOps Agent architecture
 
-Status: implementation proposal, prepared 2026-10-26. This is the common design
-for the DevOps implementation backlog, not a claim of deployed functionality or
+Status: implementation proposal, requirements R2 (project portability), 2026-10-26.
+This is the common design for the DevOps implementation backlog, not a claim of deployed functionality or
 approved live access. DA01 publishes the reviewed contract revision before
 dependent implementations freeze interfaces. Normal repository review supplies
 design approval; filing an issue does not do so.
@@ -15,11 +15,12 @@ proposed deliverables, not existing interfaces.
 
 ## Outcome and committed scope
 
-A Product team configures DevOps from its existing Profile, obtains a scoped
-native Agent Space and UI access, investigates an incident using its actual code
+A team for any onboarded Product/project configures DevOps from its Profile,
+obtains a scoped native Agent Space and UI access, investigates an incident using its actual code
 and telemetry, and reuses verified results through Product Context. The committed
 capabilities are investigation, release readiness, release verification and
-recurring prevention. AWS/GitHub/CloudWatch are the initial integrations.
+recurring prevention. AWS/GitHub/CloudWatch are the initial integrations; each
+capability declares its supported sources and prerequisites.
 Additional telemetry, ticketing and private-tool connectors have explicit
 extension points; their implementation is outside this first epic.
 
@@ -29,6 +30,67 @@ submit, observe and synchronization actions; AWS hosts the managed agents and
 their work. No long-running Lambda, new workflow engine or duplicate Profile,
 identity, credential, billing or Context service is introduced. Autonomous
 production remediation and unrestricted custom-agent execution are outside scope.
+
+## Project portability contract
+
+ADP supplies the shared service implementation. The consuming Product/project
+supplies its configuration. The ADP repository, roadmap and engineering owners in
+issue lineage identify where this capability is built; they never select the
+customer workload, grant runtime access or supply fallback values.
+
+Every onboarded Product/project can discover, save and check DevOps configuration
+through the same UI, installed CLI and MCP APIs. Runtime identity comes from its
+authorized Product/Project relationship. Profile and source APIs supply candidates;
+explicit selections and typed overrides resolve ambiguity. Resolve accounts,
+Regions, roles, repositories, branches, pipelines, deployment targets, telemetry,
+people, instructions, policies and budgets for that scope. Do not embed the ADP
+Product ID, repository, operator allowlist, AWS profile, account, namespace, source
+layout, application language or release workflow in service defaults or adapters.
+UI navigation and CLI/MCP requests must preserve Product **and** Project scope,
+including two projects within one Product. Recheck current authority on use.
+
+One versioned platform artifact serves multiple projects. Enabling another project
+uses configuration/binding APIs to create or adopt its native assets and selected
+resource access. It requires no platform source edit, per-project platform build,
+copied platform Terraform stack or platform redeployment. Parameterized setup may
+provision project-owned roles and associations in selected accounts; those are
+customer resource setup, distinct from deploying the shared L5 runtime. Names and
+idempotency keys are derived from scoped identity and operation receipts, never
+from a fixed project name. Existing assets may be adopted with verified scope.
+
+AWS still hosts DevOps Agent. Generic project support does not imply every cloud,
+repository provider or telemetry connector is implemented. DA01 publishes the
+versioned capability/connector matrix; unknown or unsupported selections have
+explicit readiness reasons. Missing prerequisites affect only dependent
+capabilities. Do not require GitHub, EKS or a particular CI system to save a
+configuration, open an authorized native UI, or run an operation that does not
+use that integration. Shared story dependencies sequence implementation; they do
+not make every integration a runtime prerequisite.
+
+| Selected capability | Conditional inputs |
+|---|---|
+| Native UI access | Scoped space, current Product membership and qualified session/action policy; no repository or EKS prerequisite |
+| AWS investigation | Selected workload accounts/resources and readable telemetry; code/deployment sources when requested by the investigation |
+| Kubernetes investigation | EKS cluster/namespace/network access in addition to AWS access, only for selected EKS workloads |
+| Release readiness | Supported repository integration, exact base/head and any required native eligibility; no assumed ADP layout or EKS deployment |
+| Release verification | Supported source/deployment linkage, isolated target, credential reference and scenarios; no fixed GitHub Actions workflow or deployment URL |
+| Prevention and knowledge | Inputs declared by the selected native prevention mode or publication contract; only relevant missing inputs block readiness |
+
+Non-EKS workloads use selected supported AWS resource discovery and telemetry.
+DA05/DA19 qualify a real non-EKS fixture, such as Lambda or ECS, against the current
+provider contract. Unimplemented connector kinds stay unavailable without
+preventing configuration or unrelated supported operations. Provider capabilities
+described in the manual are not automatically implemented ADP adapters.
+
+DA19 must qualify **two non-ADP onboarded Products/projects** using the identical
+deployed platform artifact set, with distinct repositories, teams, policies and
+environment selections; at least one workload must be non-EKS. Each must complete
+configuration, a real supported operation/result and subsequent scoped Context
+reuse using only configuration changes. Include authorized cross-account resource
+access and foreign Product/project denial. The independent verifier compares
+artifact digests and records distinct configuration/native scope, results and
+cleanup. ADP may be an additional fixture; ADP-only evidence cannot pass EC-10.
+All other committed capabilities still require their mapped live qualification.
 
 ## Evidence and remaining qualification
 
@@ -98,9 +160,12 @@ The DevOps configuration contains:
 - `binding_id`, `hosting_connection_ref`, `region`, `space_mode` (`create` or
   `adopt`), and explicit `existing_space_id` for adoption; native IDs are verified.
 - `accounts[]` with monitor/source purpose, resource role and selected environment
-  refs; EKS cluster/namespace and resource/Region boundaries where applicable.
+  refs; workload kind and resource/Region boundaries; EKS cluster/namespace only
+  where applicable. Non-EKS configuration must not require Kubernetes fields.
 - `integrations[]` with kind, connection ref, selected repositories/workflows or
   telemetry resources, access mode, event support and native association identity.
+  Provider-specific payloads use versioned adapters; each capability states its
+  supported integration kinds and required evidence, independent of project name.
 - `access_policy_ref`, permitted native actions, and configured authentication
   mode; secrets remain credential references.
 - `knowledge_policy` with source revisions, visibility, publication selection,
@@ -165,8 +230,9 @@ build another identity provider or assume arbitrary OIDC issuers are supported.
 
 Persist stable per-person provider attribution and explicit action policy. Test
 two real users, cross-Product denial, repeat sessions, expiry, logout and membership
-removal. Measure native session revocation latency; blocking a new launch does
-not revoke an existing AWS session. The observed console deep link needs a
+removal. Resolve people and roles from the selected Product/project; the POC's
+operator allowlist must not ship. Measure native session revocation latency;
+blocking a new launch does not revoke an existing AWS session. The observed console deep link needs a
 versioned compatibility probe and operational failure state. If its support or
 required identity isolation cannot be qualified, DA08 records a concrete blocker
 and a reviewed supported alternative before native access is enabled; unrelated
@@ -200,6 +266,9 @@ AWS hard spend cap. Recovery preserves prior spend and attempt history.
 DA11 release-readiness results must identify the exact change and independently
 check claims against its diff. DA12 verification must identify the actual deployed
 revision, isolated non-admin test fixture and individual scenario outcomes.
+Source/deployment evidence is normalized from configured supported integrations.
+Never assume ADP paths, branch names, GitHub Actions run names, commit files or
+health endpoints establish another project's release identity.
 DA13 manages prevention separately from inbound event rules, with explicit
 enable/pause/resume state, observed schedule, deduplication and missed-run policy.
 Native mitigations may be observed; executing remediation remains outside scope.
@@ -262,3 +331,13 @@ every retry and cleanup receipts. Bounded polling checks observed state; fixed
 sleeps are not correctness assertions. Unknown, blocked or skipped required
 checks remain incomplete. DA19 must reject stale, fabricated, wrong-source and
 cleanup-failed evidence before epic closure.
+
+## Requirements change record
+
+**R2 — project portability (2026-10-26):** Replaces the ADP initial-fixture
+assumption with the portability contract above. Adds EC-10 and AC-04/SCN-04 in
+DA01, DA03, DA05, DA08, DA18 and DA19. Refines existing client and source/deployment
+criteria without renumbering IDs. All story architecture links and planning
+metadata must identify this revision. Previous POC or R1 passes do not accept
+changed criteria; reassess against R2 with independent non-ADP evidence. This
+revision changes requirements, not the set of already proven provider capabilities.

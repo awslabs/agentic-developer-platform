@@ -15,11 +15,18 @@ The procedure works for different products and accounts. Resolve deployment
 identities privately; names and example values in this manual are not live targets.
 Writing this manual did not configure integrations or start investigations.
 
+ADP is the platform running the integration, not a required target Product. Use
+the selected project's accounts, repositories, team and policies throughout.
+EKS steps apply only to Kubernetes workloads. AWS-native connector options in
+this manual may exceed the first ADP adapter release; the proposed
+[project portability contract](../architecture.md#project-portability-contract)
+defines per-capability readiness and shared runtime delivery for onboarded projects.
+
 ## 1. Choose the Product, Project and operational scope
 
 In ADP, open **Products**, select the Product and its governed Project, and review
 its information, people and sources. Record the Product/Project IDs and current
-profile revision. Use the [CLI reads](cli-reference.md#1-read-adps-current-profile)
+profile revision. Use the [CLI reads](cli-reference.md#1-read-the-selected-products-profile)
 for the same information. Review the actual saved profile and source bindings;
 fields supported by the schema can still be empty for this Product.
 
