@@ -20,6 +20,7 @@ TARGETS = (
     ("Deployment", "superplane-api"),
     ("ScaledJob", "superplane-paid-worker"),
     ("ConfigMap", "superplane-paid-worker-binding"),
+    ("ConfigMap", "superplane-paid-worker-config"),
 )
 KIND = "paused-runtime-maintenance-v1"
 
@@ -30,6 +31,11 @@ def payload(value):
     result.pop("status", None)
     for key in ("resourceVersion", "generation", "managedFields", "creationTimestamp"):
         result["metadata"].pop(key, None)
+    if result.get("kind") == "Deployment":
+        annotations = result["metadata"].get("annotations", {})
+        annotations.pop("deployment.kubernetes.io/revision", None)
+        if not annotations:
+            result["metadata"].pop("annotations", None)
     return result
 
 
@@ -61,7 +67,7 @@ def objects(installer):
 
 
 def paused(installer, values):
-    api, worker, _ = values
+    api, worker, *_ = values
     primary = container(api["spec"]["template"]["spec"], "superplane-api")
     require(
         variable(primary, "SUPERPLANE_OPERATION_DISPATCH_ENABLED")["value"] == "false"
@@ -261,6 +267,42 @@ def verify_rollout(installer, value):
         )
 
 
+def verify_schema(installer, api):
+    pods = [
+        p
+        for p in api_pods(installer, api)
+        if not p["metadata"].get("deletionTimestamp")
+        and p.get("status", {}).get("phase") == "Running"
+    ]
+    require(bool(pods), "An actual owned API pod is required for the schema read")
+    pod = sorted(pods, key=lambda p: p["metadata"]["name"])[0]
+    report = installer.json(
+        installer.kube(
+            "exec",
+            pod["metadata"]["name"],
+            "-n",
+            installer.env["namespace"],
+            "-c",
+            "superplane-api",
+            "--",
+            "python",
+            "-m",
+            "app.installation",
+            "database",
+        )
+    )
+    expected = {
+        "database": installer.env["database"]["database"],
+        "schema": installer.env["database"]["schema"],
+        "revision": installer.lock["schema"]["observed"]["head"],
+    }
+    require(
+        all(report.get(k) == v for k, v in expected.items()),
+        "Complete the real scoped schema migration before runtime maintenance",
+    )
+    return expected
+
+
 def plan(installer, before, transport_mode="preserve", transport_qualification=None):
     require(
         transport_mode in {"preserve", "matched-api"}, "Unknown transport selection"
@@ -276,7 +318,7 @@ def plan(installer, before, transport_mode="preserve", transport_qualification=N
     )
     require(
         len(before) == len(TARGETS),
-        "Maintenance requires exactly three existing objects",
+        "Maintenance requires exactly four existing objects",
     )
     before = [payload(v) for v in before]
     for value, (kind, name) in zip(before, TARGETS, strict=True):
@@ -291,7 +333,7 @@ def plan(installer, before, transport_mode="preserve", transport_qualification=N
             "Maintenance target identity or installation ownership differs",
         )
     after = copy.deepcopy(before)
-    api, worker, binding = after
+    api, worker, binding, worker_config = after
     pod = api["spec"]["template"]["spec"]
     primary = container(pod, "superplane-api")
     primary["image"] = image(installer.lock, "superplane-api")
@@ -314,6 +356,17 @@ def plan(installer, before, transport_mode="preserve", transport_qualification=N
         "Existing worker binding differs beyond its image digest",
     )
     binding["data"]["binding.json"] = json.dumps(desired, sort_keys=True)
+    settings = worker_config["data"]
+    require(
+        settings.get("SUPERPLANE_DOMAIN_SCHEMA") == installer.env["database"]["schema"]
+        and settings.get("SUPERPLANE_OPERATION_SCHEMA")
+        == installer.env["paid_worker"]["operation_schema"]
+        and isinstance(settings.get("SUPERPLANE_DOMAIN_SCHEMA_HEAD"), str),
+        "Existing worker schema identities differ from the selected installation",
+    )
+    settings["SUPERPLANE_DOMAIN_SCHEMA_HEAD"] = installer.lock["schema"]["observed"][
+        "head"
+    ]
     return {
         "kind": KIND,
         "version": 1,
@@ -321,6 +374,7 @@ def plan(installer, before, transport_mode="preserve", transport_qualification=N
         "environment_sha256": digest(installer.env),
         "release_id": installer.release,
         "source_revision": installer.lock["source_revision"],
+        "database": verify_schema(installer, before[0]),
         "transport_mode": transport_mode,
         "transport_qualification_sha256": transport_qualification,
         "runtime_image_digests": {
@@ -404,8 +458,9 @@ def apply(installer, value, approved):
     installer.save()
     with installer.exclusive():
         observe(installer, value)
+        verify_schema(installer, value["before"][0])
         # Keep launch paused while changing its image/binding, then replace API.
-        for index in (1, 2, 0):
+        for index in (1, 3, 2, 0):
             live, states = observe(installer, value)
             current = live[index]
             kind, name = TARGETS[index]
@@ -481,6 +536,7 @@ def apply(installer, value, approved):
             "Maintenance did not reach every reviewed state",
         )
         verify_rollout(installer, value)
+        verify_schema(installer, value["after"][0])
         installer.receipt["runtime_maintenance"]["state"] = "observed-paused"
         installer.receipt["status"] = "runtime-maintenance-complete"
         installer.save()

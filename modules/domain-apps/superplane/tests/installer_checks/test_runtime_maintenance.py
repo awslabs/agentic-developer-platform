@@ -37,10 +37,16 @@ class Server:
         self.reported_digests = {}
         self.qualified_digests = {}
         self.unowned_pods = []
+        self.schema_report = {
+            "database": installer.env["database"]["database"],
+            "schema": installer.env["database"]["schema"],
+            "revision": installer.lock["schema"]["observed"]["head"],
+        }
 
     def pods(self):
         deployment = self.values[TARGETS[0]]
         pod = copy.deepcopy(deployment["spec"]["template"])
+        pod["metadata"]["name"] = "owned-api-pod"
         pod["metadata"]["ownerReferences"] = [
             {"kind": "ReplicaSet", "uid": "owned-replica", "controller": True}
         ]
@@ -146,6 +152,12 @@ class Server:
                 updated["metadata"]["resourceVersion"] = str(
                     int(value["metadata"]["resourceVersion"]) + 1
                 )
+                if key[0] == "Deployment":
+                    annotations = updated["metadata"].setdefault("annotations", {})
+                    annotations["deployment.kubernetes.io/revision"] = str(
+                        int(annotations.get("deployment.kubernetes.io/revision", "0"))
+                        + 1
+                    )
                 self.values[key] = updated
                 self.patches.append(json.loads(data))
                 result = updated
@@ -154,6 +166,10 @@ class Server:
                     raise Refusal("Patch response lost")
             elif verb == "rollout":
                 result = {}
+            elif verb == "exec":
+                assert command[command.index("-c") + 1] == "superplane-api"
+                assert command[-4:] == ["python", "-m", "app.installation", "database"]
+                result = self.schema_report
             else:
                 raise AssertionError(args)
         return SimpleNamespace(stdout=json.dumps(result), stderr="", returncode=0)
@@ -249,7 +265,20 @@ def maintenance(environment, release, tmp_path, monkeypatch):
             "unrelated": "preserve-exact-bytes",
         },
     }
-    values = [api, worker, binding]
+    worker_config = {
+        "apiVersion": "v1",
+        "kind": "ConfigMap",
+        "metadata": {"name": "superplane-paid-worker-config"},
+        "data": {
+            "SUPERPLANE_DOMAIN_SCHEMA": installer.env["database"]["schema"],
+            "SUPERPLANE_OPERATION_SCHEMA": installer.env["paid_worker"][
+                "operation_schema"
+            ],
+            "SUPERPLANE_DOMAIN_SCHEMA_HEAD": "054_unstarted_bootstrap",
+            "unrelated": "preserve-this-too",
+        },
+    }
+    values = [api, worker, binding, worker_config]
     for i, value in enumerate(values):
         value["metadata"].update(
             uid=f"original-{i}",
@@ -275,7 +304,7 @@ def test_bounded_maintenance_preserves_tls_state_and_native_history(maintenance,
     assert not server.lock and "remote_lock" not in receipt
     assert receipt["completed"] == []  # No invented migration/bootstrap history.
     assert receipt["status"] == "runtime-maintenance-complete"
-    assert len(server.patches) == 3
+    assert len(server.patches) == 4
     assert [payload(server.values[t]) for t in TARGETS] == value["after"]
     assert values == before
     pod = value["after"][0]["spec"]["template"]["spec"]
@@ -292,7 +321,7 @@ def test_bounded_maintenance_preserves_tls_state_and_native_history(maintenance,
     )
     assert value["after"][2]["data"]["unrelated"] == "preserve-exact-bytes"
     apply(installer, value, digest(value))
-    assert len(server.patches) == 3  # Already-observed desired state is not replayed.
+    assert len(server.patches) == 4  # Already-observed desired state is not replayed.
 
 
 @pytest.mark.parametrize(
@@ -315,7 +344,7 @@ def test_refuses_drift_and_nonquiescent_runtime_before_writes(maintenance, fault
     installer, server, values = maintenance
     value = plan(installer, values)
     approved = digest(value)
-    api, worker, binding = [server.values[t] for t in TARGETS]
+    api, worker, binding, _ = [server.values[t] for t in TARGETS]
     if fault == "plan":
         approved = "0" * 64
     elif fault == "tamper":
@@ -373,7 +402,7 @@ def test_lost_reply_observes_actual_partial_state_without_replay_or_false_comple
         apply(installer, value, digest(value))
     assert len(server.patches) == 1 and server.lock
     _, states = observe(installer, value)
-    assert states == ["previous", "desired", "previous"]
+    assert states == ["previous", "desired", "previous", "previous"]
     assert installer.receipt["status"] == "recovery-required"
     with pytest.raises(Refusal, match="Recover the retained"):
         apply(installer, value, digest(value))
@@ -381,7 +410,7 @@ def test_lost_reply_observes_actual_partial_state_without_replay_or_false_comple
     # maintenance run must observe the first write, never send it a second time.
     installer.release_lock(installer.receipt["remote_lock"])
     apply(installer, value, digest(value))
-    assert len(server.patches) == 3 and not server.lock
+    assert len(server.patches) == 4 and not server.lock
     assert (
         installer.receipt["runtime_maintenance"]["objects"]["superplane-paid-worker"][
             "state"
@@ -397,7 +426,7 @@ def test_wrong_actual_image_keeps_paused_runtime_and_failure_receipt(maintenance
     with pytest.raises(Refusal, match="Actual API or transport"):
         apply(installer, value, digest(value))
     assert server.lock and installer.receipt["status"] == "recovery-required"
-    assert observe(installer, value)[1] == ["desired"] * 3
+    assert observe(installer, value)[1] == ["desired"] * 4
 
 
 def test_binding_identity_and_transport_qualification_are_closed_inputs(maintenance):
@@ -435,6 +464,7 @@ def test_service_selector_pods_require_real_owner_or_proven_nonserving_state(
     maintenance, state
 ):
     installer, server, values = maintenance
+    value = plan(installer, values)
     server.unowned_pods = [
         {
             "metadata": {
@@ -455,7 +485,6 @@ def test_service_selector_pods_require_real_owner_or_proven_nonserving_state(
             },
         }
     ]
-    value = plan(installer, values)
     if state in {"ready", "unknown"}:
         with pytest.raises(Refusal, match="foreign owner"):
             apply(installer, value, digest(value))
@@ -549,7 +578,7 @@ def test_cli_plan_observe_and_apply_keep_the_saved_plan_and_truthful_receipt_sep
     assert command.main([*args, "--observe", "--approved-plan-sha256", approved]) == 0
     assert installer.receipt["status"] == "planned" and not server.lock
     assert command.main([*args, "--apply", "--approved-plan-sha256", approved]) == 0
-    assert len(server.patches) == 3 and path.read_bytes() == original
+    assert len(server.patches) == 4 and path.read_bytes() == original
     receipt = json.loads(installer.receipt_path.read_text())
     assert (
         receipt["status"] == "runtime-maintenance-complete"
@@ -573,4 +602,51 @@ def test_rollout_waits_for_owned_terminating_pod_without_reapplying(
     monkeypatch.setattr(command, "api_pods", lambda *args: next(sequence))
     monkeypatch.setattr(command.time, "sleep", lambda _: None)
     command.verify_rollout(installer, value)
-    assert len(server.patches) == 3
+    assert len(server.patches) == 4
+
+
+def test_only_root_deployment_controller_revision_is_normalized(maintenance):
+    _, _, values = maintenance
+    before = values[0]
+    changed = copy.deepcopy(before)
+    changed["metadata"]["annotations"] = {"deployment.kubernetes.io/revision": "155"}
+    assert payload(changed) == payload(before)
+    changed["metadata"]["annotations"] = {}
+    assert payload(changed) == payload(before)
+    changed["metadata"]["annotations"] = {"reviewed-setting": "changed"}
+    assert payload(changed) != payload(before)
+    changed = copy.deepcopy(before)
+    changed["spec"]["template"]["metadata"].setdefault("annotations", {})[
+        "deployment.kubernetes.io/revision"
+    ] = "unexpected-pod-change"
+    assert payload(changed) != payload(before)
+
+
+@pytest.mark.parametrize("fault", ["database", "schema", "revision", "worker-schema"])
+def test_real_schema_and_worker_identity_are_required_before_runtime_writes(
+    maintenance, fault
+):
+    installer, server, values = maintenance
+    value = plan(installer, values)
+    if fault == "worker-schema":
+        server.values[TARGETS[3]]["data"]["SUPERPLANE_DOMAIN_SCHEMA"] = "another"
+    else:
+        server.schema_report[fault] = (
+            "054_unstarted_bootstrap" if fault == "revision" else "another"
+        )
+    with pytest.raises(Refusal):
+        apply(installer, value, digest(value))
+    assert server.patches == []
+
+
+def test_schema_config_change_preserves_other_values_and_does_not_claim_migration(
+    maintenance,
+):
+    installer, server, values = maintenance
+    value = plan(installer, values)
+    assert value["database"]["revision"] == installer.lock["schema"]["observed"]["head"]
+    apply(installer, value, digest(value))
+    config = server.values[TARGETS[3]]["data"]
+    assert config["SUPERPLANE_DOMAIN_SCHEMA_HEAD"] == value["database"]["revision"]
+    assert config["unrelated"] == "preserve-this-too"
+    assert "migration" not in installer.receipt and installer.receipt["completed"] == []

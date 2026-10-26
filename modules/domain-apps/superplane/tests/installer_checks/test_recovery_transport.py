@@ -407,6 +407,12 @@ def test_installation_jobs_exclude_long_running_listener(selected, release, buil
     assert "recovery-tls" not in {v["name"] for v in pod["spec"]["volumes"]}
     assert "eks.amazonaws.com/skip-containers" not in pod["metadata"]["annotations"]
     assert pod["spec"]["restartPolicy"] == "Never"
+    container = pod["spec"]["containers"][0]
+    assert container["readinessProbe"] == {
+        "exec": {"command": ["python", "-S", "-c", "raise SystemExit(1)"]}
+    }
+    assert "livenessProbe" not in container and "startupProbe" not in container
+    assert job["spec"]["backoffLimit"] == 0
     api = next(
         d
         for d in render(selected, release)
@@ -416,3 +422,4 @@ def test_installation_jobs_exclude_long_running_listener(selected, release, buil
         api["spec"]["template"]["spec"]["containers"][-1]["name"]
         == "recovery-transport"
     )
+    assert pod["metadata"]["labels"] == api["spec"]["template"]["metadata"]["labels"]
