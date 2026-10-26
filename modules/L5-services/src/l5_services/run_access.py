@@ -7,7 +7,7 @@ from uuid import uuid4
 
 from fastapi import HTTPException
 from pydantic import ValidationError
-from sqlalchemy import select, update
+from sqlalchemy import or_, select, update
 from sqlalchemy.exc import IntegrityError
 
 from l5_services.models.receipt import RunReceipt
@@ -96,7 +96,22 @@ class RunStore:
         previous = await self.replay("cancel", idempotency_key, request_hash)
         if previous is not None:
             return previous
-        if run.state == "cancelled":
+        if run.state in {"cancelled", "cancel_requested"}:
+            return await self._commit_mutation("cancel", idempotency_key, request, request_hash, run)
+        if run.state in {"running", "collecting", "outcome_unknown"}:
+            now = now or datetime.now(UTC)
+            run.state = "cancel_requested"
+            run.cancel_reason = reason
+            run.revision += 1
+            await self.session.execute(update(Work).where(
+                Work.tenant_id == self.tenant_id, Work.run_id == run_id,
+                Work.completed_at.is_(None),
+                or_(Work.lease_until.is_(None), Work.lease_until <= now),
+            ).values(completed_at=now, fence=Work.fence + 1, lease_owner=None,
+                     lease_until=None), execution_options={"synchronize_session": False})
+            self.session.add(Work(tenant_id=self.tenant_id, work_id=str(uuid4()),
+                                  run_id=run_id, kind="cancel", generation=1,
+                                  step=run.revision, due_at=now))
             return await self._commit_mutation("cancel", idempotency_key, request, request_hash, run)
         if run.state not in {"admitted", "queued"} or run.provider_state != "not_started":
             raise HTTPException(409, detail={"code": "not_queued"})

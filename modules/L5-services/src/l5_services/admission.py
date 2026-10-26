@@ -219,6 +219,7 @@ async def admit_run(
         binding_id=verified["binding_id"], trigger_id=verified["trigger"]["trigger_id"],
         binding_generation=verified["binding_generation"],
         input=run_input, admission=admission, deadline_at=deadline, retry_of=retry_of,
+        capture_limits={"max_bytes": verified["max_bytes"], "max_files": verified["max_files"]},
     )
     receipt = RunReceipt(
         tenant_id=tenant_id, product_id=product_id, project_id=project_id, service_id=service_id,
@@ -253,6 +254,23 @@ async def retry_and_dispatch(
                               idempotency_key, now=now, retry_of=run_id, reason=reason)
     receipt = await session.get(RunReceipt, store.receipt_key("retry", idempotency_key))
     return receipt.response
+
+
+async def cancel_and_dispatch(store, sessions, publish, run_id, reason, idempotency_key, *, now=None):
+    """Publish active cancellation after its durable intent commits."""
+    response = await store.cancel_queued(run_id, reason, idempotency_key, now=now)
+    try:
+        async with sessions() as independent:
+            work_id = await independent.scalar(select(Work.work_id).where(
+                Work.tenant_id == store.tenant_id, Work.run_id == run_id,
+                Work.kind == "cancel", Work.generation == 1,
+                Work.step == response["revision"],
+            ))
+        if work_id is not None:
+            await dispatch_work(sessions, store.tenant_id, work_id, publish, now=now)
+    except Exception:
+        pass
+    return response
 
 
 async def reconcile_and_dispatch(store, sessions, publish, run_id, reason, idempotency_key, *, now=None):

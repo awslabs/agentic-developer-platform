@@ -16,6 +16,7 @@ class Work(Base):
         ),
         UniqueConstraint("tenant_id", "run_id", "kind", "generation", "step"),
         Index("ix_l5_work_dispatch", "completed_at", "due_at", "redeliver_after"),
+        Index("ix_l5_work_repair", "completed_at", "blocked_at", "due_at", "lease_until"),
     )
 
     tenant_id: Mapped[str] = mapped_column(String(255), primary_key=True)
@@ -34,4 +35,5 @@ class Work(Base):
     fence: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    blocked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_error: Mapped[str | None] = mapped_column(String(1024))

@@ -1,0 +1,496 @@
+{
+  "version": 2,
+  "issue": 8688,
+  "updated_at": "2026-10-26T13:56:53.455Z",
+  "node_address": "l5-security-8682/epic-8682/w01-foundation/sa06-build",
+  "flow_id": "53b84f8a-1d18-4432-a195-dbd1f148bc1a",
+  "plan": [
+    {
+      "id": "lifecycle",
+      "title": "Finish an admitted assessment through short, durable worker invocations",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c2",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "AC-01-t2",
+        "AC-01-t3"
+      ],
+      "completed": 8,
+      "total": 8
+    },
+    {
+      "id": "recovery",
+      "title": "Recover lost messages and uncertain provider outcomes without duplicate jobs",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-c2",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3",
+        "SCN-02-c1",
+        "SCN-02-t1"
+      ],
+      "completed": 7,
+      "total": 7
+    },
+    {
+      "id": "fencing",
+      "title": "Stop unauthorized effects while reporting remote status honestly",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t2",
+        "SCN-03-c1",
+        "SCN-03-t1"
+      ],
+      "completed": 5,
+      "total": 5
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Claim SQL work and execute bounded Lambda transitions against pinned run state",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing completed status preserved; associated SQL integration tests passed.",
+      "planStep": {
+        "id": "lifecycle",
+        "title": "Finish an admitted assessment through short, durable worker invocations"
+      },
+      "commits": [
+        "4dcc81c"
+      ],
+      "started_at": "2026-10-26T13:04:35.392Z",
+      "finished_at": "2026-10-26T13:07:43.676Z",
+      "run_id": "orch:796f2f67-d7ac-5995-9fc1-86a0c30586b7",
+      "attempt": 1,
+      "checkpoint_note": "Existing completed status preserved; associated SQL integration tests passed."
+    },
+    {
+      "id": "AC-01-c2",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Seal a verified source manifest and persist provider observations and results",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing completed status preserved; associated manifest and evidence tests passed.",
+      "planStep": {
+        "id": "lifecycle",
+        "title": "Finish an admitted assessment through short, durable worker invocations"
+      },
+      "commits": [
+        "1b4a2f1"
+      ],
+      "started_at": "2026-10-26T13:07:43.676Z",
+      "finished_at": "2026-10-26T13:12:35.199Z",
+      "run_id": "orch:796f2f67-d7ac-5995-9fc1-86a0c30586b7",
+      "attempt": 1,
+      "checkpoint_note": "Existing completed status preserved; associated manifest and evidence tests passed."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Connect the Lambda entry point, post-commit publisher and delayed status work",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing completed status preserved; packaged lifecycle and partial-batch tests passed.",
+      "planStep": {
+        "id": "lifecycle",
+        "title": "Finish an admitted assessment through short, durable worker invocations"
+      },
+      "commits": [
+        "f05e2f1"
+      ],
+      "started_at": "2026-10-26T13:12:35.199Z",
+      "finished_at": "2026-10-26T13:15:32.729Z",
+      "run_id": "orch:796f2f67-d7ac-5995-9fc1-86a0c30586b7",
+      "attempt": 1,
+      "checkpoint_note": "Existing completed status preserved; packaged lifecycle and partial-batch tests passed."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run fixed-clock async lifecycle integration fixture through the Lambda entry point and independent SQL readback",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c2",
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Passed on the prepared merge.",
+      "planStep": {
+        "id": "lifecycle",
+        "title": "Finish an admitted assessment through short, durable worker invocations"
+      },
+      "started_at": "2026-10-26T13:15:32.729Z",
+      "finished_at": "2026-10-26T13:15:32.729Z",
+      "run_id": "orch:796f2f67-d7ac-5995-9fc1-86a0c30586b7",
+      "attempt": 1,
+      "checkpoint_note": "Passed on the prepared merge."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Retain the same pinned scope, revisions and native identity through pending polls",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing completed status preserved; associated pinned-identity tests passed.",
+      "planStep": {
+        "id": "lifecycle",
+        "title": "Finish an admitted assessment through short, durable worker invocations"
+      },
+      "commits": [
+        "c346e60"
+      ],
+      "started_at": "2026-10-26T13:15:32.729Z",
+      "finished_at": "2026-10-26T13:17:40.297Z",
+      "run_id": "orch:796f2f67-d7ac-5995-9fc1-86a0c30586b7",
+      "attempt": 1,
+      "checkpoint_note": "Existing completed status preserved; associated pinned-identity tests passed."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Assert isolated two-tenant lifecycle fixture, unchanged observations and terminal readback",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [],
+      "note": "Passed on the prepared merge.",
+      "planStep": {
+        "id": "lifecycle",
+        "title": "Finish an admitted assessment through short, durable worker invocations"
+      },
+      "started_at": "2026-10-26T13:17:40.297Z",
+      "finished_at": "2026-10-26T13:17:40.297Z",
+      "run_id": "orch:796f2f67-d7ac-5995-9fc1-86a0c30586b7",
+      "attempt": 1,
+      "checkpoint_note": "Passed on the prepared merge."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Persist attempt identity and reconcile uncertain submissions without another paid start",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing completed status preserved; uncertain-submit and crash-recovery tests passed.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Recover lost messages and uncertain provider outcomes without duplicate jobs"
+      },
+      "commits": [
+        "0d392d8"
+      ],
+      "started_at": "2026-10-26T13:17:40.297Z",
+      "finished_at": "2026-10-26T13:20:32.714Z",
+      "run_id": "orch:796f2f67-d7ac-5995-9fc1-86a0c30586b7",
+      "attempt": 1,
+      "checkpoint_note": "Existing completed status preserved; uncertain-submit and crash-recovery tests passed."
+    },
+    {
+      "id": "AC-02-c2",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Repair owed and abandoned queue work with bounded, independent dispatch leases",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing completed status preserved; repair and tenant-fairness tests passed.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Recover lost messages and uncertain provider outcomes without duplicate jobs"
+      },
+      "commits": [
+        "ad543c4"
+      ],
+      "started_at": "2026-10-26T13:20:32.714Z",
+      "finished_at": "2026-10-26T13:24:05.802Z",
+      "run_id": "orch:796f2f67-d7ac-5995-9fc1-86a0c30586b7",
+      "attempt": 1,
+      "checkpoint_note": "Existing completed status preserved; repair and tenant-fairness tests passed."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run fixed-clock lost-response and acknowledged-work integration fixture with independent readback",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c2"
+      ],
+      "files": [],
+      "note": "Passed on the prepared merge.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Recover lost messages and uncertain provider outcomes without duplicate jobs"
+      },
+      "started_at": "2026-10-26T13:24:05.802Z",
+      "finished_at": "2026-10-26T13:24:05.802Z",
+      "run_id": "orch:796f2f67-d7ac-5995-9fc1-86a0c30586b7",
+      "attempt": 1,
+      "checkpoint_note": "Passed on the prepared merge."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Inject uncertain submit and crash faults; assert no duplicate paid provider job",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Passed on the prepared merge.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Recover lost messages and uncertain provider outcomes without duplicate jobs"
+      },
+      "started_at": "2026-10-26T13:20:32.714Z",
+      "finished_at": "2026-10-26T13:20:32.714Z",
+      "run_id": "orch:796f2f67-d7ac-5995-9fc1-86a0c30586b7",
+      "attempt": 1,
+      "checkpoint_note": "Passed on the prepared merge."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Fail one repair tick and lose queue acknowledgement; assert next repair recovers work while another tenant progresses",
+      "status": "done",
+      "covers": [
+        "AC-02-c2"
+      ],
+      "files": [],
+      "note": "Passed on the prepared merge.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Recover lost messages and uncertain provider outcomes without duplicate jobs"
+      },
+      "started_at": "2026-10-26T13:24:05.802Z",
+      "finished_at": "2026-10-26T13:24:05.802Z",
+      "run_id": "orch:796f2f67-d7ac-5995-9fc1-86a0c30586b7",
+      "attempt": 1,
+      "checkpoint_note": "Passed on the prepared merge."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Keep durable next-work identity after queue acknowledgement and restart",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing completed status preserved; restart recovery tests passed.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Recover lost messages and uncertain provider outcomes without duplicate jobs"
+      },
+      "commits": [
+        "6eb8e5f"
+      ],
+      "started_at": "2026-10-26T13:24:05.802Z",
+      "finished_at": "2026-10-26T13:25:44.038Z",
+      "run_id": "orch:796f2f67-d7ac-5995-9fc1-86a0c30586b7",
+      "attempt": 1,
+      "checkpoint_note": "Existing completed status preserved; restart recovery tests passed."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Assert transport-fault fixture recovers the original run, revisions and attempt from SQL",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [],
+      "note": "Passed on the prepared merge.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Recover lost messages and uncertain provider outcomes without duplicate jobs"
+      },
+      "started_at": "2026-10-26T13:25:44.038Z",
+      "finished_at": "2026-10-26T13:25:44.038Z",
+      "run_id": "orch:796f2f67-d7ac-5995-9fc1-86a0c30586b7",
+      "attempt": 1,
+      "checkpoint_note": "Passed on the prepared merge."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Fence stale, revoked, cancelled and expired effects and reconcile remote cancellation",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing completed status preserved; cancellation, revocation and deadline tests passed.",
+      "planStep": {
+        "id": "fencing",
+        "title": "Stop unauthorized effects while reporting remote status honestly"
+      },
+      "commits": [
+        "fd2b9b9"
+      ],
+      "started_at": "2026-10-26T13:25:44.038Z",
+      "finished_at": "2026-10-26T13:36:22.768Z",
+      "run_id": "orch:796f2f67-d7ac-5995-9fc1-86a0c30586b7",
+      "attempt": 1,
+      "checkpoint_note": "Existing completed status preserved; cancellation, revocation and deadline tests passed."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run fixed-clock revoked, deadline and cancellation integration fixture with status readback",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Passed on the prepared merge.",
+      "planStep": {
+        "id": "fencing",
+        "title": "Stop unauthorized effects while reporting remote status honestly"
+      },
+      "started_at": "2026-10-26T13:36:22.768Z",
+      "finished_at": "2026-10-26T13:36:22.768Z",
+      "run_id": "orch:796f2f67-d7ac-5995-9fc1-86a0c30586b7",
+      "attempt": 1,
+      "checkpoint_note": "Passed on the prepared merge."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Assert no new effects, excess attempts or unlimited polls under revoked delegation and expired deadline",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Passed on the prepared merge.",
+      "planStep": {
+        "id": "fencing",
+        "title": "Stop unauthorized effects while reporting remote status honestly"
+      },
+      "started_at": "2026-10-26T13:36:22.768Z",
+      "finished_at": "2026-10-26T13:36:22.768Z",
+      "run_id": "orch:796f2f67-d7ac-5995-9fc1-86a0c30586b7",
+      "attempt": 1,
+      "checkpoint_note": "Passed on the prepared merge."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Persist separate poll errors, suspected stalls, native failures and remote-running uncertainty",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/work_store.py",
+        "modules/L5-services/src/l5_services/workers/execution.py",
+        "modules/L5-services/README.md"
+      ],
+      "note": "Existing completed status preserved; monitoring and native-outcome tests passed.",
+      "planStep": {
+        "id": "fencing",
+        "title": "Stop unauthorized effects while reporting remote status honestly"
+      },
+      "commits": [
+        "6310186"
+      ],
+      "started_at": "2026-10-26T13:36:22.768Z",
+      "finished_at": "2026-10-26T13:44:07.512Z",
+      "run_id": "orch:796f2f67-d7ac-5995-9fc1-86a0c30586b7",
+      "attempt": 1,
+      "checkpoint_note": "Existing completed status preserved; monitoring and native-outcome tests passed."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Assert two-tenant fault fixture distinguishes running, stopped, unknown and native failure with attempt readback",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_lambda_execution.py"
+      ],
+      "note": "Passed on the prepared merge.",
+      "planStep": {
+        "id": "fencing",
+        "title": "Stop unauthorized effects while reporting remote status honestly"
+      },
+      "started_at": "2026-10-26T13:44:07.512Z",
+      "finished_at": "2026-10-26T13:44:07.512Z",
+      "run_id": "orch:796f2f67-d7ac-5995-9fc1-86a0c30586b7",
+      "attempt": 1,
+      "checkpoint_note": "Passed on the prepared merge."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run fixed-clock SQL claim, stale-fence and atomic-successor integration fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [],
+      "note": "Passed on the prepared merge.",
+      "planStep": {
+        "id": "lifecycle",
+        "title": "Finish an admitted assessment through short, durable worker invocations"
+      },
+      "started_at": "2026-10-26T13:07:43.676Z",
+      "finished_at": "2026-10-26T13:07:43.676Z",
+      "run_id": "orch:796f2f67-d7ac-5995-9fc1-86a0c30586b7",
+      "attempt": 1,
+      "checkpoint_note": "Passed on the prepared merge."
+    },
+    {
+      "id": "AC-01-t3",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run source-integrity, multi-source archive, native-evidence and migration integration fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c2"
+      ],
+      "files": [],
+      "note": "Passed on the prepared merge.",
+      "planStep": {
+        "id": "lifecycle",
+        "title": "Finish an admitted assessment through short, durable worker invocations"
+      },
+      "started_at": "2026-10-26T13:12:35.199Z",
+      "finished_at": "2026-10-26T13:12:35.199Z",
+      "run_id": "orch:796f2f67-d7ac-5995-9fc1-86a0c30586b7",
+      "attempt": 1,
+      "checkpoint_note": "Passed on the prepared merge."
+    }
+  ]
+}

@@ -13,7 +13,7 @@ from sqlalchemy import event, select, update
 from sqlalchemy.orm import Session
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from l5_services.admission import reconcile_and_dispatch, retry_and_dispatch, submit_and_dispatch
+from l5_services.admission import cancel_and_dispatch, reconcile_and_dispatch, retry_and_dispatch, submit_and_dispatch
 from l5_services.api.router import create_router
 from l5_services.models.base import Base
 from l5_services.models.configuration import Configuration, ConfigurationVersion
@@ -105,8 +105,9 @@ async def execution_scenario(tmp_path):
 
         async def cancel_run(self, product_id, project_id, service_id, run_id, reason, idempotency_key):
             async with sessions() as session:
-                return await self.scoped_store(product_id, project_id, service_id, session).cancel_queued(
-                    run_id, reason, idempotency_key, now=FIXED_TIME,
+                return await cancel_and_dispatch(
+                    self.scoped_store(product_id, project_id, service_id, session), sessions,
+                    publish, run_id, reason, idempotency_key, now=FIXED_TIME,
                 )
 
         async def reconcile_run(self, product_id, project_id, service_id, run_id, reason, idempotency_key):
@@ -501,6 +502,7 @@ async def test_outbox_recovery(execution_scenario):
         work = await readback.scalar(select(Work).where(Work.tenant_id == first_fixture["tenant_id"]))
         assert run is not None and receipt.run_id == run.run_id == work.run_id
         assert [item["source_ref"] for item in run.admission["source_snapshots"]] == first_fixture["sources"]
+        assert run.capture_limits == {"max_bytes": 1024, "max_files": 10}
         assert work.completed_at is None and work.last_enqueued_at is None
         assert work.last_error == "publication_failed" and work.attempts == 1
         work_id = work.work_id

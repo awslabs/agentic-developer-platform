@@ -1,0 +1,308 @@
+"""One invocation processes at most one durable work transition."""
+
+import logging
+from datetime import UTC, datetime
+
+from l5_services.work_store import claim_work, finish_work
+
+
+LOGGER = logging.getLogger(__name__)
+
+
+class AuthorityRevoked(PermissionError):
+    """Current delegated authority no longer permits this effect."""
+
+
+async def execute_once(sessions, envelope, transition, publish=None, *, now=None):
+    now = now or datetime.now(UTC)
+    if not isinstance(envelope, dict) or envelope.get("schema_version") != "1.0":
+        return False
+    claim = await claim_work(sessions, envelope.get("work_id"), envelope.get("generation"), now=now)
+    if claim is None:
+        return False
+    outcome = await transition(claim)
+    next_id = await finish_work(sessions, claim, now=now, **outcome)
+    if next_id is None:
+        return False
+    if next_id != "completed" and publish is not None:
+        from l5_services.dispatcher import dispatch_work
+
+        try:
+            await dispatch_work(sessions, claim.tenant_id, next_id, publish, now=now)
+        except Exception:
+            LOGGER.exception("Post-commit publication failed; SQL work remains owed")
+    return True
+
+
+class ExecutionService:
+    """One provider action per claimed message, with SQL-owned follow-up work."""
+
+    def __init__(self, sessions, source_client, adapter, publish, authorize,
+                 *, archive_store=None, clock=None):
+        self.sessions = sessions
+        self.source_client = source_client
+        self.adapter = adapter
+        self.publish = publish
+        self.authorize = authorize
+        self.archive_store = archive_store
+        self.clock = clock or (lambda: datetime.now(UTC))
+
+    async def _authorize(self, run, claim, operation):
+        import httpx
+
+        try:
+            return await self.authorize(run, claim, operation)
+        except httpx.HTTPStatusError as error:
+            if error.response.status_code in {401, 403, 409, 410}:
+                raise AuthorityRevoked("delegated authority unavailable") from None
+            raise
+
+    async def execute(self, envelope):
+        now = self.clock()
+
+        active_claim = None
+
+        async def transition(claim):
+            nonlocal active_claim
+            active_claim = claim
+            from datetime import timedelta
+
+            import httpx
+
+            from l5_services.models.run import Run
+            from l5_services.source_manifest import materialize_inputs
+            from l5_services.work_store import prepare_submit_attempt, record_poll_attempt
+
+            async with self.sessions() as session:
+                initial = await session.get(Run, (claim.tenant_id, claim.run_id))
+                if initial is None or initial.revision != claim.run_revision:
+                    raise ValueError("stale run identity")
+                guarded = (initial.state in {"cancelled", "expired", "blocked", "failed", "succeeded"}
+                           or initial.deadline_at.replace(tzinfo=initial.deadline_at.tzinfo or UTC) <= now
+                           or initial.state == "cancel_requested" and claim.kind != "poll")
+            attempt = None
+            created = False
+            if not guarded and claim.kind in {"submit", "reconcile"}:
+                attempt, created = await prepare_submit_attempt(self.sessions, claim, now=now)
+            if not guarded and claim.kind == "poll":
+                can_poll = await record_poll_attempt(self.sessions, claim, now=now)
+            else:
+                can_poll = True
+            async with self.sessions() as session:
+                run = await session.get(Run, (claim.tenant_id, claim.run_id))
+                if run is None or run.revision != claim.run_revision:
+                    raise ValueError("stale run identity")
+                if run.state in {"cancelled", "expired", "blocked", "failed", "succeeded"}:
+                    return {"state": run.state}
+                if run.deadline_at.replace(tzinfo=run.deadline_at.tzinfo or UTC) <= now:
+                    return await self._stop_remote(run, claim, now, "expired")
+                if run.state == "cancel_requested":
+                    if claim.kind == "cancel":
+                        return await self._stop_remote(run, claim, now, "cancelled")
+                    if claim.kind != "poll":
+                        return {"state": "cancel_requested"}
+                if claim.kind == "poll" and not can_poll:
+                    return await self._stop_remote(run, claim, now, "expired")
+                if claim.kind == "submit" and run.state != "queued":
+                    return {"state": "outcome_unknown", "provider_state": run.provider_state}
+                if claim.kind == "execute":
+                    await self._authorize(run, claim, "materialize")
+                    manifest, _ = await materialize_inputs(run, claim, self.source_client,
+                                                           archive_store=self.archive_store, now=now)
+                    return {"state": "queued", "manifest": manifest,
+                            "next_kind": "submit", "due_at": now}
+                if claim.kind in {"submit", "reconcile"}:
+                    if not created and not attempt.can_reconcile:
+                        return {"state": "outcome_unknown", "provider_state": "unknown",
+                                "attempt_id": attempt.attempt_id, "attempt_status": "outcome_unknown"}
+                    provider_session = await self._authorize(run, claim, "submit" if created else "reconcile")
+                    try:
+                        if created:
+                            outcome = await self.adapter.submit(run, run.manifest, attempt, provider_session)
+                        else:
+                            outcome = await self.adapter.reconcile_submit(run, attempt, provider_session)
+                    except (TimeoutError, ConnectionError, httpx.TransportError):
+                        outcome = None
+                    if outcome is not None and outcome.classification == "accepted":
+                        native = outcome.native_job_ref
+                        if (native is None or native.get("tenant_id") != run.tenant_id
+                                or native.get("project_id") != run.project_id):
+                            raise ValueError("reconciled job does not match pinned scope")
+                        return {"state": "running", "provider_state": "running",
+                                "native_job_ref": native, "attempt_id": attempt.attempt_id,
+                                "attempt_status": "accepted", "next_kind": "poll",
+                                "due_at": min(now + timedelta(
+                                    seconds=run.admission["monitoring_policy"]["poll_interval_seconds"]),
+                                    run.deadline_at.replace(tzinfo=run.deadline_at.tzinfo or UTC))}
+                    if outcome is not None and outcome.classification == "definitive_failure":
+                        return {"state": "failed", "provider_state": "failed",
+                                "attempt_id": attempt.attempt_id, "attempt_status": "definitive_failure"}
+                    return {"state": "outcome_unknown", "provider_state": "unknown",
+                            "attempt_id": attempt.attempt_id, "attempt_status": "outcome_unknown",
+                            "next_kind": "reconcile", "due_at": now + timedelta(seconds=600)}
+                if claim.native_job_ref is None:
+                    raise ValueError("missing persisted native job identity")
+                if claim.kind == "poll":
+                    due_at = min(now + timedelta(
+                        seconds=run.admission["monitoring_policy"]["poll_interval_seconds"]),
+                        run.deadline_at.replace(tzinfo=run.deadline_at.tzinfo or UTC))
+
+                    def retry_poll(code, observation=None):
+                        return {"state": run.state, "provider_state": "unknown",
+                                "poll_error": {"code": code}, "observation": observation,
+                                "next_kind": "poll", "due_at": due_at}
+
+                    provider_session = await self._authorize(run, claim, "observe")
+                    try:
+                        outcome = await self.adapter.observe(run, claim.native_job_ref, claim, provider_session)
+                    except httpx.HTTPStatusError as error:
+                        if error.response.status_code in {401, 403}:
+                            raise AuthorityRevoked("native access revoked") from None
+                        return retry_poll("status_read_failed")
+                    except (TimeoutError, ConnectionError, httpx.TransportError):
+                        return retry_poll("status_read_failed")
+                    if outcome.observation is None:
+                        return retry_poll("status_unknown")
+                    if outcome.observation.get("native_job_ref") != claim.native_job_ref:
+                        raise ValueError("provider status does not match pinned job")
+                    if outcome.observation.get("outcome") != outcome.classification:
+                        raise ValueError("provider status classification does not match observation")
+                    if outcome.classification == "failed":
+                        return {"state": "failed", "provider_state": "failed",
+                                "observation": outcome.observation}
+                    if outcome.classification == "stopped":
+                        return {"state": "cancelled" if run.state == "cancel_requested" else "failed",
+                                "provider_state": "stopped", "observation": outcome.observation}
+                    if outcome.classification == "unknown":
+                        return retry_poll("status_unknown", outcome.observation)
+                    if run.state == "cancel_requested":
+                        if outcome.classification != "running":
+                            return retry_poll("status_unknown", outcome.observation)
+                        return {"state": "cancel_requested", "provider_state": "running",
+                                "observation": outcome.observation, "next_kind": "poll", "due_at": due_at}
+                    if outcome.classification == "completed":
+                        return {"state": "collecting", "provider_state": "completed",
+                                "observation": outcome.observation, "next_kind": "collect", "due_at": now}
+                    if outcome.classification != "running":
+                        return retry_poll("status_unknown", outcome.observation)
+                    return {"state": "running", "provider_state": "running",
+                            "observation": outcome.observation, "next_kind": "poll", "due_at": due_at}
+                if claim.kind == "collect":
+                    provider_session = await self._authorize(run, claim, "collect")
+                    outcome = await self.adapter.collect(run, claim.native_job_ref, claim, provider_session)
+                    if outcome.classification != "completed" or outcome.result is None:
+                        raise ValueError("incomplete result collection")
+                    if (outcome.result.get("native_job_ref") not in (None, claim.native_job_ref)
+                            or outcome.observation is not None
+                            and outcome.observation.get("native_job_ref") != claim.native_job_ref):
+                        raise ValueError("result does not match pinned job")
+                    return {"state": "succeeded", "provider_state": "completed",
+                            "observation": outcome.observation, "result": outcome.result}
+                raise ValueError("unsupported work kind")
+
+        try:
+            return await execute_once(self.sessions, envelope, transition, self.publish, now=now)
+        except AuthorityRevoked:
+            from l5_services.models.run import Run
+
+            if active_claim is None:
+                raise
+            async with self.sessions() as session:
+                run = await session.get(Run, (active_claim.tenant_id, active_claim.run_id))
+            expired = run.deadline_at.replace(tzinfo=run.deadline_at.tzinfo or UTC) <= now
+            state = "expired" if expired else "outcome_unknown" if active_claim.native_job_ref else "blocked"
+            provider = run.provider_state if active_claim.native_job_ref else "unknown"
+            return await finish_work(self.sessions, active_claim, state=state,
+                                     provider_state=provider, now=now) is not None
+
+    async def _stop_remote(self, run, claim, now, reason):
+        from datetime import timedelta
+
+        if claim.native_job_ref is None:
+            from sqlalchemy import select
+
+            from l5_services.models.attempt import WorkerAttempt
+            from l5_services.work_store import prepare_submit_attempt
+
+            async with self.sessions() as session:
+                existing = await session.scalar(select(WorkerAttempt).where(
+                    WorkerAttempt.tenant_id == claim.tenant_id,
+                    WorkerAttempt.run_id == claim.run_id, WorkerAttempt.operation == "submit"))
+            if existing is None:
+                return {"state": reason, "provider_state": "not_started"}
+            attempt, _ = await prepare_submit_attempt(self.sessions, claim, now=now)
+            if not attempt.can_reconcile:
+                return {"state": "expired" if reason == "expired" else "outcome_unknown",
+                        "provider_state": "unknown"}
+            provider_session = await self._authorize(run, claim, "reconcile")
+            outcome = await self.adapter.reconcile_submit(run, attempt, provider_session)
+            if outcome.classification == "definitive_failure":
+                return {"state": reason, "provider_state": "not_started"}
+            native = outcome.native_job_ref
+            if (outcome.classification != "accepted" or native is None
+                    or native.get("tenant_id") != run.tenant_id
+                    or native.get("project_id") != run.project_id):
+                return {"state": "expired" if reason == "expired" else "outcome_unknown",
+                        "provider_state": "unknown"}
+            return {"state": "cancel_requested" if reason == "cancelled" else "expired",
+                    "provider_state": "running", "native_job_ref": native,
+                    "attempt_id": attempt.attempt_id, "attempt_status": "accepted",
+                    "next_kind": "cancel", "due_at": now}
+        if not callable(getattr(self.adapter, "cancel", None)):
+            return {"state": "expired" if reason == "expired" else "outcome_unknown",
+                    "provider_state": run.provider_state}
+        if claim.kind == "cancel" and claim.fence > 1:
+            provider_session = await self._authorize(run, claim, "observe")
+            outcome = await self.adapter.observe(run, claim.native_job_ref, claim, provider_session)
+            if outcome.observation is None:
+                return {"state": "expired" if reason == "expired" else "outcome_unknown",
+                        "provider_state": "unknown"}
+        else:
+            provider_session = await self._authorize(run, claim, "cancel")
+            outcome = await self.adapter.cancel(run, claim.native_job_ref, claim, provider_session)
+        if (outcome.observation is not None
+                and outcome.observation.get("native_job_ref") != claim.native_job_ref):
+            raise ValueError("cancellation does not match pinned job")
+        if outcome.classification == "stopped":
+            return {"state": reason, "provider_state": "stopped",
+                    "observation": outcome.observation}
+        if outcome.classification == "running":
+            if reason == "cancelled":
+                return {"state": "cancel_requested", "provider_state": "running",
+                        "observation": outcome.observation, "next_kind": "poll",
+                        "due_at": min(now + timedelta(seconds=run.admission["monitoring_policy"]["poll_interval_seconds"]),
+                                      run.deadline_at.replace(tzinfo=run.deadline_at.tzinfo or UTC))}
+            return {"state": "expired", "provider_state": "running",
+                    "observation": outcome.observation}
+        return {"state": "expired" if reason == "expired" else "outcome_unknown",
+                "provider_state": "unknown", "observation": outcome.observation}
+
+
+async def process_batch(event, service):
+    """Report only failed SQS records; never retry a committed batch neighbor."""
+    import json
+
+    failures = []
+    for record in event["Records"]:
+        try:
+            await service.execute(json.loads(record["body"]))
+        except Exception:
+            failures.append({"itemIdentifier": record["messageId"]})
+    return {"batchItemFailures": failures}
+
+
+def load_service():
+    import importlib
+    import os
+
+    module_name, separator, factory_name = os.environ["L5_WORKER_FACTORY"].partition(":")
+    if not separator or not module_name or not factory_name:
+        raise ValueError("L5_WORKER_FACTORY must be module:factory")
+    return getattr(importlib.import_module(module_name), factory_name)()
+
+
+def lambda_handler(event, context, *, service=None):
+    """Packaged SQS Lambda entry point; deployment supplies its runtime factory."""
+    import asyncio
+
+    return asyncio.run(process_batch(event, service or load_service()))

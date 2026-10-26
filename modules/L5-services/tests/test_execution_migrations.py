@@ -4,7 +4,10 @@ from alembic.migration import MigrationContext
 from alembic.operations import Operations
 from sqlalchemy import create_engine, inspect, text
 
-from l5_services.migrations.versions import l5_admission_recovery, l5_configurations, l5_runs_and_work
+from l5_services.migrations.versions import (
+    l5_admission_recovery, l5_configurations, l5_runs_and_work,
+    l5_worker_attempts, l5_worker_evidence, l5_worker_fences, l5_worker_repair, l5_worker_runtime,
+)
 from l5_services.models.base import Base
 
 
@@ -24,6 +27,11 @@ def test_execution_recovery_upgrade_and_downgrade():
                         '2026-01-01 01:00:00')
             """))
             l5_admission_recovery.upgrade()
+            l5_worker_evidence.upgrade()
+            l5_worker_runtime.upgrade()
+            l5_worker_attempts.upgrade()
+            l5_worker_repair.upgrade()
+            l5_worker_fences.upgrade()
             inspector = inspect(connection)
             for table in Base.metadata.sorted_tables:
                 columns = {column["name"] for column in inspector.get_columns(table.name)}
@@ -33,6 +41,11 @@ def test_execution_recovery_upgrade_and_downgrade():
                 }
             row = connection.execute(text("SELECT run_id, no_effect_proof, retry_of FROM l5_service_runs")).one()
             assert tuple(row) == ("run-a", None, None)
+            l5_worker_fences.downgrade()
+            l5_worker_repair.downgrade()
+            l5_worker_attempts.downgrade()
+            l5_worker_runtime.downgrade()
+            l5_worker_evidence.downgrade()
             l5_admission_recovery.downgrade()
             assert connection.scalar(text("SELECT run_id FROM l5_service_runs")) == "run-a"
             assert "l5_service_admission_preparations" not in inspect(connection).get_table_names()

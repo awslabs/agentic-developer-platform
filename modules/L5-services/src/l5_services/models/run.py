@@ -38,6 +38,10 @@ class Run(Base):
     no_effect_proof: Mapped[dict | None] = mapped_column(Payload)
     retry_of: Mapped[str | None] = mapped_column(String(36))
     deadline_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    capture_limits: Mapped[dict | None] = mapped_column(Payload)
+    manifest: Mapped[dict | None] = mapped_column(Payload)
+    monitoring: Mapped[dict | None] = mapped_column(Payload)
+    native_job_ref: Mapped[dict | None] = mapped_column(Payload)
 
 
 def view_run(run):
@@ -49,6 +53,10 @@ def view_run(run):
         "input": run.input, "state": run.state, "provider_state": run.provider_state,
         "deadline_at": deadline.isoformat().replace("+00:00", "Z"), "admission": run.admission,
     }
+    if run.native_job_ref is not None:
+        result["native_job_ref"] = run.native_job_ref
+    if run.monitoring is not None:
+        result["monitoring"] = run.monitoring
     if run.retry_of is not None:
         result["retry_of"] = run.retry_of
     return result
