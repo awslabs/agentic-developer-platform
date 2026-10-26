@@ -18,11 +18,43 @@ import guard_release
 
 CONNECTORS = {"atlassian", "jira", "github", "slack"}
 MAX_DOCUMENT = 1024 * 1024
+# The foundation stage installs and verifies the adapter image under its own
+# release group. The connector release group is only adopted later, inside the
+# core admission fence, so a prepared runtime legitimately still carries the
+# foundation group while serving the exact configured image.
+FOUNDATION_GROUP = "atlassian-foundation"
 
 
 def require(condition):
     if not condition:
         raise ValueError("adapter_handoff_refused")
+
+
+def connector_configuration(value):
+    """Return the validated deployed contract, refusing a foundation-only runtime.
+
+    Private connector routes carry real provider authority, so neither
+    preparation nor the fenced transition may assume it. Validation runs through
+    the shipped AdapterConfiguration model so the authenticated schemas, their
+    canonical hashes and the deployment-owned roles are all checked, not just a
+    few keys. A runtime still in foundation mode has no observation
+    configuration and must not be handed the connector routes.
+    """
+    from tool_adapters.config import AdapterConfiguration
+
+    try:
+        configuration = AdapterConfiguration.model_validate(value)
+    except Exception:
+        raise ValueError("adapter_handoff_refused") from None
+    settings = configuration.observation
+    require(
+        configuration.mode == "observation"
+        and settings is not None
+        and settings.read_schemas is not None
+        and settings.legacy_identity_workload is not None
+        and (not settings.write_enabled or settings.reconciler_role_arn is not None)
+    )
+    return configuration
 
 
 def digest(value):
@@ -263,8 +295,26 @@ class Backend:
         require(completed.returncode == 0 and len(completed.stdout) <= MAX_DOCUMENT)
         return completed.stdout
 
+    def adapter_contract(self, release):
+        """Read and fully validate the deployed contract before any mutation."""
+        namespace = self.selectors["adapter_namespace"]
+        current = json.loads(self.kubectl("-n", namespace, "get", "configmap/tool-adapters-contract", "-o", "json"))
+        configuration = connector_configuration(json.loads(current["data"]["config.json"]))
+        deployed = configuration.release.model_dump(mode="json")
+        # The deployed image must be exactly the configured one. Only the
+        # release group may change, and only away from the foundation group.
+        require(all(deployed[key] == release[key] for key in ("source_revision", "image_digest")))
+        require(release["group"] != FOUNDATION_GROUP)
+        return current
+
     def configure_release(self, release, *, configure_adapter=True):
         serialized = json.dumps(release, sort_keys=True, separators=(",", ":"))
+        # The legacy connectors may reach the adapter only while this fenced
+        # path runs. The restore path configures the flag false and returns
+        # legacy routing, so a rollback is always retained.
+        flag = "true" if configure_adapter else "false"
+        desired = {"ADP_TOOL_ADAPTER_RELEASE": serialized, "ADP_TOOL_ADAPTER_LEGACY_ENABLED": flag}
+        current = self.adapter_contract(release) if configure_adapter else None
         for selected in self.selectors["workloads"].values():
             self.kubectl(
                 "-n",
@@ -274,6 +324,7 @@ class Backend:
                 "deployment/" + selected["deployment"],
                 "--containers=" + selected["container"],
                 "ADP_TOOL_ADAPTER_RELEASE=" + serialized,
+                "ADP_TOOL_ADAPTER_LEGACY_ENABLED=" + flag,
                 mutation=True,
             )
             self.kubectl(
@@ -294,13 +345,16 @@ class Backend:
             ]
             require(
                 len(containers) == 1
-                and [value for value in containers[0].get("env", []) if value["name"] == "ADP_TOOL_ADAPTER_RELEASE"]
-                == [{"name": "ADP_TOOL_ADAPTER_RELEASE", "value": serialized}]
+                and {
+                    value["name"]: value["value"]
+                    for value in containers[0].get("env", [])
+                    if value["name"] in desired
+                }
+                == desired
             )
         if not configure_adapter:
             return
         namespace = self.selectors["adapter_namespace"]
-        current = json.loads(self.kubectl("-n", namespace, "get", "configmap/tool-adapters-contract", "-o", "json"))
         settings = json.loads(current["data"]["config.json"])
         settings["release"] = release
         patch = [
@@ -314,6 +368,16 @@ class Backend:
             "configmap/tool-adapters-contract",
             "--type=json",
             "--patch=" + json.dumps(patch),
+            mutation=True,
+        )
+        self.kubectl(
+            "-n",
+            namespace,
+            "set",
+            "env",
+            "deployment/tool-adapters",
+            "--containers=tool-adapters",
+            "ADP_TOOL_ADAPTER_LEGACY_ENABLED=true",
             mutation=True,
         )
         self.kubectl("-n", namespace, "rollout", "restart", "deployment/tool-adapters", mutation=True)

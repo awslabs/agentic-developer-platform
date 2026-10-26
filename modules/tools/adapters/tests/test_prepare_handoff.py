@@ -1,6 +1,7 @@
 """Exercise preparation against modeled AWS APIs, without cloud mutations."""
 
 import copy
+import hashlib
 import importlib.util
 import io
 import json
@@ -16,6 +17,48 @@ ROOT = Path(__file__).parents[1]
 
 def missing(code):
     return ClientError({"Error": {"Code": code}}, "fixture")
+
+
+def runtime_configuration(release):
+    """Model the deployed contract: the foundation image plus connector configuration.
+
+    The deployed adapter keeps the foundation release group until the fenced
+    transition adopts the connector group, and it already carries the
+    deployment-owned observation configuration with authenticated read schemas.
+    """
+    from tool_adapters.atlassian import READ_TOOLS
+    from tool_adapters.atlassian_observe import canonical
+    from tool_adapters.config import AdapterConfiguration
+
+    schemas = {
+        alias: {"type": "object", "properties": {"cloudId": {"type": "string"}}, "required": ["cloudId"]}
+        for alias in READ_TOOLS
+    }
+    document = {
+        "schema_version": "1.0",
+        "mode": "observation",
+        "release": release,
+        "observation": {
+            "core_authorize_url": "https://core.internal.example/internal/v1/tool-adapters/authorize",
+            "core_role_arn": "arn:aws:iam::123456789012:role/adp-dev-core",
+            "assertion_key_arn": "arn:aws:kms:us-east-1:123456789012:key/11111111-1111-1111-1111-111111111111",
+            "edge_provenance_sha256": "f" * 64,
+            "identity_workload": "adp-dev-atlassian-mcp-oauth-user",
+            "identity_provider": "adp-dev-atlassian-mcp-user",
+            "legacy_identity_workload": "adp-dev-oauth-user",
+            "config_revision": "d" * 64,
+            "gateway_role_arn": "arn:aws:iam::123456789012:role/adp-dev-gateway",
+            "subject_schema_sha256": "a" * 64,
+            "sites_schema_sha256": "b" * 64,
+            "read_schemas": schemas,
+            "read_schemas_sha256": {
+                alias: hashlib.sha256(canonical(schema)).hexdigest() for alias, schema in schemas.items()
+            },
+        },
+    }
+    # The fixture is only useful while the shipped model still accepts it.
+    AdapterConfiguration.model_validate(document)
+    return document
 
 
 class Cloud:
@@ -113,7 +156,11 @@ class Cloud:
             for name in ("sg-link", "sg-adapter")
         }
         self.inline, self.fail_once = None, None
-        self.runtime_release = copy.deepcopy(self.config["release"])
+        # The deployed runtime carries the foundation release group until the
+        # fenced transition adopts the connector group, and it already holds the
+        # deployment-owned connector configuration.
+        self.runtime_release = {**copy.deepcopy(self.config["release"]), "group": "atlassian-foundation"}
+        self.runtime_settings = runtime_configuration(self.runtime_release)
 
     def clients(self, _):
         return self
@@ -289,8 +336,13 @@ class Cloud:
         kind = args[3]
         if kind == "ingress":
             return json.dumps({"status": {"loadBalancer": {"ingress": [{"hostname": self.balancers[1]["DNSName"]}]}}})
-        if kind == "configmap":
-            return json.dumps({"data": {"config.json": json.dumps({"release": self.runtime_release})}})
+        if kind.startswith("configmap"):
+            return json.dumps(
+                {
+                    "metadata": {"resourceVersion": "1"},
+                    "data": {"config.json": json.dumps(self.runtime_settings)},
+                }
+            )
         return json.dumps(
             {
                 "metadata": {"generation": 1},
@@ -346,6 +398,53 @@ def test_prepares_private_targets_and_stages_without_switching_to_adapter(cloud)
     assert cloud.calls[len(before_calls) :] == ["journal"]
 
 
+def test_prepares_against_configured_foundation_image_before_the_fenced_group_change(cloud):
+    assert cloud.runtime_release["group"] == "atlassian-foundation"
+    assert cloud.config["release"]["group"] == "tool-connectors"
+    result = cloud.preparer().prepare()
+    assert result["plan"]["after"]["release"] == cloud.config["release"]
+    assert result["plan"]["before"]["release"] is None
+    # Preparation observes the deployed foundation image and never adopts the
+    # connector release group itself; only the fenced transition may do that.
+    assert cloud.runtime_release["group"] == "atlassian-foundation"
+    assert cloud.stages["dev"]["deploymentId"] == result["plan"]["before"]["deployment_id"]
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "foundation-mode",
+        "missing-observation",
+        "missing-read-schemas",
+        "missing-legacy-workload",
+        "unauthenticated-schema",
+        "foreign-group",
+    ],
+)
+def test_refuses_preparation_without_complete_connector_configuration(cloud, fault):
+    settings = cloud.runtime_settings
+    if fault == "foundation-mode":
+        settings["mode"] = "foundation"
+    elif fault == "missing-observation":
+        settings["observation"] = None
+    elif fault == "missing-read-schemas":
+        settings["observation"].pop("read_schemas")
+        settings["observation"].pop("read_schemas_sha256")
+    elif fault == "missing-legacy-workload":
+        settings["observation"].pop("legacy_identity_workload")
+    elif fault == "unauthenticated-schema":
+        alias = sorted(settings["observation"]["read_schemas"])[0]
+        settings["observation"]["read_schemas"][alias]["properties"]["injected"] = {"type": "string"}
+    else:
+        cloud.runtime_release["group"] = "tool-foreign"
+    with pytest.raises(ValueError, match="adapter_handoff_refused"):
+        cloud.preparer().prepare()
+    # The refusal precedes every route, target and permission mutation.
+    assert not set(cloud.calls) - {"journal"}
+    assert set(cloud.targets) == {"knowledge"}
+    assert set(cloud.stages) == {"dev"} and cloud.inline is None
+
+
 def outage_runtime(cloud, monkeypatch):
     import handoff_release
 
@@ -365,11 +464,16 @@ def outage_runtime(cloud, monkeypatch):
                 return json.dumps(
                     {
                         "metadata": {"resourceVersion": "1"},
-                        "data": {"config.json": json.dumps({"release": cloud.runtime_release})},
+                        "data": {"config.json": json.dumps(cloud.runtime_settings)},
                     }
                 )
             if args[2] == "patch" or args[2:4] == ("rollout", "restart"):
                 cloud.calls.append("adapter-mutation")
+                return ""
+            if args[2:4] == ("set", "env"):
+                assert mutation and core.state["status"] == "fenced"
+                flags = dict(item.split("=", 1) for item in args if item.startswith("ADP_TOOL_ADAPTER_"))
+                cloud.calls.append("adapter-legacy:" + flags["ADP_TOOL_ADAPTER_LEGACY_ENABLED"])
                 return ""
             if args[2:4] == ("rollout", "status"):
                 raise OSError("adapter rollout unavailable")
@@ -381,8 +485,12 @@ def outage_runtime(cloud, monkeypatch):
         selected = prepared["selectors"]["workloads"][args[1]]
         if args[2:4] == ("set", "env"):
             assert mutation and core.state["status"] == "fenced"
-            core_settings[args[1]] = args[-1].split("=", 1)[1]
-            cloud.calls.append("configure-" + args[1])
+            core_settings[args[1]] = dict(
+                item.split("=", 1) for item in args if item.startswith("ADP_TOOL_ADAPTER_")
+            )
+            cloud.calls.append(
+                "configure-" + args[1] + ":" + core_settings[args[1]]["ADP_TOOL_ADAPTER_LEGACY_ENABLED"]
+            )
             return ""
         if args[2:4] == ("rollout", "status"):
             return ""
@@ -395,7 +503,10 @@ def outage_runtime(cloud, monkeypatch):
                             "containers": [
                                 {
                                     "name": selected["container"],
-                                    "env": [{"name": "ADP_TOOL_ADAPTER_RELEASE", "value": core_settings[args[1]]}],
+                                    "env": [
+                                        {"name": name, "value": value}
+                                        for name, value in core_settings[args[1]].items()
+                                    ],
                                 }
                             ]
                         }
@@ -422,7 +533,9 @@ def test_switcher_restores_legacy_routes_without_waiting_for_failed_adapter(clou
     assert result["transition"]["phase"] == "restored"
     expected = handoff_release.restored(prepared["plan"])
     assert backend.observe("dev", expected) == expected
-    assert all(json.loads(value) == expected["release"] for value in settings.values())
+    assert all(json.loads(value["ADP_TOOL_ADAPTER_RELEASE"]) == expected["release"] for value in settings.values())
+    # Rollback restores legacy routing and leaves the connectors disabled.
+    assert all(value["ADP_TOOL_ADAPTER_LEGACY_ENABLED"] == "false" for value in settings.values())
     assert core.calls == ["read", "rollback", "restore"]
 
 
@@ -441,8 +554,50 @@ def test_failed_adapter_activation_restores_legacy_routes_but_reports_failure(cl
     assert core.state["release"] == expected["release"]
     assert backend.observe("dev", expected) == expected
     assert set(settings) == {"gateway", "facade"}
-    assert all(json.loads(value) == expected["release"] for value in settings.values())
+    assert all(json.loads(value["ADP_TOOL_ADAPTER_RELEASE"]) == expected["release"] for value in settings.values())
+    assert all(value["ADP_TOOL_ADAPTER_LEGACY_ENABLED"] == "false" for value in settings.values())
     assert cloud.calls.count("adapter-mutation") == 2
+
+
+def test_fenced_transition_enables_legacy_connectors_then_disables_them_on_rollback(cloud, monkeypatch):
+    import handoff_release
+
+    prepared, core, settings = outage_runtime(cloud, monkeypatch)
+    cloud.stages["dev"]["deploymentId"] = prepared["plan"]["before"]["deployment_id"]
+    core.state = None
+    with pytest.raises(OSError, match="adapter rollout unavailable"):
+        handoff_release.execute(prepared, cloud.backend(prepared, cloud.env), core, clock=lambda: 150)
+    flags = [call for call in cloud.calls if call.startswith("configure-")]
+    # The legacy connectors reach the adapter only inside the fence, and the
+    # restore path disables them again, so legacy routing is always retained.
+    assert len(flags) == 4
+    assert {call.split(":")[0] for call in flags[:2]} == {"configure-gateway", "configure-facade"}
+    assert {call.split(":")[1] for call in flags[:2]} == {"true"}
+    assert {call.split(":")[0] for call in flags[2:]} == {"configure-gateway", "configure-facade"}
+    assert {call.split(":")[1] for call in flags[2:]} == {"false"}
+    # The adapter workload accepts legacy connectors only while fenced.
+    assert cloud.calls.count("adapter-legacy:true") == 1
+    assert "adapter-legacy:false" not in cloud.calls
+    assert all(value["ADP_TOOL_ADAPTER_LEGACY_ENABLED"] == "false" for value in settings.values())
+
+
+def test_fenced_transition_refuses_connectors_without_configured_legacy_authority(cloud, monkeypatch):
+    import handoff_release
+
+    prepared, core, settings = outage_runtime(cloud, monkeypatch)
+    cloud.stages["dev"]["deploymentId"] = prepared["plan"]["before"]["deployment_id"]
+    core.state = None
+    cloud.runtime_settings["observation"].pop("legacy_identity_workload")
+    with pytest.raises(ValueError, match="adapter_handoff_refused"):
+        handoff_release.execute(prepared, cloud.backend(prepared, cloud.env), core, clock=lambda: 150)
+    # The deployed contract is validated before any workload or adapter change,
+    # so an unauthorized runtime never receives the connector release group.
+    assert core.calls == ["read", "fence", "rollback", "restore"]
+    assert "adapter-mutation" not in cloud.calls and "adapter-legacy:true" not in cloud.calls
+    assert [call for call in cloud.calls if call.startswith("configure-")] == [
+        "configure-" + name + ":false" for name in prepared["selectors"]["workloads"]
+    ]
+    assert all(value["ADP_TOOL_ADAPTER_LEGACY_ENABLED"] == "false" for value in settings.values())
 
 
 @pytest.mark.parametrize("workload", ["gateway", "facade"])
@@ -511,7 +666,8 @@ def test_rollback_commands_restore_original_routes_during_adapter_outage(cloud, 
     assert report["state"]["release"] == expected["release"]
     assert cloud.stages["dev"]["deploymentId"] == prepared["plan"]["before"]["deployment_id"]
     assert set(settings) == {"gateway", "facade"}
-    assert all(json.loads(value) == expected["release"] for value in settings.values())
+    assert all(json.loads(value["ADP_TOOL_ADAPTER_RELEASE"]) == expected["release"] for value in settings.values())
+    assert all(value["ADP_TOOL_ADAPTER_LEGACY_ENABLED"] == "false" for value in settings.values())
     assert "adapter-mutation" not in cloud.calls
     mutations = list(cloud.calls)
     assert preparer.rollback_plan() == prepared
