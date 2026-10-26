@@ -2,6 +2,7 @@
 
 import copy
 import json
+from dataclasses import replace
 
 import pytest
 
@@ -15,9 +16,12 @@ from .test_authority_journal_postgres import authority  # noqa: F401
 from .test_registry_postgres import database, loop, schema_ddl, server  # noqa: F401
 
 
-@pytest.fixture
-def acquisition(authority):  # noqa: F811
+@pytest.fixture(params=[(14, "grant_intent"), (25, "grant_intent"), (25, "revoke_intent")])
+def acquisition(authority, request):  # noqa: F811
     journal, registry, _ = authority
+    count, interrupted_phase = request.param
+    if count > 17:
+        journal = replace(journal, original_allocation_id="original-managed-allocation")
     plan = compile_grants(
         journal,
         BootstrapRelease(
@@ -30,7 +34,7 @@ def acquisition(authority):  # noqa: F811
     )
     progress = {"phase": "acquiring"}
     resources = {}
-    for spec in plan["grants"][:14]:
+    for spec in plan["grants"][:count]:
         key = spec["key"]
         if spec["kind"].startswith("eks-"):
             identity = {
@@ -66,7 +70,11 @@ def acquisition(authority):  # noqa: F811
         progress[key] = {"phase": phase, "identity": copy.deepcopy(identity)}
     # The final create's acknowledgement was lost. Its real identity must be
     # observed and generation-verified before it can be deleted.
-    progress["installer-namespace-role"] = {"phase": "grant_intent"}
+    last = plan["grants"][count - 1]["key"]
+    progress[last] = {"phase": interrupted_phase}
+    if interrupted_phase == "revoke_intent":
+        progress["phase"] = "revoking"
+        progress[last]["identity"] = copy.deepcopy(resources[last])
     journal.begin(plan)
     with journal.fenced():
         journal.write_locked(progress)
@@ -130,7 +138,7 @@ def test_native_acquisition_recovery_retains_namespace_and_history(acquisition, 
     if fault == "changed-uid":
         resources["supervisor-cluster-role"]["uid"] = "replacement"
     elif fault == "lost-ack-foreign":
-        resources["installer-namespace-role"]["generation"] = "foreign"
+        resources[evidence["acquisition_prefix"][-1]["key"]]["generation"] = "foreign"
     elif fault == "changed-namespace":
         resources["workspace-namespace"]["uid"] = "replacement"
     elif fault == "residual":
@@ -241,6 +249,41 @@ def test_source_boundary_rejects_unqualified_progress(acquisition, fault):
         plan["grants"][4]["cluster_arn"] = "foreign"
     elif fault == "foreign-identity":
         progress["installer-cluster-role"]["identity"]["generation"] = "foreign"
+    row.update(plan_json=json.dumps(plan), progress_json=json.dumps(progress))
+    with pytest.raises(ValueError):
+        acquisition_contract().journal_identity(row, complete=False)
+
+
+@pytest.mark.parametrize("acquisition", [(25, "revoke_intent")], indirect=True)
+@pytest.mark.parametrize("fault", [
+    "active-fence", "foreign-binding", "wrong-api", "wrong-name",
+    "wrong-kind", "allocation", "namespace", "unknown-grant", "beyond-plan",
+])
+def test_full_acquisition_refuses_changed_retirement_grants(acquisition, fault):
+    *_, original = acquisition
+    row = copy.deepcopy(original)
+    plan = json.loads(row["plan_json"])
+    progress = json.loads(row["progress_json"])
+    grants = plan["grants"]
+    policy, binding, cleanup = grants[17], grants[18], grants[19]
+    if fault == "active-fence":
+        policy["body"]["spec"]["validations"][0]["expression"] = "false"
+    elif fault == "foreign-binding":
+        binding["body"]["spec"]["policyName"] = "foreign-policy"
+    elif fault == "wrong-api":
+        policy["body"]["apiVersion"] = "example.com/v1"
+    elif fault == "wrong-name":
+        cleanup["body"]["metadata"]["name"] = "foreign-cluster-role"
+    elif fault == "wrong-kind":
+        policy["body"]["kind"] = "MutatingAdmissionPolicy"
+    elif fault == "allocation":
+        cleanup["original_allocation_id"] = "different-allocation"
+    elif fault == "namespace":
+        grants[21]["body"]["metadata"]["namespace"] = "foreign-namespace"
+    elif fault == "unknown-grant":
+        grants[-1]["key"] = "unrecognized-grant"
+    else:
+        progress["component-installation"] = {"phase": "grant_intent"}
     row.update(plan_json=json.dumps(plan), progress_json=json.dumps(progress))
     with pytest.raises(ValueError):
         acquisition_contract().journal_identity(row, complete=False)

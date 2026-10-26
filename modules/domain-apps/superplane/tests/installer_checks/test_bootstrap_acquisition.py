@@ -6,7 +6,7 @@ from unittest.mock import Mock
 import pytest
 from botocore.exceptions import ClientError
 
-from installation.bootstrap_revoked import verify_cleanup_absence
+from installation.bootstrap_revoked import acquisition_contract, verify_cleanup_absence
 
 
 @pytest.mark.parametrize(
@@ -50,3 +50,19 @@ def test_cleanup_identity_must_be_positively_absent(fault):
             principalArn="arn:aws:iam::123456789012:role/sp-acquisition-cleanup-"
             + "a" * 24,
         )
+
+
+@pytest.mark.parametrize("length", [14, 17, 18, 25])
+@pytest.mark.parametrize("qualified_cleanup", [False, True])
+def test_retirement_grants_require_the_additional_source_qualification(length, qualified_cleanup):
+    source = {"acquisition_prefix": True, "hashes": {}}
+    if qualified_cleanup:
+        source.update(cleanup_acquisition_prefix=True)
+        source["hashes"]["workspace_bootstrap/superplane_bootstrap/retirement_fence.py"] = "a" * 64
+    identity = {"acquisition_prefix": [{}] * length}
+    validate = acquisition_contract().validate_source_prefix
+    if length > 17 and not qualified_cleanup:
+        with pytest.raises(ValueError):
+            validate(source, identity)
+    else:
+        validate(source, identity)

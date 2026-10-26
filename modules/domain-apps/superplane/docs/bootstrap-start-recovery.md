@@ -209,6 +209,15 @@ to each immutable access-entry ARN. A lost acknowledgement requires a positive
 observation of the exact grant or its absence. Any changed identity, uncertainty,
 new progress or resolver change retains the claim and fails recovery.
 
+Managed workspaces can reach all 25 grants before the authority becomes active:
+the original 17 grants, the dormant retirement policy and binding, and six cleanup
+RBAC objects. Qualification verifies that exact order, the original allocation,
+generation, namespace and policy identities. Unknown grants, an activated fence,
+component progress or a changed object refuse this boundary. Native revocation
+handles these pinned admission objects through the same UID and resource-version
+preconditions as RBAC; it does not remove the retained namespace. The exact
+stopped image must also qualify the retirement-fence compiler.
+
 Native revocation preserves the namespace and every journal. Once the matching
 claim is released, `collect_revoked(..., acquisition=True)` independently verifies
 actor absence and publishes fresh owner evidence. Gateway reconstructs the full
