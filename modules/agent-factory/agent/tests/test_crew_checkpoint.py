@@ -123,10 +123,11 @@ class CrewCheckpointTest(unittest.TestCase):
             with closing(sqlite3.connect(new_home / name)) as db:
                 self.assertEqual(db.execute("SELECT * FROM memory").fetchone(), (2, "explicit"))
 
-    def test_unknown_entries_are_skipped_and_named_while_symlinks_inside_owned_trees_still_refuse(self):
+    def test_unknown_entries_and_symlinks_inside_owned_trees_are_skipped_and_named_never_followed(self):
         # #8223 cause 37: a real Kiro Crew home carries ~60 top-level entries this inventory does not
-        # know; an unknown entry is reported, never fatal. A symlink inside an OWNED tree is still a
-        # refusal: the archive must not follow anything out of the home.
+        # know; an unknown entry is reported, never fatal. A symlink inside an OWNED tree is skipped and
+        # named too (dev 2026-10-26: Codex's apply_patch links under .codex/tmp had failed every backup
+        # for a day); the archive still never follows anything out of the home.
         (self.home / "unknown.dat").write_text("not classified")
         (self.home / "unknown-tree").mkdir()
         (self.home / "unknown-tree" / "outside").symlink_to(self.root)
@@ -137,8 +138,15 @@ class CrewCheckpointTest(unittest.TestCase):
         self.assertEqual(manifest["excluded_reasons"]["unknown.dat"], "unclassified")
         self.assertNotIn("unknown-tree/outside", manifest["excluded"])
         (self.home / "workspace" / "outside").symlink_to(self.root)
-        with self.assertRaisesRegex(InvalidCheckpoint, "unsafe Crew home"):
-            self.captured()
+        (self.home / ".codex" / "tmp" / "arg0-linux" / "codex-arg0x").mkdir(parents=True)
+        (self.home / ".codex" / "tmp" / "arg0-linux" / "codex-arg0x" / "apply_patch").symlink_to("/opt/adp/crew/current/clients/codex")
+        manifest, archive_bytes, _, _ = self.captured()
+        self.assertEqual(manifest["excluded_reasons"]["workspace/outside"], "runtime")
+        self.assertEqual(manifest["excluded_reasons"][".codex/tmp"], "runtime")
+        self.assertNotIn(".codex/tmp/arg0-linux", manifest["excluded"])
+        with tarfile.open(fileobj=io.BytesIO(archive_bytes)) as archive:
+            names = archive.getnames()
+        self.assertFalse(any(name.startswith(("workspace/outside", ".codex/tmp")) for name in names), names)
 
     def test_real_kiro_crew_home_layout_captures_owner_data_and_skips_machine_state(self):
         # The exact top-level listing of a provisioned Dev Box home (dev 2026-10-21, gen 25) plus
@@ -227,8 +235,11 @@ class CrewCheckpointTest(unittest.TestCase):
         key.unlink()
         self.captured()
         (self.home / "workspace" / "token_signing.key").symlink_to(key)
-        with self.assertRaisesRegex(InvalidCheckpoint, "unsafe Crew home"):
-            self.captured()
+        key.write_bytes(b"fictional-managed-signing-secret")
+        with patch.object(Path, "read_bytes", read_public_file):
+            manifest, archive, _, _ = self.captured()  # skipped and named, never followed (2026-10-26)
+        self.assertEqual(manifest["excluded_reasons"]["workspace/token_signing.key"], "runtime")
+        self.assertNotIn(b"fictional-managed-signing-secret", archive)
 
     def test_fetches_exact_versions_and_rejects_wrong_or_incomplete_receipts(self):
         _, archive, manifest, hashes = self.captured()

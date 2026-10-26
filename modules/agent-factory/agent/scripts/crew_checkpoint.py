@@ -70,8 +70,12 @@ REASON_MANAGED, REASON_SECRET, REASON_RUNTIME, REASON_UNCLASSIFIED = "managed", 
 
 
 OWNER_CODEX_PREFIX = ".codex/owner-shell"
+# Must equal the image's /home/ec2-user/.codex/config.toml (prepare_shell.sh); test_crew_checkpoint pins it.
 OWNER_CODEX_CONFIG = b'''model = "adp-unavailable"
 model_provider = "adp-shell"
+# Bedrock serves no hosted web-search tool for GPT models; Codex sends it by default and the whole turn is
+# rejected ("web search is not supported for this request"). ADP's websearch lives in adp-tools (#8859).
+web_search = "disabled"
 [model_providers.adp-shell]
 name = "ADP Dev Box"
 base_url = "http://127.0.0.1:1/v1"
@@ -81,6 +85,9 @@ requires_openai_auth = false
 [mcp_servers.adp-tools]
 command = "/opt/adp/crew/current/venv/bin/python3"
 args = ["/opt/adp/crew/current/host/adp/adp-mcp.py"]
+# The owner's home is theirs: skip Codex's first-run "trust this folder?" setup screen there (#8719).
+[projects."/home/ec2-user"]
+trust_level = "trusted"
 '''
 OWNER_CODEX_METADATA_LIMIT = 1024 * 1024
 OWNER_CODEX_SESSION_META_LIMIT = 16 * 1024
@@ -126,6 +133,9 @@ def classify(relative):
     root = parts[0]
     if root == ".kiro" and len(parts) > 1 and parts[1] in KIRO_MANAGED:
         return False, REASON_MANAGED
+    if root == ".codex" and len(parts) > 1 and parts[1] == "tmp":
+        # Codex's scratch (arg0 shims are symlinks into the bundle); never state worth keeping.
+        return False, REASON_RUNTIME
     if _codex_rollout(parts):
         return False, REASON_RUNTIME
     if relative == "token_signing.key" or name in EXCLUDED_NAMES:
@@ -280,7 +290,15 @@ def _capture(home, archive_path, manifest_path, *, quiesced, owner_home):
                     directories.remove(name)
                 continue
             if stat.S_ISLNK(info.st_mode) or not (stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode)):
-                raise InvalidCheckpoint("unsafe Crew home entry")
+                # A symlink, socket or fifo inside an OWNED tree is skipped and named — never followed,
+                # never archived. Refusing the whole capture instead cost the owner a day of backups
+                # (dev 2026-10-25 19:36 → 2026-10-26: Codex left apply_patch symlinks under .codex/tmp
+                # and every periodic checkpoint since failed "unsafe Crew home entry").
+                excluded.append(relative)
+                reasons[relative] = REASON_RUNTIME
+                if name in directories:
+                    directories.remove(name)
+                continue
             safe_name(relative)
             if stat.S_ISREG(info.st_mode):
                 if info.st_nlink != 1:

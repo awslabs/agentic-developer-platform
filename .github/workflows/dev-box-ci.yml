@@ -10,6 +10,8 @@ on:
       - 'modules/agent-factory/agent/Dockerfile.sandbox'
       - 'modules/agent-factory/agent/host/**'
       - 'modules/agent-factory/agent/tests/test_github_token_helper.py'
+      - 'modules/agent-factory/agent/scripts/crew_checkpoint.py'
+      - 'modules/agent-factory/agent/tests/test_crew_checkpoint.py'
       - 'platform/scripts/codebuild-run.sh'
       - 'modules/gateway/src/orchestration/deployment_workflows.py'
       - 'modules/gateway/src/orchestration/manifests/orchestration-deployments.yaml'
@@ -32,6 +34,8 @@ on:
       - 'modules/agent-factory/agent/Dockerfile.sandbox'
       - 'modules/agent-factory/agent/host/**'
       - 'modules/agent-factory/agent/tests/test_github_token_helper.py'
+      - 'modules/agent-factory/agent/scripts/crew_checkpoint.py'
+      - 'modules/agent-factory/agent/tests/test_crew_checkpoint.py'
       - 'platform/scripts/codebuild-run.sh'
       - 'modules/gateway/src/cloud_desktop/**'
       - 'modules/gateway/tests/cloud_desktop/**'
@@ -56,7 +60,7 @@ jobs:
         run: |
           python -m pip install pytest ruff==0.9.6 PyYAML
           ruff check modules/user-services/dev-box/image modules/user-services/dev-box/release.py modules/user-services/dev-box/runtime.py modules/user-services/dev-box/tests/test_image_template.py modules/user-services/dev-box/tests/test_install_crew.py modules/user-services/dev-box/tests/test_checkpoint_crew_host.py modules/user-services/dev-box/tests/test_refresh_controller_script.py modules/user-services/dev-box/tests/test_release.py modules/user-services/dev-box/tests/test_release_workflow.py modules/user-services/dev-box/tests/test_runtime.py modules/user-services/dev-box/tests/test_crew_bootstrap.py modules/user-services/dev-box/tests/test_guest_python_compat.py
-          python -m pytest -q modules/user-services/dev-box/tests/test_image_template.py modules/user-services/dev-box/tests/test_release.py modules/user-services/dev-box/tests/test_release_workflow.py modules/user-services/dev-box/tests/test_runtime.py modules/user-services/dev-box/tests/test_crew_bootstrap.py modules/user-services/dev-box/tests/test_guest_python_compat.py modules/user-services/dev-box/tests/test_refresh_controller_script.py modules/user-services/dev-box/tests/test_install_crew.py modules/user-services/dev-box/tests/test_checkpoint_crew_host.py modules/agent-factory/agent/tests/test_github_token_helper.py
+          python -m pytest -q modules/agent-factory/agent/tests/test_crew_checkpoint.py modules/user-services/dev-box/tests/test_image_template.py modules/user-services/dev-box/tests/test_release.py modules/user-services/dev-box/tests/test_release_workflow.py modules/user-services/dev-box/tests/test_runtime.py modules/user-services/dev-box/tests/test_crew_bootstrap.py modules/user-services/dev-box/tests/test_guest_python_compat.py modules/user-services/dev-box/tests/test_refresh_controller_script.py modules/user-services/dev-box/tests/test_install_crew.py modules/user-services/dev-box/tests/test_checkpoint_crew_host.py modules/agent-factory/agent/tests/test_github_token_helper.py
           ruff check modules/user-services/dev-box/engine_evidence.py modules/user-services/dev-box/tests/test_engine_evidence.py
           python -m pytest -q modules/user-services/dev-box/tests/test_engine_evidence.py
           bash -n modules/user-services/dev-box/deploy.sh
