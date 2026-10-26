@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "status": "planning_not_registered",
-  "epic_url": null,
+  "epic_url": "https://github.com/aws-e/adp/issues/8865",
   "source_baseline": "33fa3ffbb2c428fc67f70d5514cb62099ed9517e",
   "architecture": "docs/l5-services/devopsagnent/architecture.md",
   "initial_execution_authorization": true,
@@ -40,8 +40,8 @@
           ]
         }
       ],
-      "issue_url": null,
-      "issue_number": null,
+      "issue_url": "https://github.com/aws-e/adp/issues/8866",
+      "issue_number": 8866,
       "acceptance_ids": [
         "AC-01",
         "AC-02",
@@ -87,8 +87,8 @@
           ]
         }
       ],
-      "issue_url": null,
-      "issue_number": null,
+      "issue_url": "https://github.com/aws-e/adp/issues/8867",
+      "issue_number": 8867,
       "acceptance_ids": [
         "AC-01",
         "AC-02",
@@ -144,8 +144,8 @@
           ]
         }
       ],
-      "issue_url": null,
-      "issue_number": null,
+      "issue_url": "https://github.com/aws-e/adp/issues/8868",
+      "issue_number": 8868,
       "acceptance_ids": [
         "AC-01",
         "AC-02",
@@ -198,8 +198,8 @@
           ]
         }
       ],
-      "issue_url": null,
-      "issue_number": null,
+      "issue_url": "https://github.com/aws-e/adp/issues/8869",
+      "issue_number": 8869,
       "acceptance_ids": [
         "AC-01",
         "AC-02",
@@ -250,8 +250,8 @@
           ]
         }
       ],
-      "issue_url": null,
-      "issue_number": null,
+      "issue_url": "https://github.com/aws-e/adp/issues/8870",
+      "issue_number": 8870,
       "acceptance_ids": [
         "AC-01",
         "AC-02",
@@ -296,8 +296,8 @@
           ]
         }
       ],
-      "issue_url": null,
-      "issue_number": null,
+      "issue_url": "https://github.com/aws-e/adp/issues/8871",
+      "issue_number": 8871,
       "acceptance_ids": [
         "AC-01",
         "AC-02",
@@ -321,7 +321,6 @@
       ],
       "wave": 2,
       "epic_criteria": [
-        "EC-03",
         "EC-07"
       ],
       "file_groups": [
@@ -341,8 +340,8 @@
           ]
         }
       ],
-      "issue_url": null,
-      "issue_number": null,
+      "issue_url": "https://github.com/aws-e/adp/issues/8872",
+      "issue_number": 8872,
       "acceptance_ids": [
         "AC-01",
         "AC-02",
@@ -394,8 +393,8 @@
           ]
         }
       ],
-      "issue_url": null,
-      "issue_number": null,
+      "issue_url": "https://github.com/aws-e/adp/issues/8873",
+      "issue_number": 8873,
       "acceptance_ids": [
         "AC-01",
         "AC-02",
@@ -451,8 +450,8 @@
           ]
         }
       ],
-      "issue_url": null,
-      "issue_number": null,
+      "issue_url": "https://github.com/aws-e/adp/issues/8874",
+      "issue_number": 8874,
       "acceptance_ids": [
         "AC-01",
         "AC-02",
@@ -498,8 +497,8 @@
           ]
         }
       ],
-      "issue_url": null,
-      "issue_number": null,
+      "issue_url": "https://github.com/aws-e/adp/issues/8875",
+      "issue_number": 8875,
       "acceptance_ids": [
         "AC-01",
         "AC-02",
@@ -544,8 +543,8 @@
           ]
         }
       ],
-      "issue_url": null,
-      "issue_number": null,
+      "issue_url": "https://github.com/aws-e/adp/issues/8876",
+      "issue_number": 8876,
       "acceptance_ids": [
         "AC-01",
         "AC-02",
@@ -590,8 +589,8 @@
           ]
         }
       ],
-      "issue_url": null,
-      "issue_number": null,
+      "issue_url": "https://github.com/aws-e/adp/issues/8877",
+      "issue_number": 8877,
       "acceptance_ids": [
         "AC-01",
         "AC-02",
@@ -636,8 +635,8 @@
           ]
         }
       ],
-      "issue_url": null,
-      "issue_number": null,
+      "issue_url": "https://github.com/aws-e/adp/issues/8878",
+      "issue_number": 8878,
       "acceptance_ids": [
         "AC-01",
         "AC-02",
@@ -689,8 +688,8 @@
           ]
         }
       ],
-      "issue_url": null,
-      "issue_number": null,
+      "issue_url": "https://github.com/aws-e/adp/issues/8879",
+      "issue_number": 8879,
       "acceptance_ids": [
         "AC-01",
         "AC-02",
@@ -748,8 +747,8 @@
           ]
         }
       ],
-      "issue_url": null,
-      "issue_number": null,
+      "issue_url": "https://github.com/aws-e/adp/issues/8880",
+      "issue_number": 8880,
       "acceptance_ids": [
         "AC-01",
         "AC-02",
@@ -798,8 +797,8 @@
           ]
         }
       ],
-      "issue_url": null,
-      "issue_number": null,
+      "issue_url": "https://github.com/aws-e/adp/issues/8881",
+      "issue_number": 8881,
       "acceptance_ids": [
         "AC-01",
         "AC-02",
@@ -848,8 +847,8 @@
           ]
         }
       ],
-      "issue_url": null,
-      "issue_number": null,
+      "issue_url": "https://github.com/aws-e/adp/issues/8882",
+      "issue_number": 8882,
       "acceptance_ids": [
         "AC-01",
         "AC-02",
@@ -911,8 +910,8 @@
           ]
         }
       ],
-      "issue_url": null,
-      "issue_number": null,
+      "issue_url": "https://github.com/aws-e/adp/issues/8883",
+      "issue_number": 8883,
       "acceptance_ids": [
         "AC-01",
         "AC-02",
@@ -991,8 +990,8 @@
           ]
         }
       ],
-      "issue_url": null,
-      "issue_number": null,
+      "issue_url": "https://github.com/aws-e/adp/issues/8884",
+      "issue_number": 8884,
       "acceptance_ids": [
         "AC-01",
         "AC-02",

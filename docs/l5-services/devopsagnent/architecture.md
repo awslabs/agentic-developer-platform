@@ -249,7 +249,10 @@ execution authorization, with no recurring human approval nodes. This planning
 bundle neither registers nor activates that flow. DA19's build and live phases
 are ordered parts of one story; live qualification is not a prerequisite for
 merging the code that enables it. No budget or live grant is inherited from the
-Security flow or historical spikes.
+Security flow or historical spikes. Resolve targets and isolated fixtures through
+authorized Product APIs and private configuration. Bind any required two-user
+access and execution limits at the initial flow authorization; fixture preparation
+is owned delivery work, not a recurring human approval checkpoint.
 
 Offline scenarios use isolated tenants/Products, fixed clocks, pinned external
 fixtures and fault injection with independent API/DB/queue assertions. Live
