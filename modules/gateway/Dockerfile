@@ -128,4 +128,7 @@ COPY cli/ cli/
 USER 65532:65532
 
 EXPOSE 8080
-CMD ["uvicorn", "src.app:create_app", "--factory", "--host", "0.0.0.0", "--port", "8080", "--workers", "4"]
+# Both gateway ALBs retain idle target connections for 900 seconds. Keep the
+# server connection alive longer so the ALB retires it first instead of racing
+# a five-second server close and intermittently returning 502 on connection reuse.
+CMD ["uvicorn", "src.app:create_app", "--factory", "--host", "0.0.0.0", "--port", "8080", "--workers", "4", "--timeout-keep-alive", "910"]

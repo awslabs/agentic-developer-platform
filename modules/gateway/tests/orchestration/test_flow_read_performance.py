@@ -43,6 +43,16 @@ from tests.orchestration.test_list_flows import client_for as sync_client_for
 from tests.orchestration.test_progress_projection import execution
 
 
+@pytest.fixture(autouse=True)
+async def scoped_activity_reader(monkeypatch):
+    from src.orchestration import activity_reads
+
+    reader = activity_reads.ActivityReader(cache_enabled=False)
+    monkeypatch.setattr(activity_reads, "shared_activity_reader", lambda: reader)
+    yield reader
+    await reader.close()
+
+
 @pytest.mark.parametrize(
     ("reason", "object_value", "waiver_keys", "integer_attempt"),
     [
@@ -113,6 +123,37 @@ def lineage_statements(statements):
             and "orchestration_flows.id IN" in sql
         )
     ]
+
+
+async def test_graph_loads_current_plan_document_once(session, app_with_router):
+    compiled = await persist_legacy_plan(session, fixtures.base_proposal(), fixtures.approval())
+    await session.commit()
+    statements, stop = request_statement_recorder(session)
+    try:
+        async with client_for(app_with_router) as client:
+            response = await client.get(f"/orchestration/flows/{compiled.flow_id}?include_activity=false")
+    finally:
+        stop()
+    assert response.status_code == 200, response.text
+    full_plan_reads = [
+        sql
+        for sql in statements
+        if "FROM orchestration_accepted_plans" in sql and "orchestration_accepted_plans.plan_document" in sql.split("FROM")[0]
+    ]
+    assert len(full_plan_reads) == 1, full_plan_reads
+    assert any(sql.startswith("SELECT EXISTS") for sql in statements)
+
+
+async def test_graph_preserves_empty_metadata_for_a_legacy_null_plan(session, app_with_router):
+    flow = await seed_flow(session, slug="legacy-null-plan")
+    await seed_node(session, flow, node_ref="pending-story")
+    session.add(OrchestrationAcceptedPlan(org_id=flow.org_id, flow_id=flow.id, plan_document=None, plan_hash="legacy-null"))
+    await session.commit()
+    async with client_for(app_with_router) as client:
+        response = await client.get(f"/orchestration/flows/{flow.id}?include_activity=false")
+    assert response.status_code == 200, response.text
+    assert response.json()["wave_metadata"] == response.json()["epic_metadata"] == []
+    assert response.json()["execution_policy"] is None
 
 
 async def test_bounded_lineage_queries_cover_rows_chips_waves_and_graph(session, app_with_router):

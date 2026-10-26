@@ -49,7 +49,7 @@ import logging
 from dataclasses import dataclass, replace
 from decimal import Decimal
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.budget.enforcement_settings import read_enforcement
@@ -200,18 +200,45 @@ async def load_in_force_policy(session: AsyncSession, *, org_id: str, flow_id: s
         OrchestrationAcceptedPlan.superseded_at.is_(None),
     )
     plan = (await session.execute(stmt)).scalar_one_or_none()
+    return await _policy_from_plan(session, org_id=org_id, flow_id=flow_id, plan=plan, display_lineage=display_lineage)
+
+
+async def display_policy_from_plan(session: AsyncSession, *, org_id: str, flow_id: str, plan: OrchestrationAcceptedPlan | None) -> AdmissionInputs:
+    """Reuse the current plan already read in this request's display snapshot.
+
+    Admission keeps its own fresh lookup. Only the display route supplies an
+    already-resolved plan; neither plans nor enforcement posture are cached.
+    """
+    from .plan_lineage import PolicyDisplayLineage
+
+    if plan is not None and (plan.org_id != org_id or plan.flow_id != flow_id or plan.superseded_at is not None):
+        raise ValueError("Display policy must use the current plan from the same flow and tenant")
+    return await _policy_from_plan(session, org_id=org_id, flow_id=flow_id, plan=plan, display_lineage=PolicyDisplayLineage())
+
+
+async def _policy_from_plan(session, *, org_id, flow_id, plan, display_lineage=None) -> AdmissionInputs:
     raw = (plan.plan_document or {}).get("execution_policy") if plan is not None else None
     if raw is None:
         # Removing an accepted policy withdraws authority. It must not turn old
         # workers or the next dispatch into an unrestricted legacy flow.
-        documents = await session.scalars(
-            select(OrchestrationAcceptedPlan.plan_document).where(
-                OrchestrationAcceptedPlan.org_id == org_id,
-                OrchestrationAcceptedPlan.flow_id == flow_id,
+        document = OrchestrationAcceptedPlan.plan_document
+        document_type = func.jsonb_typeof(document) if session.get_bind().dialect.name == "postgresql" else func.json_type(document)
+        # Transfer one boolean rather than every historical graph document.
+        # JSON null/absence mean no policy; false, zero and malformed values do
+        # not. Unreadable document shapes must not grant legacy authority.
+        had_policy = await session.scalar(
+            select(
+                select(OrchestrationAcceptedPlan.id)
+                .where(
+                    OrchestrationAcceptedPlan.org_id == org_id,
+                    OrchestrationAcceptedPlan.flow_id == flow_id,
+                    or_(document["execution_policy"].as_string().is_not(None), document_type.not_in(("object", "null"))),
+                )
+                .exists()
             )
         )
         version = plan.version if plan is not None else 0
-        if any((document or {}).get("execution_policy") is not None for document in documents):
+        if had_policy:
             return AdmissionInputs(
                 policy=None,
                 plan_version=version,

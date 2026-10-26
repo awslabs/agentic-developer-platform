@@ -9,7 +9,6 @@ import asyncio
 import logging
 import os
 import time
-from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from threading import Event, local
 from typing import Literal
@@ -208,30 +207,9 @@ def _read_bounded_execution(
 async def load_bounded_story_execution(
     *, org_id: str, run_ids: list[str], deadline: float, continuations: dict[str, ContinuationActivity] | None = None
 ) -> dict[str, StoryExecution | None]:
-    run_ids = list(dict.fromkeys(run_ids))
-    cancelled = Event()
-    executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix="story-activity")
-    futures = {}
-    try:
-        for run_id in run_ids:
-            if time.monotonic() >= deadline:
-                break
-            future = asyncio.wrap_future(
-                executor.submit(_read_bounded_execution, org_id, run_id, deadline, cancelled, (continuations or {}).get(run_id))
-            )
-            futures[future] = run_id
-        done, _ = await asyncio.wait(futures, timeout=max(0, deadline - time.monotonic())) if futures else (set(), set())
-        results = {run_id: None for run_id in run_ids}
-        for future in done:
-            if not future.cancelled():
-                results[futures[future]] = future.result()
-        return results
-    finally:
-        cancelled.set()
-        for future in futures:
-            if not future.done():
-                future.cancel()
-        executor.shutdown(wait=False, cancel_futures=True)
+    from .activity_reads import shared_activity_reader
+
+    return await shared_activity_reader().get_many(org_id=org_id, run_ids=run_ids, continuations=continuations or {}, deadline=deadline)
 
 
 async def load_story_activity(*, org_id: str, run_ids: list[str]) -> dict[str, NodeActivity | None]:

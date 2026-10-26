@@ -25,8 +25,15 @@ async def accepted_node_contract(session: AsyncSession, node: OrchestrationNode)
     repo = OrchestrationRepository(session)
     flow = await repo.get_flow(org_id=node.org_id, flow_id=node.flow_id)
     plan = await repo.get_accepted_plan(org_id=node.org_id, flow_id=node.flow_id)
+    return contract_from_plan(flow, node, plan)
+
+
+def contract_from_plan(flow, node, plan) -> AcceptedNodeContract | None:
+    """Project a contract from one request's already-resolved current plan."""
     if flow is None or plan is None:
         return None
+    if flow.org_id != node.org_id or flow.id != node.flow_id or plan.org_id != node.org_id or plan.flow_id != node.flow_id or plan.superseded_at:
+        raise ValueError("Contract requires the current plan from the same flow and tenant")
     document = plan.plan_document or {}
     address = address_of(flow.slug, node)
     matches = [item for item in document.get("nodes", []) if isinstance(item, dict) and item.get("address") == address]
@@ -83,6 +90,12 @@ def operational_revision_inputs(contract: AcceptedNodeContract) -> dict[str, str
 
 async def unresolved_required_inputs(session: AsyncSession, node: OrchestrationNode) -> list[NamedInputPrerequisite]:
     contract = await accepted_node_contract(session, node)
+    return await unresolved_contract_inputs(session, node, contract)
+
+
+async def unresolved_contract_inputs(
+    session: AsyncSession, node: OrchestrationNode, contract: AcceptedNodeContract | None
+) -> list[NamedInputPrerequisite]:
     if contract is None:
         return []
     unresolved = []

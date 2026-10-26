@@ -101,7 +101,7 @@ from src.orchestration.evaluation_acceptance_routes import router as evaluation_
 from src.orchestration.evaluation_waiver_routes import router as evaluation_waiver_router
 from src.orchestration.execution_policy import PolicySummary, summarize_policy
 from src.orchestration.execution_read import MAX_EXECUTIONS_PER_PAGE, load_flow_execution_view
-from src.orchestration.executor_read import OperationsExecutorSummary, load_operations_executor_summaries
+from src.orchestration.executor_read import OperationsExecutorSummary
 from src.orchestration.external_completion_routes import router as external_completion_router
 from src.orchestration.flow_controls import router as flow_controls_router
 from src.orchestration.legacy_binding_routes import router as legacy_binding_router
@@ -109,7 +109,7 @@ from src.orchestration.models import DecisionKind, NodeState, OrchestrationAmend
 from src.orchestration.node_activity import NodeActivity, StoryExecution, load_bounded_story_execution, load_story_execution
 from src.orchestration.node_files import NodeFileGroup, project_file_groups
 from src.orchestration.plan_lineage import PlanLineageResolver
-from src.orchestration.policy_admission import load_in_force_policy
+from src.orchestration.policy_admission import display_policy_from_plan
 from src.orchestration.pr_bindings import (
     BindingError,
     BindingRefusal,
@@ -1754,7 +1754,7 @@ async def _flow_graph_core(*, db: AsyncSession, current_user: TokenContext, flow
     epic_issues = {reference["address"]: reference["issue"] for reference in planning_epics if isinstance(reference.get("address"), str)}
 
     accepted_plan = await repo.get_accepted_plan(org_id=current_user.org_id, flow_id=flow.id)
-    accepted_document = accepted_plan.plan_document if accepted_plan is not None else {}
+    accepted_document = (accepted_plan.plan_document or {}) if accepted_plan is not None else {}
     file_groups_by_address = project_file_groups(accepted_document or {})
     accepted_nodes = {
         item["address"]: item
@@ -1781,18 +1781,18 @@ async def _flow_graph_core(*, db: AsyncSession, current_user: TokenContext, flow
 
     nodes = await repo.list_nodes(org_id=current_user.org_id, flow_id=flow.id)
     edges = await repo.list_edges(org_id=current_user.org_id, flow_id=flow.id)
-    executors = await load_operations_executor_summaries(db, org_id=current_user.org_id, flow_id=flow.id)
+    from .executor_read import operations_executor_summaries
+
+    executors = operations_executor_summaries(accepted_document if accepted_plan and accepted_plan.accepted_by_decision_id is not None else None)
     # The same loader admission uses, so the view describes the policy that is
     # actually deciding rather than a second reading of the plan document. It resolves
     # the version currently in force, which is what makes an amendment show up here
     # without a superseded version ever being shown as current.
-    from .plan_lineage import PolicyDisplayLineage
-
-    policy_inputs = await load_in_force_policy(db, org_id=current_user.org_id, flow_id=flow.id, display_lineage=PolicyDisplayLineage())
+    policy_inputs = await display_policy_from_plan(db, org_id=current_user.org_id, flow_id=flow.id, plan=accepted_plan)
     from .window_view import execution_window_view
 
-    window_view = await execution_window_view(db, flow=flow, nodes=nodes, inputs=policy_inputs)
-    display_metadata = await repo.display_metadata_for_flows(org_id=current_user.org_id, flow_ids=[flow.id])
+    window_view = await execution_window_view(db, flow=flow, nodes=nodes, inputs=policy_inputs, plan=accepted_plan)
+    display_metadata = {flow.id: {field: accepted_document.get(field) or [] for field in ("wave_metadata", "epic_metadata")}}
     aggregate = await get_display_flow_cost(db, org_id=current_user.org_id, flow=flow, nodes=nodes)
     display_states = await repo.node_display_states(org_id=current_user.org_id, flow_id=flow.id)
     decisions = await repo.display_decisions(org_id=current_user.org_id, flow_id=flow.id, node_ids=[node.id for node in nodes])
@@ -1913,7 +1913,7 @@ async def _flow_graph_core(*, db: AsyncSession, current_user: TokenContext, flow
     # nobody has supplied (unpinned deployment revisions, a missing connection, an
     # upstream node not yet passed). Say so on the card instead of leaving the node
     # looking eligible while its counter ticks silently in the tick log.
-    from .accepted_node import unresolved_required_inputs, unresolved_required_inputs_problem
+    from .accepted_node import contract_from_plan, unresolved_contract_inputs, unresolved_required_inputs_problem
 
     # Pending nodes are held back by the same check (the tick refuses to promote a
     # node whose contract names unavailable inputs, #7759), so they get the same
@@ -1923,7 +1923,7 @@ async def _flow_graph_core(*, db: AsyncSession, current_user: TokenContext, flow
     unresolved_input_names: dict[str, list[str]] = {}
     for node in nodes:
         if node.state in {"ready", "pending"} and node.kind in {"story", "eval"}:
-            missing = await unresolved_required_inputs(db, node)
+            missing = await unresolved_contract_inputs(db, node, contract_from_plan(flow, node, accepted_plan))
             problem = unresolved_required_inputs_problem(missing)
             if problem:
                 unresolved_input_problems[node.id] = problem

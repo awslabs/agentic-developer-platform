@@ -31,6 +31,11 @@ async def load_operations_executor_summaries(session: AsyncSession, *, org_id: s
             OrchestrationAcceptedPlan.accepted_by_decision_id.is_not(None),
         )
     )
+    return operations_executor_summaries(document)
+
+
+def operations_executor_summaries(document: dict | None) -> dict[str, OperationsExecutorSummary]:
+    """Project labels without repeating the graph request's plan read."""
     return {
         entry["address"]: OperationsExecutorSummary(role="operate", persona=entry["executor"]["persona"])
         for entry in (document or {}).get("nodes", [])

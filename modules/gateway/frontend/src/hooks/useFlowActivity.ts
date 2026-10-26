@@ -6,10 +6,15 @@ import type { FlowActivityItem, FlowGraph, GraphNode } from '@/types/orchestrati
 
 interface ActivityState {
   identity: string;
-  items: Record<string, { item: FlowActivityItem; updatedAt: number }>;
-  failed: Record<string, boolean>;
+  items: Record<string, { item: FlowActivityItem; updatedAt: number; fetchedAt: number }>;
+  failed: Record<string, number>;
   retryVersion: number;
 }
+
+const COMPLETED_HISTORY_REFRESH_MS = 120_000;
+const nodeIdentity = (node: GraphNode) => JSON.stringify([
+  node.id, node.attempts, node.run_id ?? null, node.state, node.updated_at ?? null,
+]);
 
 export function useFlowActivity(flowId: string | undefined, graph: FlowGraph | undefined, visibleNodes: GraphNode[], graphUpdatedAt: number) {
   const scope = useFlowScope();
@@ -18,10 +23,20 @@ export function useFlowActivity(flowId: string | undefined, graph: FlowGraph | u
   const state = stored.identity === identity ? stored : { identity, items: {}, failed: {}, retryVersion: 0 };
   const nodes = graph?.activity_included === false && graph.flow_id === flowId && scope
     ? [...new Map(visibleNodes.map((node) => [node.id, node])).values()].sort((first, second) => first.id.localeCompare(second.id)) : [];
-  const nodeIdentity = (node: GraphNode) => JSON.stringify([node.id, node.attempts, node.run_id ?? null]);
   const batch = nodes.filter((node) => {
     const key = nodeIdentity(node);
-    return !state.failed[key] && state.items[key]?.updatedAt !== graphUpdatedAt;
+    if (state.failed[key] === graphUpdatedAt) return false;
+    if (state.failed[key] !== undefined) return true;
+    const previous = state.items[key];
+    if (!previous) return true;
+    if (previous.updatedAt === graphUpdatedAt) return false;
+    const history = previous.item.execution_history;
+    // A completed developer can still acquire reviewer/repair children in the
+    // same attempt. Only passed stories with fully exited history get a longer
+    // refresh interval; active stories continue following every graph refresh.
+    const complete = node.state === 'passed' && history?.history_complete &&
+      !history.activity && history.runs.length > 0 && history.runs.every((run) => run.liveness === 'exited');
+    return !complete || Date.now() - previous.fetchedAt >= COMPLETED_HISTORY_REFRESH_MS;
   }).slice(0, 20);
   const batchKey = JSON.stringify(batch.map(nodeIdentity));
   const query = useQuery({
@@ -49,20 +64,27 @@ export function useFlowActivity(flowId: string | undefined, graph: FlowGraph | u
     setStored((current) => {
       const next = current.identity === identity ? current : { identity, items: {}, failed: {}, retryVersion: 0 };
       if (!valid) {
-        return { ...next, failed: { ...next.failed, ...Object.fromEntries(batch.map((node) => [nodeIdentity(node), true])) } };
+        return { ...next, failed: { ...next.failed, ...Object.fromEntries(batch.map((node) => [nodeIdentity(node), graphUpdatedAt])) } };
       }
+      const failed = { ...next.failed };
+      batch.forEach((node, index) => {
+        if (response!.items[index].availability === 'unavailable') failed[nodeIdentity(node)] = graphUpdatedAt;
+        else delete failed[nodeIdentity(node)];
+      });
       return {
         ...next,
-        items: { ...next.items, ...Object.fromEntries(batch.map((node, index) => [nodeIdentity(node), { item: response!.items[index], updatedAt: graphUpdatedAt }])) },
-        failed: { ...next.failed, ...Object.fromEntries(batch.filter((_, index) => response!.items[index].availability === 'unavailable').map((node) => [nodeIdentity(node), true])) },
+        items: { ...next.items, ...Object.fromEntries(batch.map((node, index) => [nodeIdentity(node), {
+          item: response!.items[index], updatedAt: graphUpdatedAt, fetchedAt: query.dataUpdatedAt,
+        }])) },
+        failed,
       };
     });
-  }, [batch, batchKey, graphUpdatedAt, identity, flowId, query.data, query.isSuccess, query.isError]);
+  }, [batch, batchKey, graphUpdatedAt, identity, flowId, query.data, query.dataUpdatedAt, query.isSuccess, query.isError]);
 
   return {
     status: (node: GraphNode) => {
       const key = nodeIdentity(node);
-      if (state.failed[key]) return 'unavailable' as const;
+      if (state.failed[key] !== undefined) return 'unavailable' as const;
       const item = state.items[key]?.item;
       return item ? item.availability : 'loading' as const;
     },

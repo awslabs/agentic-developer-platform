@@ -478,6 +478,9 @@ async def lifespan(app: FastAPI):
         from src.orchestration.cost_cache import close_display_cost_cache
 
         await close_display_cost_cache()
+        from src.orchestration.activity_reads import close_activity_reader
+
+        await close_activity_reader()
         set_mantle_service(None)
 
     await app.state.ratelimit_service.close()
