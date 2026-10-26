@@ -363,9 +363,12 @@ describe('policy denied', () => {
 describe('secondary controls', () => {
   beforeEach(() => { api.items = [running]; });
 
-  it('shows the SSH alias and CLI steps and never fetches or renders a credential', async () => {
+  it('shows the SSH route next to the launch button, with alias and CLI steps, and never fetches or renders a credential', async () => {
     const view = renderPage();
-    fireEvent.click(await screen.findByRole('button', { name: 'Connect via SSH' }));
+    // Inline since 2026-10-26 (owner): no toggle; the instructions sit inside the "Open my Dev Box" section.
+    const launch = await screen.findByRole('region', { name: 'Open my Dev Box' });
+    expect(launch).toContainElement(screen.getByTestId('ssh-setup'));
+    expect(screen.queryByRole('button', { name: 'Connect via SSH' })).not.toBeInTheDocument();
     expect(screen.getByTestId('ssh-alias')).toHaveTextContent('adp-devbox-assistant');
     expect(screen.getByTestId('ssh-setup')).toHaveTextContent('adp update adp devbox ssh-config assistant adp devbox ssh assistant');
     expect(screen.getByText(/AWS CLI v2 and the Session Manager plugin/)).toBeInTheDocument();
@@ -495,12 +498,13 @@ describe('action matrix — buttons derive from status + observed_state', () => 
   });
 
   it.each([
-    ['running', running, ['Connect via SSH', 'Open my Dev Box', 'Release', 'Replace', 'Stop'], ['Connect via SSH', 'Open my Dev Box', 'Release', 'Stop']],
-    ['stopped', stopped, ['Release', 'Replace', 'Start and open my Dev Box'], ['Release', 'Replace', 'Start and open my Dev Box']],
-    ['requested (launching)', { ...running, status: 'requested', observed_state: 'unknown', desired_state: 'running' }, ['Open my Dev Box', 'Refresh'], ['Open my Dev Box', 'Refresh']],
-    ['replacing (requested, generation advanced)', { ...running, status: 'requested', observed_state: 'unknown', desired_state: 'running', machine_generation: 12 }, ['Open my Dev Box', 'Refresh'], ['Open my Dev Box', 'Refresh']],
-    ['start admitted but not yet observed', { ...running, status: 'stopped', observed_state: 'stopped', desired_state: 'running' }, ['Open my Dev Box', 'Refresh'], ['Open my Dev Box', 'Refresh']],
-    ['stop admitted but not yet observed', { ...running, status: 'running', observed_state: 'running', desired_state: 'stopped' }, ['Open my Dev Box', 'Refresh'], ['Open my Dev Box', 'Refresh']],
+    // 'Copy commands' is the inline SSH block's copy button (shown whenever a box exists and the launch section is).
+    ['running', running, ['Copy commands', 'Open my Dev Box', 'Release', 'Replace', 'Stop'], ['Copy commands', 'Open my Dev Box', 'Release', 'Stop']],
+    ['stopped', stopped, ['Copy commands', 'Release', 'Replace', 'Start and open my Dev Box'], ['Copy commands', 'Release', 'Replace', 'Start and open my Dev Box']],
+    ['requested (launching)', { ...running, status: 'requested', observed_state: 'unknown', desired_state: 'running' }, ['Copy commands', 'Open my Dev Box', 'Refresh'], ['Copy commands', 'Open my Dev Box', 'Refresh']],
+    ['replacing (requested, generation advanced)', { ...running, status: 'requested', observed_state: 'unknown', desired_state: 'running', machine_generation: 12 }, ['Copy commands', 'Open my Dev Box', 'Refresh'], ['Copy commands', 'Open my Dev Box', 'Refresh']],
+    ['start admitted but not yet observed', { ...running, status: 'stopped', observed_state: 'stopped', desired_state: 'running' }, ['Copy commands', 'Open my Dev Box', 'Refresh'], ['Copy commands', 'Open my Dev Box', 'Refresh']],
+    ['stop admitted but not yet observed', { ...running, status: 'running', observed_state: 'running', desired_state: 'stopped' }, ['Copy commands', 'Open my Dev Box', 'Refresh'], ['Copy commands', 'Open my Dev Box', 'Refresh']],
     ['failed', { ...running, status: 'failed', observed_state: 'unknown', desired_state: 'running' }, ['Release'], ['Release']],
   ] as const)('%s', async (_label, box, expectedButtons, expectedEnabled) => {
     api.items = [box];

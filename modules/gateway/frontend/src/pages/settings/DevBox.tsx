@@ -13,7 +13,7 @@
  *   otherwise → "Open my Dev Box"
  *
  * Secondary controls derive from boxState(status, observed_state, desired_state):
- *   running        Connect via SSH / Stop / Replace (disabled: the API requires a stopped,
+ *   running        Stop / Replace (disabled: the API requires a stopped,
  *                  verified workspace) / Release
  *   stopped        Replace / Release
  *   transitioning  (requested launch, replace in flight, start/stop not yet observed) Refresh only
@@ -54,7 +54,6 @@ export default function DevBoxPage() {
   const { hasRole } = useAuth();
   const devBox = useDevBox({ autoLoad: true });
   const { box, cost, policy, resources, phase, failure, timeline, loading, busy, crewTarget } = devBox;
-  const [showSsh, setShowSsh] = useState(false);
   const [releasing, setReleasing] = useState(false);
   const [snapshots, setSnapshots] = useState<SnapshotSummary[]>([]);
   const [selectedSnapshot, setSelectedSnapshot] = useState('');
@@ -203,11 +202,13 @@ export default function DevBoxPage() {
         Connecting in a new tab; it becomes the Crew dashboard when the host is ready. This page stays open.</p>}
       {blockedHref && <p className="mt-2 text-sm">The browser blocked the new tab.{' '}
         <a href={blockedHref} target="_blank" className="underline">Open in new tab</a></p>}
+      {/* The SSH route sits next to the launch button, not behind a toggle (owner, 2026-10-26): developers
+          who work in a terminal, VS Code or Kiro over SSH should see how from the same place. */}
+      {box && <ConnectSsh box={box} />}
     </section>}
 
     {!loading && (box || busy || timeline.length > 0) && <>
       {box && <section aria-label="Dev Box actions" className="mt-6 flex flex-wrap gap-2">
-        {running && <Button type="button" variant="secondary" aria-expanded={showSsh} onClick={() => setShowSsh(value => !value)}>Connect via SSH</Button>}
         {running && <Button type="button" variant="outline" disabled={busy} onClick={() => void devBox.act('stop')}>Stop</Button>}
         {running && <Button type="button" variant="outline" disabled title="Stop the box first: replacement requires a stopped, verified workspace.">Replace</Button>}
         {stopped && <Button type="button" variant="outline" disabled={busy} onClick={() => void devBox.act('replace', undefined, availableSnapshot)}>Replace</Button>}
@@ -231,7 +232,6 @@ export default function DevBoxPage() {
       </p>}
       <Lifecycle box={box} timeline={timeline} resources={resources} phase={phase} crewTarget={crewTarget} />
       <p className="mt-2 text-sm">{costSummary(cost)}</p>
-      {box && showSsh && <ConnectSsh box={box} />}
     </>}
 
     <ContextBackups />
