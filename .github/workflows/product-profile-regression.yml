@@ -43,7 +43,7 @@ env:
   ADP_DELIVERY_EVIDENCE_STORE: s3-oidc-v1
 
 concurrency:
-  group: product-profile-regression-dev
+  group: cli-live-eval-dev
   cancel-in-progress: false
 
 jobs:
@@ -59,6 +59,8 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       PYTHONPATH: ${{ github.workspace }}/modules/gateway
       PRODUCT_TARGET_REGION: ${{ vars.ADP_DEPLOY_REGION }}
+      GITHUB_REPOSITORY_ID: ${{ github.repository_id }}
+      ADP_CHECKS_ROLE_ARN: ${{ vars.ADP_CHECKS_ROLE_ARN }}
       ADP_CORRELATION: ${{ inputs.adp_correlation }}
       ADP_SOURCE_REVISION: ${{ inputs.adp_source_revision }}
       ADP_DEFINITION_REVISION: ${{ inputs.adp_definition_revision }}
@@ -68,6 +70,8 @@ jobs:
       PRODUCT_MAX_PARALLEL: ${{ inputs.max_parallel }}
       PRODUCT_CORRELATION: ${{ inputs.adp_correlation }}
       PRODUCT_EXPECTED_REVISION: ${{ inputs.adp_source_revision }}
+      PRODUCT_RELEASE_ID: ${{ vars.PRODUCT_PROFILE_RELEASE_ID }}
+      PRODUCT_RELEASE_MANIFEST_SHA256: ${{ vars.PRODUCT_PROFILE_RELEASE_MANIFEST_SHA256 }}
       PRODUCT_BROWSER_WORKFLOW_REVISION: ${{ github.workflow_sha }}
       GITHUB_WORKFLOW_SHA: ${{ github.workflow_sha }}
       ADP_GATEWAY_BASE_URL: ${{ vars.ADP_FOUNDATION_GATEWAY_URL }}
@@ -89,8 +93,11 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
-      - name: Install pinned gateway contract dependencies
-        run: python -m pip install ./modules/gateway
+      - name: Install live browser and gateway dependencies
+        run: |
+          set -euo pipefail
+          python -m pip install ./modules/gateway pytest pytest-timeout playwright requests 'PyJWT[crypto]'
+          python -m playwright install chromium --with-deps
       - name: Verify source and authenticated engine ownership
         run: |
           set -euo pipefail
@@ -135,6 +142,14 @@ jobs:
             --manifest "$RUNNER_TEMP/product-profile-regression/release-manifest.json" \
             --release-id "$PRODUCT_RELEASE_ID" --manifest-sha256 "$PRODUCT_RELEASE_MANIFEST_SHA256" \
             --output "$RUNNER_TEMP/product-profile-regression/required-checks.json"
+      - name: Establish trusted browser fixture identity
+        uses: ./.github/actions/trusted-checks
+        with:
+          role_arn: ${{ vars.ADP_CHECKS_ROLE_ARN }}
+          region: ${{ vars.ADP_DEPLOY_REGION }}
+          duration_seconds: '10800'
+      - name: Bind live fixtures to the selected Product release
+        run: python3 -m tests.e2e.product_onboarding.product_completion_setup
       - name: Execute all selected Product cases and verify delivery
         run: |
           set -euo pipefail
@@ -142,6 +157,11 @@ jobs:
             "$RUNNER_TEMP/product-profile-regression" \
             "$RUNNER_TEMP/product-profile-regression/workflow-context.json" \
             "$RUNNER_TEMP/product-profile-regression/delivery-contract.json" product
+      - name: Restore deployment identity for signed evidence publication
+        uses: ./.github/actions/trusted-deployment
+        with:
+          role_arn: ${{ vars.ADP_DEPLOY_ROLE_ARN }}
+          region: ${{ vars.ADP_DEPLOY_REGION }}
       - name: Retain verified version-2 delivery artifact
         run: python3 modules/gateway/scripts/publish-deployment-evidence.py delivery delivery-evidence "$RUNNER_TEMP/product-profile-regression/delivery.json"
       - name: Retain private attempt diagnostics

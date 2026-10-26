@@ -430,6 +430,19 @@ Cognito pool, reads five dashboard parameters and filters two fixture log groups
 The lightweight smoke-check role retains its existing permissions. Neither
 browser checks nor build dispatch receives deployment or IAM mutation authority.
 
+The consolidated Product regression runs from the existing protected gateway
+deployment environment. Set `enable_product_regression_checks=true` alongside
+`enable_browser_checks=true` and put the same browser role ARN in that environment's
+`ADP_CHECKS_ROLE_ARN`. This explicitly adds only the repository's
+`adp-gateway-deploy-<environment>` subject to browser-role trust and permits a
+three-hour checks session for the two regression passes. Existing browser jobs
+continue requesting one hour. The Product workflows install Chromium, verify the
+named release's signed observations and maintained fixture pairing, use the
+checks role for live scenarios, and return to the deployment role to publish
+signed evidence. They share the existing live-evaluation concurrency group.
+This setup supplies no missing scenario adapter and does not create acceptance
+evidence until the live assertions and cleanup actually pass.
+
 Runtime image publication waits for the model-readiness job in
 `adp-model-checks-dev`. Its `ADP_CHECKS_ROLE_ARN` names
 `adp-dev-model-trusted-checks`; the role can inspect availability and invoke only
