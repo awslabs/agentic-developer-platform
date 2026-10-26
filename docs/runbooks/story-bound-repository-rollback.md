@@ -21,6 +21,16 @@ the 131 downgrade refuses even if there are no migration-decision rows.
 
 ## Before retiring the global input
 
+The guarded full upgrade retains the legacy
+`/adp/<environment>/gateway/orchestration-dispatch-repo` SecureString in SSM and
+only removes its Terraform ownership. This happens in the early infrastructure
+pass, while the old gateway can still be serving, and applies to both populated
+and disabled values. Fresh installs create no global parameter. Retention does
+not authorize repository attribution, clear pending effects or qualify a reader;
+the checks below still govern binding migration. The new runtime does not use
+the retained value as a routing fallback. Physical cleanup is deferred beyond
+the release upgrade so neither old readers nor migration evidence lose it.
+
 1. Record a private baseline of accepted plan bytes/hashes, version, decision
    IDs, node repository IDs/connections, claims/generations, pending dispatch
    envelopes and recovery receipts. Include outstanding SQL actions, tracker

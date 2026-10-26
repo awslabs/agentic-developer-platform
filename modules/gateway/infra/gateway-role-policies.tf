@@ -52,6 +52,8 @@
 #           PutRolePolicy, which is what fails at the limit) under the
 #           aws_iam_role_policy.gateway_role_legacy["<suffix>"] addresses the
 #           `moved` blocks below map it to; the retired managed policies stay.
+#           gateway_role_policy_cutover_managed_attachments records which of
+#           their attachments exist, so pass 1 retains them without adding any.
 #   pass 2  defaults. The legacy inline policies and the two retired managed
 #           policies are destroyed. upgrade-plan-policy.py treats those destroys
 #           as routine only when the attached consolidated policy that replaces
@@ -77,6 +79,12 @@ variable "gateway_role_policy_cutover_inline_documents" {
     condition     = alltrue([for document in values(var.gateway_role_policy_cutover_inline_documents) : can(jsondecode(document))])
     error_message = "Every retained gateway-role inline policy must be a JSON document."
   }
+}
+
+variable "gateway_role_policy_cutover_managed_attachments" {
+  type        = set(string)
+  default     = []
+  description = "Upgrade-only first pass: names of the retired managed policies already attached to the gateway role. The cutover helper inventories these so absent legacy attachments are never recreated."
 }
 
 locals {
@@ -695,6 +703,10 @@ moved {
   from = aws_iam_policy.gateway_cognito_lifecycle
   to   = aws_iam_policy.gateway_cognito_lifecycle[0]
 }
+moved {
+  from = aws_iam_role_policy_attachment.gateway_cognito_lifecycle
+  to   = aws_iam_role_policy_attachment.gateway_cognito_lifecycle[0]
+}
 
 resource "aws_iam_policy" "gateway_tools_catalogue_read" {
   count = var.gateway_role_policy_cutover_keep_legacy ? 1 : 0
@@ -719,18 +731,25 @@ resource "aws_iam_policy" "gateway_tools_catalogue_read" {
       }
     ]
   })
+
+  # Keep the live grants until pass 2 verifies the attached replacement. This
+  # also preserves any drift for the superset gate to detect rather than hiding
+  # it in a pass-1 policy update.
+  lifecycle {
+    ignore_changes = [policy]
+  }
 }
 
 resource "aws_iam_role_policy_attachment" "gateway_tools_catalogue_read" {
-  count = var.gateway_role_policy_cutover_keep_legacy ? 1 : 0
+  count = var.gateway_role_policy_cutover_keep_legacy && contains(var.gateway_role_policy_cutover_managed_attachments, "${local.name_prefix}-gateway-tools-catalogue-read") ? 1 : 0
 
   role       = local.gateway_service_irsa_role_name
   policy_arn = aws_iam_policy.gateway_tools_catalogue_read[0].arn
 }
 
-# Never attached on its own any more: the identity group carries its three
-# statements. Retained unattached in pass 1 so pass 1 adds exactly the three
-# consolidated attachments and nothing else.
+# The identity group replaces these grants. Existing standalone attachments
+# must survive pass 1; accounts without one must not spend another managed-policy
+# slot recreating it. The helper captures the live attachment inventory.
 resource "aws_iam_policy" "gateway_cognito_lifecycle" {
   count = var.gateway_role_policy_cutover_keep_legacy ? 1 : 0
 
@@ -740,4 +759,15 @@ resource "aws_iam_policy" "gateway_cognito_lifecycle" {
     Version   = "2012-10-17"
     Statement = [for statement in local.gateway_role_identity_statements : statement if contains(["CognitoIdentityLifecycle", "CognitoMachineClientLifecycle", "CognitoCliLoginMint"], statement.Sid)]
   })
+
+  lifecycle {
+    ignore_changes = [policy]
+  }
+}
+
+resource "aws_iam_role_policy_attachment" "gateway_cognito_lifecycle" {
+  count = var.gateway_role_policy_cutover_keep_legacy && contains(var.gateway_role_policy_cutover_managed_attachments, "${local.name_prefix}-policy-gateway-cognito-lifecycle") ? 1 : 0
+
+  role       = local.gateway_service_irsa_role_name
+  policy_arn = aws_iam_policy.gateway_cognito_lifecycle[0].arn
 }

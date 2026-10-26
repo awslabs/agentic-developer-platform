@@ -293,6 +293,7 @@ DECLARED_ATTACHMENTS: dict[str, int] = {
     "aws_iam_role_policy_attachment.gateway_role": 3,  # identity, data, agents
     "aws_iam_role_policy_attachment.gateway_task_api": 1,  # task_api_prerequisites_enabled on dev
     "aws_iam_role_policy_attachment.gateway_tools_catalogue_read": 0,  # pass-1 only
+    "aws_iam_role_policy_attachment.gateway_cognito_lifecycle": 0,  # pass-1 only, only if already attached
     # modules/agent-factory/infra
     "aws_iam_role_policy_attachment.gateway_intake_access": 1,
     "aws_iam_role_policy_attachment.gateway_chat_pending_publish": 1,
@@ -451,7 +452,7 @@ class TestStatementsSurviveTheMove:
         for group, expected in RETIRED_SIDS.items():
             sids = [statement["Sid"] for statement in documents[group]["Statement"]]
             # New app-registration grants were not part of the historical move.
-            added = {"AtlassianMcpProviderSetup", "AtlassianMcpWorkloadSetup"} if group == "identity" else set()
+            added = {"AtlassianMcpProviderSetup", "AtlassianMcpWorkloadSetup", "AtlassianMcpUserTokenAccess"} if group == "identity" else set()
             if group == "agents":
                 added = {
                     "ProductEvaluatorRoleIdentity",

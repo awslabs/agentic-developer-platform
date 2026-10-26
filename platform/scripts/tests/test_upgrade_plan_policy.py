@@ -335,7 +335,7 @@ class PlanPolicyTests(unittest.TestCase):
         narrow = self.gateway_role_plan(managed, groups)
         narrow["resource_changes"].insert(1, attachment)
         self.assertEqual(policy.evaluate(narrow, "gateway", "123456789012")["blocked"], [managed["address"], attachment["address"]])
-        # The never-attached cognito-lifecycle policy retires once identity carries its statements.
+        # Accounts where Cognito was already unattached can retire the policy alone.
         lifecycle_name = "bedrockgw-dev-policy-gateway-cognito-lifecycle"
         lifecycle = change("aws_iam_policy.gateway_cognito_lifecycle[0]", "aws_iam_policy",
                            {"name": lifecycle_name, "arn": "arn:aws:iam::123456789012:policy/" + lifecycle_name,
@@ -349,6 +349,115 @@ class PlanPolicyTests(unittest.TestCase):
         other["change"]["before"]["name"] = "adp-dev-policy-gateway-task-api"
         other["change"]["before"]["arn"] = "arn:aws:iam::123456789012:policy/adp-dev-policy-gateway-task-api"
         self.assertEqual(policy.evaluate(self.gateway_role_plan(other), "gateway", "123456789012")["blocked"], [other["address"]])
+
+    def cognito_retirement_plan(self):
+        name = "bedrockgw-dev-policy-gateway-cognito-lifecycle"
+        arn = "arn:aws:iam::123456789012:policy/" + name
+        pool = "arn:aws:cognito-idp:us-east-1:123456789012:userpool/us-east-1_AbCdEfGhI"
+        statements = [
+            {"Sid": "CognitoIdentityLifecycle", "Effect": "Allow", "Action": ["cognito-idp:AdminCreateUser"], "Resource": pool},
+            {"Sid": "CognitoMachineClientLifecycle", "Effect": "Allow", "Action": ["cognito-idp:CreateUserPoolClient"], "Resource": pool},
+            {"Sid": "CognitoCliLoginMint", "Effect": "Allow", "Action": ["cognito-idp:AdminInitiateAuth"], "Resource": pool},
+        ]
+        managed = change("aws_iam_policy.gateway_cognito_lifecycle[0]", "aws_iam_policy",
+                         {"name": name, "arn": arn, "policy": json.dumps({"Version": "2012-10-17", "Statement": statements})},
+                         None, ("delete",))
+        attachment = change("aws_iam_role_policy_attachment.gateway_cognito_lifecycle[0]", "aws_iam_role_policy_attachment",
+                            {"role": "adp-dev-role-gateway-service", "policy_arn": arn}, None, ("delete",))
+        groups = self.gateway_role_groups()
+        groups["identity"].extend(statements[1:])
+        plan = self.gateway_role_plan(managed, groups)
+        plan["resource_changes"].insert(1, attachment)
+        for item in plan["resource_changes"]:
+            item["change"]["after"] = copy.deepcopy(item["change"]["after"])
+        return plan
+
+    def test_cognito_attachment_retires_only_with_its_already_attached_superset(self):
+        plan = self.cognito_retirement_plan()
+        retired_addresses = [item["address"] for item in plan["resource_changes"][:2]]
+        for module in ("gateway", "gateway-alb-wire", "gateway-final"):
+            result = policy.evaluate(plan, module, "123456789012")
+            self.assertEqual(result["routine"], retired_addresses)
+            self.assertEqual(result["blocked"], [])
+        # More actions are safe; only an already attached policy may supply them.
+        updating = copy.deepcopy(plan)
+        replacement = updating["resource_changes"][2]["change"]
+        replacement["actions"] = ["update"]
+        doc = json.loads(replacement["before"]["policy"])
+        doc["Statement"][1]["Action"].append("cognito-idp:AdminDeleteUser")
+        replacement["after"]["policy"] = json.dumps(doc)
+        self.assertEqual(policy.evaluate(updating, "gateway", "123456789012")["routine"], retired_addresses)
+
+    def test_cognito_retirement_refuses_unattached_or_changing_replacements(self):
+        for mutation in ("policy creating", "attachment creating", "attachment missing", "wrong role", "wrong account",
+                         "missing policy document", "action removed", "pool changed", "condition added", "sid changed",
+                         "after scope changed"):
+            plan = copy.deepcopy(self.cognito_retirement_plan())
+            retired_addresses = [item["address"] for item in plan["resource_changes"][:2]]
+            managed, attached = plan["resource_changes"][2:4]
+            if mutation == "policy creating":
+                managed["change"].update(actions=["create"], before=None)
+            elif mutation == "attachment creating":
+                attached["change"].update(actions=["create"], before=None)
+            elif mutation == "attachment missing":
+                plan["resource_changes"].remove(attached)
+            elif mutation == "wrong role":
+                attached["change"]["before"]["role"] = "adp-dev-role-other"
+            elif mutation == "wrong account":
+                managed["change"]["before"]["arn"] = managed["change"]["before"]["arn"].replace("123456789012", "111111111111")
+                attached["change"]["before"]["policy_arn"] = managed["change"]["before"]["arn"]
+            elif mutation == "missing policy document":
+                managed["change"]["before"]["policy"] = None
+            else:
+                side = "after" if mutation == "after scope changed" else "before"
+                managed["change"]["actions"] = ["update"]
+                doc = json.loads(managed["change"][side]["policy"])
+                lifecycle = doc["Statement"][1]
+                if mutation == "action removed":
+                    lifecycle["Action"] = []
+                elif mutation in ("pool changed", "after scope changed"):
+                    lifecycle["Resource"] = "*"
+                elif mutation == "condition added":
+                    lifecycle["Condition"] = {"StringEquals": {"aws:PrincipalTag/test": "required"}}
+                elif mutation == "sid changed":
+                    lifecycle["Sid"] = "ChangedLifecycle"
+                managed["change"][side]["policy"] = json.dumps(doc)
+            with self.subTest(mutation=mutation):
+                self.assertEqual(policy.evaluate(plan, "gateway", "123456789012")["blocked"], retired_addresses)
+
+    def test_cognito_attachment_gate_checks_the_exact_retired_pair(self):
+        for mutation in ("policy missing", "policy retained", "policy replaced", "policy after present", "wrong policy type",
+                         "wrong policy name", "wrong policy arn", "foreign account", "other role", "other attachment",
+                         "attachment deposed", "policy deposed"):
+            plan = self.cognito_retirement_plan()
+            managed, attachment = plan["resource_changes"][:2]
+            if mutation == "policy missing":
+                plan["resource_changes"].remove(managed)
+            elif mutation == "policy retained":
+                managed["change"]["actions"] = ["no-op"]
+            elif mutation == "policy replaced":
+                managed["change"]["actions"] = ["delete", "create"]
+            elif mutation == "policy after present":
+                managed["change"]["after"] = managed["change"]["before"]
+            elif mutation == "wrong policy type":
+                managed["type"] = "aws_iam_role_policy"
+            elif mutation == "wrong policy name":
+                managed["change"]["before"]["name"] = "other"
+            elif mutation == "wrong policy arn":
+                attachment["change"]["before"]["policy_arn"] += "-other"
+            elif mutation == "foreign account":
+                arn = managed["change"]["before"]["arn"].replace("123456789012", "111111111111")
+                managed["change"]["before"]["arn"] = attachment["change"]["before"]["policy_arn"] = arn
+            elif mutation == "other role":
+                attachment["change"]["before"]["role"] = "adp-dev-role-other"
+            elif mutation == "other attachment":
+                attachment["address"] = "aws_iam_role_policy_attachment.gateway_task_api[0]"
+            elif mutation == "attachment deposed":
+                attachment["deposed"] = "old"
+            elif mutation == "policy deposed":
+                managed["deposed"] = "old"
+            with self.subTest(mutation=mutation):
+                self.assertFalse(policy.gateway_role_policy_consolidation(attachment, plan, "123456789012"))
 
     def test_api_revision_is_routine_only_with_same_api_and_create_before_delete(self):
         r = change("module.api_gateway[0].aws_api_gateway_deployment.main", "aws_api_gateway_deployment",

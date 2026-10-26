@@ -10,7 +10,8 @@ role never loses a permission:
   pass 1  create + attach the managed policies while every live inline policy is
           retained byte-for-byte (``gateway_role_policy_cutover_keep_legacy`` and
           ``gateway_role_policy_cutover_inline_documents``), and the two retired
-          managed policies stay;
+          managed policies stay with only their live attachments retained
+          (``gateway_role_policy_cutover_managed_attachments``);
   pass 2  defaults; the legacy grants are destroyed under the saved-plan gate
           (platform/scripts/upgrade-plan-policy.py), which requires the attached
           replacement to contain every retired statement.
@@ -71,7 +72,10 @@ def legacy_suffix(environment: str, policy_name: str) -> str | None:
 
 
 def retired_managed_names(environment: str) -> set[str]:
-    return {f"bedrockgw-{environment}-gateway-tools-catalogue-read"}
+    return {
+        f"bedrockgw-{environment}-gateway-tools-catalogue-read",
+        f"bedrockgw-{environment}-policy-gateway-cognito-lifecycle",
+    }
 
 
 def inspect_role(iam, environment: str) -> dict:
@@ -119,6 +123,7 @@ def pass_one_tfvars(state: dict) -> dict:
     return {
         "gateway_role_policy_cutover_keep_legacy": True,
         "gateway_role_policy_cutover_inline_documents": state["legacy_documents"],
+        "gateway_role_policy_cutover_managed_attachments": state["retired_attached"],
     }
 
 

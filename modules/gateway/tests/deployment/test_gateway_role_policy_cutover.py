@@ -15,6 +15,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.infra import hcl_policy_render as hcl
+
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts" / "gateway-role-policy-cutover.py"
 ROLE = "adp-dev-role-gateway-service"
@@ -40,6 +42,8 @@ OTHER_ATTACHED = [
     "bedrockgw-dev-gateway-tools-catalogue-read",
 ]
 DUPLICATE = "adp-dev-tools-catalogue-read"
+COGNITO = "bedrockgw-dev-policy-gateway-cognito-lifecycle"
+TOOLS = "bedrockgw-dev-gateway-tools-catalogue-read"
 
 
 def document(actions, resource, sid=None):
@@ -115,6 +119,47 @@ def run(iam, tmp_path, capsys):
 
 
 class TestPassOne:
+    @pytest.mark.parametrize("attached", [[], [TOOLS], [COGNITO], [TOOLS, COGNITO]])
+    def test_pass_one_preserves_exactly_the_live_legacy_attachments(self, attached, tmp_path, capsys):
+        """Render the real carrier counts from the helper's output, including older attached Cognito installs."""
+        code, phase, _, output = run(FakeIam(LIVE_INLINE, attached), tmp_path, capsys)
+        assert (code, phase) == (0, "cutover")
+        tfvars = json.loads(output.read_text())
+        assert tfvars["gateway_role_policy_cutover_managed_attachments"] == sorted(attached)
+        source = hcl.blocks(ROOT / "infra" / "gateway-role-policies.tf")
+        scope = hcl.Scope(
+            {
+                **{f"var.{key}": value for key, value in tfvars.items()},
+                "local.name_prefix": "bedrockgw-dev",
+                "local.gateway_service_irsa_role_name": ROLE,
+            }
+        )
+        for suffix, name in (("tools_catalogue_read", TOOLS), ("cognito_lifecycle", COGNITO)):
+            address = f"aws_iam_role_policy_attachment.gateway_{suffix}"
+            carrier = next(block for block in source if block.address == address)
+            count = hcl.evaluate(hcl.parse(carrier.attributes["count"]), scope)
+            assert count == (1 if name in attached else 0), "retention must neither detach nor recreate a legacy attachment"
+            assert hcl.evaluate(hcl.parse(carrier.attributes["role"]), scope) == ROLE
+            assert carrier.attributes["policy_arn"] == f"aws_iam_policy.gateway_{suffix}[0].arn"
+            assert any(block.kind == "moved" and block.attributes == {"from": address, "to": f"{address}[0]"} for block in source), (
+                "an existing attachment must move to its carrier without deletion"
+            )
+            managed = next(block for block in source if block.address == f"aws_iam_policy.gateway_{suffix}")
+            assert "ignore_changes = [policy]" in managed.body, "live scopes must survive pass 1 for pass 2 to compare"
+
+    def test_cognito_retention_uses_no_additional_slot_at_the_quota(self, tmp_path, capsys):
+        # Seventeen attachments including Cognito + three consolidated policies = twenty.
+        attached = OTHER_ATTACHED[1:] + [COGNITO]
+        code, phase, _, output = run(FakeIam(LIVE_INLINE, attached), tmp_path, capsys)
+        assert (code, phase) == (0, "cutover")
+        assert json.loads(output.read_text())["gateway_role_policy_cutover_managed_attachments"] == sorted([TOOLS, COGNITO])
+
+    def test_cognito_is_counted_when_pass_one_would_exceed_the_quota(self, tmp_path, capsys):
+        code, phase, err, output = run(FakeIam(LIVE_INLINE, OTHER_ATTACHED + [COGNITO]), tmp_path, capsys)
+        assert (code, phase) == (2, "")
+        assert "18 attached managed policies" in err
+        assert not output.exists()
+
     def test_writes_every_live_legacy_document_unchanged_and_reports_cutover(self, tmp_path, capsys):
         iam = FakeIam(LIVE_INLINE, OTHER_ATTACHED)
         code, phase, err, output = run(iam, tmp_path, capsys)
@@ -153,6 +198,12 @@ class TestPassOne:
 
 
 class TestPassTwoAndCompletion:
+    def test_retire_is_reported_when_only_cognito_remains(self, tmp_path, capsys):
+        code, phase, err, output = run(FakeIam({}, GROUPS + [COGNITO]), tmp_path, capsys)
+        assert (code, phase) == (0, "retire")
+        assert "0 legacy inline and 1 retired managed policies remain" in err
+        assert not output.exists()
+
     def test_reports_retire_once_attached_while_legacy_grants_remain(self, tmp_path, capsys):
         iam = FakeIam(LIVE_INLINE, OTHER_ATTACHED + GROUPS)
         code, phase, err, output = run(iam, tmp_path, capsys)
@@ -182,3 +233,39 @@ def test_legacy_suffixes_match_the_terraform_name_map():
     for line in block.splitlines()[1:]:
         declared.add(line.split("=")[0].strip())
     assert declared == module.LEGACY_SUFFIXES
+
+
+@pytest.mark.parametrize("keep_legacy", [False, True])
+def test_defaults_never_recreate_absent_legacy_attachments(keep_legacy):
+    source = hcl.blocks(ROOT / "infra" / "gateway-role-policies.tf")
+    scope = hcl.Scope(
+        {
+            f"var.{block.labels[0]}": hcl.evaluate(hcl.parse(block.attributes["default"]), hcl.Scope({}))
+            for block in source
+            if block.kind == "variable"
+        }
+    )
+    scope.values.update({"local.name_prefix": "bedrockgw-dev", "var.gateway_role_policy_cutover_keep_legacy": keep_legacy})
+    for block in source:
+        if block.address in (
+            "aws_iam_role_policy_attachment.gateway_cognito_lifecycle",
+            "aws_iam_role_policy_attachment.gateway_tools_catalogue_read",
+        ):
+            assert hcl.evaluate(hcl.parse(block.attributes["count"]), scope) == 0
+
+
+def test_pass_two_retires_carriers_even_if_the_attachment_inventory_is_left_set():
+    source = hcl.blocks(ROOT / "infra" / "gateway-role-policies.tf")
+    scope = hcl.Scope(
+        {
+            "var.gateway_role_policy_cutover_keep_legacy": False,
+            "var.gateway_role_policy_cutover_managed_attachments": [TOOLS, COGNITO],
+            "local.name_prefix": "bedrockgw-dev",
+        }
+    )
+    for block in source:
+        if block.address in (
+            "aws_iam_role_policy_attachment.gateway_cognito_lifecycle",
+            "aws_iam_role_policy_attachment.gateway_tools_catalogue_read",
+        ):
+            assert hcl.evaluate(hcl.parse(block.attributes["count"]), scope) == 0

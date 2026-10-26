@@ -9,8 +9,7 @@ locals {
       Action = ["bedrock-agentcore:GetWorkloadAccessTokenForUserId"]
       Resource = [
         "arn:aws:bedrock-agentcore:${var.aws_region}:${data.aws_caller_identity.current.account_id}:workload-identity-directory/default",
-        "arn:aws:bedrock-agentcore:${var.aws_region}:${data.aws_caller_identity.current.account_id}:workload-identity-directory/default/workload-identity/adp-tools-${var.environment}-oauth-user",
-        "arn:aws:bedrock-agentcore:${var.aws_region}:${data.aws_caller_identity.current.account_id}:workload-identity-directory/default/workload-identity/adp-tools-${var.environment}-atlassian-mcp-oauth-user"
+        "arn:aws:bedrock-agentcore:${var.aws_region}:${data.aws_caller_identity.current.account_id}:workload-identity-directory/default/workload-identity/adp-tools-${var.environment}-oauth-user"
       ]
     },
     {
@@ -20,7 +19,6 @@ locals {
       Resource = [
         "arn:aws:bedrock-agentcore:${var.aws_region}:${data.aws_caller_identity.current.account_id}:workload-identity-directory/default",
         "arn:aws:bedrock-agentcore:${var.aws_region}:${data.aws_caller_identity.current.account_id}:workload-identity-directory/default/workload-identity/adp-tools-${var.environment}-oauth-user",
-        "arn:aws:bedrock-agentcore:${var.aws_region}:${data.aws_caller_identity.current.account_id}:workload-identity-directory/default/workload-identity/adp-tools-${var.environment}-atlassian-mcp-oauth-user",
         "arn:aws:bedrock-agentcore:${var.aws_region}:${data.aws_caller_identity.current.account_id}:token-vault/default",
         "arn:aws:bedrock-agentcore:${var.aws_region}:${data.aws_caller_identity.current.account_id}:token-vault/default/oauth2credentialprovider/adp-tools-${var.environment}-*-user"
       ]
@@ -83,6 +81,22 @@ locals {
     }
   ]
   gateway_atlassian_mcp_statements = [
+    {
+      # Keep the original OAuth statements' resource lists unchanged so the
+      # second-pass retirement gate can prove their legacy grants survived.
+      # #8822 added this workload identity to both lists; the same three actions
+      # on that identity live here with no change to effective authority.
+      Sid    = "AtlassianMcpUserTokenAccess"
+      Effect = "Allow"
+      Action = [
+        "bedrock-agentcore:GetWorkloadAccessTokenForUserId",
+        "bedrock-agentcore:GetResourceOauth2Token",
+        "bedrock-agentcore:CompleteResourceTokenAuth"
+      ]
+      Resource = [
+        "arn:aws:bedrock-agentcore:${var.aws_region}:${data.aws_caller_identity.current.account_id}:workload-identity-directory/default/workload-identity/adp-tools-${var.environment}-atlassian-mcp-oauth-user"
+      ]
+    },
     {
       Sid    = "AtlassianMcpWorkloadSetup"
       Effect = "Allow"

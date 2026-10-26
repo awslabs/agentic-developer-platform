@@ -4,6 +4,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -50,6 +51,107 @@ class ReleaseTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'agent-factory-only requires'):
                     release.upgrade(self.args(agent_factory_only=True, **values))
             resolve.assert_not_called()
+
+    def test_dev_box_scope_refuses_invalid_combinations_before_aws(self):
+        with patch.object(release, 'resolve') as resolve:
+            for values in ({'update': False}, {'gateway_only': True},
+                           {'agent_factory_only': True}, {'dev_box': 'off'}):
+                with self.assertRaisesRegex(ValueError, 'dev-box-only'):
+                    release.upgrade(self.args(dev_box_only=True, **values))
+            resolve.assert_not_called()
+
+    def test_public_release_launcher_forwards_module_options_to_selected_source(self):
+        # Exercise both real argument parsers, the release checkout and its
+        # child invocation. Only remote Git/GitHub/AWS and deployment are doubled.
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            launcher = root / 'launcher'
+            scripts = launcher / 'platform/scripts'
+            scripts.mkdir(parents=True)
+            (launcher / 'deploy.sh').write_text((ROOT / 'deploy.sh').read_text())
+            for name in ('deploy-prerequisites.sh', 'upgrade-github-release.py'):
+                (scripts / name).write_text((ROOT / 'platform/scripts' / name).read_text())
+            origin = root / 'origin'
+            release_scripts = origin / 'platform/scripts'
+            release_scripts.mkdir(parents=True)
+            (release_scripts / 'prepare-release-config.py').write_text('pass\n')
+            (release_scripts / 'bootstrap.sh').write_text('exit 0\n')
+            (release_scripts / 'deploy-all.sh').write_text(
+                '# --update) --confirm-destructive) --allow-known-claude-gap) --agent-factory-only)\n'
+                '# --chat) --chat-exception) --dev-box) --dev-box-only)\n'
+                'printf "%s\\0" "$@" > "$FORWARDED_FILE"\n')
+            def git(*args):
+                return subprocess.check_output(['git', *args], cwd=origin, text=True).strip()
+            git('init', '--quiet')
+            git('config', 'user.email', 'test@example.com')
+            git('config', 'user.name', 'Test')
+            git('add', '.')
+            git('commit', '--quiet', '-m', 'release option fixture')
+            git('tag', 'v1.2.0')
+            sha = git('rev-parse', 'HEAD')
+            binaries = root / 'bin'
+            binaries.mkdir()
+            (binaries / 'git').write_text(
+                '#!/usr/bin/env python3\nimport os, sys\nargs = sys.argv[1:]\n'
+                'if "fetch" in args:\n'
+                '    args = ["fetch", "--no-tags", os.environ["FIXTURE_ORIGIN"], "refs/tags/v1.2.0"]\n'
+                'os.execv(os.environ["REAL_GIT"], ["git", *args])\n')
+            (binaries / 'gh').write_text(
+                '#!/usr/bin/env python3\nimport json, os, sys\n'
+                'if sys.argv[1:] == ["api", "repos/aws-e/adp/releases/tags/v1.2.0"]:\n'
+                '    print(json.dumps({"id": 1, "tag_name": "v1.2.0", "published_at": "today"}))\n'
+                'elif sys.argv[1:] == ["api", "repos/aws-e/adp/commits/v1.2.0"]:\n'
+                '    print(json.dumps({"sha": os.environ["FIXTURE_SHA"]}))\n'
+                'else:\n    sys.exit("Unexpected GitHub command")\n')
+            (binaries / 'aws').write_text(
+                '#!/usr/bin/env python3\nimport json, sys\n'
+                'assert sys.argv[1:] == ["sts", "get-caller-identity", "--output", "json"]\n'
+                'print(json.dumps({"Account": "123", "Arn": "caller"}))\n')
+            for path in binaries.iterdir():
+                path.chmod(0o755)
+            cases = [
+                (True, ['--dev-box', 'off', '--chat', 'retire'], 'full'),
+                (True, ['--chat', 'delegated', '--chat-exception', '#6937 reviewed evidence', '--dev-box', 'on'], 'full'),
+                (True, ['--chat', 'keep-legacy'], 'full'),
+                (True, ['--dev-box-only'], 'dev-box-only'),
+                (True, ['--agent-factory-only', '--confirm-destructive', '--allow-known-claude-gap', '--dev-box', 'off'], 'agent-factory-only'),
+                (False, ['--dev-box', 'off', '--chat', 'retire'], 'full'),
+            ]
+            for index, (update, options, scope) in enumerate(cases):
+                with self.subTest(update=update, options=options):
+                    case_directory = root / str(index)
+                    case_directory.mkdir()
+                    forwarded = case_directory / 'forwarded'
+                    env = dict(os.environ, PATH=str(binaries) + os.pathsep + os.environ['PATH'],
+                               TMPDIR=str(case_directory), REAL_GIT=shutil.which('git'),
+                               FIXTURE_ORIGIN=str(origin), FIXTURE_SHA=sha, FORWARDED_FILE=str(forwarded))
+                    result = subprocess.run(
+                        ['bash', str(launcher / 'deploy.sh'), '--release', 'v1.2.0',
+                         '--env', 'staging', '--region', 'us-west-2',
+                         *(['--update'] if update else []), *options],
+                        env=env, text=True, capture_output=True)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    observed = forwarded.read_text().rstrip('\0').split('\0')
+                    # Compare pairs so option ordering cannot hide lost values
+                    # or split an exception reference that contains spaces.
+                    flag_values = {}
+                    iterator = iter(observed)
+                    for flag in iterator:
+                        flag_values[flag] = next(iterator) if flag in {
+                            '--env', '--region', '--chat', '--chat-exception', '--dev-box'} else True
+                    expected = {'--env': 'staging', '--region': 'us-west-2'}
+                    if update:
+                        expected['--update'] = True
+                    iterator = iter(options)
+                    for flag in iterator:
+                        expected[flag] = next(iterator) if flag in {
+                            '--chat', '--chat-exception', '--dev-box'} else True
+                    self.assertEqual(flag_values, expected)
+                    mode = 'upgrade' if update else 'install'
+                    receipt_path, = case_directory.glob(f'adp-github-release-*/release-{mode}.json')
+                    receipt = json.loads(receipt_path.read_text())
+                    self.assertEqual(receipt['scope'], scope)
+                    self.assertEqual(receipt['status'], 'complete')
 
     def test_restrictive_umask_release_build_uses_committed_source_permissions(self):
         # Exercise the real release checkout and CodeBuild packager. Only AWS

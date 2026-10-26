@@ -13,8 +13,16 @@ def test_mcp_iam_scopes_only_isolated_provider_and_secrets():
         prefix = f"arn:aws:bedrock-agentcore:{region}:{account}:"
         workload = f"{prefix}workload-identity-directory/default/workload-identity/adp-tools-{environment}-atlassian-mcp-oauth-user"
         provider = f"{prefix}token-vault/default/oauth2credentialprovider/adp-tools-{environment}-atlassian-mcp-user"
-        assert workload in statements["UserScopedWorkloadToken"]["Resource"]
-        assert workload in statements["UserOauthConsentAndToken"]["Resource"]
+        assert statements["AtlassianMcpUserTokenAccess"] == {
+            "Sid": "AtlassianMcpUserTokenAccess",
+            "Effect": "Allow",
+            "Action": [
+                "bedrock-agentcore:GetWorkloadAccessTokenForUserId",
+                "bedrock-agentcore:GetResourceOauth2Token",
+                "bedrock-agentcore:CompleteResourceTokenAuth",
+            ],
+            "Resource": [workload],
+        }
         assert statements["AtlassianMcpWorkloadSetup"]["Resource"] == [
             f"{prefix}workload-identity-directory/default",
             workload,
@@ -43,7 +51,13 @@ def test_mcp_iam_scopes_only_isolated_provider_and_secrets():
             "secretsmanager:DescribeSecret",
             "secretsmanager:PutSecretValue",
         }
-        for name in ("AtlassianMcpWorkloadSetup", "AtlassianMcpProviderSetup", "AtlassianMcpPlanRead", "AtlassianMcpClientState"):
+        for name in (
+            "AtlassianMcpUserTokenAccess",
+            "AtlassianMcpWorkloadSetup",
+            "AtlassianMcpProviderSetup",
+            "AtlassianMcpPlanRead",
+            "AtlassianMcpClientState",
+        ):
             assert "*" not in statements[name]["Resource"]
             assert not any("Delete" in action for action in statements[name]["Action"])
     from pathlib import Path

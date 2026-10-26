@@ -54,6 +54,43 @@ def legacy_worker_upgrade(plan, account):
             and old.get('paused') is new.get('paused') is False)
 
 
+def retained_dispatch_repository(resource, plan, account):
+    """Forget only #8650's retired global setting, keeping its live value intact.
+
+    The first infrastructure pass precedes gateway/schema cutover. Even a
+    populated parameter must survive for old readers and migration evidence;
+    neither deletion nor deriving accepted bindings from its value is safe.
+    The removed block keeps the remote SecureString without reading its value.
+    """
+    change = resource['change']
+    before = change.get('before') or {}
+    variables = plan.get('variables', {})
+    environment = variables.get('environment', {}).get('value')
+    region = variables.get('aws_region', {}).get('value')
+    if (environment not in ('dev', 'staging', 'prod')
+            or not re.fullmatch(r'[0-9]{12}', account or '')
+            or not re.fullmatch(r'[a-z]{2}-[a-z]+-[0-9]', region or '')):
+        return False
+    address = 'aws_ssm_parameter.orchestration_dispatch_repo'
+    name = f'/adp/{environment}/gateway/orchestration-dispatch-repo'
+    provenance = {'Project': 'adp', 'Environment': environment, 'Module': 'gateway',
+                  'ManagedBy': 'terraform', 'Owner': 'gateway-team'}
+    tags = before.get('tags') or {}
+    return (resource.get('address') == address
+            and resource.get('mode') == 'managed'
+            and resource.get('type') == 'aws_ssm_parameter'
+            and resource.get('provider_name') == 'registry.terraform.io/hashicorp/aws'
+            and resource.get('module_address') is None and resource.get('deposed') is None
+            and sum(item.get('address') == address for item in plan['resource_changes']) == 1
+            and change['actions'] == ['forget'] and change.get('after') is None
+            and before.get('name') == before.get('id') == name
+            and before.get('arn') == f'arn:aws:ssm:{region}:{account}:parameter{name}'
+            and before.get('region') in (None, region)
+            and before.get('type') == 'SecureString'
+            and isinstance(tags, dict)
+            and all(tags.get(key) == value for key, value in provenance.items()))
+
+
 def retired_internal_key_mirror(resource, plan, account):
     """Delete only #6880's obsolete SSM mirror, never the source secret.
 
@@ -346,14 +383,16 @@ def gateway_role_policy_consolidation(resource, plan, account):
     policies and its two separate managed policies with adp-<env>-policy-gateway-
     {identity,data,agents}. Pass 2 of that cutover destroys the retained legacy
     grants. Each destroy is routine only when a consolidated policy is already
-    attached to the gateway role (policy and attachment both no-op in this plan)
+    attached to the gateway role (attachment no-op; policy no-op or an update
+    whose before and after both preserve the retired grants)
     and contains every retired statement: same Sid where one exists, Effect
     Allow, identical Resource and Condition, and at least the same Actions. Any
     other difference keeps the destroy gate closed.
     """
     change = resource["change"]
     before = change.get("before") or {}
-    if change["actions"] != ["delete"] or change.get("after") is not None:
+    if (change["actions"] != ["delete"] or change.get("after") is not None
+            or resource.get("deposed") is not None):
         return False
     environment = plan.get("variables", {}).get("environment", {}).get("value")
     if environment not in ("dev", "staging", "prod") or not re.fullmatch(r"[0-9]{12}", account or ""):
@@ -379,14 +418,21 @@ def gateway_role_policy_consolidation(resource, plan, account):
             return False
         source = before
     elif kind == "aws_iam_role_policy_attachment":
-        if address != "aws_iam_role_policy_attachment.gateway_tools_catalogue_read[0]" or before.get("role") != gateway_role:
+        retired_attachments = {
+            "aws_iam_role_policy_attachment.gateway_tools_catalogue_read[0]": "aws_iam_policy.gateway_tools_catalogue_read[0]",
+            "aws_iam_role_policy_attachment.gateway_cognito_lifecycle[0]": "aws_iam_policy.gateway_cognito_lifecycle[0]",
+        }
+        if address not in retired_attachments or before.get("role") != gateway_role:
             return False
         policy = next((item for item in plan["resource_changes"]
-                       if item["address"] == "aws_iam_policy.gateway_tools_catalogue_read[0]"), None)
-        if not policy or policy["change"]["actions"] != ["delete"]:
+                       if item["address"] == retired_attachments[address]), None)
+        if (not policy or policy.get("type") != "aws_iam_policy" or policy.get("deposed") is not None
+                or policy["change"]["actions"] != ["delete"] or policy["change"].get("after") is not None):
             return False
         source = policy["change"].get("before") or {}
-        if source.get("arn") != before.get("policy_arn") or source.get("name") != retired_managed[policy["address"]]:
+        name = retired_managed[policy["address"]]
+        if (source.get("arn") != before.get("policy_arn") or source.get("name") != name
+                or source.get("arn") != f"arn:aws:iam::{account}:policy/{name}"):
             return False
     else:
         return False
@@ -457,6 +503,8 @@ def routine(resource, module, account, plan):
                 and all(re.fullmatch(r"[0-9a-f]{64}", value)
                         for value in (old["manifest_sha"], new["manifest_sha"])))
     if module in ("gateway", "gateway-alb-wire", "gateway-final"):
+        if retained_dispatch_repository(resource, plan, account):
+            return True
         if address in ("module.lambda_authorizer[0].aws_lambda_layer_version.pyjwt",
                        "module.budget_lambda[0].aws_lambda_layer_version.psycopg2"):
             # A release publishes a new immutable version of the same layer.

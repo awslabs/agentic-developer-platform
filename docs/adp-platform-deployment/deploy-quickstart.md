@@ -161,6 +161,10 @@ skips it). Without the module nothing changes. See the "Dev Box" sections of
 
 ```bash
 ./deploy.sh --aws-profile customer --env dev --region us-east-1 --update --dev-box-only
+
+# Upgrade a published release while leaving Dev Box uninstalled and chat retired:
+./deploy.sh --aws-profile customer --env dev --region us-east-1 --update \
+  --release v1.2.0 --dev-box off --chat retire
 ```
 
 ## 3. Sign in and connect GitHub
