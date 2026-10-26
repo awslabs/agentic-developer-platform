@@ -1,0 +1,985 @@
+{
+  "version": 2,
+  "issue": 8687,
+  "updated_at": "2026-10-26T12:18:59.216Z",
+  "node_address": "l5-security-8682/epic-8682/w01-foundation/sa05-build",
+  "flow_id": "53b84f8a-1d18-4432-a195-dbd1f148bc1a",
+  "plan": [
+    {
+      "id": "admit",
+      "title": "Give every accepted request one durable, immutable run",
+      "status": "blocked",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c2",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-t2",
+        "AC-01-t3",
+        "AC-01-t4",
+        "AC-01-c-host",
+        "AC-01-t5"
+      ],
+      "completed": 7,
+      "total": 9
+    },
+    {
+      "id": "recover",
+      "title": "Recover committed dispatch without resubmitting the request",
+      "status": "blocked",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-c-wire",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3",
+        "AC-02-t4",
+        "AC-02-c-scheduler",
+        "AC-02-t5"
+      ],
+      "completed": 5,
+      "total": 8
+    },
+    {
+      "id": "protect",
+      "title": "Keep run access private and cancelled work fenced",
+      "status": "blocked",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-c-wire",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3",
+        "AC-03-t4",
+        "AC-03-c-worker",
+        "AC-03-t5"
+      ],
+      "completed": 6,
+      "total": 8
+    },
+    {
+      "id": "verify",
+      "title": "Prove the public contract across isolated tenants and transport faults",
+      "status": "done",
+      "taskIds": [
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "SCN-03-c1",
+        "SCN-03-t1",
+        "SCN-01-i1"
+      ],
+      "completed": 7,
+      "total": 7
+    },
+    {
+      "id": "repair",
+      "title": "Resolve the four confirmed execution API defects",
+      "status": "in_progress",
+      "taskIds": [
+        "R1",
+        "R2",
+        "R3",
+        "R4"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "ci-repair",
+      "title": "Restore required CI without changing execution behavior",
+      "status": "done",
+      "taskIds": [
+        "CI-format",
+        "CI-checks"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "selector-compatibility",
+      "title": "Keep Security admission compatible with the shared service selector",
+      "status": "done",
+      "taskIds": [
+        "R5",
+        "R5-tests"
+      ],
+      "completed": 2,
+      "total": 2
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Persist immutable run, receipt, and input pins in one transaction",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Preserved; atomic persistence and rollback tests pass.",
+      "planStep": {
+        "id": "admit",
+        "title": "Give every accepted request one durable, immutable run"
+      },
+      "commits": [
+        "fd78a82"
+      ],
+      "started_at": "2026-10-26T10:34:03.019Z",
+      "finished_at": "2026-10-26T10:37:04.756Z",
+      "run_id": "orch:7e716d39-71fd-56f9-a659-a36ed3a59aa1",
+      "attempt": 1,
+      "checkpoint_note": "Preserved; atomic persistence and rollback tests pass."
+    },
+    {
+      "id": "AC-01-c2",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Pin exact source receipts and reject changed idempotent submissions",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Preserved; source ordering, replay, conflict, and capture recovery tests pass.",
+      "planStep": {
+        "id": "admit",
+        "title": "Give every accepted request one durable, immutable run"
+      },
+      "commits": [
+        "de8080f"
+      ],
+      "started_at": "2026-10-26T10:37:04.756Z",
+      "finished_at": "2026-10-26T10:38:38.544Z",
+      "run_id": "orch:7e716d39-71fd-56f9-a659-a36ed3a59aa1",
+      "attempt": 1,
+      "checkpoint_note": "Preserved; source ordering, replay, conflict, and capture recovery tests pass."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Connect submission routes and model registration to admission",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Injected-authority route tests pass; real authority remains deferred.",
+      "planStep": {
+        "id": "admit",
+        "title": "Give every accepted request one durable, immutable run"
+      },
+      "commits": [
+        "63691cd"
+      ],
+      "started_at": "2026-10-26T10:38:38.544Z",
+      "finished_at": "2026-10-26T10:43:07.030Z",
+      "run_id": "orch:7e716d39-71fd-56f9-a659-a36ed3a59aa1",
+      "attempt": 1,
+      "checkpoint_note": "Injected-authority route tests pass; real authority remains deferred."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run unit tests for atomic admission and identical-key replay",
+      "status": "done",
+      "covers": [
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Passed in the current L5 suite.",
+      "planStep": {
+        "id": "admit",
+        "title": "Give every accepted request one durable, immutable run"
+      },
+      "started_at": "2026-10-26T10:43:07.030Z",
+      "finished_at": "2026-10-26T10:43:07.030Z",
+      "run_id": "orch:7e716d39-71fd-56f9-a659-a36ed3a59aa1",
+      "attempt": 1,
+      "checkpoint_note": "Passed in the current L5 suite."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run unit test rejecting changed payload under the same key",
+      "status": "done",
+      "covers": [
+        "AC-01-c2"
+      ],
+      "files": [],
+      "note": "Valid changed requests return 409; malformed requests return 422.",
+      "planStep": {
+        "id": "admit",
+        "title": "Give every accepted request one durable, immutable run"
+      },
+      "started_at": "2026-10-26T10:38:38.544Z",
+      "finished_at": "2026-10-26T10:38:38.544Z",
+      "run_id": "orch:7e716d39-71fd-56f9-a659-a36ed3a59aa1",
+      "attempt": 1,
+      "checkpoint_note": "Valid changed requests return 409; malformed requests return 422."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Store owed dispatch work and retry it after publication failures",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Publication-failure and durable-work recovery tests pass.",
+      "planStep": {
+        "id": "recover",
+        "title": "Recover committed dispatch without resubmitting the request"
+      },
+      "commits": [
+        "bb756e6"
+      ],
+      "started_at": "2026-10-26T10:43:07.030Z",
+      "finished_at": "2026-10-26T10:44:44.330Z",
+      "run_id": "orch:7e716d39-71fd-56f9-a659-a36ed3a59aa1",
+      "attempt": 1,
+      "checkpoint_note": "Publication-failure and durable-work recovery tests pass."
+    },
+    {
+      "id": "AC-02-c-wire",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Connect post-commit publishing and repair to persisted work",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Post-commit dispatch and fresh-session repair tests pass.",
+      "planStep": {
+        "id": "recover",
+        "title": "Recover committed dispatch without resubmitting the request"
+      },
+      "commits": [
+        "0e05976"
+      ],
+      "started_at": "2026-10-26T10:44:44.330Z",
+      "finished_at": "2026-10-26T10:46:39.724Z",
+      "run_id": "orch:7e716d39-71fd-56f9-a659-a36ed3a59aa1",
+      "attempt": 1,
+      "checkpoint_note": "Post-commit dispatch and fresh-session repair tests pass."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run unit test for restart recovery of owed dispatch work",
+      "status": "done",
+      "covers": [
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "Passed with explicitly invoked repair.",
+      "planStep": {
+        "id": "recover",
+        "title": "Recover committed dispatch without resubmitting the request"
+      },
+      "started_at": "2026-10-26T10:46:39.724Z",
+      "finished_at": "2026-10-26T10:46:39.724Z",
+      "run_id": "orch:7e716d39-71fd-56f9-a659-a36ed3a59aa1",
+      "attempt": 1,
+      "checkpoint_note": "Passed with explicitly invoked repair."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run fault-injection test for failure after database commit",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Committed intents survive injected publication failures.",
+      "planStep": {
+        "id": "recover",
+        "title": "Recover committed dispatch without resubmitting the request"
+      },
+      "started_at": "2026-10-26T10:44:44.330Z",
+      "finished_at": "2026-10-26T10:44:44.330Z",
+      "run_id": "orch:7e716d39-71fd-56f9-a659-a36ed3a59aa1",
+      "attempt": 1,
+      "checkpoint_note": "Committed intents survive injected publication failures."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run duplicate-delivery test for semantic dispatch deduplication",
+      "status": "blocked",
+      "covers": [
+        "AC-02-c-scheduler"
+      ],
+      "files": [],
+      "note": "Unchanged: requires SA06 worker-side provider deduplication.",
+      "planStep": {
+        "id": "recover",
+        "title": "Recover committed dispatch without resubmitting the request"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: requires SA06 worker-side provider deduplication."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Authorize run access, reject disabled triggers, and fence cancellation",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Scope, trigger, cancellation-fence, and mutation-receipt tests pass.",
+      "planStep": {
+        "id": "protect",
+        "title": "Keep run access private and cancelled work fenced"
+      },
+      "commits": [
+        "685cf29"
+      ],
+      "started_at": "2026-10-26T10:46:39.724Z",
+      "finished_at": "2026-10-26T10:48:52.315Z",
+      "run_id": "orch:7e716d39-71fd-56f9-a659-a36ed3a59aa1",
+      "attempt": 1,
+      "checkpoint_note": "Scope, trigger, cancellation-fence, and mutation-receipt tests pass."
+    },
+    {
+      "id": "AC-03-c-wire",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Connect authenticated read and cancellation routes to stored runs",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Preserved; prior mounted-gateway verification remains applicable to unchanged wiring.",
+      "planStep": {
+        "id": "protect",
+        "title": "Keep run access private and cancelled work fenced"
+      },
+      "commits": [
+        "9126275"
+      ],
+      "started_at": "2026-10-26T10:48:52.315Z",
+      "finished_at": "2026-10-26T10:52:35.102Z",
+      "run_id": "orch:7e716d39-71fd-56f9-a659-a36ed3a59aa1",
+      "attempt": 1,
+      "checkpoint_note": "Preserved; prior mounted-gateway verification remains applicable to unchanged wiring."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run unit tests denying foreign-tenant and private-run access",
+      "status": "done",
+      "covers": [
+        "AC-03-c-wire"
+      ],
+      "files": [],
+      "note": "Scope and mutation-route refusal tests pass in the current suite.",
+      "planStep": {
+        "id": "protect",
+        "title": "Keep run access private and cancelled work fenced"
+      },
+      "started_at": "2026-10-26T10:52:35.102Z",
+      "finished_at": "2026-10-26T10:52:35.102Z",
+      "run_id": "orch:7e716d39-71fd-56f9-a659-a36ed3a59aa1",
+      "attempt": 1,
+      "checkpoint_note": "Scope and mutation-route refusal tests pass in the current suite."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run unit test that disabled triggers create no work",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Passed without additional capture or execution work.",
+      "planStep": {
+        "id": "protect",
+        "title": "Keep run access private and cancelled work fenced"
+      },
+      "started_at": "2026-10-26T10:48:52.315Z",
+      "finished_at": "2026-10-26T10:48:52.315Z",
+      "run_id": "orch:7e716d39-71fd-56f9-a659-a36ed3a59aa1",
+      "attempt": 1,
+      "checkpoint_note": "Passed without additional capture or execution work."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run unit test that cancelled queued runs cannot advance",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Dispatcher and repair honor stored cancellation fences.",
+      "planStep": {
+        "id": "protect",
+        "title": "Keep run access private and cancelled work fenced"
+      },
+      "started_at": "2026-10-26T10:48:52.315Z",
+      "finished_at": "2026-10-26T10:48:52.315Z",
+      "run_id": "orch:7e716d39-71fd-56f9-a659-a36ed3a59aa1",
+      "attempt": 1,
+      "checkpoint_note": "Dispatcher and repair honor stored cancellation fences."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Wire independent store readback into the replay integration fixture",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Two-tenant synthetic fixture remains operational.",
+      "planStep": {
+        "id": "verify",
+        "title": "Prove the public contract across isolated tenants and transport faults"
+      },
+      "commits": [
+        "9293886"
+      ],
+      "started_at": "2026-10-26T10:52:35.102Z",
+      "finished_at": "2026-10-26T10:55:21.905Z",
+      "run_id": "orch:7e716d39-71fd-56f9-a659-a36ed3a59aa1",
+      "attempt": 1,
+      "checkpoint_note": "Two-tenant synthetic fixture remains operational."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run integration test_submit_replay with two-tenant fixtures",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [],
+      "note": "Named scenario and independent SQL readback pass.",
+      "planStep": {
+        "id": "verify",
+        "title": "Prove the public contract across isolated tenants and transport faults"
+      },
+      "started_at": "2026-10-26T10:55:21.905Z",
+      "finished_at": "2026-10-26T10:55:21.905Z",
+      "run_id": "orch:7e716d39-71fd-56f9-a659-a36ed3a59aa1",
+      "attempt": 1,
+      "checkpoint_note": "Named scenario and independent SQL readback pass."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Wire restart and transport-failure fixtures to durable dispatch readback",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Transport-failure and fresh-session recovery fixtures pass.",
+      "planStep": {
+        "id": "verify",
+        "title": "Prove the public contract across isolated tenants and transport faults"
+      },
+      "commits": [
+        "bb47e19"
+      ],
+      "started_at": "2026-10-26T10:55:21.905Z",
+      "finished_at": "2026-10-26T10:56:23.427Z",
+      "run_id": "orch:7e716d39-71fd-56f9-a659-a36ed3a59aa1",
+      "attempt": 1,
+      "checkpoint_note": "Transport-failure and fresh-session recovery fixtures pass."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run integration test_outbox_recovery with transport fault injection",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [],
+      "note": "Named scenario passes; repair remains explicitly invoked.",
+      "planStep": {
+        "id": "verify",
+        "title": "Prove the public contract across isolated tenants and transport faults"
+      },
+      "started_at": "2026-10-26T10:56:23.427Z",
+      "finished_at": "2026-10-26T10:56:23.427Z",
+      "run_id": "orch:7e716d39-71fd-56f9-a659-a36ed3a59aa1",
+      "attempt": 1,
+      "checkpoint_note": "Named scenario passes; repair remains explicitly invoked."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Wire foreign-scope and cancellation fixtures to authenticated run routes",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/tests/integration/test_execution_api.py"
+      ],
+      "note": "Preserved, including mutation receipt, retry, and reconciliation coverage.",
+      "planStep": {
+        "id": "verify",
+        "title": "Prove the public contract across isolated tenants and transport faults"
+      },
+      "commits": [
+        "01d5c7d"
+      ],
+      "started_at": "2026-10-26T10:56:23.427Z",
+      "finished_at": "2026-10-26T11:01:56.429Z",
+      "run_id": "orch:7e716d39-71fd-56f9-a659-a36ed3a59aa1",
+      "attempt": 1,
+      "checkpoint_note": "Preserved, including mutation receipt, retry, and reconciliation coverage."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run integration test_admission_scope_and_cancel across two tenants",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_execution_api.py"
+      ],
+      "note": "Named scenario passes. Current offline L5 suite: 98 passed and 139 subtests passed. The separate gateway host suite was not rerun in this R5 batch; its prior 9-test result is retained.",
+      "planStep": {
+        "id": "verify",
+        "title": "Prove the public contract across isolated tenants and transport faults"
+      },
+      "started_at": "2026-10-26T11:01:56.429Z",
+      "finished_at": "2026-10-26T11:01:56.429Z",
+      "run_id": "orch:7e716d39-71fd-56f9-a659-a36ed3a59aa1",
+      "attempt": 1,
+      "checkpoint_note": "Named scenario passes. Current offline L5 suite: 98 passed and 139 subtests passed. The separate gateway host suite was not rerun in this R5 batch; its prior 9-test result is retained."
+    },
+    {
+      "id": "AC-01-t3",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run isolated SQLite unit tests for atomic storage and failed-commit rollback",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [],
+      "note": "Atomicity, rollback, and migration checks pass.",
+      "planStep": {
+        "id": "admit",
+        "title": "Give every accepted request one durable, immutable run"
+      },
+      "started_at": "2026-10-26T10:37:04.756Z",
+      "finished_at": "2026-10-26T10:37:04.756Z",
+      "run_id": "orch:7e716d39-71fd-56f9-a659-a36ed3a59aa1",
+      "attempt": 1,
+      "checkpoint_note": "Atomicity, rollback, and migration checks pass."
+    },
+    {
+      "id": "AC-01-t4",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run isolated source-capture tests for ordering, replay, expiry, mismatch and moving aliases",
+      "status": "done",
+      "covers": [
+        "AC-01-c2"
+      ],
+      "files": [],
+      "note": "Passed, including stable capture requests after transport failures.",
+      "planStep": {
+        "id": "admit",
+        "title": "Give every accepted request one durable, immutable run"
+      },
+      "started_at": "2026-10-26T10:38:38.544Z",
+      "finished_at": "2026-10-26T10:38:38.544Z",
+      "run_id": "orch:7e716d39-71fd-56f9-a659-a36ed3a59aa1",
+      "attempt": 1,
+      "checkpoint_note": "Passed, including stable capture requests after transport failures."
+    },
+    {
+      "id": "AC-01-c-host",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Connect the gateway to real binding and Product capture authority",
+      "status": "blocked",
+      "covers": [],
+      "files": [],
+      "note": "Unchanged: SA04 binding and Product capture authority are not integrated; admission remains fail-closed.",
+      "planStep": {
+        "id": "admit",
+        "title": "Give every accepted request one durable, immutable run"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: SA04 binding and Product capture authority are not integrated; admission remains fail-closed."
+    },
+    {
+      "id": "AC-01-t5",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run gateway integration test with real verified binding and Product capture authority",
+      "status": "blocked",
+      "covers": [
+        "AC-01-c-host"
+      ],
+      "files": [],
+      "note": "Requires real SA04 binding and Product capture authorization.",
+      "planStep": {
+        "id": "admit",
+        "title": "Give every accepted request one durable, immutable run"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Requires real SA04 binding and Product capture authorization."
+    },
+    {
+      "id": "AC-02-t4",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run isolated tests for stable work identity, retry and bounded delayed dispatch",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Passed in the current L5 suite.",
+      "planStep": {
+        "id": "recover",
+        "title": "Recover committed dispatch without resubmitting the request"
+      },
+      "started_at": "2026-10-26T10:44:44.330Z",
+      "finished_at": "2026-10-26T10:44:44.330Z",
+      "run_id": "orch:7e716d39-71fd-56f9-a659-a36ed3a59aa1",
+      "attempt": 1,
+      "checkpoint_note": "Passed in the current L5 suite."
+    },
+    {
+      "id": "AC-02-c-scheduler",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Invoke owed-work repair on a recurring schedule and fence provider attempts",
+      "status": "blocked",
+      "covers": [],
+      "files": [],
+      "note": "Unchanged: recurring scheduling and provider-attempt fencing remain with SA06.",
+      "planStep": {
+        "id": "recover",
+        "title": "Recover committed dispatch without resubmitting the request"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: recurring scheduling and provider-attempt fencing remain with SA06."
+    },
+    {
+      "id": "AC-02-t5",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run integration test for automatic scheduled repair without a caller",
+      "status": "blocked",
+      "covers": [
+        "AC-02-c-scheduler"
+      ],
+      "files": [],
+      "note": "Explicit scanner invocation does not prove automatic scheduling.",
+      "planStep": {
+        "id": "recover",
+        "title": "Recover committed dispatch without resubmitting the request"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Explicit scanner invocation does not prove automatic scheduling."
+    },
+    {
+      "id": "AC-03-t4",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run isolated SQL tests for private, foreign and wrong-project read refusal",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Scoped refusals and side-effect-free reads pass.",
+      "planStep": {
+        "id": "protect",
+        "title": "Keep run access private and cancelled work fenced"
+      },
+      "started_at": "2026-10-26T10:48:52.315Z",
+      "finished_at": "2026-10-26T10:48:52.315Z",
+      "run_id": "orch:7e716d39-71fd-56f9-a659-a36ed3a59aa1",
+      "attempt": 1,
+      "checkpoint_note": "Scoped refusals and side-effect-free reads pass."
+    },
+    {
+      "id": "AC-03-c-worker",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Make the execution worker honor cancelled-work fences",
+      "status": "blocked",
+      "covers": [],
+      "files": [],
+      "note": "Unchanged: SA06 worker integration remains absent.",
+      "planStep": {
+        "id": "protect",
+        "title": "Keep run access private and cancelled work fenced"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: SA06 worker integration remains absent."
+    },
+    {
+      "id": "AC-03-t5",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run worker integration test proving cancelled queued messages cannot execute",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c-worker"
+      ],
+      "files": [],
+      "note": "Requires the SA06 fenced execution worker.",
+      "planStep": {
+        "id": "protect",
+        "title": "Keep run access private and cancelled work fenced"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Requires the SA06 fenced execution worker."
+    },
+    {
+      "id": "SCN-01-i1",
+      "kind": "infra",
+      "criterion": "SCN-01",
+      "title": "Install JSON Schema test dependency for contract validation",
+      "status": "done",
+      "covers": [
+        "SCN-01-t1"
+      ],
+      "files": [],
+      "note": "JSON Schema validation executed successfully. Installed the workflow-declared OpenAPI validator in the local test environment to run the new base's contract tests.",
+      "planStep": {
+        "id": "verify",
+        "title": "Prove the public contract across isolated tenants and transport faults"
+      },
+      "started_at": "2026-10-26T10:55:21.905Z",
+      "finished_at": "2026-10-26T10:55:21.905Z",
+      "run_id": "orch:7e716d39-71fd-56f9-a659-a36ed3a59aa1",
+      "attempt": 1,
+      "checkpoint_note": "JSON Schema validation executed successfully. Installed the workflow-declared OpenAPI validator in the local test environment to run the new base's contract tests."
+    },
+    {
+      "id": "R1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Preserve capture requests across admission retries",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/admission.py",
+        "modules/L5-services/src/l5_services/models/preparation.py",
+        "modules/L5-services/tests/test_admission.py"
+      ],
+      "note": "Preserved; capture-recovery regressions pass.",
+      "planStep": {
+        "id": "repair",
+        "title": "Resolve the four confirmed execution API defects"
+      },
+      "started_at": "2026-10-26T11:28:41.476Z",
+      "finished_at": "2026-10-26T11:28:41.476Z",
+      "run_id": "4d594783-a4bf-5cb6-9522-a56f40a06f46",
+      "attempt": 1,
+      "checkpoint_note": "Preserved; capture-recovery regressions pass."
+    },
+    {
+      "id": "R2",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Persist and enforce cancellation idempotency",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/run_access.py",
+        "modules/L5-services/src/l5_services/models/receipt.py",
+        "modules/L5-services/src/l5_services/api/runs.py",
+        "modules/L5-services/tests/integration/test_execution_api.py"
+      ],
+      "note": "Preserved; authorized replay, conflicting-key, and rollback regressions pass.",
+      "planStep": {
+        "id": "repair",
+        "title": "Resolve the four confirmed execution API defects"
+      },
+      "started_at": "2026-10-26T11:28:41.476Z",
+      "finished_at": "2026-10-26T11:28:41.476Z",
+      "run_id": "4d594783-a4bf-5cb6-9522-a56f40a06f46",
+      "attempt": 1,
+      "checkpoint_note": "Preserved; authorized replay, conflicting-key, and rollback regressions pass."
+    },
+    {
+      "id": "R3",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Validate RunInput before capture or durable admission",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/run_input.py",
+        "modules/L5-services/src/l5_services/admission.py",
+        "modules/L5-services/src/l5_services/api/runs.py",
+        "modules/L5-services/tests/test_admission.py",
+        "modules/L5-services/tests/integration/test_execution_api.py"
+      ],
+      "note": "Strict malformed-input rejection is preserved. R5 separately adds compatibility with the new optional Security selector.",
+      "planStep": {
+        "id": "repair",
+        "title": "Resolve the four confirmed execution API defects"
+      },
+      "started_at": "2026-10-26T11:28:41.476Z",
+      "finished_at": "2026-10-26T11:28:41.476Z",
+      "run_id": "4d594783-a4bf-5cb6-9522-a56f40a06f46",
+      "attempt": 1,
+      "checkpoint_note": "Strict malformed-input rejection is preserved. R5 separately adds compatibility with the new optional Security selector."
+    },
+    {
+      "id": "R4",
+      "kind": "code",
+      "criterion": "SA05 retry and reconcile contract",
+      "title": "Implement scoped durable retry and reconcile operations",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/admission.py",
+        "modules/L5-services/src/l5_services/run_access.py",
+        "modules/L5-services/src/l5_services/api/runs.py",
+        "modules/L5-services/src/l5_services/models/run.py",
+        "modules/L5-services/src/l5_services/migrations/versions/l5_admission_recovery.py",
+        "modules/gateway/src/l5_integration.py",
+        "modules/L5-services/tests/integration/test_execution_api.py",
+        "modules/L5-services/tests/test_execution_migrations.py",
+        "modules/gateway/tests/products/test_l5_configuration_host.py"
+      ],
+      "note": "Preserved; proof-gated retry, durable reconciliation, authorization, publication recovery, and rollback tests pass. Real authority and workers remain deferred.",
+      "planStep": {
+        "id": "repair",
+        "title": "Resolve the four confirmed execution API defects"
+      },
+      "started_at": "2026-10-26T11:28:41.476Z",
+      "finished_at": "2026-10-26T11:28:41.476Z",
+      "run_id": "4d594783-a4bf-5cb6-9522-a56f40a06f46",
+      "attempt": 1,
+      "checkpoint_note": "Preserved; proof-gated retry, durable reconciliation, authorization, publication recovery, and rollback tests pass. Real authority and workers remain deferred."
+    },
+    {
+      "id": "CI-format",
+      "kind": "code",
+      "criterion": "Required gateway Lint check",
+      "title": "Correct gateway formatting without changing execution behavior",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/l5_integration.py",
+        "modules/gateway/tests/products/test_l5_configuration_host.py"
+      ],
+      "note": "Prior formatting repair is preserved. Current gateway Ruff lint and format checks pass across 2,517 files.",
+      "planStep": {
+        "id": "ci-repair",
+        "title": "Restore required CI without changing execution behavior"
+      },
+      "started_at": "2026-10-26T11:36:38.321Z",
+      "finished_at": "2026-10-26T11:36:38.321Z",
+      "run_id": "4d594783-a4bf-5cb6-9522-a56f40a06f46",
+      "attempt": 1,
+      "checkpoint_note": "Prior formatting repair is preserved. Current gateway Ruff lint and format checks pass across 2,517 files."
+    },
+    {
+      "id": "CI-checks",
+      "kind": "test",
+      "criterion": "Required gateway Lint check and affected regressions",
+      "title": "Verify CI lint, formatting, and affected suites on the prepared merge",
+      "status": "done",
+      "covers": [
+        "CI-format"
+      ],
+      "files": [
+        "modules/gateway/src/l5_integration.py",
+        "modules/gateway/tests/products/test_l5_configuration_host.py"
+      ],
+      "note": "Prior verification is retained; supplied controller evidence reports green CI for head 3792563. Current local Ruff and L5 checks pass, but the R5 repair still requires publication and fresh CI.",
+      "planStep": {
+        "id": "ci-repair",
+        "title": "Restore required CI without changing execution behavior"
+      },
+      "started_at": "2026-10-26T11:36:38.321Z",
+      "finished_at": "2026-10-26T11:36:38.321Z",
+      "run_id": "4d594783-a4bf-5cb6-9522-a56f40a06f46",
+      "attempt": 1,
+      "checkpoint_note": "Prior verification is retained; supplied controller evidence reports green CI for head 3792563. Current local Ruff and L5 checks pass, but the R5 repair still requires publication and fresh CI."
+    },
+    {
+      "id": "R5",
+      "kind": "code",
+      "criterion": "New-base RunInput compatibility",
+      "title": "Accept the optional explicit Security service selector",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/run_input.py"
+      ],
+      "note": "Added service_id: Literal[\"security\"] = \"security\". Omission remains valid; null, invalid selectors, DevOps, and unknown fields remain rejected. No payload normalization or authorization changes.",
+      "planStep": {
+        "id": "selector-compatibility",
+        "title": "Keep Security admission compatible with the shared service selector"
+      },
+      "started_at": "2026-10-26T12:18:59.216Z",
+      "finished_at": "2026-10-26T12:18:59.216Z",
+      "run_id": "4d594783-a4bf-5cb6-9522-a56f40a06f46",
+      "attempt": 1,
+      "checkpoint_note": "Added service_id: Literal[\"security\"] = \"security\". Omission remains valid; null, invalid selectors, DevOps, and unknown fields remain rejected. No payload normalization or authorization changes."
+    },
+    {
+      "id": "R5-tests",
+      "kind": "test",
+      "criterion": "New-base RunInput compatibility",
+      "title": "Prove selector compatibility and rejection boundaries against the updated schema",
+      "status": "done",
+      "covers": [
+        "R5"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_execution_api.py"
+      ],
+      "note": "Reproduced the explicit-selector 422 before the fix. All 18 focused cases pass afterward, with schema validation, replay checks, independent SQL readback, and no-effect assertions for refused requests. Full offline L5 suite: 98 tests and 139 subtests passed.",
+      "planStep": {
+        "id": "selector-compatibility",
+        "title": "Keep Security admission compatible with the shared service selector"
+      },
+      "started_at": "2026-10-26T12:18:59.216Z",
+      "finished_at": "2026-10-26T12:18:59.216Z",
+      "run_id": "4d594783-a4bf-5cb6-9522-a56f40a06f46",
+      "attempt": 1,
+      "checkpoint_note": "Reproduced the explicit-selector 422 before the fix. All 18 focused cases pass afterward, with schema validation, replay checks, independent SQL readback, and no-effect assertions for refused requests. Full offline L5 suite: 98 tests and 139 subtests passed."
+    }
+  ]
+}
