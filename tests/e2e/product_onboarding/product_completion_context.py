@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import difflib
+import hashlib
 import os
 import re
 import subprocess
@@ -46,7 +48,23 @@ def verify_contract_pins(contract, environment):
             timeout=30,
         )
         if expected != observed:
-            raise ValueError("Product workflow differs from the accepted definition")
+            drift = "".join(
+                difflib.unified_diff(
+                    expected.decode("utf-8", "replace").splitlines(keepends=True),
+                    observed.decode("utf-8", "replace").splitlines(keepends=True),
+                    fromfile="accepted:" + path,
+                    tofile="observed:" + path,
+                    n=0,
+                )
+            )
+            raise ValueError(
+                "Product workflow differs from the accepted definition"
+                f" (accepted {contract.definition_revision}"
+                f" sha256 {hashlib.sha256(expected).hexdigest()};"
+                f" observed {definition}"
+                f" sha256 {hashlib.sha256(observed).hexdigest()})\n"
+                + drift[:2000]
+            )
 
 
 def publish_context(environment, root):
