@@ -38,7 +38,6 @@
 
 import { Link } from 'react-router-dom';
 import { handleGitlabSsoClick } from '@/services/gitlabSso';
-import { handleCrewDashboardClick } from '@/services/crewDashboard';
 import type { Journey, JourneyEntry } from './journeys';
 
 interface NextNavProps {
@@ -93,7 +92,6 @@ function EntryLink({
         href={entry.to}
         onClick={(event) => {
           if (entry.id === 'gitlab') handleGitlabSsoClick(event);
-          if (entry.id === 'crew-dashboard') handleCrewDashboardClick(event, entry.to);
           onNavigate?.();
         }}
         data-testid={`next-nav-entry-${entry.id}`}

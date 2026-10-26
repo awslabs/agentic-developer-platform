@@ -20,6 +20,9 @@ vi.mock('@/services/crewHostEnrollment', () => ({ enrollCrewHost: vi.fn() }));
 vi.mock('@/hooks/useFeatures', () => ({ useFeatures: () => ({ crew_dashboard: true, crew_dashboard_origin: 'https://crew.example.test' }) }));
 const hasRole = vi.fn(() => false);
 vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ hasRole }) }));
+const crewRuntime = { hostAllowed: true };
+vi.mock('@/hooks/useCrewRuntime', () => ({ useCrewRuntime: () => ({ loading: false, allowed: false, hostAllowed: crewRuntime.hostAllowed, choice: 'kirocrew-ec2', options: [], setChoice: () => undefined }) }));
+vi.mock('@/components/chat/CrewHostEnrollment', () => ({ default: () => <div data-testid="crew-host-enrollment" /> }));
 
 const DESTINATION = 'https://crew.example.test/?token=test';
 const INTERSTITIAL = new RegExp(`^${DEV_BOX_OPEN_PATH}\\?intent=[0-9a-f-]{36}$`);
@@ -537,5 +540,20 @@ describe('action matrix — buttons derive from status + observed_state', () => 
     await waitFor(() => expect(apiClient.request).toHaveBeenCalledTimes(2));
     expect(posted()).toEqual(['stop', 'release']);
     expect(posted()).not.toContain('start');
+  });
+});
+
+
+describe('manual enrolment lives under Advanced on the Dev Box page (#8864)', () => {
+  it('shows the fallback only when the EC2 runtime is permitted', async () => {
+    crewRuntime.hostAllowed = true;
+    const { unmount } = renderPage();
+    expect(await screen.findByText('Advanced: enroll my Crew box manually')).toBeInTheDocument();
+    expect(screen.getByTestId('crew-host-enrollment')).toBeInTheDocument();
+    unmount();
+    crewRuntime.hostAllowed = false;
+    renderPage();
+    expect(screen.queryByText('Advanced: enroll my Crew box manually')).not.toBeInTheDocument();
+    crewRuntime.hostAllowed = true;
   });
 });

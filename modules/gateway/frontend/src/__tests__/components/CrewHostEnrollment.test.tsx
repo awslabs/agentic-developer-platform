@@ -1,7 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import CrewHostEnrollment from '@/components/chat/CrewHostEnrollment';
-import SettingsRuntime from '@/pages/SettingsRuntime';
 import { apiClient } from '@/services/api';
 import { enrollCrewHost } from '@/services/crewHostEnrollment';
 
@@ -28,7 +27,7 @@ beforeEach(() => {
 
 describe('owner-initiated Crew box enrollment', () => {
   it('does not discover a host until an explicit settings-page action, and submits only the active Crew box', async () => {
-    render(<SettingsRuntime />);
+    render(<CrewHostEnrollment />);
     expect(apiClient.get).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Enroll my Crew box' }));
     await waitFor(() => expect(enrollCrewHost).toHaveBeenCalledWith('current-box', expect.any(AbortSignal)));

@@ -27,6 +27,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Alert } from '@/components/ui/Alert';
 import { Button } from '@/components/ui/Button';
 import { Spinner } from '@/components/ui/Spinner';
+import CrewHostEnrollment from '@/components/chat/CrewHostEnrollment';
 import ConnectSsh from '@/components/devbox/ConnectSsh';
 import ContextBackups from '@/components/devbox/ContextBackups';
 import Lifecycle from '@/components/devbox/Lifecycle';
@@ -34,6 +35,7 @@ import ReleaseDialog from '@/components/devbox/ReleaseDialog';
 import WorkspaceSnapshots from '@/components/devbox/WorkspaceSnapshots';
 import type { SnapshotSummary } from '@/components/devbox/WorkspaceSnapshots';
 import { useAuth } from '@/hooks/useAuth';
+import { useCrewRuntime } from '@/hooks/useCrewRuntime';
 import { useFeatures } from '@/hooks/useFeatures';
 import { CREW_TARGET_SENTENCE, boxState, costSummary, describeFailure, useDevBox, type WorkspaceRetention, hostReadinessSentence } from '@/hooks/useDevBox';
 import { listCredentials } from '@/services/credentials';
@@ -48,6 +50,7 @@ type GithubState = 'loading' | 'unavailable' | 'not_connected' | 'connected' | '
 
 export default function DevBoxPage() {
   const features = useFeatures();
+  const runtime = useCrewRuntime();
   const { hasRole } = useAuth();
   const devBox = useDevBox({ autoLoad: true });
   const { box, cost, policy, resources, phase, failure, timeline, loading, busy, crewTarget } = devBox;
@@ -244,6 +247,12 @@ export default function DevBoxPage() {
       <p className="mt-2 text-gray-600 dark:text-gray-300">Image revision, Crew profile revision and model pin are published to SSM by the release
         pipeline and are not exposed by the owner API; read them with the Dev Box runbook.</p>
     </section>}
+
+    {runtime.hostAllowed && <details className="mt-8 text-sm">
+      <summary className="cursor-pointer font-medium">Advanced: enroll my Crew box manually</summary>
+      <p className="mt-2 text-gray-600 dark:text-gray-300">Normally unnecessary: the button above enrolls the host automatically. Use this only if that failed.</p>
+      <CrewHostEnrollment />
+    </details>}
 
     <ReleaseDialog isOpen={releasing} busy={busy} onClose={() => setReleasing(false)} onConfirm={confirmRelease} />
   </main>;

@@ -187,22 +187,11 @@ describe('journey model — Issue #5080', () => {
 
     it.each([
       [false, false],
-      [true, false],
-      [false, true],
-      [true, undefined],
       [true, true],
-    ] as const)('gates Runtime with assistant_ui=%s and crew_dashboard=%s', (assistant_ui, crew_dashboard) => {
+    ] as const)('has no Runtime entry (folded into Dev Box, #8864): assistant_ui=%s crew_dashboard=%s', (assistant_ui, crew_dashboard) => {
       const entry = journeyEntries(buildJourneys(features({ assistant_ui, crew_dashboard }), MEMBER).use)
         .find((candidate) => candidate.id === 'runtime');
-      if (assistant_ui && crew_dashboard) {
-        expect(entry).toMatchObject({
-          to: '/settings/runtime',
-          label: 'Runtime',
-          currentUi: true,
-        });
-      } else {
-        expect(entry).toBeUndefined();
-      }
+      expect(entry).toBeUndefined();
     });
 
     it('marks the server-owned GitLab path as external, and nothing else', () => {
@@ -543,12 +532,9 @@ describe('journey model — Issue #5080', () => {
 
 
 describe('Crew dashboard handoff', () => {
-  it('uses the real host path only when chat and Crew are enabled', () => {
-    expect(useIds({ crew_dashboard_origin: 'https://crew.example.test', chat: false }, MEMBER)).not.toContain('crew-dashboard');
-    const entries = buildJourneys(features({ crew_dashboard_origin: 'https://crew.example.test' }), MEMBER)
+  it('is no longer a journey entry; the Dev Box page opens the dashboard (#8864)', () => {
+    const entries = buildJourneys(features({ crew_dashboard_origin: 'https://crew.example.test', chat: true }), MEMBER)
       .use.sections.flatMap(section => section.entries);
-    expect(entries.find(entry => entry.id === 'crew-dashboard')).toMatchObject({
-      to: 'https://crew.example.test/crew/handoff', external: true, currentUi: false,
-    });
+    expect(entries.find(entry => entry.id === 'crew-dashboard')).toBeUndefined();
   });
 });

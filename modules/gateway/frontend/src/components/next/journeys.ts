@@ -239,16 +239,6 @@ function buildUseAdp(features: FeatureFlags, perms: JourneyPermissions): Journey
       currentUi: true,
     });
   }
-  if (features.chat && features.crew_dashboard_origin) {
-    work.push({
-      id: 'crew-dashboard',
-      to: `${features.crew_dashboard_origin}/crew/handoff`,
-      label: 'Crew dashboard',
-      description: 'Open your active Crew dashboard.',
-      currentUi: false,
-      external: true,
-    });
-  }
   if (features.orchestration_engine) {
     work.push({
       id: 'flows',
@@ -282,15 +272,6 @@ function buildUseAdp(features: FeatureFlags, perms: JourneyPermissions): Journey
     },
   ];
 
-  if (features.assistant_ui && features.crew_dashboard) {
-    setup.push({
-      id: 'runtime',
-      to: '/settings/runtime',
-      label: 'Runtime',
-      description: 'Choose between ADP assistant and permitted Crew runtimes.',
-      currentUi: true,
-    });
-  }
   if (features.crew_dashboard) {
     setup.push({
       id: 'dev-box',

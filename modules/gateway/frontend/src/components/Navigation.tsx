@@ -3,7 +3,6 @@ import { usePermissions } from '@/hooks/usePermissions';
 import { Permission } from '@/types';
 import { useFeatures } from '@/hooks/useFeatures';
 import { GITLAB_PATH, handleGitlabSsoClick } from '@/services/gitlabSso';
-import { handleCrewDashboardClick } from '@/services/crewDashboard';
 import { LineIcon } from '@/components/ui/LineIcon';
 
 interface NavItem {
@@ -176,10 +175,6 @@ export function Navigation() {
   // (Issue #4159). Route is unchanged.
   navItems.push({ to: '/setup', label: 'CLI Setup', icon: '⚙️' });
 
-  if (features.assistant_ui && features.crew_dashboard) {
-    navItems.push({ to: '/settings/runtime', label: 'Runtime', icon: '⚙️' });
-  }
-
   // Dev Box — the owner's EC2 Crew box (Issue #8094). Same flag as the route's FeatureGate;
   // the page itself shows the policy-denied state when the tenant has no Dev Box policy.
   if (features.crew_dashboard) {
@@ -246,7 +241,6 @@ export function Navigation() {
     navItems.push({ to: '/admin/organizations', label: 'Organizations', icon: '🏢' });
   }
 
-  const crewDashboardOrigin = features.crew_dashboard_origin;
   return (
     <nav className="blueprint-nav flex flex-col gap-1" aria-label="Main navigation">
       {navItems.map((item) => (
@@ -259,14 +253,6 @@ export function Navigation() {
           <span>{item.label}</span>
         </NavLink>
       ))}
-      {features.chat && crewDashboardOrigin && (
-        <a href={`${crewDashboardOrigin}/crew/handoff`}
-          onClick={(event) => handleCrewDashboardClick(event, `${crewDashboardOrigin}/crew/handoff`)}
-          className="blueprint-nav-link flex items-center gap-3 px-3 py-2 rounded-md transition-colors">
-          <span className="text-xl" aria-hidden="true">🖥️</span>
-          <span>Crew Dashboard</span>
-        </a>
-      )}
       {/* External: GitLab SSO (Issue #3775, Wave 2).
           `/gitlab/` is a server path with an authenticated handoff, not a client
           route: /api/auth/gitlab-sso mints an RS256 JWT and 302s to GitLab's JWT

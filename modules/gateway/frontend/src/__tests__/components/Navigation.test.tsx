@@ -317,19 +317,15 @@ describe('optional menu entries', () => {
 });
 
 
-describe('Crew dashboard entry', () => {
+describe('Dev Box is the single entry (#8864)', () => {
   it.each([
-    { chat: true, origin: undefined, visible: false },
-    { chat: false, origin: 'https://crew.example.test', visible: false },
-    { chat: true, origin: 'https://crew.example.test', visible: true },
-  ])('honors the chat and Crew gates: %j', ({ chat, origin, visible }) => {
-    mockUseFeatures.mockReturnValue({ chat, crew_dashboard_origin: origin });
+    { chat: true, origin: 'https://crew.example.test', assistant_ui: true, crew_dashboard: true },
+    { chat: false, origin: undefined, assistant_ui: false, crew_dashboard: true },
+  ])('never renders the retired Crew Dashboard link or Runtime item: %j', ({ chat, origin, assistant_ui, crew_dashboard }) => {
+    mockUseFeatures.mockReturnValue({ chat, crew_dashboard_origin: origin, assistant_ui, crew_dashboard });
     renderNavigation();
-    const link = screen.queryByText('Crew Dashboard');
-    if (visible) {
-      expect(link?.closest('a')).toHaveAttribute('href', 'https://crew.example.test/crew/handoff');
-    } else {
-      expect(link).not.toBeInTheDocument();
-    }
+    expect(screen.queryByText('Crew Dashboard')).not.toBeInTheDocument();
+    expect(screen.queryByText('Runtime')).not.toBeInTheDocument();
+    expect(screen.getByText('Dev Box').closest('a')).toHaveAttribute('href', '/settings/dev-box');
   });
 });

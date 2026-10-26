@@ -27,7 +27,6 @@
 
 import { Link } from 'react-router-dom';
 import { handleGitlabSsoClick } from '@/services/gitlabSso';
-import { handleCrewDashboardClick } from '@/services/crewDashboard';
 import type { JourneyEntry, JourneySection } from './journeys';
 
 interface JourneyEntryCardsProps {
@@ -69,8 +68,7 @@ function EntryCard({ entry }: { entry: JourneyEntry }) {
     return (
       <a
         href={entry.to}
-        onClick={entry.id === 'gitlab' ? handleGitlabSsoClick :
-          entry.id === 'crew-dashboard' ? (event) => handleCrewDashboardClick(event, entry.to) : undefined}
+        onClick={entry.id === 'gitlab' ? handleGitlabSsoClick : undefined}
         data-testid={`next-entry-card-${entry.id}`}
         className={CARD_CLASS}
       >
