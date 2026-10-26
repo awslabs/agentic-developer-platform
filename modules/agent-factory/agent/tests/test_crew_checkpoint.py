@@ -429,6 +429,24 @@ class CrewCheckpointTest(unittest.TestCase):
         with self.assertRaisesRegex(InvalidCheckpoint, "empty mounted home"):
             restore_empty_mount(mount, receipt, lambda _, key, version: objects[key])
 
+
+    def test_restore_empty_mount_tolerates_the_hosts_state_directory(self):
+        """A fresh retained disk already carries the host's root-only .adp-host state (SSH host keys, the
+        owner's home) before the first checkpoint restore (dev 2026-10-26); it is not Crew content."""
+        import tempfile
+        from pathlib import Path as _Path
+        with tempfile.TemporaryDirectory() as directory:
+            mount = _Path(directory) / "home"
+            mount.mkdir()
+            (mount / crew_checkpoint.HOST_STATE_DIRECTORY / "ssh-host-keys").mkdir(parents=True)
+            with self.assertRaises(Exception) as refused:  # the synthetic receipt fails inside the restore itself
+                crew_checkpoint.restore_empty_mount(mount, {"id": "x"}, lambda *_a, **_k: None)
+            self.assertNotIn("empty mounted home", str(refused.exception), "the occupancy test must not be what refuses")
+            (mount / "memory.db").write_bytes(b"content")
+            with self.assertRaises(crew_checkpoint.InvalidCheckpoint) as occupied:
+                crew_checkpoint.restore_empty_mount(mount, {"id": "x"}, lambda *_a, **_k: None)
+            self.assertIn("empty mounted home", str(occupied.exception))
+
     def test_failed_activation_leaves_partial_volume_visible_for_manual_recovery(self):
         _, archive, manifest, hashes = self.captured()
         receipt = {label: {"bucket": "fixture", "key": label, "version_id": "v1",

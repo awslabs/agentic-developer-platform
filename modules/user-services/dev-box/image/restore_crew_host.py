@@ -215,7 +215,10 @@ def read_marker(home: Path, uid: int):
         raise CrewHomeUnknownProvenance("untrusted Crew provisioning marker directory")
     path = directory / MARKER_FILE
     if not path.exists() and not path.is_symlink():
-        raise CrewHomeUnknownProvenance("Crew provisioning marker missing")
+        # The readiness chain creates the (trusted, root-only) state directory before the first
+        # provisioning — SSH host keys, the owner's home — so a directory without a marker is
+        # simply "not provisioned yet", the same as no directory at all.
+        return None
     try:
         marker = json.loads(_trusted_file(path, uid))
     except (InvalidCheckpoint, OSError, ValueError) as error:  # a symlinked marker is an OSError (O_NOFOLLOW)
@@ -341,9 +344,10 @@ def restore_host(scope: dict, grant: dict, *, home: Path = Path("/mnt/crew"), ro
     _trusted_home(home, uid, agent_uid)
     _verify_authority(scope, root, uid)
     _require_unready(root)
-    if any(home.iterdir()):
+    if _home_entries(home):
         # An occupied home is never restored over. The bootstrap probes first and resumes a
-        # home this box provisioned; anything else is refused with its provenance named.
+        # home this box provisioned; anything else is refused with its provenance named. The
+        # host's own root-only state directory (SSH host keys, the owner's home) is not content.
         raise (CrewHomeUnknownProvenance if read_marker(home, uid) is None else InvalidCheckpoint)(
             "host restore requires an empty, unready box")
     if not fresh:

@@ -58,6 +58,7 @@ EXCLUDED_ROOTS = frozenset({"config.json", "crons.json", "snapshots", "backup", 
                             ".local_secret", "token_signing.key", "admission_policy.json", "agent_model_state.json",
                             "cloud.json", "cloud_launch_state.json", "live_target.json", "logs", "diag", "cache",
                             ".cache", "inbound-spool", "file-delivery-consent-pending", "crewmate_prune_v3_migrated.json"})
+HOST_STATE_DIRECTORY = ".adp-host"  # restore_crew_host.MARKER_DIRECTORY: the host's root-only state, never Crew content
 # Claude Code and Codex state is owner continuity and is archived (#8558); only their credential files are not:
 # .claude/.credentials.json (Claude Code OAuth), .codex/auth.json (Codex), plus shell credential stores.
 EXCLUDED_NAMES = frozenset({"sel_hmac.key", ".env", ".aws", ".ssh", "credentials", "credentials.json", ".credentials.json",
@@ -359,7 +360,8 @@ def restore_exact(home, receipt, fetch, *, crew_version=CREW_VERSION):
 def restore_empty_mount(mount, receipt, fetch, *, crew_version=CREW_VERSION):
     """Verify a checkpoint on an empty mounted volume before exposing its files."""
     mount = Path(mount)
-    if mount.is_symlink() or not mount.is_dir() or any(mount.iterdir()):
+    # The host's root-only `.adp-host` state (never archived) may already sit on a fresh disk.
+    if mount.is_symlink() or not mount.is_dir() or any(entry.name != HOST_STATE_DIRECTORY for entry in mount.iterdir()):
         raise InvalidCheckpoint("restore requires an empty mounted home")
     staged_home = mount / ".crew-verified-restore"
     try:
@@ -373,6 +375,6 @@ def restore_empty_mount(mount, receipt, fetch, *, crew_version=CREW_VERSION):
         finally:
             os.close(directory_fd)
     except Exception:
-        if staged_home.is_dir() and not any(entry.name != staged_home.name for entry in mount.iterdir()):
+        if staged_home.is_dir() and not any(entry.name not in (staged_home.name, HOST_STATE_DIRECTORY) for entry in mount.iterdir()):
             shutil.rmtree(staged_home)
         raise

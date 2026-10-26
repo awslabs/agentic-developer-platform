@@ -557,6 +557,14 @@ first mounts it there (`identity.workspace_mount_command`: device addressed by
 EBS volume id, formatted xfs only when it carries no filesystem, mounted
 `noatime,nodev,nosuid`, recorded in fstab with `nofail`), so the restore helper
 finds an empty, root-owned home. The local-only `adp-crew.service` runs as `agent` and
+will not start without `/run/adp/crew-ready`. The host keeps its own state on the same
+disk under the root-only `/mnt/crew/.adp-host` (excluded from checkpoints, ignored by
+the first-boot restore): the box's SSH host keys (`ssh-host-keys/`, so a Replace keeps
+one fingerprint), the owner's home (`home/ec2-user`, bind-mounted over `/home/ec2-user`
+— seeded once from the image's skeleton, then the developer's own: tmux, Codex and
+Claude Code state survive a Replace) and the shared `workspace/` (bind-mounted at
+`/workspace`, setgid group `crew` = the owner and the Crew agent, so checkouts are the
+same for an SSH session, Kiro Crew, Codex and Claude Code). `adp-crew.service`
 will not start without `/run/adp/crew-ready`; provisioning this profile alone
 is **not** host enrollment, checkpoint restoration or dashboard readiness.
 

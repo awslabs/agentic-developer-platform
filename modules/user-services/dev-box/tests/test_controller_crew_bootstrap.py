@@ -24,6 +24,7 @@ from controller.identity import (  # noqa: E402
     crew_profile_command,
     crew_source_revision,
     host_profile_command,
+    owner_home_command,
     ssh_host_key_command,
     workspace_mount_command,
     expected_image_id,
@@ -235,8 +236,9 @@ def test_workspace_mount_command_addresses_the_disk_by_volume_id_and_never_forma
     # #8835 disk growth: the filesystem follows an enlarged volume on every boot; unchanged disks are a no-op
     assert "{ xfs_growfs -d /mnt/crew >/dev/null 2>&1 || true; }" in command
     assert command.index("mount -t xfs") < command.index("xfs_growfs") < command.index("chown root:root")
-    assert command.endswith('{ [ -n "$(ls -A /mnt/crew)" ] || chown root:root /mnt/crew; }'), (
-        "an EMPTY home goes back to root for the restore helper's trust check; content is never touched"
+    assert command.endswith('{ [ -n "$(ls -A /mnt/crew | grep -vx .adp-host)" ] || chown root:root /mnt/crew; }'), (
+        "an EMPTY home goes back to root for the restore helper's trust check; content is never touched; "
+        "the host's own .adp-host state is not content"
     )
     assert "stat -c" not in command, "after a restore the home belongs to agent; readiness must not insist on root"
     assert "echo" not in command and "printf 'crew" not in command
@@ -248,10 +250,34 @@ def test_ssh_host_key_command_keeps_one_host_identity_on_the_retained_disk():
     generation stores its own keys; the chain never fails on it and nothing is printed."""
     command = ssh_host_key_command()
     assert subprocess.run(["bash", "-n", "-c", command], capture_output=True).returncode == 0
-    assert "install -d -m 0700 -o root -g root /mnt/crew/.adp-ssh-host-keys" in command
+    assert "install -d -m 0700 -o root -g root /mnt/crew/.adp-host" in command
+    assert "install -d -m 0700 -o root -g root /mnt/crew/.adp-host/ssh-host-keys" in command
+    # dev gen 55 stored the keys at the Crew home root; they move under .adp-host once
+    assert "[ ! -d /mnt/crew/.adp-ssh-host-keys ] || [ -d /mnt/crew/.adp-host/ssh-host-keys ] || mv /mnt/crew/.adp-ssh-host-keys /mnt/crew/.adp-host/ssh-host-keys" in command
     assert 'cmp -s "$key" /etc/ssh/$name' in command and "systemctl restart sshd" in command
     assert command.index("cmp -s") < command.index("chown root:ssh_keys /etc/ssh/ssh_host_*_key") < command.index("restorecon -F /etc/ssh/ssh_host_*") < command.index("systemctl restart sshd")
-    assert "else cp -p /etc/ssh/ssh_host_*_key /etc/ssh/ssh_host_*_key.pub /mnt/crew/.adp-ssh-host-keys/" in command
+    assert "else cp -p /etc/ssh/ssh_host_*_key /etc/ssh/ssh_host_*_key.pub /mnt/crew/.adp-host/ssh-host-keys/" in command
+    assert command.endswith(">/dev/null 2>&1 || true")
+
+
+def test_owner_home_command_moves_the_developer_onto_the_retained_disk_with_a_shared_workspace():
+    """Developers SSH in and run Claude Code or Codex under tmux (owner, 2026-10-26): their home must survive a
+    Replace and the 500 GB disk must be theirs too. The home is seeded once from the image, bind-mounted over
+    /home/ec2-user with fstab (nofail); /workspace is shared with the Crew agent through the `crew` group; all
+    of it lives under the host's .adp-host state so checkpoints skip it and a fresh disk still reads empty."""
+    command = owner_home_command()
+    assert subprocess.run(["bash", "-n", "-c", command], capture_output=True).returncode == 0
+    assert "install -d -m 0700 -o root -g root /mnt/crew/.adp-host /mnt/crew/.adp-host/home" in command
+    assert "getent group crew >/dev/null || groupadd -r crew" in command
+    assert "usermod -aG crew ec2-user && usermod -aG crew agent" in command
+    seed = "[ -d /mnt/crew/.adp-host/home/ec2-user ] || { install -d -m 0700 -o ec2-user -g ec2-user /mnt/crew/.adp-host/home/ec2-user && cp -a /home/ec2-user/. /mnt/crew/.adp-host/home/ec2-user/; }"
+    assert seed in command, "the image skeleton seeds the home exactly once; afterwards it is the owner's"
+    assert "mountpoint -q /home/ec2-user || mount --bind /mnt/crew/.adp-host/home/ec2-user /home/ec2-user" in command
+    assert "'/mnt/crew/.adp-host/home/ec2-user /home/ec2-user none bind,nofail 0 0' >> /etc/fstab" in command
+    assert "install -d -m 2775 -o ec2-user -g crew /mnt/crew/.adp-host/workspace && install -d -m 0755 /workspace" in command
+    assert "mountpoint -q /workspace || mount --bind /mnt/crew/.adp-host/workspace /workspace" in command
+    assert "'/mnt/crew/.adp-host/workspace /workspace none bind,nofail 0 0' >> /etc/fstab" in command
+    assert command.index("usermod") < command.index("cp -a") < command.index("mount --bind /mnt/crew/.adp-host/home") < command.index("mount --bind /mnt/crew/.adp-host/workspace") < command.index("restorecon -R /home/ec2-user /workspace")
     assert command.endswith(">/dev/null 2>&1 || true")
 
 

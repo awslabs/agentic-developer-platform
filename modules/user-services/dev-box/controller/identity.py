@@ -222,6 +222,17 @@ def host_profile_command(launch_template):
 
 WORKSPACE_HOME = "/mnt/crew"
 WORKSPACE_LABEL = "adp-crew"
+# The host's root-only state directory inside the Crew home (restore_crew_host.MARKER_DIRECTORY,
+# crew_checkpoint.EXCLUDED_ROOTS): never archived, never counted as Crew content. Everything the
+# host keeps on the retained disk for the owner lives under it, so a fresh disk still reads as an
+# empty Crew home to the first-boot restore.
+HOST_STATE_DIRECTORY = f"{WORKSPACE_HOME}/.adp-host"
+OWNER_USER = "ec2-user"
+OWNER_HOME = f"/home/{OWNER_USER}"
+OWNER_HOME_STORE = f"{HOST_STATE_DIRECTORY}/home/{OWNER_USER}"
+SHARED_WORKSPACE = "/workspace"
+SHARED_WORKSPACE_STORE = f"{HOST_STATE_DIRECTORY}/workspace"
+SHARED_GROUP = "crew"
 
 
 def workspace_mount_command(volume_id):
@@ -254,12 +265,14 @@ def workspace_mount_command(volume_id):
         f" && {{ xfs_growfs -d {WORKSPACE_HOME} >/dev/null 2>&1 || true; }}"
         # restore_crew_host.py needs an EMPTY home owned by root; a failed restore leaves an
         # empty home owned by agent (it chowns before configuring), so hand it back to root.
-        # A home with content is never touched.
-        f" && {{ [ -n \"$(ls -A {WORKSPACE_HOME})\" ] || chown root:root {WORKSPACE_HOME}; }}"
+        # A home with content is never touched. The host's own `.adp-host` state (SSH host keys,
+        # the owner's home, the shared workspace) is not Crew content and does not count.
+        f" && {{ [ -n \"$(ls -A {WORKSPACE_HOME} | grep -vx .adp-host)\" ] || chown root:root {WORKSPACE_HOME}; }}"
     )
 
 
-SSH_HOST_KEY_STORE = f"{WORKSPACE_HOME}/.adp-ssh-host-keys"
+SSH_HOST_KEY_STORE = f"{HOST_STATE_DIRECTORY}/ssh-host-keys"
+LEGACY_SSH_HOST_KEY_STORE = f"{WORKSPACE_HOME}/.adp-ssh-host-keys"  # dev gen 55 only
 
 
 def ssh_host_key_command():
@@ -275,7 +288,9 @@ def ssh_host_key_command():
     """
     store = SSH_HOST_KEY_STORE
     return (
-        f"{{ install -d -m 0700 -o root -g root {store}"
+        f"{{ install -d -m 0700 -o root -g root {HOST_STATE_DIRECTORY}"
+        f" && {{ [ ! -d {LEGACY_SSH_HOST_KEY_STORE} ] || [ -d {store} ] || mv {LEGACY_SSH_HOST_KEY_STORE} {store}; }}"
+        f" && install -d -m 0700 -o root -g root {store}"
         f" && if ls {store}/ssh_host_*_key >/dev/null 2>&1; then changed=0;"
         f" for key in {store}/ssh_host_*_key; do name=$(basename \"$key\");"
         f" cmp -s \"$key\" /etc/ssh/$name || {{ cp -f \"$key\" \"$key.pub\" /etc/ssh/ && changed=1; }}; done;"
@@ -283,6 +298,35 @@ def ssh_host_key_command():
         f" command -v restorecon >/dev/null 2>&1 && restorecon -F /etc/ssh/ssh_host_*;"
         f" [ \"$changed\" = 0 ] || systemctl restart sshd;"
         f" else cp -p /etc/ssh/ssh_host_*_key /etc/ssh/ssh_host_*_key.pub {store}/; fi; }} >/dev/null 2>&1 || true"
+    )
+
+
+def owner_home_command():
+    """Give the owner's SSH login the retained disk: their home and a shared workspace.
+
+    Developers log in over SSH and run Claude Code or Codex under tmux (owner, 2026-10-26). Until
+    now `/home/ec2-user` sat on the 16 GB root volume and vanished with every Replace, while the
+    retained disk was the Crew agent's home alone (mode 0700). The owner's home now lives at
+    `.adp-host/home/ec2-user` on the retained disk, bind-mounted over `/home/ec2-user` (recorded in
+    fstab, nofail) — seeded once from the image's skeleton (.tmux.conf, Codex and Claude Code
+    settings), afterwards theirs. `/workspace` is a shared directory on the same disk (setgid
+    group `crew`: the owner and the Crew agent) so checkouts are the same for the SSH session,
+    Kiro Crew, Codex and Claude Code. Everything sits under the host's `.adp-host` state directory,
+    which checkpoints exclude and the first-boot restore ignores. Prints nothing; never fails the
+    readiness chain.
+    """
+    return (
+        f"{{ install -d -m 0700 -o root -g root {HOST_STATE_DIRECTORY} {HOST_STATE_DIRECTORY}/home"
+        f" && {{ getent group {SHARED_GROUP} >/dev/null || groupadd -r {SHARED_GROUP}; }}"
+        f" && usermod -aG {SHARED_GROUP} {OWNER_USER} && usermod -aG {SHARED_GROUP} agent"
+        f" && {{ [ -d {OWNER_HOME_STORE} ] || {{ install -d -m 0700 -o {OWNER_USER} -g {OWNER_USER} {OWNER_HOME_STORE}"
+        f" && cp -a {OWNER_HOME}/. {OWNER_HOME_STORE}/; }}; }}"
+        f" && {{ mountpoint -q {OWNER_HOME} || mount --bind {OWNER_HOME_STORE} {OWNER_HOME}; }}"
+        f" && {{ grep -q ' {OWNER_HOME} ' /etc/fstab || printf '%s\\n' '{OWNER_HOME_STORE} {OWNER_HOME} none bind,nofail 0 0' >> /etc/fstab; }}"
+        f" && install -d -m 2775 -o {OWNER_USER} -g {SHARED_GROUP} {SHARED_WORKSPACE_STORE} && install -d -m 0755 {SHARED_WORKSPACE}"
+        f" && {{ mountpoint -q {SHARED_WORKSPACE} || mount --bind {SHARED_WORKSPACE_STORE} {SHARED_WORKSPACE}; }}"
+        f" && {{ grep -q ' {SHARED_WORKSPACE} ' /etc/fstab || printf '%s\\n' '{SHARED_WORKSPACE_STORE} {SHARED_WORKSPACE} none bind,nofail 0 0' >> /etc/fstab; }}"
+        f" && {{ ! command -v restorecon >/dev/null 2>&1 || restorecon -R {OWNER_HOME} {SHARED_WORKSPACE}; }}; }} >/dev/null 2>&1 || true"
     )
 
 
@@ -834,7 +878,7 @@ async def reconcile_host_readiness(session_factory, ec2, ssm, store, instance_id
             DevBoxResource.box_id == box.id, DevBoxResource.resource_kind == "workspace_disk",
             DevBoxResource.retention_state == "retained",
         ).order_by(DevBoxResource.machine_generation.desc()).limit(1))
-        mount = f"{workspace_mount_command(workspace)} && {ssh_host_key_command()} && " if workspace else ""
+        mount = f"{workspace_mount_command(workspace)} && {ssh_host_key_command()} && {owner_home_command()} && " if workspace else ""
         command_text = (
             f"{mount}{host_profile_command(pins)}"
             f" && (test -e /run/adp/crew-ready || {bootstrap})"

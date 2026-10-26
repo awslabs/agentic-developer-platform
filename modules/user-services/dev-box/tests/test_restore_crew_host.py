@@ -204,6 +204,23 @@ def test_fresh_first_host_starts_on_an_empty_owner_home_without_a_grant(host):
                              root=root, profile=profile, uid=os.getuid(), run=active)
 
 
+def test_fresh_first_host_ignores_the_hosts_own_state_directory(host):
+    """The readiness chain stores SSH host keys and the owner's home under .adp-host BEFORE the first restore
+    (dev 2026-10-26); that root-only state is not Crew content and must not read as an occupied home."""
+    root, home, scope, opener = _fresh(host)
+    state = home / RESTORE.MARKER_DIRECTORY
+    state.mkdir(mode=0o700)
+    (state / "ssh-host-keys").mkdir(mode=0o700)
+    (state / "ssh-host-keys" / "ssh_host_ed25519_key").write_bytes(b"key")
+    (state / "home" / "ec2-user").mkdir(parents=True, mode=0o700)
+    assert RESTORE.probe_home(scope, home=home, root=root, uid=os.getuid()) == "empty"
+    RESTORE.restore_host(scope, None, root=root, home=home, uid=os.getuid(), agent_uid=os.getuid(), agent_gid=os.getgid(),
+                         opener=opener, run=lambda *_args, **_kwargs: None, configure=lambda _home: None)
+    assert (root / "crew-ready").exists()
+    assert (state / "ssh-host-keys" / "ssh_host_ed25519_key").read_bytes() == b"key", "the host's state is untouched"
+    assert (state / RESTORE.MARKER_FILE).exists()
+
+
 @pytest.mark.parametrize("change", ["grant_with_fresh_scope", "fresh_scope_with_version", "pinned_scope_without_grant", "existing_home"])
 def test_fresh_host_refuses_mixed_pins_and_occupied_homes(host, change):
     root, home, fresh, opener = _fresh(host)
