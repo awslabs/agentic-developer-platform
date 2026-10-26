@@ -319,7 +319,7 @@ def test_actual_workflow_step_runs_unmodified_helper_and_fails_legacy_edit(
         step["if"]
         == steps[bind_index]["if"]
         == "inputs.scenario_filter == 'SCN-8068-04' || inputs.scenario_filter == 'repair' || "
-        "startsWith(inputs.scenario_filter, 'SCN-8067-')"
+        "startsWith(inputs.scenario_filter, 'SCN-8067-') || steps.scenario-selection.outputs.atlassian_clients == 'true'"
     )
     assert "continue-on-error" not in step
     selectors, _, _ = fixtures()

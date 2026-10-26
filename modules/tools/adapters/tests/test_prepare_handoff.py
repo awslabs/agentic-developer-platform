@@ -1,0 +1,704 @@
+"""Exercise preparation against modeled AWS APIs, without cloud mutations."""
+
+import copy
+import importlib.util
+import io
+import json
+import sys
+from pathlib import Path
+
+import pytest
+from botocore.exceptions import ClientError
+from test_handoff_release import Transitions, configuration
+
+ROOT = Path(__file__).parents[1]
+
+
+def missing(code):
+    return ClientError({"Error": {"Code": code}}, "fixture")
+
+
+class Cloud:
+    def __init__(self, module):
+        self.module, self.calls, self.objects, self.targets = module, [], {}, {}
+        self.env = {
+            "ADP_SOURCE_REVISION": "a" * 40,
+            "ADP_DEFINITION_REVISION": "b" * 40,
+            "ADP_CORRELATION": "orch:11111111-2222-3333-4444-555555555555",
+            "ADP_TOOLS_ACCOUNT_ID": "123456789012",
+            "ADP_TOOLS_AWS_REGION": "us-east-1",
+            "ADP_TOOLS_DEPLOY_ROLE_ARN": "arn:aws:iam::123456789012:role/adp-dev-tools-handoff-trusted-deployment",
+        }
+        self.config = {
+            "api_id": "api123",
+            "stage": "dev",
+            "gateway_id": "gateway123",
+            "foundation_state": {"bucket": "example-state", "key": "tools/adapters/dev.tfstate"},
+            "adapter_namespace": "adapters",
+            "workloads": configuration()["selectors"]["workloads"],
+            "release": configuration()["plan"]["after"]["release"],
+        }
+        self.role = "arn:aws:iam::123456789012:role/gateway"
+        self.balancers = [
+            {
+                "DNSName": f"internal-{name}.elb.amazonaws.com",
+                "Scheme": "internal",
+                "Type": "application",
+                "State": {"Code": "active"},
+                "VpcId": "vpc-123",
+                "SecurityGroups": ["sg-" + name],
+                "LoadBalancerArn": f"arn:aws:elasticloadbalancing:us-east-1:123456789012:loadbalancer/app/{name}/123",
+            }
+            for name in ("legacy", "adapter")
+        ]
+        self.method = {
+            "security": [{"sigv4": []}],
+            "x-amazon-apigateway-auth": {"type": "AWS_IAM"},
+            "x-amazon-apigateway-integration": {
+                "connectionType": "VPC_LINK",
+                "type": "http_proxy",
+                "httpMethod": "POST",
+                "connectionId": "link123",
+                "integrationTarget": self.balancers[0]["LoadBalancerArn"],
+                "uri": "http://internal-legacy.elb.amazonaws.com/internal/v1/tools/knowledge/mcp",
+                "requestParameters": {"integration.request.header.X-Caller-Identity": "context.identity.userArn"},
+            },
+        }
+        self.document = {
+            "swagger": "2.0",
+            "paths": {"/internal/v1/tools/knowledge/mcp": {"post": self.method}},
+            "securityDefinitions": {"sigv4": {"x-amazon-apigateway-authtype": "awsSigv4"}},
+        }
+        self.policy = {
+            "Version": "2012-10-17",
+            "Statement": [
+                {
+                    "Effect": "Deny",
+                    "Principal": "*",
+                    "Action": "execute-api:Invoke",
+                    "Resource": "*",
+                    "Condition": {"StringNotEquals": {"aws:SourceVpce": "vpce-123"}},
+                }
+            ],
+        }
+        self.endpoint = {
+            "VpcEndpointId": "vpce-123",
+            "VpcId": "vpc-123",
+            "State": "available",
+            "PolicyDocument": json.dumps(self.policy),
+        }
+        self.api = {
+            "id": "api123",
+            "name": "fixture-knowledge-private",
+            "endpointConfiguration": {"types": ["PRIVATE"], "vpcEndpointIds": ["vpce-123"]},
+            "policy": json.dumps(self.policy),
+        }
+        self.deployments = {"original": {"id": "original", "document": copy.deepcopy(self.document)}}
+        self.stages = {"dev": {"stageName": "dev", "deploymentId": "original"}}
+        self.targets["knowledge"] = {
+            "targetId": "knowledge",
+            "name": "knowledge",
+            "status": "READY",
+            "privateEndpoint": {"managedVpcResource": {"vpcIdentifier": "vpc-123"}},
+            "credentialProviderConfigurations": copy.deepcopy(module.CREDENTIALS),
+        }
+        self.groups = {
+            name: {
+                "GroupId": name,
+                "VpcId": "vpc-123",
+                "OwnerId": "123456789012",
+                "IpPermissions": [],
+                "IpPermissionsEgress": [],
+            }
+            for name in ("sg-link", "sg-adapter")
+        }
+        self.inline, self.fail_once = None, None
+        self.runtime_release = copy.deepcopy(self.config["release"])
+
+    def clients(self, _):
+        return self
+
+    def backend(self, config, env):
+        backend = self.module.Backend.__new__(self.module.Backend)
+        backend.selectors, backend.plan, backend.env = config["selectors"], config["plan"], env
+        backend.api = backend.targets = self
+        backend.kubectl = self.kubectl
+        return backend
+
+    def preparer(self):
+        return self.module.Preparer(
+            self.config, self.env, clients=self.clients, backend_factory=self.backend, sleep=lambda *_: None
+        )
+
+    def record(self, action):
+        self.calls.append(action)
+        if self.fail_once == action:
+            self.fail_once = None
+            raise OSError("lost response")
+
+    def get_caller_identity(self):
+        return {
+            "Account": "123456789012",
+            "Arn": "arn:aws:sts::123456789012:assumed-role/adp-dev-tools-handoff-trusted-deployment/fixture",
+        }
+
+    def get_rest_api(self, **_):
+        return copy.deepcopy(self.api)
+
+    def get_stage(self, stageName, **_):
+        if stageName not in self.stages:
+            raise missing("NotFoundException")
+        return copy.deepcopy(self.stages[stageName])
+
+    def get_export(self, stageName, **_):
+        document = copy.deepcopy(self.deployments[self.stages[stageName]["deploymentId"]]["document"])
+        document["x-amazon-apigateway-policy"] = json.loads(self.api["policy"])
+        return {"body": io.BytesIO(json.dumps(document).encode())}
+
+    def get_object(self, Key, **_):
+        if Key == self.config["foundation_state"]["key"]:
+            value = {
+                "outputs": {
+                    "private_edge": {
+                        "value": {
+                            "namespace": "adapters",
+                            "ingress": "tool-adapters-private",
+                            "hostname": self.balancers[1]["DNSName"],
+                            "paths": [f"/internal/v1/tools/{name}/mcp" for name in self.module.CONNECTORS],
+                        }
+                    }
+                }
+            }
+            return {"Body": io.BytesIO(json.dumps(value).encode()), "ServerSideEncryption": "AES256"}
+        value = self.objects[Key]
+        return {"Body": io.BytesIO(value["Body"]), "ETag": value["ETag"]}
+
+    def list_objects_v2(self, Prefix, **_):
+        return {"Contents": [{"Key": key} for key in self.objects if key.startswith(Prefix)]}
+
+    def put_object(self, Key, **args):
+        if "IfNoneMatch" in args:
+            assert Key not in self.objects
+        else:
+            assert args["IfMatch"] == self.objects[Key]["ETag"]
+        assert args["ServerSideEncryption"] == "AES256"
+        self.objects[Key] = {**args, "ETag": str(len(self.calls))}
+        self.record("journal")
+        return {"ETag": self.objects[Key]["ETag"]}
+
+    def describe_load_balancers(self, **_):
+        return {"LoadBalancers": self.balancers}
+
+    def get_vpc_link(self, **_):
+        return {
+            "VpcLinkId": "link123",
+            "VpcLinkStatus": "AVAILABLE",
+            "SecurityGroupIds": ["sg-link"],
+            "SubnetIds": ["subnet-a", "subnet-b"],
+        }
+
+    def describe_security_groups(self, GroupIds):
+        return {"SecurityGroups": [copy.deepcopy(self.groups[key]) for key in GroupIds]}
+
+    def authorize_security_group_ingress(self, GroupId, IpPermissions):
+        self.groups[GroupId]["IpPermissions"].extend(IpPermissions)
+        self.record("ingress")
+
+    def authorize_security_group_egress(self, GroupId, IpPermissions):
+        self.groups[GroupId]["IpPermissionsEgress"].extend(IpPermissions)
+        self.record("egress")
+
+    def get_gateway(self, **_):
+        return {
+            "gatewayArn": "arn:aws:bedrock-agentcore:us-east-1:123456789012:gateway/gateway123",
+            "status": "READY",
+            "roleArn": self.role,
+        }
+
+    def list_gateway_targets(self, **_):
+        return {"items": copy.deepcopy(list(self.targets.values()))}
+
+    def get_gateway_target(self, targetId, **_):
+        return copy.deepcopy(self.targets[targetId])
+
+    def create_gateway_target(self, name, **args):
+        self.targets[name] = {
+            "name": name,
+            "targetId": name,
+            "status": "READY",
+            **{
+                key: value
+                for key, value in args.items()
+                if key in ("targetConfiguration", "credentialProviderConfigurations", "privateEndpoint")
+            },
+        }
+        self.record("target-" + name)
+        return {"targetId": name}
+
+    def describe_vpc_endpoints(self, **_):
+        return {"VpcEndpoints": [copy.deepcopy(self.endpoint)]}
+
+    def modify_vpc_endpoint(self, PolicyDocument, **_):
+        self.endpoint["PolicyDocument"] = PolicyDocument
+        self.record("endpoint-policy")
+
+    def update_rest_api(self, patchOperations, **_):
+        self.api["policy"] = patchOperations[0]["value"]
+        self.record("api-policy")
+
+    def get_role_policy(self, **_):
+        if self.inline is None:
+            raise missing("NoSuchEntity")
+        return {"PolicyDocument": copy.deepcopy(self.inline)}
+
+    def put_role_policy(self, PolicyDocument, **_):
+        self.inline = json.loads(PolicyDocument)
+        self.record("role-policy")
+
+    def get_deployments(self, **_):
+        return {
+            "items": [
+                {key: value for key, value in item.items() if key != "document"} for item in self.deployments.values()
+            ]
+        }
+
+    def put_rest_api(self, body, **_):
+        self.document = json.loads(body)
+        self.record("api-body")
+
+    def create_deployment(self, description, **_):
+        identifier = "dep" + str(len(self.deployments))
+        self.deployments[identifier] = {
+            "id": identifier,
+            "description": description,
+            "document": copy.deepcopy(self.document),
+        }
+        self.record("deployment")
+        return {"id": identifier}
+
+    def create_stage(self, stageName, deploymentId, description, **_):
+        self.stages[stageName] = {"stageName": stageName, "deploymentId": deploymentId, "description": description}
+        self.record("stage")
+        return copy.deepcopy(self.stages[stageName])
+
+    def update_stage(self, stageName, patchOperations, **_):
+        self.stages[stageName]["deploymentId"] = patchOperations[0]["value"]
+        self.record("select-baseline")
+
+    def kubectl(self, *args):
+        kind = args[3]
+        if kind == "ingress":
+            return json.dumps({"status": {"loadBalancer": {"ingress": [{"hostname": self.balancers[1]["DNSName"]}]}}})
+        if kind == "configmap":
+            return json.dumps({"data": {"config.json": json.dumps({"release": self.runtime_release})}})
+        return json.dumps(
+            {
+                "metadata": {"generation": 1},
+                "status": {
+                    "observedGeneration": 1,
+                    "replicas": 2,
+                    "updatedReplicas": 2,
+                    "readyReplicas": 2,
+                    "availableReplicas": 2,
+                },
+                "spec": {
+                    "replicas": 2,
+                    "template": {
+                        "spec": {
+                            "containers": [
+                                {
+                                    "image": "123456789012.dkr.ecr.us-east-1.amazonaws.com/adapter@"
+                                    + self.runtime_release["image_digest"]
+                                }
+                            ],
+                            "volumes": [{"configMap": {"name": "tool-adapters-contract"}}],
+                        }
+                    },
+                },
+            }
+        )
+
+
+@pytest.fixture
+def cloud(monkeypatch):
+    monkeypatch.syspath_prepend(str(ROOT))
+    spec = importlib.util.spec_from_file_location("prepared_subject", ROOT / "prepare_handoff.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    value = Cloud(module)
+    monkeypatch.setattr(module.guard_release, "authorize", lambda *_: None)
+    return value
+
+
+def test_prepares_private_targets_and_stages_without_switching_to_adapter(cloud):
+    knowledge = copy.deepcopy(cloud.targets["knowledge"])
+    result = cloud.preparer().prepare()
+    assert cloud.stages["dev"]["deploymentId"] == result["plan"]["before"]["deployment_id"]
+    for name in cloud.module.CONNECTORS:
+        target = cloud.targets[name]
+        assert target["credentialProviderConfigurations"] == cloud.module.CREDENTIALS
+        assert target["targetConfiguration"]["mcp"]["mcpServer"]["listingMode"] == "DYNAMIC"
+    assert cloud.targets["knowledge"] == knowledge
+    assert json.loads(cloud.api["policy"])["Statement"][0] == cloud.policy["Statement"][0]
+    assert all(len(group["IpPermissions"] + group["IpPermissionsEgress"]) == 1 for group in cloud.groups.values())
+    before_calls = list(cloud.calls)
+    assert cloud.preparer().prepare() == result
+    assert cloud.calls[len(before_calls) :] == ["journal"]
+
+
+def outage_runtime(cloud, monkeypatch):
+    import handoff_release
+
+    prepared = cloud.preparer().prepare()
+    cloud.stages["dev"]["deploymentId"] = prepared["plan"]["after"]["deployment_id"]
+    core = Transitions(handoff_release)
+    core(action="fence", plan=prepared["plan"])
+    core(action="activate", plan=prepared["plan"], observed=prepared["plan"]["after"])
+    core.calls.clear()
+    cloud.calls.clear()
+    native_kubectl = cloud.kubectl
+    core_settings = {}
+
+    def kubectl(*args, mutation=False):
+        if args[1] == "adapters":
+            if args[2] == "get" and args[3].startswith("configmap"):
+                return json.dumps(
+                    {
+                        "metadata": {"resourceVersion": "1"},
+                        "data": {"config.json": json.dumps({"release": cloud.runtime_release})},
+                    }
+                )
+            if args[2] == "patch" or args[2:4] == ("rollout", "restart"):
+                cloud.calls.append("adapter-mutation")
+                return ""
+            if args[2:4] == ("rollout", "status"):
+                raise OSError("adapter rollout unavailable")
+            value = json.loads(native_kubectl(*args))
+            if "status" in value and "readyReplicas" in value["status"]:
+                value["status"].update(readyReplicas=0, availableReplicas=0)
+                return json.dumps(value)
+            raise OSError("adapter unavailable")
+        selected = prepared["selectors"]["workloads"][args[1]]
+        if args[2:4] == ("set", "env"):
+            assert mutation and core.state["status"] == "fenced"
+            core_settings[args[1]] = args[-1].split("=", 1)[1]
+            cloud.calls.append("configure-" + args[1])
+            return ""
+        if args[2:4] == ("rollout", "status"):
+            return ""
+        assert args[2] == "get"
+        return json.dumps(
+            {
+                "spec": {
+                    "template": {
+                        "spec": {
+                            "containers": [
+                                {
+                                    "name": selected["container"],
+                                    "env": [{"name": "ADP_TOOL_ADAPTER_RELEASE", "value": core_settings[args[1]]}],
+                                }
+                            ]
+                        }
+                    }
+                }
+            }
+        )
+
+    def authorize(environment, **arguments):
+        if "transition" in arguments:
+            return core(**arguments["transition"])
+
+    monkeypatch.setattr(cloud, "kubectl", kubectl)
+    monkeypatch.setattr(cloud.module.guard_release, "authorize", authorize)
+    return prepared, core, core_settings
+
+
+def test_switcher_restores_legacy_routes_without_waiting_for_failed_adapter(cloud, monkeypatch):
+    import handoff_release
+
+    prepared, core, settings = outage_runtime(cloud, monkeypatch)
+    backend = cloud.backend(prepared, cloud.env)
+    result = handoff_release.execute(prepared, backend, core, rollback=True, clock=lambda: 150)
+    assert result["transition"]["phase"] == "restored"
+    expected = handoff_release.restored(prepared["plan"])
+    assert backend.observe("dev", expected) == expected
+    assert all(json.loads(value) == expected["release"] for value in settings.values())
+    assert core.calls == ["read", "rollback", "restore"]
+
+
+def test_failed_adapter_activation_restores_legacy_routes_but_reports_failure(cloud, monkeypatch):
+    import handoff_release
+
+    prepared, core, settings = outage_runtime(cloud, monkeypatch)
+    cloud.stages["dev"]["deploymentId"] = prepared["plan"]["before"]["deployment_id"]
+    core.state = None
+    backend = cloud.backend(prepared, cloud.env)
+    with pytest.raises(OSError, match="adapter rollout unavailable"):
+        handoff_release.execute(prepared, backend, core, clock=lambda: 150)
+    expected = handoff_release.restored(prepared["plan"])
+    assert core.calls == ["read", "fence", "rollback", "restore"]
+    assert core.state["status"] == "legacy"
+    assert core.state["release"] == expected["release"]
+    assert backend.observe("dev", expected) == expected
+    assert set(settings) == {"gateway", "facade"}
+    assert all(json.loads(value) == expected["release"] for value in settings.values())
+    assert cloud.calls.count("adapter-mutation") == 2
+
+
+@pytest.mark.parametrize("workload", ["gateway", "facade"])
+def test_core_rollout_failure_keeps_rollback_fenced_until_verified_retry(cloud, monkeypatch, workload):
+    import handoff_release
+
+    prepared, core, _ = outage_runtime(cloud, monkeypatch)
+    kubectl = cloud.kubectl
+
+    def unavailable_core(*args, **kwargs):
+        if args[1] == workload and args[2:4] == ("rollout", "status"):
+            raise OSError("core rollout unavailable")
+        return kubectl(*args, **kwargs)
+
+    monkeypatch.setattr(cloud, "kubectl", unavailable_core)
+    with pytest.raises(OSError, match="core rollout unavailable"):
+        handoff_release.execute(prepared, cloud.backend(prepared, cloud.env), core, rollback=True, clock=lambda: 150)
+    assert core.state["status"] == "fenced"
+    assert core.state["transition"]["phase"] == "rollback"
+    assert core.calls == ["read", "rollback"]
+    assert cloud.stages["dev"]["deploymentId"] == prepared["plan"]["after"]["deployment_id"]
+    assert "adapter-mutation" not in cloud.calls
+    monkeypatch.setattr(cloud, "kubectl", kubectl)
+    result = handoff_release.execute(
+        prepared, cloud.backend(prepared, cloud.env), core, rollback=True, clock=lambda: 150
+    )
+    assert result["transition"]["phase"] == "restored"
+    assert cloud.stages["dev"]["deploymentId"] == prepared["plan"]["before"]["deployment_id"]
+
+
+@pytest.mark.parametrize("interrupted", [False, True])
+def test_rollback_commands_restore_original_routes_during_adapter_outage(cloud, monkeypatch, tmp_path, interrupted):
+    import handoff_release
+
+    prepared, core, settings = outage_runtime(cloud, monkeypatch)
+    preparer = cloud.preparer()
+    with pytest.raises(ValueError, match="adapter_handoff_refused"):
+        preparer.verify_runtime(cloud.backend(prepared, cloud.env))
+    input_file, plan_file, result_file = (tmp_path / name for name in ("input.json", "plan.json", "result.json"))
+    cloud.module.private_write(input_file, cloud.config)
+    monkeypatch.setattr(cloud.module, "Preparer", lambda *_: preparer)
+    monkeypatch.setattr(
+        sys, "argv", ["prepare_handoff.py", "--config", str(input_file), "--output", str(plan_file), "--rollback"]
+    )
+    cloud.module.main()
+    assert json.loads(plan_file.read_bytes()) == prepared
+    assert cloud.calls == []
+    for key, value in cloud.env.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.setenv("ADP_TOOLS_ADAPTER_HANDOFF_FILE", str(plan_file))
+    monkeypatch.setenv("ADP_TOOLS_ADAPTER_HANDOFF_RESULT", str(result_file))
+    monkeypatch.setattr(handoff_release, "Backend", cloud.backend)
+    monkeypatch.setattr(sys, "argv", ["handoff_release.py", "rollback"])
+    if interrupted:
+        cloud.fail_once = "select-baseline"
+        with pytest.raises(SystemExit, match="Adapter handoff did not complete"):
+            handoff_release.main()
+        assert core.state["transition"]["phase"] == "rollback"
+        assert not result_file.exists()
+        assert preparer.rollback_plan() == prepared
+    handoff_release.main()
+    report = json.loads(result_file.read_bytes())
+    expected = handoff_release.restored(prepared["plan"])
+    assert report["observed"] == expected
+    assert report["state"]["transition"]["phase"] == "restored"
+    assert report["state"]["release"] == expected["release"]
+    assert cloud.stages["dev"]["deploymentId"] == prepared["plan"]["before"]["deployment_id"]
+    assert set(settings) == {"gateway", "facade"}
+    assert all(json.loads(value) == expected["release"] for value in settings.values())
+    assert "adapter-mutation" not in cloud.calls
+    mutations = list(cloud.calls)
+    assert preparer.rollback_plan() == prepared
+    monkeypatch.setenv("ADP_TOOLS_ADAPTER_HANDOFF_RESULT", str(tmp_path / "repeated.json"))
+    handoff_release.main()
+    assert cloud.calls == mutations
+    assert json.loads((tmp_path / "repeated.json").read_bytes())["observed"] == expected
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "missing-plan",
+        "foreign-config",
+        "foreign-transition",
+        "missing-transition",
+        "baseline-drift",
+        "current-route",
+        "identity",
+        "authority",
+    ],
+)
+def test_rollback_loader_refuses_unbound_or_changed_original_plan_without_mutation(cloud, monkeypatch, fault):
+    prepared, core, _ = outage_runtime(cloud, monkeypatch)
+    preparer = cloud.preparer()
+    if fault in {"missing-plan", "foreign-config"}:
+        journal = json.loads(cloud.objects[preparer.key]["Body"])
+        if fault == "missing-plan":
+            journal.pop("handoff")
+        else:
+            journal["config"]["api_id"] = "foreign"
+        cloud.objects[preparer.key]["Body"] = json.dumps(journal).encode()
+    elif fault == "foreign-transition":
+        core.state["transition"]["plan"]["stage"] = "foreign"
+    elif fault == "missing-transition":
+        core.state = None
+    elif fault == "baseline-drift":
+        cloud.deployments[prepared["plan"]["before"]["deployment_id"]]["document"]["paths"].pop(
+            "/internal/v1/tools/jira/mcp"
+        )
+    elif fault == "current-route":
+        cloud.stages["dev"]["deploymentId"] = "foreign"
+    elif fault == "identity":
+        monkeypatch.setattr(
+            cloud,
+            "get_caller_identity",
+            lambda: {"Account": "123456789012", "Arn": "arn:aws:sts::123456789012:assumed-role/other/session"},
+        )
+    else:
+        monkeypatch.setattr(
+            cloud.module.guard_release,
+            "authorize",
+            lambda *args, **kwargs: (_ for _ in ()).throw(ValueError("lease denied")),
+        )
+    with pytest.raises(ValueError):
+        preparer.rollback_plan()
+    assert cloud.calls == []
+
+
+@pytest.mark.parametrize(
+    "operation", ["journal", "target-atlassian", "ingress", "endpoint-policy", "deployment", "stage", "select-baseline"]
+)
+def test_response_loss_reconciles_original_resources_without_duplicates(cloud, operation):
+    cloud.fail_once = operation
+    with pytest.raises(OSError):
+        cloud.preparer().prepare()
+    result = cloud.preparer().prepare()
+    assert set(cloud.targets) == cloud.module.CONNECTORS | {"knowledge"}
+    assert len(cloud.deployments) == 3 and len(cloud.stages) == 3
+    assert cloud.stages["dev"]["deploymentId"] == result["plan"]["before"]["deployment_id"]
+
+
+@pytest.mark.parametrize(
+    "fault", ["identity", "runtime-source", "runtime-image", "credential", "target", "ready", "guard"]
+)
+def test_refuses_foreign_or_unready_prerequisites(cloud, monkeypatch, fault):
+    if fault == "identity":
+        monkeypatch.setattr(
+            cloud,
+            "get_caller_identity",
+            lambda: {"Account": "123456789012", "Arn": "arn:aws:sts::123456789012:assumed-role/other/session"},
+        )
+    elif fault.startswith("runtime"):
+        cloud.runtime_release["source_revision" if fault.endswith("source") else "image_digest"] = "foreign"
+    elif fault == "credential":
+        cloud.targets["knowledge"]["credentialProviderConfigurations"][0].pop("credentialProvider")
+    elif fault in {"target", "ready"}:
+        cloud.preparer().prepare()
+        cloud.calls.clear()
+        cloud.targets["jira"]["status" if fault == "ready" else "privateEndpoint"] = (
+            "FAILED" if fault == "ready" else {}
+        )
+    else:
+        monkeypatch.setattr(
+            cloud.module.guard_release, "authorize", lambda *_: (_ for _ in ()).throw(ValueError("lease denied"))
+        )
+    with pytest.raises(ValueError):
+        cloud.preparer().prepare()
+    assert not set(cloud.calls) - {"journal"}
+
+
+def test_repeated_authorized_flow_reuses_completed_preparation_and_never_reselects(cloud):
+    prepared = cloud.preparer().prepare()
+    cloud.stages["dev"]["deploymentId"] = prepared["plan"]["after"]["deployment_id"]
+    cloud.env["ADP_CORRELATION"] = "orch:66666666-2222-3333-4444-555555555555"
+    before = len(cloud.calls)
+    assert cloud.preparer().prepare() == prepared
+    assert cloud.calls[before:] == ["journal"]
+
+
+@pytest.fixture
+def retention():
+    path = ROOT.parent / "platform/knowledge-edge/retained_handoff.py"
+    spec = importlib.util.spec_from_file_location("retained_subject", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.mark.parametrize("prepared", [False, True])
+def test_first_create_can_resume_missing_live_stage_but_cannot_discard_preparation(retention, prepared):
+    query = {
+        "region": "us-east-1",
+        "gateway_role_arn": "arn:aws:iam::123456789012:role/gateway",
+        "name": "fixture-api",
+        "stage": "dev",
+    }
+
+    def call(service, operation, **args):
+        if operation == "get-caller-identity":
+            return {"Account": "123456789012"}
+        if operation == "get-rest-apis":
+            return {"items": [{"name": "fixture-api", "id": "api123"}]}
+        assert operation == "get-stages"
+        return {
+            "item": [{"stageName": "candidate", "description": "adp-adapter-preparation-fixture"}] if prepared else []
+        }
+
+    if prepared:
+        with pytest.raises(ValueError):
+            retention.read_selection(query, call)
+    else:
+        assert retention.read_selection(query, call)["prepared"] == "false"
+
+
+@pytest.mark.parametrize("active", [False, True])
+def test_owning_terraform_readback_retains_prepared_or_active_routes(cloud, retention, active):
+    specification = copy.deepcopy(cloud.document)
+    prepared = cloud.preparer().prepare()
+    if active:
+        cloud.stages["dev"]["deploymentId"] = prepared["plan"]["after"]["deployment_id"]
+    query = {
+        "region": "us-east-1",
+        "gateway_role_arn": cloud.role,
+        "name": cloud.api["name"],
+        "stage": "dev",
+        "endpoint_id": "vpce-123",
+        "specification": json.dumps(specification),
+    }
+
+    def call(service, operation, **args):
+        if operation == "get-caller-identity":
+            return cloud.get_caller_identity()
+        if operation == "get-rest-apis":
+            return {"items": [cloud.api]}
+        if operation == "get-stages":
+            return {"item": list(cloud.stages.values())}
+        if operation == "get-deployment":
+            return cloud.deployments[args["deployment_id"]]
+        if operation == "get-export":
+            return copy.deepcopy(cloud.deployments[cloud.stages["dev"]["deploymentId"]]["document"])
+        if operation == "describe-vpc-endpoints":
+            return cloud.describe_vpc_endpoints()
+        return cloud.get_stage(stageName=args["stage_name"])
+
+    result = retention.read_selection(query, call)
+    assert result["prepared"] == "true"
+    assert result["deployment_id"] == cloud.stages["dev"]["deploymentId"]
+    assert json.loads(result["api_policy"]) == json.loads(cloud.api["policy"])
+    assert json.loads(result["endpoint_policy"]) == json.loads(cloud.endpoint["PolicyDocument"])
+    expected_paths = {
+        f"/internal/v1/tools/{name}/mcp"
+        for name in cloud.module.CONNECTORS | {"knowledge"}
+        if active or name != "atlassian"
+    }
+    assert set(json.loads(result["document"])["paths"]) == expected_paths
+    specification["paths"]["/internal/v1/tools/knowledge/mcp"]["post"]["security"] = []
+    query["specification"] = json.dumps(specification)
+    with pytest.raises(ValueError):
+        retention.read_selection(query, call)

@@ -85,12 +85,24 @@ jobs:
           terraform show -json | python3 ../../../platform/scripts/native_credential_inputs.py > "$NATIVE_INPUTS"
           echo "ADP_NATIVE_INPUTS=$NATIVE_INPUTS" >> "$GITHUB_ENV"
 
+      - name: Retain protected Atlassian MCP provider pins
+        working-directory: ${{ env.TF_WORKING_DIR }}
+        env:
+          GATEWAY_URL: ${{ vars.ADP_FOUNDATION_GATEWAY_URL }}
+        run: |
+          set -euo pipefail
+          ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
+          export ACCOUNT_ID
+          bash ../../../scripts/atlassian-mcp-gateway-pins.sh reuse
+
       - name: Terraform Plan
         id: plan
         working-directory: ${{ env.TF_WORKING_DIR }}
         run: |
           set -e
-          terraform plan -var-file="../../../${{ env.VAR_FILE }}" -var-file="$ADP_NATIVE_INPUTS" -out=tfplan -no-color 2>&1 | tee /tmp/plan-output.txt
+          PIN_ARGS=()
+          if [[ -n "${ADP_ATLASSIAN_PINS:-}" ]]; then PIN_ARGS=(-var-file="$ADP_ATLASSIAN_PINS"); fi
+          terraform plan -var-file="../../../${{ env.VAR_FILE }}" -var-file="$ADP_NATIVE_INPUTS" "${PIN_ARGS[@]}" -out=tfplan -no-color 2>&1 | tee /tmp/plan-output.txt
 
       - name: Post or update PR comment
         uses: actions/github-script@v9

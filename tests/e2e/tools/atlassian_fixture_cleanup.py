@@ -141,10 +141,18 @@ class JiraFixtureLedger:
             record = self._read()
             if record is None:
                 raise ValueError("Original Jira fixture reservation required")
-            if record["cleanup_status"] == "confirmed":
-                return {"status": "confirmed", "owned_absent": True}
             observed = self._observed(provider, record)
             record["issue_ids"] = sorted(set(record["issue_ids"]) | set(observed))
+            pending = [pending_operations(operation_id) for operation_id in record["operation_ids"]]
+            if any(type(value) is not bool for value in pending):
+                raise ValueError("Original operation journal status is unavailable")
+            if any(pending):
+                record["cleanup_status"] = "pending"
+                self._save(record)
+                return {"status": "pending", "owned_absent": not observed}
+            if record["cleanup_status"] == "confirmed" and not observed:
+                return {"status": "confirmed", "owned_absent": True}
+            record["cleanup_status"] = "pending"
             self._save(record)
             for issue_id in observed:
                 provider.delete_owned_issue(issue_id, **{

@@ -29,6 +29,88 @@ class ProviderResponseError(ValueError):
         self.retry_after = retry_after
 
 
+def _unique_object(pairs):
+    value = {}
+    for key, item in pairs:
+        if key in value:
+            raise ValueError("ambiguous provider observation")
+        value[key] = item
+    return value
+
+
+def _invalid_constant(value):
+    raise ValueError("invalid provider observation")
+
+
+def _decode_json(data):
+    return json.loads(data, object_pairs_hook=_unique_object, parse_constant=_invalid_constant)
+
+
+def _observation_value(result, normalize):
+    """Read MCP structured data or its standard JSON text representation."""
+    if type(result) is not dict or result.get("isError", False) is not False:
+        raise ValueError("provider observation unavailable")
+    values = []
+    if "structuredContent" in result:
+        if type(result["structuredContent"]) is not dict:
+            raise ValueError("provider observation unavailable")
+        values.append(normalize(result["structuredContent"]))
+    content = result.get("content", [])
+    if type(content) is not list:
+        raise ValueError("provider observation unavailable")
+    if content:
+        if len(content) != 1 or type(content[0]) is not dict or content[0].get("type") != "text":
+            raise ValueError("ambiguous provider observation")
+        text = content[0].get("text")
+        if type(text) is not str or len(text.encode()) > 65536:
+            raise ValueError("provider observation unavailable")
+        value = _decode_json(text)
+        values.append(normalize(value))
+    if not values or any(canonical(value) != canonical(values[0]) for value in values[1:]):
+        raise ValueError("ambiguous provider observation")
+    return values[0]
+
+
+def _subject(value):
+    # Atlassian ROVO-999 documents account_id plus optional OAuth profile data.
+    # Keep the previous accountId form, but never choose between conflicting IDs.
+    if type(value) is not dict or "error" in value:
+        raise ValueError("provider subject changed")
+    identifiers = [value[key] for key in ("account_id", "accountId") if key in value]
+    if (
+        not identifiers
+        or any(type(item) is not str or not 0 < len(item) <= 512 for item in identifiers)
+        or any(item != identifiers[0] for item in identifiers)
+        or any(character.isspace() or ord(character) < 32 or ord(character) == 127 for character in identifiers[0])
+    ):
+        raise ValueError("provider subject changed")
+    return identifiers[0]
+
+
+def _sites(value):
+    if type(value) is dict and set(value) == {"resources"}:
+        value = value["resources"]
+    if type(value) is not list or not 0 < len(value) <= 1000:
+        raise ValueError("provider sites changed")
+    sites = []
+    for site in value:
+        if (
+            type(site) is not dict
+            or "error" in site
+            or not {"id", "scopes"} <= site.keys()
+            or type(site["scopes"]) is not list
+        ):
+            raise ValueError("provider sites changed")
+        observed = ObservedSite(site_id=site["id"], scopes=tuple(site["scopes"]))
+        if len(set(observed.scopes)) != len(observed.scopes):
+            raise ValueError("provider sites changed")
+        # Site display metadata and URLs are not authority and are not retained.
+        sites.append({"id": observed.site_id, "scopes": sorted(observed.scopes)})
+    if len({site["id"] for site in sites}) != len(sites):
+        raise ValueError("provider sites changed")
+    return sorted(sites, key=lambda site: site["id"])
+
+
 class MCPTransport:
     def __init__(self, *, deadline, catalogue_bytes=65536, result_bytes=65536):
         self.deadline = deadline
@@ -110,7 +192,7 @@ class MCPTransport:
             content_type = response.getheader("Content-Type", "").split(";", 1)[0].lower()
             if content_type == "text/event-stream":
                 events = [
-                    json.loads(line[5:].strip())
+                    _decode_json(line[5:].strip())
                     for line in body.decode().splitlines()
                     if line.startswith("data:") and line[5:].strip() != "[DONE]"
                 ]
@@ -120,7 +202,7 @@ class MCPTransport:
                 return matches[0]
             if content_type != "application/json":
                 raise ValueError("unsupported provider response")
-            result = json.loads(body)
+            result = _decode_json(body)
             if type(result) is not dict or result.get("id") != self.request_id:
                 raise ValueError("provider reply does not match")
             return result
@@ -163,33 +245,13 @@ def collect_observation(token, settings, *, transport_factory=MCPTransport):
         if name not in tools or hashlib.sha256(canonical(tools[name].get("inputSchema"))).hexdigest() != digest:
             raise ValueError("unverified provider schema")
     responses = []
-    for name in (SUBJECT_TOOL, SITES_TOOL):
+    for name, normalize in ((SUBJECT_TOOL, _subject), (SITES_TOOL, _sites)):
         result = transport.send("tools/call", {"name": name, "arguments": {}}, token).get("result")
-        if (
-            type(result) is not dict
-            or result.get("isError") is True
-            or type(result.get("structuredContent")) is not dict
-        ):
-            raise ValueError("provider observation unavailable")
-        responses.append(result["structuredContent"])
+        responses.append(_observation_value(result, normalize))
     subject, site_report = responses
-    if set(subject) != {"accountId"} or not isinstance(subject["accountId"], str):
-        raise ValueError("provider subject changed")
-    if (
-        set(site_report) != {"resources"}
-        or type(site_report["resources"]) is not list
-        or not 0 < len(site_report["resources"]) <= 1000
-    ):
-        raise ValueError("provider sites changed")
-    sites = tuple(
-        ObservedSite(site_id=site["id"], scopes=tuple(site["scopes"]))
-        for site in site_report["resources"]
-        if type(site) is dict and set(site) == {"id", "scopes"} and type(site["scopes"]) is list
-    )
-    if len(sites) != len(site_report["resources"]) or len({site.site_id for site in sites}) != len(sites):
-        raise ValueError("provider sites changed")
+    sites = tuple(ObservedSite(site_id=site["id"], scopes=tuple(site["scopes"])) for site in site_report)
     scopes = tuple(sorted({"read:me", "read:account"} | {scope for site in sites for scope in site.scopes}))
-    return subject["accountId"], sites, scopes
+    return subject, sites, scopes
 
 
 async def observe_provider(token, settings):

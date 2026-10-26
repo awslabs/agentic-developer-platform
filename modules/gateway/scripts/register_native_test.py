@@ -13,6 +13,7 @@ import json
 import os
 from pathlib import Path
 
+from src.agentauth.native_test_atlassian_registration import AtlassianQuoteInputs, compile_atlassian_contracts
 from src.agentauth.native_test_configuration import NativeTestAllInDeployment
 from src.agentauth.native_test_enrollment import FixtureDesignation, NativeTestStore
 from src.agentauth.native_test_registration import (
@@ -30,9 +31,10 @@ def prepare(path):
     value = json.loads(path.read_text())
     if set(value) != {"quote_inputs", "evidence_files", "designation", "deployment", "account_id", "region", "registration_role_arn"}:
         raise ValueError("Explicit registration inputs required")
-    inputs = StatelessQuoteInputs.model_validate(value["quote_inputs"])
+    atlassian = value["quote_inputs"].get("schema_version") == "2.0"
+    inputs = (AtlassianQuoteInputs if atlassian else StatelessQuoteInputs).model_validate(value["quote_inputs"])
     evidence = {sha: Path(location).read_bytes() for sha, location in value["evidence_files"].items()}
-    compiled = compile_stateless_contracts(inputs, evidence=evidence)
+    compiled = (compile_atlassian_contracts if atlassian else compile_stateless_contracts)(inputs, evidence=evidence)
     if "effects" in value["deployment"] or "effect_coverage_digest" in value["deployment"]:
         raise ValueError("Compiler owns the exact contract registration")
     deployment = NativeTestAllInDeployment.model_validate(

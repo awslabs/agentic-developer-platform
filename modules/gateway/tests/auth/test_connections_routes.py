@@ -109,7 +109,10 @@ async def test_atlassian_mcp_status_requires_current_human_and_never_changes_set
         setup.atlassian_mcp_status.return_value = status
         response = client.get("/auth/connections/atlassian-mcp/status")
         assert response.status_code == 200
-        assert response.json() == status
+        if status["status"] == "ready":
+            assert response.json()["status"] == "consent_required"
+        else:
+            assert response.json() == status
         assert "secret" not in response.text
     setup.prepare_atlassian_mcp.assert_not_called()
     app.dependency_overrides[get_current_user_context] = lambda: caller(account_type="service")
@@ -121,18 +124,20 @@ async def test_atlassian_mcp_status_requires_current_human_and_never_changes_set
 
 
 @pytest.mark.asyncio
-async def test_atlassian_mcp_consent_is_isolated_from_legacy_and_requires_observation(api, session, monkeypatch, record_property):
+@pytest.mark.parametrize("bootstrap", [False, True])
+async def test_atlassian_mcp_consent_is_isolated_from_legacy_and_requires_observation(api, session, monkeypatch, record_property, bootstrap):
     client, app, identity = api
     from src.shared.identity.oauth_setup import get_oauth_setup
 
     setup = MagicMock()
     setup.settings = SimpleNamespace(
         oauth_workload_name="adp-tools-dev-oauth-user",
-        atlassian_identity_compatibility_verified=True,
+        atlassian_identity_compatibility_verified=not bootstrap,
+        atlassian_metadata_sha256="a" * 64,
     )
-    setup.atlassian_mcp_status.return_value = {"status": "ready"}
+    setup.atlassian_mcp_status.return_value = {"status": "consent_required" if bootstrap else "ready"}
     app.dependency_overrides[get_oauth_setup] = lambda: setup
-    monkeypatch.setattr(atlassian_mcp_routes, "read_tenant_policy_observation", AsyncMock(return_value="allowed"))
+    monkeypatch.setattr(atlassian_mcp_routes, "read_tenant_policy_observation", AsyncMock(return_value=None if bootstrap else "allowed"))
     monkeypatch.setattr(
         atlassian_mcp_routes,
         "atlassian_mcp_config",
@@ -156,14 +161,38 @@ async def test_atlassian_mcp_consent_is_isolated_from_legacy_and_requires_observ
     assert "read:jira-work" not in params["scopes"]
     assert "write:jira:agent-interface" not in params["scopes"]
     callback = {"state": started.json()["state"], "session_uri": started.json()["session_uri"]}
+    browser_callback = {"state": callback["state"], "session_sha256": hashlib.sha256(callback["session_uri"].encode()).hexdigest()}
+    status_path = "/auth/connections/atlassian-mcp/attempts/" + started.json()["attempt_id"]
+    assert client.get(status_path).json() == {"status": "pending"}
+    returned = client.get(
+        "/auth/connections/atlassian-mcp/return", params={"state": callback["state"], "session_id": callback["session_uri"]}, follow_redirects=False
+    )
+    assert returned.status_code == 303
+    assert returned.headers["location"] == (
+        f"/settings/connections?oauth_consent=returned&atlassian_state={callback['state']}"
+        f"&atlassian_session_sha256={browser_callback['session_sha256']}"
+    )
+    assert callback["session_uri"] not in returned.headers["location"]
+    for query in (
+        [("state", callback["state"]), ("session_id", callback["session_uri"]), ("state", callback["state"])],
+        [("state", callback["state"]), ("session_id", callback["session_uri"]), ("session_id", "different")],
+        [("state", callback["state"])],
+    ):
+        refused = client.get("/auth/connections/atlassian-mcp/return", params=query, follow_redirects=False)
+        assert refused.headers["location"] == "/settings/connections?oauth_consent=error"
+    assert client.post("/auth/connections/atlassian-mcp/complete-return", json={**browser_callback, "session_sha256": "0" * 64}).status_code == 403
+    identity.complete_resource_token_auth.assert_not_called()
     assert client.post("/auth/connections/atlassian-mcp/complete", json={**callback, "session_uri": "other-session"}).status_code == 403
     app.dependency_overrides[get_current_user_context] = lambda: caller(user_id="user-bob")
     assert client.post("/auth/connections/atlassian-mcp/complete", json=callback).status_code == 403
+    assert client.post("/auth/connections/atlassian-mcp/complete-return", json=browser_callback).status_code == 403
+    assert client.get(status_path).status_code == 404
     app.dependency_overrides[get_current_user_context] = lambda: caller()
     assert client.post("/auth/connections/atlassian-mcp/complete", json=callback).status_code == 503
     assert (await session.execute(select(UserCredential).where(UserCredential.service == "atlassian-mcp"))).scalars().all() == []
     attempt = await session.get(OAuthConnectionAttempt, started.json()["attempt_id"])
     assert attempt.identity_completed_at is not None and attempt.consumed_at is None
+    assert client.get(status_path).json() == {"status": "observing"}
     identity.complete_resource_token_auth.assert_called_once_with(userIdentifier={"userId": "user-alice"}, sessionUri="opaque-session")
 
     async def observed(*, attempt, user_id, tenant_id):
@@ -182,10 +211,17 @@ async def test_atlassian_mcp_consent_is_isolated_from_legacy_and_requires_observ
         )
 
     monkeypatch.setattr(atlassian_mcp_routes, "observe_connection", observed)
-    completed = client.post("/auth/connections/atlassian-mcp/complete", json=callback)
+    completed = (
+        client.post("/auth/connections/atlassian-mcp/complete-return", json=browser_callback)
+        if bootstrap
+        else client.post("/auth/connections/atlassian-mcp/complete", json=callback)
+    )
     assert completed.status_code == 201, completed.text
     identity.complete_resource_token_auth.assert_called_once()
     assert completed.json()["provider"] == "agentcore-identity"
+    assert client.get("/auth/connections/atlassian-mcp/status").json()["status"] == "ready"
+    assert client.get(status_path).json() == {"status": "completed", "id": completed.json()["id"], "revision": completed.json()["revision"]}
+    assert client.post("/auth/connections/atlassian-mcp/complete-return", json=browser_callback).status_code == 403
     assert client.post("/auth/connections/atlassian-mcp/complete", json=callback).status_code == 403
     rows = (await session.execute(select(UserCredential).where(UserCredential.user_id == "user-alice"))).scalars().all()
     assert {row.service for row in rows} == {"jira", "atlassian-mcp"}
@@ -201,6 +237,10 @@ async def test_atlassian_mcp_consent_is_isolated_from_legacy_and_requires_observ
     assert chosen.json()["selected_site_id"] == "site-2"
     assert chosen.json()["revision"] != completed.json()["revision"]
     assert client.get("/auth/connections/atlassian-mcp/status").json()["connection"]["selected_site_id"] == "site-2"
+    assert client.get("/auth/connections/atlassian-mcp/status").json()["status"] == "ready"
+    setup.settings.atlassian_metadata_sha256 = "b" * 64
+    assert client.get("/auth/connections/atlassian-mcp/status").json()["status"] == "consent_required"
+    setup.settings.atlassian_metadata_sha256 = "a" * 64
     app.dependency_overrides[get_current_user_context] = lambda: caller(user_id="user-bob")
     bob_site = {"connection_revision": chosen.json()["revision"], "site_id": "site-2"}
     assert client.post("/auth/connections/atlassian-mcp/select-site", json=bob_site).status_code == 403

@@ -137,6 +137,21 @@ def test_retains_all_existing_automation_inputs_and_lock(config):
     assert config == before
 
 
+@pytest.mark.parametrize("flag", [True, False])
+def test_installer_preserves_explicit_private_edge_input(config, flag, tmp_path):
+    config["foundation"]["variables"]["private_edge_enabled"] = flag
+    instance = installer.Installer(config, tmp_path / "installer")
+    assert instance.foundation.config["variables"]["private_edge_enabled"] is flag
+    assert instance.foundation.private_edge_explicit is True
+    assert instance.config["foundation"]["variables"]["private_edge_enabled"] is flag
+
+
+def test_installer_preserves_omission_for_existing_state_resolution(config, tmp_path):
+    instance = installer.Installer(config, tmp_path / "installer")
+    assert "private_edge_enabled" not in instance.config["foundation"]["variables"]
+    assert instance.foundation.private_edge_explicit is False
+
+
 @pytest.mark.parametrize(
     "field,value",
     [

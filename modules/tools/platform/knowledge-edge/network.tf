@@ -92,7 +92,7 @@ resource "aws_vpc_endpoint" "knowledge" {
 resource "aws_vpc_endpoint_policy" "knowledge" {
   count           = local.manage_network ? 1 : 0
   vpc_endpoint_id = aws_vpc_endpoint.knowledge[0].id
-  policy = jsonencode({
+  policy = local.retained_handoff ? data.external.retained_handoff[0].result.endpoint_policy : jsonencode({
     Version = "2012-10-17"
     Statement = [{
       Effect    = "Allow"

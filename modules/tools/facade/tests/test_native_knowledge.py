@@ -13,9 +13,9 @@ from tools_facade.server import Decision, ToolCall
 pytestmark = pytest.mark.asyncio
 
 
-def fixture():
+def fixture(tool="knowledge___search"):
     operation, execution, request = (str(uuid4()) for _ in range(3))
-    call = ToolCall(tool="knowledge___search", arguments={"query": "private snowman ☃"}, request_id=request)
+    call = ToolCall(tool=tool, arguments={"query": "private snowman ☃"}, request_id=request)
     decision = Decision.model_validate(
         {
             "schema_version": "1.0",
@@ -94,6 +94,25 @@ async def test_exact_door_arguments_and_separate_signed_native_descriptor():
     handoff.before_send()
     with pytest.raises(ValueError):
         handoff.before_sign("tools/call", call.tool, call.arguments, decision)
+
+
+@pytest.mark.parametrize("tool", ["atlassian___search_jira", "atlassian___create_jira_issue"])
+async def test_atlassian_keeps_original_references_outside_provider_arguments(tool):
+    handoff, call, decision = fixture(tool)
+    await handoff.begin()
+    with pytest.raises(ValueError):
+        handoff.before_sign("tools/call", tool, {**call.arguments, "request_id": str(call.request_id)}, decision)
+    handoff.before_sign("tools/call", tool, call.arguments, decision)
+    assert handoff.atlassian_binding() == {
+        "operation_id": handoff.admission.operation_id,
+        "execution_id": handoff.admission.execution_id,
+        "request_id": str(call.request_id),
+        "request_sha256": handoff.admission.request_sha256,
+    }
+    with pytest.raises(ValueError):
+        handoff.knowledge_binding()
+    with pytest.raises(ValueError):
+        handoff.before_sign("tools/call", tool, call.arguments, decision)
 
 
 @pytest.mark.parametrize("changed", ["arguments", "injected_ids", "owner", "method", "tool"])

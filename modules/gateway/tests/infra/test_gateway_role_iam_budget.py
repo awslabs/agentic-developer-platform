@@ -93,6 +93,12 @@ def gateway_fixture(environment: str, region: str, account: str, *, everything_o
         "aws_dynamodb_table.identity_index.arn": f"arn:aws:dynamodb:{region}:{account}:table/adp-{environment}-identity-index",
         "aws_dynamodb_table.user_identity_index.arn": f"arn:aws:dynamodb:{region}:{account}:table/adp-{environment}-user-identity-index",
         "aws_kms_key.dynamodb.arn": kms,
+        "aws_secretsmanager_secret.atlassian_mcp_config.arn": (
+            f"arn:aws:secretsmanager:{region}:{account}:secret:adp/{environment}/connections/atlassian-mcp/config-ABC123"
+        ),
+        "aws_secretsmanager_secret.atlassian_mcp_client.arn": (
+            f"arn:aws:secretsmanager:{region}:{account}:secret:adp/{environment}/connections/atlassian-mcp/client-ABC123"
+        ),
         "aws_s3_bucket.crew_checkpoints[0].arn": f"arn:aws:s3:::adp-{environment}-crew-checkpoints-{account}",
         "aws_bedrockagentcore_memory.gateway_user_memory[0].arn": (
             f"arn:aws:bedrock-agentcore:{region}:{account}:memory/adp_{environment}_gateway_user_memory-AbCdEfGhIj"
@@ -429,20 +435,40 @@ RETIRED_SIDS = {
 
 
 class TestStatementsSurviveTheMove:
+    def test_existing_agents_policy_description_and_oauth_grants_survive_staged_update(self):
+        scope = hcl.Scope(gateway_fixture(*DEV, everything_on=True), sorted(GATEWAY_INFRA.glob("*.tf")))
+        assert scope.local("gateway_role_policy_descriptions")["agents"] == (
+            "Gateway model invocation, tool catalogue, run transcripts, crew bindings and memory"
+        )
+        documents = consolidated_documents(*DEV, everything_on=True)
+        agents = {statement["Sid"] for statement in documents["agents"]["Statement"]}
+        assert {"OauthAppExternalSecrets", "OauthAppRegistration", "OauthAppWorkloadSetup", "SlackAppSetupProgress"} <= agents
+        identity = {statement["Sid"] for statement in documents["identity"]["Statement"]}
+        assert {"AtlassianMcpProviderSetup", "AtlassianMcpWorkloadSetup"} <= identity
+
     def test_every_retired_statement_is_present_exactly_once_with_everything_on(self):
         documents = consolidated_documents(*WORST, everything_on=True)
         for group, expected in RETIRED_SIDS.items():
             sids = [statement["Sid"] for statement in documents[group]["Statement"]]
             # New app-registration grants were not part of the historical move.
-            added = (
-                {"OauthAppExternalSecrets", "OauthAppRegistration", "OauthAppWorkloadSetup", "SlackAppSetupProgress"}
-                if group == "identity"
-                else set()
-            )
+            added = {"AtlassianMcpProviderSetup", "AtlassianMcpWorkloadSetup"} if group == "identity" else set()
             if group == "agents":
-                added = {"ProductEvaluatorRoleIdentity"}
+                added = {
+                    "ProductEvaluatorRoleIdentity",
+                    "OauthAppExternalSecrets",
+                    "OauthAppRegistration",
+                    "OauthAppWorkloadSetup",
+                    "SlackAppSetupProgress",
+                }
             elif group == "data":
-                added = {"InsightsResultsRead", "InsightsResultsDecrypt", "OauthAppGithubReplacement", "GithubAppSecretRotation"}
+                added = {
+                    "InsightsResultsRead",
+                    "InsightsResultsDecrypt",
+                    "OauthAppGithubReplacement",
+                    "GithubAppSecretRotation",
+                    "AtlassianMcpPlanRead",
+                    "AtlassianMcpClientState",
+                }
             assert sorted(sids) == sorted(expected | added), f"{group}: {sorted(set(sids) ^ (expected | added))}"
             assert len(sids) == len(set(sids)), f"{group} repeats a Sid: {sids}"
 

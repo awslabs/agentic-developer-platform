@@ -85,6 +85,22 @@ class DispatchGuardTests(unittest.TestCase):
             self.env["ADP_TOOLS_MODE"] = "release"
             self.assertNotEqual(self.guard("definition", directory).returncode, 0)
 
+    def test_handoff_and_rollback_digest_are_limited_to_protected_adapter_release(self):
+        with tempfile.TemporaryDirectory() as directory:
+            _, reviewed, _ = self._definition_repo(directory)
+            self.env.update(ADP_DEFINITION=reviewed, ADP_SOURCE=reviewed,
+                            ADP_TOOLS_MODE="release", ADP_TOOLS_STAGE="tool-adapters",
+                            ADP_TOOLS_ENVIRONMENT="dev", ADP_CONTRACT_DIGEST="a" * 64)
+            for action in ("handoff", "rollback"):
+                self.env["ADP_TOOLS_ADAPTER_ACTION"] = action
+                self.assertEqual(self.guard("definition", directory).returncode, 0)
+                for key, value in (("ADP_TOOLS_STAGE", "platform"), ("ADP_TOOLS_ENVIRONMENT", "prod"),
+                                   ("ADP_TOOLS_ADAPTER_ACTION", "foundation"), ("ADP_CONTRACT_DIGEST", "")):
+                    previous = self.env[key]
+                    self.env[key] = value
+                    self.assertNotEqual(self.guard("definition", directory).returncode, 0)
+                    self.env[key] = previous
+
     def test_identity_producer_has_distinct_required_job_and_both_artifacts(self):
         workflow = yaml.safe_load(WORKFLOW.read_text())
         inputs = workflow[True]["workflow_dispatch"]["inputs"]

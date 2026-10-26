@@ -205,7 +205,7 @@ locals {
     ],
     local.gateway_user_identity_index_statements,
     local.gateway_user_oauth_statements,
-    local.gateway_oauth_app_statements,
+    local.gateway_atlassian_mcp_statements,
   )
 
   # ---------------------------------------------------------------------------
@@ -399,6 +399,7 @@ locals {
       }
     ] : [],
     local.gateway_oauth_app_replacement_statements,
+    local.gateway_atlassian_mcp_secret_statements,
   )
 
   # ---------------------------------------------------------------------------
@@ -512,6 +513,7 @@ locals {
     ] : [],
     local.gateway_crew_checkpoint_statements,
     local.gateway_agentcore_memory_statements,
+    local.gateway_oauth_app_statements,
   )
 
   gateway_role_policy_statements = {

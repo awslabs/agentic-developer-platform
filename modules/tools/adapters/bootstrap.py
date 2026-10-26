@@ -24,6 +24,8 @@ VARIABLES = {
     "namespace",
     "oidc_provider_arn",
     "runtime_role_name",
+    "atlassian_mcp_identity_enabled",
+    "private_edge_enabled",
     "runtime_verifier_role_arn",
     "runtime_verifier_group",
     "source_kms_key_arn",
@@ -62,11 +64,28 @@ def configuration(value):
     require(isinstance(value, dict) and set(value) == {"backend_bucket", "variables"}, "config_fields_invalid")
     variables = value["variables"]
     require(
-        isinstance(variables, dict) and VARIABLES - {"source_kms_key_arn"} <= variables.keys() <= VARIABLES,
+        isinstance(variables, dict)
+        and VARIABLES - {"source_kms_key_arn", "atlassian_mcp_identity_enabled", "private_edge_enabled"}
+        <= variables.keys()
+        <= VARIABLES,
         "variables_invalid",
     )
-    require(all(isinstance(v, str) for v in variables.values()), "variables_must_be_strings")
-    variables = {"source_kms_key_arn": "", **variables}
+    require(
+        all(
+            isinstance(value, str)
+            for name, value in variables.items()
+            if name not in {"atlassian_mcp_identity_enabled", "private_edge_enabled"}
+        ),
+        "variables_must_be_strings",
+    )
+    variables = {
+        "source_kms_key_arn": "",
+        "atlassian_mcp_identity_enabled": False,
+        "private_edge_enabled": False,
+        **variables,
+    }
+    require(type(variables["atlassian_mcp_identity_enabled"]) is bool, "identity_activation_must_be_boolean")
+    require(type(variables["private_edge_enabled"]) is bool, "private_edge_activation_must_be_boolean")
     account, region, environment = (variables[k] for k in ("aws_account_id", "aws_region", "environment"))
     require(
         re.fullmatch(r"[0-9]{12}", account)
@@ -151,6 +170,7 @@ def check_plan(plan, config):
 class Bootstrap:
     def __init__(self, config, work_dir, *, terraform="terraform", env=None, source_root=ROOT):
         self.config = configuration(config)
+        self.private_edge_explicit = "private_edge_enabled" in config["variables"]
         self.work = Path(work_dir).absolute()
         require(not self.work.is_symlink(), "work_directory_symlink")
         self.terraform = terraform
@@ -220,6 +240,30 @@ class Bootstrap:
         self.tf("init", "-input=false", "-no-color", "-reconfigure", f"-backend-config={self.work / 'backend.json'}")
         self.tf("validate", "-no-color")
 
+    def retain_private_edge(self, plan):
+        """An omitted opt-in preserves the exact ingress already owned by this state."""
+        if self.private_edge_explicit or self.config["variables"]["private_edge_enabled"]:
+            return False
+        existing = [
+            item["change"]["before"]
+            for item in plan.get("resource_changes", [])
+            if item.get("address") == "module.foundation.kubernetes_ingress_v1.adapter_private[0]"
+            and item.get("mode") == "managed"
+            and isinstance(item.get("change", {}).get("before"), dict)
+        ]
+        if not existing:
+            return False
+        require(len(existing) == 1, "private_edge_state_ambiguous")
+        metadata = existing[0].get("metadata", [])
+        require(
+            len(metadata) == 1
+            and metadata[0].get("namespace") == self.config["variables"]["namespace"]
+            and metadata[0].get("name") == "tool-adapters-private",
+            "private_edge_state_target_mismatch",
+        )
+        self.config["variables"]["private_edge_enabled"] = True
+        return True
+
     def plan(self):
         self.work.mkdir(mode=0o700, parents=True, exist_ok=True)
         require(not any(self.work.iterdir()), "new_plan_directory_required")
@@ -235,15 +279,23 @@ class Bootstrap:
         write_private(self.work / "backend.json", encoded(self.config["backend"]))
         write_private(self.work / "variables.tfvars.json", encoded(self.config["variables"]))
         self.initialize()
-        self.tf(
-            "plan",
-            "-input=false",
-            "-no-color",
-            "-lock-timeout=120s",
-            f"-var-file={self.work / 'variables.tfvars.json'}",
-            f"-out={self.work / 'foundation.tfplan'}",
-        )
-        raw = self.tf("show", "-json", str(self.work / "foundation.tfplan"))
+
+        def prepare():
+            self.tf(
+                "plan",
+                "-input=false",
+                "-no-color",
+                "-lock-timeout=120s",
+                f"-var-file={self.work / 'variables.tfvars.json'}",
+                f"-out={self.work / 'foundation.tfplan'}",
+            )
+            return self.tf("show", "-json", str(self.work / "foundation.tfplan"))
+
+        raw = prepare()
+        if self.retain_private_edge(json.loads(raw)):
+            # This file was created privately above; rewriting retains its mode.
+            (self.work / "variables.tfvars.json").write_bytes(encoded(self.config["variables"]))
+            raw = prepare()
         changes = check_plan(json.loads(raw), self.config)
         write_private(self.work / "plan.json", raw)
         manifest = {
@@ -264,6 +316,7 @@ class Bootstrap:
     def apply(self):
         require(self.work.is_dir() and self.work.stat().st_mode & 0o077 == 0, "private_plan_directory_required")
         manifest = read_json(self.work / "manifest.json")
+        self.retain_private_edge(read_json(self.work / "plan.json"))
         require(
             manifest.get("schema_version") == 1 and manifest.get("config") == self.config, "plan_configuration_changed"
         )

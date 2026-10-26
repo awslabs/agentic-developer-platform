@@ -5,7 +5,7 @@ import os
 import re
 from pathlib import Path
 
-from tool_adapters.config import AdapterConfiguration
+from tool_adapters.config import AdapterConfiguration, load_configuration
 
 
 def configuration(publication, *, source, group_generation, backend_generation):
@@ -48,6 +48,12 @@ def main():
         group_generation=os.environ["ADP_TOOLS_ADAPTER_GROUP_GENERATION"],
         backend_generation=os.environ["ADP_TOOLS_ADAPTER_BACKEND_GENERATION"],
     )
+    observation_file = os.environ.get("ADP_TOOLS_ADAPTER_OBSERVATION_FILE")
+    if observation_file is not None:
+        observed = load_configuration(observation_file)
+        if observed is None or observed.mode != "observation" or observed.release != configured.release:
+            raise ValueError("adapter_observation_release_mismatch")
+        configured = observed
     path = Path(args.output)
     descriptor = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
     with os.fdopen(descriptor, "w") as stream:

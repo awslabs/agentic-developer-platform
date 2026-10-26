@@ -71,13 +71,16 @@ module "foundation" {
     kubernetes = kubernetes
   }
 
-  aws_account_id         = var.aws_account_id
-  aws_region             = var.aws_region
-  cluster_name           = var.cluster_name
-  namespace              = var.namespace
-  oidc_provider_arn      = var.oidc_provider_arn
-  runtime_role_name      = var.runtime_role_name
-  runtime_verifier_group = var.runtime_verifier_group
+  aws_account_id                 = var.aws_account_id
+  aws_region                     = var.aws_region
+  environment                    = var.environment
+  cluster_name                   = var.cluster_name
+  namespace                      = var.namespace
+  oidc_provider_arn              = var.oidc_provider_arn
+  runtime_role_name              = var.runtime_role_name
+  atlassian_mcp_identity_enabled = var.atlassian_mcp_identity_enabled
+  private_edge_enabled           = var.private_edge_enabled
+  runtime_verifier_group         = var.runtime_verifier_group
 
   depends_on = [data.aws_eks_cluster.target, data.aws_eks_access_entry.runtime_verifier]
 }

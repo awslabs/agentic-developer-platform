@@ -360,19 +360,29 @@ def test_redirect_always_refuses():
         )
 
 
-def test_export_installed_transport_uses_original_authoritative_setup_status(inputs, tmp_path):
+@pytest.mark.parametrize("discoveries", [1, 9])
+def test_export_installed_transport_uses_original_authoritative_setup_status(inputs, tmp_path, discoveries):
     reference, env = inputs
     exchange = exchange_response()
     wire = Wire([{"value": "github.oidc.signature"}, exchange, {
         "run_id": reference["run_id"], "run_started_at": int(datetime.now(UTC).timestamp()), "funding_status": "held", "cap_usd": "20",
     }])
     session = native.NativeSession.exchange(env, opener=wire)
-    path = session.export_client_transport(tmp_path / "client.json", calls=[{"tool": "knowledge___search", "arguments_sha256": "a" * 64, "max_requests": 1}], models=[], max_discoveries=1)
+    path = session.export_client_transport(tmp_path / "client.json", calls=[{"tool": "knowledge___search", "arguments_sha256": "a" * 64, "max_requests": 1}], models=[], max_discoveries=discoveries)
     value = json.loads(path.read_text())
     assert value["reference"] == {key: val for key, val in reference.items() if key != "version"}
     assert value["capability"] == exchange["capability"] and value["access_token"] == "fixture.access.signature"
     assert path.stat().st_mode & 0o077 == 0 and session.status_reads == 1
     assert len(wire.requests) == 3
+    assert value["max_discoveries"] == discoveries
+
+
+def test_export_cannot_expand_discovery_beyond_the_client_matrix(inputs, tmp_path):
+    _, env = inputs
+    session = native.NativeSession.exchange(env, opener=Wire([{"value": "github.oidc.signature"}, exchange_response()]))
+    with pytest.raises(native.AdmissionUnavailable):
+        session.export_client_transport(tmp_path / "client.json", calls=[{"tool": "knowledge___search", "arguments_sha256": "a" * 64, "max_requests": 1}], models=[], max_discoveries=10)
+    assert session.status_reads == 0 and not (tmp_path / "client.json").exists()
 
 
 @pytest.mark.parametrize("fault", ["unknown_funding", "foreign_run", "expired"])

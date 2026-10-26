@@ -8,6 +8,31 @@ mock_provider "time" {}
 
 variables { environment = "dev" }
 
+run "handoff_uses_a_separate_group_and_named_workloads" {
+  command = plan
+  variables { enable_tools_handoff_deployment = true }
+  override_data {
+    target = data.aws_caller_identity.current
+    values = { account_id = "123456789012", arn = "arn:aws:iam::123456789012:user/test-deployer" }
+  }
+  assert {
+    condition = (
+      length(kubernetes_role_v1.tools_handoff) == 2 &&
+      anytrue([for rule in kubernetes_role_v1.tools_handoff["adapter"].rule :
+        rule.resources == toset(["ingresses"]) && rule.resource_names == toset(["tool-adapters-private"]) && rule.verbs == toset(["get"])
+      ]) &&
+      alltrue([for binding in kubernetes_role_binding_v1.tools_handoff : binding.subject[0].name == "adp:tools-handoff-dev"]) &&
+      alltrue([for role in kubernetes_role_v1.tools_handoff : alltrue([
+        for rule in role.rule : length(rule.resource_names) > 0 && !contains(rule.verbs, "create") && !contains(rule.verbs, "delete")
+      ])]) &&
+      anytrue([for rule in kubernetes_role_v1.tools_release[0].rule :
+        contains(coalesce(rule.resource_names, []), "bedrockgateway") && rule.verbs == toset(["get"])
+      ])
+    )
+    error_message = "Gateway patches belong only to the separate handoff group; evaluation remains read-only."
+  }
+}
+
 run "release_group_only_edits_precreated_tools_objects" {
   command = plan
   override_data {

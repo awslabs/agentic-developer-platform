@@ -12,7 +12,7 @@ def test_admin_and_source_branches_have_one_merged_head():
     config = Config(str(GATEWAY_ROOT / "alembic.ini"))
     config.set_main_option("script_location", str(GATEWAY_ROOT / "alembic"))
     scripts = ScriptDirectory.from_config(config)
-    assert scripts.get_heads() == ["139_merge_admin_sources"]
+    assert scripts.get_heads() == ["140_merge_adapter_sources"]
     assert set(scripts.get_revision("139_merge_admin_sources").down_revision) == {
         "137_platform_admin_grants",
         "138_product_source_snapshots",
@@ -37,7 +37,7 @@ def test_upgrade_from_either_branch_and_refused_rollback_preserve_security_state
     try:
         with engine.begin() as connection:
             connection.execute(admin_seed if from_admin else receipt_seed)
-        upgrade(pg_url, "head")
+        upgrade(pg_url, "139_merge_admin_sources")
         with engine.begin() as connection:
             assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "139_merge_admin_sources"
             assert {"platform_admin_grants", "credential_service_delegations", "product_source_snapshots"} <= set(

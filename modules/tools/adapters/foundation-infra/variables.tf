@@ -15,6 +15,15 @@ variable "aws_region" {
   }
 }
 
+variable "environment" {
+  type        = string
+  description = "Reviewed environment used to scope the isolated MCP Identity resources."
+  validation {
+    condition     = contains(["dev", "prod"], var.environment)
+    error_message = "Select a reviewed tools release environment."
+  }
+}
+
 variable "cluster_name" {
   type        = string
   description = "Existing reviewed EKS cluster; the parent must bind its Kubernetes provider to this cluster."
@@ -52,6 +61,12 @@ variable "runtime_role_name" {
     condition     = can(regex("^[A-Za-z0-9_+=,.@-]{1,64}$", var.runtime_role_name))
     error_message = "Select a concrete dedicated IAM role name, not an ARN or path."
   }
+}
+
+variable "atlassian_mcp_identity_enabled" {
+  type        = bool
+  description = "Keep foundation free of user-token grants until observation-mode qualification explicitly enables them."
+  default     = false
 }
 
 variable "runtime_verifier_group" {

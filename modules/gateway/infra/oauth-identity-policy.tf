@@ -9,7 +9,8 @@ locals {
       Action = ["bedrock-agentcore:GetWorkloadAccessTokenForUserId"]
       Resource = [
         "arn:aws:bedrock-agentcore:${var.aws_region}:${data.aws_caller_identity.current.account_id}:workload-identity-directory/default",
-        "arn:aws:bedrock-agentcore:${var.aws_region}:${data.aws_caller_identity.current.account_id}:workload-identity-directory/default/workload-identity/adp-tools-${var.environment}-oauth-user"
+        "arn:aws:bedrock-agentcore:${var.aws_region}:${data.aws_caller_identity.current.account_id}:workload-identity-directory/default/workload-identity/adp-tools-${var.environment}-oauth-user",
+        "arn:aws:bedrock-agentcore:${var.aws_region}:${data.aws_caller_identity.current.account_id}:workload-identity-directory/default/workload-identity/adp-tools-${var.environment}-atlassian-mcp-oauth-user"
       ]
     },
     {
@@ -19,6 +20,7 @@ locals {
       Resource = [
         "arn:aws:bedrock-agentcore:${var.aws_region}:${data.aws_caller_identity.current.account_id}:workload-identity-directory/default",
         "arn:aws:bedrock-agentcore:${var.aws_region}:${data.aws_caller_identity.current.account_id}:workload-identity-directory/default/workload-identity/adp-tools-${var.environment}-oauth-user",
+        "arn:aws:bedrock-agentcore:${var.aws_region}:${data.aws_caller_identity.current.account_id}:workload-identity-directory/default/workload-identity/adp-tools-${var.environment}-atlassian-mcp-oauth-user",
         "arn:aws:bedrock-agentcore:${var.aws_region}:${data.aws_caller_identity.current.account_id}:token-vault/default",
         "arn:aws:bedrock-agentcore:${var.aws_region}:${data.aws_caller_identity.current.account_id}:token-vault/default/oauth2credentialprovider/adp-tools-${var.environment}-*-user"
       ]
@@ -78,6 +80,46 @@ locals {
       Effect   = "Allow"
       Action   = ["secretsmanager:PutSecretValue"]
       Resource = ["arn:aws:secretsmanager:${var.aws_region}:${data.aws_caller_identity.current.account_id}:secret:adp/${var.environment}/connections/oauth/github-??????"]
+    }
+  ]
+  gateway_atlassian_mcp_statements = [
+    {
+      Sid    = "AtlassianMcpWorkloadSetup"
+      Effect = "Allow"
+      Action = ["bedrock-agentcore:GetWorkloadIdentity", "bedrock-agentcore:CreateWorkloadIdentity"]
+      Resource = [
+        "arn:aws:bedrock-agentcore:${var.aws_region}:${data.aws_caller_identity.current.account_id}:workload-identity-directory/default",
+        "arn:aws:bedrock-agentcore:${var.aws_region}:${data.aws_caller_identity.current.account_id}:workload-identity-directory/default/workload-identity/adp-tools-${var.environment}-atlassian-mcp-oauth-user"
+      ]
+    },
+    {
+      Sid    = "AtlassianMcpProviderSetup"
+      Effect = "Allow"
+      Action = [
+        "bedrock-agentcore:GetOauth2CredentialProvider",
+        "bedrock-agentcore:CreateOauth2CredentialProvider",
+        "bedrock-agentcore:UpdateOauth2CredentialProvider",
+        "bedrock-agentcore:ListTagsForResource",
+        "bedrock-agentcore:TagResource"
+      ]
+      Resource = [
+        "arn:aws:bedrock-agentcore:${var.aws_region}:${data.aws_caller_identity.current.account_id}:token-vault/default",
+        "arn:aws:bedrock-agentcore:${var.aws_region}:${data.aws_caller_identity.current.account_id}:token-vault/default/oauth2credentialprovider/adp-tools-${var.environment}-atlassian-mcp-user"
+      ]
+    }
+  ]
+  gateway_atlassian_mcp_secret_statements = [
+    {
+      Sid      = "AtlassianMcpPlanRead"
+      Effect   = "Allow"
+      Action   = ["secretsmanager:GetSecretValue"]
+      Resource = [aws_secretsmanager_secret.atlassian_mcp_config.arn]
+    },
+    {
+      Sid      = "AtlassianMcpClientState"
+      Effect   = "Allow"
+      Action   = ["secretsmanager:GetSecretValue", "secretsmanager:DescribeSecret", "secretsmanager:PutSecretValue"]
+      Resource = [aws_secretsmanager_secret.atlassian_mcp_client.arn]
     }
   ]
 }

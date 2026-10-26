@@ -71,6 +71,8 @@ def test_context_matches_workflow_defaults_and_approved_contract(dispatch):
     "field,value",
     [
         ("mode", "release"),
+        ("adapter_action", "handoff"),
+        ("adapter_action", "rollback"),
         ("stage", "platform"),
         ("environment", "prod"),
         ("adp_source_revision", "f" * 40),

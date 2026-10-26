@@ -1,0 +1,1487 @@
+{
+  "version": 2,
+  "issue": 8454,
+  "updated_at": "2026-10-26T08:41:57.890Z",
+  "node_address": "atlassian-adapters-8445-parallel/epic-8445/w08-harness/story-8454",
+  "flow_id": "902b4409-f0a6-4b16-82ce-bd878cc45ad3",
+  "plan": [
+    {
+      "id": "setup",
+      "title": "Prove setup without manual secrets or tool configuration",
+      "status": "in_progress",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-t1",
+        "AC-01-t2",
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "AC-01-c2",
+        "AC-01-t3",
+        "AC-01-c3",
+        "AC-01-t4",
+        "SCN-01-c2",
+        "SCN-01-t2",
+        "SCN-01-c3",
+        "SCN-01-t3",
+        "AC-01-c4",
+        "AC-01-t5",
+        "SCN-01-c4",
+        "SCN-01-t4",
+        "SCN-01-c-wire",
+        "SCN-01-t5",
+        "SCN-01-c5",
+        "SCN-01-t6"
+      ],
+      "completed": 18,
+      "total": 21
+    },
+    {
+      "id": "clients",
+      "title": "Prove every client read and write against provider effects",
+      "status": "in_progress",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-c-wire",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "AC-02-c2",
+        "AC-02-t4",
+        "AC-02-t5",
+        "AC-02-c3",
+        "AC-02-t6",
+        "SCN-02-c2",
+        "SCN-02-t2",
+        "AC-02-t7"
+      ],
+      "completed": 12,
+      "total": 15
+    },
+    {
+      "id": "authority",
+      "title": "Prove access isolation and Identity-managed recovery",
+      "status": "in_progress",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t2",
+        "SCN-03-c1",
+        "SCN-03-t1",
+        "AC-03-c2",
+        "AC-03-t3"
+      ],
+      "completed": 3,
+      "total": 7
+    },
+    {
+      "id": "recovery",
+      "title": "Recover interrupted writes and independently verify cleanup",
+      "status": "in_progress",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-t1",
+        "AC-04-t2",
+        "AC-04-t3",
+        "SCN-04-c1",
+        "SCN-04-t1"
+      ],
+      "completed": 0,
+      "total": 6
+    },
+    {
+      "id": "rollup",
+      "title": "Keep legacy regressions and all acceptance predicates visible",
+      "status": "in_progress",
+      "taskIds": [
+        "AC-05-c1",
+        "AC-05-c-wire",
+        "AC-05-t1",
+        "AC-05-t2",
+        "SCN-05-c1",
+        "SCN-05-t1"
+      ],
+      "completed": 2,
+      "total": 6
+    },
+    {
+      "id": "handoff",
+      "title": "Verify four-connector handoff without weakening core isolation",
+      "status": "in_progress",
+      "taskIds": [
+        "AC-06-c1",
+        "AC-06-c-wire",
+        "AC-06-t1",
+        "AC-06-t2",
+        "SCN-06-c1",
+        "SCN-06-t1"
+      ],
+      "completed": 0,
+      "total": 6
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Record automatic setup and consent actions in a durable fixture ledger",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Carried-forward status; not revalidated by this repair.",
+      "planStep": {
+        "id": "setup",
+        "title": "Prove setup without manual secrets or tool configuration"
+      },
+      "commits": [
+        "d0a7199"
+      ],
+      "started_at": "2026-10-25T22:24:18.168Z",
+      "finished_at": "2026-10-25T22:27:09.131Z",
+      "run_id": "orch:cf91efe8-a271-54ea-93a0-78b8142f35c7",
+      "attempt": 1,
+      "checkpoint_note": "Carried-forward status; not revalidated by this repair."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run controlled setup-ledger unit fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [],
+      "note": "Prior controlled status retained.",
+      "planStep": {
+        "id": "setup",
+        "title": "Prove setup without manual secrets or tool configuration"
+      },
+      "started_at": "2026-10-25T22:27:09.131Z",
+      "finished_at": "2026-10-25T22:27:09.131Z",
+      "run_id": "orch:cf91efe8-a271-54ea-93a0-78b8142f35c7",
+      "attempt": 1,
+      "checkpoint_note": "Prior controlled status retained."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run live browser and API setup with fresh and legacy users",
+      "status": "blocked",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c2",
+        "AC-01-c3",
+        "SCN-01-c3"
+      ],
+      "files": [],
+      "note": "Acceptance owner; not run.",
+      "planStep": {
+        "id": "setup",
+        "title": "Prove setup without manual secrets or tool configuration"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Acceptance owner; not run."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Connect setup scenario to the shared runner",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing setup selection retained.",
+      "planStep": {
+        "id": "setup",
+        "title": "Prove setup without manual secrets or tool configuration"
+      },
+      "commits": [
+        "aa899c6"
+      ],
+      "started_at": "2026-10-25T22:46:30.020Z",
+      "finished_at": "2026-10-25T22:52:03.496Z",
+      "run_id": "orch:cf91efe8-a271-54ea-93a0-78b8142f35c7",
+      "attempt": 1,
+      "checkpoint_note": "Existing setup selection retained."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run controlled setup scenario selection and missing-consent fixtures",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [],
+      "note": "Prior controlled status retained; no live consent implied.",
+      "planStep": {
+        "id": "setup",
+        "title": "Prove setup without manual secrets or tool configuration"
+      },
+      "started_at": "2026-10-25T22:52:03.496Z",
+      "finished_at": "2026-10-25T22:52:03.496Z",
+      "run_id": "orch:cf91efe8-a271-54ea-93a0-78b8142f35c7",
+      "attempt": 1,
+      "checkpoint_note": "Prior controlled status retained; no live consent implied."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Record separate client operations and independent provider readback",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Original request, transport, execution and receipt correlation preserved.",
+      "planStep": {
+        "id": "clients",
+        "title": "Prove every client read and write against provider effects"
+      },
+      "commits": [
+        "c76f30d",
+        "96aa200"
+      ],
+      "started_at": "2026-10-25T22:52:03.496Z",
+      "finished_at": "2026-10-25T23:01:40.014Z",
+      "run_id": "orch:cf91efe8-a271-54ea-93a0-78b8142f35c7",
+      "attempt": 1,
+      "checkpoint_note": "Original request, transport, execution and receipt correlation preserved."
+    },
+    {
+      "id": "AC-02-c-wire",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Wire full client matrix into protected runner selection",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing client-matrix wiring retained; remaining scenario integration stays open.",
+      "planStep": {
+        "id": "clients",
+        "title": "Prove every client read and write against provider effects"
+      },
+      "commits": [
+        "1cfddcb"
+      ],
+      "started_at": "2026-10-25T23:01:40.014Z",
+      "finished_at": "2026-10-25T23:09:22.501Z",
+      "run_id": "orch:cf91efe8-a271-54ea-93a0-78b8142f35c7",
+      "attempt": 1,
+      "checkpoint_note": "Existing client-matrix wiring retained; remaining scenario integration stays open."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run controlled per-client sentinel and provider-count fixtures",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "Prior controlled status retained; external provider responses were modeled.",
+      "planStep": {
+        "id": "clients",
+        "title": "Prove every client read and write against provider effects"
+      },
+      "commits": [
+        "5ca9fbf"
+      ],
+      "started_at": "2026-10-25T23:09:22.501Z",
+      "finished_at": "2026-10-25T23:11:42.437Z",
+      "run_id": "orch:cf91efe8-a271-54ea-93a0-78b8142f35c7",
+      "attempt": 1,
+      "checkpoint_note": "Prior controlled status retained; external provider responses were modeled."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Reject direct-adapter-only and single-client evidence",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "Prior controlled status retained.",
+      "planStep": {
+        "id": "clients",
+        "title": "Prove every client read and write against provider effects"
+      },
+      "commits": [
+        "8e76222"
+      ],
+      "started_at": "2026-10-25T23:11:42.437Z",
+      "finished_at": "2026-10-25T23:14:04.030Z",
+      "run_id": "orch:cf91efe8-a271-54ea-93a0-78b8142f35c7",
+      "attempt": 1,
+      "checkpoint_note": "Prior controlled status retained."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run live installed-client operation matrix and provider oracle",
+      "status": "blocked",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire",
+        "AC-02-c2",
+        "AC-02-c3",
+        "SCN-02-c2"
+      ],
+      "files": [],
+      "note": "Acceptance owner; not run. Cleanup consent and real provider response qualification remain unverified.",
+      "planStep": {
+        "id": "clients",
+        "title": "Prove every client read and write against provider effects"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Acceptance owner; not run. Cleanup consent and real provider response qualification remain unverified."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Connect isolated client and operation fixtures to scenario entrypoint",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing fixture lifecycle and original native authority preserved.",
+      "planStep": {
+        "id": "clients",
+        "title": "Prove every client read and write against provider effects"
+      },
+      "commits": [
+        "aff5039"
+      ],
+      "started_at": "2026-10-25T23:14:04.030Z",
+      "finished_at": "2026-10-25T23:18:33.459Z",
+      "run_id": "orch:cf91efe8-a271-54ea-93a0-78b8142f35c7",
+      "attempt": 1,
+      "checkpoint_note": "Existing fixture lifecycle and original native authority preserved."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run controlled two-client matrix and fixture-isolation tests",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [],
+      "note": "Prior controlled status retained.",
+      "planStep": {
+        "id": "clients",
+        "title": "Prove every client read and write against provider effects"
+      },
+      "started_at": "2026-10-25T23:18:33.459Z",
+      "finished_at": "2026-10-25T23:18:33.459Z",
+      "run_id": "orch:cf91efe8-a271-54ea-93a0-78b8142f35c7",
+      "attempt": 1,
+      "checkpoint_note": "Prior controlled status retained."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Assess denial, Identity refresh and catalogue/schema evidence separately",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing assessor retained; complete executable qualification remains unfinished.",
+      "planStep": {
+        "id": "authority",
+        "title": "Prove access isolation and Identity-managed recovery"
+      },
+      "commits": [
+        "4c758f7"
+      ],
+      "started_at": "2026-10-25T23:18:33.459Z",
+      "finished_at": "2026-10-25T23:23:35.455Z",
+      "run_id": "orch:cf91efe8-a271-54ea-93a0-78b8142f35c7",
+      "attempt": 1,
+      "checkpoint_note": "Existing assessor retained; complete executable qualification remains unfinished."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run controlled denial, expiry, provenance and cached-miss fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Prior controlled status retained.",
+      "planStep": {
+        "id": "authority",
+        "title": "Prove access isolation and Identity-managed recovery"
+      },
+      "started_at": "2026-10-25T23:23:35.455Z",
+      "finished_at": "2026-10-25T23:23:35.455Z",
+      "run_id": "orch:cf91efe8-a271-54ea-93a0-78b8142f35c7",
+      "attempt": 1,
+      "checkpoint_note": "Prior controlled status retained."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run live denial, refresh, disconnect and next-session discovery",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c2"
+      ],
+      "files": [],
+      "note": "Acceptance owner; not run.",
+      "planStep": {
+        "id": "authority",
+        "title": "Prove access isolation and Identity-managed recovery"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Acceptance owner; not run."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Connect authority and catalogue cases to per-client scenario",
+      "status": "in_progress",
+      "covers": [],
+      "files": [],
+      "note": "Existing integration retained. Expiry/refresh history and catalogue-transition observations remain unqualified.",
+      "planStep": {
+        "id": "authority",
+        "title": "Prove access isolation and Identity-managed recovery"
+      },
+      "started_at": "2026-10-26T07:00:42.326Z",
+      "finished_at": null,
+      "run_id": "cc9a2737-1ab7-55de-985c-d90cab6286e0",
+      "attempt": 2,
+      "checkpoint_note": "Existing integration retained. Expiry/refresh history and catalogue-transition observations remain unqualified."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run controlled two-user denial and missing-grant fixtures",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [],
+      "note": "Prior controlled status retained; no provider-live acceptance claimed.",
+      "planStep": {
+        "id": "authority",
+        "title": "Prove access isolation and Identity-managed recovery"
+      },
+      "started_at": "2026-10-26T06:14:49.712Z",
+      "finished_at": "2026-10-26T06:14:49.712Z",
+      "run_id": "cf0b25ed-aefb-5ddb-ba5f-d0eef0197f72",
+      "attempt": 1,
+      "checkpoint_note": "Prior controlled status retained; no provider-live acceptance claimed."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Persist uncertain operations and recover owned fixtures without duplicate effects",
+      "status": "in_progress",
+      "covers": [],
+      "files": [],
+      "note": "Existing encrypted recovery implementation retained; complete live recovery acceptance remains unfinished.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Recover interrupted writes and independently verify cleanup"
+      },
+      "started_at": "2026-10-26T07:00:42.326Z",
+      "finished_at": null,
+      "run_id": "cc9a2737-1ab7-55de-985c-d90cab6286e0",
+      "attempt": 2,
+      "checkpoint_note": "Existing encrypted recovery implementation retained; complete live recovery acceptance remains unfinished."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run controlled restart, duplicate-effect and independent-cleanup fixtures",
+      "status": "in_progress",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [],
+      "note": "Prior controlled status retained; complete recovery-scenario coverage remains unfinished.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Recover interrupted writes and independently verify cleanup"
+      },
+      "started_at": "2026-10-26T07:00:42.326Z",
+      "finished_at": null,
+      "run_id": "cc9a2737-1ab7-55de-985c-d90cab6286e0",
+      "attempt": 2,
+      "checkpoint_note": "Prior controlled status retained; complete recovery-scenario coverage remains unfinished."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Reject skipped denials, missing recovery and leftover fixtures",
+      "status": "open",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [],
+      "note": "Complete scenario-level qualification remains unfinished.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Recover interrupted writes and independently verify cleanup"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Complete scenario-level qualification remains unfinished."
+    },
+    {
+      "id": "AC-04-t3",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run live uncertain-write, interrupted-cleanup and provider-count oracle",
+      "status": "blocked",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [],
+      "note": "Acceptance owner; not run.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Recover interrupted writes and independently verify cleanup"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Acceptance owner; not run."
+    },
+    {
+      "id": "SCN-04-c1",
+      "kind": "code",
+      "criterion": "SCN-04",
+      "title": "Connect failed-first-repair and twice-recovered cleanup scenario",
+      "status": "open",
+      "covers": [],
+      "files": [],
+      "note": "Complete executable recovery scenario remains unfinished.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Recover interrupted writes and independently verify cleanup"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Complete executable recovery scenario remains unfinished."
+    },
+    {
+      "id": "SCN-04-t1",
+      "kind": "test",
+      "criterion": "SCN-04",
+      "title": "Run controlled injected-fault cleanup-resume fixtures",
+      "status": "open",
+      "covers": [
+        "SCN-04-c1"
+      ],
+      "files": [],
+      "note": "Full executable scenario coverage remains required.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Recover interrupted writes and independently verify cleanup"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Full executable scenario coverage remains required."
+    },
+    {
+      "id": "AC-05-c1",
+      "kind": "code",
+      "criterion": "AC-05",
+      "title": "Aggregate full matrix, legacy criteria and original stage predicates",
+      "status": "in_progress",
+      "covers": [],
+      "files": [],
+      "note": "Existing completion producer retained. Semantic-reader and workflow integration remain unfinished.",
+      "planStep": {
+        "id": "rollup",
+        "title": "Keep legacy regressions and all acceptance predicates visible"
+      },
+      "started_at": "2026-10-26T07:00:42.326Z",
+      "finished_at": null,
+      "run_id": "cc9a2737-1ab7-55de-985c-d90cab6286e0",
+      "attempt": 1,
+      "checkpoint_note": "Existing completion producer retained. Semantic-reader and workflow integration remain unfinished."
+    },
+    {
+      "id": "AC-05-c-wire",
+      "kind": "code",
+      "criterion": "AC-05",
+      "title": "Wire independent final reader to existing acceptance workflow",
+      "status": "in_progress",
+      "covers": [],
+      "files": [],
+      "note": "The protected regression manifest reaches independent summary reconstruction. Complete live-flow qualification remains unfinished.",
+      "planStep": {
+        "id": "rollup",
+        "title": "Keep legacy regressions and all acceptance predicates visible"
+      },
+      "started_at": "2026-10-26T08:07:35.782Z",
+      "finished_at": null,
+      "run_id": "cc9a2737-1ab7-55de-985c-d90cab6286e0",
+      "attempt": 1,
+      "checkpoint_note": "The protected regression manifest reaches independent summary reconstruction. Complete live-flow qualification remains unfinished."
+    },
+    {
+      "id": "AC-05-t1",
+      "kind": "test",
+      "criterion": "AC-05",
+      "title": "Run controlled final-reader revision and stage-predicate fixtures",
+      "status": "done",
+      "covers": [
+        "AC-05-c1",
+        "AC-05-c-wire"
+      ],
+      "files": [
+        "tests/e2e/tools/test_atlassian_completion_report.py",
+        "tests/e2e/tools/test_atlassian_flow_summary.py"
+      ],
+      "note": "Prior 57-test controlled result retained; not revalidated by this repair and not live acceptance.",
+      "planStep": {
+        "id": "rollup",
+        "title": "Keep legacy regressions and all acceptance predicates visible"
+      },
+      "started_at": "2026-10-26T01:12:34.002Z",
+      "finished_at": "2026-10-26T01:12:34.002Z",
+      "run_id": "cf0b25ed-aefb-5ddb-ba5f-d0eef0197f72",
+      "attempt": 1,
+      "checkpoint_note": "Prior 57-test controlled result retained; not revalidated by this repair and not live acceptance."
+    },
+    {
+      "id": "AC-05-t2",
+      "kind": "test",
+      "criterion": "AC-05",
+      "title": "Run live full-regression acceptance and predecessor assessment",
+      "status": "blocked",
+      "covers": [
+        "AC-05-c1",
+        "AC-05-c-wire"
+      ],
+      "files": [],
+      "note": "Epic integration lead; not run. Separate post-deployment acceptance task.",
+      "planStep": {
+        "id": "rollup",
+        "title": "Keep legacy regressions and all acceptance predicates visible"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Epic integration lead; not run. Separate post-deployment acceptance task."
+    },
+    {
+      "id": "SCN-05-c1",
+      "kind": "code",
+      "criterion": "SCN-05",
+      "title": "Connect regression rollup scenario with source and target revision checks",
+      "status": "in_progress",
+      "covers": [],
+      "files": [
+        "tests/e2e/tools/atlassian_regression_binding.py",
+        "tests/e2e/tools/atlassian_regression_scenario.py",
+        "tests/e2e/tools/runner.py"
+      ],
+      "note": "Prior repair retained. Original refresh/request-count predicates and full live qualification remain pending.",
+      "planStep": {
+        "id": "rollup",
+        "title": "Keep legacy regressions and all acceptance predicates visible"
+      },
+      "started_at": "2026-10-26T07:00:42.326Z",
+      "finished_at": null,
+      "run_id": "cc9a2737-1ab7-55de-985c-d90cab6286e0",
+      "attempt": 2,
+      "checkpoint_note": "Prior repair retained. Original refresh/request-count predicates and full live qualification remain pending."
+    },
+    {
+      "id": "SCN-05-t1",
+      "kind": "test",
+      "criterion": "SCN-05",
+      "title": "Reject stale revisions, skipped passes and missing predecessor rows",
+      "status": "done",
+      "covers": [
+        "SCN-05-c1"
+      ],
+      "files": [
+        "tests/e2e/tools/test_atlassian_regression_binding.py",
+        "tests/e2e/tools/test_atlassian_regression_scenario.py",
+        "tests/e2e/tools/test_legacy_live_bindings.py"
+      ],
+      "note": "Prior controlled regression results retained; no live acceptance claimed.",
+      "planStep": {
+        "id": "rollup",
+        "title": "Keep legacy regressions and all acceptance predicates visible"
+      },
+      "started_at": "2026-10-26T08:07:35.782Z",
+      "finished_at": "2026-10-26T08:07:35.782Z",
+      "run_id": "cc9a2737-1ab7-55de-985c-d90cab6286e0",
+      "attempt": 1,
+      "checkpoint_note": "Prior controlled regression results retained; no live acceptance claimed."
+    },
+    {
+      "id": "AC-06-c1",
+      "kind": "code",
+      "criterion": "AC-06",
+      "title": "Assess four connector routes, isolation and rollback parity",
+      "status": "in_progress",
+      "covers": [],
+      "files": [
+        "tests/e2e/tools/atlassian_release_scenario.py",
+        "tests/e2e/tools/test_atlassian_release_binding.py"
+      ],
+      "note": "Prior removal of false parity promotion retained. The transition-specific client/provider join remains pending.",
+      "planStep": {
+        "id": "handoff",
+        "title": "Verify four-connector handoff without weakening core isolation"
+      },
+      "started_at": "2026-10-26T08:07:35.782Z",
+      "finished_at": null,
+      "run_id": "cc9a2737-1ab7-55de-985c-d90cab6286e0",
+      "attempt": 1,
+      "checkpoint_note": "Prior removal of false parity promotion retained. The transition-specific client/provider join remains pending."
+    },
+    {
+      "id": "AC-06-c-wire",
+      "kind": "code",
+      "criterion": "AC-06",
+      "title": "Wire adapter-isolation checks into shared runner and reader",
+      "status": "open",
+      "covers": [],
+      "files": [],
+      "note": "Release binding, runner/reader integration and complete scenario qualification remain unfinished.",
+      "planStep": {
+        "id": "handoff",
+        "title": "Verify four-connector handoff without weakening core isolation"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Release binding, runner/reader integration and complete scenario qualification remain unfinished."
+    },
+    {
+      "id": "AC-06-t1",
+      "kind": "test",
+      "criterion": "AC-06",
+      "title": "Run controlled route/digest, denial, health and effect-count fixtures",
+      "status": "open",
+      "covers": [
+        "AC-06-c1",
+        "AC-06-c-wire"
+      ],
+      "files": [],
+      "note": "Complete scenario integration tests remain required; infrastructure observations alone cannot qualify AC-06.",
+      "planStep": {
+        "id": "handoff",
+        "title": "Verify four-connector handoff without weakening core isolation"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Complete scenario integration tests remain required; infrastructure observations alone cannot qualify AC-06."
+    },
+    {
+      "id": "AC-06-t2",
+      "kind": "test",
+      "criterion": "AC-06",
+      "title": "Run live all-connector handoff, pod outage and rollback oracle",
+      "status": "blocked",
+      "covers": [
+        "AC-06-c1",
+        "AC-06-c-wire"
+      ],
+      "files": [],
+      "note": "Acceptance owner; not run. Controlled outage recovery does not establish live provider/client acceptance.",
+      "planStep": {
+        "id": "handoff",
+        "title": "Verify four-connector handoff without weakening core isolation"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Acceptance owner; not run. Controlled outage recovery does not establish live provider/client acceptance."
+    },
+    {
+      "id": "SCN-06-c1",
+      "kind": "code",
+      "criterion": "SCN-06",
+      "title": "Connect coordinated handoff and rollback to scenario entrypoint",
+      "status": "in_progress",
+      "covers": [],
+      "files": [
+        "modules/tools/adapters/prepare_handoff.py",
+        "modules/tools/adapters/handoff_release.py",
+        "modules/tools/adapters/handoff_delivery.py",
+        "modules/tools/adapters/deploy.sh",
+        "modules/tools/adapters/README.md",
+        "modules/tools/platform/knowledge-edge/retained_handoff.py",
+        ".github/workflows/tools-platform-deploy.yml",
+        "platform/automation-infra/tools-handoff-preparation.tf",
+        "tests/e2e/tools/atlassian_release_scenario.py"
+      ],
+      "note": "Prior rollback repair retained. Fixed current-head CI transport mismatch: diagnostic readback uses the existing private S3 uploader, while the engine delivery receipt remains a GitHub artifact. The handoff allowlist is unchanged. Publication, required CI and full live qualification remain pending; broader task status is not promoted.",
+      "planStep": {
+        "id": "handoff",
+        "title": "Verify four-connector handoff without weakening core isolation"
+      },
+      "started_at": "2026-10-26T07:00:42.326Z",
+      "finished_at": null,
+      "run_id": "cc9a2737-1ab7-55de-985c-d90cab6286e0",
+      "attempt": 2,
+      "checkpoint_note": "Prior rollback repair retained. Fixed current-head CI transport mismatch: diagnostic readback uses the existing private S3 uploader, while the engine delivery receipt remains a GitHub artifact. The handoff allowlist is unchanged. Publication, required CI and full live qualification remain pending; broader task status is not promoted."
+    },
+    {
+      "id": "SCN-06-t1",
+      "kind": "test",
+      "criterion": "SCN-06",
+      "title": "Run controlled adapter-interruption and rollback-resume fixtures",
+      "status": "in_progress",
+      "covers": [
+        "SCN-06-c1"
+      ],
+      "files": [
+        "modules/tools/adapters/tests/test_prepare_handoff.py",
+        "modules/tools/adapters/tests/test_handoff_release.py",
+        "modules/tools/adapters/tests/test_handoff_delivery.py",
+        "modules/tools/adapters/tests/test_guard_release.py",
+        "tests/e2e/tools/test_atlassian_release_scenario.py",
+        "tests/e2e/tools/test_atlassian_release_binding.py",
+        "tests/e2e/tools/test_release_8068.py",
+        "modules/tools/platform/knowledge-edge/tests/private.tftest.hcl",
+        "modules/tools/platform/knowledge-edge/tests/network.tftest.hcl",
+        "platform/automation-infra/tests/tools_handoff_deployment.tftest.hcl",
+        "platform/infra/tests/tools_release_rbac.tftest.hcl",
+        ".github/scripts/tests/test_ci_evidence_s3.py",
+        ".github/scripts/tests/test_release_evidence_s3.py"
+      ],
+      "note": "Reproduced and repaired the obsolete rollback runbook assertion. The test now checks coordinated handoff/rollback and protected workflow gates. All 249 tests in the affected CI invocation pass with the Python test environment on PATH; targeted lint and diff checks pass. Prior outage, evidence-transport and Terraform results are retained, not rerun. Full live qualification remains unverified.",
+      "planStep": {
+        "id": "handoff",
+        "title": "Verify four-connector handoff without weakening core isolation"
+      },
+      "started_at": "2026-10-26T07:00:42.326Z",
+      "finished_at": null,
+      "run_id": "cc9a2737-1ab7-55de-985c-d90cab6286e0",
+      "attempt": 2,
+      "checkpoint_note": "Reproduced and repaired the obsolete rollback runbook assertion. The test now checks coordinated handoff/rollback and protected workflow gates. All 249 tests in the affected CI invocation pass with the Python test environment on PATH; targeted lint and diff checks pass. Prior outage, evidence-transport and Terraform results are retained, not rerun. Full live qualification remains unverified."
+    },
+    {
+      "id": "AC-01-c2",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Wire protected Atlassian OAuth configuration and secrets into gateway and recovery deployments",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Carried-forward status; deployed configuration was not checked.",
+      "planStep": {
+        "id": "setup",
+        "title": "Prove setup without manual secrets or tool configuration"
+      },
+      "commits": [
+        "c43e3ed"
+      ],
+      "started_at": "2026-10-25T22:27:09.131Z",
+      "finished_at": "2026-10-25T22:36:03.140Z",
+      "run_id": "orch:cf91efe8-a271-54ea-93a0-78b8142f35c7",
+      "attempt": 1,
+      "checkpoint_note": "Carried-forward status; deployed configuration was not checked."
+    },
+    {
+      "id": "AC-01-t3",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run deployment-template tests for protected setup and recovery configuration",
+      "status": "done",
+      "covers": [
+        "AC-01-c2"
+      ],
+      "files": [],
+      "note": "Prior controlled status retained.",
+      "planStep": {
+        "id": "setup",
+        "title": "Prove setup without manual secrets or tool configuration"
+      },
+      "started_at": "2026-10-25T22:36:03.140Z",
+      "finished_at": "2026-10-25T22:36:03.140Z",
+      "run_id": "orch:cf91efe8-a271-54ea-93a0-78b8142f35c7",
+      "attempt": 1,
+      "checkpoint_note": "Prior controlled status retained."
+    },
+    {
+      "id": "AC-01-c3",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Grant narrowly scoped Identity and secret access to gateway, adapter and recovery roles",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Carried-forward status; no live IAM qualification claimed.",
+      "planStep": {
+        "id": "setup",
+        "title": "Prove setup without manual secrets or tool configuration"
+      },
+      "commits": [
+        "4da8ff1",
+        "de3f2fa",
+        "8dc12fc"
+      ],
+      "started_at": "2026-10-25T22:36:03.140Z",
+      "finished_at": "2026-10-25T22:46:30.020Z",
+      "run_id": "orch:cf91efe8-a271-54ea-93a0-78b8142f35c7",
+      "attempt": 1,
+      "checkpoint_note": "Carried-forward status; no live IAM qualification claimed."
+    },
+    {
+      "id": "AC-01-t4",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run scoped IAM policy and role attachment tests",
+      "status": "done",
+      "covers": [
+        "AC-01-c3"
+      ],
+      "files": [],
+      "note": "Prior controlled status retained.",
+      "planStep": {
+        "id": "setup",
+        "title": "Prove setup without manual secrets or tool configuration"
+      },
+      "started_at": "2026-10-25T22:46:30.020Z",
+      "finished_at": "2026-10-25T22:46:30.020Z",
+      "run_id": "orch:cf91efe8-a271-54ea-93a0-78b8142f35c7",
+      "attempt": 1,
+      "checkpoint_note": "Prior controlled status retained."
+    },
+    {
+      "id": "SCN-01-c2",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Qualify real provider setup through the standalone Identity probe",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Carried-forward helper status only; production qualification remains unverified.",
+      "planStep": {
+        "id": "setup",
+        "title": "Prove setup without manual secrets or tool configuration"
+      },
+      "commits": [
+        "de76047"
+      ],
+      "started_at": "2026-10-25T23:31:28.094Z",
+      "finished_at": "2026-10-25T23:41:32.960Z",
+      "run_id": "orch:cf91efe8-a271-54ea-93a0-78b8142f35c7",
+      "attempt": 1,
+      "checkpoint_note": "Carried-forward helper status only; production qualification remains unverified."
+    },
+    {
+      "id": "SCN-01-t2",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run controlled probe-readiness and missing-provider evidence tests",
+      "status": "done",
+      "covers": [
+        "SCN-01-c2"
+      ],
+      "files": [],
+      "note": "Prior controlled status retained; not live provider evidence.",
+      "planStep": {
+        "id": "setup",
+        "title": "Prove setup without manual secrets or tool configuration"
+      },
+      "commits": [
+        "227b1c3"
+      ],
+      "started_at": "2026-10-25T23:41:32.960Z",
+      "finished_at": "2026-10-25T23:41:32.960Z",
+      "run_id": "orch:cf91efe8-a271-54ea-93a0-78b8142f35c7",
+      "attempt": 1,
+      "checkpoint_note": "Prior controlled status retained; not live provider evidence."
+    },
+    {
+      "id": "AC-02-c2",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Enable authenticated observation-mode schemas and approved write routes",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Carried-forward implementation retained; not deployed.",
+      "planStep": {
+        "id": "clients",
+        "title": "Prove every client read and write against provider effects"
+      },
+      "started_at": "2026-10-26T01:12:34.002Z",
+      "finished_at": "2026-10-26T01:12:34.002Z",
+      "run_id": "cf0b25ed-aefb-5ddb-ba5f-d0eef0197f72",
+      "attempt": 1,
+      "checkpoint_note": "Carried-forward implementation retained; not deployed."
+    },
+    {
+      "id": "AC-02-t4",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run adapter observation-mode and write-route configuration tests",
+      "status": "done",
+      "covers": [
+        "AC-02-c2"
+      ],
+      "files": [],
+      "note": "Prior controlled status retained.",
+      "planStep": {
+        "id": "clients",
+        "title": "Prove every client read and write against provider effects"
+      },
+      "started_at": "2026-10-26T01:12:34.002Z",
+      "finished_at": "2026-10-26T01:12:34.002Z",
+      "run_id": "cf0b25ed-aefb-5ddb-ba5f-d0eef0197f72",
+      "attempt": 1,
+      "checkpoint_note": "Prior controlled status retained."
+    },
+    {
+      "id": "AC-03-c2",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Produce tenant-bound policy observations from real configuration with refresh",
+      "status": "in_progress",
+      "covers": [],
+      "files": [],
+      "note": "Existing bound policy observation implementation preserved; no live qualification claimed.",
+      "planStep": {
+        "id": "authority",
+        "title": "Prove access isolation and Identity-managed recovery"
+      },
+      "started_at": "2026-10-26T07:00:42.326Z",
+      "finished_at": null,
+      "run_id": "cc9a2737-1ab7-55de-985c-d90cab6286e0",
+      "attempt": 2,
+      "checkpoint_note": "Existing bound policy observation implementation preserved; no live qualification claimed."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run tenant-policy provenance, expiry and refresh tests",
+      "status": "in_progress",
+      "covers": [
+        "AC-03-c2"
+      ],
+      "files": [],
+      "note": "Prior controlled status retained; broader completion remains unfinished.",
+      "planStep": {
+        "id": "authority",
+        "title": "Prove access isolation and Identity-managed recovery"
+      },
+      "started_at": "2026-10-26T07:00:42.326Z",
+      "finished_at": null,
+      "run_id": "cc9a2737-1ab7-55de-985c-d90cab6286e0",
+      "attempt": 2,
+      "checkpoint_note": "Prior controlled status retained; broader completion remains unfinished."
+    },
+    {
+      "id": "SCN-01-c3",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Ship a repository-owned live setup driver and independent observer using protected data-only configuration",
+      "status": "in_progress",
+      "covers": [],
+      "files": [],
+      "note": "Existing implementation preserved; broader completion status is not promoted.",
+      "planStep": {
+        "id": "setup",
+        "title": "Prove setup without manual secrets or tool configuration"
+      },
+      "commits": [
+        "0e054b5",
+        "3b5eb89",
+        "4b23ecb",
+        "f2a77b7",
+        "cc4596c",
+        "d09f32b",
+        "48e3cfa",
+        "b5acd9f"
+      ],
+      "started_at": "2026-10-26T07:00:42.326Z",
+      "finished_at": null,
+      "run_id": "cc9a2737-1ab7-55de-985c-d90cab6286e0",
+      "attempt": 3,
+      "checkpoint_note": "Existing implementation preserved; broader completion status is not promoted."
+    },
+    {
+      "id": "SCN-01-t3",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Test real setup/status/consent/cleanup API orchestration and missing-access handling",
+      "status": "in_progress",
+      "covers": [
+        "SCN-01-c3"
+      ],
+      "files": [],
+      "note": "Prior controlled status retained. Live setup and remote cleanup remain unverified.",
+      "planStep": {
+        "id": "setup",
+        "title": "Prove setup without manual secrets or tool configuration"
+      },
+      "commits": [
+        "dab502a",
+        "0f07b1b",
+        "66c075e",
+        "b604bec"
+      ],
+      "started_at": "2026-10-26T07:00:42.326Z",
+      "finished_at": null,
+      "run_id": "cc9a2737-1ab7-55de-985c-d90cab6286e0",
+      "attempt": 3,
+      "checkpoint_note": "Prior controlled status retained. Live setup and remote cleanup remain unverified."
+    },
+    {
+      "id": "AC-01-c4",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Preserve immutable gateway IAM description and document staged policy rollout",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing guidance preserved.",
+      "planStep": {
+        "id": "setup",
+        "title": "Prove setup without manual secrets or tool configuration"
+      },
+      "commits": [
+        "0151661"
+      ],
+      "started_at": "2026-10-25T23:01:40.014Z",
+      "finished_at": "2026-10-25T23:01:40.014Z",
+      "run_id": "orch:cf91efe8-a271-54ea-93a0-78b8142f35c7",
+      "attempt": 1,
+      "checkpoint_note": "Existing guidance preserved."
+    },
+    {
+      "id": "AC-01-t5",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Test unchanged policy description and retained OAuth grants",
+      "status": "done",
+      "covers": [
+        "AC-01-c4"
+      ],
+      "files": [],
+      "note": "Prior verified status retained.",
+      "planStep": {
+        "id": "setup",
+        "title": "Prove setup without manual secrets or tool configuration"
+      },
+      "started_at": "2026-10-25T23:01:40.014Z",
+      "finished_at": "2026-10-25T23:01:40.014Z",
+      "run_id": "orch:cf91efe8-a271-54ea-93a0-78b8142f35c7",
+      "attempt": 1,
+      "checkpoint_note": "Prior verified status retained."
+    },
+    {
+      "id": "AC-02-t5",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run controlled operation-ledger, predictable-sentinel and direct-readback fixtures",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "tests/cli/test_native_transport.py",
+        "tests/e2e/tools/test_atlassian_native_matrix.py"
+      ],
+      "note": "Prior verified status retained.",
+      "planStep": {
+        "id": "clients",
+        "title": "Prove every client read and write against provider effects"
+      },
+      "started_at": "2026-10-25T23:01:40.014Z",
+      "finished_at": "2026-10-25T23:01:40.014Z",
+      "run_id": "orch:cf91efe8-a271-54ea-93a0-78b8142f35c7",
+      "attempt": 1,
+      "checkpoint_note": "Prior verified status retained."
+    },
+    {
+      "id": "AC-02-c3",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Qualify a supported independent provider grant for the readback path",
+      "status": "in_progress",
+      "covers": [],
+      "files": [],
+      "note": "Existing owner-bound MCP grant implementation retained; no live grant qualification claimed.",
+      "planStep": {
+        "id": "clients",
+        "title": "Prove every client read and write against provider effects"
+      },
+      "started_at": "2026-10-26T07:00:42.326Z",
+      "finished_at": null,
+      "run_id": "cc9a2737-1ab7-55de-985c-d90cab6286e0",
+      "attempt": 2,
+      "checkpoint_note": "Existing owner-bound MCP grant implementation retained; no live grant qualification claimed."
+    },
+    {
+      "id": "AC-02-t6",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Test separately admitted provider scope and site authorization",
+      "status": "in_progress",
+      "covers": [
+        "AC-02-c3"
+      ],
+      "files": [
+        "tests/e2e/tools/test_atlassian_cleanup_binding.py",
+        "tests/e2e/tools/test_atlassian_fixture_lifecycle.py"
+      ],
+      "note": "Prior controlled status retained; live qualification remains pending.",
+      "planStep": {
+        "id": "clients",
+        "title": "Prove every client read and write against provider effects"
+      },
+      "started_at": "2026-10-26T07:00:42.326Z",
+      "finished_at": null,
+      "run_id": "cc9a2737-1ab7-55de-985c-d90cab6286e0",
+      "attempt": 2,
+      "checkpoint_note": "Prior controlled status retained; live qualification remains pending."
+    },
+    {
+      "id": "SCN-02-c2",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Count update, comment and transition effects with operation-specific provider oracles",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing mutation baselines and independent confirmation retained.",
+      "planStep": {
+        "id": "clients",
+        "title": "Prove every client read and write against provider effects"
+      },
+      "started_at": "2026-10-26T01:12:34.002Z",
+      "finished_at": "2026-10-26T01:12:34.002Z",
+      "run_id": "cf0b25ed-aefb-5ddb-ba5f-d0eef0197f72",
+      "attempt": 1,
+      "checkpoint_note": "Existing mutation baselines and independent confirmation retained."
+    },
+    {
+      "id": "SCN-02-t2",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Test per-operation mutation counts and fail-closed missing oracles",
+      "status": "done",
+      "covers": [
+        "SCN-02-c2"
+      ],
+      "files": [],
+      "note": "Prior controlled status retained.",
+      "planStep": {
+        "id": "clients",
+        "title": "Prove every client read and write against provider effects"
+      },
+      "started_at": "2026-10-26T01:12:34.002Z",
+      "finished_at": "2026-10-26T01:12:34.002Z",
+      "run_id": "cf0b25ed-aefb-5ddb-ba5f-d0eef0197f72",
+      "attempt": 1,
+      "checkpoint_note": "Prior controlled status retained."
+    },
+    {
+      "id": "AC-02-t7",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run controlled protected matrix selection, ledger-readback and missing-evidence fixtures",
+      "status": "done",
+      "covers": [
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "Prior controlled status retained; no live acceptance claimed.",
+      "planStep": {
+        "id": "clients",
+        "title": "Prove every client read and write against provider effects"
+      },
+      "started_at": "2026-10-25T23:09:22.501Z",
+      "finished_at": "2026-10-25T23:09:22.501Z",
+      "run_id": "orch:cf91efe8-a271-54ea-93a0-78b8142f35c7",
+      "attempt": 1,
+      "checkpoint_note": "Prior controlled status retained; no live acceptance claimed."
+    },
+    {
+      "id": "SCN-01-c4",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Review and adopt the operator-authored protected metadata bootstrap",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Previously adopted implementation retained.",
+      "planStep": {
+        "id": "setup",
+        "title": "Prove setup without manual secrets or tool configuration"
+      },
+      "commits": [
+        "a17c1b1"
+      ],
+      "started_at": "2026-10-25T23:23:35.455Z",
+      "finished_at": "2026-10-25T23:26:43.486Z",
+      "run_id": "orch:cf91efe8-a271-54ea-93a0-78b8142f35c7",
+      "attempt": 1,
+      "checkpoint_note": "Previously adopted implementation retained."
+    },
+    {
+      "id": "SCN-01-t4",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run protected metadata bootstrap unit and public-document checks",
+      "status": "done",
+      "covers": [
+        "SCN-01-c4"
+      ],
+      "files": [],
+      "note": "Prior bootstrap status retained. Current public-document scan checked 1,743 files with zero findings.",
+      "planStep": {
+        "id": "setup",
+        "title": "Prove setup without manual secrets or tool configuration"
+      },
+      "commits": [
+        "a6f3fb7"
+      ],
+      "started_at": "2026-10-25T23:26:43.486Z",
+      "finished_at": "2026-10-25T23:26:43.486Z",
+      "run_id": "orch:cf91efe8-a271-54ea-93a0-78b8142f35c7",
+      "attempt": 1,
+      "checkpoint_note": "Prior bootstrap status retained. Current public-document scan checked 1,743 files with zero findings."
+    },
+    {
+      "id": "SCN-01-c-wire",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Connect metadata bootstrap and retained Terraform pins to protected setup and infra apply",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing implementation retained.",
+      "planStep": {
+        "id": "setup",
+        "title": "Prove setup without manual secrets or tool configuration"
+      },
+      "commits": [
+        "baf9770"
+      ],
+      "started_at": "2026-10-25T23:26:43.486Z",
+      "finished_at": "2026-10-25T23:31:28.094Z",
+      "run_id": "orch:cf91efe8-a271-54ea-93a0-78b8142f35c7",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation retained."
+    },
+    {
+      "id": "SCN-01-t5",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Test protected bootstrap dispatch, pinned var-file consumption and restart-safe retention",
+      "status": "done",
+      "covers": [
+        "SCN-01-c-wire"
+      ],
+      "files": [],
+      "note": "Prior verified status retained.",
+      "planStep": {
+        "id": "setup",
+        "title": "Prove setup without manual secrets or tool configuration"
+      },
+      "commits": [
+        "f993dd4"
+      ],
+      "started_at": "2026-10-25T23:31:28.094Z",
+      "finished_at": "2026-10-25T23:31:28.094Z",
+      "run_id": "orch:cf91efe8-a271-54ea-93a0-78b8142f35c7",
+      "attempt": 1,
+      "checkpoint_note": "Prior verified status retained."
+    },
+    {
+      "id": "SCN-01-c5",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Derive the default gateway origin from reviewed target state without requiring a new deployment variable",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Carried-forward implementation preserved.",
+      "planStep": {
+        "id": "setup",
+        "title": "Prove setup without manual secrets or tool configuration"
+      },
+      "commits": [
+        "a741499"
+      ],
+      "started_at": "2026-10-25T23:35:00.563Z",
+      "finished_at": "2026-10-25T23:35:00.563Z",
+      "run_id": "orch:cf91efe8-a271-54ea-93a0-78b8142f35c7",
+      "attempt": 1,
+      "checkpoint_note": "Carried-forward implementation preserved."
+    },
+    {
+      "id": "SCN-01-t6",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Test state-derived first publication, custom override and invalid-origin refusal",
+      "status": "done",
+      "covers": [
+        "SCN-01-c5"
+      ],
+      "files": [],
+      "note": "Prior verified status retained; no infrastructure operation performed.",
+      "planStep": {
+        "id": "setup",
+        "title": "Prove setup without manual secrets or tool configuration"
+      },
+      "commits": [
+        "2373cd6"
+      ],
+      "started_at": "2026-10-25T23:35:00.563Z",
+      "finished_at": "2026-10-25T23:35:00.563Z",
+      "run_id": "orch:cf91efe8-a271-54ea-93a0-78b8142f35c7",
+      "attempt": 1,
+      "checkpoint_note": "Prior verified status retained; no infrastructure operation performed."
+    }
+  ]
+}

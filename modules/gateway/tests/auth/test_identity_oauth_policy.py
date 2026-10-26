@@ -29,7 +29,6 @@ def test_registration_allows_only_github_replacement_and_no_general_secret_acces
     from tests.infra.test_gateway_role_iam_budget import DEV, consolidated_documents
 
     documents = consolidated_documents(*DEV, everything_on=True)
-    policy = documents["identity"]
     additions = {
         row["Sid"]: row
         for document in documents.values()
@@ -54,7 +53,7 @@ def test_registration_allows_only_github_replacement_and_no_general_secret_acces
     assert additions["OauthAppGithubReplacement"]["Resource"][0].endswith("-github-user")
     assert additions["GithubAppSecretRotation"]["Action"] == ["secretsmanager:PutSecretValue"]
     assert additions["GithubAppSecretRotation"]["Resource"][0].endswith("/github-??????")
-    progress = next(row for row in policy["Statement"] if row["Sid"] == "SlackAppSetupProgress")
+    progress = next(row for document in documents.values() for row in document["Statement"] if row["Sid"] == "SlackAppSetupProgress")
     assert progress["Action"] == ["secretsmanager:PutSecretValue"]
     assert len(progress["Resource"]) == 1
     assert progress["Resource"][0].endswith("secret:adp/dev/connections/oauth/slack-??????")

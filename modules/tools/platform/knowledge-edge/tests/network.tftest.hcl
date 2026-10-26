@@ -16,6 +16,11 @@ mock_provider "aws" {
   }
 }
 mock_provider "random" {}
+mock_provider "external" {
+  mock_data "external" {
+    defaults = { result = { prepared = "false", document = "{}", api_policy = "{}", endpoint_policy = "{}", deployment_id = "", api_id = "" } }
+  }
+}
 
 override_data {
   target = data.aws_subnet.knowledge["subnet-00000000000000001"]
@@ -102,6 +107,26 @@ run "refuse_conflicting_endpoint_ownership" {
   command = plan
   variables { execute_api_vpc_endpoint_id = "vpce-00000000000000004" }
   expect_failures = [var.managed_network]
+}
+
+run "retain_prepared_endpoint_permissions_during_ordinary_apply" {
+  command = apply
+  override_data {
+    target = data.external.retained_handoff[0]
+    values = { result = {
+      prepared        = "true", api_id = "fixtureapi", deployment_id = "selected-baseline",
+      document        = "{\"swagger\":\"2.0\",\"paths\":{}}", api_policy = "{\"Version\":\"2012-10-17\",\"Statement\":[]}",
+      endpoint_policy = "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Sid\":\"ADPAdapterPreparedConnectors\",\"Effect\":\"Allow\",\"Action\":\"execute-api:Invoke\",\"Resource\":\"arn:aws:execute-api:us-east-1:123456789012:fixtureapi/dev/POST/internal/v1/tools/jira/mcp\"}]}"
+    } }
+  }
+  assert {
+    condition = (
+      aws_api_gateway_stage.knowledge[0].deployment_id == "selected-baseline" &&
+      aws_vpc_endpoint_policy.knowledge[0].policy == data.external.retained_handoff[0].result.endpoint_policy &&
+      !aws_vpc_endpoint.knowledge[0].private_dns_enabled
+    )
+    error_message = "An ordinary apply must preserve the observed connector endpoint permissions and selected baseline without shadowing public APIs."
+  }
 }
 
 run "refuse_duplicate_subnet" {

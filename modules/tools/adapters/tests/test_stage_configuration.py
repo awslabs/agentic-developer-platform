@@ -63,3 +63,52 @@ def test_stage_configuration_main_writes_private_config_once(tmp_path, monkeypat
     assert stat.S_IMODE(output.stat().st_mode) == 0o600
     with pytest.raises(FileExistsError):
         stage.main()
+
+
+@pytest.mark.parametrize("change", [None, "source", "image", "generation", "mode"])
+def test_existing_configure_command_uses_only_matching_observation_release(tmp_path, monkeypatch, change):
+    publication = tmp_path / "publication.json"
+    publication.write_text(json.dumps(release()))
+    observed = stage.configuration(
+        release(), source="a" * 40, group_generation="2", backend_generation="3"
+    ).model_dump()
+    observed["mode"] = "observation"
+    observed["observation"] = {
+        "core_authorize_url": "https://core.example/internal/v1/tool-adapters/authorize",
+        "core_role_arn": "arn:aws:iam::123456789012:role/core",
+        "assertion_key_arn": "arn:aws:kms:us-east-1:123456789012:key/12345678-1234-1234-1234-123456789012",
+        "edge_provenance_sha256": "c" * 64,
+        "identity_workload": "adp-dev-atlassian-mcp-oauth-user",
+        "identity_provider": "adp-dev-atlassian-mcp-user",
+        "config_revision": "d" * 64,
+        "subject_schema_sha256": "e" * 64,
+        "sites_schema_sha256": "f" * 64,
+    }
+    if change == "source":
+        observed["release"]["source_revision"] = "c" * 40
+    elif change == "image":
+        observed["release"]["image_digest"] = "sha256:" + "c" * 64
+    elif change == "generation":
+        observed["release"]["group_generation"] = 99
+    elif change == "mode":
+        observed["mode"], observed["observation"] = "foundation", None
+    supplied = tmp_path / "observation.json"
+    supplied.write_text(json.dumps(observed))
+    output = tmp_path / "configuration.json"
+    monkeypatch.syspath_prepend(str(SCRIPT.parent))
+    monkeypatch.setenv("ADP_SOURCE_REVISION", "a" * 40)
+    monkeypatch.setenv("ADP_TOOLS_ADAPTER_GROUP_GENERATION", "2")
+    monkeypatch.setenv("ADP_TOOLS_ADAPTER_BACKEND_GENERATION", "3")
+    monkeypatch.setenv("ADP_TOOLS_ADAPTER_OBSERVATION_FILE", str(supplied))
+    monkeypatch.setattr(
+        sys, "argv", ["stage_configuration.py", "--publication", str(publication), "--output", str(output)]
+    )
+    if change:
+        with pytest.raises(ValueError, match="release_mismatch"):
+            stage.main()
+        assert not output.exists()
+    else:
+        stage.main()
+        actual = json.loads(output.read_text())
+        assert actual["mode"] == "observation"
+        assert actual["observation"]["subject_schema_sha256"] == "e" * 64

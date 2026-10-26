@@ -73,7 +73,7 @@ export function disconnectOAuthConnection(provider: string): Promise<void> {
 }
 
 export interface AtlassianConnectionStatus {
-  status: 'ready' | 'setup_required' | 'policy_blocked' | 'unavailable';
+  status: 'ready' | 'consent_required' | 'setup_required' | 'policy_blocked' | 'unavailable';
   owner?: string | null;
   action?: string | null;
   connection?: {
@@ -102,8 +102,10 @@ export function startAtlassianConnection(capabilitySet: 'reads' | 'jira-writes' 
   });
 }
 
-export function completeAtlassianConnection(state: string, sessionUri: string): Promise<void> {
-  return apiClient.post(`${atlassianPath}/complete`, { state, session_uri: sessionUri });
+export function completeAtlassianConnection(state: string, sessionUri?: string, sessionSha256?: string): Promise<void> {
+  return sessionUri
+    ? apiClient.post(`${atlassianPath}/complete`, { state, session_uri: sessionUri })
+    : apiClient.post(`${atlassianPath}/complete-return`, { state, session_sha256: sessionSha256 });
 }
 
 export function selectAtlassianSite(connectionRevision: string, siteId: string): Promise<void> {

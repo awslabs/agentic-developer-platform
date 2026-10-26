@@ -154,14 +154,15 @@ def test_protected_evaluation_requires_private_bindings_and_no_token_for_readbac
     steps = workflow["jobs"]["evaluate"]["steps"]
     bound = next(step for step in steps if step.get("name") == "Bind the approved private release window")
     assert bound["if"] == ("inputs.scenario_filter == 'SCN-8068-04' || inputs.scenario_filter == 'repair' || "
-                           "startsWith(inputs.scenario_filter, 'SCN-8067-')")
+                           "startsWith(inputs.scenario_filter, 'SCN-8067-') || steps.scenario-selection.outputs.atlassian_clients == 'true'")
     assert "secrets.ADP_TOOLS_RELEASE_MANIFEST_JSON" in str(bound)
     assert "secrets.ADP_TOOLS_RELEASE_SELECTORS_JSON" in str(bound)
     assert "ADP_TOOLS_RELEASE_OBSERVER_MODULE" not in str(bound)
     token = next(step for step in steps if step.get("name") == "Import the protected test user's refresh session")
     assert token["if"] == ("inputs.scenario_filter != 'SCN-8068-04' && "
                            "inputs.scenario_filter != 'repair' && "
-                           "!startsWith(inputs.scenario_filter, 'SCN-8067-')")
+                           "!startsWith(inputs.scenario_filter, 'SCN-8067-') && "
+                           "steps.scenario-selection.outputs.atlassian != 'true'")
 
 
 def test_evaluation_receipt_rejects_local_or_incomplete_evidence(tmp_path):

@@ -88,9 +88,9 @@ async def authorize_observation(body, configuration):
     payload = AuthorizeRequest(
         schema_version="1.0",
         binding=body.binding,
-        purpose="connection_observe",
+        purpose=body.purpose,
         connector="atlassian",
-        operation="observe",
+        operation="policy_observe" if body.purpose == "policy_observe" else "observe",
         signed_assertion=body.signed_assertion,
         deadline_at_ms=body.deadline_at_ms,
     )
@@ -114,15 +114,16 @@ async def authorize_observation(body, configuration):
             raise ValueError("core refused observation")
         admission = Admission.model_validate(response.json())
         if (
-            admission.purpose != "connection_observe"
+            admission.purpose != payload.purpose
             or admission.binding != body.binding
             or admission.connector != "atlassian"
-            or admission.operation != "observe"
+            or admission.operation != payload.operation
             or admission.deadline_at_ms != body.deadline_at_ms
             or admission.identity.workload != settings.identity_workload
             or admission.identity.provider != settings.identity_provider
-            or admission.context.connection_id is not None
-            or admission.context.site_id is not None
+            or admission.context.connection_id != getattr(body, "connection_id", None)
+            or admission.context.binding_revision != getattr(body, "binding_revision", None)
+            or admission.context.site_id != getattr(body, "site_id", None)
             or admission.expires_at_ms <= int(time.time() * 1000)
         ):
             raise ValueError("core admission changed")

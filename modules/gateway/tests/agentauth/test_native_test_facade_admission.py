@@ -48,6 +48,8 @@ async def facade(all_in, monkeypatch, request):
         "request_id": str(uuid4()),
         "ttl_seconds": None,
     }
+    if old.TOOL.startswith("atlassian."):
+        call["arguments"] = {"cloudId": "site-one", "jql": "fixed approved snowman ☃"}
     if getattr(request, "param", None) == "owned":
         call["execution_id"] = str(uuid4())
     body = canonical(call).encode()

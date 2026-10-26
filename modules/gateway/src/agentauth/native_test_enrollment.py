@@ -600,11 +600,17 @@ class NativeTestEnrollment:
             raise AdmissionRefusedError("native_test_designation_refused")
 
     def _fixture_catalogue(self, approval):
+        from src.agentauth.native_test_atlassian_runtime import NativeAtlassianRuntime
         from src.agentauth.native_test_interpreter_runtime import NativeInterpreterRuntime
         from src.agentauth.native_test_knowledge_runtime import NativeKnowledgeRuntime
         from src.agentauth.native_test_stateless_runtime import NativeStatelessRuntime
 
-        if is_effect_approval(approval) and type(self._effect_runtime) in {NativeStatelessRuntime, NativeKnowledgeRuntime, NativeInterpreterRuntime}:
+        if is_effect_approval(approval) and type(self._effect_runtime) in {
+            NativeStatelessRuntime,
+            NativeKnowledgeRuntime,
+            NativeInterpreterRuntime,
+            NativeAtlassianRuntime,
+        }:
             self._effect_runtime.coverage()
             return self._effect_runtime.catalogue
         return None

@@ -7,6 +7,32 @@ mock_provider "aws" {
   }
 }
 mock_provider "random" {}
+mock_provider "external" {
+  mock_data "external" {
+    defaults = { result = { prepared = "false", document = "{}", api_policy = "{}", endpoint_policy = "{}", deployment_id = "", api_id = "" } }
+  }
+}
+
+run "retain_selected_connector_deployment_during_ordinary_apply" {
+  command = apply
+  variables { enabled = true }
+  override_data {
+    target = data.external.retained_handoff[0]
+    values = { result = {
+      prepared   = "true", api_id = "fixtureapi", deployment_id = "selected-adapter",
+      document   = "{\"swagger\":\"2.0\",\"paths\":{\"/internal/v1/tools/atlassian/mcp\":{}}}",
+      api_policy = "{\"Version\":\"2012-10-17\",\"Statement\":[]}", endpoint_policy = "{}"
+    } }
+  }
+  assert {
+    condition = (
+      aws_api_gateway_stage.knowledge[0].deployment_id == "selected-adapter" &&
+      contains(keys(jsondecode(aws_api_gateway_rest_api.knowledge[0].body).paths), "/internal/v1/tools/atlassian/mcp") &&
+      aws_api_gateway_rest_api_policy.knowledge[0].policy == data.external.retained_handoff[0].result.api_policy
+    )
+    error_message = "Ordinary Terraform apply must preserve independently read-back connector routes, policy and selected deployment."
+  }
+}
 
 variables {
   name_prefix                 = "fixture-adp"

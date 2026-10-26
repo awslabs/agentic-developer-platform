@@ -113,6 +113,7 @@ def documents(env, configuration, publication, observation, effective_inputs):
     require(
         inputs.get("environment") == environment
         and inputs.get("mode") in ({"release", "identity"} if identity_stage else {"release"})
+        and inputs.get("adapter_action", "foundation") == "foundation"
         and inputs.get("manual_source_revision", "") in {"", source},
         "workflow_inputs_mismatch",
     )

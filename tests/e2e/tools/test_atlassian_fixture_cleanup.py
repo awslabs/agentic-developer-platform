@@ -75,13 +75,12 @@ def test_uncertain_create_and_pending_journal_keep_run_incomplete(tmp_path):
     assert fixture.cleanup(provider, pending_operations=lambda operation: True)["status"] == "pending"
     provider.add(reserved, "issue-lost-response")
     assert ledger(private).cleanup(provider, pending_operations=lambda operation: True) == {
-        "status": "pending", "owned_absent": True}
-    assert provider.deletions == ["issue-lost-response"]
+        "status": "pending", "owned_absent": False}
+    assert provider.deletions == []
     assert ledger(private).state()["issue_ids"] == ["issue-lost-response"]
-    assert ledger(private).cleanup(provider, pending_operations=lambda operation: False)["status"] == "pending"
-    assert ledger(private).state()["cleanup_status"] == "pending"
-    with pytest.raises(ValueError, match="independent ownership"):
-        fixture.confirm_created(provider, "issue-lost-response")
+    fixture.confirm_created(provider, "issue-lost-response")
+    assert ledger(private).cleanup(provider, pending_operations=lambda operation: False)["status"] == "confirmed"
+    assert provider.deletions == ["issue-lost-response"]
 
 
 def test_foreign_owner_site_or_marker_refuses_cleanup_before_effect(tmp_path):
@@ -175,10 +174,41 @@ def test_cleanup_waits_for_every_journaled_fixture_mutation(tmp_path):
     fixture.track_operation("comment-operation")
     assert ledger(private).state()["operation_ids"] == ["operation-one", "comment-operation"]
     assert ledger(private).cleanup(provider, pending_operations=lambda operation: operation == "comment-operation") == {
-        "status": "pending", "owned_absent": True}
+        "status": "pending", "owned_absent": False}
+    assert provider.deletions == []
     assert ledger(private).state()["cleanup_status"] == "pending"
     assert ledger(private).cleanup(provider, pending_operations=lambda operation: False) == {
         "status": "confirmed", "owned_absent": True}
     assert provider.deletions == ["issue-owned"]
     with pytest.raises(ValueError, match="reservation"):
         fixture.track_operation("late-operation")
+
+
+def test_restarted_cleanup_rechecks_absence_instead_of_trusting_previous_confirmation(tmp_path):
+    private = tmp_path / "private"
+    private.mkdir(mode=0o700)
+    fixture = ledger(private)
+    reserved = fixture.reserve()
+    provider = ProviderFixture()
+    provider.add(reserved, "issue-owned")
+    fixture.confirm_created(provider, "issue-owned")
+    assert fixture.cleanup(provider, pending_operations=lambda operation: False)["status"] == "confirmed"
+    provider.add(reserved, "issue-late")
+    assert ledger(private).cleanup(provider, pending_operations=lambda operation: True) == {
+        "status": "pending", "owned_absent": False}
+    assert provider.deletions == ["issue-owned"]
+    assert ledger(private).cleanup(provider, pending_operations=lambda operation: False)["status"] == "confirmed"
+    assert provider.deletions == ["issue-owned", "issue-late"]
+
+
+def test_unavailable_operation_status_never_deletes_the_recovery_oracle(tmp_path):
+    private = tmp_path / "private"
+    private.mkdir(mode=0o700)
+    fixture = ledger(private)
+    reserved = fixture.reserve()
+    provider = ProviderFixture()
+    provider.add(reserved, "issue-owned")
+    fixture.confirm_created(provider, "issue-owned")
+    with pytest.raises(ValueError, match="status is unavailable"):
+        fixture.cleanup(provider, pending_operations=lambda operation: None)
+    assert provider.deletions == []

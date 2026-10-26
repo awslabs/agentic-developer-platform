@@ -26,6 +26,7 @@ from src.internal.tool_adapter_legacy import LEGACY_SCOPES, current_legacy_adapt
 from src.internal.tool_adapter_observation import canonical, observation_settings
 from src.shared.config import get_settings
 from src.shared.database import get_db
+from src.shared.identity.atlassian_readiness import verified_connection
 from src.shared.models.base import new_uuid
 from src.shared.models.organization import User
 from src.shared.models.vault import OAuthConnectionAttempt, OAuthConnectionBinding, OAuthToolReceipt, ToolAdapterActivation, UserCredential
@@ -53,6 +54,18 @@ class ToolAuthorization(BaseModel):
     purpose: Literal["tool_call"]
     connector: Literal["atlassian", "github", "slack", "jira"]
     operation: str = Field(min_length=1, max_length=512)
+    signed_assertion: str = Field(min_length=1, max_length=16384, repr=False)
+    deadline_at_ms: int
+
+
+class PolicyAuthorization(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    schema_version: Literal["1.0"]
+    binding: dict
+    purpose: Literal["policy_observe"]
+    connector: Literal["atlassian"]
+    operation: Literal["policy_observe"]
     signed_assertion: str = Field(min_length=1, max_length=16384, repr=False)
     deadline_at_ms: int
 
@@ -89,10 +102,14 @@ def decode(value):
 
 @router.post("/authorize", dependencies=[Depends(verify_internal_or_irsa)])
 async def authorize_observation(
-    body: Annotated[ObservationAuthorization | ToolAuthorization | ReconcileAuthorization, Body(discriminator="purpose")],
+    body: Annotated[ObservationAuthorization | ToolAuthorization | ReconcileAuthorization | PolicyAuthorization, Body(discriminator="purpose")],
     request: Request,
     db: AsyncSession = Depends(get_db),
 ):
+    if isinstance(body, PolicyAuthorization):
+        from src.internal.tool_adapter_policy import authorize_policy
+
+        return await authorize_policy(body, request, db)
     if isinstance(body, ToolAuthorization):
         return await authorize_tool(body, request, db)
     if isinstance(body, ReconcileAuthorization):
@@ -138,8 +155,6 @@ async def authorize_observation(
         raise HTTPException(403, detail={"error": "adapter_authority_required"}) from None
     if (
         service_tenant(request, claims["tenant_id"], "tools:adapter:observe") != claims["tenant_id"]
-        or body.connector == "atlassian"
-        and not get_settings().atlassian_identity_compatibility_verified
         or body.connector != "atlassian"
         and os.environ.get("ADP_TOOL_ADAPTER_LEGACY_ENABLED") != "true"
         or int(time.time() * 1000) >= body.deadline_at_ms
@@ -446,7 +461,10 @@ async def authorize_tool(
         )
         if valid.get("SignatureValid") is not True:
             raise ValueError("invalid signature")
-        if claims.get("run_id") is not None:
+        if claims.get("native_atlassian") is not None:
+            if body.connector != "atlassian" or claims.get("host_generation") is not None:
+                raise ValueError("unbound native adapter run")
+        elif claims.get("run_id") is not None:
             if (
                 not all(type(claims.get(field)) is str and claims[field] for field in ("run_id", "workload_id"))
                 or type(claims.get("run_expires_at")) is not int
@@ -462,7 +480,6 @@ async def authorize_tool(
         raise HTTPException(403, detail={"error": "adapter_authority_required"}) from None
     if (
         service_tenant(request, principal["tenant_id"], "tools:adapter:authorize") != principal["tenant_id"]
-        or (body.connector == "atlassian" and not get_settings().atlassian_identity_compatibility_verified)
         or (body.connector != "atlassian" and os.environ.get("ADP_TOOL_ADAPTER_LEGACY_ENABLED") != "true")
         or int(time.time() * 1000) >= body.deadline_at_ms
     ):
@@ -503,6 +520,18 @@ async def authorize_tool(
         site, site_scopes, workload = protected["site_id"], protected["scopes"], protected["workload"]
         identity_provider = protected["provider"]
         legacy = {key: protected[key] for key in ("provider_account_id", "observed_scopes", "resources_sha256", "app_id", "site_scopes")}
+    if claims.get("native_atlassian") is not None:
+        from src.agentauth.native_test_atlassian_dispatch import NativeAtlassianDispatch
+
+        try:
+            await NativeAtlassianDispatch.verify(
+                runtime=getattr(request.app.state, "native_test_runtime", None),
+                claims=claims,
+                operation=body.operation,
+                binding=binding,
+            )
+        except Exception:
+            raise HTTPException(403, detail={"error": "native_test_atlassian_dispatch_refused"}) from None
     issued = int(time.time() * 1000)
     if issued >= body.deadline_at_ms:
         raise HTTPException(403, detail={"error": "adapter_authority_required"})
@@ -531,7 +560,7 @@ async def authorize_tool(
                 "deadline_at_ms": body.deadline_at_ms,
                 **{
                     field: claims[field]
-                    for field in ("root_human_id", "run_id", "workload_id", "run_expires_at", "host_generation")
+                    for field in ("root_human_id", "run_id", "workload_id", "run_expires_at", "host_generation", "native_atlassian")
                     if field in claims
                 },
             },
@@ -610,6 +639,10 @@ async def _current_binding(db, *, tenant_id, owner_id, operation, expected_conne
         or expected_connection != {"id": credential.id, "revision": current.revision, "site_id": site}
     ):
         raise HTTPException(403, detail={"error": "connection_changed"})
+    if not await verified_connection(
+        db, credential=credential, binding=current, config_revision=getattr(get_settings(), "atlassian_metadata_sha256", None)
+    ):
+        raise HTTPException(403, detail={"error": "atlassian_compatibility_unverified"})
     return credential, current, site, site_scopes, workload
 
 
@@ -652,7 +685,7 @@ async def dispatch_tool(body: ToolDispatch, request: Request, db: AsyncSession =
         raise HTTPException(403, detail={"error": "adapter_dispatch_refused"})
     owner = await current_tools_human(db, principal)
     owner_id, tenant_id = owner.id, owner.org_id
-    if authority.get("run_id") is not None:
+    if authority.get("run_id") is not None and authority.get("native_atlassian") is None:
         try:
             await verify_host_run(authority)
         except Exception:
@@ -706,6 +739,21 @@ async def dispatch_tool(body: ToolDispatch, request: Request, db: AsyncSession =
             )
         ):
             raise HTTPException(403, detail={"error": "connection_changed"})
+    if authority.get("native_atlassian") is not None:
+        from src.agentauth.native_test_atlassian_dispatch import NativeAtlassianDispatch
+
+        if connector != "atlassian":
+            raise HTTPException(403, detail={"error": "native_test_atlassian_dispatch_refused"})
+        try:
+            native = await NativeAtlassianDispatch.verify(
+                runtime=getattr(request.app.state, "native_test_runtime", None),
+                claims=authority,
+                operation=authority["operation"],
+                binding=body.binding,
+            )
+            await asyncio.to_thread(native.claim, body.admission_id)
+        except Exception:
+            raise HTTPException(403, detail={"error": "native_test_atlassian_dispatch_refused"}) from None
     consumed = int(time.time() * 1000)
     if consumed >= authority["deadline_at_ms"] or consumed >= expires_at_ms:
         raise HTTPException(403, detail={"error": "adapter_dispatch_refused"})
@@ -778,8 +826,7 @@ async def publish_atlassian_reads(body: AtlassianReadCatalogue, request: Request
     try:
         tools = validate_tools(body.tools, namespace="atlassian")
         if (
-            not get_settings().atlassian_identity_compatibility_verified
-            or body.release != release
+            body.release != release
             or not re.fullmatch(r"[a-f0-9]{64}", expected)
             or {tool["name"] for tool in tools} != names
             or hashlib.sha256(catalogue_canonical(tools)).hexdigest() != expected

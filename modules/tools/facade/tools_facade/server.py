@@ -123,6 +123,14 @@ class Principal(BaseModel):
     root_human_id: str = Field(min_length=1)
 
 
+class NativeReceiptRead(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    tool: str = Field(pattern=r"^atlassian___[a-z_]+$")
+    request_id: UUID
+    execution_id: UUID
+    original_operation_id: UUID
+
+
 class Decision(BaseModel):
     model_config = ConfigDict(extra="forbid")
     schema_version: str = Field(pattern=r"^1\.0$")
@@ -143,6 +151,7 @@ class Decision(BaseModel):
     execution_deadline_at: int | None = None
     native_admission: NativeAdmission | None = Field(default=None, repr=False, exclude=True)
     native_cleanup: NativeCleanupAdmission | None = Field(default=None, repr=False, exclude=True)
+    native_receipt_read: NativeReceiptRead | None = Field(default=None, repr=False, exclude=True)
     _native_handoff: object = PrivateAttr(default=None)
     _knowledge_memory: dict | None = PrivateAttr(default=None)
     _atlassian_operation: dict | None = PrivateAttr(default=None)
@@ -179,7 +188,8 @@ class GatewayAuthorizer:
 
     async def recover(self, tool, headers, *, call=None, execution_id=None, request_id=None):
         payload = {"schema_version": "1.0", "action": "recover", "tool": tool}
-        if call is not None and tool == "code_interpreter___execute" and call.execution_id is not None:
+        if call is not None and (tool.startswith("atlassian___")
+                                 or tool == "code_interpreter___execute" and call.execution_id is not None):
             payload.update(call.model_dump(mode="json"))
         else:
             if call is not None:
@@ -421,6 +431,8 @@ class AgentCoreClient:
             native.before_sign(method, gateway_tool, arguments, decision)
             if method == "tools/call" and gateway_tool.startswith("knowledge___"):
                 claims["native_test"] = native.knowledge_binding()
+            if method == "tools/call" and gateway_tool.startswith("atlassian___"):
+                claims["native_atlassian"] = native.atlassian_binding()
             if method == "tools/call" and gateway_tool.startswith("code-interpreter___"):
                 claims["native_interpreter"] = native.interpreter_binding()
         kms = boto3.client("kms", region_name=region, config=Config(
@@ -1043,8 +1055,10 @@ def create_app(*, gateway=None, agentcore=None):
     async def recover(request, tool, body=None, *, execution_id=None, request_id=None):
         require_identity(request)
         native_requested = bool(request.headers.get("x-adp-native-test-capability"))
+        atlassian_receipt = body is not None and body.tool.startswith("atlassian___")
         if (native_requested != bool(request.headers.get("x-adp-native-test-operation"))
-                or native_requested and (body is None or body.tool != "code_interpreter___execute"
+                or native_requested and (body is None
+                    or not (body.tool == "code_interpreter___execute" or atlassian_receipt)
                     or not isinstance(authorizer, GatewayAuthorizer) or not isinstance(provider, AgentCoreClient))):
             raise HTTPException(403, "native recovery authority refused")
         try:
@@ -1054,8 +1068,17 @@ def create_app(*, gateway=None, agentcore=None):
             if native_requested and "native_status" in reply:
                 raise HTTPException(409, "original native recovery already attempted")
             decision = Decision.model_validate(reply)
-            if native_requested and (decision.native_admission is None or decision.native_cleanup is not None):
-                raise HTTPException(403, "native recovery authority refused")
+            if native_requested:
+                if atlassian_receipt:
+                    binding = decision.native_receipt_read
+                    if (binding is None or decision.native_admission is not None or decision.native_cleanup is not None
+                            or binding.tool != body.tool or binding.request_id != body.request_id
+                            or str(binding.original_operation_id) != request.headers.get("x-adp-native-test-operation")
+                            or body.execution_id is not None and binding.execution_id != body.execution_id):
+                        raise HTTPException(403, "native recovery authority refused")
+                elif (decision.native_admission is None or decision.native_cleanup is not None
+                      or decision.native_receipt_read is not None):
+                    raise HTTPException(403, "native recovery authority refused")
         except HTTPException:
             raise
         except (httpx.HTTPError, ValidationError, ValueError, KeyError) as exc:
@@ -1277,6 +1300,10 @@ def create_app(*, gateway=None, agentcore=None):
     @app.post("/agent/tools/operations/recover")
     async def operation_recover(body: ToolCall, request: Request):
         decision = await recover(request, body.tool, body)
+        if decision.native_receipt_read is not None:
+            operation = await asyncio.to_thread(executions.lookup, decision.native_receipt_read.execution_id,
+                                               body.request_id, body.tool, decision)
+            return executions.receipt(operation)
         operation = await asyncio.to_thread(executions.recover_request, body.request_id, body.tool,
             body.arguments, decision, body.ttl_seconds, body.execution_id)
         execution_id = UUID(operation["operation_execution_id"]["S"])

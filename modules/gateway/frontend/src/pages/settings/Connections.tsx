@@ -186,18 +186,25 @@ export default function Connections() {
     if (!consent || handledOAuthReturn.current) return;
     handledOAuthReturn.current = true;
     const pending = window.sessionStorage.getItem("oauth_connection_pending");
+    const returnedState = searchParams.get("atlassian_state");
+    const returnedSessionSha256 = searchParams.get("atlassian_session_sha256");
     window.sessionStorage.removeItem("oauth_connection_pending");
     setSearchParams({}, { replace: true });
-    if (consent !== "returned" || !pending) {
+    if (consent !== "returned" || (!pending && !returnedState)) {
       loadOauthCredentials().catch(() => {});
       loadAtlassianStatus();
       toast.error("Consent was cancelled or expired. The account was not connected.");
       return;
     }
-    let attempt: { state: string; session_uri: string; service: string; return_to?: string };
+    let attempt: { state: string; session_uri: string; service: string; return_to?: string; session_sha256?: string };
     try {
-      attempt = JSON.parse(pending);
-      if (!attempt.state || !attempt.session_uri || !attempt.service) throw new Error("Invalid session");
+      if (returnedState) {
+        if (!/^[A-Za-z0-9_-]{32,128}$/.test(returnedState) || !returnedSessionSha256 || !/^[0-9a-f]{64}$/.test(returnedSessionSha256)) throw new Error("Invalid session");
+        attempt = { state: returnedState, session_uri: '', service: 'atlassian-mcp', session_sha256: returnedSessionSha256 };
+      } else {
+        attempt = JSON.parse(pending!);
+        if (!attempt.state || !attempt.session_uri || !attempt.service) throw new Error("Invalid session");
+      }
     } catch {
       loadOauthCredentials().catch(() => {});
       loadAtlassianStatus();
@@ -206,7 +213,10 @@ export default function Connections() {
     }
     setOauthBusy(attempt.service);
     if (attempt.service === 'atlassian-mcp') {
-      completeAtlassianConnection(attempt.state, attempt.session_uri)
+      const completion = attempt.session_sha256
+        ? completeAtlassianConnection(attempt.state, undefined, attempt.session_sha256)
+        : completeAtlassianConnection(attempt.state, attempt.session_uri);
+      completion
         .then(loadAtlassianStatus)
         .then((status) => {
           if (!status?.connection) throw new Error('Connection not found after consent. Please refresh and try again.');
@@ -835,7 +845,7 @@ export default function Connections() {
           <div className="rounded-xl border border-gray-200 bg-white p-6 shadow-sm dark:border-gray-700 dark:bg-gray-900" aria-label="Atlassian — Jira & Confluence">
             <div className="flex items-center justify-between">
               <h3 className="font-semibold">Atlassian — Jira &amp; Confluence</h3>
-              <span role="status">{atlassianLoading ? 'Checking connection…' : atlassianStatus?.status === 'policy_blocked' ? 'Policy approval needed' : atlassianStatus?.status === 'setup_required' ? 'Admin setup needed' : atlassianStatus?.status !== 'ready' ? 'Unavailable' : !atlassianStatus.connection ? 'Not connected' : !atlassianStatus.connection.selected_site_id ? 'Choose a site' : 'Site selected'}</span>
+              <span role="status">{atlassianLoading ? 'Checking connection…' : atlassianStatus?.status === 'policy_blocked' ? 'Policy approval needed' : atlassianStatus?.status === 'setup_required' ? 'Admin setup needed' : atlassianStatus?.status === 'consent_required' ? 'Account verification needed' : atlassianStatus?.status !== 'ready' ? 'Unavailable' : !atlassianStatus.connection ? 'Not connected' : !atlassianStatus.connection.selected_site_id ? 'Choose a site' : 'Site selected'}</span>
             </div>
             {!atlassianLoading && atlassianStatus?.status !== 'ready' && <p className="mt-2 text-sm" role="alert">
               {isPlatformAdmin && atlassianStatus?.status === 'setup_required' && atlassianStatus.owner === 'platform_admin'
@@ -846,7 +856,7 @@ export default function Connections() {
             </p>}
             {isPlatformAdmin && atlassianStatus?.status === 'setup_required' && atlassianStatus.owner === 'platform_admin' && <button type="button" disabled={oauthBusy !== null} onClick={handleAtlassianPrepare} className="mt-2 rounded border px-3 py-1 text-sm disabled:opacity-50">Prepare Atlassian connection</button>}
             {!atlassianLoading && <button type="button" disabled={oauthBusy !== null} onClick={loadAtlassianStatus} className="mt-2 ml-2 underline disabled:opacity-50">Refresh Atlassian status</button>}
-            {!atlassianLoading && atlassianStatus?.status === 'ready' && <>
+            {!atlassianLoading && (atlassianStatus?.status === 'ready' || atlassianStatus?.status === 'consent_required') && <>
               {!atlassianStatus.connection && <p className="mt-2 text-sm">Connect using your Atlassian login and consent. No app credentials or MCP setup are needed.</p>}
               <button type="button" disabled={oauthBusy !== null} onClick={() => handleAtlassianConnect()} className="mt-2 ml-2 rounded border px-3 py-1 text-sm disabled:opacity-50">
                 {atlassianStatus.connection ? 'Reconnect Atlassian' : 'Connect Atlassian'}

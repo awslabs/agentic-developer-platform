@@ -246,6 +246,8 @@ aws s3 sync dist/ "s3://${BUCKET}/" --delete
 | `gateway-deploy.yml` | Push to main | ECR push → EKS rollout → S3 sync → CF invalidation |
 | `gateway-infra-apply.yml` | Dispatch on main with required `reviewed_source_sha` | Terraform apply with two-pass ALB wiring; the reviewed pin must equal the run and checkout commit |
 
+Atlassian MCP dynamic registration needs the reviewed gateway Terraform plan to include `aws_secretsmanager_secret_policy.atlassian_mcp_client` before the administrator runs the prepare API. Apply only through the existing manual gateway infrastructure workflow after review; the policy grants AgentCore Identity read access to that one Terraform-owned client secret, not to user tokens or other connectors. A passing Terraform test or Secrets Manager policy validation does not establish a live Identity secret read or OAuth compatibility. Verify those separately before enabling consent; do not turn on the compatibility gate from metadata pins alone.
+
 ## Local Development
 
 ```bash

@@ -40,6 +40,16 @@ on:
         description: 'Optional. Space-separated Terraform resource addresses to scope this run to (passed as -target to plan). Empty = full plan/apply (default). Use to publish a specific resource without dragging in unrelated pending drift, e.g. "aws_ssm_parameter.redis_iam_username[0] aws_ssm_parameter.redis_cache_name[0]". WARNING (#4932): a scoped run converges ONLY these addresses. Its "Plan: N to change" counts just the targeted subset, so a green scoped run does NOT prove main''s Terraform is live for any other module — the post-apply convergence guard cannot assert convergence and will say so in the summary.'
         required: false
         default: ''
+      publish_atlassian_mcp_plan:
+        description: 'After the Terraform secret containers exist, publish the protected provider plan and apply its pins. Requires a separate reviewed manual run.'
+        required: false
+        type: boolean
+        default: false
+      enable_atlassian_setup_observer_roles:
+        description: 'Opt in to two separately scoped GitHub OIDC setup-observer roles after reviewing the IAM plan. Retained from Terraform state on later runs.'
+        required: false
+        type: boolean
+        default: false
 
 concurrency:
   group: gateway-release-${{ inputs.environment || 'dev' }}
@@ -199,6 +209,20 @@ jobs:
           NATIVE_INPUTS="$RUNNER_TEMP/gateway-native-inputs.tfvars.json"
           terraform show -json | python3 ../../../platform/scripts/native_credential_inputs.py > "$NATIVE_INPUTS"
           echo "ADP_NATIVE_INPUTS=$NATIVE_INPUTS" >> "$GITHUB_ENV"
+
+      - name: Retain protected Atlassian MCP provider pins
+        working-directory: ${{ env.TF_WORKING_DIR }}
+        env:
+          GATEWAY_URL: ${{ vars.ADP_FOUNDATION_GATEWAY_URL }}
+          ENABLE_ATLASSIAN_SETUP_OBSERVER_ROLES: ${{ inputs.enable_atlassian_setup_observer_roles }}
+          PUBLISH_ATLASSIAN_MCP_PLAN: ${{ inputs.publish_atlassian_mcp_plan }}
+        run: |
+          set -euo pipefail
+          if [[ "$PUBLISH_ATLASSIAN_MCP_PLAN" == 'true' ]]; then
+            bash ../../../scripts/atlassian-mcp-gateway-pins.sh publish
+          else
+            bash ../../../scripts/atlassian-mcp-gateway-pins.sh reuse
+          fi
 
       - name: State fixups (import drift, clean stale jobs)
         working-directory: ${{ env.TF_WORKING_DIR }}
@@ -552,8 +576,11 @@ jobs:
             fi
           done
 
+          PIN_ARGS=()
+          if [[ -n "${ADP_ATLASSIAN_PINS:-}" ]]; then PIN_ARGS=(-var-file="$ADP_ATLASSIAN_PINS"); fi
           terraform plan -var-file="../../../${{ env.VAR_FILE }}" \
             -var-file="$ADP_NATIVE_INPUTS" \
+            "${PIN_ARGS[@]}" \
             "${TARGET_ARGS[@]}" \
             -out=tfplan -detailed-exitcode -no-color 2>&1 | tee /tmp/plan-output.txt || EXIT_CODE=$?
           echo "detailed_exitcode=$EXIT_CODE" >> "$GITHUB_OUTPUT"
@@ -684,8 +711,11 @@ jobs:
         run: |
           set -uo pipefail
           EXIT_CODE=0
+          PIN_ARGS=()
+          if [[ -n "${ADP_ATLASSIAN_PINS:-}" ]]; then PIN_ARGS=(-var-file="$ADP_ATLASSIAN_PINS"); fi
           terraform plan -var-file="../../../${{ env.VAR_FILE }}" \
             -var-file="$ADP_NATIVE_INPUTS" \
+            "${PIN_ARGS[@]}" \
             -detailed-exitcode -no-color 2>&1 | tee /tmp/converge-plan.txt || EXIT_CODE=$?
 
           # Residual resource addresses, for the summary. Terraform prints one

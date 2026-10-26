@@ -42,6 +42,11 @@ from tests.e2e.tools.governance_integration import governance_ac01, governance_a
 from tests.e2e.tools.oauth_integration import oauth_ac01, oauth_ac02, oauth_ac03, oauth_ac04
 from tests.e2e.tools.github_integration import github_ac01, github_ac02, github_ac03, github_ac04
 from tests.e2e.tools.jira_integration import jira_ac01, jira_ac02, jira_ac03, jira_ac04
+from tests.e2e.tools.atlassian_integration import live_connect, run_live_connect
+from tests.e2e.tools.atlassian_client_matrix import CLIENTS as ATLASSIAN_CLIENTS
+from tests.e2e.tools.atlassian_client_matrix import observe_cell as observe_atlassian_cell
+from tests.e2e.tools.atlassian_client_matrix import load_isolated_fixtures, validate_isolated_fixtures
+from tests.e2e.tools.atlassian_client_matrix import OPERATION_ORDER as ATLASSIAN_OPERATION_ORDER
 from tests.e2e.tools.slack_integration import slack_ac01, slack_ac02, slack_ac03, slack_ac04
 from tests.e2e.tools.release_observer import from_environment as release_observer_from_environment, private_json
 from tests.e2e.tools.scenarios import (
@@ -58,7 +63,7 @@ from tests.e2e.tools.scenarios import (
 
 REVISION = re.compile(r"[0-9a-f]{40}\Z")
 IMAGE = re.compile(r"[a-z0-9./-]+@sha256:[0-9a-f]{64}\Z")
-REPAIR_SCENARIO = re.compile(r"SCN-([1-9][0-9]*)-(0[1-4])\Z")
+REPAIR_SCENARIO = re.compile(r"SCN-([1-9][0-9]*)-(0[1-6])\Z")
 
 
 @dataclass(frozen=True)
@@ -132,6 +137,12 @@ SCENARIOS = tuple(
     Scenario("SCN-8077-02", ("AC-02",), "slack_ac02"),
     Scenario("SCN-8077-03", ("AC-03",), "slack_ac03"),
     Scenario("SCN-8077-04", ("AC-04",), "slack_ac04"),
+    Scenario("SCN-8454-01", ("AC-01",), "atlassian_setup"),
+    Scenario("SCN-8454-02", ("AC-02",), "atlassian_client_matrix"),
+    Scenario("SCN-8454-03", ("AC-03",), "atlassian_authority"),
+    Scenario("SCN-8454-04", ("AC-04",), "atlassian_recovery"),
+    Scenario("SCN-8454-05", ("AC-05",), "atlassian_regression"),
+    Scenario("SCN-8454-06", ("AC-06",), "atlassian_handoff"),
 )
 FIXTURES = {fixture.identifier: fixture for fixture in LIFECYCLE_FIXTURES}
 
@@ -139,11 +150,14 @@ FIXTURES = {fixture.identifier: fixture for fixture in LIFECYCLE_FIXTURES}
 def validate_scenarios(scenarios):
     identifiers = set()
     for case in scenarios:
+        repair = REPAIR_SCENARIO.fullmatch(case.identifier)
         if (not (re.fullmatch(r"SCN-TLS-[0-9]{4}", case.identifier) or REPAIR_SCENARIO.fullmatch(case.identifier))
+                or repair and int(repair[2]) > 4 and repair[1] != "8454"
                 or case.identifier in identifiers):
             raise ValueError("scenario IDs must be unique SCN-TLS-nnnn or SCN-<issue>-0n values")
         if not case.stories or len(set(case.stories)) != len(case.stories) or any(
-            not re.fullmatch(r"(?:TLS-(?:S|C|D)[0-9]{2}|AC-0[1-4])", story) for story in case.stories
+            not re.fullmatch(r"(?:TLS-(?:S|C|D)[0-9]{2}|AC-0[1-6])" if repair and repair[1] == "8454"
+                             else r"(?:TLS-(?:S|C|D)[0-9]{2}|AC-0[1-4])", story) for story in case.stories
         ):
             raise ValueError(f"{case.identifier}: at least one valid, unique story tag is required")
         identifiers.add(case.identifier)
@@ -194,6 +208,17 @@ def private_jira_bindings():
         return module.driver_factory, module.observer
     except (ImportError, AttributeError):
         return None, None
+
+
+def private_atlassian_setup_bindings(gateway_url, gateway_revision=None):
+    from tests.e2e.tools.atlassian_setup_live import GatewaySetupDriver, load_setup
+    from tests.e2e.tools.atlassian_setup_observer import IndependentSetupObserver
+
+    try:
+        fixture, config = load_setup(os.environ["ADP_TOOLS_ATLASSIAN_SETUP_FILE"], gateway_url=gateway_url)
+        return lambda: fixture, lambda _: GatewaySetupDriver(config), IndependentSetupObserver(config, gateway_revision=gateway_revision)
+    except (KeyError, OSError, TypeError, ValueError):
+        return None, None, None
 
 
 def private_release_bindings():
@@ -895,6 +920,7 @@ CLIENT_EVIDENCE_FIELDS = frozenset({
     "operation", "passed", "source_revision", "run_id", "run_attempt",
     "provider_observation", "assertion", "cleanup", "faults", "missing_fixture",
     "changed_digest", "timeout", "unconfirmed_cleanup",
+    "operation_id", "content_sha256", "effect_count", "execution", "provider_fixtures",
 })
 SECRET_TEXT = re.compile(r"(?i)(?:bearer\s+|authorization|password|secret|token|api[_-]?key|credential|https?://\S*@)")
 
@@ -973,7 +999,7 @@ def client_evidence_row(row, report):
 def write_results(directory, report):
     destination = Path(directory)
     destination.mkdir(parents=True, exist_ok=True)
-    published = {**report, "scenarios": [client_evidence_row(row, report) if row["scenario_id"].startswith("SCN-8067-")
+    published = {**report, "scenarios": [client_evidence_row(row, report) if row["scenario_id"].startswith("SCN-8067-") or row["scenario_id"] == "SCN-8454-02"
                                         else row for row in report["scenarios"]]}
     (destination / "evidence.json").write_text(json.dumps(published, indent=2, sort_keys=True) + "\n")
     suite = ElementTree.Element("testsuite", name="tools-live-evaluation",
@@ -1177,7 +1203,12 @@ def evaluate(pattern, output, gateway_url, gateway_revision, gateway_image, faca
              contract_fixture=None, pinned_client_factory=None, release_manifest=None, release_observer=None,
              release_source_revision=None, release_account=None, client_fixture=None,
              client_refresh_file=None, cell_filter=None, recovery_root=None, governance_fixture=None,
-             governance_observer=None):
+             governance_observer=None, atlassian_setup_fixture=None,
+             atlassian_setup_driver_factory=None, atlassian_setup_observer=None,
+             atlassian_operation_ledger=None, atlassian_provider_reader=None,
+             atlassian_client_fixtures=None, atlassian_native_plans=None, atlassian_recovery_handoff=None,
+             atlassian_regression_fixtures=None, atlassian_flow_binding=None, atlassian_authority_campaign=None,
+             atlassian_release_campaign=None, atlassian_context_factory=None):
     if not IMAGE.fullmatch(facade_image) or not IMAGE.fullmatch(gateway_image) or not REVISION.fullmatch(gateway_revision):
         raise ValueError("verified gateway and façade images and expected revision required")
     report = {"evidence_schema": "workflow-evaluation/v1", "schema_version": 1,
@@ -1188,11 +1219,17 @@ def evaluate(pattern, output, gateway_url, gateway_revision, gateway_image, faca
               "started_at": datetime.now(UTC).isoformat(), "scenarios": [],
               "harness_revision": os.environ.get("GITHUB_SHA"),
               "matrix_complete": cell_filter is None}
+    atlassian_native = None
     try:
         validate_scenarios(scenarios)
         try:
             selected = select_scenarios(pattern, scenarios)
             report["selected_scenario_ids"] = [case.identifier for case in selected]
+            required_atlassian = {f"SCN-8454-{number:02}" for number in range(1, 7)
+                                  if pattern == "repair" or fnmatch.fnmatchcase(f"SCN-8454-{number:02}", pattern)}
+            report["unregistered_scenarios"] = sorted(required_atlassian - {case.identifier for case in scenarios})
+            if report["unregistered_scenarios"]:
+                report["matrix_complete"] = False
             if cell_filter is not None:
                 report["live_attestation"] = False
             if live and any(case.action in {"release_ac01", "release_ac02", "release_ac03"} for case in selected):
@@ -1217,6 +1254,14 @@ def evaluate(pattern, output, gateway_url, gateway_revision, gateway_image, faca
             raise
         if cell_filter is not None and not any(case.action == "client_matrix" for case in selected):
             raise ValueError("cell filter requires the installed-client matrix")
+        if atlassian_client_fixtures is not None and any(case.action in {"atlassian_client_matrix", "atlassian_recovery"} for case in selected):
+            validate_isolated_fixtures(atlassian_client_fixtures)
+            if live and atlassian_native_plans is not None:
+                from tests.e2e.tools.atlassian_native_matrix import NativeMatrix
+
+                atlassian_native = NativeMatrix(atlassian_native_plans, atlassian_client_fixtures,
+                    gateway_url=gateway_url, gateway_revision=gateway_revision, client_factory=client_factory,
+                    lose_last_write_receipt=any(case.action == "atlassian_recovery" for case in selected))
         selected_cells = [(case, client_name, tool) for case in selected for client_name, tool in
                           ([(client_name, "install") for client_name in CLIENTS] if case.action == "client_install"
                            else [(client_name, operation) for client_name in CLIENTS for operation in OPERATIONS
@@ -1254,6 +1299,15 @@ def evaluate(pattern, output, gateway_url, gateway_revision, gateway_image, faca
                            else [(client_name, "slack") for client_name in CLIENTS] if case.action == "slack_ac04"
                            else [(client_name, "github") for client_name in CLIENTS] if case.action in {"oauth_ac04", "github_ac04"}
                            else [("cli", "gateway")] if case.action == "access_live"
+                           else [("operator", "setup")] if case.action == "atlassian_setup"
+                           else [(client_name, tool) for client_name in sorted(ATLASSIAN_CLIENTS)
+                                 for tool in ATLASSIAN_OPERATION_ORDER]
+                                if case.action == "atlassian_client_matrix"
+                           else [(client_name, "recovery") for client_name in sorted(ATLASSIAN_CLIENTS)]
+                                if case.action == "atlassian_recovery"
+                           else [("operator", "regression")] if case.action == "atlassian_regression"
+                           else [("operator", "authority")] if case.action == "atlassian_authority"
+                           else [("operator", "handoff")] if case.action == "atlassian_handoff"
                            else [("operator", "release")] if case.action in {"release_ac01", "release_ac02", "release_ac03", "release_ac04"}
                            else matrix_cells(case.identifier))]
         for case, client_name, tool in selected_cells:
@@ -1268,12 +1322,12 @@ def evaluate(pattern, output, gateway_url, gateway_revision, gateway_image, faca
                 row = report["scenarios"][-1]
                 row.update({"issue_number": int(match[1]), "local_scenario_id": "SCN-" + match[2]})
                 row["tags"].insert(1, "@story " + match[1])
-        release_only = all(case.action in {"release_ac01", "release_ac02", "release_ac03", "release_ac04"} for case in selected)
+        release_only = all(case.action in {"release_ac01", "release_ac02", "release_ac03", "release_ac04", "atlassian_setup"} for case in selected)
         governance_only = all(case.action.startswith("governance_ac") for case in selected)
-        client_only = all(case.action in {"client_install", "client_matrix", "client_faults", "client_evidence",
+        client_only = all(case.action in {"client_install", "client_matrix", "atlassian_setup", "atlassian_client_matrix", "atlassian_recovery", "atlassian_regression", "atlassian_authority", "atlassian_handoff", "client_faults", "client_evidence",
                                           "search_ac04", "interpreter_ac04", "governance_ac01",
                                           "governance_ac02", "governance_ac03", "governance_ac04"} for case in selected)
-        if not release_only and not governance_only:
+        if (not release_only and not governance_only) or (live and any(case.action == "atlassian_setup" for case in selected)):
             verify_gateway(gateway_url)
         reserved_cost_usd = 0
         estimated_all_in = Decimal("0")
@@ -1282,6 +1336,109 @@ def evaluate(pattern, output, gateway_url, gateway_revision, gateway_image, faca
                 if client is not None and client_name == "cli" and case.action != "contract_ac04":
                     row["client_version"] = client.version
                 try:
+                    if case.action == "atlassian_handoff":
+                        row.update(status="blocked", evidence_scope="deployed-target" if live else "repository-integration",
+                                   cleanup={"status": "pending"}, reason="Protected release observations and verified client/provider joins required")
+                        if atlassian_release_campaign is not None:
+                            row["observations"] = atlassian_release_campaign.collect()
+                        continue
+                    if case.action == "atlassian_authority":
+                        from tests.e2e.tools.atlassian_authority_scenario import collect_authority, qualify_authority
+
+                        row.update(status="blocked", evidence_scope="deployed-target" if live else "repository-integration",
+                                   cleanup={"status": "pending"}, reason="Protected native authority campaign required")
+                        if atlassian_authority_campaign is None:
+                            continue
+                        evidence = collect_authority(atlassian_authority_campaign)
+                        row["observations"] = evidence
+                        row["authority"] = qualify_authority(evidence, manifest=atlassian_authority_campaign.config)
+                        if row["authority"]["status"] == "pass":
+                            row.update(status="pass", cleanup={"status": "confirmed"}, reason="All original authority cases verified")
+                        else:
+                            row["reason"] = "Authority campaign retains unverified observations"
+                        continue
+                    if case.action == "atlassian_regression":
+                        from tests.e2e.tools.atlassian_regression_scenario import collect_regression, predecessor_gaps, qualify_regression
+
+                        row.update(status="blocked", evidence_scope="deployed-target" if live else "repository-integration",
+                                   cleanup={"status": "pending"}, reason="Protected legacy drivers and original release binding required")
+                        if atlassian_flow_binding is None:
+                            continue
+                        evidence = collect_regression(binding=atlassian_flow_binding, target=report["deployed_revisions"],
+                                                      fixtures=atlassian_regression_fixtures, live=live)
+                        row["observations"] = evidence
+                        row["predecessors"] = predecessor_gaps(evidence, binding=atlassian_flow_binding,
+                                                               target=report["deployed_revisions"], require_live=live)
+                        try:
+                            row["regression"] = qualify_regression(evidence, binding=atlassian_flow_binding,
+                                                                  target=report["deployed_revisions"], require_live=live)
+                        except ValueError:
+                            continue
+                        row.update(status="pass", cleanup={"status": "confirmed"},
+                                   reason="Original legacy client matrix verified; predecessor gaps remain explicit")
+                        continue
+                    if case.action == "atlassian_recovery":
+                        from tests.e2e.tools.atlassian_recovery_scenario import run_recovery
+
+                        row["evidence_scope"] = "deployed-target" if live else "repository-integration"
+                        if atlassian_native is None:
+                            row.update(status="blocked", reason="Original interrupted native fixtures are required")
+                        else:
+                            row.update(run_recovery(atlassian_native, client_name, handoff=atlassian_recovery_handoff))
+                            if row["status"] == "pass":
+                                for previous in report["scenarios"]:
+                                    if previous["scenario_id"] == "SCN-8454-02" and previous["client"] == client_name:
+                                        previous.update(atlassian_native.execute(client_name, previous["tool"]))
+                                if row["recovery"]["runner_loss"] != "persisted-runner-loss":
+                                    row.update(status="blocked", reason="Worker recovery verified; durable publication and fresh-root recovery are unverified")
+                        continue
+                    if case.action == "atlassian_client_matrix":
+                        row["evidence_scope"] = "deployed-target" if live else "repository-integration"
+                        if not live:
+                            report["live_attestation"] = False
+                        fixture = (atlassian_client_fixtures or {}).get(client_name)
+                        operation_ledger = fixture["ledger"] if fixture is not None else atlassian_operation_ledger
+                        provider_reader = fixture["reader"] if fixture is not None else atlassian_provider_reader
+                        if live:
+                            if atlassian_native is None:
+                                row["status"], row["reason"] = "blocked", "original native approvals and isolated client plans unavailable"
+                            else:
+                                row.update(atlassian_native.execute(client_name, tool))
+                        elif operation_ledger is None or provider_reader is None:
+                            row["status"] = "blocked"
+                            row["reason"] = "private operation ledger or independent provider reader unavailable"
+                        else:
+                            try:
+                                row["observations"] = observe_atlassian_cell(
+                                    operation_ledger, provider_reader,
+                                    client=client_name, tool=tool)
+                            except ValueError:
+                                row["status"] = "blocked"
+                                row["reason"] = "confirmed client operation or independent provider readback unavailable"
+                            else:
+                                row["status"] = "pass"
+                                row["reason"] = "controlled operation and direct provider readback match"
+                        continue
+                    if case.action == "atlassian_setup":
+                        row["evidence_scope"] = "deployed-target" if live else "repository-integration"
+                        row["cleanup"] = {"status": "not-started", "provider_termination": "not-started"}
+                        if not isinstance(atlassian_setup_fixture, dict) or set(atlassian_setup_fixture) != {"ledger", "policy_required"}:
+                            row["status"], row["reason"] = "blocked", "private setup fixture and policy role unavailable"
+                            continue
+                        if live:
+                            driver = atlassian_setup_driver_factory(case) if atlassian_setup_driver_factory else None
+                            if driver is None or atlassian_setup_observer is None:
+                                row["status"], row["reason"] = "blocked", "protected setup driver and independent observer unavailable"
+                                continue
+                            row["observations"] = run_live_connect(
+                                **atlassian_setup_fixture, driver=driver, observer=atlassian_setup_observer)
+                            row["cleanup"] = {"status": row["observations"]["cleanup"]}
+                        else:
+                            report["live_attestation"] = False
+                            row["observations"] = live_connect(**atlassian_setup_fixture)
+                        row["status"] = row["observations"]["status"]
+                        row["reason"] = ("independent setup and cleanup verified" if live else "controlled setup actions observed") if row["status"] == "pass" else "setup actions or cleanup remain unverified"
+                        continue
                     if case.action.startswith("governance_ac"):
                         row["evidence_scope"] = "deployed-target" if live else "repository-integration"
                         report["live_attestation"] = False
@@ -1907,12 +2064,37 @@ def evaluate(pattern, output, gateway_url, gateway_revision, gateway_image, faca
     except (ValueError, KeyError, TimeoutError, OSError) as exc:
         report["error"] = type(exc).__name__
     finally:
+        if atlassian_native is not None:
+            try:
+                for client_name in ATLASSIAN_CLIENTS:
+                    cleanup = atlassian_native.finalize(client_name)
+                    for row in report["scenarios"]:
+                        if row["scenario_id"] == "SCN-8454-02" and row["client"] == client_name:
+                            if row.get("cleanup", {}).get("execution") == "confirmed":
+                                row["cleanup"] = cleanup
+                            if row.get("cleanup", {}).get("status") != "confirmed":
+                                report["cleanup_incomplete"] = True
+                atlassian_native.close()
+            except (ValueError, OSError, TimeoutError):
+                report["cleanup_incomplete"] = True
         report["completed_at"] = datetime.now(UTC).isoformat()
-        if (report.get("error") or not report["matrix_complete"] or
+        if atlassian_flow_binding is not None and atlassian_release_campaign is not None:
+            from tests.e2e.tools.atlassian_flow_producer import finalize_handoff
+
+            try:
+                context = atlassian_context_factory() if atlassian_context_factory is not None else {}
+                context.update(release_manifest=atlassian_release_campaign.manifest,
+                               release_binding=atlassian_release_campaign.binding)
+                published = {**report, "scenarios": [client_evidence_row(row, report) if row["scenario_id"] == "SCN-8454-02"
+                                                     else row for row in report["scenarios"]]}
+                finalize_handoff(published, binding=atlassian_flow_binding, context=context)
+            except (KeyError, OSError, TypeError, ValueError):
+                report["error"] = "Independent release qualification unavailable"
+        if (report.get("error") or report.get("cleanup_incomplete") or not report["matrix_complete"] or
                 any(row["status"] != "pass" for row in report["scenarios"])):
             report["live_attestation"] = False
         write_results(output, report)
-    return report["matrix_complete"] and not report.get("error") and bool(report["scenarios"]) and all(
+    return report["matrix_complete"] and not report.get("error") and not report.get("cleanup_incomplete") and bool(report["scenarios"]) and all(
         row["status"] == "pass" for row in report["scenarios"])
 
 
@@ -1940,6 +2122,12 @@ def main(argv=None):
         parser.error("cell filter must identify one SCN-8067-02 client:operation cell")
     if not all((args.output, args.gateway_url, args.gateway_revision, args.gateway_image, args.facade_image)):
         parser.error("output, gateway URL, revision and image digests are required for a live run")
+    from tests.e2e.tools.atlassian_scenario_selection import selection_flags
+
+    try:
+        selected_flags = selection_flags(args.scenario_filter)
+    except ValueError as error:
+        parser.error(str(error))
     live = os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch" and os.environ.get("GITHUB_REF") == "refs/heads/main"
     access_driver_factory, access_observer = private_access_bindings() if live else (None, None)
     if live and args.scenario_filter == "SCN-8076-04":
@@ -1948,8 +2136,68 @@ def main(argv=None):
         connection_driver_factory, connection_observer = private_slack_bindings() if live and args.scenario_filter == "SCN-8077-04" else (None, None)
     release_manifest, release_observer = private_release_bindings() if live else (None, None)
     client_fixture = provider_observer = pinned_client_factory = None
+    atlassian_fixture = atlassian_driver_factory = atlassian_observer = None
+    atlassian_client_fixtures = atlassian_native_plans = None
+    atlassian_handoff = None
+    atlassian_authority_campaign = None
+    atlassian_release_campaign = None
+    atlassian_regression_fixtures = None
+    atlassian_flow_binding = None
+    if selected_flags["atlassian_clients"] and release_manifest is not None:
+        from tests.e2e.tools import atlassian_flow_summary
+
+        atlassian_flow_binding = {
+            "source_revision": os.environ.get("SOURCE_REVISION"), "definition_revision": os.environ.get("GITHUB_SHA"),
+            "run_id": os.environ.get("GITHUB_RUN_ID"), "run_attempt": os.environ.get("GITHUB_RUN_ATTEMPT"),
+            "release_sha256": hashlib.sha256(atlassian_flow_summary.canonical(release_manifest)).hexdigest(),
+        }
+    if live and selected_flags["atlassian_handoff"]:
+        from tests.e2e.tools.atlassian_release_binding import ReleaseCampaign
+
+        try:
+            atlassian_release_campaign = ReleaseCampaign(os.environ)
+        except (KeyError, OSError, TypeError, ValueError):
+            pass
+    if live and selected_flags["atlassian_regression"] and os.environ.get("ADP_TOOLS_ATLASSIAN_REGRESSION_FILE"):
+        from tests.e2e.tools.atlassian_regression_binding import LegacyCampaign
+
+        atlassian_regression_fixtures = LegacyCampaign(os.environ, client_factory=MCPClient)
+    if live and selected_flags["atlassian_recovery"]:
+        from tests.e2e.tools.atlassian_recovery_handoff import workflow_handoff
+
+        atlassian_handoff = workflow_handoff
+    if live and selected_flags["atlassian_authority"] and atlassian_flow_binding is not None:
+        from tests.e2e.tools.atlassian_authority_scenario import AuthorityCampaign
+
+        try:
+            atlassian_authority_campaign = AuthorityCampaign(
+                os.environ["ADP_TOOLS_ATLASSIAN_AUTHORITY_FILE"], binding=atlassian_flow_binding,
+                gateway_url=args.gateway_url, account=os.environ["EXPECTED_ACCOUNT"], region=os.environ["AWS_REGION"],
+                reader_role=os.environ["ADP_TOOLS_ATLASSIAN_ADAPTER_OBSERVER_ROLE_ARN"], client_factory=MCPClient,
+            )
+        except (KeyError, OSError, ValueError):
+            pass
+    if live and selected_flags["atlassian_native"]:
+        try:
+            atlassian_client_fixtures = load_isolated_fixtures(os.environ["ADP_TOOLS_ATLASSIAN_CLIENT_MANIFEST_FILE"])
+            if os.environ.get("ADP_TOOLS_ATLASSIAN_NATIVE_PLAN_FILE"):
+                from tests.e2e.tools.atlassian_native_matrix import load_native_plans
+
+                atlassian_native_plans = load_native_plans(os.environ["ADP_TOOLS_ATLASSIAN_NATIVE_PLAN_FILE"])
+        except (KeyError, OSError, ValueError):
+            pass
+    if live and selected_flags["atlassian_setup"]:
+        fixture_factory, atlassian_driver_factory, atlassian_observer = private_atlassian_setup_bindings(args.gateway_url, args.gateway_revision)
+        if fixture_factory is not None:
+            atlassian_fixture = fixture_factory()
     if live and args.scenario_filter == "SCN-8070-04":
         client_fixture, provider_observer, pinned_client_factory = private_interpreter_bindings()
+    atlassian_context_factory = None
+    if selected_flags["atlassian_handoff"]:
+        from tests.e2e.tools.atlassian_flow_producer import protected_context
+
+        atlassian_context_factory = lambda: protected_context(os.environ)
+
     passed = evaluate(args.scenario_filter, args.output, args.gateway_url, args.gateway_revision,
                       args.gateway_image, args.facade_image, command=["modules/gateway/cli/adp", "mcp"],
                       access_driver_factory=access_driver_factory, access_observer=access_observer, live=live,
@@ -1959,7 +2207,18 @@ def main(argv=None):
                       release_account=os.environ.get("EXPECTED_ACCOUNT"), client_fixture=client_fixture,
                       provider_observer=provider_observer, pinned_client_factory=pinned_client_factory,
                       client_refresh_file=os.environ.get("ADP_TOOLS_REFRESH_FILE"), cell_filter=args.cell_filter,
-                      recovery_root=os.environ.get("ADP_TOOLS_RECOVERY_ROOT"))
+                      recovery_root=os.environ.get("ADP_TOOLS_RECOVERY_ROOT"),
+                      atlassian_setup_fixture=atlassian_fixture,
+                      atlassian_setup_driver_factory=atlassian_driver_factory,
+                      atlassian_setup_observer=atlassian_observer,
+                      atlassian_client_fixtures=atlassian_client_fixtures,
+                      atlassian_native_plans=atlassian_native_plans,
+                      atlassian_recovery_handoff=atlassian_handoff,
+                      atlassian_authority_campaign=atlassian_authority_campaign,
+                      atlassian_release_campaign=atlassian_release_campaign,
+                      atlassian_regression_fixtures=atlassian_regression_fixtures,
+                      atlassian_context_factory=atlassian_context_factory,
+                      atlassian_flow_binding=atlassian_flow_binding)
     return 0 if passed else 1
 
 

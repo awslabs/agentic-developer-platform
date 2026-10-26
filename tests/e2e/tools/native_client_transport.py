@@ -1,6 +1,7 @@
 """Installed native clients using an already exchanged original native session."""
 
 import json
+import fcntl
 import os
 import re
 import select
@@ -9,6 +10,7 @@ import stat
 import subprocess
 import sys
 import time
+import tomllib
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -22,6 +24,7 @@ from tests.e2e.tools.installed_clients import (
     _signal_pidfd,
     digest,
     source_file,
+    stop_owned_proxies,
 )
 
 
@@ -32,10 +35,123 @@ class NativeClientLaunch:
     transport_file: str
     model: str
     command: tuple[str, ...]
+    configuration_sha256: str | None = None
+
+
+def configure_native_mcp(installed, environ, transport_file, *, client):
+    """Pass the original session explicitly across the client's MCP env filter.
+
+    Native clients may deliberately filter the parent environment before
+    launching an MCP subprocess. Use the installed configuration owner to add
+    the private reference to its existing isolated entry; never copy credentials
+    into client settings or replace an unowned entry.
+    """
+    home = Path(environ["HOME"])
+    path = home / (".claude.json" if client == "claude-code" else ".codex/config.toml")
+
+    def read_entry():
+        raw = private_file(path, 65536).decode()
+        config = json.loads(raw) if client == "claude-code" else tomllib.loads(raw)
+        field = "mcpServers" if client == "claude-code" else "mcp_servers"
+        return config[field]["adp-tools"]
+
+    entry = read_entry()
+    gateway = json.loads((Path(environ["BG_CONFIG_DIR"]) / "config.json").read_text())[
+        "gateway_url"
+    ]
+    expected = {
+        "command": str(installed),
+        "args": ["--deployment", "default", "mcp"],
+        "env": {
+            "BG_CONFIG_DIR": environ["BG_CONFIG_DIR"],
+            "ADP_DEPLOYMENT_ID": "default",
+            "ADP_DEPLOYMENT_URL": gateway,
+        },
+    }
+    resumed = {
+        **expected,
+        "env": {
+            **expected["env"],
+            "ADP_NATIVE_TEST_TRANSPORT_FILE": str(transport_file),
+        },
+    }
+    if entry == resumed:
+        return digest(json.dumps(entry, sort_keys=True, separators=(",", ":")).encode())
+    if entry != expected:
+        raise ValueError("native MCP entry differs from the isolated installed client")
+    entry = {
+        **entry,
+        "env": {**entry["env"], "ADP_NATIVE_TEST_TRANSPORT_FILE": str(transport_file)},
+    }
+    process = subprocess.run(
+        [
+            sys.executable,
+            str(installed.parent / "adp_mcp_config.py"),
+            "--client",
+            client,
+            "--config",
+            str(path),
+            "--state-dir",
+            str(home / ".adp/mcp-config"),
+            "--entry",
+            json.dumps(entry, sort_keys=True),
+        ],
+        env=environ,
+        cwd=home,
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        timeout=10,
+        check=False,
+    )
+    if process.returncode != 0 or read_entry() != entry:
+        raise ValueError("original native MCP configuration was not confirmed")
+    return digest(json.dumps(entry, sort_keys=True, separators=(",", ":")).encode())
 
 
 @contextmanager
 def native_client_transport(
+    installed, environ, session, transport_file, *, client, model
+):
+    installed, home, gateway = _verify_native_client(
+        installed, environ, session, transport_file, client=client, model=model
+    )
+    directory = home / ("native-model-" + client)
+    directory.mkdir(mode=0o700, exist_ok=True)
+    metadata = directory.lstat()
+    if (
+        not stat.S_ISDIR(metadata.st_mode)
+        or metadata.st_uid != os.getuid()
+        or metadata.st_mode & 0o077
+    ):
+        raise ValueError("Original native proxy directory is not private")
+    descriptor = os.open(
+        directory / "launch.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600
+    )
+    try:
+        metadata = os.fstat(descriptor)
+        if (
+            not stat.S_ISREG(metadata.st_mode)
+            or metadata.st_uid != os.getuid()
+            or metadata.st_mode & 0o077
+        ):
+            raise ValueError("Original native proxy lock is not private")
+        fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        with _native_client_transport(
+            installed,
+            environ,
+            session,
+            transport_file,
+            home=home,
+            gateway=gateway,
+            client=client,
+            model=model,
+        ) as launch:
+            yield launch
+    finally:
+        os.close(descriptor)
+
+
+def _verify_native_client(
     installed, environ, session, transport_file, *, client, model
 ):
     """Own one local proxy; never refresh or substitute the native fixture login."""
@@ -77,6 +193,7 @@ def native_client_transport(
         "adp_native_test.py",
         "adp_native_credential_handoff.py",
         "adp_deployments.py",
+        "adp_mcp_config.py",
         "bg-gateway-proxy.py",
     ):
         if digest((installed.parent / name).read_bytes()) != digest(
@@ -93,8 +210,14 @@ def native_client_transport(
         != gateway
     ):
         raise ValueError("native client installation targets another gateway")
+    return installed, home, gateway
+
+
+@contextmanager
+def _native_client_transport(
+    installed, environ, session, transport_file, *, home, gateway, client, model
+):
     directory = home / ("native-model-" + client)
-    directory.mkdir(mode=0o700)
     identity = directory / "proxy.json"
     env = {
         key: value
@@ -106,14 +229,35 @@ def native_client_transport(
         ADP_NATIVE_TEST_TRANSPORT_FILE=str(transport_file),
         CODEX_HOME=str(home / ".codex"),
     )
+    configuration_sha256 = configure_native_mcp(
+        installed, env, transport_file, client=client
+    )
+    if identity.exists() or identity.is_symlink():
+        private_file(identity, 16384)
+        stop_owned_proxies(
+            installed,
+            env,
+            gateway,
+            records=[identity],
+            deployment_id=session.reference.deployment_id,
+        )
+        identity.unlink(missing_ok=True)
     fd = os.open(
         directory / "proxy.private.log",
-        os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+        os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW,
         0o600,
     )
+    metadata = os.fstat(fd)
+    if (
+        not stat.S_ISREG(metadata.st_mode)
+        or metadata.st_uid != os.getuid()
+        or metadata.st_mode & 0o077
+    ):
+        os.close(fd)
+        raise ValueError("Original native proxy log is not private")
     process, pidfd = None, None
     try:
-        with os.fdopen(fd, "wb") as output:
+        with os.fdopen(fd, "ab") as output:
             process = subprocess.Popen(
                 [
                     sys.executable,
@@ -189,7 +333,12 @@ def native_client_transport(
                 )
             yield (
                 NativeClientLaunch(
-                    client, str(installed), str(transport_file), model, command
+                    client,
+                    str(installed),
+                    str(transport_file),
+                    model,
+                    command,
+                    configuration_sha256,
                 ),
                 env,
             )

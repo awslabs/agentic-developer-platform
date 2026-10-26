@@ -8,7 +8,14 @@ from tests.migrations.conftest_postgres import upgrade
 
 @pytest.mark.parametrize(
     "target_revision",
-    ["136_tool_adapter_activation", "137_platform_admin_grants", "138_product_source_snapshots", "139_merge_admin_sources"],
+    [
+        "136_tool_adapter_activation",
+        "137_platform_admin_grants",
+        "138_product_source_snapshots",
+        "139_merge_admin_sources",
+        "138_tool_adapter_transition",
+        "140_merge_adapter_sources",
+    ],
 )
 def test_adapter_activation_migration_is_additive_and_fenced_by_default(pg_url, target_revision):
     upgrade(pg_url, "135_mcp_identity_completion")
@@ -30,7 +37,10 @@ def test_adapter_activation_migration_is_additive_and_fenced_by_default(pg_url, 
             assert inspect(connection).has_table("tool_adapter_activations")
             assert connection.scalar(text("SELECT count(*) FROM tool_adapter_activations")) == 0
             columns = {column["name"] for column in inspect(connection).get_columns("tool_adapter_activations")}
-            assert columns == {"group", "status", "release"}
+            expected_columns = {"group", "status", "release"}
+            if target_revision in {"138_tool_adapter_transition", "140_merge_adapter_sources"}:
+                expected_columns.add("transition")
+            assert columns == expected_columns
             receipt_columns = {column["name"] for column in inspect(connection).get_columns("oauth_tool_receipts")}
             assert {"authorization", "consumed_at"} <= receipt_columns
             assert connection.scalar(text("SELECT count(*) FROM oauth_tool_receipts")) == 0
@@ -55,6 +65,8 @@ def test_adapter_activation_migration_is_additive_and_fenced_by_default(pg_url, 
         ("137_platform_admin_grants", "Retain adapter activation and group generation during rollback"),
         ("138_product_source_snapshots", "Retain Product source receipts through rollback and admission drain"),
         ("139_merge_admin_sources", "Retain Product source receipts through rollback and admission drain"),
+        ("138_tool_adapter_transition", "Retain the adapter transition and its rollback manifest"),
+        ("140_merge_adapter_sources", "Retain the adapter transition and its rollback manifest"),
     ],
 )
 def test_adapter_activation_downgrade_preserves_release_generation(pg_url, target_revision, barrier):

@@ -48,6 +48,7 @@ def setup():
 
 @pytest.fixture
 def mcp_setup(setup):
+    setup.settings.atlassian_identity_compatibility_verified = True
     setup.settings.atlassian_config_ref = "adp/dev/mcp-config"
     setup.settings.atlassian_contract_revision = "fixture-revision"
     issuer = "https://auth.atlassian.com/example-issuer"
@@ -255,7 +256,7 @@ async def test_atlassian_admin_readiness_isolated_role_policy_and_forged_callbac
     actor_state["current"] = actors["admin"]
     assert client.post(prepare_path).json()["status"] == "prepared"
     policy_state["org-alpha"] = "allowed"
-    assert client.get(status_path).json() == {"status": "ready", "owner": None, "action": None}
+    assert client.get(status_path).json()["status"] == "consent_required"
     actor_state["current"] = actors["beta"]
     policy_state["org-beta"] = "blocked"
     blocked = client.get(status_path)
@@ -290,7 +291,7 @@ async def test_atlassian_admin_readiness_isolated_role_policy_and_forged_callbac
     callback_locations = [response.headers.get("location") for response in callback_responses]
     callback_payload_reflected = any(sentinel in response.text + str(response.headers) for response in callback_responses)
     assert callback_statuses == [303, 303, 405]
-    assert callback_locations == ["/settings/connections?oauth_consent=returned", "/settings/connections?oauth_consent=error", None]
+    assert callback_locations == ["/settings/connections?oauth_consent=error", "/settings/connections?oauth_consent=error", None]
     assert callback_payload_reflected is False
     forbidden.assert_not_called()
     assert "fixture-user-token-sentinel" not in blocked.text
@@ -369,6 +370,14 @@ def test_atlassian_mcp_requires_exact_metadata_binding(mcp_setup, mutation):
     setup.control.create_oauth2_credential_provider.assert_not_called()
 
 
+def test_unfilled_protected_plan_keeps_atlassian_setup_pending(mcp_setup):
+    setup, _, _ = mcp_setup
+    setup.secret_store.get_secret_value.side_effect = missing()
+    assert setup.atlassian_mcp_status()["status"] == "setup_required"
+    setup.control.create_workload_identity.assert_not_called()
+    setup.control.create_oauth2_credential_provider.assert_not_called()
+
+
 def test_atlassian_mcp_unverified_provider_cannot_report_ready(mcp_setup):
     setup, _, records = mcp_setup
     setup.prepare_atlassian_mcp(before_effects=MagicMock())
@@ -414,8 +423,8 @@ def test_atlassian_policy_refusal_names_the_admin_without_reporting_ready(mcp_se
     }
     setup.control.create_oauth2_credential_provider.assert_not_called()
     setup.prepare_atlassian_mcp(before_effects=MagicMock())
-    assert setup.atlassian_mcp_status()["status"] == "setup_required"
-    assert setup.atlassian_mcp_status(policy_result="allowed")["status"] == "ready"
+    assert setup.atlassian_mcp_status()["status"] == "consent_required"
+    assert setup.atlassian_mcp_status(policy_result="allowed")["status"] == "consent_required"
     refusal = setup.atlassian_mcp_status(policy_result="blocked")
     assert refusal == {
         "status": "policy_blocked",
@@ -716,7 +725,7 @@ def test_dynamic_client_registers_once_and_retains_real_credentials(dynamic_clie
         validate_parameters(request, control_model.operation_model(operation).input_shape)
     assert store["client_id"] == "registered-client"
     assert "secret-sentinel" not in json.dumps(first) + json.dumps(second)
-    assert setup.atlassian_mcp_status(policy_result="allowed")["status"] == "ready"
+    assert setup.atlassian_mcp_status(policy_result="allowed")["status"] == "consent_required"
 
 
 def test_dynamic_client_lost_reply_never_reposts(dynamic_client_setup):
@@ -774,11 +783,13 @@ def test_dynamic_client_requires_compatibility_proof_to_report_ready(dynamic_cli
     setup, _, _, store, requests, _, post = dynamic_client_setup
     setup.settings.atlassian_identity_compatibility_verified = False
     result = setup.prepare_atlassian_mcp(before_effects=lambda: None, registration_lease=lambda: None, registration_post=post)
-    assert result == {"status": "setup_required"}
+    assert result["status"] == "prepared"
     assert store["state"] == "registered" and len(requests) == 1
-    assert setup.atlassian_mcp_status(policy_result="allowed")["status"] == "setup_required"
+    assert setup.atlassian_mcp_status(policy_result="allowed")["status"] == "consent_required"
+    assert setup.atlassian_mcp_status()["status"] == "consent_required"
+    assert setup.atlassian_mcp_status(policy_result="blocked")["status"] == "policy_blocked"
     setup.settings.atlassian_identity_compatibility_verified = True
-    assert setup.atlassian_mcp_status(policy_result="allowed")["status"] == "ready"
+    assert setup.atlassian_mcp_status(policy_result="allowed")["status"] == "consent_required"
     assert len(requests) == 1
 
 

@@ -2,13 +2,15 @@
 
 import hashlib
 import os
+import re
 import secrets
 from datetime import UTC, datetime, timedelta
 from typing import Literal
+from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import RedirectResponse
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
@@ -17,7 +19,9 @@ from src.auth.connections_routes import _human_caller, get_identity_client
 from src.auth.middleware import get_current_user_context
 from src.internal.github_oauth import credential_digest
 from src.internal.tool_adapter_observation import observe_connection
+from src.internal.tool_adapter_policy import PolicyProbe, observe_policy
 from src.shared.database import get_db
+from src.shared.identity.atlassian_readiness import observation_digest, verified_connection
 from src.shared.identity.oauth_grant_revocation import enqueue_revocation
 from src.shared.identity.oauth_setup import atlassian_mcp_config, get_oauth_setup
 from src.shared.identity.oauth_setup_store import read_tenant_policy_observation
@@ -65,6 +69,13 @@ class CompleteConsent(BaseModel):
     session_uri: str
 
 
+class BrowserConsent(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    state: str = Field(min_length=32, max_length=128, pattern=r"^[A-Za-z0-9_-]+$")
+    session_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
 class SelectSite(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
@@ -78,11 +89,20 @@ class DisconnectConsent(BaseModel):
     connection_revision: str | None = None
 
 
-async def _ready(db, caller, setup):
+@router.post("/policy/observe")
+async def observe_connection_policy(body: PolicyProbe, caller=Depends(get_current_user_context), db: AsyncSession = Depends(get_db)):
+    caller = await _human_caller(caller, db)
+    credential = await _connection(db, caller)
+    if credential is None:
+        raise HTTPException(403, detail={"error": "not_connected"})
+    return await observe_policy(caller=caller, body=body, connection_id=credential.id, db=db)
+
+
+async def _consent_plan(db, caller, setup):
     policy = await read_tenant_policy_observation(db, setup_key=SERVICE, tenant_id=caller.org_id, now=datetime.now(UTC))
     try:
         status = await run_in_threadpool(setup.atlassian_mcp_status, policy_result=policy)
-        if status.get("status") == "ready" and setup.settings.atlassian_identity_compatibility_verified is True:
+        if status.get("status") in {"ready", "consent_required"}:
             return atlassian_mcp_config(setup.settings, setup.secret_store)
     except Exception:
         pass
@@ -126,7 +146,7 @@ async def start_connection(
     identity=Depends(get_identity_client),
 ):
     caller = await _human_caller(caller, db)
-    plan = await _ready(db, caller, setup)
+    plan = await _consent_plan(db, caller, setup)
     await _lock_owner(db, caller)
     existing = await _connection(db, caller)
     previous = await db.get(OAuthConnectionBinding, existing.id) if existing else None
@@ -200,8 +220,69 @@ async def start_connection(
 
 @router.get("/return")
 async def consent_return(request: Request):
-    result = "error" if request.query_params.get("error") else "returned"
-    return RedirectResponse(f"/settings/connections?oauth_consent={result}", status_code=303)
+    state = request.query_params.get("state", "")
+    session = request.query_params.get("session_id", "")
+    query = {"oauth_consent": "error"}
+    if (
+        set(request.query_params) == {"state", "session_id"}
+        and all(len(request.query_params.getlist(key)) == 1 for key in ("state", "session_id"))
+        and re.fullmatch(r"[A-Za-z0-9_-]{32,128}", state)
+        and 0 < len(session) <= 2048
+        and not any(ord(character) < 32 or ord(character) == 127 for character in session)
+    ):
+        query = {"oauth_consent": "returned", "atlassian_state": state, "atlassian_session_sha256": hashlib.sha256(session.encode()).hexdigest()}
+    return RedirectResponse(f"/settings/connections?{urlencode(query)}", status_code=303, headers={"Referrer-Policy": "no-referrer"})
+
+
+@router.post("/complete-return", status_code=201)
+async def complete_browser_return(
+    body: BrowserConsent,
+    caller=Depends(get_current_user_context),
+    db: AsyncSession = Depends(get_db),
+    setup=Depends(get_oauth_setup),
+    identity=Depends(get_identity_client),
+):
+    caller = await _human_caller(caller, db)
+    attempt = await db.scalar(
+        select(OAuthConnectionAttempt).where(
+            OAuthConnectionAttempt.state_digest == hashlib.sha256(body.state.encode()).hexdigest(),
+            OAuthConnectionAttempt.org_id == caller.org_id,
+            OAuthConnectionAttempt.user_id == caller.user_id,
+            OAuthConnectionAttempt.provider == SERVICE,
+        )
+    )
+    if attempt is None or not secrets.compare_digest(hashlib.sha256(attempt.session_uri.encode()).hexdigest(), body.session_sha256):
+        raise HTTPException(403, detail={"error": "invalid_consent"})
+    return await complete_connection(CompleteConsent(state=body.state, session_uri=attempt.session_uri), caller, db, setup, identity)
+
+
+@router.get("/attempts/{attempt_id}")
+async def consent_attempt_status(attempt_id: str, caller=Depends(get_current_user_context), db: AsyncSession = Depends(get_db)):
+    caller = await _human_caller(caller, db)
+    attempt = await db.scalar(
+        select(OAuthConnectionAttempt).where(
+            OAuthConnectionAttempt.state_digest == attempt_id,
+            OAuthConnectionAttempt.org_id == caller.org_id,
+            OAuthConnectionAttempt.user_id == caller.user_id,
+            OAuthConnectionAttempt.provider == SERVICE,
+        )
+    )
+    if attempt is None:
+        raise HTTPException(404, detail={"error": "attempt_unavailable"})
+    if attempt.superseded_at is not None:
+        return {"status": "superseded"}
+    if attempt.consumed_at is not None:
+        completed = (attempt.connection_snapshot or {}).get("completed_connection")
+        credential = await _connection(db, caller)
+        binding = await db.get(OAuthConnectionBinding, credential.id) if credential else None
+        if not binding or completed != {"id": credential.id, "revision": binding.revision}:
+            return {"status": "changed"}
+        return {"status": "completed", **completed}
+    if attempt.expires_at.replace(tzinfo=UTC) <= datetime.now(UTC):
+        return {"status": "expired"}
+    if attempt.identity_completed_at is not None:
+        return {"status": "observing"}
+    return {"status": "pending"}
 
 
 @router.post("/complete", status_code=201)
@@ -213,7 +294,7 @@ async def complete_connection(
     identity=Depends(get_identity_client),
 ):
     caller = await _human_caller(caller, db)
-    plan = await _ready(db, caller, setup)
+    plan = await _consent_plan(db, caller, setup)
     await _lock_owner(db, caller)
     attempt = await db.scalar(
         select(OAuthConnectionAttempt)
@@ -356,6 +437,11 @@ async def complete_connection(
     else:
         db.add(binding)
     attempt.consumed_at = datetime.now(UTC)
+    attempt.connection_snapshot = {
+        **attempt.connection_snapshot,
+        "completed_connection": {"id": credential.id, "revision": binding.revision},
+        "provider_observation_sha256": observation_digest(binding),
+    }
     await db.commit()
     return {"id": credential.id, "revision": binding.revision, "service": SERVICE, "provider": "agentcore-identity"}
 
@@ -506,6 +592,15 @@ async def atlassian_mcp_status(
         status.pop("connection", None)
         credential = await _connection(db, caller)
         binding = await db.get(OAuthConnectionBinding, credential.id) if credential else None
+        if status.get("status") in {"ready", "consent_required"}:
+            verified = await verified_connection(
+                db, credential=credential, binding=binding, config_revision=getattr(setup.settings, "atlassian_metadata_sha256", None)
+            )
+            status = (
+                {"status": "ready", "owner": None, "action": None}
+                if verified
+                else {"status": "consent_required", "owner": "user", "action": "Connect with Atlassian to verify your account."}
+            )
         if (
             binding
             and binding.provider == SERVICE

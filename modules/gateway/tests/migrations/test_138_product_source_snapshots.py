@@ -17,7 +17,7 @@ def test_source_migrations_fit_version_column_and_extend_previous_head():
     config = Config(str(GATEWAY_ROOT / "alembic.ini"))
     config.set_main_option("script_location", str(GATEWAY_ROOT / "alembic"))
     scripts = ScriptDirectory.from_config(config)
-    assert scripts.get_heads() == ["139_merge_admin_sources"]
+    assert scripts.get_heads() == ["140_merge_adapter_sources"]
     revisions = list(scripts.iterate_revisions("138_product_source_snapshots", "136_tool_adapter_activation"))
     assert len(revisions) == 2
     assert all(len(revision.revision) <= 32 for revision in revisions)
@@ -27,7 +27,7 @@ def test_source_migrations_fit_version_column_and_extend_previous_head():
 
 def test_postgres_upgrade_and_refused_rollback_preserve_source_receipt(pg_url):
     upgrade(pg_url, "136_tool_adapter_activation")
-    upgrade(pg_url, "head")
+    upgrade(pg_url, "139_merge_admin_sources")
     engine = create_engine(pg_url)
     try:
         with engine.begin() as connection:

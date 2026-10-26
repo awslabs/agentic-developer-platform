@@ -39,6 +39,44 @@ KNOWLEDGE_READS = frozenset(
         "knowledge___secure",
     }
 )
+ATLASSIAN_CALLS = frozenset(
+    "atlassian___" + name
+    for name in (
+        "search_jira",
+        "get_jira_issue",
+        "search_confluence",
+        "get_confluence_page",
+        "create_jira_issue",
+        "update_jira_issue",
+        "comment_jira_issue",
+        "transition_jira_issue",
+    )
+)
+AUTHORITY_ARGUMENTS = frozenset(
+    {
+        "adp_assertion",
+        "request_id",
+        "execution_id",
+        "principal",
+        "user_id",
+        "tenant_id",
+        "owner_sub",
+        "run_id",
+        "workload_id",
+        "receipt_id",
+    }
+)
+
+
+def atlassian_call_permitted(tool, arguments):
+    """The fixed operation contract still binds every provider argument."""
+    return (
+        tool in ATLASSIAN_CALLS
+        and isinstance(arguments, dict)
+        and not AUTHORITY_ARGUMENTS.intersection(arguments)
+        and isinstance(arguments.get("cloudId"), str)
+        and 0 < len(arguments["cloudId"]) <= 128
+    )
 
 
 def knowledge_read_permitted(tool, arguments):
@@ -108,11 +146,15 @@ class NativeFacadeCall(BaseModel):
                 raise ValueError
             if call.ttl_seconds is not None and call.tool not in STATEFUL_STARTS:
                 raise ValueError
-            if call.tool not in SUPPORTED_CALLS and not knowledge_read_permitted(call.tool, call.arguments):
+            if (
+                call.tool not in SUPPORTED_CALLS
+                and not knowledge_read_permitted(call.tool, call.arguments)
+                and not atlassian_call_permitted(call.tool, call.arguments)
+            ):
                 # Closing uses the original bounded cleanup allowance, never a
                 # fresh ordinary effect authorization or fresh session identity.
                 raise ValueError
-            if call.tool in KNOWLEDGE_READS and call.execution_id is not None:
+            if call.tool in KNOWLEDGE_READS | ATLASSIAN_CALLS and call.execution_id is not None:
                 # Each bounded read owns its original execution. A caller may
                 # recover/close that execution, never extend it with new work.
                 raise ValueError

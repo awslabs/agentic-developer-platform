@@ -71,6 +71,37 @@ def transport(config, **kw):
     return native.NativeTransport(config[0], clock=kw.get("clock", lambda: 1000))
 
 
+def test_client_matrix_discovery_bound_is_finite(config):
+    path, value = config
+    value["max_discoveries"] = 9
+    path.write_text(json.dumps(value))
+    selected = transport(config)
+    for _ in range(9):
+        attempt = selected.begin(
+            "GET", value["reference"]["gateway_origin"] + "/api/agent/tools", None
+        )
+        attempt.complete(200, b'{"tools": []}')
+    with pytest.raises(native.NativeTransportError):
+        selected.begin(
+            "GET", value["reference"]["gateway_origin"] + "/api/agent/tools", None
+        )
+    value["max_discoveries"] = 10
+    path.write_text(json.dumps(value))
+    with pytest.raises(native.NativeTransportError):
+        transport(config)
+
+
+def test_finalized_matrix_cannot_start_another_native_call(config):
+    selected = transport(config)
+    (config[0].parent / "native-finalized.json").write_text("{}")
+    with pytest.raises(native.NativeTransportError, match="finalized"):
+        call(selected)
+    with pytest.raises(native.NativeTransportError, match="finalized"):
+        selected.begin(
+            "GET", selected.reference["gateway_origin"] + "/api/agent/tools", None
+        )
+
+
 def call(t, **changes):
     payload = {
         "tool": "knowledge___search",
@@ -140,6 +171,443 @@ def test_lost_response_blocks_fresh_ids_and_survives_process_restart(config):
     )
 
 
+@pytest.mark.parametrize("tool", sorted(native.CALLS - native.READS))
+def test_atlassian_uses_exact_approved_arguments_and_retains_unknown_barrier(
+    config, tool
+):
+    path, value = config
+    arguments = {"cloudId": "owned-site", "summary": "private snowman ☃"}
+    value["calls"] = [
+        {"tool": tool, "arguments_sha256": native.digest(arguments), "max_requests": 1}
+    ]
+    path.write_text(json.dumps(value))
+    t = transport(config)
+    with pytest.raises(native.NativeTransportError):
+        call(t, tool=tool, arguments={**arguments, "cloudId": "another-site"})
+    first = call(t, tool=tool, arguments=arguments)
+    assert (
+        json.loads((t.directory / "attempts.json").read_text())["attempts"][0][
+            "operation_id"
+        ]
+        == first.entry["operation_id"]
+    )
+    with pytest.raises(native.NativeTransportError):
+        call(transport(config), tool=tool, arguments=arguments)
+
+
+def test_atlassian_receipt_recovery_uses_original_header_and_finite_read_budget(config):
+    path, value = config
+    tool, arguments = (
+        "atlassian___create_jira_issue",
+        {"cloudId": "owned-site", "summary": "sentinel"},
+    )
+    value["calls"] = [
+        {"tool": tool, "arguments_sha256": native.digest(arguments), "max_requests": 1}
+    ]
+    path.write_text(json.dumps(value))
+    first = call(transport(config), tool=tool, arguments=arguments, execution_id=None)
+    response = confirmed(first)
+    restarted = transport(config, clock=lambda: 1301)
+    url = value["reference"]["gateway_origin"] + "/api/agent/tools/operations/recover"
+    for changed in ("request_id", "arguments", "tool"):
+        payload = {
+            **first.payload,
+            changed: str(uuid4())
+            if changed == "request_id"
+            else {}
+            if changed == "arguments"
+            else "knowledge___search",
+        }
+        with pytest.raises(native.NativeTransportError):
+            restarted.begin("POST", url, native.canonical(payload))
+    lookup = restarted.begin("POST", url, first.body)
+    assert lookup.headers[native.OPERATION_HEADER] == first.entry["operation_id"]
+    assert lookup.entry["operation_id"] != first.entry["operation_id"]
+    lookup.complete(200, response)
+    with restarted.journal() as journal:
+        original = journal["attempts"][0]
+        assert original["status"] == "response_recovered"
+        assert original["recovered_by"] == lookup.entry["operation_id"]
+        assert original["receipt"]["receipt_id"] == json.loads(response)["receipt_id"]
+    second = restarted.begin("POST", url, first.body)
+    second.complete(200, response)
+    with pytest.raises(native.NativeTransportError):
+        restarted.begin("POST", url, first.body)
+    with pytest.raises(native.NativeTransportError):
+        call(restarted, tool=tool, arguments=arguments, execution_id=None)
+
+
+def recovered_after_interrupted_receipt_read(config, *, unrelated=None):
+    path, value = config
+    tools = (
+        "atlassian___create_jira_issue",
+        "atlassian___get_jira_issue",
+        "atlassian___search_jira",
+    )
+    arguments = (
+        {"cloudId": "owned-site", "summary": "sentinel"},
+        {"cloudId": "owned-site", "issueIdOrKey": "10001"},
+        {"cloudId": "owned-site", "jql": "id = 10001"},
+    )
+    value["calls"] = [
+        {"tool": tool, "arguments_sha256": native.digest(args), "max_requests": 1}
+        for tool, args in zip(tools, arguments)
+    ]
+    path.write_text(json.dumps(value))
+    first = call(
+        transport(config), tool=tools[0], arguments=arguments[0], execution_id=None
+    )
+    response = confirmed(first)
+    url = value["reference"]["gateway_origin"] + "/api/agent/tools/operations/recover"
+    if unrelated is not None:
+        first.complete(200, response)
+        if unrelated == "model":
+            first.transport.begin(
+                "POST",
+                value["reference"]["gateway_origin"] + "/api/openai/v1/responses",
+                native.canonical(
+                    {"model": "offline-model", "input": "original unfinished request"}
+                ),
+            )
+        elif unrelated == "close":
+            first.transport.begin(
+                "POST",
+                value["reference"]["gateway_origin"]
+                + "/api/agent/tools/executions/"
+                + json.loads(response)["execution_id"]
+                + "/close?tool="
+                + tools[0],
+                None,
+            )
+        else:
+            other = call(
+                first.transport,
+                tool=tools[1],
+                arguments=arguments[1],
+                execution_id=None,
+            )
+            if unrelated == "foreign-receipt":
+                other.complete(200, confirmed(other))
+                first.transport.begin("POST", url, other.body)
+    first.transport.begin("POST", url, first.body)
+    restarted = transport(config)
+    lookup = restarted.begin("POST", url, first.body)
+    lookup.complete(200, response)
+    return restarted, first, lookup, tools[2], arguments[2]
+
+
+def test_interrupted_receipt_read_recovers_then_admits_a_distinct_cell(config):
+    restarted, first, lookup, tool, arguments = (
+        recovered_after_interrupted_receipt_read(config)
+    )
+    with restarted.journal() as journal:
+        original, unanswered, successful = journal["attempts"]
+        assert original["status"] == "response_recovered"
+        assert (
+            original["recovered_by"]
+            == successful["operation_id"]
+            == lookup.entry["operation_id"]
+        )
+        assert unanswered["status"] == "attempted"
+        assert "receipt" not in unanswered and "response_sha256" not in unanswered
+    next_cell = call(restarted, tool=tool, arguments=arguments, execution_id=None)
+    assert next_cell.entry["operation_id"] != first.entry["operation_id"]
+    with pytest.raises(native.NativeTransportError):
+        restarted.begin(
+            "POST",
+            restarted.reference["gateway_origin"] + "/api/agent/tools/call",
+            first.body,
+        )
+
+
+@pytest.mark.parametrize("unrelated", ["model", "call", "close", "foreign-receipt"])
+def test_interrupted_receipt_read_does_not_clear_unrelated_uncertainty(
+    config, unrelated
+):
+    restarted, _, _, tool, arguments = recovered_after_interrupted_receipt_read(
+        config, unrelated=unrelated
+    )
+    with pytest.raises(native.NativeTransportError, match="unresolved"):
+        call(restarted, tool=tool, arguments=arguments, execution_id=None)
+
+
+@pytest.mark.parametrize(
+    "changed", ["recovered_by", "receipt", "response_sha256", "response_value_sha256"]
+)
+def test_interrupted_receipt_barrier_requires_exact_successful_link(config, changed):
+    restarted, _, _, tool, arguments = recovered_after_interrupted_receipt_read(config)
+    with restarted.journal() as journal:
+        journal["attempts"][0][changed] = "mismatched"
+    with pytest.raises(native.NativeTransportError, match="unresolved"):
+        call(restarted, tool=tool, arguments=arguments, execution_id=None)
+
+
+def jira_dependency_plan(config, tool):
+    path, value = config
+    create_arguments = {"cloudId": "owned-site", "summary": "generated sentinel"}
+    template = {
+        "cloudId": "owned-site",
+        "maxResults": 1,
+        **(
+            {"jql": 'id = "' + native.JIRA_CREATED_ID + '"'}
+            if tool == "atlassian___search_jira"
+            else {"issueIdOrKey": native.JIRA_CREATED_ID}
+        ),
+    }
+    value["calls"] = [
+        {
+            "tool": "atlassian___create_jira_issue",
+            "arguments_sha256": native.digest(create_arguments),
+            "max_requests": 1,
+        },
+        {
+            "tool": tool,
+            "arguments_sha256": native.digest(template),
+            "max_requests": 1,
+            "jira_dependency": {
+                "create_arguments_sha256": native.digest(create_arguments),
+                "arguments": template,
+            },
+        },
+    ]
+    path.write_text(json.dumps(value))
+    return create_arguments, template
+
+
+@pytest.mark.parametrize("tool", sorted(native.JIRA_DEPENDENTS))
+@pytest.mark.parametrize("recover", [False, True])
+def test_generated_jira_dependency_retains_original_plan_and_limits(
+    config, tool, recover
+):
+    create_arguments, template = jira_dependency_plan(config, tool)
+    before = config[0].read_bytes()
+    selected = transport(config)
+    arguments = native.jira_arguments(tool, template, "10001")
+    with pytest.raises(native.NativeTransportError, match="outside"):
+        call(selected, tool=tool, arguments=arguments, execution_id=None)
+    first = call(
+        selected,
+        tool="atlassian___create_jira_issue",
+        arguments=create_arguments,
+        execution_id=None,
+    )
+    response = native.canonical(
+        {
+            **json.loads(confirmed(first)),
+            "result": {"structuredContent": {"id": "10001"}},
+        }
+    )
+    if recover:
+        url = (
+            selected.reference["gateway_origin"] + "/api/agent/tools/operations/recover"
+        )
+        selected.begin("POST", url, first.body)
+        selected = transport(config)
+        lookup = selected.begin("POST", url, first.body)
+        lookup.complete(200, response)
+        with pytest.raises(native.NativeTransportError):
+            selected.begin("POST", url, first.body)
+    else:
+        first.complete(200, response)
+    for changed in (
+        {**arguments, "cloudId": "foreign"},
+        native.jira_arguments(tool, template, "10002"),
+        {**arguments, "extra": "not approved"},
+        {**arguments, "maxResults": True},
+    ):
+        with pytest.raises(native.NativeTransportError, match="outside"):
+            call(selected, tool=tool, arguments=changed, execution_id=None)
+    with pytest.raises(native.NativeTransportError, match="horizon"):
+        call(
+            transport(config, clock=lambda: 1290),
+            tool=tool,
+            arguments=arguments,
+            execution_id=None,
+        )
+    dependent = call(selected, tool=tool, arguments=arguments, execution_id=None)
+    dependent.complete(200, confirmed(dependent))
+    with pytest.raises(native.NativeTransportError):
+        call(selected, tool=tool, arguments=arguments, execution_id=None)
+    assert config[0].read_bytes() == before
+    with selected.journal() as journal:
+        assert journal["binding_sha256"] == selected.binding
+        assert (
+            len([entry for entry in journal["attempts"] if entry["kind"] == "call"])
+            == 2
+        )
+        assert journal["attempts"][0]["jira_created"] == {
+            "site_id": "owned-site",
+            "provider_id": "10001",
+        }
+
+
+@pytest.mark.parametrize(
+    "change", ["parent", "template", "site-slot", "replay", "tool"]
+)
+def test_generated_dependency_rejects_changed_contract(config, change):
+    jira_dependency_plan(config, "atlassian___get_jira_issue")
+    path, value = config
+    dependent = value["calls"][1]
+    if change == "parent":
+        dependent["jira_dependency"]["create_arguments_sha256"] = "a" * 64
+    elif change == "template":
+        dependent["jira_dependency"]["arguments"]["cloudId"] = "foreign"
+    elif change == "site-slot":
+        dependent["jira_dependency"]["arguments"]["cloudId"] = native.JIRA_CREATED_ID
+        dependent["arguments_sha256"] = native.digest(
+            dependent["jira_dependency"]["arguments"]
+        )
+    elif change == "replay":
+        dependent["max_requests"] = 2
+    else:
+        dependent["tool"] = "atlassian___get_confluence_page"
+    path.write_text(json.dumps(value))
+    with pytest.raises(native.NativeTransportError):
+        transport(config)
+
+
+@pytest.mark.parametrize(
+    "resource", [{}, {"id": None}, {"id": True}, {"id": "10001 OR id = 10002"}]
+)
+def test_generated_dependency_requires_bounded_provider_id(config, resource):
+    create_arguments, template = jira_dependency_plan(
+        config, "atlassian___get_jira_issue"
+    )
+    selected = transport(config)
+    original = call(
+        selected,
+        tool="atlassian___create_jira_issue",
+        arguments=create_arguments,
+        execution_id=None,
+    )
+    response = native.canonical(
+        {**json.loads(confirmed(original)), "result": {"structuredContent": resource}}
+    )
+    with pytest.raises(native.NativeTransportError, match="unconfirmed"):
+        original.complete(200, response)
+    with pytest.raises(native.NativeTransportError):
+        call(
+            selected,
+            tool="atlassian___get_jira_issue",
+            arguments=native.jira_arguments(
+                "atlassian___get_jira_issue", template, "10001"
+            ),
+        )
+
+
+@pytest.fixture
+def facade_normalizer(monkeypatch):
+    tools = CLI.parents[1] / "tools"
+    monkeypatch.syspath_prepend(str(tools))
+    monkeypatch.syspath_prepend(str(tools / "facade"))
+    return importlib.import_module("tools_facade.server").normalize_lambda_result
+
+
+@pytest.mark.parametrize("rpc_id", [42, "22222222-2222-4222-8222-222222222222"])
+@pytest.mark.parametrize("encoding", ["structured", "text"])
+@pytest.mark.parametrize("recover", [False, True])
+def test_created_jira_dependency_uses_resource_id_inside_rpc_envelope(
+    config, rpc_id, encoding, recover, facade_normalizer
+):
+    tool = "atlassian___get_jira_issue"
+    create_arguments, template = jira_dependency_plan(config, tool)
+    selected = transport(config)
+    original = call(
+        selected,
+        tool="atlassian___create_jira_issue",
+        arguments=create_arguments,
+        execution_id=None,
+    )
+    resource = {"id": "10001", "key": "OWNED-1"}
+    mcp_result = (
+        {"structuredContent": resource}
+        if encoding == "structured"
+        else {"content": [{"type": "text", "text": json.dumps(resource)}]}
+    )
+    response = native.canonical(
+        {
+            **json.loads(confirmed(original)),
+            "result": facade_normalizer(
+                {
+                    "jsonrpc": "2.0",
+                    "id": rpc_id,
+                    "result": mcp_result,
+                },
+                "atlassian___create_jira_issue",
+            ),
+        }
+    )
+    if recover:
+        selected = transport(config)
+        target = selected.begin(
+            "POST",
+            selected.reference["gateway_origin"]
+            + "/api/agent/tools/operations/recover",
+            original.body,
+        )
+    else:
+        target = original
+    target.complete(200, response)
+    with selected.journal() as journal:
+        assert journal["attempts"][0]["jira_created"]["provider_id"] == "10001"
+    with pytest.raises(native.NativeTransportError, match="outside"):
+        call(
+            selected,
+            tool=tool,
+            arguments=native.jira_arguments(tool, template, str(rpc_id)),
+            execution_id=None,
+        )
+    call(
+        selected,
+        tool=tool,
+        arguments=native.jira_arguments(tool, template, "10001"),
+        execution_id=None,
+    )
+
+
+@pytest.mark.parametrize(
+    "mcp_result",
+    [
+        {},
+        {"structuredContent": {}},
+        {"content": [{"type": "text", "text": "{}"}]},
+        {"structuredContent": {"jsonrpc": "2.0", "id": "10001"}},
+        {"content": [{"type": "text", "text": '{"id": "10001", "id": "10002"}'}]},
+    ],
+)
+def test_created_jira_dependency_never_falls_back_to_an_envelope_id(config, mcp_result):
+    tool = "atlassian___get_jira_issue"
+    create_arguments, template = jira_dependency_plan(config, tool)
+    selected = transport(config)
+    original = call(
+        selected,
+        tool="atlassian___create_jira_issue",
+        arguments=create_arguments,
+        execution_id=None,
+    )
+    response = native.canonical(
+        {
+            **json.loads(confirmed(original)),
+            "result": {
+                "jsonrpc": "2.0",
+                "id": "10001",
+                "result": mcp_result,
+            },
+        }
+    )
+    with pytest.raises(native.NativeTransportError):
+        original.complete(200, response)
+    with selected.journal() as journal:
+        assert "jira_created" not in journal["attempts"][0]
+    with pytest.raises(native.NativeTransportError):
+        call(
+            selected,
+            tool=tool,
+            arguments=native.jira_arguments(tool, template, "10001"),
+            execution_id=None,
+        )
+
+
 def test_concurrent_attempts_cannot_cross_unresolved_barrier(config):
     def one(_):
         try:
@@ -150,6 +618,62 @@ def test_concurrent_attempts_cannot_cross_unresolved_barrier(config):
     with ThreadPoolExecutor(max_workers=4) as pool:
         replies = list(pool.map(one, range(4)))
     assert sum(reply is not None for reply in replies) == 1
+
+
+def test_installed_status_recovers_native_operation_with_lost_execution_id(
+    config, monkeypatch
+):
+    path, value = config
+    tool, arguments = "atlassian___create_jira_issue", {"cloudId": "owned-site"}
+    value["calls"] = [
+        {"tool": tool, "arguments_sha256": native.digest(arguments), "max_requests": 1}
+    ]
+    path.write_text(json.dumps(value))
+    original_transport = transport(config)
+    first = call(original_transport, tool=tool, arguments=arguments, execution_id=None)
+    response = confirmed(first)
+    spec = importlib.util.spec_from_file_location(
+        "offline_native_recovery_mcp", CLI / "adp-mcp.py"
+    )
+    mcp = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mcp)
+    record = {
+        **first.payload,
+        "status": "unknown",
+        "binding": original_transport.context()["binding"],
+    }
+    saved, sent = [], []
+    monkeypatch.setattr(
+        mcp.NativeTransport, "configured", classmethod(lambda cls: original_transport)
+    )
+    monkeypatch.setattr(mcp, "load_operation", lambda operation_ref: record)
+    monkeypatch.setattr(
+        mcp, "store_operation", lambda operation: saved.append(dict(operation))
+    )
+
+    class Reply(io.BytesIO):
+        status = 200
+
+    class Opener:
+        def open(self, request, timeout):
+            sent.append(request)
+            assert request.full_url.endswith("/api/agent/tools/operations/recover")
+            assert json.loads(request.data) == first.payload
+            assert (
+                request.get_header(native.OPERATION_HEADER.capitalize())
+                == first.entry["operation_id"]
+            )
+            return Reply(response)
+
+    monkeypatch.setattr(mcp, "build_opener", lambda *handlers: Opener())
+    packet = mcp.lifecycle_call(
+        "adp___operation_status", {"operation_ref": first.payload["request_id"]}
+    )
+    assert packet["isError"] is False
+    result = json.loads(packet["content"][0]["text"])
+    assert result["operation_ref"] == first.payload["request_id"]
+    assert result["execution_id"] == json.loads(response)["execution_id"]
+    assert len(sent) == 1 and saved[-1]["status"] == "confirmed"
 
 
 @pytest.mark.parametrize(

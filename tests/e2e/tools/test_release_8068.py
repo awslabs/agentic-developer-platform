@@ -127,17 +127,25 @@ def test_adapter_runbook_triggers_match_protected_workflow_source():
     inputs = adapter["on"]["workflow_dispatch"]["inputs"]
     assert inputs["mode"]["options"] == ["release", "drift", "identity"]
     assert inputs["stage"]["options"] == ["platform", "tool-adapters"]
-    condition = adapter["jobs"]["adapter-foundation"]["if"]
-    for gate in ("github.ref == 'refs/heads/main'", "github.run_attempt == 1",
-                 "inputs.mode == 'release'", "inputs.environment == 'dev'",
-                 "inputs.stage == 'tool-adapters'", "inputs.adp_correlation != ''"):
-        assert gate in condition
+    for job_name in ("adapter-foundation", "adapter-handoff"):
+        condition = adapter["jobs"][job_name]["if"]
+        for gate in ("github.ref == 'refs/heads/main'", "github.event_name == 'workflow_dispatch'",
+                     "github.run_attempt == 1", "inputs.mode == 'release'", "inputs.environment == 'dev'",
+                     "inputs.stage == 'tool-adapters'", "inputs.adp_correlation != ''"):
+            assert gate in condition
+    handoff = adapter["jobs"]["adapter-handoff"]
+    assert handoff["needs"] == "guard"
+    assert handoff["environment"] == "adp-tools-handoff-dev"
+    for action in ("handoff", "rollback"):
+        assert action in inputs["adapter_action"]["options"]
+        assert f"inputs.adapter_action == '{action}'" in handoff["if"]
     for name, rollback_input in (("tools-facade-deploy.yml", "rollback_to_digest"),
                                  ("tools-interceptor-deploy.yml", "rollback_to_version"),
                                  ("gateway-deploy.yml", "product_rollback")):
         assert rollback_input in workflow(name)["on"]["workflow_dispatch"]["inputs"]
         assert f"`{rollback_input}`" in guide
-    assert "no standalone rollback" in guide
+    assert "`adapter_action=handoff` or `rollback`" in guide
+    assert "original coordinated route plan" in guide
 
 
 def test_manual_walkthrough_uses_pinned_workflow_source_and_independent_results():

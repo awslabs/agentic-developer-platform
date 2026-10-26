@@ -124,6 +124,7 @@ def compose_native_test_runtime(
     )
     runtime.admission = TestRunAdmissionService(store=store, budget=budget, identity_verifier=runtime.enrollment, clock=clock)
     if tool_binding is not None:
+        from src.agentauth.native_test_atlassian_runtime import NativeAtlassianBinding, NativeAtlassianRuntime
         from src.agentauth.native_test_interpreter_runtime import NativeInterpreterBinding, NativeInterpreterRuntime
         from src.agentauth.native_test_knowledge_runtime import NativeKnowledgeBinding, NativeKnowledgeRuntime
         from src.agentauth.native_test_stateless_runtime import NativeStatelessRuntime
@@ -135,6 +136,8 @@ def compose_native_test_runtime(
             if type(tool_binding) is NativeInterpreterBinding
             else NativeKnowledgeRuntime
             if type(tool_binding) is NativeKnowledgeBinding
+            else NativeAtlassianRuntime
+            if type(tool_binding) is NativeAtlassianBinding
             else NativeStatelessRuntime
         )
         bridge = runtime_type(runtime=runtime, budget=budget, binding=tool_binding, execution_client=execution_client)
@@ -193,6 +196,7 @@ def build_native_test_runtime(gateway):
         if configured_tools:
             import json
 
+            from src.agentauth.native_test_atlassian_runtime import NativeAtlassianBinding
             from src.agentauth.native_test_interpreter_runtime import NativeInterpreterBinding
             from src.agentauth.native_test_knowledge_runtime import NativeKnowledgeBinding
             from src.agentauth.native_test_stateless_runtime import NativeStatelessBinding
@@ -200,7 +204,9 @@ def build_native_test_runtime(gateway):
             version = json.loads(configured_tools).get("schema_version")
             if bool(operator_tools) != (version == "4.0"):
                 return runtime
-            binding_type = {"4.0": NativeInterpreterBinding, "3.0": NativeKnowledgeBinding}.get(version, NativeStatelessBinding)
+            binding_type = {"5.0": NativeAtlassianBinding, "4.0": NativeInterpreterBinding, "3.0": NativeKnowledgeBinding}.get(
+                version, NativeStatelessBinding
+            )
             tool_binding = binding_type.model_validate_json(configured_tools)
         return compose_native_test_runtime(
             gateway,

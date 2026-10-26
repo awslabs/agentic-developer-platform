@@ -8,7 +8,7 @@ import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from fastapi import FastAPI, Request
@@ -100,6 +100,7 @@ def encode(value):
 
 @pytest.fixture
 async def authority(monkeypatch):
+    monkeypatch.setattr(tool_adapter_authority, "verified_connection", AsyncMock(return_value=True))
     engine = create_async_engine("sqlite+aiosqlite:///:memory:", poolclass=StaticPool)
     async with engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
@@ -386,10 +387,14 @@ async def test_jira_write_dispatch_rechecks_original_approval_before_effect(auth
 
 
 @pytest.mark.asyncio
-async def test_signed_observation_admission_denies_foreign_owner_and_superseded_attempt(authority):
+@pytest.mark.parametrize("compatibility_verified", [False, True])
+async def test_signed_observation_admission_denies_foreign_owner_and_superseded_attempt(authority, monkeypatch, compatibility_verified):
     from src.shared.models.vault import OAuthConnectionAttempt
 
     client, db, credential, binding, kms = authority
+    settings = tool_adapter_authority.get_settings()
+    settings.atlassian_identity_compatibility_verified = compatibility_verified
+    monkeypatch.setattr(tool_adapter_authority, "get_settings", lambda: settings)
     original_iam = client.app.dependency_overrides[verify_internal_or_irsa]
 
     async def observation_iam(request: Request):
@@ -470,6 +475,9 @@ async def test_signed_observation_admission_denies_foreign_owner_and_superseded_
     stale = client.post("/internal/v1/tool-adapters/authorize", json=signed_request("alice"))
     assert stale.status_code == 403, stale.text
     assert kms.verify.call_count == 3
+    if not compatibility_verified:
+        monkeypatch.setattr(tool_adapter_authority, "verified_connection", AsyncMock(return_value=False))
+        assert client.post("/internal/v1/tool-adapters/authorize", json=request_body()).status_code == 403
 
 
 @pytest.mark.asyncio

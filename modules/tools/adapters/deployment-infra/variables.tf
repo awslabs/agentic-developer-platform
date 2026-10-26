@@ -44,6 +44,18 @@ variable "runtime_role_name" {
   description = "Dedicated adapter pod role name; foundation creates trust without provider grants."
 }
 
+variable "atlassian_mcp_identity_enabled" {
+  type        = bool
+  description = "Grant this adapter role only the isolated MCP user's Identity token actions after protected observation-mode qualification."
+  default     = false
+}
+
+variable "private_edge_enabled" {
+  type        = bool
+  default     = false
+  description = "Provision a separate internal adapter ingress after the adapter Service exists; does not activate connector routes."
+}
+
 variable "runtime_verifier_group" {
   type        = string
   description = "Existing environment connection's EKS verifier group."

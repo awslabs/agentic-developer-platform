@@ -545,3 +545,4 @@ class ToolAdapterActivation(Base):
     group: Mapped[str] = mapped_column(String(64), primary_key=True)
     status: Mapped[str] = mapped_column(String(16), nullable=False)
     release: Mapped[dict] = mapped_column(JSON, nullable=False)
+    transition: Mapped[dict | None] = mapped_column(JSON, nullable=True)

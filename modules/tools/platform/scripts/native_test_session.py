@@ -371,7 +371,7 @@ class NativeSession:
             },
         )
 
-    def export_client_transport(self, path, *, calls, models, max_discoveries):
+    def export_client_transport(self, path, *, calls, models, max_discoveries, expected_principal=None):
         """Deliver this already exchanged original session to isolated clients.
 
         Client request limits are local transport guards. They neither replace
@@ -379,9 +379,11 @@ class NativeSession:
         The status read uses the original finite setup allowance.
         """
         if (not isinstance(calls, list) or not calls or not isinstance(models, list) or
-                type(max_discoveries) is not int or not 1 <= max_discoveries <= 6):
+                type(max_discoveries) is not int or not 1 <= max_discoveries <= 9):
             raise AdmissionUnavailable("Explicit finite native client transport plan is required")
         status = self.status()
+        if expected_principal is not None and status.get("principal") != expected_principal:
+            raise AdmissionUnavailable("Original native approval belongs to another owner")
         started = status.get("run_started_at")
         if (status.get("run_id") != self.reference.run_id or status.get("funding_status") != "held" or
                 status.get("cap_usd") != "20" or type(started) is not int or

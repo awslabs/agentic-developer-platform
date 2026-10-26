@@ -170,6 +170,79 @@ def test_plan_and_apply_bind_sources_target_backend_and_binary(driver):
     assert (driver.work / "outputs.json").is_file()
 
 
+def existing_edge_plan(driver, monkeypatch, *, namespace="adp-tools-adapters"):
+    """Model Terraform's refreshed existing ingress and its boolean count."""
+    original_run = driver.run
+
+    def run(args, **kwargs):
+        if args[0] == "terraform" and args[2] == "plan":
+            variables = bootstrap.read_json(driver.work / "variables.tfvars.json")
+            driver.plan_value["variables"] = {key: {"value": value} for key, value in variables.items()}
+            existing = {"metadata": [{"name": "tool-adapters-private", "namespace": namespace}]}
+            driver.plan_value["resource_changes"] = [
+                {
+                    "address": "module.foundation.kubernetes_ingress_v1.adapter_private[0]",
+                    "mode": "managed",
+                    "change": {
+                        "actions": ["no-op"] if variables["private_edge_enabled"] else ["delete"],
+                        "before": existing,
+                        "after": existing if variables["private_edge_enabled"] else None,
+                    },
+                }
+            ]
+        return original_run(args, **kwargs)
+
+    monkeypatch.setattr(driver, "run", run)
+
+
+def test_existing_edge_survives_omitted_flag_and_fresh_process_apply(driver, config, monkeypatch):
+    existing_edge_plan(driver, monkeypatch)
+    assert driver.plan()["changes"] == []
+    assert sum(args[0] == "terraform" and args[2] == "plan" for args in driver.calls) == 2
+    assert bootstrap.read_json(driver.work / "variables.tfvars.json")["private_edge_enabled"] is True
+    assert "private_edge_enabled" not in config["variables"]
+    resumed = bootstrap.Bootstrap(config, driver.work, source_root=driver.source_root, env=driver.env)
+    monkeypatch.setattr(resumed, "run", driver.run)
+    assert resumed.apply()["phase"] == "foundation_applied"
+    assert resumed.config["variables"]["private_edge_enabled"] is True
+
+
+def test_new_foundation_keeps_edge_disabled_without_an_opt_in(driver):
+    driver.plan()
+    assert bootstrap.read_json(driver.work / "variables.tfvars.json")["private_edge_enabled"] is False
+    assert sum(args[0] == "terraform" and args[2] == "plan" for args in driver.calls) == 1
+
+
+def test_explicit_disable_still_cannot_delete_an_existing_edge(driver, config, monkeypatch):
+    existing_edge_plan(driver, monkeypatch)
+    config["variables"]["private_edge_enabled"] = False
+    explicit = bootstrap.Bootstrap(config, driver.work, source_root=driver.source_root, env=driver.env)
+    monkeypatch.setattr(explicit, "run", driver.run)
+    with pytest.raises(bootstrap.BootstrapError, match="destructive_plan_refused"):
+        explicit.plan()
+    assert not (driver.work / "manifest.json").exists()
+    assert not any(args[0] == "terraform" and args[2] == "apply" for args in driver.calls)
+
+
+def test_retained_edge_must_belong_to_selected_namespace(driver, monkeypatch):
+    existing_edge_plan(driver, monkeypatch, namespace="another-tenant")
+    with pytest.raises(bootstrap.BootstrapError, match="private_edge_state_target_mismatch"):
+        driver.plan()
+    assert not (driver.work / "manifest.json").exists()
+
+
+@pytest.mark.parametrize("flag", ["true", "false", 1, 0, None])
+def test_private_edge_flag_must_be_boolean(config, flag):
+    config["variables"]["private_edge_enabled"] = flag
+    with pytest.raises(bootstrap.BootstrapError, match="private_edge_activation_must_be_boolean"):
+        bootstrap.configuration(config)
+
+
+def test_private_edge_can_be_explicitly_enabled(config):
+    config["variables"]["private_edge_enabled"] = True
+    assert bootstrap.configuration(config)["variables"]["private_edge_enabled"] is True
+
+
 @pytest.mark.parametrize("case", ["account", "versioning", "public"])
 def test_prerequisite_refusal_precedes_terraform(driver, case):
     if case == "account":
@@ -284,3 +357,13 @@ def test_distinct_environment_backend_and_no_credential_injection(config):
     config["backend_access_key"] = "credential"
     with pytest.raises(bootstrap.BootstrapError, match="config_fields_invalid"):
         bootstrap.configuration(config)
+
+
+def test_adapter_identity_grants_require_explicit_boolean_activation(config):
+    assert bootstrap.configuration(config)["variables"]["atlassian_mcp_identity_enabled"] is False
+    config["variables"]["atlassian_mcp_identity_enabled"] = True
+    assert bootstrap.configuration(config)["variables"]["atlassian_mcp_identity_enabled"] is True
+    for value in ("true", 1, None):
+        config["variables"]["atlassian_mcp_identity_enabled"] = value
+        with pytest.raises(bootstrap.BootstrapError):
+            bootstrap.configuration(config)

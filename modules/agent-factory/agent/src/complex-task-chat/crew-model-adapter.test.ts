@@ -2,6 +2,7 @@ import { ChatDataClient, ChatDataError } from './gateway/chat-data-client';
 import { GITHUB_TOKEN_HORIZON_SECONDS, startCrewModelAdapter } from './crew-model-adapter';
 import { HOST_MODEL_REQUEST_LIMITS } from './gateway/chat-model-contract';
 import { connect } from 'node:net';
+import { ServerResponse } from 'node:http';
 
 const model = 'gateway-selected-model';
 const request = {
@@ -908,7 +909,7 @@ describe('Codex on GPT models: Responses passthrough (dev 2026-10-26)', () => {
       const response = await fetch(`${adapter.baseUrl}/v1/responses`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-api-key': adapter.secret }, body: JSON.stringify(body) });
       expect(response.status).toBe(200);
       expect(await response.text()).toBe('{"output_text":"pong","model":"us.openai.gpt-6-astra"}');
-      expect(requestOpenAIResponses).toHaveBeenCalledWith(body, undefined);
+      expect(requestOpenAIResponses).toHaveBeenCalledWith(body, expect.any(AbortSignal));
       expect(invokeModel).not.toHaveBeenCalled();
       expect(reply.finish).toHaveBeenCalledWith(true);
     } finally { await adapter.close(); }
@@ -941,5 +942,79 @@ describe('Codex on GPT models: Responses passthrough (dev 2026-10-26)', () => {
       expect(response.status).toBe(400);
       expect(((await response.json()) as { error: { message: string } }).error.message).toContain('denied');
     } finally { await adapter.close(); }
+  });
+
+  it.each(['read', 'backpressure'])('finalizes once when the client disconnects during %s', async (waiting) => {
+    let controller!: ReadableStreamDefaultController<Uint8Array>;
+    const cancel = jest.fn();
+    const reply = { ...upstream(200, 'text/event-stream', []),
+      body: new ReadableStream<Uint8Array>({ start(value) { controller = value; }, cancel }) };
+    let forwardedSignal: AbortSignal | undefined;
+    const requestOpenAIResponses = jest.fn(async (_body: unknown, signal?: AbortSignal) => {
+      forwardedSignal = signal;
+      return reply;
+    });
+    const originalWrite = ServerResponse.prototype.write;
+    const write = waiting === 'backpressure' ? jest.spyOn(ServerResponse.prototype, 'write')
+      .mockImplementation(function (this: ServerResponse, chunk: Uint8Array) {
+        originalWrite.call(this, chunk, 'utf8');
+        return false;
+      }) : undefined;
+    const adapter = await startCrewModelAdapter({ requestOpenAIResponses } as unknown as ChatDataClient, model,
+      undefined, true, HOST_MODEL_REQUEST_LIMITS, () => undefined);
+    const aborted = new AbortController();
+    try {
+      controller.enqueue(new TextEncoder().encode('data: first\n\n'));
+      const response = await fetch(`${adapter.baseUrl}/v1/responses`, { method: 'POST', signal: aborted.signal,
+        headers: { 'content-type': 'application/json', 'x-api-key': adapter.secret },
+        body: JSON.stringify({ model: 'openai.gpt-6-astra', input: 'reply', stream: true }) });
+      expect((await response.body!.getReader().read()).done).toBe(false);
+      aborted.abort();
+      for (let attempt = 0; attempt < 200 && reply.finish.mock.calls.length === 0; attempt++)
+        await new Promise(resolve => setTimeout(resolve, 2));
+      expect(forwardedSignal?.aborted).toBe(true);
+      expect(reply.stopped.signal.aborted).toBe(true);
+      expect(cancel).toHaveBeenCalledTimes(1);
+      expect(reply.finish).toHaveBeenCalledTimes(1);
+      expect(reply.finish).toHaveBeenCalledWith(false);
+    } finally {
+      aborted.abort();
+      write?.mockRestore();
+      if (!cancel.mock.calls.length) controller.close();
+      await adapter.close();
+    }
+  });
+
+  it('cancels before upstream headers and finalizes a late upstream reply', async () => {
+    const reply = upstream(200, 'text/event-stream', ['data: never delivered\n\n']);
+    let resolveReply!: (value: typeof reply) => void;
+    let forwardedSignal: AbortSignal | undefined;
+    const requestOpenAIResponses = jest.fn((_body: unknown, signal?: AbortSignal) => {
+      forwardedSignal = signal;
+      return new Promise<typeof reply>(resolve => { resolveReply = resolve; });
+    });
+    const adapter = await startCrewModelAdapter({ requestOpenAIResponses } as unknown as ChatDataClient, model,
+      undefined, true, HOST_MODEL_REQUEST_LIMITS, () => undefined);
+    const aborted = new AbortController();
+    const response = fetch(`${adapter.baseUrl}/v1/responses`, { method: 'POST', signal: aborted.signal,
+      headers: { 'content-type': 'application/json', 'x-api-key': adapter.secret },
+      body: JSON.stringify({ model: 'openai.gpt-6-astra', input: 'reply', stream: true }) }).catch(error => error);
+    try {
+      for (let attempt = 0; attempt < 200 && !forwardedSignal; attempt++) await new Promise(resolve => setTimeout(resolve, 2));
+      expect(forwardedSignal).toBeDefined();
+      aborted.abort();
+      for (let attempt = 0; attempt < 200 && !forwardedSignal?.aborted; attempt++) await new Promise(resolve => setTimeout(resolve, 2));
+      expect(forwardedSignal?.aborted).toBe(true);
+      resolveReply(reply);
+      for (let attempt = 0; attempt < 200 && reply.finish.mock.calls.length === 0; attempt++) await new Promise(resolve => setTimeout(resolve, 2));
+      expect(reply.finish).toHaveBeenCalledTimes(1);
+      expect(reply.finish).toHaveBeenCalledWith(false);
+      expect(reply.stopped.signal.aborted).toBe(true);
+    } finally {
+      aborted.abort();
+      resolveReply?.(reply);
+      await response;
+      await adapter.close();
+    }
   });
 });

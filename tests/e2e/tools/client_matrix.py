@@ -256,7 +256,7 @@ def native_events(client, output, operation):
     return json.loads(arguments) if isinstance(arguments, str) else arguments, call.get("result")
 
 
-def native_call(client, installed, environ, operation, arguments, *, model, timeout, bounds, owned=None, native_launch=None):
+def native_call(client, installed, environ, operation, arguments, *, model, timeout, bounds, owned=None, native_launch=None, retain_receipt=False):
     if client not in {"claude-code", "codex"}:
         raise ValueError("unknown native client")
     if not isinstance(model, str) or not re.fullmatch(r"[a-zA-Z0-9._:/-]+", model):
@@ -315,7 +315,8 @@ def native_call(client, installed, environ, operation, arguments, *, model, time
                else receipt_from_response(packet))
     return {"source": client + "-native-mcp", "client_version": client_version, "model_id": model,
             "model_requests": len(usage), "input_tokens": sum(item["input_tokens"] for item in usage),
-            "output_tokens": sum(item["output_tokens"] for item in usage), **receipt}
+            "output_tokens": sum(item["output_tokens"] for item in usage), **receipt,
+            **({"private_receipt": json.loads(packet["content"][0]["text"])} if retain_receipt else {})}
 
 
 def verify_readback(client_result, fixture, observer, *, operation, client):

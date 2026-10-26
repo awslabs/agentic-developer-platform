@@ -18,7 +18,7 @@ Reference = Annotated[str, Field(min_length=1, max_length=512, pattern=r"^[^\s\x
 Generation = Annotated[int, Field(strict=True, ge=1)]
 Timestamp = Annotated[int, Field(strict=True, ge=1)]
 Connector = Literal["atlassian", "github", "slack", "jira"]
-Purpose = Literal["tool_call", "connection_observe", "reconcile"]
+Purpose = Literal["tool_call", "connection_observe", "policy_observe", "reconcile"]
 
 
 class WireModel(BaseModel):
@@ -155,6 +155,38 @@ class ObservedSite(WireModel):
     scopes: tuple[Reference, ...] = Field(max_length=256)
 
 
+class PolicyObserveRequest(WireModel):
+    schema_version: Literal["1.0"]
+    purpose: Literal["policy_observe"]
+    binding: OperationBinding
+    connector: Literal["atlassian"]
+    connection_id: Reference
+    binding_revision: Reference
+    site_id: Reference
+    config_revision: Digest
+    probes: dict[str, dict]
+    expected_results: dict[str, Digest]
+    signed_assertion: str = Field(min_length=1, max_length=16_384, repr=False)
+    deadline_at_ms: Timestamp
+
+    @model_validator(mode="after")
+    def bounded_reads(self):
+        if (
+            set(self.probes)
+            != {
+                "get_jira_issue",
+                "search_jira",
+                "get_confluence_page",
+                "search_confluence",
+            }
+            or set(self.expected_results) != set(self.probes)
+            or len(json.dumps(self.probes).encode()) > 8192
+            or any(arguments.get("cloudId") != self.site_id for arguments in self.probes.values())
+        ):
+            raise ValueError("Four site-bound read-only policy probes are required")
+        return self
+
+
 class ConnectionObservation(WireModel):
     schema_version: Literal["1.0"]
     purpose: Literal["connection_observe"]
@@ -185,6 +217,7 @@ WIRE_TYPES = (
     DispatchRequest,
     DispatchReceipt,
     ObserveRequest,
+    PolicyObserveRequest,
     ConnectionObservation,
     AdapterFailure,
 )

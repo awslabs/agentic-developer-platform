@@ -287,6 +287,7 @@ async def test_revoked_dispatch_keeps_original_status_hold_and_rechecks_current_
         reply = await client.get(f"/v1/operator-tools/runs/{run_id}/status", headers=scoped)
         assert reply.status_code == 200, reply.text
         assert reply.json()["funding_status"] == "held" and reply.json()["accounting_status"] == "pending"
+        assert reply.json()["principal"] == {"user_id": "canonical-human", "tenant_id": "tenant-one"}
         assert reply.json()["governance_complete"] is False and Decimal(reply.json()["held_usd"]) == Decimal("0.01")
         wrong = await client.get(
             f"/v1/operator-tools/runs/{run_id}/status", headers={"Authorization": "Bearer " + f.login("owner-subject"), CAPABILITY_HEADER: capability}

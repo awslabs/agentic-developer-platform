@@ -113,6 +113,7 @@ UNIT_MODULES = [
     "src.orchestration.shared_review",
     "src.orchestration.deployment_credentials",
     "src.orchestration.operations_release_job",
+    "src.orchestration.tool_adapter_release",
     # #5223: mediated GitHub operations. A separate module from
     # registration_routes even though it shares the /self prefix, because this is
     # the only route on that prefix that reaches an external provider and holds an

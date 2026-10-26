@@ -65,7 +65,7 @@ async def retrieve_access_token(admission: Admission, configuration) -> str:
         not isinstance(admission, Admission)
         or configuration.mode != "observation"
         or settings is None
-        or admission.purpose not in {"connection_observe", "tool_call", "reconcile"}
+        or admission.purpose not in {"connection_observe", "policy_observe", "tool_call", "reconcile"}
         or admission.connector not in {"atlassian", "github", "jira", "slack"}
         or admission.binding.release != configuration.release
         or (

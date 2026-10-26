@@ -26,6 +26,7 @@ from src.agentauth.chat_data_routes import contract_errors
 from src.agentauth.chat_tools import authenticate_crew
 from src.agentauth.execution import ExecutionStateError
 from src.agentauth.native_test_enrollment import CAPABILITY_HEADER, OPERATION_HEADER, NativeTestStore
+from src.agentauth.native_test_facade_contract import ATLASSIAN_CALLS
 from src.agentauth.native_test_runtime import NativeTestRuntime
 from src.agentauth.routes import get_agent_runtime, require_agent_transport
 from src.agentauth.run_credential import CredentialError
@@ -85,9 +86,9 @@ class ToolsAuthorizationBody(BaseModel):
                     self.tool is None
                     or self.arguments
                     and not (
-                        self.tool == "code_interpreter___execute"
+                        (self.tool == "code_interpreter___execute" or self.tool in ATLASSIAN_CALLS)
                         and self.request_id is not None
-                        and self.execution_id is not None
+                        and (self.execution_id is not None or self.tool.startswith("atlassian___"))
                         and self.ttl_seconds is None
                     )
                 )
@@ -268,7 +269,19 @@ class NativeReconcileBody(BaseModel):
     run_id: str = Field(min_length=36, max_length=36)
     operation_id: str = Field(min_length=36, max_length=36)
     execution_id: str = Field(min_length=36, max_length=36)
-    tool: Literal["websearch___search", "browser___start", "code_interpreter___start"]
+    tool: Literal[
+        "websearch___search",
+        "browser___start",
+        "code_interpreter___start",
+        "atlassian___search_jira",
+        "atlassian___get_jira_issue",
+        "atlassian___search_confluence",
+        "atlassian___get_confluence_page",
+        "atlassian___create_jira_issue",
+        "atlassian___update_jira_issue",
+        "atlassian___comment_jira_issue",
+        "atlassian___transition_jira_issue",
+    ]
 
 
 @router.post("/tools/native-cleanup")
@@ -446,8 +459,22 @@ async def tools_authorize(
         )
 
     native = await check_native_designation(permit_native=bearer)
+    from src.agentauth.native_test_atlassian_runtime import NativeAtlassianRuntime
+
+    native_atlassian = native is not None and type(native.enrollment._effect_runtime) is NativeAtlassianRuntime
     if native is not None:
-        credential, operation = native_headers(request)
+        credential, native_operation = native_headers(request)
+        if native_atlassian and body.action == "recover":
+            from src.agentauth.native_test_lifecycle import NativeTestLifecycle
+
+            lifecycle = getattr(request.app.state.native_test_runtime, "tool_lifecycle", None)
+            if type(lifecycle) is not NativeTestLifecycle or lifecycle.enrollment is not native.enrollment:
+                raise HTTPException(403, "native_test_lifecycle_unavailable", headers={"Cache-Control": "no-store"})
+            try:
+                reply = await lifecycle.authorize_atlassian_receipt(context=context, credential=credential, operation_id=native_operation, body=body)
+            except AdmissionRefusedError as exc:
+                raise HTTPException(403, str(exc), headers={"Cache-Control": "no-store"}) from None
+            return JSONResponse(reply, headers={"Cache-Control": "no-store", "Pragma": "no-cache"})
         if body.action == "close":
             from src.agentauth.native_test_lifecycle import NativeTestLifecycle
 
@@ -456,23 +483,26 @@ async def tools_authorize(
                 raise HTTPException(403, "native_test_lifecycle_unavailable", headers={"Cache-Control": "no-store"})
             try:
                 reply = await lifecycle.authorize_cleanup(
-                    context=context, credential=credential, operation_id=operation, execution_id=str(body.execution_id), tool=body.tool
+                    context=context, credential=credential, operation_id=native_operation, execution_id=str(body.execution_id), tool=body.tool
                 )
             except AdmissionRefusedError as exc:
                 raise HTTPException(403, str(exc), headers={"Cache-Control": "no-store"}) from None
             return JSONResponse(reply, headers={"Cache-Control": "no-store", "Pragma": "no-cache"})
         if body.action not in {"call", "list", "recover"}:
             raise HTTPException(403, "native_test_facade_action_unavailable", headers={"Cache-Control": "no-store"})
-        try:
-            rate = await get_rate_limit_service(request).consume_tool_rate_limit(context, body.tool or "websearch___search")
-            if not rate.allowed:
-                raise HTTPException(429, "tool_rate_limit_exceeded", headers={"Retry-After": str(max(1, rate.retry_after_seconds or 1))})
-            reply = await native.prepare(
-                context=context, credential=credential, operation_id=operation, body=canonical(body.model_dump(mode="json")).encode()
-            )
-        except AdmissionRefusedError as exc:
-            raise HTTPException(403, str(exc), headers={"Cache-Control": "no-store"}) from None
-        return JSONResponse(reply, headers={"Cache-Control": "no-store", "Pragma": "no-cache"})
+        if native_atlassian and (body.action not in {"call", "list"} or body.action == "call" and body.tool not in ATLASSIAN_CALLS):
+            raise HTTPException(403, "native_test_atlassian_scope_refused")
+        if not native_atlassian:
+            try:
+                rate = await get_rate_limit_service(request).consume_tool_rate_limit(context, body.tool or "websearch___search")
+                if not rate.allowed:
+                    raise HTTPException(429, "tool_rate_limit_exceeded", headers={"Retry-After": str(max(1, rate.retry_after_seconds or 1))})
+                reply = await native.prepare(
+                    context=context, credential=credential, operation_id=native_operation, body=canonical(body.model_dump(mode="json")).encode()
+                )
+            except AdmissionRefusedError as exc:
+                raise HTTPException(403, str(exc), headers={"Cache-Control": "no-store"}) from None
+            return JSONResponse(reply, headers={"Cache-Control": "no-store", "Pragma": "no-cache"})
     if body.action in ("recover", "close"):
         if bearer:
             refreshed, owner, refreshed_team = await authenticate_human(request, db)
@@ -730,6 +760,8 @@ async def tools_authorize(
                     detail="tool_rate_limit_exceeded",
                     headers={"Retry-After": str(max(1, rate.retry_after_seconds or 1))},
                 )
+        if native_atlassian:
+            return ceiling
         budget = await BudgetEnforcementService().check_budget_hierarchy(
             budget_context,
             ceiling,
@@ -813,7 +845,7 @@ async def tools_authorize(
         table_name = os.environ.get("WEBHOOK_EVENTS_TABLE")
         if not table_name:
             raise HTTPException(503, "tool activity unavailable")
-        if body.request_id is not None:
+        if body.request_id is not None and not native_atlassian:
             admission_store = ToolCallAdmission(
                 table=runtime.store.table,
                 client=runtime.store.client,
@@ -849,7 +881,11 @@ async def tools_authorize(
             raise HTTPException(403, "tool authority refused")
     elif await reauthenticate() != context:
         raise HTTPException(404, "unknown_run")
-    await check_native_designation()
+    if native_atlassian:
+        if await check_native_designation(permit_native=True) is not native:
+            raise HTTPException(403, "native_test_atlassian_scope_refused")
+    else:
+        await check_native_designation()
     decision = {
         "schema_version": "1.0",
         "allowed": True,
@@ -891,6 +927,36 @@ async def tools_authorize(
             "policy_revision": effective.revision,
             "consent_source": "explicit",
         }
+    if native_atlassian:
+        try:
+            reply = await native.prepare(
+                context=context,
+                credential=credential,
+                operation_id=native_operation,
+                body=canonical(body.model_dump(mode="json")).encode(),
+            )
+            if "native_status" not in reply:
+                if reply["principal"] != decision["principal"]:
+                    raise AdmissionRefusedError("native_test_atlassian_owner_changed")
+                reply.update(
+                    {
+                        key: decision[key]
+                        for key in (
+                            "connection_scopes",
+                            "connection_id",
+                            "atlassian_connection",
+                            "host_generation",
+                        )
+                    }
+                )
+                if "atlassian_approval" in decision:
+                    reply["atlassian_approval"] = decision["atlassian_approval"]
+                if body.action == "list":
+                    current = {tool["name"] for tool in listing}
+                    reply["tools"] = [tool for tool in reply["tools"] if tool["name"] in current]
+        except AdmissionRefusedError as exc:
+            raise HTTPException(403, str(exc), headers={"Cache-Control": "no-store"}) from None
+        return JSONResponse(reply, headers={"Cache-Control": "no-store", "Pragma": "no-cache"})
     if body.action == "list":
         decision["tools"] = listing
         decision["dynamic_catalogue_unavailable"] = any(

@@ -15,6 +15,7 @@ from typing import Literal
 
 from pydantic import Field
 
+from src.agentauth.native_test_atlassian_runtime import NativeAtlassianBinding
 from src.agentauth.native_test_configuration import CONFIGURATION_KIND, NativeTestAllInDeployment, deployment_key
 from src.agentauth.native_test_effect_contract import EffectContractTerm, EffectCostContract
 from src.agentauth.native_test_effect_quotes import COMPONENTS, CostBound, amount, component_total
@@ -243,7 +244,7 @@ class NativeRegistrationPlan(Contract):
     region: Name
     registration_role_arn: str = Field(pattern=r"^arn:aws:iam::[0-9]{12}:role/[A-Za-z0-9/+=,.@_-]+$")
     table: Name
-    binding: NativeStatelessBinding
+    binding: NativeStatelessBinding | NativeAtlassianBinding
     designation: FixtureDesignation
     deployment: NativeTestAllInDeployment
     contracts: dict[str, dict]
@@ -263,7 +264,11 @@ def runtime_environment(plan):
 
 
 def registration_plan(*, inputs, evidence, designation, deployment, account_id, region, registration_role_arn):
-    compiled = compile_stateless_contracts(inputs, evidence=evidence)
+    from src.agentauth.native_test_atlassian_registration import AtlassianQuoteInputs, compile_atlassian_contracts
+
+    atlassian = type(inputs) is AtlassianQuoteInputs
+    compiled = (compile_atlassian_contracts if atlassian else compile_stateless_contracts)(inputs, evidence=evidence)
+    tools = sorted({call.tool.replace("___", ".", 1) for call in inputs.calls}) if atlassian else ["websearch.search"]
     if (
         type(designation) is not FixtureDesignation
         or type(deployment) is not NativeTestAllInDeployment
@@ -272,9 +277,16 @@ def registration_plan(*, inputs, evidence, designation, deployment, account_id, 
         or designation.state != "active"
         or deployment.deployment_id != inputs.binding.deployment_id
         or deployment.state != "active"
-        or deployment.allowed_models
-        or deployment.allowed_routes
-        or deployment.allowed_tools != ["websearch.search"]
+        or (not atlassian and (deployment.allowed_models or deployment.allowed_routes))
+        or (
+            atlassian
+            and (
+                len(deployment.allowed_models) > 2
+                or len(deployment.allowed_routes) > 2
+                or bool(deployment.allowed_models) != bool(deployment.allowed_routes)
+            )
+        )
+        or sorted(deployment.allowed_tools) != tools
         or deployment.expires_at > inputs.expires_at
         or deployment.effect_coverage_digest != compiled["effect_coverage_digest"]
         or inputs.binding.catalogue.account_id != account_id

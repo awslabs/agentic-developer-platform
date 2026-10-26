@@ -36,7 +36,7 @@ def context(env, inputs):
     # requiring the key itself refused every correlated Identity dispatch.
     require(
         isinstance(inputs, dict)
-        and required <= set(inputs) <= required | {"manual_source_revision"}
+        and required <= set(inputs) <= required | {"manual_source_revision", "adapter_action"}
         and all(isinstance(value, str) for value in inputs.values()),
         "identity_inputs_invalid",
     )
@@ -45,6 +45,7 @@ def context(env, inputs):
         and inputs.get("environment") == "dev", "identity_target_changed",
     )
     require(inputs.get("manual_source_revision", "") == "", "identity_manual_source_refused")
+    require(inputs.get("adapter_action", "foundation") == "foundation", "identity_handoff_refused")
     require(re.fullmatch(r"[0-9a-f]{64}", inputs.get("adp_contract_digest", "")), "identity_contract_invalid")
     require(inputs["adp_contract_digest"] == env.get("ADP_IDENTITY_CONTRACT_DIGEST"), "identity_contract_changed")
     for name, expected in (

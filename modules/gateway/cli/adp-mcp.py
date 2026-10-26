@@ -301,7 +301,7 @@ def submit_operation(record, *, recover=False):
         binding = context["binding"]
         reading_receipt = recover and bool(record.get("execution_id"))
         native = NativeTransport.configured()
-        if native is not None and native.value["version"] == 2:
+        if native is not None and (native.value["version"] == 2 or record["tool"].startswith("atlassian___")):
             # The operator status step quotes the full retained execute payload.
             reading_receipt = False
         if not binding or (recover and record.get("binding") != binding):
@@ -439,6 +439,8 @@ def lifecycle_call(name, arguments):
         return operation_result({"status": "rejected", "message":
             "Original login, deployment or run binding is missing or changed; restore it before recovery."}, request_id)
     execution_id = record.get("execution_id")
+    if name == "adp___operation_status" and record["tool"].startswith("atlassian___") and NativeTransport.configured() is not None:
+        return submit_operation(record, recover=True)
     if not execution_id:
         return operation_result({"status": "unknown", "message": (
             "Execution ID not received; use explicit adp___operation_retry with the saved request ID"

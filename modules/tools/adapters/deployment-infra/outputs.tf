@@ -17,3 +17,7 @@ output "namespace" { value = module.foundation.namespace }
 output "runtime_role_arn" { value = module.foundation.runtime_role_arn }
 output "runtime_verifier_group" { value = module.foundation.runtime_verifier_group }
 output "verified_cluster_arn" { value = module.foundation.verified_cluster_arn }
+output "private_edge" {
+  description = "Private adapter ingress observation for the subsequent prepared-route release."
+  value       = module.foundation.private_edge
+}

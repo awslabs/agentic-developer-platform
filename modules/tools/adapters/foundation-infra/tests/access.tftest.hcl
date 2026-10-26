@@ -23,6 +23,7 @@ mock_provider "kubernetes" {}
 variables {
   aws_account_id         = "123456789012"
   aws_region             = "us-east-1"
+  environment            = "dev"
   cluster_name           = "reviewed-cluster"
   namespace              = "reviewed-adapters"
   oidc_provider_arn      = "arn:aws:iam::123456789012:oidc-provider/oidc.eks.us-east-1.amazonaws.com/id/TESTCLUSTER"
@@ -34,6 +35,7 @@ run "foundation_access" {
   command = apply
   assert {
     condition = (
+      length(aws_iam_role_policy.atlassian_mcp_identity) == 0 &&
       kubernetes_namespace_v1.adapter.metadata[0].name == var.namespace &&
       kubernetes_namespace_v1.adapter.metadata[0].labels["pod-security.kubernetes.io/enforce"] == "restricted" &&
       output.namespace == var.namespace &&
@@ -95,6 +97,40 @@ run "foundation_access" {
       toset(one([for rule in kubernetes_role_v1.verifier.rule : rule if contains(rule.resources, "services/proxy")]).verbs) == toset(["get"])
     )
     error_message = "Named resource and service-proxy reads must match the actual canonical observer paths."
+  }
+}
+
+run "qualified_mcp_identity_is_narrow" {
+  command = plan
+  variables { atlassian_mcp_identity_enabled = true }
+  assert {
+    condition = (
+      length(aws_iam_role_policy.atlassian_mcp_identity) == 1 &&
+      aws_iam_role_policy.atlassian_mcp_identity[0].role == aws_iam_role.runtime.id &&
+      jsondecode(aws_iam_role_policy.atlassian_mcp_identity[0].policy).Statement == [
+        {
+          Sid    = "McpUserWorkloadToken"
+          Effect = "Allow"
+          Action = ["bedrock-agentcore:GetWorkloadAccessTokenForUserId"]
+          Resource = [
+            "arn:aws:bedrock-agentcore:us-east-1:123456789012:workload-identity-directory/default",
+            "arn:aws:bedrock-agentcore:us-east-1:123456789012:workload-identity-directory/default/workload-identity/adp-tools-dev-atlassian-mcp-oauth-user"
+          ]
+        },
+        {
+          Sid    = "McpUserProviderToken"
+          Effect = "Allow"
+          Action = ["bedrock-agentcore:GetResourceOauth2Token"]
+          Resource = [
+            "arn:aws:bedrock-agentcore:us-east-1:123456789012:workload-identity-directory/default",
+            "arn:aws:bedrock-agentcore:us-east-1:123456789012:workload-identity-directory/default/workload-identity/adp-tools-dev-atlassian-mcp-oauth-user",
+            "arn:aws:bedrock-agentcore:us-east-1:123456789012:token-vault/default",
+            "arn:aws:bedrock-agentcore:us-east-1:123456789012:token-vault/default/oauth2credentialprovider/adp-tools-dev-atlassian-mcp-user"
+          ]
+        }
+      ]
+    )
+    error_message = "Only the enabled adapter runtime role may retrieve scoped user tokens; no direct provider secrets or refresh grants."
   }
 }
 

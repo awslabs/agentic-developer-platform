@@ -556,7 +556,7 @@ def test_pr_ci_runs_tag_lint_before_unit_fixtures():
     source = "\n".join(step.get("run", "") for step in workflow["jobs"]["verify"]["steps"])
     assert "python -m tests.e2e.tools.runner --lint" in source
     assert "python -m pytest -q tests/e2e/tools" in source
-    assert ("python -m pip install -e 'modules/gateway[dev]' -e modules/tools -e modules/tools/facade "
+    assert ("python -m pip install -e 'modules/gateway[dev]' -e modules/tools -e modules/tools/facade -e modules/tools/adapters "
             "moto==5.0.27 'aiosqlite>=0.20.0'") in source
 
 
@@ -644,6 +644,12 @@ def test_repair_registry_keeps_both_story_families_and_local_acceptance_mapping(
     expected["SCN-8077-02"] = (8077, 2, "slack_ac02")
     expected["SCN-8077-03"] = (8077, 3, "slack_ac03")
     expected["SCN-8077-04"] = (8077, 4, "slack_ac04")
+    expected["SCN-8454-01"] = (8454, 1, "atlassian_setup")
+    expected["SCN-8454-02"] = (8454, 2, "atlassian_client_matrix")
+    expected["SCN-8454-03"] = (8454, 3, "atlassian_authority")
+    expected["SCN-8454-04"] = (8454, 4, "atlassian_recovery")
+    expected["SCN-8454-05"] = (8454, 5, "atlassian_regression")
+    expected["SCN-8454-06"] = (8454, 6, "atlassian_handoff")
     cases = runner.select_scenarios("repair")
     assert {case.identifier: case.action for case in cases} == {
         identifier: mapping[2] for identifier, mapping in expected.items()
@@ -657,7 +663,7 @@ def test_repair_registry_keeps_both_story_families_and_local_acceptance_mapping(
     assert not success and report["live_attestation"] is False
     assert set(report["selected_scenario_ids"]) == set(expected)
     rows = report["scenarios"]
-    assert len(rows) == 197 + len(runner.GOVERNANCE_FAMILIES) + 2 + 4 * len(runner.CLIENTS)
+    assert len(rows) == 198 + len(runner.GOVERNANCE_FAMILIES) + 2 + 4 * len(runner.CLIENTS) + 21
     assert {row["scenario_id"] for row in rows} == set(expected)
     for row in rows:
         issue, number, _ = expected[row["scenario_id"]]
@@ -665,7 +671,7 @@ def test_repair_registry_keeps_both_story_families_and_local_acceptance_mapping(
         assert row["local_scenario_id"] == f"SCN-{number:02}"
         assert row["tags"] == [f"@scenario {row['scenario_id']}", f"@story {issue}",
                                 f"@acceptance AC-{number:02}"]
-        assert row["status"] == ("blocked" if issue in {8068, 8073, 8074, 8075, 8076, 8077, 8078} else "not-run") and row["reason"]
+        assert row["status"] == ("blocked" if issue in {8068, 8073, 8074, 8075, 8076, 8077, 8078, 8454} else "not-run") and row["reason"]
         if issue in {8068, 8077, 8078}:
             assert row["evidence_scope"] == "repository-integration"
     assert {row["client"] for row in rows if row["scenario_id"] == "SCN-8064-04"} == set(runner.CLIENTS)
@@ -701,7 +707,7 @@ def test_live_repair_selection_retains_every_id_and_requires_separate_bounded_ac
          "SCN-8074-01", "SCN-8074-02", "SCN-8074-03", "SCN-8074-04",
          "SCN-8076-01", "SCN-8076-02", "SCN-8076-03", "SCN-8076-04",
          "SCN-8077-01", "SCN-8077-02", "SCN-8077-03", "SCN-8077-04",
-         "SCN-8078-01", "SCN-8078-02", "SCN-8078-03", "SCN-8078-04"}
+         "SCN-8078-01", "SCN-8078-02", "SCN-8078-03", "SCN-8078-04", "SCN-8454-01", "SCN-8454-02", "SCN-8454-03", "SCN-8454-04", "SCN-8454-05", "SCN-8454-06"}
     assert "SCN-8065-04 must run alone" in report["selection_error"]
     assert "qualification must enumerate every repair case" in report["selection_error"]
 

@@ -1552,6 +1552,28 @@ print(json.dumps(v, separators=(",", ":")))')
   AGENT_CONTROL_CLUSTER_POD_CIDRS=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/agent-control-cluster-pod-cidrs" "")
   # The authority configuration parameters are encrypted at rest.
   get_authority_ssm() { aws ssm get-parameter --with-decryption --name "$1" --query Parameter.Value --output text 2>/dev/null || echo "${2:-}"; }
+  ATLASSIAN_CONFIG_REF=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/atlassian-mcp-config-ref" "")
+  ATLASSIAN_CONTRACT_REVISION=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/atlassian-mcp-contract-revision" "")
+  ATLASSIAN_METADATA_SHA256=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/atlassian-mcp-metadata-sha256" "")
+  if [[ "$ATLASSIAN_CONFIG_REF" != "None" && -n "$ATLASSIAN_CONFIG_REF" ]] &&
+     [[ ! "$ATLASSIAN_CONFIG_REF" =~ ^arn:aws:secretsmanager:${AWS_REGION}:${ACCOUNT_ID}:secret:adp/${ENVIRONMENT}/connections/atlassian-mcp/config-[A-Za-z0-9]{6}$ ]]; then
+    fail "Invalid Atlassian MCP config reference"
+  fi
+  if [[ "$ATLASSIAN_CONTRACT_REVISION" != "None" && -n "$ATLASSIAN_CONTRACT_REVISION" ]] &&
+     [[ ! "$ATLASSIAN_CONTRACT_REVISION" =~ ^[A-Za-z0-9_.-]{1,128}$ ]]; then
+    fail "Invalid Atlassian MCP contract revision"
+  fi
+  if [[ "$ATLASSIAN_METADATA_SHA256" != "None" && -n "$ATLASSIAN_METADATA_SHA256" ]] &&
+     [[ ! "$ATLASSIAN_METADATA_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
+    fail "Invalid Atlassian MCP metadata digest"
+  fi
+  for name in ATLASSIAN_CONFIG_REF ATLASSIAN_CONTRACT_REVISION ATLASSIAN_METADATA_SHA256; do
+    [ "${!name}" != "None" ] || printf -v "$name" '%s' ""
+  done
+  if [[ -n "$ATLASSIAN_CONTRACT_REVISION" || -n "$ATLASSIAN_METADATA_SHA256" ]] &&
+     [[ -z "$ATLASSIAN_CONFIG_REF" || -z "$ATLASSIAN_CONTRACT_REVISION" || -z "$ATLASSIAN_METADATA_SHA256" ]]; then
+    fail "Incomplete Atlassian MCP provider plan binding"
+  fi
   AGENT_AUTHORITY_ENABLED=$(get_authority_ssm "/adp/${ENVIRONMENT}/gateway/agent-authority-enabled" "false")
   ADP_WORK_CLAIMS_ENABLED=$(get_authority_ssm "/adp/${ENVIRONMENT}/gateway/work-claims-enabled" "false")
   ADP_WORK_CLAIM_PRODUCER_ROLES=$(get_authority_ssm "/adp/${ENVIRONMENT}/gateway/work-claim-producer-roles" "")
@@ -1628,6 +1650,9 @@ print(json.dumps(v, separators=(",", ":")))')
 
   CONFIGMAP_APPLY_RESULT=$(sed -e "s|__AWS_REGION__|${AWS_REGION}|g" \
       -e "s|__ENVIRONMENT__|${ENVIRONMENT}|g" \
+      -e "s|__ATLASSIAN_CONFIG_REF__|${ATLASSIAN_CONFIG_REF}|g" \
+      -e "s|__ATLASSIAN_CONTRACT_REVISION__|${ATLASSIAN_CONTRACT_REVISION}|g" \
+      -e "s|__ATLASSIAN_METADATA_SHA256__|${ATLASSIAN_METADATA_SHA256}|g" \
       -e "s|__DB_HOST__|${DB_HOST}|g" \
       -e "s|__DB_USER__|${DB_USER}|g" \
       -e "s|__DB_NAME__|${DB_NAME}|g" \
@@ -1745,7 +1770,7 @@ print(json.dumps(v, separators=(",", ":")))')
       k8s/serviceaccount.yaml | kubectl apply -f -
   for f in k8s/*.yaml; do
     case "$(basename "$f")" in
-      configmap.yaml|serviceaccount.yaml|deployment.yaml|targetgroupbinding.yaml|pdb.yaml) continue ;;
+      configmap.yaml|serviceaccount.yaml|deployment.yaml|atlassian-mcp-recovery.yaml|targetgroupbinding.yaml|pdb.yaml) continue ;;
       hpa.yaml|pdb.yaml) continue ;;
     esac
     if kubectl create --dry-run=client --validate=false -f "$f" \
@@ -1836,6 +1861,9 @@ print(json.dumps(v, separators=(",", ":")))')
   DEPLOYMENT_APPLY_RESULT=$(python3 scripts/apply-gateway-deployment.py \
     --manifest "$RENDERED_DEPLOYMENT" --image "$GATEWAY_IMAGE" --namespace adp-gateway) \
     || fail "Gateway replica-safe apply failed"
+  sed -e "s|REPLACE_WITH_GATEWAY_IMAGE|${GATEWAY_IMAGE}|g" \
+    k8s/atlassian-mcp-recovery.yaml | kubectl apply -n adp-gateway -f - \
+    || fail "Atlassian MCP recovery worker apply failed"
   rm -f "$RENDERED_DEPLOYMENT"
   echo "$DEPLOYMENT_APPLY_RESULT"
   capacity_lock verify || fail "Gateway capacity ownership changed during apply"

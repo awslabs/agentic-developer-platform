@@ -42,6 +42,7 @@ async def test_owned_close_uses_original_hold_and_status_never_conflates_cleanup
     w = http_wire
     receipt = await call(w)
     before = await status(w)
+    assert before["principal"] == {"user_id": w.f.approval.principal.user_id, "tenant_id": w.f.approval.principal.tenant_id}
     assert before["funding_status"] == "held" and before["accounting_status"] == "pending"
     assert before["held_usd"] == "8.000000" and before["governance_complete"] is False
     assert before["executions"][0]["cleanup_status"] == "pending"

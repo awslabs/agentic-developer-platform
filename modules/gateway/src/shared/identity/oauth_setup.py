@@ -46,7 +46,12 @@ def atlassian_mcp_config(settings, secret_store):
     """Load the release-owned, nonsecret provider plan; never accept browser inputs."""
     if not settings.atlassian_config_ref or not settings.atlassian_contract_revision or not settings.atlassian_metadata_sha256:
         raise HTTPException(503, detail={"error": "atlassian_setup_unavailable"})
-    stored = secret_store.get_secret_value(SecretId=settings.atlassian_config_ref)
+    try:
+        stored = secret_store.get_secret_value(SecretId=settings.atlassian_config_ref)
+    except ClientError as error:
+        if error.response.get("Error", {}).get("Code") == "ResourceNotFoundException":
+            raise HTTPException(503, detail={"error": "atlassian_setup_unavailable"}) from None
+        raise
     try:
         plan = json.loads(stored["SecretString"])
     except (KeyError, TypeError, ValueError):
@@ -182,8 +187,12 @@ class OAuthAppSetup:
                 "owner": "atlassian_organization_admin",
                 "action": "Ask the Atlassian organization administrator to allow this deployment client.",
             }
-        if result["status"] == "prepared" and policy_result == "allowed":
-            return {"status": "ready", "owner": None, "action": None}
+        if result["status"] == "prepared":
+            return {
+                "status": "consent_required",
+                "owner": "user",
+                "action": "Connect with Atlassian to verify your account. Tool access remains subject to policy and provider verification.",
+            }
         return {
             "status": "setup_required",
             "owner": "platform_admin",

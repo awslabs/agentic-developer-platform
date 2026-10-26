@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import json
 import secrets
 from dataclasses import asdict
 from decimal import Decimal, InvalidOperation
@@ -19,7 +20,13 @@ from starlette.concurrency import run_in_threadpool
 
 from src.agentauth.native_test_effect_admission import NativeTestEffectAdmission
 from src.agentauth.native_test_enrollment import is_effect_approval
-from src.agentauth.native_test_facade_contract import STATEFUL_STARTS, FacadeEffectQuoteAdapter, InterpreterStepCostContract, NativeFacadeCall
+from src.agentauth.native_test_facade_contract import (
+    ATLASSIAN_CALLS,
+    STATEFUL_STARTS,
+    FacadeEffectQuoteAdapter,
+    InterpreterStepCostContract,
+    NativeFacadeCall,
+)
 from src.agentauth.test_run_admission import AdmissionReceipt, PreparedModelAdmission, _receipt
 from src.agentauth.test_run_admission_store import AdmissionRefusedError, digest
 from src.budget.reservations import ReservationTarget
@@ -66,6 +73,20 @@ class _FacadeEffectAdmission(NativeTestEffectAdmission):
         )
         return {
             **operation,
+            **(
+                {
+                    "native_atlassian_request": {
+                        "tool": call.tool,
+                        "request_id": call.request_id,
+                        "arguments_sha256": hashlib.sha256(
+                            json.dumps(call.arguments, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode()
+                        ).hexdigest(),
+                        "approved_sha256": call.approved_digest(),
+                    }
+                }
+                if call.tool in ATLASSIAN_CALLS
+                else {}
+            ),
             **(
                 {
                     "interpreter_request": {
@@ -353,13 +374,14 @@ class NativeFacadeAdmission:
             },
         }
         if NativeFacadeCall.parse(body).action == "list":
+            from src.agentauth.native_test_atlassian_runtime import NativeAtlassianRuntime
             from src.agentauth.native_test_interpreter_runtime import NativeInterpreterRuntime
             from src.agentauth.native_test_knowledge_runtime import NativeKnowledgeRuntime
             from src.internal.tools_authorize import ToolDescription
 
             try:
                 bridge = self.enrollment._effect_runtime
-                if type(bridge) in {NativeKnowledgeRuntime, NativeInterpreterRuntime}:
+                if type(bridge) in {NativeKnowledgeRuntime, NativeInterpreterRuntime, NativeAtlassianRuntime}:
                     bridge.coverage()
                     catalogue = (await run_in_threadpool(bridge.catalogue.read, approval))["facade_tools"]
                 else:

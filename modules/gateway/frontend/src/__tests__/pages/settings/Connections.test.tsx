@@ -543,6 +543,23 @@ describe('Connections Page', () => {
       expect(toggle).not.toBeChecked();
     });
 
+    it('offers first consent before provider verification without offering write access', async () => {
+      vi.mocked(getAtlassianConnectionStatus).mockResolvedValue({ status: 'consent_required', owner: 'user' });
+      renderConnections();
+      expect(await screen.findByRole('button', { name: 'Connect Atlassian' })).toBeEnabled();
+      expect(screen.queryByRole('button', { name: 'Request Jira write access' })).not.toBeInTheDocument();
+    });
+
+    it('completes a runner-started consent after the owner returns in another browser', async () => {
+      const state = 'a'.repeat(43);
+      vi.mocked(getAtlassianConnectionStatus).mockResolvedValue({ status: 'consent_required', connection: { id: 'new', revision: 'rev-1', sites: ['site-1'], selected_site_id: null } });
+      const sessionSha = 'b'.repeat(64);
+      renderConnections([`/settings/connections?oauth_consent=returned&atlassian_state=${state}&atlassian_session_sha256=${sessionSha}`]);
+      await waitFor(() => expect(completeAtlassianConnection).toHaveBeenCalledExactlyOnceWith(state, undefined, sessionSha));
+      expect(await screen.findByText(/Atlassian consent completed/)).toBeInTheDocument();
+      expect(window.sessionStorage.getItem('oauth_connection_pending')).toBeNull();
+    });
+
     it('finishes returned consent and reports connected only after the pointer is visible', async () => {
       window.sessionStorage.setItem('oauth_connection_pending', JSON.stringify({
         state: 'nonce', session_uri: 'opaque', service: 'atlassian-mcp',

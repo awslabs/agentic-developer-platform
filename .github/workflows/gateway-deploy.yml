@@ -699,6 +699,28 @@ jobs:
           ADP_TOOLS_GATEWAY_ROLE_ARN=$(get_ssm "/adp/${ENVIRONMENT}/tools/target-role-arn" "")
           ADP_TOOLS_FACADE_ROLE_ARN=$(get_ssm "/adp/${ENVIRONMENT}/tools/caller-role-arn" "")
           ADP_TOOLS_ASSERTION_KEY_ARN=$(get_ssm "/adp/${ENVIRONMENT}/tools/assertion-signing-key-arn" "")
+          ATLASSIAN_CONFIG_REF=$(get_ssm "/adp/${ENVIRONMENT}/gateway/atlassian-mcp-config-ref" "")
+          ATLASSIAN_CONTRACT_REVISION=$(get_ssm "/adp/${ENVIRONMENT}/gateway/atlassian-mcp-contract-revision" "")
+          ATLASSIAN_METADATA_SHA256=$(get_ssm "/adp/${ENVIRONMENT}/gateway/atlassian-mcp-metadata-sha256" "")
+          if [[ "$ATLASSIAN_CONFIG_REF" != "None" && -n "$ATLASSIAN_CONFIG_REF" ]] &&
+             [[ ! "$ATLASSIAN_CONFIG_REF" =~ ^arn:aws:secretsmanager:${AWS_REGION}:${ACCOUNT_ID}:secret:adp/${ENVIRONMENT}/connections/atlassian-mcp/config-[A-Za-z0-9]{6}$ ]]; then
+            echo "::error::Invalid Atlassian MCP config reference"; exit 1
+          fi
+          if [[ "$ATLASSIAN_CONTRACT_REVISION" != "None" && -n "$ATLASSIAN_CONTRACT_REVISION" ]] &&
+             [[ ! "$ATLASSIAN_CONTRACT_REVISION" =~ ^[A-Za-z0-9_.-]{1,128}$ ]]; then
+            echo "::error::Invalid Atlassian MCP contract revision"; exit 1
+          fi
+          if [[ "$ATLASSIAN_METADATA_SHA256" != "None" && -n "$ATLASSIAN_METADATA_SHA256" ]] &&
+             [[ ! "$ATLASSIAN_METADATA_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error::Invalid Atlassian MCP metadata digest"; exit 1
+          fi
+          for name in ATLASSIAN_CONFIG_REF ATLASSIAN_CONTRACT_REVISION ATLASSIAN_METADATA_SHA256; do
+            [ "${!name}" != "None" ] || printf -v "$name" '%s' ""
+          done
+          if [[ -n "$ATLASSIAN_CONTRACT_REVISION" || -n "$ATLASSIAN_METADATA_SHA256" ]] &&
+             [[ -z "$ATLASSIAN_CONFIG_REF" || -z "$ATLASSIAN_CONTRACT_REVISION" || -z "$ATLASSIAN_METADATA_SHA256" ]]; then
+            echo "::error::Incomplete Atlassian MCP provider plan binding"; exit 1
+          fi
           NATIVE_CREDENTIALS_VALUES=$(python3 "modules/gateway/scripts/native-credential-config.py" "$ENVIRONMENT" "$AWS_REGION" "$ACCOUNT_ID")
           read -r ADP_NATIVE_CREDENTIALS_ENABLED ADP_NATIVE_CREDENTIALS_ISSUER ADP_NATIVE_CREDENTIALS_APPROVAL_ORIGIN ADP_NATIVE_CREDENTIALS_KEY_ID ADP_NATIVE_CREDENTIALS_KEY_ARN <<< "$NATIVE_CREDENTIALS_VALUES"
           ADP_TASK_API_ADMISSION_ENABLED=$(get_authority_ssm "/adp/${ENVIRONMENT}/gateway/task-api-admission-enabled" "false")
@@ -823,6 +845,9 @@ jobs:
 
           sed -e "s|__AWS_REGION__|${AWS_REGION}|g" \
               -e "s|__ENVIRONMENT__|${ENVIRONMENT}|g" \
+              -e "s|__ATLASSIAN_CONFIG_REF__|${ATLASSIAN_CONFIG_REF}|g" \
+              -e "s|__ATLASSIAN_CONTRACT_REVISION__|${ATLASSIAN_CONTRACT_REVISION}|g" \
+              -e "s|__ATLASSIAN_METADATA_SHA256__|${ATLASSIAN_METADATA_SHA256}|g" \
               -e "s|__DB_HOST__|${DB_HOST}|g" \
               -e "s|__DB_USER__|${DB_USER}|g" \
               -e "s|__DB_NAME__|${DB_NAME}|g" \
@@ -989,7 +1014,7 @@ jobs:
           # --- Apply remaining K8s manifests (service, ingress, pdb, etc.) ---
           for f in modules/gateway/k8s/*.yaml; do
             case "$(basename "$f")" in
-              configmap.yaml|serviceaccount.yaml|deployment.yaml|targetgroupbinding.yaml|hpa.yaml|pdb.yaml) continue ;;
+              configmap.yaml|serviceaccount.yaml|deployment.yaml|atlassian-mcp-recovery.yaml|targetgroupbinding.yaml|hpa.yaml|pdb.yaml) continue ;;
             esac
             # Namespace and IngressClass are platform-owned cluster resources,
             # even when -n is supplied. Detect by rendered Kind so a rename
@@ -1178,6 +1203,8 @@ jobs:
           python3 "$RUNNER_TEMP/adp-gateway-control/apply-deployment.py" \
             --manifest "$RENDERED_DEPLOYMENT" --image "$RELEASE_IMAGE" \
             --namespace "${{ env.NAMESPACE }}"
+          sed -e "s|REPLACE_WITH_GATEWAY_IMAGE|${RELEASE_IMAGE}|g" \
+              modules/gateway/k8s/atlassian-mcp-recovery.yaml | kubectl apply -n "$NAMESPACE" -f -
           python3 "$RUNNER_TEMP/adp-gateway-control/capacity-lock.py" verify \
             --account "$ACCOUNT_ID" --region "$AWS_REGION" --environment "$ENVIRONMENT" \
             --cluster "$EKS_CLUSTER" --namespace "$NAMESPACE" \

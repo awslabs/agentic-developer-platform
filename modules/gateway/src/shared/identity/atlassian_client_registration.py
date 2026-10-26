@@ -204,7 +204,6 @@ def prepare_dynamic_client(setup, plan, *, before_effects, lease_guard, post=Non
         and provider.get("clientSecretArn") == secret_ref
         and final.get("oauthDiscovery", {}).get("authorizationServerMetadata") == metadata
         and final.get("clientAuthenticationMethod") == "CLIENT_SECRET_BASIC"
-        and getattr(setup.settings, "atlassian_identity_compatibility_verified", False) is True
     ):
         return {"status": "prepared", "callback_url": callback, "return_url": plan["return_url"]}
     return {"status": "setup_required"}

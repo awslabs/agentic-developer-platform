@@ -134,7 +134,7 @@ class NativeFacadeHandoff:
             return
         gateway_tool = original["tool"].replace("code_interpreter___", "code-interpreter___", 1)
         expected = dict(original["arguments"])
-        if not original["tool"].startswith("knowledge___"):
+        if not original["tool"].startswith(("knowledge___", "atlassian___")):
             expected.update(execution_id=self.admission.execution_id, request_id=original["request_id"])
         if (
             self.submitted
@@ -169,6 +169,18 @@ class NativeFacadeHandoff:
             "tool": self.payload["tool"], "session_deadline_at": self.admission.session_deadline_at,
             "cleanup_deadline_at": self.admission.cleanup_deadline_at,
             "cleanup_attempts": self.admission.cleanup_attempts,
+        }
+
+    def atlassian_binding(self):
+        """Carry original funding references outside provider arguments."""
+        self.require_fresh()
+        if self.payload["action"] != "call" or not self.payload["tool"].startswith("atlassian___"):
+            raise ValueError("Native Atlassian binding unavailable")
+        return {
+            "operation_id": self.admission.operation_id,
+            "execution_id": self.admission.execution_id,
+            "request_id": self.payload["request_id"],
+            "request_sha256": self.admission.request_sha256,
         }
 
     def before_send(self):

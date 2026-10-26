@@ -17,7 +17,7 @@ from starlette.concurrency import run_in_threadpool
 
 from src.agentauth.native_test_effect_quotes import NativeEffectQuote
 from src.agentauth.native_test_enrollment import ISSUER, OperatorLocalApproval, capability_principal_binding, is_effect_approval
-from src.agentauth.native_test_facade_contract import KNOWLEDGE_READS
+from src.agentauth.native_test_facade_contract import ATLASSIAN_CALLS, KNOWLEDGE_READS
 from src.agentauth.test_run_admission import TestRunAdmissionService, _target_evidence, _uuid
 from src.agentauth.test_run_admission_store import AdmissionRefusedError, canonical, digest
 from src.budget.reservations import ReservationTarget
@@ -189,6 +189,54 @@ class NativeTestLifecycle:
         approval, attempt = await self.cleanup(**kwargs)
         return self._cleanup_decision(approval, attempt)
 
+    async def authorize_atlassian_receipt(self, *, context, credential, operation_id, body):
+        approval = await self.original_owner(context, credential)
+        try:
+            operation = await run_in_threadpool(self.store.read_operation, approval.principal.tenant_id, approval.run_id, _uuid(operation_id))
+            execution_id = operation["facade_dispatch"]["execution_id"]
+            original, _, registration = await self._original(approval, execution_id)
+            retained = original["native_atlassian_request"]
+            arguments_sha256 = hashlib.sha256(
+                json.dumps(body.arguments, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode()
+            ).hexdigest()
+            if (
+                original != operation
+                or body.action != "recover"
+                or body.tool not in ATLASSIAN_CALLS
+                or body.tool != registration.tool.replace(".", "___", 1)
+                or retained["tool"] != body.tool
+                or retained["request_id"] != str(body.request_id)
+                or retained["arguments_sha256"] != arguments_sha256
+                or body.execution_id is not None
+                and str(body.execution_id) != execution_id
+                or body.ttl_seconds is not None
+                or self.clock().timestamp() >= operation["facade_dispatch"]["cleanup_deadline_at"]
+            ):
+                raise ValueError
+        except (KeyError, TypeError, ValueError):
+            raise AdmissionRefusedError("native_test_original_receipt_refused") from None
+        await run_in_threadpool(self._claim_status_read, approval)
+        return {
+            "schema_version": "1.0",
+            "allowed": True,
+            "receipt_id": operation["reservation_id"],
+            "principal": {
+                "user_id": approval.principal.user_id,
+                "root_human_id": approval.principal.user_id,
+                "tenant_id": approval.principal.tenant_id,
+                "team_id": approval.principal.team_id,
+            },
+            "run_id": approval.run_id,
+            "workload_id": "native-test-" + approval.credential_id,
+            "run_expires_at": min(approval.cleanup_expires_at, operation["facade_dispatch"]["cleanup_deadline_at"]),
+            "native_receipt_read": {
+                "tool": body.tool,
+                "request_id": str(body.request_id),
+                "execution_id": execution_id,
+                "original_operation_id": operation_id,
+            },
+        }
+
     async def reconcile_cleanup(self, *, tenant_id, run_id, operation_id, execution_id, tool):
         _uuid(run_id)
         _uuid(operation_id)
@@ -283,7 +331,7 @@ class NativeTestLifecycle:
                 raise ValueError
             root, evidence = row["tool"]["S"], row.get("cleanup_evidence", {}).get("S")
             proved = (
-                root in KNOWLEDGE_READS | {"websearch___search"}
+                root in KNOWLEDGE_READS | ATLASSIAN_CALLS | {"websearch___search"}
                 and evidence == "all_operations_settled"
                 and row.get("operation_tracking", {}).get("S") == "1"
                 and int(row.get("accepted_operations", {}).get("N", "0")) > 0
@@ -310,6 +358,7 @@ class NativeTestLifecycle:
             "schema_version": "1.0",
             "run_id": approval.run_id,
             "run_started_at": approval.approved_at,
+            "principal": {"user_id": approval.principal.user_id, "tenant_id": approval.principal.tenant_id},
             "cap_usd": "20",
             "funding_status": "unknown",
             "accounting_status": "unknown",

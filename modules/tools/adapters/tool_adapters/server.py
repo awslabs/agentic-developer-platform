@@ -8,7 +8,7 @@ proxy or credential lookup in this foundation.
 import os
 import re
 
-from adp_tools.adapter_contracts import ObserveRequest, contract_metadata
+from adp_tools.adapter_contracts import ObserveRequest, PolicyObserveRequest, contract_metadata
 from fastapi import FastAPI, Request
 from starlette.responses import JSONResponse
 
@@ -16,6 +16,7 @@ from tool_adapters.atlassian_route import ReadbackRequest, atlassian_mcp, reconc
 from tool_adapters.config import AdapterConfiguration, ConfigurationError, load_configuration
 from tool_adapters.legacy_route import legacy_mcp
 from tool_adapters.observation import observe
+from tool_adapters.policy_observation import observe_policy
 
 
 def create_app(configuration: AdapterConfiguration | None = None, *, source_revision: str | None = None) -> FastAPI:
@@ -50,7 +51,10 @@ def create_app(configuration: AdapterConfiguration | None = None, *, source_revi
     if ready and configuration.mode == "observation":
 
         @app.post("/internal/v1/tool-adapters/observe")
-        async def observe_route(body: ObserveRequest, request: Request):
+        async def observe_route(body: ObserveRequest | PolicyObserveRequest, request: Request):
+            if isinstance(body, PolicyObserveRequest):
+                result = await observe_policy(body, request, configuration)
+                return JSONResponse(result, headers={"Cache-Control": "no-store"})
             result = await observe(body, request, configuration)
             return JSONResponse(result.model_dump(mode="json"), headers={"Cache-Control": "no-store"})
 

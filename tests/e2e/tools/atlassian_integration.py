@@ -1,14 +1,204 @@
 """Local release recovery and run-owned Jira cleanup for the shared Atlassian suite."""
 
 import copy
+import fcntl
 import json
 import os
+import re
 import shutil
 import tempfile
 import uuid
+from contextlib import contextmanager
 from pathlib import Path
 
 from modules.tools.scripts.release_window import verify_manifest
+
+
+class SetupActionLedger:
+    MACHINE_ACTIONS = frozenset({
+        "dcr_registration", "identity_provider_setup", "connection_begin", "mcp_configuration",
+    })
+    HUMAN_ACTIONS = frozenset({"consent", "site_selection", "policy_approval"})
+    POLICY_ACTIONS = frozenset({"policy_observation"})
+
+    def __init__(self, path, *, run_id, owner_id, fixture_kind):
+        self.path = Path(path)
+        self.identity = {"run_id": run_id, "owner_id": owner_id, "fixture_kind": fixture_kind}
+        if (any(type(value) is not str or not value or len(value) > 128
+                for value in (run_id, owner_id))
+                or fixture_kind not in {"fresh", "legacy"}
+                or self.path.parent.is_symlink()
+                or not self.path.parent.is_dir()
+                or self.path.parent.stat().st_mode & 0o077
+                or self.path.is_symlink()):
+            raise ValueError("A private, run-owned setup ledger is required")
+
+    @contextmanager
+    def _locked(self):
+        handle = os.open(str(self.path) + ".lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        try:
+            if os.fstat(handle).st_mode & 0o077:
+                raise ValueError("The setup lock must be private")
+            fcntl.flock(handle, fcntl.LOCK_EX)
+            yield
+        finally:
+            fcntl.flock(handle, fcntl.LOCK_UN)
+            os.close(handle)
+
+    def _read(self):
+        if self.path.is_symlink():
+            raise ValueError("The setup ledger cannot be a symlink")
+        try:
+            handle = os.open(self.path, os.O_RDONLY | os.O_NOFOLLOW)
+        except FileNotFoundError:
+            return {**self.identity, "actions": [], "live_status": "unproven"}
+        with os.fdopen(handle) as stream:
+            if os.fstat(stream.fileno()).st_mode & 0o077 or os.fstat(stream.fileno()).st_size > 65536:
+                raise ValueError("The setup ledger must be bounded and private")
+            record = json.load(stream)
+        if (type(record) is not dict
+                or any(record.get(key) != value for key, value in self.identity.items())
+                or record.get("live_status") != "unproven"
+                or type(record.get("actions")) is not list
+                or len(record["actions"]) > 256
+                or any(type(action) is not dict
+                       or set(action) != {"action", "actor", "status", "evidence_sha256"}
+                       or action["action"] not in self.MACHINE_ACTIONS | self.HUMAN_ACTIONS | self.POLICY_ACTIONS
+                       or action["actor"] != ("machine" if action["action"] in self.MACHINE_ACTIONS | self.POLICY_ACTIONS else "human")
+                       or action["status"] not in {"started", "observed", "blocked", "unknown"}
+                       or (action["evidence_sha256"] is not None and
+                           (type(action["evidence_sha256"]) is not str or
+                            re.fullmatch(r"[0-9a-f]{64}", action["evidence_sha256"]) is None))
+                       or (action["status"] == "observed" and action["evidence_sha256"] is None)
+                       for action in record["actions"])):
+            raise ValueError("A different run or invalid record owns this setup ledger")
+        return record
+
+    def state(self):
+        with self._locked():
+            return self._read()
+
+    def record(self, action, *, actor, status, evidence_sha256=None):
+        if (action not in self.MACHINE_ACTIONS | self.HUMAN_ACTIONS | self.POLICY_ACTIONS
+                or actor != ("machine" if action in self.MACHINE_ACTIONS | self.POLICY_ACTIONS else "human")
+                or status not in {"started", "observed", "blocked", "unknown"}
+                or (evidence_sha256 is not None and
+                    (type(evidence_sha256) is not str or
+                     re.fullmatch(r"[0-9a-f]{64}", evidence_sha256) is None))
+                or (status == "observed" and evidence_sha256 is None)):
+            raise ValueError("Only attributed, redacted setup actions may be recorded")
+        with self._locked():
+            record = self._read()
+            if len(record["actions"]) >= 256:
+                raise ValueError("The setup action ledger is full")
+            record["actions"].append({
+                "action": action, "actor": actor, "status": status,
+                "evidence_sha256": evidence_sha256,
+            })
+            descriptor, temporary = tempfile.mkstemp(dir=self.path.parent, prefix=".setup-")
+            try:
+                with os.fdopen(descriptor, "w") as stream:
+                    json.dump(record, stream, sort_keys=True)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                os.replace(temporary, self.path)
+                directory = os.open(self.path.parent, os.O_RDONLY)
+                try:
+                    os.fsync(directory)
+                finally:
+                    os.close(directory)
+            finally:
+                if os.path.exists(temporary):
+                    os.unlink(temporary)
+            return record
+
+
+def live_connect(ledger, *, policy_required):
+    if not isinstance(ledger, SetupActionLedger) or type(policy_required) is not bool:
+        raise ValueError("A private setup ledger and explicit policy role are required")
+    state = ledger.state()
+    latest = {action["action"]: action["status"] for action in state["actions"]}
+    required = SetupActionLedger.MACHINE_ACTIONS | {"consent", "site_selection"}
+    if policy_required:
+        required = required | ({"policy_observation"} if "policy_observation" in latest else {"policy_approval"})
+    missing = sorted(action for action in required if latest.get(action) != "observed")
+    return {
+        "scenario": "SCN-01",
+        "status": "blocked" if missing else "pass",
+        "fixture_kind": state["fixture_kind"],
+        "policy_required": policy_required,
+        "unverified_actions": missing,
+        "live_status": "unproven",
+    }
+
+
+def run_live_connect(ledger, *, policy_required, driver, observer):
+    if (not isinstance(ledger, SetupActionLedger) or type(policy_required) is not bool
+            or not all(getattr(driver, name, False) is True for name in ("isolated", "authorized", "deployed_target"))
+            or getattr(observer, "independent", False) is not True
+            or not callable(getattr(driver, "setup", None)) or not callable(getattr(driver, "cleanup", None))
+            or not callable(getattr(observer, "read_actions", None)) or not callable(getattr(observer, "cleaned", None))):
+        raise ValueError("Protected setup driver and independent browser/provider observer required")
+    identity = ledger.identity
+    result = {"scenario": "SCN-01", "status": "blocked", "cleanup": "unverified"}
+    awaiting_policy = False
+    try:
+        if not ledger.state()["actions"]:
+            ledger.record("connection_begin", actor="machine", status="started")
+            driver.setup(**identity, policy_required=policy_required, timeout_seconds=120)
+        elif callable(getattr(driver, "resume", None)):
+            driver.resume(**identity, policy_required=policy_required, timeout_seconds=120)
+        awaiting_policy = policy_required and any(action["action"] == "policy_observation" and action["status"] in {"blocked", "unknown"}
+                                                  for action in ledger.state()["actions"])
+        observed = observer.read_actions(**identity)
+        if not isinstance(observed, list) or not 0 < len(observed) <= 256:
+            raise ValueError("Independent setup readback unavailable")
+        existing = ledger.state()["actions"]
+        for event in observed:
+            if (not isinstance(event, dict)
+                    or set(event) != {"action", "actor", "status", "evidence_sha256", "source", "run_id", "owner_id"}
+                    or event["run_id"] != identity["run_id"] or event["owner_id"] != identity["owner_id"]
+                    or event["source"] not in {
+                        "dcr_registration": {"identity", "provider"},
+                        "identity_provider_setup": {"identity"},
+                        "connection_begin": {"gateway"},
+                        "mcp_configuration": {"client", "gateway"},
+                        "consent": {"browser", "identity"},
+                        "site_selection": {"gateway", "provider"},
+                        "policy_approval": {"gateway"},
+                        "policy_observation": {"provider"},
+                    }.get(event["action"], set())):
+                raise ValueError("Invalid independent setup observation")
+            action = {name: event[name] for name in ("action", "actor", "status", "evidence_sha256")}
+            if not existing or action not in existing or action["action"] == "policy_observation":
+                if any(previous["action"] == action["action"] and previous["status"] == "observed"
+                       for previous in existing) and action["action"] != "policy_observation":
+                    raise ValueError("Independent setup readback changed after restart")
+                ledger.record(**action)
+                existing.append(action)
+        result.update(live_connect(ledger, policy_required=policy_required))
+        result.pop("live_status")
+        if policy_required and any(action["action"] == "policy_observation" for action in existing) and not any(
+                event["action"] == "policy_observation" for event in observed):
+            result.update(status="blocked", unverified_actions=["policy_observation"])
+            awaiting_policy = True
+        latest = {action["action"]: action["status"] for action in ledger.state()["actions"]}
+        awaiting_policy = (result.get("unverified_actions") == ["policy_observation"]
+                           or policy_required and latest.get("policy_observation") in {"blocked", "unknown"})
+    except (ValueError, KeyError, TypeError, OSError, TimeoutError, ImportError):
+        result["status"] = "blocked"
+    finally:
+        if awaiting_policy:
+            result["cleanup"] = "pending-policy"
+        else:
+            try:
+                driver.cleanup(**identity)
+                result["cleanup"] = "confirmed" if observer.cleaned(**identity) is True else "unverified"
+            except (ValueError, KeyError, TypeError, OSError, TimeoutError, ImportError):
+                result["cleanup"] = "unverified"
+    if result["cleanup"] != "confirmed":
+        result["status"] = "blocked"
+    return result
 
 
 def client_schema_loading(client, definitions, named_tool, call_result):

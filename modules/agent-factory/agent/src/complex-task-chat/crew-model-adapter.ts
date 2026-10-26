@@ -1,6 +1,8 @@
 import { randomBytes } from 'node:crypto';
 import { createServer, IncomingMessage, ServerResponse } from 'node:http';
 import { AddressInfo } from 'node:net';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import { z } from 'zod';
 import { ChatDataClient, ChatDataError } from './gateway/chat-data-client';
 import { ChatModelRequest, DEFAULT_MODEL_REQUEST_LIMITS, ModelRequestLimits, SystemBlock, buildModelRequestSchema, cacheHint, modelOutputBlock, modelRequestSchema } from './gateway/chat-model-contract';
@@ -422,24 +424,28 @@ export async function startCrewModelAdapter(client: ChatDataClient, modelId: str
           current.signal?.throwIfAborted();
           if (current !== scope || scopeCancellation.signal.aborted) throw new ChatDataError('scope_mismatch');
           phase = 'invoke';
-          const upstream = await relay.call(current.client, body, current.signal);
+          const downstream = new AbortController();
+          const bounded = AbortSignal.any([downstream.signal, scopeCancellation.signal, ...(current.signal ? [current.signal] : [])]);
+          const onClose = () => { if (!response.writableFinished) downstream.abort(); };
+          response.on('close', onClose);
+          let upstream: Awaited<ReturnType<NonNullable<OpenAIResponsesRelay['requestOpenAIResponses']>>> | undefined;
           let completed = false;
           try {
+            if (response.destroyed) downstream.abort();
+            bounded.throwIfAborted();
+            upstream = await relay.call(current.client, body, bounded);
+            bounded.throwIfAborted();
             response.writeHead(upstream.status, { 'content-type': upstream.contentType, 'cache-control': 'no-store' });
-            if (upstream.body) {
-              const reader = upstream.body.getReader();
-              while (true) {
-                const { done, value } = await reader.read();
-                if (done) break;
-                if (current !== scope || scopeCancellation.signal.aborted) throw new ChatDataError('scope_mismatch');
-                if (!response.write(value)) await new Promise<void>(resolve => response.once('drain', resolve));
-              }
-            }
-            response.end();
+            await pipeline(upstream.body ? Readable.fromWeb(upstream.body) : Readable.from([]), response,
+              { signal: AbortSignal.any([bounded, upstream.stopped.signal]) });
             completed = true;
           } finally {
-            upstream.stopped.abort();
-            await upstream.finish(completed);
+            response.off('close', onClose);
+            if (upstream) {
+              upstream.stopped.abort();
+              if (!completed && upstream.body && !upstream.body.locked) void upstream.body.cancel().catch(() => undefined);
+              await upstream.finish(completed);
+            }
           }
           return;
         }

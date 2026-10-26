@@ -48,10 +48,21 @@ def read_json(opener, url, *, headers, body=None):
         raise GuardRefused("native_release_guard_refused") from None
 
 
-def authorize(environment, opener=None, *, publication_digest=None, settlement=False, workflow=WORKFLOW):
+def authorize(
+    environment, opener=None, *, publication_digest=None, settlement=False, workflow=WORKFLOW, transition=None
+):
     require(workflow in {WORKFLOW, "gateway-deploy.yml"})
     require(workflow == WORKFLOW or (publication_digest is None and not settlement))
     require(not settlement or publication_digest is not None)
+    require(transition is None or (workflow == WORKFLOW and publication_digest is None and not settlement))
+    require(
+        transition is None
+        or (
+            type(transition) is dict
+            and set(transition) <= {"action", "plan", "observed"}
+            and {"action", "plan"} <= set(transition)
+        )
+    )
     require(publication_digest is None or re.fullmatch(r"sha256:[0-9a-f]{64}", publication_digest))
     contract_digest = environment.get("ADP_IDENTITY_CONTRACT_DIGEST", "")
     require(not contract_digest or re.fullmatch(r"[0-9a-f]{64}", contract_digest))
@@ -116,29 +127,37 @@ def authorize(environment, opener=None, *, publication_digest=None, settlement=F
     target = urllib.parse.urlunsplit(
         gateway._replace(
             path=(
-                "/api/orchestration/operations-release-job/publication-observed"
-                if settlement
-                else "/api/orchestration/operations-release-job/publication-intent"
+                "/api/tools/adapter-release/transition"
+                if transition is not None
+                else (
+                    "/api/orchestration/operations-release-job/publication-observed"
+                    if settlement
+                    else "/api/orchestration/operations-release-job/publication-intent"
+                )
+                if publication_digest is not None
+                else "/api/orchestration/operations-release-job/check"
             )
-            if publication_digest is not None
-            else "/api/orchestration/operations-release-job/check"
         )
     )
+    job = {
+        "correlation": correlation,
+        "source_revision": source,
+        "dispatch_revision": definition,
+        "workflow": workflow,
+        "mutation_role_arn": mutation_role,
+        "role_arn": role,
+        **({"contract_digest": contract_digest} if contract_digest else {}),
+        **({"image_digest": publication_digest} if publication_digest is not None else {}),
+    }
     decision = read_json(
         client,
         target,
         headers={"Authorization": "Bearer " + identity},
-        body={
-            "correlation": correlation,
-            "source_revision": source,
-            "dispatch_revision": definition,
-            "workflow": workflow,
-            "mutation_role_arn": mutation_role,
-            "role_arn": role,
-            **({"contract_digest": contract_digest} if contract_digest else {}),
-            **({"image_digest": publication_digest} if publication_digest is not None else {}),
-        },
+        body=job if transition is None else {"job": job, **transition},
     )
+    if transition is not None:
+        require(set(decision) == {"state"} and (decision["state"] is None or type(decision["state"]) is dict))
+        return decision["state"]
     require(
         decision
         == (

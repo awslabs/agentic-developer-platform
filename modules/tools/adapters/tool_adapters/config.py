@@ -14,7 +14,9 @@ from tool_adapters.atlassian_observe import canonical
 MAX_CONFIGURATION_BYTES = 8 * 256 * 1024 + 64 * 1024
 
 
-class ObservationConfiguration(WireModel):
+class ObservationBindings(WireModel):
+    """Deployment-owned authority references, before provider schema discovery."""
+
     core_authorize_url: str = Field(
         pattern=r"^https://[a-zA-Z0-9.-]+(?::[0-9]{1,5})?/internal/v1/tool-adapters/authorize$"
     )
@@ -25,10 +27,13 @@ class ObservationConfiguration(WireModel):
     identity_provider: str = Field(pattern=r"^[A-Za-z0-9_-]+-atlassian-mcp-user$")
     legacy_identity_workload: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]+-oauth-user$")
     config_revision: str = Field(pattern=r"^[0-9a-f]{64}$")
-    subject_schema_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
-    sites_schema_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     gateway_role_arn: str | None = Field(default=None, pattern=r"^arn:aws:iam::[0-9]{12}:role/[A-Za-z0-9/+=,.@_-]+$")
     reconciler_role_arn: str | None = Field(default=None, pattern=r"^arn:aws:iam::[0-9]{12}:role/[A-Za-z0-9/+=,.@_-]+$")
+
+
+class ObservationConfiguration(ObservationBindings):
+    subject_schema_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    sites_schema_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     read_schemas_sha256: dict[str, str] | None = None
     read_schemas: dict[str, dict] | None = None
     write_enabled: bool = False

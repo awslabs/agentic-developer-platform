@@ -1,8 +1,9 @@
 terraform {
   required_version = ">= 1.9.0"
   required_providers {
-    aws    = { source = "hashicorp/aws", version = "~> 6.0" }
-    random = { source = "hashicorp/random", version = "~> 3.0" }
+    aws      = { source = "hashicorp/aws", version = "~> 6.0" }
+    random   = { source = "hashicorp/random", version = "~> 3.0" }
+    external = { source = "hashicorp/external", version = "~> 2.3" }
   }
 }
 
@@ -79,10 +80,28 @@ locals {
   }) : null
 }
 
+data "external" "retained_handoff" {
+  count   = var.enabled ? 1 : 0
+  program = ["python3", "${path.module}/retained_handoff.py"]
+  query = {
+    region           = var.region
+    gateway_role_arn = var.gateway_role_arn
+    name             = "${var.name_prefix}-knowledge-private"
+    stage            = var.stage
+    endpoint_id      = local.execute_api_vpc_endpoint_id
+    specification    = local.specification
+  }
+}
+
+locals {
+  retained_handoff       = var.enabled ? data.external.retained_handoff[0].result.prepared == "true" : false
+  selected_specification = local.retained_handoff ? sensitive(data.external.retained_handoff[0].result.document) : local.specification
+}
+
 resource "aws_api_gateway_rest_api" "knowledge" {
   count = var.enabled ? 1 : 0
   name  = "${var.name_prefix}-knowledge-private"
-  body  = local.specification
+  body  = local.selected_specification
   endpoint_configuration {
     types            = ["PRIVATE"]
     vpc_endpoint_ids = [local.execute_api_vpc_endpoint_id]
@@ -105,7 +124,7 @@ resource "aws_api_gateway_rest_api" "knowledge" {
 resource "aws_api_gateway_rest_api_policy" "knowledge" {
   count       = var.enabled ? 1 : 0
   rest_api_id = aws_api_gateway_rest_api.knowledge[0].id
-  policy = jsonencode({
+  policy = local.retained_handoff ? data.external.retained_handoff[0].result.api_policy : jsonencode({
     Version = "2012-10-17"
     Statement = [
       {
@@ -137,7 +156,7 @@ resource "aws_iam_role_policy" "invoke" {
 resource "aws_api_gateway_deployment" "knowledge" {
   count       = var.enabled ? 1 : 0
   rest_api_id = aws_api_gateway_rest_api.knowledge[0].id
-  triggers    = { source = sha256(local.specification), policy = sha256(aws_api_gateway_rest_api_policy.knowledge[0].policy) }
+  triggers    = { source = sha256(local.selected_specification), policy = sha256(aws_api_gateway_rest_api_policy.knowledge[0].policy) }
   depends_on  = [aws_api_gateway_rest_api_policy.knowledge]
   lifecycle { create_before_destroy = true }
 }
@@ -145,7 +164,7 @@ resource "aws_api_gateway_deployment" "knowledge" {
 resource "aws_api_gateway_stage" "knowledge" {
   count         = var.enabled ? 1 : 0
   rest_api_id   = aws_api_gateway_rest_api.knowledge[0].id
-  deployment_id = aws_api_gateway_deployment.knowledge[0].id
+  deployment_id = local.retained_handoff ? data.external.retained_handoff[0].result.deployment_id : aws_api_gateway_deployment.knowledge[0].id
   stage_name    = var.stage
 }
 

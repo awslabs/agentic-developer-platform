@@ -73,7 +73,7 @@ def _signal_pidfd(descriptor, number):
                     (ctypes.c_int, ctypes.c_int, ctypes.c_void_p, ctypes.c_uint))
 
 
-def stop_owned_proxies(installed, environ, gateway_url):
+def stop_owned_proxies(installed, environ, gateway_url, *, records=None, deployment_id="default"):
     """Stop only detached auth proxies published by this private installation.
 
     The protected harness runs on Linux. A pidfd prevents PID reuse between the
@@ -82,10 +82,12 @@ def stop_owned_proxies(installed, environ, gateway_url):
     """
     home = Path(environ["HOME"])
     config = home / ".bedrock-gateway"
-    records = [config / "proxy.json", *config.glob("tenants/*/proxy.json")]
+    records = [config / "proxy.json", *config.glob("tenants/*/proxy.json")] if records is None else records
     if len(records) > 17:
         raise ValueError("isolated proxy inventory exceeded its bound")
     for record in records:
+        if not record.is_relative_to(home):
+            raise ValueError("isolated proxy identity is outside the original home")
         if not record.exists() and not record.is_symlink():
             continue
         if any(part.is_symlink() for part in (record, *record.parents) if part != home.parent):
@@ -107,7 +109,7 @@ def stop_owned_proxies(installed, environ, gateway_url):
                 continue
             checked = run_bounded(
                 [sys.executable, str(installed.parent / "adp_deployments.py"), "proxy-owner",
-                 str(record.parent), "default", gateway_url], environ=environ,
+                 str(record.parent), deployment_id, gateway_url], environ=environ,
                 timeout=10, max_output_bytes=128)
             if checked.returncode or checked.stdout.strip() != str(pid).encode():
                 raise ValueError("isolated proxy ownership does not match the selected installation")

@@ -11,7 +11,10 @@ case "${1:-}" in
       exit 0
     fi
     test "$GITHUB_EVENT_NAME" = workflow_dispatch
-    if [ "${ADP_TOOLS_MODE:-release}" = identity ]; then
+    if [ "${ADP_TOOLS_MODE:-release}" = identity ] || {
+      [ "${ADP_TOOLS_MODE:-release}" = release ] && [ "${ADP_TOOLS_STAGE:-}" = tool-adapters ] &&
+      [[ "${ADP_TOOLS_ADAPTER_ACTION:-}" =~ ^(handoff|rollback)$ ]];
+    }; then
       test "${ADP_TOOLS_ENVIRONMENT:-dev}" = dev
       test "${ADP_TOOLS_STAGE:-}" = tool-adapters
       [[ "${ADP_CONTRACT_DIGEST:-}" =~ ^[0-9a-f]{64}$ ]]

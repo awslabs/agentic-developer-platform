@@ -45,6 +45,17 @@ DEPLOY_POOL_WORKFLOWS = frozenset(RUNNER_POOLS["arc-runner-deploy"])
 DEPLOY_POOL_JOBS = RUNNER_POOLS["arc-runner-deploy-jobs"]
 
 
+def assert_adapter_handoff_boundary(job):
+    assert job["environment"] == "adp-tools-handoff-dev"
+    assert job["if"] == (
+        "github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && "
+        "github.run_attempt == 1 && inputs.mode == 'release' && inputs.environment == 'dev' && "
+        "inputs.stage == 'tool-adapters' && inputs.adp_correlation != '' && "
+        "(inputs.adapter_action == 'handoff' || inputs.adapter_action == 'rollback')"
+    )
+    assert job["env"]["ADP_TOOLS_DEPLOY_ROLE_ARN"] == "${{ vars.ADP_DEPLOY_ROLE_ARN }}"
+
+
 def test_all_action_jobs_run_on_arc():
     paths = list((ROOT / ".github/workflows").glob("*.yml")) + list((ROOT / ".github/workflows").glob("*.yaml"))
     paths += [ROOT / relative for relative in (
@@ -186,6 +197,8 @@ def test_privileged_jobs_have_protected_context_and_early_oidc(kind):
                 # image; it is refreshed under the gateway deployment identity, whose role
                 # variable is defined only on that environment.
                 assert job["environment"].startswith("adp-gateway-deploy-"), name
+            elif kind == "deployment" and (name, job_name) == ("tools-platform-deploy.yml", "adapter-handoff"):
+                assert_adapter_handoff_boundary(job)
             elif kind == "deployment" and name in {"tools-platform-deploy.yml", "tools-facade-deploy.yml", "tools-interceptor-deploy.yml"}:
                 # #7513: the tools platform releases under its own scoped identity.
                 assert "adp-tools-deploy-" in job["environment"], name
@@ -200,6 +213,14 @@ def test_privileged_jobs_have_protected_context_and_early_oidc(kind):
                            'git merge-base --is-ancestor "$ADP_SOURCE" "refs/remotes/origin/$DEFAULT_BRANCH"' in s.get("run", "") and
                            'git show "$ADP_DEFINITION:.github/workflows/tools-interceptor-deploy.yml" | cmp' in s.get("run", "")
                            for s in steps[:matching[0]]), name
+            elif (name, job_name) == ("tools-platform-deploy.yml", "adapter-handoff"):
+                binding = next(s for s in steps[:matching[0]]
+                               if s.get("name") == "Bind handoff implementation to the reviewed workflow")
+                assert 'test "$(git rev-parse HEAD)" = "$ADP_SOURCE_REVISION"' in binding["run"]
+                assert "git merge-base --is-ancestor HEAD refs/remotes/origin/main" in binding["run"]
+                assert 'git show "$ADP_DEFINITION_REVISION:$file" | cmp - "$file"' in binding["run"]
+                assert any(s.get("run") == "python3 modules/tools/adapters/guard_release.py"
+                           for s in steps[:matching[0]])
             else:
                 assert any(s.get("name") == "Verify source belongs to reviewed main history" and "git merge-base --is-ancestor HEAD FETCH_HEAD" in s.get("run", "") for s in steps[:matching[0]]), name
             for step in steps:
@@ -393,16 +414,19 @@ def test_tools_workflows_are_exactly_admitted_and_unlisted_workflow_is_rejected(
     assert "tools-unlisted-deploy.yml" not in inventory
     for name in tools:
         workflow = yaml.safe_load((ROOT / ".github/workflows" / name).read_text())
-        protected = [job for job in workflow["jobs"].values()
+        protected = [(job_name, job) for job_name, job in workflow["jobs"].items()
                      if any(step.get("uses") == "./.github/actions/trusted-deployment"
                             for step in job.get("steps", []))]
         assert protected
-        for job in protected:
-            assert job["environment"] in {
-                "adp-tools-deploy-dev",
-                "adp-tools-deploy-${{ inputs.environment || 'dev' }}",
-                "${{ inputs.environment == 'prod' && 'adp-tools-deploy-prod' || 'adp-tools-deploy-dev' }}",
-            }
+        for job_name, job in protected:
+            if (name, job_name) == ("tools-platform-deploy.yml", "adapter-handoff"):
+                assert_adapter_handoff_boundary(job)
+            else:
+                assert job["environment"] in {
+                    "adp-tools-deploy-dev",
+                    "adp-tools-deploy-${{ inputs.environment || 'dev' }}",
+                    "${{ inputs.environment == 'prod' && 'adp-tools-deploy-prod' || 'adp-tools-deploy-dev' }}",
+                }
             assert "github.ref == 'refs/heads/main'" in job["if"]
             trusted = next(step for step in job["steps"] if step.get("uses") == "./.github/actions/trusted-deployment")
             assert trusted["with"]["role_arn"] == "${{ vars.ADP_DEPLOY_ROLE_ARN }}"

@@ -153,8 +153,51 @@ source and confirm its protected job and independent served-state readback:
 | Adapter image/service | `tools-platform-deploy.yml` | Protected `workflow_dispatch` on `main`, **first attempt**, `mode=release`, `stage=tool-adapters`, `environment=dev`, nonempty `adp_correlation`. The `adapter-foundation` job is in this same workflow; a push or scheduled drift check does not publish it. |
 | Shared provider/platform targets, if selected | `shared-agentcore-tools-deploy.yml`, then `tools-platform-deploy.yml` | Review the shared receipt before the protected platform dispatch; do not infer a platform release from an adapter-only change. |
 
-The adapter stage has no production release condition and no standalone rollback
-dispatch. Do not retry a failed release as a new job, rerun a failed attempt or
+The adapter stage has no production release condition. The dedicated protected
+handoff job accepts `adapter_action=handoff` or `rollback`, using the current
+native release authority and the original coordinated route plan. It requires
+`ADP_TOOLS_ADAPTER_PREPARATION_JSON`, a protected data-only object containing
+`api_id`, `stage`, `gateway_id`, `foundation_state` (`bucket`, `key`),
+`adapter_namespace`, `workloads` (the gateway and façade namespace, deployment
+and container selectors), and the reviewed `release` tuple. Do not supply target
+IDs, deployment IDs or an operator-built handoff plan. The preparation producer
+derives the retained ingress, checks the deployed adapter source and image,
+preserves the Knowledge target's explicit `execute-api` signing service, and
+creates independently checked private targets and immutable baseline/candidate
+stages. Preparation selects only the compatible legacy baseline; the guarded
+switcher fences and drains work before activating the adapter.
+
+Rollback loads the original encrypted preparation plan and checks its protected
+configuration, current core transition and independently served routes; it does
+not repeat candidate preparation or require healthy adapter pods. Restoring a
+legacy baseline still requires the gateway and façade to roll out and read back
+the new release generations before switching routes and reopening admissions.
+It does not reconfigure or restart the dormant adapter. Forward activation and
+restoration of an adapter-backed baseline retain adapter rollout checks. If core
+rollout or route verification fails, admissions remain fenced for a guarded retry.
+
+Preparation journals remain encrypted in the selected foundation state bucket
+under `tools/adapters/handoff/<api-id>/<source-revision>.json`. Retain these across
+interruption. The Knowledge-edge Terraform module independently reads the
+selected prepared deployment and keeps its routes, API policy, endpoint policy
+and stage during later applies. Its reader requires Python and the AWS CLI with
+read access to the selected API and endpoint. Conflicting Knowledge integration
+changes fail closed and require coordinated reconciliation rather than resetting
+active connector routes. The separate opt-in preparation IAM policy belongs only
+to the dedicated handoff role and requires exact reviewed network selectors.
+
+The job publishes signed dispatch context before mutation and a generic delivery
+receipt only after final route and core-transition readback. That receipt is not
+provider/client acceptance. In the protected evaluation workflow, supply legacy
+fixtures through `ADP_TOOLS_ATLASSIAN_REGRESSION_JSON` and matching ordinary owner
+sessions through `ADP_TOOLS_ATLASSIAN_REGRESSION_SESSIONS_JSON`. The runner binds
+them to the selected release and uses independent provider readers. Unavailable
+consent, original refresh/request-count predicates and transition-specific
+client/grant/effect evidence remain pending; passing other scenarios never
+establishes handoff parity. Session tokens are removed without deleting retained
+operation journals.
+
+Do not retry a failed release as a new job, rerun a failed attempt or
 manually `kubectl apply` to bypass the protected gate. Preserve the previous
 immutable images, route manifest, generations, credentials and pending-work
 ledger. For an interruption, fence new connector admission, observe the latest

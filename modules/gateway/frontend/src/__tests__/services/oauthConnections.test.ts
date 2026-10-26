@@ -55,4 +55,9 @@ describe('OAuth connection routes', () => {
     await prepareAtlassianConnection();
     expect(apiClient.post).toHaveBeenCalledExactlyOnceWith('/admin/connections/atlassian-mcp/prepare');
   });
+
+  it('completes a runner-started browser return without exposing the Identity session URI', async () => {
+    await completeAtlassianConnection('owner-bound-state', undefined, 'a'.repeat(64));
+    expect(apiClient.post).toHaveBeenCalledExactlyOnceWith('/auth/connections/atlassian-mcp/complete-return', { state: 'owner-bound-state', session_sha256: 'a'.repeat(64) });
+  });
 });
