@@ -145,10 +145,16 @@ original call, attempt count and ceiling, appends one retry receipt, and advance
 fencing. A later stopped attempt requires fresh owner evidence for its exact
 qualified source, pod, call and fence, plus a new human decision. The immutable
 receipt chain must retain the identical completed apply artifact. The original
-attempt ceiling applies unless an exhausted retained-revocation boundary carries
-an explicit owner-bound authorization from the current original human requester.
-The supported extension adds at most five attempts, caps the total at ten, and
-records the exact previous ceiling and attempts without resetting history. Execution uses separate private scratch and the exact completed apply
+attempt ceiling applies unless a supported exhausted boundary carries explicit
+owner-bound authorization from the current original human requester. A
+retained-revocation extension adds at most five attempts and caps the total at ten. The
+separate complete-acquisition exception permits exactly one final attempt from
+ten of ten, only after all 25 recorded grants are positively revoked and the
+retained namespace and original source are verified. Partial or predecessor-only
+boundaries cannot use that exception. Both paths record the exact previous
+ceiling and attempts without resetting history; see the
+[complete acquisition continuation](docs/bootstrap-start-recovery.md#one-final-attempt-after-complete-acquisition-cleanup)
+for the required fresh evidence and authorization. Execution uses separate private scratch and the exact completed apply
 artifact bound in that receipt even after its review age expires. It rechecks
 current authority and prerequisites; this neither refreshes a Terraform plan nor
 replays apply. Harness 16, domain migration 054 and compatible Gateway, API and
