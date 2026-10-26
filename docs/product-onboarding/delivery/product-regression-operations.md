@@ -126,6 +126,24 @@ engine correlation or supplies the engine's delivery evidence. The current
 standalone job selects the manifest but does not yet produce
 `standalone-results.json`.
 
+## Known CI shard instability
+
+`Test shard 8` of Gateway CI has failed this regression repair's head twice for
+reasons unrelated to the change, which only adds live source producers under
+`tests/e2e/product_onboarding`: once on an unrelated Bedrock pool deadline, and
+once in run `40323515459` on
+`modules/gateway/tests/proxy/test_mantle_real_route_fault_scenarios.py::test_f07_late_receipt_settles_unknown_before_new_spend[6]`
+with `AssertionError: assert ['held'] == ['unknown']` (1 failed, 8379 passed).
+That failure is the first recovery assertion of the `second_scan_delay=6`
+parametrization: the scan reports `held` only for an attempt already resolved to
+`unknown`, so a concurrently executing sibling scenario sharing the same
+Postgres target can leave `killed-after` unknown before this case scans.
+
+Treat a shard-8 failure in these metering recovery or Bedrock deadline
+scenarios as shard instability: re-run the required `Test` aggregate and record
+the run ID. Do not weaken, skip or re-scope the proxy and metering assertions,
+which are outside this repair's accepted paths, to land a regression change.
+
 ## Release-to-issue evidence index
 
 Keep the private release manifest and its five release observations
