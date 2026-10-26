@@ -91,7 +91,7 @@ async def test_real_producer_recovers_retained_client_without_reregistering(pg_u
             "credentialProviderVendor": "CustomOauth2",
             "callbackUrl": CALLBACK,
             "status": "READY",
-            "clientSecretSource": "MANAGED",
+            "clientSecretSource": "EXTERNAL",
             "oauth2ProviderConfigOutput": {
                 "customOauth2ProviderConfig": {
                     "oauthDiscovery": config["oauthDiscovery"],
@@ -110,7 +110,8 @@ async def test_real_producer_recovers_retained_client_without_reregistering(pg_u
         provider = identities["provider"]
         provider["oauth2ProviderConfigOutput"]["customOauth2ProviderConfig"]["clientId"] = config["clientId"]
         provider["clientSecretSource"] = "EXTERNAL"
-        provider["clientSecretArn"] = secret_ref
+        provider["clientSecretArn"] = {"secretArn": secret_ref}
+        provider["clientSecretJsonKey"] = "client_secret"
         if failure == "lost_update_reply" and len(updates) == 1:
             raise TimeoutError("Identity update reply lost")
 

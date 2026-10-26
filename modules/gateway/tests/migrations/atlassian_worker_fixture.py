@@ -114,7 +114,9 @@ class FileBackedTransport:
         record = self.read()
         assert record["provider"] is None
         config = kwargs["oauth2ProviderConfigInput"]["customOauth2ProviderConfig"]
-        assert config["clientSecretSource"] == "MANAGED"
+        assert config["clientSecretSource"] == "EXTERNAL"
+        assert config["clientSecretConfig"] == {"secretId": SECRET_REF, "jsonKey": "bootstrap_secret"}
+        assert len(record["client"]["bootstrap_secret"]) >= 32
         record["provider"] = {
             "credentialProviderArn": "arn:aws:bedrock-agentcore:us-east-1:123456789012:oauth2credentialprovider/recovery",
             "credentialProviderVendor": "CustomOauth2",
@@ -125,7 +127,9 @@ class FileBackedTransport:
                     "clientAuthenticationMethod": config["clientAuthenticationMethod"],
                 }
             },
-            "clientSecretSource": "MANAGED",
+            "clientSecretSource": "EXTERNAL",
+            "clientSecretArn": {"secretArn": SECRET_REF},
+            "clientSecretJsonKey": "bootstrap_secret",
             "callbackUrl": CALLBACK,
             "status": "READY",
         }
@@ -141,7 +145,8 @@ class FileBackedTransport:
         record["update_attempts"] += 1
         record["provider"]["oauth2ProviderConfigOutput"]["customOauth2ProviderConfig"]["clientId"] = config["clientId"]
         record["provider"]["clientSecretSource"] = "EXTERNAL"
-        record["provider"]["clientSecretArn"] = SECRET_REF
+        record["provider"]["clientSecretArn"] = {"secretArn": SECRET_REF}
+        record["provider"]["clientSecretJsonKey"] = "client_secret"
         lost_reply = record["lose_update_reply_once"]
         record["lose_update_reply_once"] = False
         self.write(record)

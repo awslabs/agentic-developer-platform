@@ -268,7 +268,8 @@ class OAuthAppSetup:
                 or actual.get("clientId") != plan["client_id"]
                 or actual.get("clientAuthenticationMethod") != "CLIENT_SECRET_BASIC"
                 or existing_provider.get("clientSecretSource") != "EXTERNAL"
-                or existing_provider.get("clientSecretArn") != plan["app_secret_ref"]
+                or existing_provider.get("clientSecretArn") != {"secretArn": plan["app_secret_ref"]}
+                or existing_provider.get("clientSecretJsonKey") != "client_secret"
                 or callback.scheme != "https"
                 or callback.netloc != f"bedrock-agentcore.{self.settings.aws_region}.amazonaws.com"
                 or not callback.path.startswith("/identities/oauth2/callback/")

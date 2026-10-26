@@ -105,7 +105,8 @@ def mcp_setup(setup):
                 }
             },
             "clientSecretSource": "EXTERNAL",
-            "clientSecretArn": plan["app_secret_ref"],
+            "clientSecretArn": {"secretArn": plan["app_secret_ref"]},
+            "clientSecretJsonKey": "client_secret",
             "callbackUrl": CALLBACK,
             "status": "READY",
         }
@@ -649,7 +650,10 @@ def dynamic_client_setup(mcp_setup):
 
     def create_provider(**kwargs):
         config = kwargs["oauth2ProviderConfigInput"]["customOauth2ProviderConfig"]
-        assert config["clientSecretSource"] == "MANAGED"
+        assert config["clientSecretSource"] == "EXTERNAL"
+        assert config["clientSecretConfig"] == {"secretId": plan["app_secret_ref"], "jsonKey": "bootstrap_secret"}
+        assert len(store["bootstrap_secret"]) >= 32
+        assert "clientSecret" not in config
         assert config["clientId"].startswith("adp-bootstrap-")
         records["provider"] = {
             "credentialProviderArn": "arn:aws:bedrock-agentcore:us-east-1:123456789012:oauth2credentialprovider/dynamic",
@@ -661,7 +665,7 @@ def dynamic_client_setup(mcp_setup):
                     "clientAuthenticationMethod": config["clientAuthenticationMethod"],
                 }
             },
-            "clientSecretSource": "MANAGED",
+            "clientSecretSource": "EXTERNAL",
             "callbackUrl": CALLBACK,
             "status": "READY",
         }
@@ -673,7 +677,8 @@ def dynamic_client_setup(mcp_setup):
         assert config["clientSecretConfig"] == {"secretId": plan["app_secret_ref"], "jsonKey": "client_secret"}
         records["provider"]["oauth2ProviderConfigOutput"]["customOauth2ProviderConfig"]["clientId"] = config["clientId"]
         records["provider"]["clientSecretSource"] = "EXTERNAL"
-        records["provider"]["clientSecretArn"] = plan["app_secret_ref"]
+        records["provider"]["clientSecretArn"] = {"secretArn": plan["app_secret_ref"]}
+        records["provider"]["clientSecretJsonKey"] = "client_secret"
 
     setup.secret_store.get_secret_value.side_effect = read_secret
     setup.secret_store.put_secret_value.side_effect = save_secret
@@ -709,7 +714,7 @@ def test_dynamic_client_registers_once_and_retains_real_credentials(dynamic_clie
     first = setup.prepare_atlassian_mcp(before_effects=lambda: None, registration_lease=lambda: None, registration_post=post)
     second = setup.prepare_atlassian_mcp(before_effects=None, registration_post=post)
     assert first == second == {"status": "prepared", "callback_url": CALLBACK, "return_url": plan["return_url"]}
-    assert events == ["registration_uncertain", "registered"]
+    assert events == ["unregistered", "registration_uncertain", "registered"]
     assert len(requests) == 1 and setup.control.create_oauth2_credential_provider.call_count == 1
     assert setup.control.update_oauth2_credential_provider.call_count == 1
     import boto3
@@ -723,12 +728,88 @@ def test_dynamic_client_registers_once_and_retains_real_credentials(dynamic_clie
         ("UpdateOauth2CredentialProvider", setup.control.update_oauth2_credential_provider.call_args.kwargs),
     ):
         validate_parameters(request, control_model.operation_model(operation).input_shape)
+    validate_parameters(
+        records["provider"]["clientSecretArn"], control_model.operation_model("GetOauth2CredentialProvider").output_shape.members["clientSecretArn"]
+    )
     assert store["client_id"] == "registered-client"
     assert "secret-sentinel" not in json.dumps(first) + json.dumps(second)
     assert setup.atlassian_mcp_status(policy_result="allowed")["status"] == "consent_required"
 
 
-def test_dynamic_client_lost_reply_never_reposts(dynamic_client_setup):
+@pytest.mark.parametrize("created", [False, True])
+def test_dynamic_client_recovers_identity_failure_before_registration(dynamic_client_setup, created):
+    setup, plan, records, store, requests, events, post = dynamic_client_setup
+    create = setup.control.create_oauth2_credential_provider.side_effect
+
+    def interrupted(**kwargs):
+        if created:
+            create(**kwargs)
+            raise TimeoutError("Identity creation response lost")
+        raise ClientError({"Error": {"Code": "AccessDenied"}}, "CreateOauth2CredentialProvider")
+
+    setup.control.create_oauth2_credential_provider.side_effect = interrupted
+    with pytest.raises((ClientError, TimeoutError)):
+        setup.prepare_atlassian_mcp(before_effects=lambda: None, registration_lease=lambda: None, registration_post=post)
+    assert store["state"] == "unregistered" and len(store["bootstrap_secret"]) >= 32
+    assert not requests and events == ["unregistered"]
+    setup.control.create_oauth2_credential_provider.side_effect = create
+    with pytest.raises(HTTPException) as missing_lease:
+        setup.prepare_atlassian_mcp(before_effects=lambda: None, registration_post=post, recovery_only=True)
+    assert missing_lease.value.detail == {"error": "atlassian_registration_requires_lease"}
+    assert not requests
+    result = setup.prepare_atlassian_mcp(before_effects=lambda: None, registration_lease=lambda: None, registration_post=post, recovery_only=True)
+    assert result == {"status": "prepared", "callback_url": CALLBACK, "return_url": plan["return_url"]}
+    assert events == ["unregistered", "registration_uncertain", "registered"] and len(requests) == 1
+    assert setup.control.create_oauth2_credential_provider.call_count == (1 if created else 2)
+    assert setup.control.create_workload_identity.call_count == 1
+
+
+@pytest.mark.parametrize("persisted", [False, True])
+def test_dynamic_client_recovers_bootstrap_write_without_creating_extra_resources(dynamic_client_setup, persisted):
+    setup, _, _, store, requests, _, post = dynamic_client_setup
+    save = setup.secret_store.put_secret_value.side_effect
+
+    def interrupted(**kwargs):
+        if persisted:
+            save(**kwargs)
+        raise TimeoutError("bootstrap storage reply lost")
+
+    setup.secret_store.put_secret_value.side_effect = interrupted
+    with pytest.raises(TimeoutError):
+        setup.prepare_atlassian_mcp(before_effects=lambda: None, registration_lease=lambda: None, registration_post=post)
+    assert store["state"] == "unregistered" and not requests
+    assert setup.control.create_oauth2_credential_provider.call_count == 0
+    bootstrap = store.get("bootstrap_secret")
+    setup.secret_store.put_secret_value.side_effect = save
+    result = setup.prepare_atlassian_mcp(before_effects=lambda: None, registration_lease=lambda: None, registration_post=post, recovery_only=True)
+    assert result["status"] == "prepared" and len(requests) == 1
+    assert setup.control.create_oauth2_credential_provider.call_count == 1
+    setup.secret_store.create_secret.assert_not_called()
+    if bootstrap:
+        initial_writes = [json.loads(call.kwargs["SecretString"]) for call in setup.secret_store.put_secret_value.call_args_list]
+        assert sum(value.get("bootstrap_secret") == bootstrap for value in initial_writes) == 1
+    assert "bootstrap_secret" not in store
+
+
+@pytest.mark.parametrize("reference", [None, "client_secret", {"secretArn": "different"}])
+def test_dynamic_client_refuses_unverified_secret_reference(dynamic_client_setup, reference):
+    setup, _, records, _, requests, _, post = dynamic_client_setup
+    setup.prepare_atlassian_mcp(before_effects=lambda: None, registration_lease=lambda: None, registration_post=post)
+    records["provider"]["clientSecretArn"] = reference
+    assert setup.prepare_atlassian_mcp(before_effects=None, registration_post=post) == {"status": "setup_required"}
+    assert len(requests) == 1
+
+
+def test_dynamic_client_refuses_bootstrap_key_as_final_client_secret(dynamic_client_setup):
+    setup, _, records, _, requests, _, post = dynamic_client_setup
+    setup.prepare_atlassian_mcp(before_effects=lambda: None, registration_lease=lambda: None, registration_post=post)
+    records["provider"]["clientSecretJsonKey"] = "bootstrap_secret"
+    assert setup.prepare_atlassian_mcp(before_effects=None, registration_post=post) == {"status": "setup_required"}
+    assert len(requests) == 1
+
+
+@pytest.mark.parametrize("recovery_only", [False, True])
+def test_dynamic_client_lost_reply_never_reposts(dynamic_client_setup, recovery_only):
     setup, _, records, store, requests, _, post = dynamic_client_setup
 
     def lost_reply(*args, **kwargs):
@@ -740,21 +821,24 @@ def test_dynamic_client_lost_reply_never_reposts(dynamic_client_setup):
     assert store["state"] == "registration_uncertain"
     assert records["provider"]["status"] == "READY"
     with pytest.raises(HTTPException) as uncertain:
-        setup.prepare_atlassian_mcp(before_effects=lambda: None, registration_lease=lambda: None, registration_post=post)
+        setup.prepare_atlassian_mcp(before_effects=lambda: None, registration_lease=lambda: None, registration_post=post, recovery_only=recovery_only)
     assert uncertain.value.detail == {"error": "atlassian_registration_uncertain"}
     assert len(requests) == 1 and setup.control.update_oauth2_credential_provider.call_count == 0
     assert setup.atlassian_mcp_status(policy_result="allowed")["status"] == "unavailable"
 
 
-def test_dynamic_client_retries_update_without_new_registration(dynamic_client_setup):
+@pytest.mark.parametrize("recovery_only", [False, True])
+def test_dynamic_client_retries_update_without_new_registration(dynamic_client_setup, recovery_only):
     setup, plan, _, store, requests, events, post = dynamic_client_setup
     original_update = setup.control.update_oauth2_credential_provider.side_effect
     setup.control.update_oauth2_credential_provider.side_effect = RuntimeError("identity update failed")
     with pytest.raises(RuntimeError, match="identity update failed"):
         setup.prepare_atlassian_mcp(before_effects=lambda: None, registration_lease=lambda: None, registration_post=post)
-    assert store["state"] == "registered" and events == ["registration_uncertain", "registered"]
+    assert store["state"] == "registered" and events == ["unregistered", "registration_uncertain", "registered"]
     setup.control.update_oauth2_credential_provider.side_effect = original_update
-    result = setup.prepare_atlassian_mcp(before_effects=lambda: None, registration_lease=lambda: None, registration_post=post)
+    result = setup.prepare_atlassian_mcp(
+        before_effects=lambda: None, registration_lease=lambda: None, registration_post=post, recovery_only=recovery_only
+    )
     assert result["status"] == "prepared" and result["callback_url"] == CALLBACK
     assert len(requests) == 1 and setup.control.update_oauth2_credential_provider.call_count == 2
     assert "secret-sentinel" not in json.dumps(result) and result["return_url"] == plan["return_url"]
@@ -766,12 +850,12 @@ def test_dynamic_client_fences_registration_after_intent(dynamic_client_setup):
 
     def guard():
         checks.append(True)
-        if len(checks) == 4:
+        if store["state"] == "registration_uncertain":
             raise RuntimeError("lease lost before registration")
 
     with pytest.raises(RuntimeError, match="lease lost before registration"):
         setup.prepare_atlassian_mcp(before_effects=lambda: None, registration_lease=guard, registration_post=post)
-    assert events == ["registration_uncertain"] and store["state"] == "registration_uncertain"
+    assert events == ["unregistered", "registration_uncertain"] and store["state"] == "registration_uncertain"
     assert not requests and setup.control.update_oauth2_credential_provider.call_count == 0
     with pytest.raises(HTTPException) as blocked:
         setup.prepare_atlassian_mcp(before_effects=lambda: None, registration_lease=lambda: None, registration_post=post)

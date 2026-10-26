@@ -56,8 +56,15 @@ def prepare_dynamic_client(setup, plan, *, before_effects, lease_guard, post=Non
         raise HTTPException(503, detail={"error": "atlassian_client_store_unavailable"})
     if stored["state"] != "unregistered" and not isinstance(stored.get("callback_sha256"), str):
         raise HTTPException(503, detail={"error": "atlassian_client_store_unavailable"})
-    if stored["state"] == "unregistered" and set(stored) != {"state"}:
-        raise HTTPException(503, detail={"error": "atlassian_client_store_unavailable"})
+    if stored["state"] == "unregistered":
+        if set(stored) not in ({"state"}, {"state", "bootstrap_secret"}) or (
+            "bootstrap_secret" in stored and (not isinstance(stored["bootstrap_secret"], str) or not 32 <= len(stored["bootstrap_secret"]) <= 4096)
+        ):
+            raise HTTPException(503, detail={"error": "atlassian_client_store_unavailable"})
+    # The durable intent is written before the registration POST. An untouched
+    # store proves that POST never started, even if earlier Identity setup had
+    # an uncertain result. Resume its named resources under the current lease.
+    recovery_only = recovery_only and stored["state"] != "unregistered"
     if recovery_only and stored["state"] != "registered":
         raise HTTPException(503, detail={"error": "atlassian_registration_uncertain"})
 
@@ -82,9 +89,16 @@ def prepare_dynamic_client(setup, plan, *, before_effects, lease_guard, post=Non
         raise HTTPException(503, detail={"error": "atlassian_setup_pending"})
 
     provider = setup._get(setup.control.get_oauth2_credential_provider, name=provider_name)
-    if recovery_only and not provider:
+    if not provider and stored["state"] != "unregistered":
         raise HTTPException(503, detail={"error": "atlassian_setup_pending"})
     if not provider and before_effects is not None:
+        # Keep bootstrap in the deployment-owned secret whose access is already
+        # scoped in Terraform. Creating an Identity-managed secret would require
+        # additional Secrets Manager permissions and an extra secret lifecycle.
+        if "bootstrap_secret" not in stored:
+            effect()
+            stored = {**stored, "bootstrap_secret": secrets.token_urlsafe(32)}
+            setup.secret_store.put_secret_value(SecretId=secret_ref, SecretString=json.dumps(stored))
         effect()
         setup.control.create_oauth2_credential_provider(
             name=provider_name,
@@ -94,8 +108,8 @@ def prepare_dynamic_client(setup, plan, *, before_effects, lease_guard, post=Non
                 "customOauth2ProviderConfig": {
                     **config,
                     "clientId": bootstrap_id,
-                    "clientSecretSource": "MANAGED",
-                    "clientSecret": secrets.token_urlsafe(32),
+                    "clientSecretSource": "EXTERNAL",
+                    "clientSecretConfig": {"secretId": secret_ref, "jsonKey": "bootstrap_secret"},
                 }
             },
         )
@@ -201,7 +215,8 @@ def prepare_dynamic_client(setup, plan, *, before_effects, lease_guard, post=Non
         and provider.get("status") == "READY"
         and final.get("clientId") == stored["client_id"]
         and provider.get("clientSecretSource") == "EXTERNAL"
-        and provider.get("clientSecretArn") == secret_ref
+        and provider.get("clientSecretArn") == {"secretArn": secret_ref}
+        and provider.get("clientSecretJsonKey") == "client_secret"
         and final.get("oauthDiscovery", {}).get("authorizationServerMetadata") == metadata
         and final.get("clientAuthenticationMethod") == "CLIENT_SECRET_BASIC"
     ):
