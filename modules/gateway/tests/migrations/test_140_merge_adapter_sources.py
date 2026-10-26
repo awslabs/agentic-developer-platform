@@ -12,7 +12,7 @@ def test_adapter_and_source_branches_converge_without_rewriting_published_revisi
     config = Config(str(GATEWAY_ROOT / "alembic.ini"))
     config.set_main_option("script_location", str(GATEWAY_ROOT / "alembic"))
     scripts = ScriptDirectory.from_config(config)
-    assert scripts.get_heads() == ["140_merge_adapter_sources"]
+    assert scripts.get_heads() == ["141_normalize_environments"]
     assert set(scripts.get_revision("140_merge_adapter_sources").down_revision) == {
         "139_merge_admin_sources",
         "138_tool_adapter_transition",
@@ -45,7 +45,7 @@ def test_upgrading_either_head_retains_original_recovery_state(pg_url, previous_
         with engine.begin() as connection:
             connection.execute(adapter_seed if from_adapter else receipt_seed)
             connection.execute(text("INSERT INTO platform_admin_grants (cognito_sub, enabled, updated_at) VALUES ('revoked-login', false, now())"))
-        upgrade(pg_url, "head")
+        upgrade(pg_url, "140_merge_adapter_sources")
         with engine.begin() as connection:
             assert connection.scalar(adapter_read if from_adapter else receipt_read) == (
                 {"phase": "rollback", "original_operation_id": "original"} if from_adapter else {"source_revision": "original"}

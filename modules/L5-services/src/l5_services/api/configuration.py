@@ -76,8 +76,8 @@ class ConfigurationStore:
         if existing is not None:
             raise HTTPException(412, detail={"code": "stale_revision"})
         try:
-            settings, inherited_fields = populate_settings(profile, profile_ref, authorized_sources, choices)
-            state, gaps, policy = assess_readiness(settings, "unassigned", [], delegation_active=False)
+            settings, inherited_fields = populate_settings(profile, profile_ref, authorized_sources, choices, service_id)
+            state, gaps, policy = assess_readiness(settings, "unassigned", [], delegation_active=False, service_id=service_id)
         except ValueError as error:
             raise HTTPException(422, detail={"code": "validation_error", "message": str(error)}) from None
         settings["monitoring"] = policy
@@ -124,7 +124,7 @@ class ConfigurationStore:
             if field != "profile_ref" and field not in inherited
         }
         try:
-            settings, inherited_fields = populate_settings(profile, profile_ref, authorized_sources, choices)
+            settings, inherited_fields = populate_settings(profile, profile_ref, authorized_sources, choices, configuration.service_id)
         except ValueError as error:
             raise HTTPException(409, detail={"code": "source_scope_conflict", "message": str(error)}) from None
         source_change = False
@@ -134,7 +134,9 @@ class ConfigurationStore:
             settings["source_refs"] = [source for source in old_sources if source in new_sources]
             source_change = new_sources != old_sources
         try:
-            state, gaps, policy = assess_readiness(settings, configuration.configuration_id, [], delegation_active=False)
+            state, gaps, policy = assess_readiness(
+                settings, configuration.configuration_id, [], delegation_active=False, service_id=configuration.service_id
+            )
         except ValueError as error:
             raise HTTPException(422, detail={"code": "validation_error", "message": str(error)}) from None
         if source_change:
@@ -163,8 +165,10 @@ class ConfigurationStore:
                 continue
             explicit[field] = value
         try:
-            settings, inherited_fields = populate_settings(profile, pinned_ref, authorized_sources, explicit)
-            state, gaps, policy = assess_readiness(settings, configuration.configuration_id, [], delegation_active=False)
+            settings, inherited_fields = populate_settings(profile, pinned_ref, authorized_sources, explicit, configuration.service_id)
+            state, gaps, policy = assess_readiness(
+                settings, configuration.configuration_id, [], delegation_active=False, service_id=configuration.service_id
+            )
         except ValueError as error:
             raise HTTPException(422, detail={"code": "validation_error", "message": str(error)}) from None
         settings["monitoring"] = policy

@@ -13,7 +13,7 @@ from tests.migrations.conftest_postgres import GATEWAY_ROOT, run_alembic, upgrad
     [
         ("080_usage_request_index", "Settlement receipts must survive rollback"),
         ("119_metering_binding_fence", "Metering identity and membership fences must survive rollback"),
-        ("head", "Retain the adapter transition and its rollback manifest"),
+        ("head", "Environment normalization retains source revisions and cannot safely be reversed"),
     ],
 )
 def test_current_head_installs_and_preserves_settlement_receipts(pg_url, starting_revision, barrier):

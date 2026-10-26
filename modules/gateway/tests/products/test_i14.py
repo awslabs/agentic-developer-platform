@@ -166,24 +166,27 @@ async def financial_validation(test_client, db_session, test_engine, member, mon
         )
         initial_changes = await independent.scalar(select(func.count()).select_from(ProductChange).where(ProductChange.product_id == product_id))
     invalid = [
-        {"allocations": [{**allocation, "amount": {"amount": "7.1234567", "currency": "USD"}}]},
-        {"allocations": [{**allocation, "amount": {"amount": 75, "currency": "USD"}}]},
-        {"allocations": [{**allocation, "period_start": "2026-02-30"}]},
-        {"allocations": [{**allocation, "period_start": "2027-01-01"}]},
-        {"allocations": [{**allocation, "approval_status": "approved"}]},
-        {"allocations": [{**allocation, "target_ref": {**target, "project_id": "foreign-project"}}]},
-        {"allocations": [{**allocation, "target_ref": {**target, "record_revision": "not-a-version"}}]},
-        {"allocations": [allocation], "initiatives": [{**initiative, "project_id": "foreign-project"}]},
-        {"allocations": [allocation], "initiatives": [initiative]},
-        {"allocations": [allocation], "release_target_date": "2026-02-30"},
+        ({"allocations": [{**allocation, "amount": {"amount": "7.1234567", "currency": "USD"}}]}, 422),
+        ({"allocations": [{**allocation, "amount": {"amount": 75, "currency": "USD"}}]}, 422),
+        ({"allocations": [{**allocation, "period_start": "2026-02-30"}]}, 422),
+        ({"allocations": [{**allocation, "period_start": "2027-01-01"}]}, 422),
+        ({"allocations": [{**allocation, "approval_status": "approved"}]}, 422),
+        ({"allocations": [{**allocation, "target_ref": {**target, "project_id": "foreign-project"}}]}, 404),
+        ({"allocations": [{**allocation, "target_ref": {**target, "record_revision": "not-a-version"}}]}, 422),
+        ({"allocations": [allocation], "initiatives": [{**initiative, "project_id": "foreign-project"}]}, 404),
+        ({"allocations": [allocation], "initiatives": [initiative]}, 422),
+        ({"allocations": [allocation], "release_target_date": "2026-02-30"}, 422),
     ]
-    for index, financials in enumerate(invalid):
+    for index, (financials, direct_status) in enumerate(invalid):
         payload = {"action": "save", "configuration": {"financials": financials}}
         headers = mutation_headers(2, f"financial_validation_error_{index:02d}")
         step = await test_client.put(f"{session}/steps/financials", json=payload, headers=headers)
         assert step.status_code == 422, (index, step.text)
         direct = await test_client.patch(f"{root}/configuration", json={"configuration": {"financials": financials}}, headers=headers)
-        assert direct.status_code == 422, (index, direct.text)
+        assert direct.status_code == direct_status, (index, direct.text)
+        if direct_status == 404:
+            assert direct.json() == {"detail": {"code": "not_found"}}
+            assert "foreign-project" not in step.text
         assert (await test_client.get(root)).json() == initial
     async with factory() as independent:
         stored = await independent.get(Project, (member.org_id, project_id))

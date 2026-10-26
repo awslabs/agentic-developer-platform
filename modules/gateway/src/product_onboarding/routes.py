@@ -187,7 +187,7 @@ async def session_view(db: AsyncSession, session: ProductOnboardingSession, prod
     ).all()
     from src.products.source_routes import source_overlay
 
-    projected, evidence = await source_overlay(db, actor, project, now=now)
+    projected, evidence = await source_overlay(db, actor, project, now=now, product_id=product.id)
     progress = profile_progress(product, projected, session.steps, now, source_evidence=evidence)
     steps, operation_ids = section_states(session.steps, progress, operations, projected, now, source_evidence=evidence)
     if session.state == "cancelled":

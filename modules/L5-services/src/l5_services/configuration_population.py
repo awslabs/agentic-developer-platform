@@ -2,7 +2,6 @@
 
 from copy import deepcopy
 
-
 REFERENCE_FIELDS = frozenset({
     "tenant_id", "project_id", "source_connection_id",
     "record_type", "record_id", "record_revision",
@@ -46,8 +45,9 @@ def authorized_connection_refs(available_sources: dict, tenant_id: str, project_
     return references
 
 
-def configuration_options(profile: dict, available_sources: dict) -> dict:
+def configuration_options(profile: dict, available_sources: dict, service_id: str = "security") -> dict:
     tenant_id, project_id = profile["tenant_id"], profile["project_id"]
+    source_types = {"environment"} if service_id == "devops" else SOURCE_TYPES
     complete = available_sources.get("coverage") == "complete" and available_sources.get("next_cursor") is None
     connections = authorized_connection_refs(available_sources, tenant_id, project_id)
     sources = []
@@ -55,12 +55,13 @@ def configuration_options(profile: dict, available_sources: dict) -> dict:
         for item in available_sources.get("items", []):
             for reference in item.get("resources", []):
                 if (_scoped_ref(reference, tenant_id, project_id)
-                    and reference["record_type"] in SOURCE_TYPES and reference not in sources):
+                    and reference["record_type"] in source_types and reference not in sources):
                     sources.append(deepcopy(reference))
     selections = (profile.get("configuration") or {}).get("selected_capabilities") or []
-    capabilities = [capability for capability in ("threat_model", "code_review")
+    supported = ("devops",) if service_id == "devops" else ("threat_model", "code_review")
+    capabilities = [capability for capability in supported
                     if any(isinstance(selection, dict) and selection.get("capability") == capability
-                           for selection in selections)]
+                           and (service_id != "devops" or selection.get("ownership_mode") != "not_applicable") for selection in selections)]
     reasons = []
     if not complete:
         reasons.append("source_coverage_incomplete")
@@ -73,8 +74,17 @@ def configuration_options(profile: dict, available_sources: dict) -> dict:
             "capabilities": capabilities, "unavailable_reasons": reasons}
 
 
-def populate_settings(profile: dict, profile_ref: dict, available_sources: dict, choices: dict) -> tuple[dict, list[str]]:
+def populate_settings(
+    profile: dict, profile_ref: dict, available_sources: dict, choices: dict, service_id: str = "security"
+) -> tuple[dict, list[str]]:
     """Inherit only currently authorized Profile references; never guess a connection."""
+    source_types = {"environment"} if service_id == "devops" else SOURCE_TYPES
+    if service_id == "devops" and not any(
+        choice.get("capability") == "devops" and choice.get("ownership_mode") != "not_applicable"
+        for choice in (profile.get("configuration") or {}).get("selected_capabilities") or []
+    ):
+        raise ValueError("DevOps must be explicitly selected")
+
     tenant_id, project_id = profile["tenant_id"], profile["project_id"]
     if not _scoped_ref(profile_ref, tenant_id, project_id) or (
         profile_ref["record_type"] != "product"
@@ -106,13 +116,14 @@ def populate_settings(profile: dict, profile_ref: dict, available_sources: dict,
     authorized = set()
     for item in available_sources.get("items", []):
         for reference in item.get("resources", []):
-            if _scoped_ref(reference, tenant_id, project_id) and reference["record_type"] in SOURCE_TYPES:
+            if _scoped_ref(reference, tenant_id, project_id) and reference["record_type"] in source_types:
                 authorized.add(_ref_key(reference))
 
-    basic = (profile.get("configuration") or {}).get("basic") or {}
+    configuration = profile.get("configuration") or {}
+    section = (configuration.get("advanced") if service_id == "devops" else configuration.get("basic")) or {}
     inherited_sources = []
-    for field in ("repositories", "documents"):
-        for reference in basic.get(field) or []:
+    for field in (("environments",) if service_id == "devops" else ("repositories", "documents")):
+        for reference in section.get(field) or []:
             if _scoped_ref(reference, tenant_id, project_id) and _ref_key(reference) in authorized and reference not in inherited_sources:
                 inherited_sources.append(deepcopy(reference))
 

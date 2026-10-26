@@ -290,11 +290,11 @@ async def test_f04_cross_org_person_barrier_does_not_block_disjoint_person(meter
 
 
 @pytest.mark.parametrize("mark_unavailable", [False, True])
+@pytest.mark.parametrize("admission_delay_seconds", [0, 5.1])
 async def test_f05_known_final_failure_contains_unknown_or_retains_bounded_armed_hold(
-    metering_db, journal, context, monkeypatch, mark_unavailable, metering_clock
+    metering_db, journal, context, monkeypatch, mark_unavailable, metering_clock, admission_delay_seconds
 ):
-    # This probes failed receipt containment. Control the dispatch-permit clock
-    # so coverage-worker scheduling cannot expire it before the fault occurs.
+    """Allow 30 seconds for test admission; keep receipt containment and settlement bounds real."""
     context._policy_quote = quote(BODY)
     client, store = journal
     store.write_final = AsyncMock(side_effect=TimeoutError("journal unavailable"))
@@ -305,6 +305,14 @@ async def test_f05_known_final_failure_contains_unknown_or_retains_bounded_armed
         return billed_reply()
 
     service, admission, engine, route = service_for(metering_db, store, context, provider)
+    prepare = admission.prepare
+
+    async def prepare_for_receipt_fault(**kwargs):
+        kwargs["deadline"] = asyncio.get_running_loop().time() + 30
+        await asyncio.sleep(admission_delay_seconds)
+        return await prepare(**kwargs)
+
+    monkeypatch.setattr(admission, "prepare", prepare_for_receipt_fault)
     if mark_unavailable:
         admission.mark_unknown = AsyncMock(side_effect=TimeoutError("sql unavailable"))
     authenticate_route(route, {HEADERS["Authorization"]: context}, monkeypatch)
@@ -312,6 +320,7 @@ async def test_f05_known_final_failure_contains_unknown_or_retains_bounded_armed
         async with service._http_client, httpx.AsyncClient(transport=httpx.ASGITransport(app=route.app), base_url="http://test") as caller:
             first = await send(caller)
             assert first.status_code == 502 and len(calls) == 1
+            store.write_final.assert_awaited_once()
             attempts, scopes, receipts, usages = finance(metering_db)
             assert len(attempts) == 1 and len(scopes) == 3 and receipts == usages == []
             assert attempts[0][2] == ("dispatch_armed" if mark_unavailable else "unknown")

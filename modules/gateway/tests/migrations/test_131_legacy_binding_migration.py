@@ -129,7 +129,7 @@ async def test_product_attribution_replays_without_mutating_accepted_or_assignme
         assert await inventory_legacy_bindings(session, org_id="different-tenant") == []
     rejected_downgrade = run_alembic(pg_url, "downgrade", "130_shared_publication_intent")
     assert rejected_downgrade.returncode != 0
-    assert "Retain the adapter transition and its rollback manifest" in rejected_downgrade.stderr
+    assert "Environment normalization retains source revisions and cannot safely be reversed" in rejected_downgrade.stderr
 
 
 async def test_verified_untouched_binding_amends_once_and_rejects_ambiguous_target(legacy, monkeypatch):
@@ -380,7 +380,7 @@ async def test_scn_04_rollback_preserves_multi_repository_assignments_and_refuse
     assert await snapshot() == before
     rejected = run_alembic(pg_url, "downgrade", "130_shared_publication_intent")
     assert rejected.returncode != 0
-    assert "Retain the adapter transition and its rollback manifest" in rejected.stderr
+    assert "Environment normalization retains source revisions and cannot safely be reversed" in rejected.stderr
     assert await snapshot() == before
 
 

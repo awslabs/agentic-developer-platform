@@ -156,7 +156,7 @@ def test_postgres_head_refusal_and_reupgrade_preserve_plan_and_publication(pg_ur
         assert before["orchestration_tracker_publications"][0]["repository_id"] == 2**31 + 7
         refused = run_alembic(pg_url, "downgrade", "124_flow_product_repo")
         assert refused.returncode != 0
-        assert "Retain the adapter transition and its rollback manifest" in refused.stderr
+        assert "Environment normalization retains source revisions and cannot safely be reversed" in refused.stderr
         assert snapshot() == before
         upgrade(pg_url, "head")
         assert snapshot() == before

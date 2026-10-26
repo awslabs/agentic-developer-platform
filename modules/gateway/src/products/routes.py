@@ -24,8 +24,8 @@ from src.admin.exceptions import AccessDeniedError
 from src.auth.dependencies import get_current_user
 from src.features.routes import _is_enabled_strict
 from src.product_onboarding.progress import profile_progress, required_checks
-from src.products.configuration import Financials, ProjectConfiguration
-from src.products.models import Product, ProductChange, ProductOperation, ProductProjectBinding, Project
+from src.products.configuration import Financials, ProjectConfiguration, normalize_environments
+from src.products.models import Product, ProductChange, ProductOperation, ProductProjectBinding, ProductSourceBinding, Project
 from src.shared.config import get_settings
 from src.shared.database import get_db
 from src.shared.identity.product_scope import owner_scope, product_member, service_product_scope
@@ -184,7 +184,7 @@ def profile(product: Product, project: Project) -> dict:
             "owner_user_id": project.owner_user_id,
             "state": project.state,
         },
-        "configuration": project.configuration,
+        "configuration": normalize_environments(project.configuration or {}),
         "provenance": project.provenance,
         "progress": profile_progress(product, project),
         "context_status": "unavailable",
@@ -207,7 +207,9 @@ async def projected_profile(
     observed_now = now or utcnow()
     result = json.loads(json.dumps(snapshot if snapshot is not None else profile(product, project)))
     result["peer_availability"] = peer_availability()
-    projected, evidence = await source_overlay(db, actor, project, snapshot=result, now=observed_now, service_grant=service_grant)
+    projected, evidence = await source_overlay(
+        db, actor, project, snapshot=result, now=observed_now, service_grant=service_grant, product_id=product.id
+    )
     result["configuration"] = projected.configuration
     result["provenance"] = projected.provenance
     result["progress"] = profile_progress(product, projected, now=observed_now, source_evidence=evidence)
@@ -818,6 +820,20 @@ def record_financial_edits(project: Project, product: Product, previous: dict, u
     project.provenance = retained
 
 
+def has_foreign_profile_ref(value, tenant_id: str, project_id: str, product_id: str) -> bool:
+    if isinstance(value, list):
+        return any(has_foreign_profile_ref(item, tenant_id, project_id, product_id) for item in value)
+    if isinstance(value, dict):
+        if {"tenant_id", "project_id", "source_connection_id", "record_type", "record_id", "record_revision"} <= value.keys():
+            return (
+                (value["tenant_id"], value["project_id"]) != (tenant_id, project_id)
+                or (value["source_connection_id"] == "adp.profile" and value["record_type"] == "product" and value["record_id"] != product_id)
+                or (value["source_connection_id"] == "adp.profile" and value["record_type"] == "project" and value["record_id"] != project_id)
+            )
+        return any(has_foreign_profile_ref(item, tenant_id, project_id, product_id) for item in value.values())
+    return False
+
+
 def has_unverified_source(value, tenant_id: str, project_id: str, permitted: set[tuple[str, str]] | None = None) -> bool:
     if isinstance(value, list):
         return any(has_unverified_source(item, tenant_id, project_id, permitted) for item in value)
@@ -1019,6 +1035,9 @@ async def get_revision(
             "provenance": [],
         }
     from src.products.source_routes import permitted_source_refs, service_visible_bindings
+
+    if has_foreign_profile_ref(snapshot, actor.org_id, project_id, product_id):
+        raise HTTPException(404, detail={"code": "not_found"})
 
     snapshot = await projected_profile(
         db,
@@ -1481,6 +1500,8 @@ async def update_project(
     if not KEY_PATTERN.fullmatch(idempotency_key) or not 1 <= expected_revision <= 9007199254740991:
         raise HTTPException(422, detail={"code": "validation_error"})
     fields = patch.model_dump(exclude_unset=True)
+    if has_foreign_profile_ref(fields.get("configuration", {}), actor.org_id, project_id, product_id):
+        raise HTTPException(404, detail={"code": "not_found"})
     if not fields or any(value is None for value in fields.values()):
         raise HTTPException(422, detail={"code": "validation_error"})
     if patch.configuration and any(
@@ -1513,6 +1534,35 @@ async def update_project(
         raise HTTPException(412, detail={"code": "stale_revision"})
     if patch.configuration is not None:
         await validate_financial_targets(db, patch.configuration.financials, product, project, actor)
+    if "configuration" in fields:
+        bindings = (
+            await db.scalars(
+                select(ProductSourceBinding).where(
+                    ProductSourceBinding.tenant_id == actor.org_id,
+                    ProductSourceBinding.project_id == project_id,
+                    ProductSourceBinding.kind == "environment",
+                    ProductSourceBinding.status.in_(("healthy", "degraded")),
+                    ProductSourceBinding.unlinked_at.is_(None),
+                )
+            )
+        ).all()
+        references = [
+            {
+                "tenant_id": actor.org_id,
+                "project_id": project_id,
+                "source_connection_id": binding.credential_id,
+                "record_type": "environment",
+                "record_id": binding.native_id,
+                "record_revision": binding.observed["source_revision"],
+            }
+            for binding in bindings
+            if binding.credential_id and binding.observed and binding.observed.get("source_revision")
+        ]
+        if references:
+            configuration = fields["configuration"]
+            basic = dict(configuration.get("basic") or {})
+            basic["environments"] = [*(basic.get("environments") or []), *references]
+            fields["configuration"] = normalize_environments({**configuration, "basic": basic})
     changed = {field: value for field, value in fields.items() if getattr(project, field) != value}
     if "configuration" in changed:
         record_financial_edits(project, product, project.configuration, changed["configuration"], member.id, expected_revision + 1)

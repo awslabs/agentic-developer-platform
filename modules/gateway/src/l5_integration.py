@@ -168,8 +168,8 @@ class GatewayConfigurationBackend:
 
     async def options(self, product_id, project_id, service_id):
         profile = await self.profile(product_id, project_id)
-        _, _, available = await self.profile_inputs(profile, product_id, project_id)
-        return configuration_options(profile, available)
+        _, _, available = await self.profile_inputs(profile, product_id, project_id, service_id)
+        return configuration_options(profile, available, service_id)
 
     async def handoff(self, configuration, version, product_id, project_id, idempotency_key):
         relationship = await self.relationship(product_id, project_id)
@@ -223,7 +223,7 @@ class GatewayConfigurationBackend:
             raise HTTPException(412, detail={"code": "stale_revision"})
         return await self.handoff(configuration, version, product_id, project_id, idempotency_key)
 
-    async def profile_inputs(self, profile, product_id, project_id):
+    async def profile_inputs(self, profile, product_id, project_id, service_id="security"):
         relationship = await self.relationship(product_id, project_id)
         if relationship is None:
             raise HTTPException(404, detail={"code": "not_found"})
@@ -241,8 +241,12 @@ class GatewayConfigurationBackend:
             for source, _ in await _product_call(authorized_connections(self.db, self.actor))
             if any(connection_id == source["connection_ref"]["id"] for connection_id, _ in allowed)
         ]
-        basic = (profile.get("configuration") or {}).get("basic") or {}
-        candidates = [reference for field in ("repositories", "documents") for reference in basic.get(field) or []]
+        configuration = profile.get("configuration") or {}
+        if service_id == "devops":
+            candidates = (configuration.get("advanced") or {}).get("environments") or []
+        else:
+            basic = configuration.get("basic") or {}
+            candidates = [reference for field in ("repositories", "documents") for reference in basic.get(field) or []]
         available = {
             "coverage": "complete",
             "next_cursor": None,
@@ -265,7 +269,7 @@ class GatewayConfigurationBackend:
     async def refresh(self, product_id, project_id, service_id, profile_ref, idempotency_key, if_match):
         configuration, previous = await self.current(product_id, project_id, service_id)
         profile = await self.profile(product_id, project_id)
-        _, current_ref, available = await self.profile_inputs(profile, product_id, project_id)
+        _, current_ref, available = await self.profile_inputs(profile, product_id, project_id, service_id)
         if profile_ref != current_ref:
             raise HTTPException(412, detail={"code": "stale_profile_revision"})
         configuration, version = await self.store.refresh(
@@ -281,7 +285,7 @@ class GatewayConfigurationBackend:
     async def save(self, product_id, project_id, service_id, settings, idempotency_key, if_none_match, if_match):
         if if_none_match == "*":
             profile = await self.profile(product_id, project_id)
-            relationship, profile_ref, available = await self.profile_inputs(profile, product_id, project_id)
+            relationship, profile_ref, available = await self.profile_inputs(profile, product_id, project_id, service_id)
             choices = {key: value for key, value in settings.items() if key != "profile_ref"}
             replay = await self.store.replay_create(product_id, project_id, service_id, idempotency_key, settings)
             if replay is not None:
@@ -289,6 +293,8 @@ class GatewayConfigurationBackend:
                 if configuration.configuration_id != replay[0].configuration_id:
                     raise HTTPException(409, detail={"code": "idempotency_conflict"})
                 await self.authorize_sources(replay[1], project_id)
+                if service_id == "devops" and configuration.handoff_state != "linked" and version.revision == replay[1].revision:
+                    return await self.handoff(configuration, version, product_id, project_id, idempotency_key)
                 return view(*replay)
             if "profile_ref" in settings and settings["profile_ref"] != profile_ref:
                 raise HTTPException(422, detail={"code": "invalid_profile_ref"})
@@ -317,7 +323,7 @@ class GatewayConfigurationBackend:
                     self.actor,
                 )
             )
-            _, pinned_ref, available = await self.profile_inputs(profile, product_id, project_id)
+            _, pinned_ref, available = await self.profile_inputs(profile, product_id, project_id, service_id)
             if pinned_ref != previous.settings["profile_ref"]:
                 raise HTTPException(409, detail={"code": "refresh_required"})
             configuration, version = await self.store.edit(

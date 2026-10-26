@@ -26,9 +26,18 @@ def effective_monitoring(settings: dict) -> dict:
     return policy
 
 
-def assess_readiness(settings: dict, configuration_id: str, bindings: list[dict], *, delegation_active: bool) -> tuple[str, list[str], dict]:
+def assess_readiness(
+    settings: dict, configuration_id: str, bindings: list[dict], *, delegation_active: bool, service_id: str = "security"
+) -> tuple[str, list[str], dict]:
     """Check the saved choices without contacting any provider or changing bindings."""
     policy = effective_monitoring(settings)
+    if service_id == "devops":
+        if settings.get("capabilities") != ["devops"] or settings.get("enabled") is not False or settings.get("triggers"):
+            raise ValueError("DevOps configuration cannot start provider work")
+        return "disabled", ["provider_setup_unavailable"], policy
+    if service_id != "security":
+        raise ValueError("unsupported L5 service")
+
     gaps = []
     capabilities = settings.get("capabilities") or []
     if (

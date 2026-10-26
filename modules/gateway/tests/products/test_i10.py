@@ -111,7 +111,7 @@ async def environment_connection_identity(test_client, db_session, test_engine, 
         project = await independent.get(Project, (source_member.org_id, root.split("/")[5]))
         product = await independent.get(Product, (source_member.org_id, root.split("/")[3]))
         binding = await independent.scalar(select(ProductSourceBinding).where(ProductSourceBinding.project_id == project.id))
-        assert project.configuration["basic"]["environments"] == [
+        assert project.configuration["advanced"]["environments"] == [
             {
                 "tenant_id": source_member.org_id,
                 "project_id": project.id,
@@ -215,7 +215,7 @@ async def source_picker_coverage(test_client, db_session, test_engine, app, sour
         assert product.name == "Saved without adapter" and product.revision == 3
         assert binding.kind == "environment" and binding.status == "healthy"
         assert (binding.namespace, binding.native_id, binding.observed["source_revision"]) == (secret.account, "eu-west-1", "fixture-version")
-        assert project.configuration["basic"]["environments"][0]["record_revision"] == "fixture-version"
+        assert project.configuration["advanced"]["environments"][0]["record_revision"] == "fixture-version"
     record_property("scenario_id", "SCN-02")
     record_property("criterion", "AC-02")
     record_property("source_revision", subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip())
@@ -272,7 +272,7 @@ async def source_picker_scope(test_client, db_session, test_engine, app, source_
     async with async_sessionmaker(test_engine, expire_on_commit=False)() as independent:
         one = await independent.get(Project, (source_member.org_id, first_id))
         two = await independent.get(Project, (source_member.org_id, second_id))
-        assert len(one.configuration["basic"]["environments"]) == 1
+        assert len(one.configuration["advanced"]["environments"]) == 1
         assert two.configuration == {}
     assert (await test_client.get(f"{root}/{second_id}/bindings")).json()["items"] == []
     assert (await test_client.get(f"{root}/{first_id}/bindings")).json()["items"][0]["id"] == first.json()["id"]
@@ -367,10 +367,10 @@ async def source_picker_scope(test_client, db_session, test_engine, app, source_
     async with async_sessionmaker(test_engine, expire_on_commit=False)() as independent:
         first_project = await independent.get(Project, (source_member.org_id, first_id))
         second_project = await independent.get(Project, (source_member.org_id, second_id))
-        assert first_project.configuration["basic"]["environments"][0]["record_revision"] == "fixture-version"
-        assert second_project.configuration["basic"]["environments"][0]["record_revision"] == "fixture-version"
-        assert first_project.configuration["basic"]["environments"][0]["project_id"] == first_id
-        assert second_project.configuration["basic"]["environments"][0]["project_id"] == second_id
+        assert first_project.configuration["advanced"]["environments"][0]["record_revision"] == "fixture-version"
+        assert second_project.configuration["advanced"]["environments"][0]["record_revision"] == "fixture-version"
+        assert first_project.configuration["advanced"]["environments"][0]["project_id"] == first_id
+        assert second_project.configuration["advanced"]["environments"][0]["project_id"] == second_id
     record_property("scenario_id", "SCN-03")
     record_property("criterion", "AC-03")
     record_property("source_revision", subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip())
@@ -440,7 +440,7 @@ async def test_login_subject_resolves_credential_owner_across_source_reads(test_
     bindings = (await test_client.get(path)).json()["items"]
     assert bindings[0]["status"] == "healthy" and bindings[0]["selection"] == selection
     profile = (await test_client.get(root)).json()
-    assert profile["configuration"]["basic"]["environments"][0]["source_connection_id"] == credential.id
+    assert profile["configuration"]["advanced"]["environments"][0]["source_connection_id"] == credential.id
     gateway = GatewayClient(test_client, asyncio.get_running_loop())
     cli_bindings = await asyncio.to_thread(
         cli.execute,
@@ -460,7 +460,7 @@ async def test_login_subject_resolves_credential_owner_across_source_reads(test_
     await db_session.commit()
     restricted = (await test_client.get(path)).json()["items"][0]
     assert restricted["status"] == "restricted" and "selection" not in restricted
-    assert (await test_client.get(root)).json()["configuration"]["basic"]["environments"] == []
+    assert (await test_client.get(root)).json()["configuration"]["advanced"]["environments"] == []
     assert actor.user_id == member.cognito_sub and actor.org_id == source_member.org_id
 
 

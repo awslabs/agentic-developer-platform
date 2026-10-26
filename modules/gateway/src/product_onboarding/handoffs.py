@@ -579,8 +579,10 @@ async def link_l5_configuration(
     import json
     from copy import deepcopy
 
+    from pydantic import ValidationError
     from sqlalchemy import update
 
+    from src.products.configuration import RecordRef
     from src.products.models import Product, ProductChange, ProductProjectBinding
     from src.products.routes import KEY_PATTERN, profile, scoped_product
 
@@ -595,6 +597,11 @@ async def link_l5_configuration(
             ProductProjectBinding.valid_to.is_(None),
         )
     )
+    try:
+        RecordRef.model_validate(configuration_ref)
+    except ValidationError:
+        raise HTTPException(422, detail={"code": "invalid_configuration_ref"}) from None
+
     if (
         binding is None
         or configuration_ref.get("source_connection_id") != binding.source_connection_id
@@ -633,6 +640,14 @@ async def link_l5_configuration(
         or not set(capabilities) <= {choice.get("capability") for choice in selections}
     ):
         raise HTTPException(422, detail={"code": "capability_not_selected"})
+    for choice in selections:
+        if choice.get("capability") != "devops" or "devops" not in capabilities:
+            continue
+        if choice.get("ownership_mode") == "not_applicable":
+            raise HTTPException(422, detail={"code": "capability_not_selected"})
+        linked = choice.get("configuration_ref")
+        if linked is not None and linked.get("record_id") != configuration_ref["record_id"]:
+            raise HTTPException(409, detail={"code": "configuration_ref_conflict"})
     for choice in selections:
         if choice.get("capability") in capabilities:
             choice["configuration_ref"] = deepcopy(configuration_ref)

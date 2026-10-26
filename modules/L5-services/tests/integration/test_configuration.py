@@ -484,8 +484,8 @@ async def test_configuration_options(configuration_scenario, monkeypatch):
     assert missing.json()["capabilities"] == first["capabilities"]
     original_inputs = l5_integration.GatewayConfigurationBackend.profile_inputs
 
-    async def incomplete_inputs(backend, profile, product_id, project_id):
-        relationship, profile_ref, available = await original_inputs(backend, profile, product_id, project_id)
+    async def incomplete_inputs(backend, profile, product_id, project_id, service_id):
+        relationship, profile_ref, available = await original_inputs(backend, profile, product_id, project_id, service_id)
         return relationship, profile_ref, {**available, "next_cursor": "more"}
 
     with monkeypatch.context() as partial:

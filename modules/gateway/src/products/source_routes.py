@@ -16,6 +16,7 @@ from src.auth.vault_routes import get_secrets_manager
 from src.auth.vault_service import _visible_credential_filter
 from src.product_onboarding.routes import fingerprint, headers, preconditions
 from src.product_onboarding.source_discovery import connection_actor
+from src.products.configuration import normalize_environments
 from src.products.models import Product, ProductChange, ProductOperation, ProductSourceBinding, Project
 from src.products.routes import profile, require_profile_admission, scoped_product, scoped_snapshots
 from src.products.verification import observe_binding
@@ -161,6 +162,18 @@ def _redact_refs(value, restricted: set[tuple[str, str]], allowed_sources=None, 
         return [safe for item in value if (safe := _redact_refs(item, restricted, allowed_sources, profile_scope)) is not None]
     if isinstance(value, dict):
         source_fields = {"tenant_id", "project_id", "source_connection_id", "record_type", "record_id", "record_revision"}
+        if source_fields <= value.keys() and profile_scope is not None:
+            if (
+                (value["tenant_id"], value["project_id"]) != profile_scope[:2]
+                or (
+                    value["source_connection_id"] == "adp.profile"
+                    and value["record_type"] == "product"
+                    and profile_scope[2] is not None
+                    and value["record_id"] != profile_scope[2]
+                )
+                or (value["source_connection_id"] == "adp.profile" and value["record_type"] == "project" and value["record_id"] != profile_scope[1])
+            ):
+                return None
         if allowed_sources is not None and source_fields <= value.keys():
             profile_ref = (
                 value["source_connection_id"] == "adp.profile"
@@ -184,6 +197,7 @@ async def source_overlay(
     snapshot: dict | None = None,
     now: datetime | None = None,
     service_grant: CredentialServiceDelegation | None = None,
+    product_id: str | None = None,
 ):
     """Apply live source authorization to current and frozen profile projections."""
     rows = (
@@ -198,7 +212,9 @@ async def source_overlay(
     visible_service_bindings = {binding.id for binding in service_bindings}
     allowed_sources = [allowed_source_ref(service_grant, binding) for binding in service_bindings] if actor.account_type == "service" else None
     profile_scope = (
-        (actor.org_id, project.id, service_grant.product_id if service_grant is not None else None) if actor.account_type == "service" else None
+        (actor.org_id, project.id, service_grant.product_id if service_grant is not None else None)
+        if actor.account_type == "service"
+        else (actor.org_id, project.id, product_id or (snapshot or {}).get("product_id"))
     )
     evidence = {}
     restricted = set()
@@ -226,7 +242,7 @@ async def source_overlay(
             evidence[check] = status
     restricted.difference_update(authorized)
     source = snapshot or {"configuration": project.configuration, "provenance": project.provenance}
-    configuration = _redact_refs(source.get("configuration") or {}, restricted, allowed_sources, profile_scope)
+    configuration = normalize_environments(_redact_refs(source.get("configuration") or {}, restricted, allowed_sources, profile_scope))
     provenance = [item for item in source.get("provenance") or [] if _redact_refs(item, restricted, allowed_sources, profile_scope) == item]
     projected = Project(
         tenant_id=project.tenant_id,
@@ -664,7 +680,7 @@ async def create_binding(
             "record_revision": verified_environment["source_revision"],
         }
         basic["environments"] = [*basic.get("environments", []), reference]
-        project.configuration = {**(project.configuration or {}), "basic": basic}
+        project.configuration = normalize_environments({**(project.configuration or {}), "basic": basic})
     applied = await db.execute(
         update(Product)
         .where(

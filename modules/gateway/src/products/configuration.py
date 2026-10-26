@@ -68,10 +68,17 @@ class Basic(ConfigurationObject):
     collaboration: RefList = None
     decisions: RefList = None
     user_mappings: list[UserMapping] = Field(default=None, max_length=100)
+    environments: RefList = None
+
+
+class EnvironmentConflict(ConfigurationObject):
+    legacy_ref: RecordRef
+    advanced_ref: RecordRef
 
 
 class Advanced(ConfigurationObject):
     environments: RefList = None
+    environment_conflicts: list[EnvironmentConflict] = Field(default=None, max_length=100)
     deployments: RefList = None
     pipelines: RefList = None
     support: RefList = None
@@ -147,10 +154,70 @@ class Governance(ConfigurationObject):
     retention_policy_ref: RecordRef = None
 
 
+def normalize_environments(configuration: dict) -> dict:
+    """Move compatible legacy references without discarding conflicting source revisions."""
+    basic = configuration.get("basic")
+    if not isinstance(basic, dict) or not isinstance(basic.get("environments"), list):
+        advanced = configuration.get("advanced")
+        if isinstance(advanced, dict) and "environment_conflicts" in advanced:
+            advanced = dict(advanced)
+            advanced.pop("environment_conflicts")
+            return {**configuration, "advanced": advanced}
+        return configuration
+    advanced = configuration.get("advanced")
+    if advanced is not None and not isinstance(advanced, dict):
+        return configuration
+    advanced = dict(advanced or {})
+    references = list(advanced.get("environments") or [])
+    remaining = []
+    conflicts = []
+    identity_fields = ("tenant_id", "project_id", "source_connection_id", "record_type", "record_id")
+    for legacy in basic["environments"]:
+        if legacy in references:
+            continue
+        if not isinstance(legacy, dict):
+            remaining.append(legacy)
+            continue
+        matching = [
+            reference
+            for reference in references
+            if isinstance(reference, dict) and all(reference.get(field) == legacy.get(field) for field in identity_fields)
+        ]
+        if matching:
+            remaining.append(legacy)
+            conflicts.extend({"legacy_ref": legacy, "advanced_ref": reference} for reference in matching)
+        else:
+            references.append(legacy)
+    advanced["environments"] = references
+    if conflicts:
+        advanced["environment_conflicts"] = conflicts
+    else:
+        advanced.pop("environment_conflicts", None)
+    basic = dict(basic)
+    if remaining:
+        basic["environments"] = remaining
+    else:
+        basic.pop("environments", None)
+    result = {**configuration, "advanced": advanced}
+    if basic:
+        result["basic"] = basic
+    else:
+        result.pop("basic", None)
+    return result
+
+
 class ProjectConfiguration(ConfigurationObject):
     basic: Basic = None
     advanced: Advanced = None
     financials: Financials = None
     selected_capabilities: Annotated[list[CapabilitySelection], Field(max_length=50), AfterValidator(check_unique_items)] = None
     governance: Governance = None
+
     applicability: list[Applicability] = Field(default=None, max_length=100)
+
+    @model_validator(mode="before")
+    @classmethod
+    def normalize_legacy_environments(cls, value):
+        if isinstance(value, dict):
+            return normalize_environments(value)
+        return value

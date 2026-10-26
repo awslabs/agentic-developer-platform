@@ -1,0 +1,777 @@
+{
+  "version": 2,
+  "issue": 8867,
+  "updated_at": "2026-10-26T15:18:55.829Z",
+  "node_address": "l5-devops-8865/epic-8865/w01-contracts-profile/da02-build",
+  "flow_id": "06fb767a-31dc-4546-abf0-e5b632930fe7",
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Keep every saved environment selection visible and editable",
+      "status": "blocked",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-t2",
+        "AC-01-t3",
+        "AC-01-t-live"
+      ],
+      "completed": 5,
+      "total": 6
+    },
+    {
+      "id": "P2",
+      "title": "Connect DevOps without launching provider work",
+      "status": "blocked",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-c-wire",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t-live"
+      ],
+      "completed": 4,
+      "total": 5
+    },
+    {
+      "id": "P3",
+      "title": "Recover failed handoffs while isolating other tenants",
+      "status": "blocked",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-c2",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3",
+        "AC-03-t-live"
+      ],
+      "completed": 5,
+      "total": 6
+    },
+    {
+      "id": "P4",
+      "title": "Prove the three scenarios with reproducible offline checks",
+      "status": "done",
+      "taskIds": [
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "SCN-03-c1",
+        "SCN-03-t1"
+      ],
+      "completed": 6,
+      "total": 6
+    },
+    {
+      "id": "P5",
+      "title": "Restore required gateway CI checks",
+      "status": "done",
+      "taskIds": [
+        "CI-lint-repair",
+        "CI-lint-validation",
+        "CI-migration-repair",
+        "CI-migration-validation",
+        "CI-financial-validation",
+        "CI-metering-validation"
+      ],
+      "completed": 6,
+      "total": 6
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Normalize legacy and typed environment values while retaining provenance and explicit conflicts",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/products/configuration.py",
+        "modules/gateway/alembic/versions/141_normalize_profile_environments.py"
+      ],
+      "note": "Prior completion and migration repair preserved; unchanged in this batch.",
+      "planStep": {
+        "id": "P1",
+        "title": "Keep every saved environment selection visible and editable"
+      },
+      "commits": [
+        "7e1ab3e"
+      ],
+      "started_at": "2026-10-26T11:44:54.994Z",
+      "finished_at": "2026-10-26T11:48:59.141Z",
+      "run_id": "orch:9eae4d30-6010-5006-a100-eff9e7899219",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion and migration repair preserved; unchanged in this batch."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Wire normalized selections through Product and source API reads and updates",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/products/routes.py",
+        "modules/gateway/src/products/source_routes.py"
+      ],
+      "note": "Prior completion preserved; unchanged in this batch.",
+      "planStep": {
+        "id": "P1",
+        "title": "Keep every saved environment selection visible and editable"
+      },
+      "commits": [
+        "708e26c"
+      ],
+      "started_at": "2026-10-26T11:48:59.141Z",
+      "finished_at": "2026-10-26T11:52:53.751Z",
+      "run_id": "orch:9eae4d30-6010-5006-a100-eff9e7899219",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; unchanged in this batch."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run gateway unit and migration fixtures for legacy, typed and persisted readback",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_devops_handoff.py",
+        "modules/gateway/tests/migrations/test_141_normalize_profile_environments.py"
+      ],
+      "note": "Prior Product and PostgreSQL migration evidence preserved; not rerun in this metering-test repair batch.",
+      "planStep": {
+        "id": "P1",
+        "title": "Keep every saved environment selection visible and editable"
+      },
+      "started_at": "2026-10-26T11:48:59.141Z",
+      "finished_at": "2026-10-26T11:48:59.141Z",
+      "run_id": "orch:9eae4d30-6010-5006-a100-eff9e7899219",
+      "attempt": 1,
+      "checkpoint_note": "Prior Product and PostgreSQL migration evidence preserved; not rerun in this metering-test repair batch."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run gateway conflict fixtures proving incompatible values remain explicit",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_devops_handoff.py"
+      ],
+      "note": "Prior conflict readback and human-resolution results preserved; not rerun in this batch.",
+      "planStep": {
+        "id": "P1",
+        "title": "Keep every saved environment selection visible and editable"
+      },
+      "commits": [
+        "c68a4c1"
+      ],
+      "started_at": "2026-10-26T11:52:53.751Z",
+      "finished_at": "2026-10-26T11:55:38.504Z",
+      "run_id": "orch:9eae4d30-6010-5006-a100-eff9e7899219",
+      "attempt": 1,
+      "checkpoint_note": "Prior conflict readback and human-resolution results preserved; not rerun in this batch."
+    },
+    {
+      "id": "AC-01-t3",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run gateway revision and source-binding fixtures proving provenance and human replay survive",
+      "status": "done",
+      "covers": [
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_devops_handoff.py"
+      ],
+      "note": "Prior source readback, provenance and replay results preserved; not rerun in this batch.",
+      "planStep": {
+        "id": "P1",
+        "title": "Keep every saved environment selection visible and editable"
+      },
+      "started_at": "2026-10-26T11:52:53.751Z",
+      "finished_at": "2026-10-26T11:52:53.751Z",
+      "run_id": "orch:9eae4d30-6010-5006-a100-eff9e7899219",
+      "attempt": 1,
+      "checkpoint_note": "Prior source readback, provenance and replay results preserved; not rerun in this batch."
+    },
+    {
+      "id": "AC-01-t-live",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Read back migrated and updated environments on a selected deployed Product",
+      "status": "blocked",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "DA19 owns deployed fixtures and independent live readback after release; not run and not a merge blocker.",
+      "planStep": {
+        "id": "P1",
+        "title": "Keep every saved environment selection visible and editable"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "DA19 owns deployed fixtures and independent live readback after release; not run and not a merge blocker."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Retain one immutable scoped DevOps configuration reference on save and replay",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/product_onboarding/handoffs.py"
+      ],
+      "note": "Prior completion preserved; unchanged in this batch.",
+      "planStep": {
+        "id": "P2",
+        "title": "Connect DevOps without launching provider work"
+      },
+      "commits": [
+        "774d9b0"
+      ],
+      "started_at": "2026-10-26T11:55:38.504Z",
+      "finished_at": "2026-10-26T12:00:40.046Z",
+      "run_id": "orch:9eae4d30-6010-5006-a100-eff9e7899219",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; unchanged in this batch."
+    },
+    {
+      "id": "AC-02-c-wire",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Connect authorized Product DevOps selections to the shared handoff",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/l5_integration.py"
+      ],
+      "note": "Prior completion preserved; provider setup remains disabled. Unchanged in this batch.",
+      "planStep": {
+        "id": "P2",
+        "title": "Connect DevOps without launching provider work"
+      },
+      "commits": [
+        "dcddb9d"
+      ],
+      "started_at": "2026-10-26T12:00:40.046Z",
+      "finished_at": "2026-10-26T12:08:31.862Z",
+      "run_id": "orch:9eae4d30-6010-5006-a100-eff9e7899219",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; provider setup remains disabled. Unchanged in this batch."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run gateway Product handoff fixture for pinned DevOps save and replay",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_devops_handoff.py"
+      ],
+      "note": "Prior scoped-link, replay and conflicting-identity results preserved; not rerun in this batch.",
+      "planStep": {
+        "id": "P2",
+        "title": "Connect DevOps without launching provider work"
+      },
+      "started_at": "2026-10-26T12:00:40.046Z",
+      "finished_at": "2026-10-26T12:00:40.046Z",
+      "run_id": "orch:9eae4d30-6010-5006-a100-eff9e7899219",
+      "attempt": 1,
+      "checkpoint_note": "Prior scoped-link, replay and conflicting-identity results preserved; not rerun in this batch."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run mounted gateway negative fixture proving DevOps replay creates no duplicate or provider work",
+      "status": "done",
+      "covers": [
+        "AC-02-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_devops_handoff.py"
+      ],
+      "note": "Prior mounted replay and provider-negative results preserved; offline evidence only, not rerun in this batch.",
+      "planStep": {
+        "id": "P2",
+        "title": "Connect DevOps without launching provider work"
+      },
+      "started_at": "2026-10-26T12:08:31.862Z",
+      "finished_at": "2026-10-26T12:08:31.862Z",
+      "run_id": "orch:9eae4d30-6010-5006-a100-eff9e7899219",
+      "attempt": 1,
+      "checkpoint_note": "Prior mounted replay and provider-negative results preserved; offline evidence only, not rerun in this batch."
+    },
+    {
+      "id": "AC-02-t-live",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Read back one scoped configuration on a deployed Product without provider activity",
+      "status": "blocked",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "DA19 owns live scoped readback and provider-activity evidence after release; not run and not a merge blocker.",
+      "planStep": {
+        "id": "P2",
+        "title": "Connect DevOps without launching provider work"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "DA19 owns live scoped readback and provider-activity evidence after release; not run and not a merge blocker."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Persist failed handoff status and retry without losing Profile progress",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/l5_integration.py"
+      ],
+      "note": "Prior completion preserved; unchanged in this batch.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover failed handoffs while isolating other tenants"
+      },
+      "commits": [
+        "2784840"
+      ],
+      "started_at": "2026-10-26T12:08:31.862Z",
+      "finished_at": "2026-10-26T12:11:24.021Z",
+      "run_id": "orch:9eae4d30-6010-5006-a100-eff9e7899219",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; unchanged in this batch."
+    },
+    {
+      "id": "AC-03-c2",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Deny foreign Product selections without revealing their metadata",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/products/routes.py",
+        "modules/gateway/src/products/source_routes.py",
+        "modules/gateway/src/product_onboarding/routes.py"
+      ],
+      "note": "Existing scope guards and prior financial rejection test repair preserved; unchanged in this batch.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover failed handoffs while isolating other tenants"
+      },
+      "commits": [
+        "60d4177"
+      ],
+      "started_at": "2026-10-26T12:11:24.021Z",
+      "finished_at": "2026-10-26T12:20:28.389Z",
+      "run_id": "orch:9eae4d30-6010-5006-a100-eff9e7899219",
+      "attempt": 1,
+      "checkpoint_note": "Existing scope guards and prior financial rejection test repair preserved; unchanged in this batch."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run gateway failure-and-restart fixture proving saved Profile and single converged retry",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_devops_handoff.py"
+      ],
+      "note": "Prior fresh-app recovery result preserved; not rerun in this batch.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover failed handoffs while isolating other tenants"
+      },
+      "started_at": "2026-10-26T12:11:24.021Z",
+      "finished_at": "2026-10-26T12:11:24.021Z",
+      "run_id": "orch:9eae4d30-6010-5006-a100-eff9e7899219",
+      "attempt": 1,
+      "checkpoint_note": "Prior fresh-app recovery result preserved; not rerun in this batch."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run gateway cross-tenant rejection fixture without metadata disclosure",
+      "status": "done",
+      "covers": [
+        "AC-03-c2"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_devops_handoff.py"
+      ],
+      "note": "Prior foreign-reference rejection and historical fail-closed results preserved; not rerun in this batch.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover failed handoffs while isolating other tenants"
+      },
+      "started_at": "2026-10-26T12:20:28.389Z",
+      "finished_at": "2026-10-26T12:20:28.389Z",
+      "run_id": "orch:9eae4d30-6010-5006-a100-eff9e7899219",
+      "attempt": 1,
+      "checkpoint_note": "Prior foreign-reference rejection and historical fail-closed results preserved; not rerun in this batch."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run gateway repeated-retry fixture proving no duplicate L5 configuration",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_devops_handoff.py"
+      ],
+      "note": "Prior repeated-retry result preserved; not rerun in this batch.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover failed handoffs while isolating other tenants"
+      },
+      "commits": [
+        "82feb86"
+      ],
+      "started_at": "2026-10-26T12:20:28.389Z",
+      "finished_at": "2026-10-26T12:23:32.737Z",
+      "run_id": "orch:9eae4d30-6010-5006-a100-eff9e7899219",
+      "attempt": 1,
+      "checkpoint_note": "Prior repeated-retry result preserved; not rerun in this batch."
+    },
+    {
+      "id": "AC-03-t-live",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Verify deployed retry and foreign-tenant denial with independent readback",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c2"
+      ],
+      "files": [],
+      "note": "DA19 owns bounded live failure, restart, isolation and cleanup evidence after release; not run and not a merge blocker.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover failed handoffs while isolating other tenants"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "DA19 owns bounded live failure, restart, isolation and cleanup evidence after release; not run and not a merge blocker."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Prepare deterministic isolated Product fixtures for environment normalization",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/products/test_devops_handoff.py"
+      ],
+      "note": "Prior completion preserved; existing Product fixtures unchanged.",
+      "planStep": {
+        "id": "P4",
+        "title": "Prove the three scenarios with reproducible offline checks"
+      },
+      "commits": [
+        "49cc677"
+      ],
+      "started_at": "2026-10-26T12:23:32.737Z",
+      "finished_at": "2026-10-26T12:28:39.996Z",
+      "run_id": "orch:9eae4d30-6010-5006-a100-eff9e7899219",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; existing Product fixtures unchanged."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run gateway test_environment_normalization integration scenario",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_devops_handoff.py"
+      ],
+      "note": "Prior named-scenario result within the 597-test Product suite preserved; not rerun in this batch.",
+      "planStep": {
+        "id": "P4",
+        "title": "Prove the three scenarios with reproducible offline checks"
+      },
+      "started_at": "2026-10-26T12:28:39.996Z",
+      "finished_at": "2026-10-26T12:28:39.996Z",
+      "run_id": "orch:9eae4d30-6010-5006-a100-eff9e7899219",
+      "attempt": 1,
+      "checkpoint_note": "Prior named-scenario result within the 597-test Product suite preserved; not rerun in this batch."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Prepare scoped DevOps selection and no-provider replay fixtures",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/products/test_devops_handoff.py"
+      ],
+      "note": "Prior completion preserved; existing fixtures unchanged.",
+      "planStep": {
+        "id": "P4",
+        "title": "Prove the three scenarios with reproducible offline checks"
+      },
+      "commits": [
+        "ca0bd7c"
+      ],
+      "started_at": "2026-10-26T12:28:39.996Z",
+      "finished_at": "2026-10-26T12:31:35.573Z",
+      "run_id": "orch:9eae4d30-6010-5006-a100-eff9e7899219",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; existing fixtures unchanged."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run gateway test_handoff_replay integration scenario",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_devops_handoff.py"
+      ],
+      "note": "Prior named replay result preserved; not rerun in this batch.",
+      "planStep": {
+        "id": "P4",
+        "title": "Prove the three scenarios with reproducible offline checks"
+      },
+      "started_at": "2026-10-26T12:31:35.573Z",
+      "finished_at": "2026-10-26T12:31:35.573Z",
+      "run_id": "orch:9eae4d30-6010-5006-a100-eff9e7899219",
+      "attempt": 1,
+      "checkpoint_note": "Prior named replay result preserved; not rerun in this batch."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Prepare deterministic downstream-fault, restart and foreign-tenant fixtures",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/products/test_devops_handoff.py",
+        "modules/gateway/src/products/routes.py",
+        "modules/L5-services/tests/integration/test_configuration.py"
+      ],
+      "note": "Prior completion preserved; existing fixtures unchanged.",
+      "planStep": {
+        "id": "P4",
+        "title": "Prove the three scenarios with reproducible offline checks"
+      },
+      "commits": [
+        "358c867"
+      ],
+      "started_at": "2026-10-26T12:31:35.573Z",
+      "finished_at": "2026-10-26T12:40:39.951Z",
+      "run_id": "orch:9eae4d30-6010-5006-a100-eff9e7899219",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; existing fixtures unchanged."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run gateway test_handoff_recovery integration scenario",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_devops_handoff.py",
+        "modules/gateway/tests/products/test_i16.py",
+        "modules/L5-services/tests/integration/test_configuration.py"
+      ],
+      "note": "Prior recovery, 132 offline L5 tests with 139 subtests, and 21 contract-check results preserved; not rerun in this batch.",
+      "planStep": {
+        "id": "P4",
+        "title": "Prove the three scenarios with reproducible offline checks"
+      },
+      "started_at": "2026-10-26T12:40:39.951Z",
+      "finished_at": "2026-10-26T12:40:39.951Z",
+      "run_id": "orch:9eae4d30-6010-5006-a100-eff9e7899219",
+      "attempt": 1,
+      "checkpoint_note": "Prior recovery, 132 offline L5 tests with 139 subtests, and 21 contract-check results preserved; not rerun in this batch."
+    },
+    {
+      "id": "CI-lint-repair",
+      "kind": "code",
+      "criterion": "Required CI: Lint",
+      "title": "Correct the two formatting violations without changing behavior",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/l5_integration.py",
+        "modules/gateway/tests/products/test_devops_handoff.py"
+      ],
+      "note": "Prior repair preserved. Controller-supplied CI reports Lint success at bbee345.",
+      "planStep": {
+        "id": "P5",
+        "title": "Restore required gateway CI checks"
+      },
+      "started_at": "2026-10-26T13:04:58.693Z",
+      "finished_at": "2026-10-26T13:04:58.693Z",
+      "run_id": "7d5f26c6-41a9-571a-bfbf-69fb5a00fbfe",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair preserved. Controller-supplied CI reports Lint success at bbee345."
+    },
+    {
+      "id": "CI-lint-validation",
+      "kind": "test",
+      "criterion": "Required CI: Lint",
+      "title": "Verify the repaired lint commands and affected merged behavior",
+      "status": "done",
+      "covers": [
+        "CI-lint-repair"
+      ],
+      "files": [
+        "modules/gateway/src/l5_integration.py",
+        "modules/gateway/tests/products/test_devops_handoff.py",
+        "modules/gateway/tests/products/test_l5_configuration_host.py"
+      ],
+      "note": "Prior full gateway lint evidence preserved. Ruff lint and format checks additionally passed for this batch's modified metering test.",
+      "planStep": {
+        "id": "P5",
+        "title": "Restore required gateway CI checks"
+      },
+      "started_at": "2026-10-26T13:04:58.693Z",
+      "finished_at": "2026-10-26T13:04:58.693Z",
+      "run_id": "7d5f26c6-41a9-571a-bfbf-69fb5a00fbfe",
+      "attempt": 1,
+      "checkpoint_note": "Prior full gateway lint evidence preserved. Ruff lint and format checks additionally passed for this batch's modified metering test."
+    },
+    {
+      "id": "CI-migration-repair",
+      "kind": "code",
+      "criterion": "Required CI: Test shard 1",
+      "title": "Make the environment migration revision fit PostgreSQL bookkeeping",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "modules/gateway/alembic/versions/141_normalize_profile_environments.py"
+      ],
+      "note": "Prior 26-character revision repair preserved; migrations unchanged in this batch.",
+      "planStep": {
+        "id": "P5",
+        "title": "Restore required gateway CI checks"
+      },
+      "started_at": "2026-10-26T13:46:03.121Z",
+      "finished_at": "2026-10-26T13:46:03.121Z",
+      "run_id": "7d5f26c6-41a9-571a-bfbf-69fb5a00fbfe",
+      "attempt": 1,
+      "checkpoint_note": "Prior 26-character revision repair preserved; migrations unchanged in this batch."
+    },
+    {
+      "id": "CI-migration-validation",
+      "kind": "test",
+      "criterion": "Required CI: Test shard 1",
+      "title": "Verify PostgreSQL upgrades, retained history and affected migration checks",
+      "status": "done",
+      "covers": [
+        "CI-migration-repair",
+        "AC-01-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/migrations/test_141_normalize_profile_environments.py",
+        "modules/gateway/tests/migrations/test_revision_id_length.py",
+        "modules/gateway/tests/admin/postgres/test_organization_deletion.py",
+        "modules/gateway/tests/admin/connections/test_review_teardown_postgres.py"
+      ],
+      "note": "Prior 253-test regression evidence preserved; controller-supplied shard 1 passed at bbee345. These migration modules were not rerun in this batch.",
+      "planStep": {
+        "id": "P5",
+        "title": "Restore required gateway CI checks"
+      },
+      "started_at": "2026-10-26T13:46:03.121Z",
+      "finished_at": "2026-10-26T13:46:03.121Z",
+      "run_id": "7d5f26c6-41a9-571a-bfbf-69fb5a00fbfe",
+      "attempt": 1,
+      "checkpoint_note": "Prior 253-test regression evidence preserved; controller-supplied shard 1 passed at bbee345. These migration modules were not rerun in this batch."
+    },
+    {
+      "id": "CI-financial-validation",
+      "kind": "test",
+      "criterion": "Required CI: Test shard 8",
+      "title": "Align financial rejection assertions with the Profile isolation contract",
+      "status": "done",
+      "covers": [
+        "AC-03-c2"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i14.py"
+      ],
+      "note": "Prior generic foreign-reference rejection assertions and no-write checks preserved, along with the 597-passing Product result. The newly reported shard failure is in a separate metering scenario.",
+      "planStep": {
+        "id": "P5",
+        "title": "Restore required gateway CI checks"
+      },
+      "started_at": "2026-10-26T14:30:24.749Z",
+      "finished_at": "2026-10-26T14:30:24.749Z",
+      "run_id": "7d5f26c6-41a9-571a-bfbf-69fb5a00fbfe",
+      "attempt": 1,
+      "checkpoint_note": "Prior generic foreign-reference rejection assertions and no-write checks preserved, along with the 597-passing Product result. The newly reported shard failure is in a separate metering scenario."
+    },
+    {
+      "id": "CI-metering-validation",
+      "kind": "test",
+      "criterion": "Required CI: Test shard 8",
+      "title": "Keep receipt-containment fault checks stable under slow admission",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/proxy/test_mantle_real_route_fault_scenarios.py"
+      ],
+      "note": "Mechanical test-only repair: reproduced the early 503 with controlled 5.1-second admission delay, then added a bounded 30-second test admission window and explicit failed-receipt invocation assertion. All four scenario variants and 25 accounting-safety tests passed. Pre-repair proxy baseline: 45 passed, one Redis-dependent skip. Ruff and diff checks passed; production behavior and CI rules unchang",
+      "planStep": {
+        "id": "P5",
+        "title": "Restore required gateway CI checks"
+      },
+      "started_at": "2026-10-26T15:18:55.829Z",
+      "finished_at": "2026-10-26T15:18:55.829Z",
+      "run_id": "7d5f26c6-41a9-571a-bfbf-69fb5a00fbfe",
+      "attempt": 1,
+      "checkpoint_note": "Mechanical test-only repair: reproduced the early 503 with controlled 5.1-second admission delay, then added a bounded 30-second test admission window and explicit failed-receipt invocation assertion. All four scenario variants and 25 accounting-safety tests passed. Pre-repair proxy baseline: 45 passed, one Redis-dependent skip. Ruff and diff checks passed; production behavior and CI rules unchang"
+    }
+  ]
+}
