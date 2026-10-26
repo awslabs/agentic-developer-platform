@@ -37,7 +37,6 @@ def publish_inventory(evidence_root, *, context, contract, component):
         "GITHUB_REPOSITORY_ID": str(context.repository_id),
         "GITHUB_RUN_ID": str(context.run_id),
         "GITHUB_RUN_ATTEMPT": str(context.run_attempt),
-        "PRODUCT_EXPECTED_REVISION": context.source_revision,
         "PRODUCT_BROWSER_WORKFLOW_REVISION": context.workflow_revision,
         "PRODUCT_CORRELATION": context.correlation,
         "ADP_SOURCE_REVISION": context.source_revision,
@@ -60,6 +59,31 @@ def publish_inventory(evidence_root, *, context, contract, component):
         or stat.S_IMODE(root.stat().st_mode) != 0o700
     ):
         raise ValueError("Product delivery needs a private attempt directory")
+    # The live fixtures expect the immutable named release, whose source revision
+    # legitimately precedes this engine attempt's reviewed source. Bind
+    # PRODUCT_EXPECTED_REVISION to that digest-verified release and prove the
+    # release is contained in this source's lineage, rather than demanding that
+    # the fixture and engine revisions are identical.
+    from tests.e2e.product_onboarding.product_completion_attempt import load
+    from tests.e2e.product_onboarding.product_completion_regression import (
+        select_manifest,
+    )
+    from tests.e2e.product_onboarding.product_shared_release import (
+        verify_shared_source_lineage,
+    )
+
+    selected = load(root, root / "required-checks.json")
+    manifest = select_manifest(
+        root / "release-manifest.json",
+        release_id=selected["release_id"],
+        manifest_sha256=selected["manifest_sha256"],
+        environment=os.environ,
+    )
+    if (
+        os.environ.get("PRODUCT_EXPECTED_REVISION") != manifest["source_revision"]
+        or not verify_shared_source_lineage(manifest, os.environ)
+    ):
+        raise ValueError("Product fixtures are not bound to the selected release")
     if (
         set(contract.required_checks) != set(required_checks())
         or set(cases) != set(required_checks()) - {"baseline-regression", "repeatability", "cleanup", "evidence-index"}

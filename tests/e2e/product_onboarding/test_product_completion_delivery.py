@@ -79,8 +79,9 @@ def test_assembles_all_checks_from_two_executed_passes(delivery_attempt):
 @pytest.mark.parametrize("failure", ["wrong_release", "wrong_workflow", "wrong_workflow_path",
                                       "wrong_correlation", "wrong_attempt", "wrong_digest",
                                       "missing_aggregate", "replayed_delivery", "uncorrelated",
-                                      "missing_receipt", "stale_receipt"])
-def test_refuses_mismatched_contract_before_execution(delivery_attempt, failure):
+                                      "missing_receipt", "stale_receipt",
+                                      "unbound_fixtures", "unreachable_release"])
+def test_refuses_mismatched_contract_before_execution(delivery_attempt, failure, monkeypatch):
     attempt, context, contract = delivery_attempt
     root = attempt["root"]
     receipt = root / "engine-authorization.json"
@@ -90,6 +91,16 @@ def test_refuses_mismatched_contract_before_execution(delivery_attempt, failure)
         receipt.unlink()
         identity = engine_identity(os.environ)
         private_json(receipt, {**identity, "run_attempt": identity["run_attempt"] + 1})
+    elif failure == "unbound_fixtures":
+        # Fixtures bound to a revision the named release never published.
+        monkeypatch.setenv("PRODUCT_EXPECTED_REVISION", "c" * 40)
+    elif failure == "unreachable_release":
+        # A release outside this engine source's lineage stays unusable even
+        # when the fixtures and the named manifest agree on its revision.
+        from tests.e2e.product_onboarding import product_shared_release
+
+        monkeypatch.setattr(product_shared_release, "verify_shared_source_lineage",
+                            lambda manifest, environment: False)
     elif failure == "wrong_workflow_path":
         context = context.model_copy(
             update={"workflow_path": ".github/workflows/product-profile-release.yml"}
