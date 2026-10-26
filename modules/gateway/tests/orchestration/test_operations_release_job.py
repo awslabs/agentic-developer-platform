@@ -489,7 +489,7 @@ async def test_adapter_client_body_authorizes_registered_role_but_not_pod_role(j
             self.requests = []
 
         def open(self, request, timeout):
-            assert timeout == 15
+            assert timeout == (15 if not self.requests else 45)
             self.requests.append(request)
             return Response({"value": "header.body.signature"} if len(self.requests) == 1 else {"authorized": True})
 

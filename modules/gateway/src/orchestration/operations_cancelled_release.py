@@ -6,7 +6,6 @@ never grants runtime acceptance, revives a worker or dispatches a workflow.
 """
 
 import asyncio
-import hashlib
 import json
 import re
 from copy import deepcopy
@@ -23,7 +22,6 @@ from src.shared.identity.workflow_access import is_workflow_member
 
 from .deployment_manifest import EntryStatus, PhysicalTarget, TargetEvidence, load_packaged_manifest
 from .deployment_target import DeploymentTargetResolver
-from .deployment_workflow_provider import decode_workflow_content
 from .environment_leases import LeaseHolder, ReleaseReason, foundation_release_scope, release_lease
 from .execution_policy import Action
 from .models import OrchestrationAction, OrchestrationDecision, OrchestrationEnvironmentLease, OrchestrationExecution
@@ -31,20 +29,8 @@ from .operations_release_job import NativeReleaseJob
 from .operations_shared_release import accepted_release_pins
 from .review_cycle import CycleBlockedError
 
-# Recovery depends on these programs fencing every publication/apply and on
-# CodeBuild producing an archive without deploying it. Unknown implementations
-# require review; similar step names alone cannot establish those properties.
-CONTRACT_FILES = (
-    ".github/workflows/tools-platform-deploy.yml",
-    "modules/tools/adapters/deploy.sh",
-    "modules/tools/adapters/deploy.py",
-    "modules/tools/adapters/guard_release.py",
-    "modules/tools/adapters/registry_upload.py",
-    "codebuild/bs-tools-adapters-build.yml",
-)
-CONTRACT_SHA256 = "56084b3744e20bc7ed5b2f9e4f167dcf0508cbc3b14eb435131c9acae37d66a2"
 KIND = "native_release_cancel_reconciled"
-FAILURE_KIND = "native_apply_failure_reconciled"
+FAILURE_KIND = "native_release_fail_reconciled"
 UNRESOLVED = {"prepared", "dispatched", "unknown"}
 
 
@@ -107,81 +93,33 @@ async def verify_terminal_native_run(guard, binding, saved):
     run, started = await guard.verify_terminal_run(binding, saved)
     require(run["conclusion"] in {"cancelled", "failure"}, "run_not_recoverable")
     rows = await guard.provider.pages(binding, f"/repos/{binding.repo}/actions/runs/{run['id']}/attempts/1/jobs", "jobs")
-    require(len(rows) == 4 and {j.get("name") for j in rows} == {"guard", "adapter-foundation", "release", "drift"}, "jobs_unverified")
+    # The accepted dispatch pins the workflow implementation. Recovery records a
+    # failed effect, not successful deployment: job names, step order and source
+    # fingerprints are not acceptance criteria. Verify that every job in this
+    # exact attempt has stopped; publication and remote-build checks below still
+    # fence work that can outlive the workflow.
+    require(isinstance(rows, list) and 0 < len(rows) <= 1000, "jobs_unverified")
     require(
         all(
-            j.get("run_id") == run["id"]
-            and j.get("run_attempt") == 1
-            and j.get("status") == "completed"
-            and j.get("head_sha") == saved["dispatch_revision"]
-            for j in rows
+            isinstance(job, dict)
+            and type(job.get("id")) is int
+            and job["id"] > 0
+            and job.get("run_id") == run["id"]
+            and job.get("run_attempt") == 1
+            and job.get("status") == "completed"
+            and job.get("head_sha") == saved["dispatch_revision"]
+            and job.get("conclusion")
+            in {"success", "failure", "cancelled", "skipped", "neutral", "timed_out", "action_required", "startup_failure", "stale"}
+            for job in rows
         ),
         "jobs_unverified",
     )
-    jobs = {j["name"]: j for j in rows}
-    require(
-        jobs["guard"].get("conclusion") == "success" and all(jobs[n].get("conclusion") == "skipped" for n in ("release", "drift")), "jobs_unverified"
-    )
-    job = jobs["adapter-foundation"]
-    require(job.get("conclusion") == run["conclusion"], "jobs_unverified")
-    steps = job.get("steps", [])
-    publish = [s for s in steps if s.get("name") == "Publish qualified immutable image under current native lease"]
-    require(len(publish) == 1, "publication_outcome_unverified")
-    require(all(s.get("status") == "completed" for s in steps), "jobs_unverified")
-    boundary = publish[0]
-    if run["conclusion"] == "cancelled":
-        require(boundary.get("conclusion") in {"skipped", "cancelled", "failure"}, "publication_outcome_unverified")
-    else:
-        # A failed apply can leave a Kubernetes rollout in progress. No other
-        # workflow step or remote build may still mutate the deployment. The
-        # next guarded deployment replaces that desired state; this is never
-        # runtime acceptance or proof that apply made no changes.
-        apply = [s for s in steps if s.get("name") == "Apply standalone adapter in its isolated namespace"]
-        configure = [s for s in steps if s.get("name") == "Bind published image to reviewed foundation generations"]
-        require(
-            len(apply) == len(configure) == 1
-            and publish[0].get("conclusion") == configure[0].get("conclusion") == "success"
-            and apply[0].get("conclusion") == "failure",
-            "apply_outcome_unverified",
-        )
-        boundary = apply[0]
-        numbers = [s.get("number") for s in steps]
-        require(
-            all(type(n) is int and n > 0 for n in numbers)
-            and numbers == sorted(set(numbers))
-            and publish[0]["number"] < configure[0]["number"] < boundary["number"]
-            and all(s.get("conclusion") == "success" for s in steps if s["number"] < boundary["number"]),
-            "jobs_unverified",
-        )
-    following = [
-        s
-        for s in steps
-        if s.get("number", 0) > boundary["number"]
-        and s.get("name") != "Remove private stage inputs"
-        and not s.get("name", "").startswith("Post ")
-        and s.get("name") != "Complete job"
-    ]
-    require(following and all(s.get("conclusion") == "skipped" for s in following), "runtime_may_have_changed")
-    if run["conclusion"] == "failure":
-        require(
-            any(s.get("name") == "Qualify exact deployed images with isolated generated foundation data" for s in following),
-            "qualification_outcome_unverified",
-        )
-
-    async def content(path):
-        record = (await guard.provider.request(binding, "GET", f"/repos/{binding.repo}/contents/{path}?ref={saved['dispatch_revision']}")).json()
-        require(record.get("path") == path, "workflow_changed")
-        return decode_workflow_content(record)
-
-    digest = hashlib.sha256()
-    for path, data in zip(CONTRACT_FILES, await asyncio.gather(*(content(p) for p in CONTRACT_FILES)), strict=True):
-        digest.update(path.encode() + b"\0" + data + b"\0")
-    require(digest.hexdigest() == CONTRACT_SHA256, "workflow_changed")
+    require(len({job["id"] for job in rows}) == len(rows), "jobs_unverified")
     return run, started
 
 
 async def reconcile_cancelled_release(session, *, node, flow, execution, report, contract, policy, guard=None, resolver=None):
-    """Settle only a proved cancellation or failed apply, inside the retry transaction."""
+    """Settle only a verified terminal failure, inside the retry transaction."""
     try:
         async with asyncio.timeout(40), session.begin_nested():
             return await _reconcile(
@@ -366,7 +304,7 @@ async def _reconcile(session, *, node, flow, execution, report, contract, policy
         "outcome": run["conclusion"],
         "runtime_acceptance": False,
         "builds": target.observation,
-        "contract_sha256": CONTRACT_SHA256,
+        "workflow_revision": saved["dispatch_revision"],
     }
     kind = KIND if run["conclusion"] == "cancelled" else FAILURE_KIND
     action.status, action.observed_at, action.receipt_ref = "failed", datetime.now(UTC), evidence

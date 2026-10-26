@@ -60,7 +60,7 @@ class Opener:
         self.identity = identity
 
     def open(self, request, timeout):
-        assert timeout == 15
+        assert timeout == (15 if not self.calls else 45)
         self.calls.append(request)
         return Response({"value": self.identity} if len(self.calls) == 1 else self.decision)
 
@@ -85,6 +85,35 @@ def test_signed_first_attempt_uses_exact_job_and_no_secret_in_body(guard, enviro
     assert environment["ADP_TOOLS_ADAPTER_ROLE_ARN"] != json.loads(check.data)["role_arn"]
     assert b"private-test-request-token" not in check.data
     assert b"header.body.signature" not in check.data
+
+
+@pytest.mark.parametrize("elapsed,allowed", [(16.853, True), (46, False)])
+@pytest.mark.parametrize(
+    "kwargs,decision",
+    [
+        ({}, {"authorized": True}),
+        ({"publication_digest": "sha256:" + "b" * 64}, {"recorded": True}),
+        ({"publication_digest": "sha256:" + "b" * 64, "settlement": True}, {"settled": True}),
+        ({"transition": {"action": "prepare", "plan": {}}}, {"state": None}),
+    ],
+)
+def test_slow_authority_response_is_bounded_without_replaying_mutations(
+    guard, environment, elapsed, allowed, kwargs, decision
+):
+    class SlowAuthority(Opener):
+        def open(self, request, timeout):
+            response = super().open(request, timeout)
+            if len(self.calls) == 2 and elapsed > timeout:
+                raise TimeoutError("authority response exceeded request timeout")
+            return response
+
+    opener = SlowAuthority(decision=decision)
+    if allowed:
+        assert guard.authorize(environment, opener, **kwargs) is None
+    else:
+        with pytest.raises(guard.GuardRefused):
+            guard.authorize(environment, opener, **kwargs)
+    assert len(opener.calls) == 2
 
 
 def test_publication_intent_uses_same_signed_job_with_expected_digest(guard, environment):

@@ -67,7 +67,7 @@ class Opener:
         self.authorized = authorized
 
     def open(self, request, timeout):
-        assert timeout == 15
+        assert timeout == (15 if not self.calls else 45)
         self.calls.append(request)
         return Response({"value": "header.body.signature"} if len(self.calls) == 1 else {"authorized": self.authorized})
 

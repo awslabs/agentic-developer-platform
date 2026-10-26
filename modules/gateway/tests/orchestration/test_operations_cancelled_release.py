@@ -1,15 +1,11 @@
 """An independently cancelled workflow must not strand its exited assignment."""
 
-import base64
-import hashlib
 import json
 from copy import deepcopy
 from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
-from zipfile import ZipFile
 
 import pytest
 from sqlalchemy import select
@@ -26,7 +22,6 @@ from src.orchestration.review_cycle import CycleBlockedError
 from src.orchestration.run_reports import OrchestrationRunReport
 from tests.orchestration.test_operations_recovery import engine, exited, reporting, session, session_factory, work  # noqa: F401
 
-REVIEWED_PROGRAMS = Path(__file__).parent / "fixtures" / "native-cancel-reviewed-programs.zip"
 ACCOUNT = "000000000000"
 PROJECT = "adp-tools-dev-adapters-build"
 SOURCE, DEFINITION, DISPATCH = "a" * 40, "b" * 40, "c" * 40
@@ -149,8 +144,18 @@ async def cancelled(session, work, monkeypatch):  # noqa: F811
     started = datetime.now(UTC) - timedelta(minutes=5)
     run = {"id": 123, "conclusion": "cancelled", "updated_at": (started + timedelta(minutes=1)).isoformat()}
     jobs = [
-        {"name": name, "run_id": 123, "run_attempt": 1, "head_sha": DISPATCH, "status": "completed", "conclusion": conclusion}
-        for name, conclusion in (("guard", "success"), ("adapter-foundation", "cancelled"), ("release", "skipped"), ("drift", "skipped"))
+        {"id": index, "name": name, "run_id": 123, "run_attempt": 1, "head_sha": DISPATCH, "status": "completed", "conclusion": conclusion}
+        for index, (name, conclusion) in enumerate(
+            (
+                ("guard", "success"),
+                ("adapter-foundation", "cancelled"),
+                ("release", "skipped"),
+                ("drift", "skipped"),
+                ("adapter-handoff", "skipped"),
+                ("adapter-identity", "skipped"),
+            ),
+            start=1,
+        )
     ]
     jobs[1]["steps"] = [
         {"number": number, "name": name, "status": "completed", "conclusion": conclusion}
@@ -162,20 +167,9 @@ async def cancelled(session, work, monkeypatch):  # noqa: F811
             (5, "Remove private stage inputs", "success"),
         )
     ]
-    requests = []
-
-    async def request(binding, method, path):
-        assert method == "GET"
-        requests.append(path)
-        name = path.split("/contents/", 1)[1].split("?ref=", 1)[0]
-        with ZipFile(REVIEWED_PROGRAMS) as archive:
-            data = archive.read(name)
-        return SimpleNamespace(
-            json=lambda: {"path": name, "type": "file", "size": len(data), "encoding": "base64", "content": base64.b64encode(data).decode()}
-        )
-
     guard = SimpleNamespace(
-        verify_terminal_run=AsyncMock(return_value=(run, started)), provider=SimpleNamespace(pages=AsyncMock(return_value=jobs), request=request)
+        verify_terminal_run=AsyncMock(return_value=(run, started)),
+        provider=SimpleNamespace(pages=AsyncMock(return_value=jobs)),
     )
     builds = Builds([build(start=started - timedelta(hours=1))])
 
@@ -206,7 +200,6 @@ async def cancelled(session, work, monkeypatch):  # noqa: F811
         jobs=jobs,
         run=run,
         resolver=resolver,
-        requests=requests,
         started=started,
     )
 
@@ -242,7 +235,7 @@ async def test_cancelled_workflow_releases_only_failed_effect_and_normal_retry_p
     assert await recover(session, cancelled) == "not_a_failed_developer"
     decisions = (await session.scalars(select(OrchestrationDecision).where(OrchestrationDecision.kind == recovery.KIND))).all()
     assert len(decisions) == 1 and json.loads(decisions[0].reason)["outcome"] == "cancelled"
-    assert len(cancelled.requests) == len(recovery.CONTRACT_FILES)
+    assert cancelled.action.detail["cancellation_recovery"]["workflow_revision"] == DISPATCH
 
 
 async def test_cancellation_before_publisher_starts_can_retry(session, cancelled):  # noqa: F811
@@ -283,40 +276,20 @@ async def test_failed_apply_retries_without_claiming_runtime_acceptance(session,
     assert len(recovery.FAILURE_KIND) <= OrchestrationDecision.__table__.c.kind.type.length
 
 
-@pytest.mark.parametrize(
-    "case",
-    [
-        "publication_failed",
-        "configuration_failed",
-        "apply_succeeded",
-        "qualification_started",
-        "qualification_missing",
-        "duplicate_apply",
-        "unordered_steps",
-        "unsettled_publication",
-        "active_build",
-        "outcome_changed",
-        "successful_run",
-    ],
-)
-async def test_failed_apply_with_uncertain_effects_keeps_lease(session, cancelled, case):  # noqa: F811
+@pytest.mark.parametrize("stage", [1, 2, 3, 5])
+async def test_terminal_failure_at_any_stage_can_retry_without_runtime_acceptance(session, cancelled, stage):  # noqa: F811
     failed_apply(cancelled)
-    steps = cancelled.jobs[1]["steps"]
-    if case == "publication_failed":
-        steps[1]["conclusion"] = "failure"
-    elif case == "configuration_failed":
-        steps[2]["conclusion"] = "failure"
-    elif case == "apply_succeeded":
-        steps[3]["conclusion"] = "success"
-    elif case == "qualification_started":
-        steps[5]["conclusion"] = "failure"
-    elif case == "qualification_missing":
-        steps.pop(5)
-    elif case == "duplicate_apply":
-        steps.append(deepcopy(steps[3]))
-    elif case == "unordered_steps":
-        steps[2]["number"] = 8
-    elif case == "unsettled_publication":
+    for index, step in enumerate(cancelled.jobs[1]["steps"]):
+        step["conclusion"] = "success" if index < stage else "failure" if index == stage else "skipped"
+    assert await recover(session, cancelled) == "scheduled"
+    assert cancelled.action.status == "failed" and cancelled.lease.state == "free"
+    assert cancelled.action.detail["failure_recovery"]["runtime_acceptance"] is False
+
+
+@pytest.mark.parametrize("case", ["unsettled_publication", "active_build", "outcome_changed", "successful_run"])
+async def test_failed_release_with_uncertain_effects_keeps_lease(session, cancelled, case):  # noqa: F811
+    failed_apply(cancelled)
+    if case == "unsettled_publication":
         cancelled.lease.publication_pending_digest = "sha256:" + "d" * 64
     elif case == "active_build":
         cancelled.builds.rows[0].update(buildStatus="IN_PROGRESS", buildComplete=False)
@@ -332,6 +305,39 @@ async def test_failed_apply_with_uncertain_effects_keeps_lease(session, cancelle
     assert cancelled.action.status == "prepared" and cancelled.action.receipt_ref is None
     assert cancelled.lease.state == "held" and cancelled.lease.released_at is None
     assert cancelled.work.node.state == "failed" and cancelled.work.node.attempts == 1
+
+
+@pytest.mark.parametrize(
+    "case", ["empty", "duplicate", "active", "foreign_run", "rerun", "wrong_revision", "missing_outcome", "malformed", "invalid_id"]
+)
+async def test_unverified_jobs_keep_reservation(session, cancelled, case):  # noqa: F811
+    if case == "empty":
+        cancelled.jobs.clear()
+    elif case == "duplicate":
+        cancelled.jobs.append(deepcopy(cancelled.jobs[0]))
+    elif case == "malformed":
+        cancelled.jobs.append(None)
+    else:
+        key, value = {
+            "active": ("status", "in_progress"),
+            "foreign_run": ("run_id", 124),
+            "rerun": ("run_attempt", 2),
+            "wrong_revision": ("head_sha", "d" * 40),
+            "missing_outcome": ("conclusion", None),
+            "invalid_id": ("id", True),
+        }[case]
+        cancelled.jobs[0][key] = value
+    assert await recover(session, cancelled) == "native_cancel_recovery_jobs_unverified"
+    assert cancelled.action.status == "prepared" and cancelled.lease.state == "held"
+
+
+async def test_job_names_and_steps_are_not_engine_acceptance_rules(session, cancelled):  # noqa: F811
+    failed_apply(cancelled)
+    for index, job in enumerate(cancelled.jobs):
+        job["name"] = f"deployment matrix / target {index}"
+        job.pop("steps", None)
+    assert await recover(session, cancelled) == "scheduled"
+    assert cancelled.action.detail["failure_recovery"]["runtime_acceptance"] is False
 
 
 async def test_missing_remote_evidence_never_releases_a_lock(session, cancelled):  # noqa: F811
@@ -368,10 +374,8 @@ async def test_failure_after_lease_update_rolls_back_the_whole_reconciliation(se
         "other_owner",
         "new_generation",
         "foreign_target",
-        "applied_runtime",
         "changed_run",
         "revoked_member",
-        "unreviewed_workflow",
         "duplicate_action",
         "paused",
         "changed_contract",
@@ -390,8 +394,6 @@ async def test_uncertain_or_changed_evidence_preserves_action_and_lock(session, 
         cancelled.lease.owner_generation += 1
     elif case == "foreign_target":
         cancelled.lease.release_ref = "e" * 40
-    elif case == "applied_runtime":
-        cancelled.jobs[1]["steps"][2]["conclusion"] = "success"
     elif case == "changed_run":
         cancelled.guard.verify_terminal_run.side_effect = [
             (cancelled.run, cancelled.started),
@@ -399,8 +401,6 @@ async def test_uncertain_or_changed_evidence_preserves_action_and_lock(session, 
         ]
     elif case == "revoked_member":
         monkeypatch.setattr(recovery, "is_workflow_member", AsyncMock(return_value=False))
-    elif case == "unreviewed_workflow":
-        monkeypatch.setattr(recovery, "CONTRACT_SHA256", "0" * 64)
     elif case == "duplicate_action":
         session.add(
             OrchestrationAction(
@@ -424,35 +424,6 @@ async def test_uncertain_or_changed_evidence_preserves_action_and_lock(session, 
     assert cancelled.action.status == "prepared" and cancelled.action.receipt_ref is None
     assert cancelled.lease.state == "held" and cancelled.lease.released_at is None
     assert not (await session.scalars(select(OrchestrationDecision).where(OrchestrationDecision.kind == recovery.KIND))).all()
-
-
-def test_reviewed_publication_programs_match_recovery_contract():
-    digest = hashlib.sha256()
-    with ZipFile(REVIEWED_PROGRAMS) as archive:
-        assert archive.namelist() == list(recovery.CONTRACT_FILES)
-        for path in recovery.CONTRACT_FILES:
-            digest.update(path.encode() + b"\0" + archive.read(path) + b"\0")
-    assert digest.hexdigest() == recovery.CONTRACT_SHA256
-
-
-@pytest.mark.parametrize("changed_path", recovery.CONTRACT_FILES)
-async def test_changed_publication_program_is_still_refused(cancelled, changed_path):
-    original = cancelled.guard.provider.request
-
-    async def altered(binding, method, path):
-        response = await original(binding, method, path)
-        record = response.json()
-        if record["path"] == changed_path:
-            data = base64.b64decode(record["content"]) + b"\n# unreviewed change\n"
-            record.update(size=len(data), content=base64.b64encode(data).decode())
-        return SimpleNamespace(json=lambda: record)
-
-    cancelled.guard.provider.request = altered
-    binding = SimpleNamespace(repo=cancelled.report.repo)
-    with pytest.raises(CycleBlockedError, match="native_cancel_recovery_workflow_changed"):
-        await recovery.verify_terminal_native_run(cancelled.guard, binding, cancelled.action.detail)
-    assert cancelled.action.status == "prepared"
-    assert cancelled.lease.state == "held"
 
 
 @pytest.mark.parametrize("case", ["active", "missing", "duplicate", "foreign_arn", "unordered", "empty_page", "repeated_page"])

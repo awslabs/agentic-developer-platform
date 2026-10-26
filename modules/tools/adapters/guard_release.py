@@ -10,6 +10,10 @@ import urllib.request
 AUDIENCE = "adp-operations-release-job-v1"
 WORKFLOW = "tools-platform-deploy.yml"
 MAX_RESPONSE = 16_384
+IDENTITY_TIMEOUT_SECONDS = 15
+# The gateway verifies the workflow, current policy and scoped cloud authority.
+# A valid check can exceed the identity provider's shorter request timeout.
+AUTHORITY_TIMEOUT_SECONDS = 45
 
 
 class GuardRefused(RuntimeError):
@@ -26,7 +30,7 @@ class NoRedirects(urllib.request.HTTPRedirectHandler):
         raise GuardRefused("native_release_guard_refused")
 
 
-def read_json(opener, url, *, headers, body=None):
+def read_json(opener, url, *, headers, body=None, timeout=IDENTITY_TIMEOUT_SECONDS):
     request_headers = {**headers, "Accept": "application/json"}
     if body is not None:
         request_headers["Content-Type"] = "application/json"
@@ -37,7 +41,7 @@ def read_json(opener, url, *, headers, body=None):
         method="POST" if body is not None else "GET",
     )
     try:
-        with opener.open(request, timeout=15) as response:
+        with opener.open(request, timeout=timeout) as response:
             require(response.status == 200)
             payload = response.read(MAX_RESPONSE + 1)
         require(len(payload) <= MAX_RESPONSE)
@@ -154,6 +158,7 @@ def authorize(
         target,
         headers={"Authorization": "Bearer " + identity},
         body=job if transition is None else {"job": job, **transition},
+        timeout=AUTHORITY_TIMEOUT_SECONDS,
     )
     if transition is not None:
         require(set(decision) == {"state"} and (decision["state"] is None or type(decision["state"]) is dict))
