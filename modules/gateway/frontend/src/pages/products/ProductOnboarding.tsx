@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { confirmFinancialDate, getOnboarding, getProduct, guideOnboarding, listInitiatives, listProductContributions, listProductChanges, productReceipt, saveFinancialsStep, setFinancialsApplicabilityStep, startOnboarding, type FinancialAllocation, type InitiativeRecord, type ProductContribution, type RecordReference, type OnboardingGuidance, type OnboardingSession, type ProductProfile } from '@/services/products';
 
-type Props = { productId: string; projectId: string; revision: number; userId: string; orgId: string };
+type Props = { productId: string; projectId: string; revision: number; userId: string; orgId: string; onSaved?: () => void };
 
 const blankAllocation = () => ({ name: '', amount: '', currency: 'USD', category: 'ai' as FinancialAllocation['category'], period_start: '', period_end: '' });
 
@@ -10,7 +10,7 @@ const referenceValue = (reference: RecordReference) => JSON.stringify({
   record_type: reference.record_type, record_id: reference.record_id, record_revision: reference.record_revision,
 });
 
-export default function ProductOnboarding({ productId, projectId, revision, userId, orgId }: Props) {
+export default function ProductOnboarding({ productId, projectId, revision, userId, orgId, onSaved }: Props) {
   const storageKey = `product-onboarding:${orgId}:${userId}:${productId}:${projectId}`;
   const receiptKey = `${storageKey}:receipt`;
   const scopeRef = useRef(storageKey);
@@ -144,6 +144,7 @@ export default function ProductOnboarding({ productId, projectId, revision, user
       setProfile(confirmed);
       setSession(updated);
       setGuidanceProposals(updated.proposals ?? []);
+      onSaved?.();
     } catch (failure) {
       if (scopeRef.current !== storageKey) return;
       const status = (failure as { status?: number }).status;
@@ -171,6 +172,7 @@ export default function ProductOnboarding({ productId, projectId, revision, user
       if (scopeRef.current !== storageKey) return;
       setProfile(confirmed);
       setSession(updated);
+      onSaved?.();
     } catch {
       if (scopeRef.current !== storageKey) return;
       setError('Could not save applicability. Check your access and mandatory checks, then retry.');
@@ -263,6 +265,7 @@ export default function ProductOnboarding({ productId, projectId, revision, user
       setProfile(current);
       setReleaseDate(current.configuration?.financials?.release_target_date ?? '');
       sessionStorage.removeItem(key);
+      onSaved?.();
     } catch {
       if (scopeRef.current === storageKey) setError('Could not confirm the suggested date. Check saved values before retrying.');
     } finally {
@@ -282,58 +285,50 @@ export default function ProductOnboarding({ productId, projectId, revision, user
     ? contributions.filter((record) => record.data.initiative_ref.record_id === selectedId && record.data.product_ref.record_id === productId)
     : [];
   const maturity = saved && ({ saved: 'Saved', getting_started: 'Getting Started', advanced: 'Advanced', pro: 'Pro' }[saved.progress.maturity] ?? saved.progress.maturity);
-  return <section aria-label="Product onboarding" className="space-y-3 rounded-lg border p-4">
+  return <section aria-label="Product onboarding" className="product-card product-financials">
     <h2 className="text-xl font-semibold">Financials</h2><p>Plan costs and a target date when you are ready. You can come back to this later.</p>
-    <button type="button" className="rounded bg-primary-600 px-4 py-2 text-white disabled:opacity-50" disabled={loading} onClick={() => void resume()}>
+    <button type="button" className={saved ? "product-secondary" : "product-primary"} disabled={loading} onClick={() => void resume()}>
       {loading ? 'Checking saved session…' : 'Start or resume onboarding'}
     </button>
     {error && <p role="alert">{error}</p>}
-    {saved && <div role="status">
-      <details><summary>Saved session details</summary><p>Session {saved.id} · Revision {saved.revision} · {saved.state}</p></details>
-      <p>{saved.progress.completed}/{saved.progress.applicable} checks · {saved.progress.percentage}% · {maturity}</p>
-      <ul>{(['information', 'basic', 'advanced', 'financials'] as const).map((name) =>
-        <li key={name}>{name}: {saved.steps[name]?.status ?? 'not_started'}</li>)}</ul>
-    </div>}
-    {saved && <form onSubmit={(event) => void askGuidance(event)} className="space-y-2">
+    {saved && <div className="product-financial-import">
       <button type="button" disabled={loading} onClick={() => void importDocuments()}>Suggest values from connected documents</button>
-      <label>Ask for guidance <input value={guidanceInput} maxLength={2000} onChange={(event) => setGuidanceInput(event.target.value)} /></label>
-      <label><input type="checkbox" checked={meteredGuidance} onChange={(event) => setMeteredGuidance(event.target.checked)} /> Use metered model assistance (may incur a charge)</label>
-      <button type="submit" disabled={loading || !guidanceInput.trim()}>Suggest next steps</button>
+      <p className="product-muted">Review suggestions before using them. Your saved values stay unchanged until you accept a field.</p>
       {guidanceMessage && <p aria-live="polite" className="whitespace-pre-line">{guidanceMessage}</p>}
       {guidanceProposals.length > 0 && <div aria-label="Review-only suggestions">
         <p>Review suggestions; nothing has been applied automatically. Select only the date below or use a direct edit.</p>
-        <ul>{guidanceProposals.map((proposal) => <li key={proposal.id}>
+        <ul>{guidanceProposals.map((proposal) => <li className="product-financial-suggestion" key={proposal.id}>
           {proposal.configuration?.financials?.allocations?.map(entry => <p key={entry.id}>Suggested plan: {entry.amount.amount} {entry.amount.currency} · {entry.period_start}–{entry.period_end}</p>)}
-          <details><summary>Suggestion details</summary><p>Proposal {proposal.id} at revision {proposal.base_revision}</p>
-            <p>Remaining paths: {proposal.remaining_paths.join(', ')}</p></details>
           {proposal.remaining_paths.includes('/configuration/financials/release_target_date') &&
             proposal.configuration?.financials?.release_target_date && <button type="button" disabled={loading}
               onClick={() => void acceptSuggestedDate(proposal.id)}
               aria-label={`Accept suggested date from ${proposal.id}`}>
               Accept suggested date: {proposal.configuration.financials.release_target_date}
             </button>}
-          <pre className="whitespace-pre-wrap">{JSON.stringify(proposal.product, null, 2)}</pre>
+          <details><summary>Suggestion details</summary><p>Proposal {proposal.id} at revision {proposal.base_revision}</p>
+            <p>Remaining paths: {proposal.remaining_paths.join(', ')}</p>
+            {proposal.product && Object.keys(proposal.product).length > 0 && <pre className="whitespace-pre-wrap">{JSON.stringify(proposal.product, null, 2)}</pre>}
+          </details>
         </li>)}</ul>
       </div>}
-    </form>}
-    {saved && <div className="space-y-2">
-      <label>Applicability reason <input value={applicabilityReason} onChange={(event) => setApplicabilityReason(event.target.value)} /></label>
-      <button type="button" disabled={loading} onClick={() => void chooseApplicability('later')}>Financials Later</button>
-      <button type="button" disabled={loading || !applicabilityReason.trim()} onClick={() => void chooseApplicability('not_applicable')}>Financials Not Applicable</button>
     </div>}
-    {saved && profile && targetRevision && <form onSubmit={(event) => void saveFinancials(event)} aria-label="Financials" className="space-y-2">
+    {saved && profile && targetRevision && <form onSubmit={(event) => void saveFinancials(event)} aria-label="Financials" className="product-financial-form">
       <h3>Financials · proposed plan</h3>
-      <p>Product: {profile.product.name}</p>
-      <label>Name <input required value={allocation.name} onChange={(event) => setAllocation({ ...allocation, name: event.target.value })} /></label>
+      <div className="product-financial-fields">
+      <label className="product-field-wide">Name <input required value={allocation.name} onChange={(event) => setAllocation({ ...allocation, name: event.target.value })} /></label>
       <label>Amount <input required inputMode="decimal" value={allocation.amount} onChange={(event) => setAllocation({ ...allocation, amount: event.target.value })} /></label>
       <label>Currency <input required maxLength={3} value={allocation.currency} onChange={(event) => setAllocation({ ...allocation, currency: event.target.value })} /></label>
-      <label>Category <select value={allocation.category} onChange={(event) => setAllocation({ ...allocation, category: event.target.value as FinancialAllocation['category'] })}><option value="ai">AI</option><option value="cloud">Cloud</option><option value="other">Other</option></select></label>
+      <label className="product-field-wide">Category <select value={allocation.category} onChange={(event) => setAllocation({ ...allocation, category: event.target.value as FinancialAllocation['category'] })}><option value="ai">AI</option><option value="cloud">Cloud</option><option value="other">Other</option></select></label>
       <label>Period start <input type="date" required value={allocation.period_start} onChange={(event) => setAllocation({ ...allocation, period_start: event.target.value })} /></label>
       <label>Period end <input type="date" required value={allocation.period_end} onChange={(event) => setAllocation({ ...allocation, period_end: event.target.value })} /></label>
+      </div>
+      <div className="product-financial-fields">
       <label>Existing Initiative <select value={initiativeOptions.some((option) => option.value === initiative) ? initiative : ''} disabled={catalogCoverage !== 'ready'} onChange={(event) => setInitiative(event.target.value)}>
         <option value="">None</option>
         {initiativeOptions.map((option) => <option key={option.value} value={option.value}>{option.name}</option>)}
       </select></label>
+      <label>Release target date <input type="date" value={releaseDate} onChange={(event) => setReleaseDate(event.target.value)} /></label>
+      </div>
       {catalogCoverage === 'loading' && <p>Checking authorized Initiatives and Contributions…</p>}
       {catalogCoverage === 'unavailable' && <p role="alert">Initiative and Contribution coverage unavailable. Product editing remains available.</p>}
       {catalogCoverage === 'restricted' && <p role="alert">Initiative access changed. Optional details are hidden. Product editing remains available.</p>}
@@ -342,11 +337,32 @@ export default function ProductOnboarding({ productId, projectId, revision, user
       {catalogCoverage === 'ready' && selectedId && (selectedContributions.length
         ? selectedContributions.map((record) => <p key={record.id}>Contribution: {record.data.objective} · Revision {record.revision}</p>)
         : <p>No Contribution recorded for this Product and Project. Selecting an Initiative does not create one.</p>)}
-      <label>Release target date <input type="date" value={releaseDate} onChange={(event) => setReleaseDate(event.target.value)} /></label>
-      <button type="submit" disabled={loading || (!!initiative && !initiativeOptions.some((option) => option.value === initiative))}>Save proposed allocation</button>
+      <button type="submit" className="product-primary" disabled={loading || (!!initiative && !initiativeOptions.some((option) => option.value === initiative))}>Save proposed allocation</button>
       {profile.configuration?.financials?.initiatives?.filter((ref) => initiativeOptions.some((option) => option.value === referenceValue(ref))).map((ref) => <p key={referenceValue(ref)}>Initiative: {ref.record_id}</p>)}
       {profile.configuration?.financials?.release_target_date && <p>Release target: {profile.configuration.financials.release_target_date}</p>}
       {profile.configuration?.financials?.allocations?.map((entry) => <p key={entry.id}>{entry.name}: {entry.amount.amount} {entry.amount.currency} · {entry.period_start}–{entry.period_end} · {entry.category} · {entry.approval_status}</p>)}
     </form>}
+    {saved && <div className="product-financial-applicability">
+      <h3>Not ready to plan costs?</h3>
+      <p className="product-muted">Save this for later, or add a reason if financials do not apply.</p>
+      <label>Applicability reason <input value={applicabilityReason} onChange={(event) => setApplicabilityReason(event.target.value)} /></label>
+      <div className="product-financial-actions"><button type="button" disabled={loading} onClick={() => void chooseApplicability('later')}>Financials Later</button>
+      <button type="button" disabled={loading || !applicabilityReason.trim()} onClick={() => void chooseApplicability('not_applicable')}>Financials Not Applicable</button></div>
+    </div>}
+    {saved && <details className="product-financial-guidance"><summary>Optional guidance</summary>
+      <form onSubmit={(event) => void askGuidance(event)}>
+        <label>Ask for guidance <input value={guidanceInput} maxLength={2000} onChange={(event) => setGuidanceInput(event.target.value)} /></label>
+        <label className="product-checkbox-label"><input type="checkbox" checked={meteredGuidance} onChange={(event) => setMeteredGuidance(event.target.checked)} /> Use metered model assistance (may incur a charge)</label>
+        <button type="submit" disabled={loading || !guidanceInput.trim()}>Suggest next steps</button>
+      </form>
+    </details>}
+    {saved && <div role="status" className="product-financial-session">
+      <details><summary>Saved session details</summary>
+        <p>Session {saved.id} · Revision {saved.revision} · {saved.state}</p>
+        <p>{saved.progress.completed}/{saved.progress.applicable} checks · {saved.progress.percentage}% · {maturity}</p>
+        <ul>{(['information', 'basic', 'advanced', 'financials'] as const).map((name) =>
+          <li key={name}>{name}: {saved.steps[name]?.status ?? 'not_started'}</li>)}</ul>
+      </details>
+    </div>}
   </section>;
 }

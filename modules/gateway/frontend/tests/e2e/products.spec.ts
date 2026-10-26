@@ -1,5 +1,67 @@
 import { test, expect, type Page } from '@playwright/test';
 
+for (const width of [390, 1440]) {
+  test(`financial planning at ${width}px updates workspace progress`, async ({ page }, testInfo) => {
+    const api = await installFixture(page);
+    const scope = '/api/v1/products/product-1/projects/project-1';
+    const profile = {
+      tenant_id: 'tenant-a', product_id: 'product-1', project_id: 'project-1', revision: 1,
+      product: { name: 'Release Planner', purpose: 'Plan the next release', intended_users: ['Maintainers'], owner_ref: { kind: 'user', id: 'actor-a' } },
+      project: { id: 'project-1', name: 'Main delivery', owner_user_id: 'actor-a' },
+      configuration: {} as Record<string, unknown>,
+      progress: { completed: 2, applicable: 3, percentage: 66, maturity: 'saved' },
+    };
+    api.profiles.set('product-1', profile);
+    const session = {
+      id: 'financial-session', product_id: 'product-1', project_id: 'project-1', revision: 1, state: 'open', proposals: [],
+      steps: { information: { status: 'complete' }, basic: { status: 'complete' }, financials: { status: 'not_started' } },
+      progress: profile.progress,
+    };
+    await page.route('**/api/**', async (route) => {
+      const path = new URL(route.request().url()).pathname;
+      const respond = (value: unknown) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(value) });
+      if (path === `${scope}/changes`) return respond({ items: [{ event_id: 'change-1', revision: profile.revision }] });
+      if (path === `${scope}/onboarding-sessions` || path === `${scope}/onboarding-sessions/financial-session`) return respond(session);
+      if (path === `${scope}/onboarding-sessions/financial-session/steps/financials`) {
+        expect(route.request().method()).toBe('PUT');
+        profile.configuration = route.request().postDataJSON().configuration;
+        profile.revision = 2;
+        profile.progress = { completed: 3, applicable: 3, percentage: 100, maturity: 'saved' };
+        session.revision = 2;
+        session.progress = profile.progress;
+        session.steps.financials.status = 'complete';
+        return respond(session);
+      }
+      if (path.includes('/initiatives') || path.includes('/contributions')) return respond({ items: [] });
+      return route.fallback();
+    });
+    await page.setViewportSize({ width, height: 1000 });
+    await page.goto('/products/product-1/projects/project-1');
+    await page.getByRole('button', { name: 'Profile setup', exact: true }).click();
+    await page.getByRole('navigation', { name: 'Profile setup sections' }).getByRole('button', { name: /Financials/ }).click();
+    await page.getByRole('button', { name: 'Start or resume onboarding', exact: true }).click();
+    const form = page.getByRole('form', { name: 'Financials', exact: true });
+    await expect(form).toBeVisible();
+    await expect(page.getByLabel('Ask for guidance', { exact: true })).not.toBeVisible();
+    await expect(page.getByText('Session financial-session', { exact: false })).not.toBeVisible();
+    await form.getByLabel('Name', { exact: true }).fill('Cloud plan');
+    await form.getByLabel('Amount', { exact: true }).fill('75.00');
+    await form.getByRole('combobox', { name: 'Category', exact: true }).selectOption('cloud');
+    await form.getByLabel('Period start', { exact: true }).fill('2026-10-01');
+    await form.getByLabel('Period end', { exact: true }).fill('2027-03-31');
+    await form.getByLabel('Release target date', { exact: true }).fill('2027-01-18');
+    await form.getByRole('button', { name: 'Save proposed allocation' }).click();
+    await expect(page.getByText('3 of 3 checks complete', { exact: true })).toBeVisible();
+    await expect(form.getByLabel('Amount', { exact: true })).toHaveValue('75.00');
+    await page.getByText('Optional guidance', { exact: true }).click();
+    await expect(page.getByLabel('Ask for guidance', { exact: true })).toBeVisible();
+    await page.getByText('Optional guidance', { exact: true }).click();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await page.evaluate(() => scrollTo(0, 0));
+    await page.screenshot({ path: testInfo.outputPath(`financials-${width}.png`), fullPage: true });
+  });
+}
+
 type Profile = {
   tenant_id: string;
   configuration: Record<string, unknown>;
