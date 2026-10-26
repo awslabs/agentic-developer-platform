@@ -153,6 +153,10 @@ def product_provider(browser_instance, cognito_tokens, base_url, request):
             yield provider
         finally:
             receipt = provider.recover()
+            if os.environ.get("PRODUCT_SUITE_ID"):
+                from .product_suite_cleanup import retain_cleanup
+
+                retain_cleanup(receipt, Path("test-results").resolve(), os.environ)
             scope_evidence = getattr(request.config, "product_scope_evidence", None)
             if scope_evidence is not None:
                 from tests.e2e.product_onboarding.product_v04_cli import write_cli_report
@@ -279,15 +283,33 @@ def product_scope_editor(product_provider, product_scope_fixture):
 
 @pytest.fixture(scope="package")
 def product_resume_provider(browser_instance, cognito_tokens, base_url):
+    import json
+    from tempfile import TemporaryDirectory
+    from types import SimpleNamespace
+
     from .product_fixture_provider import build_provider
+    from tests.e2e.product_onboarding.product_v04_cli import install_served_cli
 
     context = browser_instance.new_context(service_workers="block")
     try:
         provider = build_provider(os.environ, base_url, context.request, cognito_tokens, onboarding_enabled=True)
         try:
-            yield provider
+            # Resume/guidance/workspace cases exercise the shipped CLI. Install
+            # it once for this owned suite and compare every file with the
+            # selected release, using the same installer verifier as scope tests.
+            with TemporaryDirectory(prefix="product-resume-cli-") as directory, pytest.MonkeyPatch.context() as environment:
+                binary, checksums = install_served_cli(
+                    provider, SimpleNamespace(context=provider.evidence_context), Path(directory)
+                )
+                environment.setenv("PRODUCT_RESUME_CLI_PATH", str(binary))
+                environment.setenv("PRODUCT_RESUME_CLI_HASHES", json.dumps(checksums, sort_keys=True))
+                yield provider
         finally:
-            provider.recover()
+            receipt = provider.recover()
+            if os.environ.get("PRODUCT_SUITE_ID"):
+                from .product_suite_cleanup import retain_cleanup
+
+                retain_cleanup(receipt, Path("test-results").resolve(), os.environ)
     finally:
         context.close()
 

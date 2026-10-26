@@ -133,9 +133,13 @@ Keep the private release manifest and its five release observations
 `release-health`) with the authorized run/attempt and
 component readbacks. For every regression check below, retain the actual
 selected command, JUnit or installed-CLI receipt, expected and observed result,
-run/attempt/source, `result.json` and matching owner-verified `cleanup.json`
-inside that check's private attempt directory. The delivery artifact references
-these files and their hashes; a report validator is not a live producer.
+run/attempt/source and the actual `product-suite-cleanup.json` written by the
+fixture teardown. The consolidated executor runs `pass-1` and `pass-2` with
+distinct suite namespaces and unchanged GitHub run/attempt identity. Each
+`issue-<number>-ac-<number>.json` indexes both passes and their cleanup receipts.
+Cleanup includes independent retirement, membership restoration and released
+ownership-lock readbacks. `evidence-index.json` lists the private files and
+hashes; a report validator is not a live producer.
 
 | Original verification issue | Required regression checks | User surface and independent proof |
 |---|---|---|
@@ -159,8 +163,13 @@ The checkout must retain both revisions so compatibility can be verified even
 when a test runs from an isolated evidence directory.
 
 The other four required checks are `baseline-regression`, `repeatability`,
-`cleanup` and `evidence-index`: each needs its own actual producer and result,
-not a label in the contract. With the four live Insights criteria explicitly
+`cleanup` and `evidence-index` are assembled by `product_completion_attempt.py`.
+It executes the existing Product create/conflict/evidence baseline alongside
+each full inventory, checks identical successful selectors and disjoint owned
+Product/Project IDs between passes, and validates cleanup before indexing
+evidence. An incomplete producer or fixture inventory fails before allocation.
+This assembly does not supply missing scenario adapters or configure deployment
+credentials; those prerequisites must be completed before live dispatch. With the four live Insights criteria explicitly
 deferred, there are **31 active regression checks**. The original Insights
 inventory above remains recorded for later integration and cannot be reported
 as passed. Link the private packet to each issue's
