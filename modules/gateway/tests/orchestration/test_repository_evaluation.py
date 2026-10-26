@@ -376,8 +376,15 @@ async def test_multi_repository_source_lineage_reads_real_merge_ledger(repositor
         assert len(observed) == 2
 
 
-async def test_verified_repository_evidence_passes_through_engine_without_worker_or_claim(repository_evaluation):
+@pytest.mark.parametrize("upgraded", [False, True])
+async def test_verified_repository_evidence_passes_through_engine_without_worker_or_claim(repository_evaluation, monkeypatch, upgraded):
     ctx = repository_evaluation
+    accepted_digest = ctx.spec["runner"]["harness_sha256"]
+    installed_digest = "f" * 64 if upgraded else accepted_digest
+    monkeypatch.setattr("src.orchestration.repository_evaluation.harness_digest", lambda: installed_digest)
+    async with ctx.factory() as db:
+        plan = await db.get(OrchestrationAcceptedPlan, ctx.plan.id)
+        accepted_plan = deepcopy(plan.plan_document)
     state, attempts, decisions = await run(ctx)
     assert state == "passed" and attempts == 1
     assert len(decisions) == 1 and decisions[0].actor_id == "system:repository-evaluation"
@@ -386,9 +393,14 @@ async def test_verified_repository_evidence_passes_through_engine_without_worker
     receipt = json.loads(decisions[0].reason)["receipt"]
     assert receipt["accepted_plan_version"] == 1 and receipt["mandatory_passed"] is True
     assert receipt["live_attestation"] is False
+    assert receipt["harness_sha256"] == accepted_digest
+    assert receipt["collector_harness_sha256"] == installed_digest
     source = receipt["pull_requests"][0]
     assert source["head_sha"] == ctx.head and source["merge_sha"] == "c" * 40
     assert source["review_ref"] and source["merge_operation_key"] and source["execution_id"]
+    async with ctx.factory() as db:
+        plan = await db.get(OrchestrationAcceptedPlan, ctx.plan.id)
+        assert plan.plan_document == accepted_plan
     ctx.claim_spy.assert_not_awaited()
 
 
@@ -407,8 +419,11 @@ async def test_native_eval_becomes_ready_from_merged_code_without_deployment(rep
 
 
 @pytest.mark.parametrize("case", ["no_authority", "changed_harness", "missing_parent", "changed_source", "failed_criterion"])
-async def test_repository_refusals_never_pass_or_create_worker(repository_evaluation, case):
+@pytest.mark.parametrize("upgraded", [False, True])
+async def test_repository_refusals_never_pass_or_create_worker(repository_evaluation, monkeypatch, case, upgraded):
     ctx = repository_evaluation
+    if upgraded:
+        monkeypatch.setattr("src.orchestration.repository_evaluation.harness_digest", lambda: "f" * 64)
     async with ctx.factory() as db:
         plan = await db.get(OrchestrationAcceptedPlan, ctx.plan.id)
         document = deepcopy(plan.plan_document)
@@ -416,6 +431,7 @@ async def test_repository_refusals_never_pass_or_create_worker(repository_evalua
             document["execution_policy"] = {**document["execution_policy"], "allowed_actions": ["develop", "review", "repair", "merge"]}
         elif case == "changed_harness":
             document["nodes"][-1]["evaluation"]["runner"]["harness_sha256"] = "0" * 64
+            document["nodes"][-1]["evaluation"]["runner"]["harness_policy"] = "exact"
         elif case == "missing_parent":
             node = await db.get(OrchestrationNode, ctx.node.id)
             node.state = "running"

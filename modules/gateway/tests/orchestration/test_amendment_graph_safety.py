@@ -204,6 +204,7 @@ def repository_evidence_plan(harness: str):
 async def test_concluded_evaluation_keeps_its_verifier_digest_when_the_plan_is_amended(session, monkeypatch):
     """A gateway deploy that changes the installed verifier must not make a plan with passed evaluations un-amendable."""
     base = repository_evidence_plan(harness_digest())
+    base.nodes[1].evaluation["runner"]["harness_policy"] = "exact"
     compiled = await persist_legacy_plan(session, base, fixtures.approval())
     current = await session.scalar(
         select(OrchestrationNode).where(OrchestrationNode.flow_id == compiled.flow_id, OrchestrationNode.node_ref == "eval")
@@ -222,8 +223,11 @@ async def test_concluded_evaluation_keeps_its_verifier_digest_when_the_plan_is_a
 
 
 @pytest.mark.parametrize("state", ["pending", "ready"])
-async def test_unconcluded_evaluation_still_requires_the_installed_verifier_digest(session, state, monkeypatch):
+@pytest.mark.parametrize("policy", ["contract", "exact"])
+async def test_unconcluded_evaluation_uses_its_compatibility_policy(session, state, policy, monkeypatch):
     base = repository_evidence_plan(harness_digest())
+    if policy == "exact":
+        base.nodes[1].evaluation["runner"]["harness_policy"] = policy
     compiled = await persist_legacy_plan(session, base, fixtures.approval())
     current = await session.scalar(
         select(OrchestrationNode).where(OrchestrationNode.flow_id == compiled.flow_id, OrchestrationNode.node_ref == "eval")
@@ -234,6 +238,11 @@ async def test_unconcluded_evaluation_still_requires_the_installed_verifier_dige
     proposal = base.model_copy(deep=True)
     proposal.nodes[2].title = "Deploy wave 2?"
     preview = await assess_amendment(session, org_id=base.org_id, flow_id=compiled.flow_id, proposal=proposal)
+    if policy == "contract":
+        assert not [violation for violation in preview.blocking if violation.rule == "evaluation_harness_mismatch"]
+        accepted = await amend_plan(session, flow_id=compiled.flow_id, proposal=proposal, actor=fixtures.amender())
+        assert accepted.plan_version == 2 and current.state == state
+        return
     assert [violation for violation in preview.blocking if violation.rule == "evaluation_harness_mismatch"]
     with pytest.raises(ProposalRejectedError):
         await amend_plan(session, flow_id=compiled.flow_id, proposal=proposal, actor=fixtures.amender())

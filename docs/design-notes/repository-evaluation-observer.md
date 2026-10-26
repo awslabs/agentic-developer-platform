@@ -28,9 +28,24 @@ cd modules/gateway
 python -c 'from src.orchestration.repository_evaluation_contract import harness_digest; print(harness_digest())'
 ```
 
-Do not substitute a placeholder digest. Proposal validation and observation
-both compare it against the installed verifier. An accepted specification also
-declares the following evidence:
+Do not substitute a placeholder digest. For read-only `repository-evaluation/v1`
+specifications without a producer, the versioned evidence schema and runner
+adapter define compatibility. A routine gateway update can change the byte
+fingerprint without requiring a plan amendment or a new acceptance. This applies
+to existing accepted specifications too, preserving their serialized form and
+plan hashes. Receipts retain the accepted `harness_sha256` and record the actual
+installed verifier in `collector_harness_sha256`.
+
+Set `runner.harness_policy: "exact"` when an evaluation must use that exact
+implementation. The default is `"contract"` (omitted in serialized contracts).
+Unsupported schemas/adapters and explicit exact-pin mismatches still block;
+breaking verification semantics require a new contract version. Producer
+dispatch, CLI live qualification and multi-repository contracts retain their
+existing implementation checks. Compatibility never waives source, permission,
+check, workflow, artifact, freshness or predicate requirements. Proposal
+validation, bounded evaluation acceptance and observation use the same policy.
+
+An accepted specification also declares the following evidence:
 
 - Every direct story predecessor's graph address and mandatory check names/App
   IDs. The observer resolves that story's current binding and genuine successful

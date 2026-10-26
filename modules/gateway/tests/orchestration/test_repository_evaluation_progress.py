@@ -33,7 +33,13 @@ async def target(session):
     plan = await session.scalar(select(OrchestrationAcceptedPlan).where(OrchestrationAcceptedPlan.flow_id == flow.id))
     spec = {
         "evidence_schema": "repository-evaluation/v1",
-        "runner": {"adapter": "engine-repository-evidence-v1", "repository": "example/project", "repository_id": 123, "harness_sha256": "0" * 64},
+        "runner": {
+            "adapter": "engine-repository-evidence-v1",
+            "repository": "example/project",
+            "repository_id": 123,
+            "harness_sha256": "0" * 64,
+            "harness_policy": "exact",
+        },
         "external_pull_requests": [
             {
                 "criterion_id": "fixture-delivery",

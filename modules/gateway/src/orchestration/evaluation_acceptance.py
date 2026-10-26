@@ -16,7 +16,7 @@ from .evaluation_authority import evaluation_inputs
 from .evaluation_contract import MULTI_REPOSITORY_SCHEMA, specification
 from .execution_policy import _STAMPED_FIELDS, Action, ExecutionPolicy, stamp_policy
 from .models import OrchestrationAcceptedPlan, OrchestrationDecision, OrchestrationEdge, OrchestrationFlow, OrchestrationNode
-from .repository_evaluation_contract import canonical, harness_digest, native_specification
+from .repository_evaluation_contract import canonical, harness_digest, native_harness_compatible, native_specification
 from .review_cycle import CycleBlockedError
 from .state import ActorKind
 
@@ -273,7 +273,7 @@ async def preview_evaluation(session, *, flow_id, actor: ApprovalContext, reques
         require(spec.producer is None or grant, "explicit_producer_authorization_required")
         require(spec.producer is not None or not grant, "producer_specification_required")
         require(spec.runner.repository in base.repository_ids, "repository_not_permitted")
-        require(spec.runner.harness_sha256 == harness_digest(), "evaluation_harness_mismatch")
+        require(native_harness_compatible(spec, harness_digest()), "evaluation_harness_mismatch")
     require(len(canonical(spec.model_dump(mode="json"))) <= 256 * 1024, "evaluation_specification_too_large")
     parents = list(
         await session.scalars(

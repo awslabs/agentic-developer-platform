@@ -27,6 +27,14 @@ class Runner(Contract):
     repository: str = Field(pattern=r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
     repository_id: Count
     harness_sha256: Digest
+    harness_policy: Literal["contract", "exact"] = "contract"
+
+    @model_serializer(mode="wrap")
+    def preserve_existing_contract(self, handler):
+        document = handler(self)
+        if self.harness_policy == "contract":
+            document.pop("harness_policy", None)
+        return document
 
 
 class CheckWorkflow(Contract):
@@ -309,7 +317,7 @@ def canonical(value):
 
 
 def harness_digest():
-    """Pin the actual deterministic verifier shipped in the gateway artifact."""
+    """Fingerprint the verifier shipped in the gateway artifact for provenance."""
     digest = hashlib.sha256()
     for name in (
         "repository_evaluation_contract.py",
@@ -334,6 +342,22 @@ def harness_digest():
 
     digest.update(b"deployment_evidence/store.py\0" + Path(store.__file__).read_bytes() + b"\0")
     return digest.hexdigest()
+
+
+def native_harness_compatible(spec, installed_digest):
+    """Read-only v1 evidence uses contract compatibility unless explicitly pinned.
+
+    Call only after specification validation: the schema and adapter identify the
+    supported semantics. A breaking change must get a new contract version.
+    Producer dispatch and live/multi-repository contracts retain their separate
+    exact implementation fences; this grants no external effect authority.
+    """
+    return spec.runner.harness_sha256 == installed_digest or (
+        spec.evidence_schema == "repository-evaluation/v1"
+        and spec.runner.adapter == "engine-repository-evidence-v1"
+        and spec.runner.harness_policy == "contract"
+        and spec.producer is None
+    )
 
 
 def native_specification(value):

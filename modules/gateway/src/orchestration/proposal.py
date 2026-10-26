@@ -1160,9 +1160,9 @@ def _check_evaluation_specs(proposal: LoopProposal, *, settled_evaluations: froz
         ):
             violations.append(Violation("evaluation_policy_mode_mismatch", "Machine policy cannot use human evidence acceptance", node.address))
         if spec.evidence_schema in {"repository-evaluation/v1", "workflow-evaluation/v1"}:
-            from .repository_evaluation_contract import harness_digest
+            from .repository_evaluation_contract import harness_digest, native_harness_compatible
 
-            if node.address not in settled_evaluations and spec.runner.harness_sha256 != harness_digest():
+            if node.address not in settled_evaluations and not native_harness_compatible(spec, harness_digest()):
                 violations.append(
                     Violation("evaluation_harness_mismatch", "Repository harness digest does not match the installed verifier", node.address)
                 )

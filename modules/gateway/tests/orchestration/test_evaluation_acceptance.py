@@ -83,8 +83,12 @@ async def test_repository_mode_cannot_replace_cli_live_contract(contract_request
             await preview_evaluation(db, flow_id=ctx.flow.id, actor=ctx.actor, request=request)
 
 
-async def test_acceptance_is_attributed_idempotent_and_keeps_worker_plan_meter_and_runs(contract_request):
+@pytest.mark.parametrize("upgraded", [False, True])
+async def test_acceptance_is_attributed_idempotent_and_keeps_worker_plan_meter_and_runs(contract_request, monkeypatch, upgraded):
     ctx = contract_request
+    if upgraded:
+        monkeypatch.setattr("src.orchestration.evaluation_acceptance.harness_digest", lambda: "f" * 64)
+        monkeypatch.setattr("src.orchestration.repository_evaluation.harness_digest", lambda: "f" * 64)
     async with ctx.factory() as db:
         before = [
             (row.id, row.accepted_plan_version, row.phase, row.status, row.revision) for row in await db.scalars(select(OrchestrationExecution))
@@ -111,6 +115,18 @@ async def test_acceptance_is_attributed_idempotent_and_keeps_worker_plan_meter_a
         assert await observe_repository_evaluation(db, node, provider=ctx.provider)
         assert node.state == "passed"
         assert plan.plan_document == ctx.saved_plan
+
+
+async def test_exact_verifier_pin_still_blocks_acceptance_after_upgrade(contract_request, monkeypatch):
+    ctx = contract_request
+    spec = deepcopy(ctx.request.specification)
+    spec["runner"]["harness_policy"] = "exact"
+    request = ctx.request.model_copy(update={"specification": spec})
+    monkeypatch.setattr("src.orchestration.evaluation_acceptance.harness_digest", lambda: "f" * 64)
+    async with ctx.factory() as db:
+        with pytest.raises(EvaluationAcceptanceError, match="evaluation_harness_mismatch"):
+            await preview_evaluation(db, flow_id=ctx.flow.id, actor=ctx.actor, request=request)
+        assert await db.scalar(select(OrchestrationDecision.id).where(OrchestrationDecision.kind == ACCEPTANCE_KIND)) is None
 
 
 async def test_lost_acceptance_response_replays_after_evaluation_finishes(contract_request, monkeypatch):

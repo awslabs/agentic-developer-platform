@@ -35,7 +35,17 @@ from .models import (
     OrchestrationNode,
 )
 from .pr_bindings import active_binding_for_node, binding_scope_matches
-from .repository_evaluation_contract import Contract, DeploymentSourceReceipt, Digest, Name, PullReceipt, WorkflowReceipt, canonical, harness_digest
+from .repository_evaluation_contract import (
+    Contract,
+    DeploymentSourceReceipt,
+    Digest,
+    Name,
+    PullReceipt,
+    WorkflowReceipt,
+    canonical,
+    harness_digest,
+    native_harness_compatible,
+)
 from .repository_evaluation_diagnostics import ACTOR, evaluation_scope, scoped_refusal
 from .repository_evaluation_provider import RepositoryEvidenceProvider, require
 from .review_cycle import CycleBlockedError
@@ -992,7 +1002,8 @@ async def _observe_within_budget(session, node, accepted, *, provider=None):
 
             async with session.begin_nested():
                 return await admit_producer(session, node, provider=provider)
-        require(spec.runner.harness_sha256 == harness_digest(), "harness_changed")
+        collector_digest = harness_digest()
+        require(native_harness_compatible(spec, collector_digest), "harness_changed")
         from .dispatch_pass import resolve_installation_id
 
         installation = await resolve_installation_id(session, org_id=node.org_id)
@@ -1051,6 +1062,7 @@ async def _observe_within_budget(session, node, accepted, *, provider=None):
             evaluation_policy_hash=authority[1],
             specification_hash=spec_hash,
             harness_sha256=spec.runner.harness_sha256,
+            collector_harness_sha256=collector_digest,
             source_snapshot_hash=snapshot_hash,
             observed_at=datetime.now(UTC),
             **observed,
