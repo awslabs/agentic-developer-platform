@@ -142,6 +142,8 @@ LIFECYCLE_ACTIONS = {
     "RestoreOwnedSnapshot": {"ec2:CreateVolume"},
     "OperateOwnedInstances": {"ec2:StartInstances", "ec2:StopInstances", "ec2:TerminateInstances"},
     "OperateOwnedDisks": {"ec2:AttachVolume", "ec2:DetachVolume", "ec2:DeleteVolume"},
+    # #8835 disk growth: the controller enlarges an owned retained disk in place.
+    "GrowOwnedDisk": {"ec2:ModifyVolume"},
     "OperateOwnedAttachments": {"ec2:AttachVolume", "ec2:DetachVolume"},
     "SendOwnedCommand": {"ssm:SendCommand"},
     "SendOwnedInstanceCommand": {"ssm:SendCommand"},
@@ -296,6 +298,7 @@ def _iam(manifest: dict, outputs: dict, iam) -> None:
         "RestoreOwnedSnapshot": f"{prefix}:snapshot/*",
         "OperateOwnedInstances": f"{prefix}:instance/*",
         "OperateOwnedDisks": f"{prefix}:volume/*",
+        "GrowOwnedDisk": f"{prefix}:volume/*",
         "OperateOwnedAttachments": f"{prefix}:instance/*",
         "SendOwnedCommand": f"arn:aws:ssm:{manifest['region']}::document/AWS-RunShellScript",
         "SendOwnedInstanceCommand": f"{prefix}:instance/*",
@@ -320,7 +323,7 @@ def _iam(manifest: dict, outputs: dict, iam) -> None:
         statement_by_sid["ReadCommandResult"].get("Condition") == {"StringEquals": {"aws:RequestedRegion": manifest["region"]}},
         "controller command result region scope mismatch",
     )
-    for sid in ("OperateOwnedInstances", "OperateOwnedDisks", "OperateOwnedAttachments", "SendOwnedInstanceCommand", "RestoreOwnedSnapshot"):
+    for sid in ("OperateOwnedInstances", "OperateOwnedDisks", "GrowOwnedDisk", "OperateOwnedAttachments", "SendOwnedInstanceCommand", "RestoreOwnedSnapshot"):
         condition = statement_by_sid[sid].get("Condition", {})
         scope = condition.get("StringEquals", {})
         require(

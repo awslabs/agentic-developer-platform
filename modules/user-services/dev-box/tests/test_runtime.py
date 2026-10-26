@@ -156,6 +156,7 @@ class IamFixture:
             ),
             ("OperateOwnedInstances", ["ec2:StartInstances", "ec2:StopInstances", "ec2:TerminateInstances"], f"{prefix}:instance/*", owned),
             ("OperateOwnedDisks", ["ec2:AttachVolume", "ec2:DetachVolume", "ec2:DeleteVolume"], f"{prefix}:volume/*", owned),
+            ("GrowOwnedDisk", ["ec2:ModifyVolume"], f"{prefix}:volume/*", owned),
             ("OperateOwnedAttachments", ["ec2:AttachVolume", "ec2:DetachVolume"], f"{prefix}:instance/*", owned),
             ("SendOwnedCommand", ["ssm:SendCommand"], "arn:aws:ssm:us-east-1::document/AWS-RunShellScript", {}),
             ("SendOwnedInstanceCommand", ["ssm:SendCommand"], f"{prefix}:instance/*", owned),
