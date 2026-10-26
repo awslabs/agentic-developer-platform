@@ -69,6 +69,7 @@ from src.internal.credential_injector import (
     inject_credential,
 )
 from src.internal.credential_routes import _validate_proxy_url, get_secrets_manager, router
+from src.shared.config import Settings
 from src.shared.database import get_db
 from src.shared.models.audit import AuditLog
 from src.shared.models.base import Base
@@ -208,7 +209,7 @@ def _settings_mock(
     bucket: str = "test-bucket",
     proxy_host_allowlist: str = "api.github.com,api.openai.com,*.atlassian.net,api.stripe.com,slack.com,jira.example.com,bad.host.invalid",
     proxy_require_https: bool = True,
-    enforce_host_binding: bool = False,
+    enforce_host_binding: bool = True,
 ) -> MagicMock:
     s = MagicMock()
     s.internal_api_key = _VALID_KEY
@@ -217,8 +218,7 @@ def _settings_mock(
     s.aws_region = "us-east-1"
     s.vault_proxy_host_allowlist = proxy_host_allowlist
     s.vault_proxy_require_https = proxy_require_https
-    # Issue #4076: credential->host egress binding defaults to shadow mode (off),
-    # matching the production default in config.py.
+    # Match the enforcing application default; shadow tests opt out explicitly.
     s.vault_enforce_credential_host_binding = enforce_host_binding
     # Issue #3175: credential binding defaults to shadow mode (off).
     s.enforce_credential_binding = False
@@ -1043,7 +1043,7 @@ class TestCredentialHostBinding:
         db: AsyncSession,
         *,
         mock_sm: MagicMock,
-        settings: MagicMock,
+        settings: Settings | MagicMock,
         body_service: str,
         url: str,
         task_id: str,
@@ -1079,6 +1079,50 @@ class TestCredentialHostBinding:
                 },
                 headers={"X-Internal-Api-Key": _VALID_KEY},
             )
+
+    @pytest.mark.parametrize(
+        "service,host,expected_status",
+        [
+            ("github", "api.github.com", 200),
+            ("openai", "api.openai.com", 200),
+            ("anthropic", "api.anthropic.com", 200),
+            ("stripe", "api.stripe.com", 200),
+            ("slack", "slack.com", 200),
+            ("jira", "jira.example.com", 200),
+            ("github", "slack.com", 403),
+            ("openai", "slack.com", 403),
+            ("anthropic", "slack.com", 403),
+            ("stripe", "slack.com", 403),
+            ("slack", "api.github.com", 403),
+        ],
+    )
+    @patch("src.internal.credential_routes.socket.getaddrinfo", _fake_getaddrinfo_public)
+    def test_default_configuration_binds_credentials(self, db, monkeypatch, service, host, expected_status):
+        """Exercise the real default, including refusal before secret retrieval."""
+        monkeypatch.delenv("BG_VAULT_ENFORCE_CREDENTIAL_HOST_BINDING", raising=False)
+        settings = Settings(
+            _env_file=None,
+            internal_api_key=_VALID_KEY,
+            vault_proxy_host_allowlist="api.github.com,api.openai.com,api.anthropic.com,api.stripe.com,slack.com,jira.example.com",
+        )
+        asyncio.get_event_loop().run_until_complete(_seed_credential(db, service=service))
+        mock_sm = self._mock_sm()
+
+        resp = self._post(
+            db,
+            mock_sm=mock_sm,
+            settings=settings,
+            body_service=service,
+            url=f"https://{host}/test",
+            task_id="task-default-binding",
+        )
+
+        assert resp.status_code == expected_status
+        if expected_status == 403:
+            assert resp.json()["detail"]["error"] == "credential_host_binding_denied"
+            mock_sm.get_secret.assert_not_called()
+        else:
+            mock_sm.get_secret.assert_called_once()
 
     @patch("src.internal.credential_routes.socket.getaddrinfo", _fake_getaddrinfo_public)
     @patch("src.internal.credential_routes.get_settings")
