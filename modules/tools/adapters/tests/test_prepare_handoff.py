@@ -485,12 +485,8 @@ def outage_runtime(cloud, monkeypatch):
         selected = prepared["selectors"]["workloads"][args[1]]
         if args[2:4] == ("set", "env"):
             assert mutation and core.state["status"] == "fenced"
-            core_settings[args[1]] = dict(
-                item.split("=", 1) for item in args if item.startswith("ADP_TOOL_ADAPTER_")
-            )
-            cloud.calls.append(
-                "configure-" + args[1] + ":" + core_settings[args[1]]["ADP_TOOL_ADAPTER_LEGACY_ENABLED"]
-            )
+            core_settings[args[1]] = dict(item.split("=", 1) for item in args if item.startswith("ADP_TOOL_ADAPTER_"))
+            cloud.calls.append("configure-" + args[1] + ":" + core_settings[args[1]]["ADP_TOOL_ADAPTER_LEGACY_ENABLED"])
             return ""
         if args[2:4] == ("rollout", "status"):
             return ""
@@ -504,8 +500,7 @@ def outage_runtime(cloud, monkeypatch):
                                 {
                                     "name": selected["container"],
                                     "env": [
-                                        {"name": name, "value": value}
-                                        for name, value in core_settings[args[1]].items()
+                                        {"name": name, "value": value} for name, value in core_settings[args[1]].items()
                                     ],
                                 }
                             ]

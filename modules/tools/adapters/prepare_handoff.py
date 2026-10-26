@@ -562,9 +562,7 @@ class Preparer:
         # transition is what changes the release group, so accept either the
         # foundation group it was installed under or the requested connector
         # group, and nothing else.
-        require(
-            all(release[key] == self.config["release"][key] for key in ("source_revision", "image_digest"))
-        )
+        require(all(release[key] == self.config["release"][key] for key in ("source_revision", "image_digest")))
         require(release["group"] in {self.config["release"]["group"], FOUNDATION_GROUP})
         deployment = json.loads(backend.kubectl("-n", namespace, "get", "deployment", "tool-adapters", "-o", "json"))
         spec, status = deployment["spec"], deployment["status"]
