@@ -245,6 +245,62 @@ async def test_cancellation_before_publisher_starts_can_retry(session, cancelled
     assert cancelled.action.status == "failed" and cancelled.lease.state == "free"
 
 
+def unstarted_dispatch(fixture):
+    fixture.action.detail = {key: value for key, value in fixture.action.detail.items() if key != "release_job"}
+    fixture.action.created_at = fixture.started - timedelta(seconds=1)
+    fixture.jobs[1]["steps"] = []
+    listing = [{"id": 123, "run_attempt": 1, "display_title": "ADP deployment " + fixture.report.run_id}]
+
+    async def pages(binding, path, key, **params):
+        if key == "workflow_runs":
+            assert path.endswith("/actions/workflows/tools-platform-deploy.yml/runs")
+            assert params["event"] == "workflow_dispatch" and params["created"].startswith(">=")
+            return listing
+        assert key == "jobs"
+        return fixture.jobs
+
+    fixture.guard.provider.pages.side_effect = pages
+    return listing
+
+
+async def test_cancelled_before_job_attestation_discovers_and_verifies_original_dispatch(session, cancelled):  # noqa: F811
+    unstarted_dispatch(cancelled)
+    original = deepcopy(cancelled.action.detail)
+    assert await recover(session, cancelled) == "scheduled"
+    assert cancelled.action.status == "failed" and cancelled.lease.state == "free"
+    assert "release_job" not in cancelled.action.detail
+    assert {key: cancelled.action.detail[key] for key in original} == original
+    assert cancelled.action.receipt_ref.endswith("/runs/123/attempts/1:cancelled")
+    assert cancelled.guard.verify_terminal_run.await_count == 2
+    for call in cancelled.guard.verify_terminal_run.await_args_list:
+        assert call.args[1]["release_job"] == {"run_id": "123", "run_attempt": "1"}
+    assert cancelled.action.detail["cancellation_recovery"]["runtime_acceptance"] is False
+
+
+@pytest.mark.parametrize("case", ["missing", "duplicate", "rerun", "invalid_id", "wrong_correlation", "old_run", "unverified_actor"])
+async def test_unattested_dispatch_requires_unique_verified_first_attempt(session, cancelled, case):  # noqa: F811
+    listing = unstarted_dispatch(cancelled)
+    if case == "missing":
+        listing.clear()
+    elif case == "duplicate":
+        listing.append({**listing[0], "id": 456})
+    elif case == "rerun":
+        listing[0]["run_attempt"] = 2
+    elif case == "invalid_id":
+        listing[0]["id"] = True
+    elif case == "wrong_correlation":
+        listing[0]["display_title"] = "ADP deployment unrelated"
+    elif case == "old_run":
+        cancelled.action.created_at = cancelled.started + timedelta(seconds=2)
+    else:
+        from fastapi import HTTPException
+
+        cancelled.guard.verify_terminal_run.side_effect = HTTPException(403, "operations_release_job_refused")
+    assert await recover(session, cancelled) != "scheduled"
+    assert cancelled.action.status == "prepared" and cancelled.lease.state == "held"
+    assert cancelled.work.node.state == "failed" and cancelled.action.receipt_ref is None
+
+
 def failed_apply(fixture):
     fixture.run["conclusion"] = fixture.jobs[1]["conclusion"] = "failure"
     fixture.jobs[1]["steps"] = [

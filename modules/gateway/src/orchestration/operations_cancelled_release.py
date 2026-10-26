@@ -11,6 +11,7 @@ import re
 from copy import deepcopy
 from datetime import UTC, datetime
 from types import SimpleNamespace
+from urllib.parse import quote
 from uuid import NAMESPACE_URL, uuid5
 
 from botocore.config import Config
@@ -116,6 +117,35 @@ async def verify_terminal_native_run(guard, binding, saved):
     )
     require(len({job["id"] for job in rows}) == len(rows), "jobs_unverified")
     return run, started
+
+
+async def recovery_run_pins(guard, binding, action):
+    """Find a dispatch cancelled before the job could save its attested run ID.
+
+    Discovery is only a candidate for the normal terminal-run verification,
+    including the dispatching App, repository, revision and first attempt.
+    It neither changes the original intent nor supplies deployment acceptance.
+    """
+    saved = deepcopy(action.detail or {})
+    if "release_job" in saved:
+        return saved
+    since = action.created_at
+    require(isinstance(since, datetime), "dispatch_time_unverified")
+    since = since.replace(tzinfo=UTC) if since.tzinfo is None else since
+    require(since <= datetime.now(UTC), "dispatch_time_unverified")
+    rows = await guard.provider.pages(
+        binding,
+        f"/repos/{binding.repo}/actions/workflows/{quote(saved['workflow'], safe='')}/runs",
+        "workflow_runs",
+        event="workflow_dispatch",
+        created=">=" + since.replace(microsecond=0).isoformat(),
+    )
+    require(isinstance(rows, list) and all(isinstance(row, dict) for row in rows), "dispatch_unverified")
+    matches = [row for row in rows if row.get("display_title") == "ADP deployment " + saved["correlation"]]
+    require(len(matches) == 1, "dispatch_ambiguous")
+    run = matches[0]
+    require(type(run.get("id")) is int and run["id"] > 0 and run.get("run_attempt") == 1, "dispatch_unverified")
+    return {**saved, "release_job": {"run_id": str(run["id"]), "run_attempt": "1"}}
 
 
 async def reconcile_cancelled_release(session, *, node, flow, execution, report, contract, policy, guard=None, resolver=None):
@@ -245,7 +275,11 @@ async def _reconcile(session, *, node, flow, execution, report, contract, policy
     binding = SimpleNamespace(
         org_id=node.org_id, repo=report.repo, installation_id=report.installation_id, provider_repository_id=report.provider_repository_id
     )
-    run, started = await verify_terminal_native_run(guard, binding, saved)
+    verification = await recovery_run_pins(guard, binding, action)
+    run, started = await verify_terminal_native_run(guard, binding, verification)
+    if "release_job" not in saved:
+        dispatch_time = action.created_at.replace(tzinfo=UTC) if action.created_at.tzinfo is None else action.created_at
+        require(started >= dispatch_time.replace(microsecond=0), "dispatch_time_unverified")
     principal = await resolve_root_user_entity_id(session, node.org_id, policy.principal_id)
     require(await is_workflow_member(session, user_id=principal, org_id=node.org_id), "membership_revoked")
 
@@ -287,7 +321,7 @@ async def _reconcile(session, *, node, flow, execution, report, contract, policy
     )
     require(isinstance(target.observation, list), "build_history_unverified")
     # A GitHub rerun between observations invalidates the old terminal outcome.
-    current, _ = await guard.verify_terminal_run(binding, saved)
+    current, _ = await guard.verify_terminal_run(binding, verification)
     require(current["conclusion"] == run["conclusion"] and current.get("updated_at") == run.get("updated_at"), "run_changed")
     evidence = f"github/{binding.repo}/actions/runs/{run['id']}/attempts/1:{run['conclusion']}"
     released = await release_lease(
