@@ -35,6 +35,7 @@ def test_adapter_observation_authorize_has_registered_iam_verifier():
 def test_mounted_internal_routes_have_named_verifiers(monkeypatch, indexing_enabled):
     root = Path(__file__).resolve().parents[4]
     monkeypatch.syspath_prepend(str(root / "modules/agent-context"))
+    monkeypatch.syspath_prepend(str(root / "modules/L5-services/src"))
     monkeypatch.setenv("AGENT_CONTEXT_ENABLED", "true" if indexing_enabled else "false")
     available = []
     for module_path in UNIT_MODULES:

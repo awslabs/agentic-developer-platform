@@ -1,0 +1,81 @@
+"""Local Security configuration readiness and effective monitoring policy."""
+
+
+SOURCE_TYPE = {"threat_model": "document", "code_review": "repository_commit"}
+MONITORING_DEFAULTS = {"poll_interval_seconds": 600, "poll_grace_seconds": 300}
+
+
+def effective_monitoring(settings: dict) -> dict:
+    supplied = settings.get("monitoring") or {}
+    if not isinstance(supplied, dict) or set(supplied) - {
+        "poll_interval_seconds", "poll_grace_seconds", "stall_after_seconds"
+    }:
+        raise ValueError("unsupported monitoring policy")
+    policy = {**MONITORING_DEFAULTS, **supplied}
+    for field in ("poll_interval_seconds", "poll_grace_seconds"):
+        value = policy[field]
+        if type(value) is not int or not 60 <= value <= 900:
+            raise ValueError(f"{field} must be an integer from 60 to 900")
+    if "stall_after_seconds" in policy:
+        stall = policy["stall_after_seconds"]
+        if type(stall) is not int or not max(600, 2 * policy["poll_interval_seconds"]) <= stall <= 86400:
+            raise ValueError("stall_after_seconds must allow two polls and be from 600 to 86400")
+        deadline = (settings.get("limits") or {}).get("deadline_seconds")
+        if deadline is not None and (type(deadline) is not int or stall > deadline):
+            raise ValueError("stall_after_seconds must not exceed the run deadline")
+    return policy
+
+
+def assess_readiness(settings: dict, configuration_id: str, bindings: list[dict], *, delegation_active: bool) -> tuple[str, list[str], dict]:
+    """Check the saved choices without contacting any provider or changing bindings."""
+    policy = effective_monitoring(settings)
+    gaps = []
+    capabilities = settings.get("capabilities") or []
+    if (
+        not isinstance(capabilities, list) or not capabilities
+        or any(cap not in SOURCE_TYPE for cap in capabilities)
+        or len(capabilities) != len(set(capabilities))
+    ):
+        raise ValueError("capabilities must name distinct supported Security capabilities")
+    sources = settings.get("source_refs") or []
+    if not isinstance(sources, list) or any(not isinstance(source, dict) or "record_type" not in source for source in sources):
+        raise ValueError("source_refs must be typed references")
+    for field in ("purpose", "classification", "connection_ref", "region", "limits"):
+        if not settings.get(field):
+            gaps.append(field)
+    if not sources:
+        gaps.append("source_refs")
+    for capability in capabilities:
+        if not any(source["record_type"] == SOURCE_TYPE[capability] for source in sources):
+            gaps.append(f"source_refs.{capability}")
+    if not delegation_active:
+        gaps.append("execution_delegation")
+    available_bindings = {binding["binding_id"]: binding for binding in bindings}
+    for trigger in settings.get("triggers") or []:
+        capability, binding_id = trigger.get("capability"), trigger.get("binding_id")
+        if bool(capability) != bool(binding_id):
+            raise ValueError("trigger capability and binding_id must be set together")
+        if trigger.get("kind") == "schedule" and not trigger.get("schedule"):
+            raise ValueError("scheduled trigger needs a schedule expression")
+        if not trigger.get("enabled"):
+            continue
+        if not capability or capability not in capabilities:
+            raise ValueError("enabled trigger must select a configured capability")
+        if not binding_id:
+            raise ValueError("enabled trigger must select a binding")
+        binding = available_bindings.get(binding_id)
+        if binding is None or binding.get("configuration_id") != configuration_id:
+            raise ValueError("trigger binding must belong to this configuration")
+        if binding.get("connection_ref") != settings.get("connection_ref"):
+            raise ValueError("trigger binding must use the selected connection")
+        if binding.get("state") != "ready" or not delegation_active:
+            raise ValueError("enabled trigger needs a ready binding and current delegation")
+        selected = trigger.get("source_refs") or []
+        if not selected or any(
+            source not in sources or source.get("record_type") != SOURCE_TYPE[capability]
+            for source in selected
+        ):
+            raise ValueError("trigger sources must be selected and compatible with its capability")
+    if not settings.get("enabled", False):
+        return "disabled", gaps, policy
+    return ("needs_input" if gaps else "ready"), gaps, policy

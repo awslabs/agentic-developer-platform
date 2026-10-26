@@ -1,0 +1,161 @@
+"""Build a Security draft from a scoped Product Profile and its authorized sources."""
+
+from copy import deepcopy
+
+
+REFERENCE_FIELDS = frozenset({
+    "tenant_id", "project_id", "source_connection_id",
+    "record_type", "record_id", "record_revision",
+})
+SOURCE_TYPES = frozenset({"document", "repository_commit"})
+CHOICE_FIELDS = frozenset({
+    "source_refs", "connection_ref", "region", "capabilities", "enabled",
+    "visibility", "exclusions", "overrides", "triggers", "limits",
+    "purpose", "classification", "monitoring",
+})
+
+
+def _scoped_ref(reference, tenant_id, project_id):
+    return (
+        isinstance(reference, dict)
+        and set(reference) == REFERENCE_FIELDS
+        and all(isinstance(value, str) and value and value not in {"latest", "null", "HEAD"} for value in reference.values())
+        and reference["tenant_id"] == tenant_id
+        and reference["project_id"] == project_id
+    )
+
+
+def _ref_key(reference):
+    return tuple(reference[field] for field in sorted(REFERENCE_FIELDS))
+
+
+def authorized_connection_refs(available_sources: dict, tenant_id: str, project_id: str) -> list[dict]:
+    if available_sources.get("coverage") != "complete" or available_sources.get("next_cursor") is not None:
+        return []
+    references = []
+    for item in available_sources.get("items", []):
+        connection = item.get("connection_ref")
+        reference = item.get("record_ref")
+        if (isinstance(connection, dict) and isinstance(connection.get("id"), str)
+            and _scoped_ref(reference, tenant_id, project_id)
+            and reference["record_type"] == "connection"
+            and reference["record_id"] == connection["id"]
+            and reference["source_connection_id"] == connection["id"]
+            and reference not in references):
+            references.append(deepcopy(reference))
+    return references
+
+
+def configuration_options(profile: dict, available_sources: dict) -> dict:
+    tenant_id, project_id = profile["tenant_id"], profile["project_id"]
+    complete = available_sources.get("coverage") == "complete" and available_sources.get("next_cursor") is None
+    connections = authorized_connection_refs(available_sources, tenant_id, project_id)
+    sources = []
+    if complete:
+        for item in available_sources.get("items", []):
+            for reference in item.get("resources", []):
+                if (_scoped_ref(reference, tenant_id, project_id)
+                    and reference["record_type"] in SOURCE_TYPES and reference not in sources):
+                    sources.append(deepcopy(reference))
+    selections = (profile.get("configuration") or {}).get("selected_capabilities") or []
+    capabilities = [capability for capability in ("threat_model", "code_review")
+                    if any(isinstance(selection, dict) and selection.get("capability") == capability
+                           for selection in selections)]
+    reasons = []
+    if not complete:
+        reasons.append("source_coverage_incomplete")
+    if not connections:
+        reasons.append("connection_revision_unavailable")
+    if not sources:
+        reasons.append("source_options_unavailable")
+    reasons.append("region_options_unavailable")
+    return {"connections": connections, "sources": sources, "regions": [],
+            "capabilities": capabilities, "unavailable_reasons": reasons}
+
+
+def populate_settings(profile: dict, profile_ref: dict, available_sources: dict, choices: dict) -> tuple[dict, list[str]]:
+    """Inherit only currently authorized Profile references; never guess a connection."""
+    tenant_id, project_id = profile["tenant_id"], profile["project_id"]
+    if not _scoped_ref(profile_ref, tenant_id, project_id) or (
+        profile_ref["record_type"] != "product"
+        or profile_ref["record_id"] != profile["product_id"]
+        or profile_ref["record_revision"] != str(profile["revision"])
+    ):
+        raise ValueError("profile_ref must identify the authorized Profile revision")
+    if set(choices) - CHOICE_FIELDS:
+        raise ValueError("unsupported configuration choice")
+    overrides = choices.get("overrides", [])
+    if not isinstance(overrides, list) or any(
+        not isinstance(override, dict)
+        or set(override) != {"field", "reason", "value"}
+        or override["field"] not in {"purpose", "classification", "source_refs", "connection_ref", "region", "visibility"}
+        or not isinstance(override["reason"], str) or not override["reason"].strip()
+        or choices.get(override["field"]) != override["value"]
+        for override in overrides
+    ):
+        raise ValueError("overrides must cite their explicit choices and reasons")
+    override_fields = [override["field"] for override in overrides]
+    if len(set(override_fields)) != len(override_fields) or any(
+        field in choices and field not in override_fields
+        for field in ("purpose", "classification", "source_refs", "connection_ref", "region")
+    ):
+        raise ValueError("explicit changes require a single reasoned override")
+    if available_sources.get("coverage") != "complete" or available_sources.get("next_cursor") is not None:
+        raise ValueError("authorized source listing is incomplete")
+
+    authorized = set()
+    for item in available_sources.get("items", []):
+        for reference in item.get("resources", []):
+            if _scoped_ref(reference, tenant_id, project_id) and reference["record_type"] in SOURCE_TYPES:
+                authorized.add(_ref_key(reference))
+
+    basic = (profile.get("configuration") or {}).get("basic") or {}
+    inherited_sources = []
+    for field in ("repositories", "documents"):
+        for reference in basic.get(field) or []:
+            if _scoped_ref(reference, tenant_id, project_id) and _ref_key(reference) in authorized and reference not in inherited_sources:
+                inherited_sources.append(deepcopy(reference))
+
+    selected_sources = choices.get("source_refs", inherited_sources)
+    if not isinstance(selected_sources, list) or any(
+        not _scoped_ref(reference, tenant_id, project_id) or _ref_key(reference) not in authorized
+        for reference in selected_sources
+    ):
+        raise ValueError("source_refs must be currently authorized")
+    if len(selected_sources) != len({_ref_key(reference) for reference in selected_sources}):
+        raise ValueError("duplicate source_ref")
+
+    connection = choices.get("connection_ref")
+    if connection is not None and (
+        not _scoped_ref(connection, tenant_id, project_id)
+        or connection not in authorized_connection_refs(available_sources, tenant_id, project_id)
+    ):
+        raise ValueError("connection_ref must be an explicit authorized choice")
+
+    settings = {
+        "profile_ref": deepcopy(profile_ref),
+        "source_refs": deepcopy(selected_sources),
+        "capabilities": deepcopy(choices.get("capabilities", [])),
+        "enabled": choices.get("enabled", False),
+        "visibility": choices.get("visibility", "only_me"),
+        "exclusions": deepcopy(choices.get("exclusions", [])),
+        "overrides": deepcopy(choices.get("overrides", [])),
+        "triggers": deepcopy(choices.get("triggers", [])),
+    }
+    inherited_fields = []
+    inherited = {
+        "purpose": (profile.get("product") or {}).get("purpose"),
+        "classification": ((profile.get("configuration") or {}).get("governance") or {}).get("data_classification"),
+        "source_refs": inherited_sources,
+    }
+    for field, value in inherited.items():
+        if field not in choices:
+            if value is not None:
+                settings[field] = deepcopy(value)
+                inherited_fields.append(field)
+        elif field != "source_refs":
+            settings[field] = deepcopy(choices[field])
+    for field in ("connection_ref", "region", "limits", "monitoring"):
+        if field in choices:
+            settings[field] = deepcopy(choices[field])
+    return settings, inherited_fields

@@ -1,0 +1,719 @@
+{
+  "version": 2,
+  "issue": 8685,
+  "updated_at": "2026-10-26T09:50:50.632Z",
+  "node_address": "l5-security-8682/epic-8682/w01-foundation/sa03-build",
+  "flow_id": "53b84f8a-1d18-4432-a195-dbd1f148bc1a",
+  "plan": [
+    {
+      "id": "populate",
+      "title": "Create reusable Security configurations from authorized Profiles",
+      "status": "blocked",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c2",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-t2",
+        "AC-01-t3",
+        "AC-01-c-store",
+        "AC-01-c-options",
+        "AC-01-t4",
+        "AC-01-t5"
+      ],
+      "completed": 9,
+      "total": 10
+    },
+    {
+      "id": "revisions",
+      "title": "Keep edits and Profile refreshes safe across revisions",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-c2",
+        "AC-02-t1",
+        "AC-02-t2"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "recover",
+      "title": "Protect configuration state during denial, replay, and outages",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-c2",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3",
+        "AC-03-t4"
+      ],
+      "completed": 6,
+      "total": 6
+    },
+    {
+      "id": "scenarios",
+      "title": "Prove the configuration contract through its API",
+      "status": "done",
+      "taskIds": [
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "SCN-03-c1",
+        "SCN-03-t1"
+      ],
+      "completed": 6,
+      "total": 6
+    },
+    {
+      "id": "merge-verification",
+      "title": "Preserve both branches' behavior in the prepared merge",
+      "status": "done",
+      "taskIds": [
+        "merge-base-verification"
+      ],
+      "completed": 1,
+      "total": 1
+    },
+    {
+      "id": "ci-repair",
+      "title": "Restore required CI without changing configuration behavior",
+      "status": "in_progress",
+      "taskIds": [
+        "CI-c-format",
+        "CI-i-l5-tests",
+        "CI-t-route-authority"
+      ],
+      "completed": 3,
+      "total": 3
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Populate configuration from an authorized Profile with explicit overrides and Profile references",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; implementation unchanged.",
+      "planStep": {
+        "id": "populate",
+        "title": "Create reusable Security configurations from authorized Profiles"
+      },
+      "started_at": "2026-10-26T09:50:50.632Z",
+      "finished_at": "2026-10-26T09:50:50.632Z",
+      "run_id": "e38f8f40-e157-5632-a4e6-f8eea882af8d",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; implementation unchanged."
+    },
+    {
+      "id": "AC-01-c2",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Calculate prerequisites and effective monitoring policy without provider calls",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; implementation unchanged.",
+      "planStep": {
+        "id": "populate",
+        "title": "Create reusable Security configurations from authorized Profiles"
+      },
+      "started_at": "2026-10-26T09:50:50.632Z",
+      "finished_at": "2026-10-26T09:50:50.632Z",
+      "run_id": "e38f8f40-e157-5632-a4e6-f8eea882af8d",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; implementation unchanged."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Mount the scoped configuration API and implement recoverable conditional Profile handoff",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained. The authority inventory now loads the mounted L5 module during gateway-only test runs.",
+      "planStep": {
+        "id": "populate",
+        "title": "Create reusable Security configurations from authorized Profiles"
+      },
+      "started_at": "2026-10-26T09:50:50.632Z",
+      "finished_at": "2026-10-26T09:50:50.632Z",
+      "run_id": "e38f8f40-e157-5632-a4e6-f8eea882af8d",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained. The authority inventory now loads the mounted L5 module during gateway-only test runs."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run configuration population unit and mounted-API contract tests with isolated Profile fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Prior passing configuration-suite evidence retained; not rerun for this test-import-only repair.",
+      "planStep": {
+        "id": "populate",
+        "title": "Create reusable Security configurations from authorized Profiles"
+      },
+      "started_at": "2026-10-26T09:50:50.632Z",
+      "finished_at": "2026-10-26T09:50:50.632Z",
+      "run_id": "e38f8f40-e157-5632-a4e6-f8eea882af8d",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing configuration-suite evidence retained; not rerun for this test-import-only repair."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run readiness and monitoring unit tests for enabled and disabled trigger fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c2"
+      ],
+      "files": [],
+      "note": "Prior passing evidence retained; not rerun in this batch.",
+      "planStep": {
+        "id": "populate",
+        "title": "Create reusable Security configurations from authorized Profiles"
+      },
+      "started_at": "2026-10-26T09:50:50.632Z",
+      "finished_at": "2026-10-26T09:50:50.632Z",
+      "run_id": "e38f8f40-e157-5632-a4e6-f8eea882af8d",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing evidence retained; not rerun in this batch."
+    },
+    {
+      "id": "AC-01-t3",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run scoped Profile population unit tests with two authorized connections",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [],
+      "note": "Prior passing evidence retained. Connection references remain fixtures, not production evidence.",
+      "planStep": {
+        "id": "populate",
+        "title": "Create reusable Security configurations from authorized Profiles"
+      },
+      "started_at": "2026-10-26T09:50:50.632Z",
+      "finished_at": "2026-10-26T09:50:50.632Z",
+      "run_id": "e38f8f40-e157-5632-a4e6-f8eea882af8d",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing evidence retained. Connection references remain fixtures, not production evidence."
+    },
+    {
+      "id": "AC-01-c-store",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Persist scoped configuration drafts and immutable initial versions",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; implementation unchanged.",
+      "planStep": {
+        "id": "populate",
+        "title": "Create reusable Security configurations from authorized Profiles"
+      },
+      "started_at": "2026-10-26T09:50:50.632Z",
+      "finished_at": "2026-10-26T09:50:50.632Z",
+      "run_id": "e38f8f40-e157-5632-a4e6-f8eea882af8d",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; implementation unchanged."
+    },
+    {
+      "id": "AC-01-c-options",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Expose currently authorized source and connection options without inventing immutable references",
+      "status": "blocked",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/configuration_population.py",
+        "modules/L5-services/src/l5_services/api/router.py",
+        "modules/gateway/src/l5_integration.py"
+      ],
+      "note": "Existing unfinished dependency preserved: Product returns kind/id without immutable connection revisions. SA02 owns the revisioned reference and validation interface. Fail-closed behavior is unchanged.",
+      "planStep": {
+        "id": "populate",
+        "title": "Create reusable Security configurations from authorized Profiles"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Existing unfinished dependency preserved: Product returns kind/id without immutable connection revisions. SA02 owns the revisioned reference and validation interface. Fail-closed behavior is unchanged."
+    },
+    {
+      "id": "AC-01-t4",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run routed SQL readback and migration checks with in-memory SQLite fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c-store"
+      ],
+      "files": [],
+      "note": "Prior completion retained. Readback and migrations were not rerun in this batch; SA15 owns PostgreSQL rollout.",
+      "planStep": {
+        "id": "populate",
+        "title": "Create reusable Security configurations from authorized Profiles"
+      },
+      "started_at": "2026-10-26T09:50:50.632Z",
+      "finished_at": "2026-10-26T09:50:50.632Z",
+      "run_id": "e38f8f40-e157-5632-a4e6-f8eea882af8d",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained. Readback and migrations were not rerun in this batch; SA15 owns PostgreSQL rollout."
+    },
+    {
+      "id": "AC-01-t5",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run options API tests with authorized two-connection and incomplete-coverage fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c-options"
+      ],
+      "files": [
+        "modules/L5-services/tests/test_configuration_population.py",
+        "modules/L5-services/tests/integration/test_configuration.py"
+      ],
+      "note": "Prior passing evidence retained. Revisioned connections remain simulated Product responses.",
+      "planStep": {
+        "id": "populate",
+        "title": "Create reusable Security configurations from authorized Profiles"
+      },
+      "started_at": "2026-10-26T09:50:50.632Z",
+      "finished_at": "2026-10-26T09:50:50.632Z",
+      "run_id": "e38f8f40-e157-5632-a4e6-f8eea882af8d",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing evidence retained. Revisioned connections remain simulated Product responses."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Refresh inherited values while preserving explicit exclusions and immutable old versions",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; implementation unchanged.",
+      "planStep": {
+        "id": "revisions",
+        "title": "Keep edits and Profile refreshes safe across revisions"
+      },
+      "started_at": "2026-10-26T09:50:50.632Z",
+      "finished_at": "2026-10-26T09:50:50.632Z",
+      "run_id": "e38f8f40-e157-5632-a4e6-f8eea882af8d",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; implementation unchanged."
+    },
+    {
+      "id": "AC-02-c2",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Reject stale conditional edits atomically using persisted configuration versions",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; implementation unchanged.",
+      "planStep": {
+        "id": "revisions",
+        "title": "Keep edits and Profile refreshes safe across revisions"
+      },
+      "started_at": "2026-10-26T09:50:50.632Z",
+      "finished_at": "2026-10-26T09:50:50.632Z",
+      "run_id": "e38f8f40-e157-5632-a4e6-f8eea882af8d",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; implementation unchanged."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run refresh unit tests with a changed Profile revision and explicit exclusions",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Prior passing evidence retained; not rerun in this batch.",
+      "planStep": {
+        "id": "revisions",
+        "title": "Keep edits and Profile refreshes safe across revisions"
+      },
+      "started_at": "2026-10-26T09:50:50.632Z",
+      "finished_at": "2026-10-26T09:50:50.632Z",
+      "run_id": "e38f8f40-e157-5632-a4e6-f8eea882af8d",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing evidence retained; not rerun in this batch."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run conditional-update race tests with two competing writers",
+      "status": "done",
+      "covers": [
+        "AC-02-c2"
+      ],
+      "files": [],
+      "note": "Prior passing evidence retained; not rerun in this batch.",
+      "planStep": {
+        "id": "revisions",
+        "title": "Keep edits and Profile refreshes safe across revisions"
+      },
+      "started_at": "2026-10-26T09:50:50.632Z",
+      "finished_at": "2026-10-26T09:50:50.632Z",
+      "run_id": "e38f8f40-e157-5632-a4e6-f8eea882af8d",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing evidence retained; not rerun in this batch."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Enforce scoped reads and idempotent creation across repeated requests",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; implementation unchanged.",
+      "planStep": {
+        "id": "recover",
+        "title": "Protect configuration state during denial, replay, and outages"
+      },
+      "started_at": "2026-10-26T09:50:50.632Z",
+      "finished_at": "2026-10-26T09:50:50.632Z",
+      "run_id": "e38f8f40-e157-5632-a4e6-f8eea882af8d",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; implementation unchanged."
+    },
+    {
+      "id": "AC-03-c2",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Preserve saved configuration and mark readiness unavailable during Product outages",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; implementation unchanged.",
+      "planStep": {
+        "id": "recover",
+        "title": "Protect configuration state during denial, replay, and outages"
+      },
+      "started_at": "2026-10-26T09:50:50.632Z",
+      "finished_at": "2026-10-26T09:50:50.632Z",
+      "run_id": "e38f8f40-e157-5632-a4e6-f8eea882af8d",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; implementation unchanged."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run scoped-state and recovery unit tests with two-tenant Product fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c2"
+      ],
+      "files": [],
+      "note": "Prior passing evidence retained; not rerun in this batch.",
+      "planStep": {
+        "id": "recover",
+        "title": "Protect configuration state during denial, replay, and outages"
+      },
+      "started_at": "2026-10-26T09:50:50.632Z",
+      "finished_at": "2026-10-26T09:50:50.632Z",
+      "run_id": "e38f8f40-e157-5632-a4e6-f8eea882af8d",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing evidence retained; not rerun in this batch."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run foreign-scope denial tests for read, update, and refresh",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Prior passing evidence retained; not rerun in this batch.",
+      "planStep": {
+        "id": "recover",
+        "title": "Protect configuration state during denial, replay, and outages"
+      },
+      "started_at": "2026-10-26T09:50:50.632Z",
+      "finished_at": "2026-10-26T09:50:50.632Z",
+      "run_id": "e38f8f40-e157-5632-a4e6-f8eea882af8d",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing evidence retained; not rerun in this batch."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run replayed-create tests against independent version readback",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Prior passing evidence retained; not rerun in this batch.",
+      "planStep": {
+        "id": "recover",
+        "title": "Protect configuration state during denial, replay, and outages"
+      },
+      "started_at": "2026-10-26T09:50:50.632Z",
+      "finished_at": "2026-10-26T09:50:50.632Z",
+      "run_id": "e38f8f40-e157-5632-a4e6-f8eea882af8d",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing evidence retained; not rerun in this batch."
+    },
+    {
+      "id": "AC-03-t4",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run Product-outage fault-injection tests across read, update, and refresh",
+      "status": "done",
+      "covers": [
+        "AC-03-c2"
+      ],
+      "files": [],
+      "note": "Prior passing evidence retained; not rerun in this batch.",
+      "planStep": {
+        "id": "recover",
+        "title": "Protect configuration state during denial, replay, and outages"
+      },
+      "started_at": "2026-10-26T09:50:50.632Z",
+      "finished_at": "2026-10-26T09:50:50.632Z",
+      "run_id": "e38f8f40-e157-5632-a4e6-f8eea882af8d",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing evidence retained; not rerun in this batch."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Build isolated two-Product configuration integration fixtures with independent store readback",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; fixtures unchanged.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the configuration contract through its API"
+      },
+      "started_at": "2026-10-26T09:50:50.632Z",
+      "finished_at": "2026-10-26T09:50:50.632Z",
+      "run_id": "e38f8f40-e157-5632-a4e6-f8eea882af8d",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; fixtures unchanged."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run test_profile_population automatic integration scenario with fixed-clock fixtures",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [],
+      "note": "Prior passing scenario evidence retained; not rerun in this batch.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the configuration contract through its API"
+      },
+      "started_at": "2026-10-26T09:50:50.632Z",
+      "finished_at": "2026-10-26T09:50:50.632Z",
+      "run_id": "e38f8f40-e157-5632-a4e6-f8eea882af8d",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing scenario evidence retained; not rerun in this batch."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Extend the integration fixture for Profile revision changes and concurrent writers",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; fixtures unchanged.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the configuration contract through its API"
+      },
+      "started_at": "2026-10-26T09:50:50.632Z",
+      "finished_at": "2026-10-26T09:50:50.632Z",
+      "run_id": "e38f8f40-e157-5632-a4e6-f8eea882af8d",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; fixtures unchanged."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run test_refresh_and_revision_race automatic integration scenario",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [],
+      "note": "Prior passing scenario evidence retained; not rerun in this batch.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the configuration contract through its API"
+      },
+      "started_at": "2026-10-26T09:50:50.632Z",
+      "finished_at": "2026-10-26T09:50:50.632Z",
+      "run_id": "e38f8f40-e157-5632-a4e6-f8eea882af8d",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing scenario evidence retained; not rerun in this batch."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Extend the integration fixture for foreign scope, create replay, and Product transport faults",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; fixtures unchanged.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the configuration contract through its API"
+      },
+      "started_at": "2026-10-26T09:50:50.632Z",
+      "finished_at": "2026-10-26T09:50:50.632Z",
+      "run_id": "e38f8f40-e157-5632-a4e6-f8eea882af8d",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; fixtures unchanged."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run test_scope_replay_outage automatic integration scenario",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [],
+      "note": "Prior passing scenario evidence retained; not rerun in this batch.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the configuration contract through its API"
+      },
+      "started_at": "2026-10-26T09:50:50.632Z",
+      "finished_at": "2026-10-26T09:50:50.632Z",
+      "run_id": "e38f8f40-e157-5632-a4e6-f8eea882af8d",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing scenario evidence retained; not rerun in this batch."
+    },
+    {
+      "id": "merge-base-verification",
+      "kind": "test",
+      "criterion": "Preserve SA03 and current base behavior in the prepared merge",
+      "title": "Verify the prepared merge preserves configuration and execution-policy behavior",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/product_onboarding/conftest.py",
+        "tests/e2e/product_onboarding/product_completion_inventory.py",
+        "tests/e2e/product_onboarding/product_v06_live.py",
+        "tests/e2e/product_onboarding/test_product_completion_runner.py",
+        "tests/e2e/product_onboarding/test_product_v06_live.py"
+      ],
+      "note": "The prepared merge of 47e814f has no unresolved conflicts. All five incoming files match the base; 74 offline Product tests pass, with one live case excluded. The earlier 400-test merge-verification evidence is retained, not claimed as rerun.",
+      "planStep": {
+        "id": "merge-verification",
+        "title": "Preserve both branches' behavior in the prepared merge"
+      },
+      "started_at": "2026-10-26T09:50:50.632Z",
+      "finished_at": "2026-10-26T09:50:50.632Z",
+      "run_id": "e38f8f40-e157-5632-a4e6-f8eea882af8d",
+      "attempt": 1,
+      "checkpoint_note": "The prepared merge of 47e814f has no unresolved conflicts. All five incoming files match the base; 74 offline Product tests pass, with one live case excluded. The earlier 400-test merge-verification evidence is retained, not claimed as rerun."
+    },
+    {
+      "id": "CI-c-format",
+      "kind": "code",
+      "criterion": "Repair the failed required gateway Ruff step",
+      "title": "Restore gateway formatting compliance without changing behavior",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/l5_integration.py",
+        "modules/gateway/src/product_onboarding/handoffs.py",
+        "modules/gateway/tests/products/test_l5_configuration_host.py"
+      ],
+      "note": "Prior repair retained. Supplied CI evidence reports Lint success at 937967b; these files are unchanged in this batch.",
+      "planStep": {
+        "id": "ci-repair",
+        "title": "Restore required CI without changing configuration behavior"
+      },
+      "started_at": "2026-10-26T09:50:50.632Z",
+      "finished_at": "2026-10-26T09:50:50.632Z",
+      "run_id": "e38f8f40-e157-5632-a4e6-f8eea882af8d",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair retained. Supplied CI evidence reports Lint success at 937967b; these files are unchanged in this batch."
+    },
+    {
+      "id": "CI-i-l5-tests",
+      "kind": "infra",
+      "criterion": "Repair L5 offline test collection and execution",
+      "title": "Provide the dependencies and fixture imports needed by mounted L5 tests",
+      "status": "done",
+      "covers": [],
+      "files": [
+        ".github/workflows/l5-services-ci.yml",
+        "modules/L5-services/pyproject.toml"
+      ],
+      "note": "Prior repair retained. Supplied CI evidence reports L5 contract and module tests successful at 937967b. Dependency setup and workflow are unchanged in this batch.",
+      "planStep": {
+        "id": "ci-repair",
+        "title": "Restore required CI without changing configuration behavior"
+      },
+      "started_at": "2026-10-26T09:50:50.632Z",
+      "finished_at": "2026-10-26T09:50:50.632Z",
+      "run_id": "e38f8f40-e157-5632-a4e6-f8eea882af8d",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair retained. Supplied CI evidence reports L5 contract and module tests successful at 937967b. Dependency setup and workflow are unchanged in this batch."
+    },
+    {
+      "id": "CI-t-route-authority",
+      "kind": "test",
+      "criterion": "Repair the two route-authority failures in required Test shard 6",
+      "title": "Load the L5 package while checking every mounted route's authority",
+      "status": "done",
+      "covers": [
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/internal/test_route_authority_manifest.py"
+      ],
+      "note": "Reproduced both missing-l5_services failures. Added the sibling L5 source path using the test's existing monkeypatch pattern, without exceptions or weakened assertions. After the existing CI contract-preparation script, all 44 tests in this file pass, including both indexing modes. Focused Ruff checks pass. Required remote CI awaits the controller.",
+      "planStep": {
+        "id": "ci-repair",
+        "title": "Restore required CI without changing configuration behavior"
+      },
+      "started_at": "2026-10-26T09:50:50.632Z",
+      "finished_at": "2026-10-26T09:50:50.632Z",
+      "run_id": "e38f8f40-e157-5632-a4e6-f8eea882af8d",
+      "attempt": 1,
+      "checkpoint_note": "Reproduced both missing-l5_services failures. Added the sibling L5 source path using the test's existing monkeypatch pattern, without exceptions or weakened assertions. After the existing CI contract-preparation script, all 44 tests in this file pass, including both indexing modes. Focused Ruff checks pass. Required remote CI awaits the controller."
+    }
+  ]
+}

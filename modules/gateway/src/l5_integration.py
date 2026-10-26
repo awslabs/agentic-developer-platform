@@ -1,0 +1,274 @@
+"""Host Security configuration using the current Product user's authority."""
+
+import hashlib
+
+import httpx
+from fastapi import Depends, HTTPException, Response
+from l5_services.api.configuration import ConfigurationStore, view
+from l5_services.api.router import create_router
+from l5_services.configuration_population import authorized_connection_refs, configuration_options
+from l5_services.models.configuration import ConfigurationVersion
+from l5_services.profile_handoff import link_configuration
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from src.auth.dependencies import get_current_user
+from src.product_onboarding.handoffs import link_l5_configuration
+from src.product_onboarding.source_discovery import authorized_connections
+from src.products import routes as product_routes
+from src.products.models import ProductProjectBinding
+from src.products.source_routes import permitted_source_refs
+from src.shared.database import get_db
+from src.shared.schemas.auth import TokenContext
+
+
+async def _product_call(operation):
+    try:
+        return await operation
+    except HTTPException as error:
+        if error.status_code < 500:
+            raise
+    except httpx.HTTPStatusError as error:
+        if error.response.status_code < 500:
+            raise
+    except httpx.TransportError:
+        pass
+    raise HTTPException(503, detail={"code": "dependency_unavailable", "retryable": True}) from None
+
+
+class GatewayConfigurationBackend:
+    def __init__(self, db: AsyncSession, actor: TokenContext):
+        self.db = db
+        self.actor = actor
+        self.store = ConfigurationStore(db, actor.org_id, actor.user_id)
+
+    async def profile(self, product_id: str, project_id: str) -> dict:
+        if self.actor.account_type != "human":
+            raise HTTPException(404, detail={"code": "not_found"})
+        return await _product_call(product_routes.get_profile(product_id, project_id, Response(), self.db, self.actor))
+
+    async def relationship(self, product_id: str, project_id: str):
+        return await self.db.scalar(
+            select(ProductProjectBinding).where(
+                ProductProjectBinding.tenant_id == self.actor.org_id,
+                ProductProjectBinding.product_id == product_id,
+                ProductProjectBinding.project_id == project_id,
+                ProductProjectBinding.valid_to.is_(None),
+            )
+        )
+
+    async def current(self, product_id, project_id, service_id):
+        await self.profile(product_id, project_id)
+        configuration, version = await self.store.current(product_id, project_id, service_id)
+        relationship = await self.relationship(product_id, project_id)
+        if relationship is None or configuration.relationship_revision != str(relationship.relationship_revision):
+            raise HTTPException(404, detail={"code": "not_found"})
+        await self.authorize_sources(version, project_id)
+        return configuration, version
+
+    async def authorize_sources(self, version, project_id):
+        allowed = await _product_call(permitted_source_refs(self.db, self.actor, project_id))
+        for reference in version.settings.get("source_refs", []):
+            if (
+                reference.get("tenant_id") != self.actor.org_id
+                or reference.get("project_id") != project_id
+                or (reference.get("source_connection_id"), reference.get("record_id")) not in allowed
+            ):
+                raise HTTPException(404, detail={"code": "not_found"})
+        connection = version.settings.get("connection_ref")
+        if connection is not None:
+            connections = await _product_call(authorized_connections(self.db, self.actor))
+            allowed_connections = {connection_id for connection_id, _ in allowed}
+            available = {
+                "coverage": "complete",
+                "next_cursor": None,
+                "items": [item for item, _ in connections if item.get("connection_ref", {}).get("id") in allowed_connections],
+            }
+            if connection not in authorized_connection_refs(available, self.actor.org_id, project_id):
+                raise HTTPException(404, detail={"code": "not_found"})
+
+    async def get(self, product_id, project_id, service_id):
+        return view(*await self.current(product_id, project_id, service_id))
+
+    async def version(self, product_id, project_id, service_id, revision):
+        configuration, _ = await self.current(product_id, project_id, service_id)
+        historical = await self.db.get(ConfigurationVersion, (self.actor.org_id, configuration.configuration_id, revision))
+        if historical is None or (configuration.owner_id != self.actor.user_id and historical.settings.get("visibility") != "product_team"):
+            raise HTTPException(404, detail={"code": "not_found"})
+        await self.authorize_sources(historical, project_id)
+        return view(configuration, historical)
+
+    async def check(self, product_id, project_id, service_id):
+        configuration, version = await self.current(product_id, project_id, service_id)
+        return {"ready": version.state == "ready" and configuration.handoff_state == "linked", "gaps": version.gaps, "provider_contacted": False}
+
+    async def options(self, product_id, project_id, service_id):
+        profile = await self.profile(product_id, project_id)
+        _, _, available = await self.profile_inputs(profile, product_id, project_id)
+        return configuration_options(profile, available)
+
+    async def handoff(self, configuration, version, product_id, project_id, idempotency_key):
+        relationship = await self.relationship(product_id, project_id)
+        if relationship is None or configuration.relationship_revision != str(relationship.relationship_revision):
+            raise HTTPException(404, detail={"code": "not_found"})
+        profile_ref = version.settings["profile_ref"]
+        if profile_ref["source_connection_id"] != relationship.source_connection_id:
+            raise HTTPException(404, detail={"code": "not_found"})
+        reference = {
+            "tenant_id": self.actor.org_id,
+            "project_id": project_id,
+            "source_connection_id": relationship.source_connection_id,
+            "record_type": "l5_configuration",
+            "record_id": configuration.configuration_id,
+            "record_revision": str(version.revision),
+        }
+
+        async def read_profile():
+            return await self.profile(product_id, project_id)
+
+        async def patch_profile(patch, revision, key):
+            request_key = hashlib.sha256(f"{key}:{revision}".encode()).hexdigest()
+            await link_l5_configuration(
+                self.db,
+                self.actor,
+                product_id,
+                project_id,
+                reference,
+                version.settings["capabilities"],
+                revision,
+                request_key,
+            )
+
+        key = hashlib.sha256(f"{self.actor.org_id}:{configuration.configuration_id}:{idempotency_key}".encode()).hexdigest()
+        try:
+            configuration.handoff_state = await link_configuration(
+                read_profile,
+                patch_profile,
+                reference,
+                version.settings["capabilities"],
+                key,
+            )
+        except ValueError:
+            configuration.handoff_state = "pending"
+        await self.db.commit()
+        return view(configuration, version)
+
+    async def retry_handoff(self, product_id, project_id, service_id, idempotency_key, if_match):
+        configuration, version = await self.current(product_id, project_id, service_id)
+        if if_match != f'"{version.hash}"':
+            raise HTTPException(412, detail={"code": "stale_revision"})
+        return await self.handoff(configuration, version, product_id, project_id, idempotency_key)
+
+    async def profile_inputs(self, profile, product_id, project_id):
+        relationship = await self.relationship(product_id, project_id)
+        if relationship is None:
+            raise HTTPException(404, detail={"code": "not_found"})
+        profile_ref = {
+            "tenant_id": self.actor.org_id,
+            "project_id": project_id,
+            "source_connection_id": relationship.source_connection_id,
+            "record_type": "product",
+            "record_id": product_id,
+            "record_revision": str(profile["revision"]),
+        }
+        allowed = await _product_call(permitted_source_refs(self.db, self.actor, project_id))
+        connections = [
+            source
+            for source, _ in await _product_call(authorized_connections(self.db, self.actor))
+            if any(connection_id == source["connection_ref"]["id"] for connection_id, _ in allowed)
+        ]
+        basic = (profile.get("configuration") or {}).get("basic") or {}
+        candidates = [reference for field in ("repositories", "documents") for reference in basic.get(field) or []]
+        available = {
+            "coverage": "complete",
+            "next_cursor": None,
+            "items": [
+                {
+                    "connection_ref": connection["connection_ref"],
+                    "record_ref": connection.get("record_ref"),
+                    "resources": [
+                        reference
+                        for reference in candidates
+                        if (reference.get("source_connection_id"), reference.get("record_id")) in allowed
+                        and reference.get("source_connection_id") == connection["connection_ref"]["id"]
+                    ],
+                }
+                for connection in connections
+            ],
+        }
+        return relationship, profile_ref, available
+
+    async def refresh(self, product_id, project_id, service_id, profile_ref, idempotency_key, if_match):
+        configuration, previous = await self.current(product_id, project_id, service_id)
+        profile = await self.profile(product_id, project_id)
+        _, current_ref, available = await self.profile_inputs(profile, product_id, project_id)
+        if profile_ref != current_ref:
+            raise HTTPException(412, detail={"code": "stale_profile_revision"})
+        configuration, version = await self.store.refresh(
+            configuration,
+            previous,
+            profile,
+            current_ref,
+            available,
+            if_match,
+        )
+        return await self.handoff(configuration, version, product_id, project_id, idempotency_key)
+
+    async def save(self, product_id, project_id, service_id, settings, idempotency_key, if_none_match, if_match):
+        if if_none_match == "*":
+            profile = await self.profile(product_id, project_id)
+            relationship, profile_ref, available = await self.profile_inputs(profile, product_id, project_id)
+            choices = {key: value for key, value in settings.items() if key != "profile_ref"}
+            replay = await self.store.replay_create(product_id, project_id, service_id, idempotency_key, settings)
+            if replay is not None:
+                configuration, version = await self.current(product_id, project_id, service_id)
+                if configuration.configuration_id != replay[0].configuration_id:
+                    raise HTTPException(409, detail={"code": "idempotency_conflict"})
+                await self.authorize_sources(replay[1], project_id)
+                return view(*replay)
+            if "profile_ref" in settings and settings["profile_ref"] != profile_ref:
+                raise HTTPException(422, detail={"code": "invalid_profile_ref"})
+            configuration, version = await self.store.create(
+                product_id,
+                project_id,
+                service_id,
+                relationship.relationship_revision,
+                profile,
+                profile_ref,
+                available,
+                choices,
+                idempotency_key,
+                request_settings=settings,
+            )
+        else:
+            configuration, previous = await self.current(product_id, project_id, service_id)
+            pinned_revision = int(previous.settings["profile_ref"]["record_revision"])
+            profile = await _product_call(
+                product_routes.get_revision(
+                    product_id,
+                    project_id,
+                    pinned_revision,
+                    Response(),
+                    self.db,
+                    self.actor,
+                )
+            )
+            _, pinned_ref, available = await self.profile_inputs(profile, product_id, project_id)
+            if pinned_ref != previous.settings["profile_ref"]:
+                raise HTTPException(409, detail={"code": "refresh_required"})
+            configuration, version = await self.store.edit(
+                configuration,
+                previous,
+                profile,
+                available,
+                settings,
+                if_match,
+            )
+        return await self.handoff(configuration, version, product_id, project_id, idempotency_key)
+
+
+def backend(db: AsyncSession = Depends(get_db), actor: TokenContext = Depends(get_current_user)):
+    return GatewayConfigurationBackend(db, actor)
+
+
+router = create_router(backend)

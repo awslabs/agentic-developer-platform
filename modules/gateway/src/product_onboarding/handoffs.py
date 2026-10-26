@@ -562,3 +562,130 @@ async def handoff_readback(db: AsyncSession, actor: TokenContext, operation: Pro
         view["coverage"] = "complete"
         view["next_action"] = "Connection or administrator change observed; awaiting scoped completion callback."
     return view
+
+
+async def link_l5_configuration(
+    db: AsyncSession,
+    actor: TokenContext,
+    product_id: str,
+    project_id: str,
+    configuration_ref: dict,
+    capabilities: list[str],
+    expected_revision: int,
+    idempotency_key: str,
+):
+    """Conditionally link only selected capabilities; preserve all other Profile fields."""
+    import hashlib
+    import json
+    from copy import deepcopy
+
+    from sqlalchemy import update
+
+    from src.products.models import Product, ProductChange, ProductProjectBinding
+    from src.products.routes import KEY_PATTERN, profile, scoped_product
+
+    member, product, project = await scoped_product(db, actor, product_id, project_id)
+    if actor.account_type != "human" or not KEY_PATTERN.fullmatch(idempotency_key):
+        raise HTTPException(403, detail={"code": "access_denied"})
+    binding = await db.scalar(
+        select(ProductProjectBinding).where(
+            ProductProjectBinding.tenant_id == actor.org_id,
+            ProductProjectBinding.product_id == product_id,
+            ProductProjectBinding.project_id == project_id,
+            ProductProjectBinding.valid_to.is_(None),
+        )
+    )
+    if (
+        binding is None
+        or configuration_ref.get("source_connection_id") != binding.source_connection_id
+        or (configuration_ref.get("tenant_id"), configuration_ref.get("project_id"), configuration_ref.get("record_type"))
+        != (actor.org_id, project_id, "l5_configuration")
+    ):
+        raise HTTPException(422, detail={"code": "invalid_configuration_ref"})
+    body = {
+        "product_id": product_id,
+        "project_id": project_id,
+        "expected_revision": expected_revision,
+        "configuration_ref": configuration_ref,
+        "capabilities": capabilities,
+    }
+    digest = hashlib.sha256(json.dumps(body, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    key_hash = hashlib.sha256(idempotency_key.encode()).hexdigest()
+    existing = await db.scalar(
+        select(ProductOperation).where(
+            ProductOperation.tenant_id == actor.org_id,
+            ProductOperation.actor_id == member.id,
+            ProductOperation.operation == "linkL5Configuration",
+            ProductOperation.key_hash == key_hash,
+        )
+    )
+    if existing is not None:
+        if existing.request_hash != digest:
+            raise HTTPException(409, detail={"code": "idempotency_conflict"})
+        return existing.receipt
+    if product.archived_at is not None or product.revision != expected_revision:
+        raise HTTPException(412, detail={"code": "stale_revision"})
+    updated = deepcopy(project.configuration or {})
+    selections = updated.get("selected_capabilities") or []
+    if (
+        not capabilities
+        or len(capabilities) != len(set(capabilities))
+        or not set(capabilities) <= {choice.get("capability") for choice in selections}
+    ):
+        raise HTTPException(422, detail={"code": "capability_not_selected"})
+    for choice in selections:
+        if choice.get("capability") in capabilities:
+            choice["configuration_ref"] = deepcopy(configuration_ref)
+    changed = updated != (project.configuration or {})
+    now = utcnow()
+    if changed:
+        applied = await db.execute(
+            update(Product)
+            .where(
+                Product.tenant_id == actor.org_id,
+                Product.id == product_id,
+                Product.revision == expected_revision,
+                Product.archived_at.is_(None),
+            )
+            .values(revision=expected_revision + 1, updated_at=now)
+        )
+        if applied.rowcount != 1:
+            raise HTTPException(412, detail={"code": "stale_revision"})
+        await db.refresh(product)
+        project.configuration = updated
+        project.updated_at = now
+        await db.flush()
+    snapshot = profile(product, project)
+    operation = ProductOperation(
+        tenant_id=actor.org_id,
+        actor_id=member.id,
+        operation="linkL5Configuration",
+        key_hash=key_hash,
+        request_hash=digest,
+        request=body,
+        product_id=product_id,
+        project_id=project_id,
+        receipt={"revision": product.revision},
+        expires_at=now + timedelta(days=1),
+    )
+    db.add(operation)
+    await db.flush()
+    if changed:
+        db.add(
+            ProductChange(
+                tenant_id=actor.org_id,
+                product_id=product_id,
+                project_id=project_id,
+                revision=product.revision,
+                actor_id=member.id,
+                operation_id=operation.id,
+                changed_paths=["/project/configuration/selected_capabilities"],
+                snapshot=snapshot,
+            )
+        )
+    try:
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        raise HTTPException(409, detail={"code": "idempotency_conflict"}) from None
+    return operation.receipt

@@ -6,7 +6,15 @@ build-backend = "setuptools.build_meta"
 name = "adp-l5-services"
 version = "0.1.0"
 requires-python = ">=3.12"
-dependencies = ["httpx==0.28.1"]
+dependencies = ["httpx==0.28.1", "fastapi==0.136.3", "sqlalchemy[asyncio]==2.0.46"]
+
+[project.optional-dependencies]
+dev = ["aiosqlite==0.22.1", "pytest==9.0.3", "pytest-asyncio==1.4.0"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["../gateway", "../gateway/src"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
