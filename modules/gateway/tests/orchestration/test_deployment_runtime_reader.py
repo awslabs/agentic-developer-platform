@@ -447,50 +447,24 @@ def test_all_serving_replicas_are_owned_ready_at_digest_and_schema(cluster):
     cluster.kube.schema.assert_called_once_with(cluster.pod)
 
 
-def test_operations_release_requires_product_receipt_for_verified_gateway_target():
-    from src.orchestration.deployment_manifest import load_packaged_manifest
-    from src.orchestration.operations_runtime_evidence import require_product_release
-
-    entry = load_packaged_manifest().entry("adp-dev-gateway")
-    complete = artifact(
-        product_profile_enabled=True,
-        product_onboarding_enabled=False,
-        product_profile_schema_version="1.0",
-        migration_head="060_example",
-        cli_manifest_sha256="c" * 64,
-    )
-    require_product_release(entry, complete)
-    with pytest.raises(CycleBlockedError, match="product_release_incomplete"):
-        require_product_release(entry, artifact())
-    with pytest.raises(CycleBlockedError, match="product_release_incomplete"):
-        require_product_release(
-            entry,
-            artifact(
-                product_profile_enabled=True,
-                product_onboarding_enabled=True,
-                product_profile_schema_version="1.0",
-                migration_head="060_example",
-                cli_manifest_sha256="c" * 64,
-            ),
-        )
-
-
-def test_product_release_observes_cli_and_flags_on_ready_pods(cluster, pilot):
+@pytest.mark.parametrize("profile_enabled", [False, True])
+@pytest.mark.parametrize("onboarding_enabled", [False, True])
+def test_product_release_observes_cli_and_flags_on_ready_pods(cluster, pilot, profile_enabled, onboarding_enabled):
     release = artifact(
-        product_profile_enabled=True,
-        product_onboarding_enabled=False,
+        product_profile_enabled=profile_enabled,
+        product_onboarding_enabled=onboarding_enabled,
         product_profile_schema_version="1.0",
         migration_head="060_example",
         cli_manifest_sha256="c" * 64,
     )
     cluster.deployment["spec"]["template"]["spec"]["containers"][0]["env"] = [
-        {"name": "BG_PRODUCT_PROFILE_ENABLED", "value": "true"},
-        {"name": "BG_PRODUCT_ONBOARDING_ENABLED", "value": "false"},
+        {"name": "BG_PRODUCT_PROFILE_ENABLED", "value": str(profile_enabled).lower()},
+        {"name": "BG_PRODUCT_ONBOARDING_ENABLED", "value": str(onboarding_enabled).lower()},
     ]
     cluster.kube.schema.return_value = {
         "database_heads": ["060_example"],
-        "product_profile_enabled": "true",
-        "product_onboarding_enabled": "false",
+        "product_profile_enabled": str(profile_enabled).lower(),
+        "product_onboarding_enabled": str(onboarding_enabled).lower(),
         "cli_manifest_sha256": "c" * 64,
     }
     uids, head = gateway_product(cluster, release)
@@ -499,7 +473,7 @@ def test_product_release_observes_cli_and_flags_on_ready_pods(cluster, pilot):
     result = inspect(pilot, release)
     assert result.migration_head == release.migration_head
     assert result.cli_manifest_sha256 == release.cli_manifest_sha256
-    assert result.product_profile_enabled is True and result.product_onboarding_enabled is False
+    assert result.product_profile_enabled is profile_enabled and result.product_onboarding_enabled is onboarding_enabled
     assert pilot.kube.gateway.call_args.kwargs["product"] == release
 
 

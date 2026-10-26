@@ -27,12 +27,12 @@ healthy_policy_reservations = fixtures.healthy_policy_reservations
 policy_budget_initializers = fixtures.policy_budget_initializers
 
 
-async def arrange(session, monkeypatch, *, successor=False):
+async def arrange(session, monkeypatch, *, successor=False, criterion_ids=("AC-1", "AC-2")):
     children = []
 
     async def criteria(flow, _node, plan, _manifest, _provider):
         document = copy.deepcopy(plan.plan_document)
-        document["nodes"][-1]["criteria"] = ["AC-1", "AC-2"]
+        document["nodes"][-1]["criteria"] = list(criterion_ids)
         if successor:
             child = await fixtures._make_node(session, flow, node_ref="next-operation", state="pending", issue_ref="4197")
             await fixtures._make_usage(session, child)
@@ -88,7 +88,7 @@ async def arrange(session, monkeypatch, *, successor=False):
         workflow_run_attempt=1,
         source_revision=fixtures.SOURCE,
         workflow_revision=fixtures.DEFINITION,
-        criteria=[{"criterion_id": c, "job_id": 11, "evidence_ref": f"https://example.invalid/reports/{c}"} for c in ["AC-1", "AC-2"]],
+        criteria=[{"criterion_id": c, "job_id": 11, "evidence_ref": f"https://example.invalid/reports/{c}"} for c in criterion_ids],
         required_job_ids=[11, 12],
         release_evidence_ref="https://example.invalid/release",
         summary="Externally reviewed API cases and fixture cleanup passed.",
@@ -122,8 +122,9 @@ async def arrange(session, monkeypatch, *, successor=False):
     return fixture, execution, claim, report, request, actor, provider, run, jobs
 
 
-async def test_external_acceptance_retains_failed_attempt_and_provides_lineage(session, monkeypatch, governed_work_ownership):
-    fixture, execution, claim, report, request, actor, provider, _, _ = await arrange(session, monkeypatch)
+@pytest.mark.parametrize("criterion_ids", [("AC-1", "AC-2"), ()])
+async def test_external_acceptance_retains_failed_attempt_and_provides_lineage(session, monkeypatch, governed_work_ownership, criterion_ids):
+    fixture, execution, claim, report, request, actor, provider, _, _ = await arrange(session, monkeypatch, criterion_ids=criterion_ids)
     old_terminal = copy.deepcopy(report.terminal_receipt)
     preview = await completion.complete_external(session, flow_id=fixture.flow.id, actor=actor, request=request, provider=provider)
     assert fixture.node.state == "ready" and not preview["accepted"]
@@ -143,6 +144,14 @@ async def test_external_acceptance_retains_failed_attempt_and_provides_lineage(s
     repeated = await completion.complete_external(session, flow_id=fixture.flow.id, actor=actor, request=request, provider=provider, accept=True)
     assert repeated["created"] is False and repeated["decision_id"] == result["decision_id"]
     assert len(list(await session.scalars(select(OrchestrationDecision).where(OrchestrationDecision.kind == completion.KIND)))) == 1
+
+
+async def test_runtime_only_completion_still_requires_successful_jobs(session, monkeypatch, governed_work_ownership):
+    fixture, _, _, _, request, actor, provider, _, jobs = await arrange(session, monkeypatch, criterion_ids=())
+    jobs[0]["conclusion"] = "skipped"
+    with pytest.raises(completion.ExternalCompletionError, match="required_jobs_not_successful"):
+        await completion.complete_external(session, flow_id=fixture.flow.id, actor=actor, request=request, provider=provider)
+    assert fixture.node.state == "ready"
 
 
 @pytest.mark.parametrize("legacy", [False, True])

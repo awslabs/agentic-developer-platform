@@ -794,14 +794,15 @@ async def test_bound_repair_preserves_source_definition_and_scope(session, monke
 
 @pytest.mark.parametrize("context_transport", ["github", "s3"])
 @pytest.mark.parametrize(
-    ("repaired_push", "bound_release", "product_selected", "proof_selected"),
+    ("repaired_push", "bound_release", "product_selected", "proof_selected", "maintained_gateway"),
     [
-        (False, False, False, False),
-        (True, False, False, False),
-        (False, True, False, False),
-        (False, True, True, False),
-        (False, True, "browser", False),
-        (False, True, False, True),
+        (False, False, False, False, False),
+        (True, False, False, False, False),
+        (False, True, False, False, False),
+        (False, True, True, False, False),
+        (False, True, "browser", False, False),
+        (False, True, False, True, False),
+        (False, True, False, False, True),
     ],
 )
 async def test_no_pr_runtime_producer_reaches_evidence_conclusion(
@@ -812,6 +813,7 @@ async def test_no_pr_runtime_producer_reaches_evidence_conclusion(
     bound_release,
     product_selected,  # noqa: F811
     proof_selected,
+    maintained_gateway,
     context_transport,
 ):
     import hashlib
@@ -826,10 +828,10 @@ async def test_no_pr_runtime_producer_reaches_evidence_conclusion(
     from src.orchestration.review_cycle import CycleBlockedError
 
     monkeypatch.setenv("ADP_ENGINE_OPERATIONS_EXECUTOR", "true")
-    backend = product_selected is True or proof_selected
+    backend = product_selected is True or proof_selected or maintained_gateway
     component = "gateway-backend" if backend else "gateway-frontend"
     workflow_name = "gateway-deploy.yml" if backend else "gateway-frontend-deploy.yml" if product_selected else "deploy.yml"
-    target_name = "gateway" if backend else "frontend"
+    target_name = "adp-dev-gateway" if maintained_gateway else "gateway" if backend else "frontend"
     proof_phase = "stage.identity-proof" if proof_selected else "none"
     selected_cases = (
         "live_browser_create,live_browser_conflict_denial,live_browser_evidence"
@@ -1058,6 +1060,17 @@ async def test_no_pr_runtime_producer_reaches_evidence_conclusion(
         image_digest="sha256:" + "d" * 64 if backend else None,
         assets={} if backend else {"index.html": "f" * 64},
         produced_at=now,
+        **(
+            {
+                "product_profile_enabled": True,
+                "product_onboarding_enabled": True,
+                "product_profile_schema_version": "1.0",
+                "migration_head": "head",
+                "cli_manifest_sha256": "c" * 64,
+            }
+            if maintained_gateway
+            else {}
+        ),
     )
     runtime_component = RuntimeComponent(
         component=component,
@@ -1071,6 +1084,7 @@ async def test_no_pr_runtime_producer_reaches_evidence_conclusion(
         tick_digest="sha256:" + "d" * 64 if backend else None,
         migration_head="head" if backend else None,
         pod_uids=["serving-pod"] if backend else [],
+        **({"product_profile_enabled": True, "product_onboarding_enabled": True, "cli_manifest_sha256": "c" * 64} if maintained_gateway else {}),
     )
     targets = SimpleNamespace(
         resolve=AsyncMock(

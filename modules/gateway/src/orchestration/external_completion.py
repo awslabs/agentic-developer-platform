@@ -46,7 +46,7 @@ class ExternalCompletionRequest(BaseModel):
     workflow_run_attempt: int = Field(strict=True, gt=0)
     source_revision: str = Field(pattern=r"^[a-f0-9]{40}$")
     workflow_revision: str = Field(pattern=r"^[a-f0-9]{40}$")
-    criteria: list[CriterionEvidence] = Field(min_length=1, max_length=100)
+    criteria: list[CriterionEvidence] = Field(max_length=100)
     required_job_ids: list[int] = Field(min_length=1, max_length=100)
     release_evidence_ref: str = Field(min_length=1, max_length=2048)
     summary: str = Field(min_length=20, max_length=4000)

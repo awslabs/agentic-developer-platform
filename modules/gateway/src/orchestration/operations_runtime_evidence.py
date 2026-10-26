@@ -31,18 +31,6 @@ from .product_case_selection import PRODUCT_CASE_BINDINGS
 from .review_cycle_dispatch import ReviewCycleServices
 
 
-def require_product_release(entry, artifact):
-    if entry.entry_id == "adp-dev-gateway":
-        require(
-            artifact.product_profile_schema_version == "1.0"
-            and artifact.product_profile_enabled is not None
-            and artifact.product_onboarding_enabled is False
-            and artifact.migration_head is not None
-            and artifact.cli_manifest_sha256 is not None,
-            "operations_product_release_incomplete",
-        )
-
-
 async def _verify_operations_runtime(
     factory,
     *,
@@ -324,7 +312,6 @@ async def _verify_operations_runtime(
             verified = first
         else:
             artifact, digest, reference = await provider.release(binding, run, components[0])
-            require_product_release(approved_entry, artifact)
 
             def inspect(scoped, description, namespace):
                 return runtime.inspect(
