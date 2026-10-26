@@ -302,6 +302,54 @@ def test_new_process_recovers_persisted_intent_and_membership(tmp_path):
     assert recovered.state.read(recovered.state.lock_key)[0] == {"run_id": None}
 
 
+def test_suite_cleanup_retains_real_retirement_membership_and_released_lock(tmp_path):
+    from tests.e2e.new_ui.product_suite_cleanup import retain_cleanup
+
+    api, s3 = API(), S3()
+    selected = provider(api, s3, namespace="pass-1-issue-8252")
+    with selected.fixture("conflict", collector(tmp_path / "records").records["live_browser_conflict_denial"]):
+        selected.membership.revoke(selected.state)
+    receipt = selected.recover()
+    environment = {"GITHUB_RUN_ID": "42", "GITHUB_RUN_ATTEMPT": "1",
+                   "PRODUCT_EXPECTED_REVISION": SOURCE, "PRODUCT_SUITE_ID": "pass-1-issue-8252"}
+    path = Path(retain_cleanup(receipt, tmp_path, environment))
+    retained = json.loads(path.read_text())
+    assert retained["cases"]["conflict"]["owned_absent"] is True
+    assert retained["memberships"]["owner"]["observed"] == api.member()
+    assert retained["ownership_lock"]["version"] == selected.state.read(selected.state.lock_key)[1]
+    assert path.stat().st_mode & 0o777 == 0o600
+    with pytest.raises(FileExistsError):
+        retain_cleanup(receipt, tmp_path, environment)
+    for changes in ({"PRODUCT_SUITE_ID": "pass-2-issue-8252"}, {"GITHUB_RUN_ATTEMPT": "2"}):
+        with pytest.raises(ValueError, match="original workflow"):
+            retain_cleanup(receipt, tmp_path, {**environment, **changes})
+
+
+def test_suite_cleanup_refuses_external_membership_changes_even_without_revoke():
+    api, s3 = API(), S3()
+    selected = provider(api, s3)
+    api.external_change = True
+    with pytest.raises(ValueError, match="membership differs"):
+        selected.recover()
+    assert selected.state.read(selected.state.lock_key)[0]["run_id"] == BINDING["run_id"]
+
+
+def test_suite_cleanup_refuses_an_unobserved_lock_release(monkeypatch):
+    selected = state(S3())
+    selected.claim()
+    read = selected.read
+
+    def stale_lock(key):
+        value, version = read(key)
+        if key == selected.lock_key and value == {"run_id": None}:
+            return selected.lease, "old-version"
+        return value, version
+
+    monkeypatch.setattr(selected, "read", stale_lock)
+    with pytest.raises(RuntimeError, match="lock release was not independently"):
+        selected.release()
+
+
 def test_failed_persistence_aborts_browser_dispatch(tmp_path):
     api, s3 = API(), S3()
     selected = provider(api, s3)
@@ -528,7 +576,7 @@ def builder(tmp_path, monkeypatch):
         artifact = kwargs["artifact"]
         values = {"migration_head": "profile-head", "image_digest": artifact.image_digest,
                   "cli_manifest_sha256": "f" * 64, "product_profile_enabled": True,
-                  "product_onboarding_enabled": False}
+                  "product_onboarding_enabled": artifact.product_onboarding_enabled}
         return SimpleNamespace(**values, model_dump=lambda **kwargs: values)
 
     monkeypatch.setattr(boto3, "Session", lambda **kwargs: SimpleNamespace(
@@ -554,6 +602,88 @@ def test_production_builder_binds_verified_releases_and_authenticated_fixture(bu
     assert any(event[0] == "assets" for event in calls)
     assert selected.state.document["binding"]["retirement_role"] == config["retirement_role"]
     selected.recover()
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_product_only_builder_accepts_shared_release_admission(builder, enabled):
+    module, environment, config, _, backend, api, _, _ = builder
+    backend["product_onboarding_enabled"] = enabled
+    selected = module.build_provider(environment, config["base_url"], api, {"access_token": "control"})
+    assert selected.evidence_context["deployment"]["observed"]["product_onboarding_enabled"] is enabled
+    selected.recover()
+
+
+@pytest.mark.parametrize("required", [True, False])
+def test_explicit_admission_requirement_rejects_other_release_before_claim(builder, required):
+    module, environment, config, _, backend, api, s3, _ = builder
+    backend["product_onboarding_enabled"] = not required
+    with pytest.raises(ValueError, match="product_onboarding_enabled"):
+        module.build_provider(environment, config["base_url"], api, {"access_token": "control"},
+                              onboarding_enabled=required)
+    assert s3.writes == [] and api.events == []
+
+
+def test_product_only_builder_still_rejects_runtime_admission_drift(builder, monkeypatch):
+    from src.orchestration.deployment_runtime_reader import PilotRuntimeReader
+
+    module, environment, config, _, backend, api, s3, _ = builder
+    original = PilotRuntimeReader.inspect
+
+    def inspect(*args, **kwargs):
+        result = original(*args, **kwargs)
+        result.product_onboarding_enabled = not backend["product_onboarding_enabled"]
+        return result
+
+    monkeypatch.setattr(PilotRuntimeReader, "inspect", inspect)
+    with pytest.raises(ValueError, match="Observed onboarding admission differs"):
+        module.build_provider(environment, config["base_url"], api, {"access_token": "control"})
+    assert s3.writes == [] and api.events == []
+
+
+@pytest.mark.parametrize("failure", [None, "install", "suite"])
+def test_resume_suite_installs_verified_cli_and_restores_owned_state(monkeypatch, failure):
+    from tests.e2e.new_ui import conftest, product_fixture_provider
+    from tests.e2e.product_onboarding import product_v04_cli
+
+    events, scratch = [], []
+    provider = SimpleNamespace(evidence_context={"identities": {"cli_checksum": "a" * 64}},
+                               recover=lambda: events.append("recovered"))
+    context = SimpleNamespace(request=object(), close=lambda: events.append("closed"))
+    browser = SimpleNamespace(new_context=lambda **kwargs: context)
+    monkeypatch.setattr(product_fixture_provider, "build_provider", lambda *args, **kwargs: provider)
+    monkeypatch.setenv("PRODUCT_RESUME_CLI_PATH", "previous-cli")
+    monkeypatch.delenv("PRODUCT_RESUME_CLI_HASHES", raising=False)
+
+    def install(selected, evidence, directory):
+        assert selected is provider and evidence.context is provider.evidence_context
+        scratch.append(directory)
+        if failure == "install":
+            raise RuntimeError("served CLI mismatch")
+        binary = directory / "bin" / "adp"
+        binary.parent.mkdir()
+        binary.write_text("fixture CLI")
+        events.append("installed")
+        return binary, {"adp": "b" * 64}
+
+    monkeypatch.setattr(product_v04_cli, "install_served_cli", install)
+    fixture = conftest.product_resume_provider.__wrapped__(browser, {}, "https://workspace.example")
+    if failure == "install":
+        with pytest.raises(RuntimeError, match="served CLI mismatch"):
+            next(fixture)
+    else:
+        assert next(fixture) is provider
+        assert Path(os.environ["PRODUCT_RESUME_CLI_PATH"]).is_file()
+        assert json.loads(os.environ["PRODUCT_RESUME_CLI_HASHES"]) == {"adp": "b" * 64}
+        if failure == "suite":
+            with pytest.raises(RuntimeError, match="live assertion failed"):
+                fixture.throw(RuntimeError("live assertion failed"))
+        else:
+            with pytest.raises(StopIteration):
+                next(fixture)
+    assert events[-2:] == ["recovered", "closed"]
+    assert os.environ["PRODUCT_RESUME_CLI_PATH"] == "previous-cli"
+    assert "PRODUCT_RESUME_CLI_HASHES" not in os.environ
+    assert scratch and not scratch[0].exists()
 
 
 @pytest.mark.parametrize("inputs", [None, [], [{"selection": "untrusted"}]])
@@ -938,6 +1068,58 @@ def test_b03_recovery_uses_pinned_editor_without_fresh_source_inputs(builder, mo
     assert resumed.recover and resumed.scope_inputs is None
     assert resumed.binding["editor_id"] == "editor" and config == original
     assert not s3.writes and not api.events and not api.products
+
+
+@pytest.mark.parametrize("recovery", [False, True])
+def test_shared_onboarding_inherits_connected_fixture_membership(builder, monkeypatch, recovery):
+    module, environment, config, _, backend, api, s3, _ = builder
+    backend["product_onboarding_enabled"] = True
+    config.update(scope_fixture_mode="connected_scope", scope_editor={
+        "actor_id": "editor", "subject": "editor-sub", "team_id": "owned-team"})
+    config["credentials"]["owner"]["username"] = "eval-regression-owner"
+    config["credentials"]["editor"] = dict(config["credentials"]["owner"], username="eval-regression-editor")
+    if not recovery:
+        config["scope_inputs"] = [
+            {"selection": {"kind": "repository", "provider": "github",
+                           "connection_ref": {"kind": "github_installation", "id": "11"},
+                           "namespace": "example-org", "native_id": str(index + 10)},
+             "record_revision": "b" * 40, "release_target_date": f"202{index + 7}-12-01"}
+            for index in range(2)
+        ]
+    original = deepcopy(config)
+    monkeypatch.setattr(module, "BrowserFixtureProvider", lambda *args, **kwargs: SimpleNamespace(
+        binding=kwargs["state"].binding, recovering=kwargs["recover"],
+    ))
+    selected = module.build_provider(
+        environment, config["base_url"], api, {"access_token": "control"},
+        onboarding_enabled=True, recovery_run_id="product-42-1" if recovery else None,
+    )
+    assert selected.binding["scope_fixture_mode"] == "connected_scope"
+    assert selected.binding["editor_id"] == "editor"
+    assert selected.binding["editor_team_id"] == "owned-team"
+    assert selected.recovering is recovery
+    assert selected.scope_inputs == (None if recovery else config["scope_inputs"])
+    assert config == original and not s3.writes and not api.products
+
+
+def test_shared_connected_fixture_rejects_ordinary_login_before_claim(builder):
+    module, environment, config, _, backend, api, s3, calls = builder
+    backend["product_onboarding_enabled"] = True
+    config.update(scope_fixture_mode="connected_scope", scope_editor={
+        "actor_id": "editor", "subject": "editor-sub", "team_id": "owned-team"})
+    config["credentials"]["editor"] = dict(config["credentials"]["owner"], username="eval-regression-editor")
+    config["scope_inputs"] = [
+        {"selection": {"kind": "repository", "provider": "github",
+                       "connection_ref": {"kind": "github_installation", "id": "11"},
+                       "namespace": "example-org", "native_id": str(index + 10)},
+         "record_revision": "b" * 40, "release_target_date": f"202{index + 7}-12-01"}
+        for index in range(2)
+    ]
+    with pytest.raises(ValueError, match="dedicated ordinary fixture logins"):
+        module.build_provider(environment, config["base_url"], api, {"access_token": "control"},
+                              onboarding_enabled=True)
+    assert not s3.writes and not api.events and not api.products
+    assert not [event for event in calls if event[0] == "assume"]
 
 
 def test_a_configuration_missing_its_origin_is_refused_as_configuration(builder):

@@ -104,7 +104,11 @@ class BrowserRunState:
             raise ValueError("catalog fixture cleanup must finish before browser state release")
         if self.document.get("scope", {}).get("cleanup_pending"):
             raise ValueError("scope fixture cleanup must finish before browser state release")
-        self.put(self.lock_key, {"run_id": None}, self.lock_version)
+        released_version = self.put(self.lock_key, {"run_id": None}, self.lock_version)
+        observed, version = self.read(self.lock_key)
+        if observed != {"run_id": None} or version != released_version:
+            raise RuntimeError("browser fixture lock release was not independently observed")
+        return {"released": True, "version": version}
 
 
 class FixtureStore:

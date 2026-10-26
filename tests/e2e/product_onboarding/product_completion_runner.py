@@ -7,6 +7,15 @@ from tests.e2e.product_onboarding.product_completion_inventory import CASES, DEF
 ISSUES = (8250, 8252, 8256, 8258, 8261, 8264, 8267, 8268, 8273, 8276)
 
 
+def suite_namespace(suite, prefix=None):
+    import re
+
+    name = f"{prefix}-{suite}" if prefix else suite
+    if not re.fullmatch(r"[a-z][a-z0-9-]{0,39}", name):
+        raise ValueError("Regression suite needs a bounded fixture namespace")
+    return name
+
+
 def required_cases(inventory=CASES):
     if set(inventory) != set(ISSUES):
         raise ValueError(
@@ -60,6 +69,7 @@ def _pytest_results(
     environment_overrides=None,
 ):
     import hashlib
+    import json
     import os
     import subprocess
     import sys
@@ -82,6 +92,11 @@ def _pytest_results(
         )
         if report.exists() or report.is_symlink():
             raise ValueError("Attempt evidence already has a selected case report")
+        if evidence_dir is not None and any(
+            path.exists() or path.is_symlink()
+            for path in (report.with_suffix(suffix) for suffix in (".stdout.txt", ".stderr.txt", ".execution.json"))
+        ):
+            raise FileExistsError("Attempt evidence already has selected execution diagnostics")
         root = Path(__file__).resolve().parents[3]
         selected = (
             tuple(
@@ -114,14 +129,41 @@ def _pytest_results(
                 "E2E_SCREENSHOT_DIR": str(screenshots),
                 **(environment_overrides or {}),
             }
-        completed = execute(
-            command,
-            cwd=working_directory or root,
-            text=True,
-            capture_output=True,
-            timeout=3600,
-            **options,
-        )
+        def retain_diagnostics(stdout, stderr, *, returncode=None, timed_out=False):
+            if evidence_dir is None:
+                return
+            files = {}
+            for name, value in (("stdout", stdout), ("stderr", stderr)):
+                content = value if isinstance(value, bytes) else (value or "").encode()
+                path = report.with_suffix("." + name + ".txt")
+                descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+                with os.fdopen(descriptor, "wb") as output:
+                    output.write(content[:1024 * 1024])
+                files[name] = {"path": path.name, "bytes": min(len(content), 1024 * 1024),
+                               "truncated": len(content) > 1024 * 1024}
+            path = report.with_suffix(".execution.json")
+            descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+            with os.fdopen(descriptor, "w") as output:
+                json.dump({"command": command, "returncode": returncode, "timed_out": timed_out,
+                           "outputs": files}, output, sort_keys=True)
+
+        try:
+            completed = execute(
+                command,
+                cwd=working_directory or root,
+                text=True,
+                capture_output=True,
+                timeout=3600,
+                **options,
+            )
+        except subprocess.TimeoutExpired as error:
+            retain_diagnostics(error.stdout, error.stderr, timed_out=True)
+            if report.is_file() and not report.is_symlink() and report.stat().st_uid == os.getuid():
+                report.chmod(0o600)
+            raise ValueError("Selected live case timed out; retained private execution diagnostics") from None
+        retain_diagnostics(completed.stdout, completed.stderr, returncode=completed.returncode)
+        if report.is_file() and not report.is_symlink() and report.stat().st_uid == os.getuid():
+            report.chmod(0o600)
         if (
             completed.returncode != 0
             or not report.is_file()
@@ -130,7 +172,7 @@ def _pytest_results(
             or report.stat().st_size > 1024 * 1024
         ):
             raise ValueError(
-                "Selected live case failed or produced no bounded test report"
+                "Selected live case failed or produced no bounded test report; inspect private execution diagnostics"
             )
         report.chmod(0o600)
         try:
@@ -185,6 +227,9 @@ def _pytest_results(
                     report_sha256=hashlib.sha256(report.read_bytes()).hexdigest(),
                     command=command,
                 )
+            if working_directory is not None:
+                result["suite_id"] = (environment_overrides or {}).get("PRODUCT_SUITE_ID")
+                result["cleanup_path"] = str(Path(working_directory) / "test-results" / "product-suite-cleanup.json")
             results.append(result)
         if len(matched) != tests:
             raise ValueError("Selected live case was skipped, failed or not run")
@@ -204,7 +249,8 @@ def _cli_result(selector, cli_case):
     return result
 
 
-def run_case(spec, *, cli_case=None, execute=None, evidence_dir=None):
+def run_case(spec, *, cli_case=None, execute=None, evidence_dir=None, suite_id=None):
+    import hashlib
     import os
     import stat
     from pathlib import Path
@@ -230,13 +276,19 @@ def run_case(spec, *, cli_case=None, execute=None, evidence_dir=None):
         if selector.startswith("case:"):
             results.append(_cli_result(selector, cli_case))
             continue
-        results.extend(
-            _pytest_results((selector,), execute=execute, evidence_dir=evidence_dir)
-        )
+        options = {}
+        if suite_id is not None:
+            digest = hashlib.sha256(selector.encode()).hexdigest()[:8]
+            work = destination / ("selected-" + digest)
+            work.mkdir(mode=0o700)
+            options = {"working_directory": work, "environment_overrides": {
+                "PRODUCT_B03_MODE": "false", "PRODUCT_SUITE_ID": suite_namespace(digest, suite_id),
+            }}
+        results.extend(_pytest_results((selector,), execute=execute, evidence_dir=evidence_dir, **options))
     return results
 
 
-def run_scope_suite(cases, *, evidence_root, cli_case, execute):
+def run_scope_suite(cases, *, evidence_root, cli_case, execute, namespace_prefix=None):
     from tests.e2e.product_onboarding.product_v04_evidence import SURFACE_SELECTORS
 
     scope_ids = tuple(f"issue-8250-ac-{number:02}" for number in (1, 2, 3))
@@ -265,14 +317,17 @@ def run_scope_suite(cases, *, evidence_root, cli_case, execute):
         execute=execute,
         evidence_dir=directory,
         working_directory=evidence_root,
-        environment_overrides={"PRODUCT_SUITE_ID": "issue-8250"},
+        environment_overrides={"PRODUCT_SUITE_ID": suite_namespace("issue-8250", namespace_prefix),
+                               "PRODUCT_B03_MODE": "true"},
     )
     results = {}
     for index, check_id in enumerate(scope_ids):
         if index:
             (evidence_root / check_id).mkdir(mode=0o700)
         results[check_id] = browser[index * 2 : index * 2 + 2] + [
-            _cli_result(cases[check_id].producers[-1], cli_case)
+            {**_cli_result(cases[check_id].producers[-1], cli_case),
+             "suite_id": suite_namespace("issue-8250", namespace_prefix),
+             "cleanup_path": str(evidence_root / "test-results" / "product-suite-cleanup.json")}
         ]
     return results
 
@@ -362,7 +417,7 @@ def verify_fixture_providers(cases, *, available=None):
                     )
 
 
-def run_shared_browser_suite(cases, issue, *, evidence_root, execute):
+def run_shared_browser_suite(cases, issue, *, evidence_root, execute, namespace_prefix=None):
     check_ids, selectors = shared_browser_selection(cases, issue)
     attempt = evidence_root / f"issue-{issue}-browser"
     attempt.mkdir(mode=0o700)
@@ -375,7 +430,7 @@ def run_shared_browser_suite(cases, issue, *, evidence_root, execute):
         evidence_dir=directory,
         working_directory=attempt,
         environment_overrides={"PRODUCT_B03_MODE": "false",
-                               "PRODUCT_SUITE_ID": f"issue-{issue}"},
+                               "PRODUCT_SUITE_ID": suite_namespace(f"issue-{issue}", namespace_prefix)},
     )
     results = {}
     offset = 0
@@ -399,7 +454,7 @@ def catalog_selection(cases):
     return check_ids, selectors
 
 
-def run_catalog_suite(cases, *, evidence_root, execute):
+def run_catalog_suite(cases, *, evidence_root, execute, namespace_prefix=None):
     check_ids, selectors = catalog_selection(cases)
     attempt = evidence_root / "issue-8273-catalog"
     attempt.mkdir(mode=0o700)
@@ -408,7 +463,8 @@ def run_catalog_suite(cases, *, evidence_root, execute):
     directory.mkdir(mode=0o700)
     observations = _pytest_results(
         selectors, execute=execute, evidence_dir=directory,
-        working_directory=attempt, environment_overrides={"PRODUCT_B03_MODE": "false"},
+        working_directory=attempt, environment_overrides={"PRODUCT_B03_MODE": "false",
+            "PRODUCT_SUITE_ID": suite_namespace("issue-8273", namespace_prefix)},
     )
     results = {}
     offset = 0
@@ -421,7 +477,7 @@ def run_catalog_suite(cases, *, evidence_root, execute):
     return results
 
 
-def run_inventory(evidence_root, *, inventory=CASES, cli_case=None, execute=None):
+def run_inventory(evidence_root, *, inventory=CASES, cli_case=None, execute=None, namespace_prefix=None):
     import os
     import stat
     from pathlib import Path
@@ -463,13 +519,13 @@ def run_inventory(evidence_root, *, inventory=CASES, cli_case=None, execute=None
     for check_id, spec in cases.items():
         if check_id in catalog_ids:
             if check_id == "issue-8273-ac-01":
-                results.update(run_catalog_suite(cases, evidence_root=root, execute=execute))
+                results.update(run_catalog_suite(cases, evidence_root=root, execute=execute, namespace_prefix=namespace_prefix))
             continue
         if check_id in scope_ids:
             if check_id == "issue-8250-ac-01":
                 results.update(
                     run_scope_suite(
-                        cases, evidence_root=root, cli_case=cli_case, execute=execute
+                        cases, evidence_root=root, cli_case=cli_case, execute=execute, namespace_prefix=namespace_prefix
                     )
                 )
             continue
@@ -478,13 +534,14 @@ def run_inventory(evidence_root, *, inventory=CASES, cli_case=None, execute=None
                 issue = int(check_id.split("-")[1])
                 results.update(
                     run_shared_browser_suite(
-                        cases, issue, evidence_root=root, execute=execute
+                        cases, issue, evidence_root=root, execute=execute, namespace_prefix=namespace_prefix
                     )
                 )
             continue
         directory = root / check_id
         directory.mkdir(mode=0o700)
         results[check_id] = run_case(
-            spec, cli_case=cli_case, execute=execute, evidence_dir=directory
+            spec, cli_case=cli_case, execute=execute, evidence_dir=directory,
+            suite_id=suite_namespace(check_id, namespace_prefix),
         )
     return results

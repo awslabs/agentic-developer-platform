@@ -176,6 +176,59 @@ def test_cli_case_requires_owned_evaluator_and_evidence():
     )
 
 
+@pytest.mark.parametrize("timeout", [False, True])
+def test_failed_live_command_retains_private_diagnostics_and_partial_report(tmp_path, timeout):
+    import json
+    from subprocess import CompletedProcess, TimeoutExpired
+    from tests.e2e.product_onboarding.product_completion_runner import run_case
+
+    tmp_path.chmod(0o700)
+    spec = complete_inventory()[8268]["AC-02"]
+
+    def execute(command, **kwargs):
+        report = Path(next(arg.split("=", 1)[1] for arg in command if arg.startswith("--junitxml=")))
+        report.write_text("partial failed report")
+        report.chmod(0o644)
+        if timeout:
+            raise TimeoutExpired(command, 3600, output=b"fixture setup reached", stderr=b"provider timed out")
+        return CompletedProcess(command, 1, "fixture setup reached", "provider refused access")
+
+    with pytest.raises(ValueError, match="private execution diagnostics"):
+        run_case(spec, execute=execute, evidence_dir=tmp_path)
+    metadata = json.loads(next(tmp_path.glob("*.execution.json")).read_text())
+    assert metadata["timed_out"] is timeout
+    assert metadata["returncode"] == (None if timeout else 1)
+    assert spec.producers[0] in metadata["command"]
+    assert (tmp_path / metadata["outputs"]["stdout"]["path"]).read_text() == "fixture setup reached"
+    assert (tmp_path / metadata["outputs"]["stderr"]["path"]).read_text().startswith("provider ")
+    assert next(tmp_path.glob("*.xml")).read_text() == "partial failed report"
+    assert all(path.stat().st_mode & 0o777 == 0o600 for path in tmp_path.iterdir())
+
+
+def test_failed_command_output_is_bounded_and_existing_diagnostics_are_preserved(tmp_path):
+    import json
+    from subprocess import CompletedProcess
+    from tests.e2e.product_onboarding.product_completion_runner import run_case
+
+    tmp_path.chmod(0o700)
+    spec = complete_inventory()[8268]["AC-02"]
+    calls = []
+    def execute(command, **kwargs):
+        calls.append(command)
+        return CompletedProcess(command, 1, "x" * (1024 * 1024 + 10), "failure")
+
+    with pytest.raises(ValueError, match="private execution diagnostics"):
+        run_case(spec, execute=execute, evidence_dir=tmp_path)
+    metadata = json.loads(next(tmp_path.glob("*.execution.json")).read_text())
+    assert metadata["outputs"]["stdout"]["truncated"] is True
+    assert next(tmp_path.glob("*.stdout.txt")).stat().st_size == 1024 * 1024
+    before = {path: path.read_bytes() for path in tmp_path.iterdir()}
+    with pytest.raises(FileExistsError):
+        run_case(spec, execute=execute, evidence_dir=tmp_path)
+    assert {path: path.read_bytes() for path in tmp_path.iterdir()} == before
+    assert len(calls) == 1
+
+
 def test_cli_receipt_for_another_case_cannot_pass_the_requested_selector():
     from tests.e2e.product_onboarding.product_completion_runner import run_case
 

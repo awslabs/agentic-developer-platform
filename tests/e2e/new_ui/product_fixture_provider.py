@@ -280,8 +280,19 @@ class BrowserFixtureProvider:
             self.editor_membership.restore(self.state)
         self.membership.restore(self.state)
         receipts = {case: self.cleanup(case, self.request) for case in self.state.document["cases"]}
-        self.state.release()
-        return {"run_id": self.run_id, "suite_id": self.state.namespace, "cases": receipts}
+        memberships = {}
+        for label, membership in (("owner", self.membership), ("editor", self.editor_membership)):
+            if membership is None:
+                continue
+            observed = membership.baseline()
+            baseline = self.state.document[membership.baseline_key]
+            if Membership.shape(observed) != Membership.shape(baseline):
+                raise RuntimeError("fixture membership baseline was not independently restored")
+            memberships[label] = {"baseline": baseline, "observed": observed}
+        lock = self.state.release()
+        return {"run_id": self.run_id, "suite_id": self.state.namespace,
+                "source_revision": self.binding["source_revision"], "cases": receipts,
+                "memberships": memberships, "ownership_lock": lock}
 
 
 PAIRING_IDENTITY = (
@@ -313,7 +324,7 @@ def pairing_differences(artifact, expected):
     return differences
 
 
-def deployment_context(selection, frontend, config, session, request, base_url, directory, *, onboarding_enabled=False):
+def deployment_context(selection, frontend, config, session, request, base_url, directory, *, onboarding_enabled=None):
     from src.orchestration.deployment_runtime_contract import ReleaseArtifact
     from src.orchestration.deployment_runtime_reader import (
         KubernetesRuntime,
@@ -349,7 +360,15 @@ def deployment_context(selection, frontend, config, session, request, base_url, 
                 "region": selection["region"], "run_id": selected["run_id"], "run_attempt": selected["attempt"],
                 "workflow_revision": selected["workflow_revision"], "repository_id": selection["repository_id"],
                 "workflow_path": ".github/workflows/gateway-deploy.yml", "product_profile_enabled": True,
-                "product_onboarding_enabled": onboarding_enabled, "product_profile_schema_version": "1.0"}
+                "product_profile_schema_version": "1.0"}
+    # Product lifecycle/scope checks work with either admission setting. An
+    # onboarding suite explicitly requires True; an off-state suite may require
+    # False. In every case, the independently observed flag must match the signed
+    # release below. Absence of a requirement is not an off-state requirement.
+    if onboarding_enabled is not None:
+        if type(onboarding_enabled) is not bool:
+            raise ValueError("Onboarding admission requirement must be a boolean")
+        expected["product_onboarding_enabled"] = onboarding_enabled
     differences = pairing_differences(artifact, expected)
     if differences:
         raise ValueError(
@@ -366,7 +385,7 @@ def deployment_context(selection, frontend, config, session, request, base_url, 
     reader = PilotRuntimeReader(kubernetes=partial(KubernetesRuntime, proof_invoke_url=config["internal_invoke_url"]))
     observed = reader.inspect(session, description, namespace, artifact=artifact, artifact_hash=digest,
                               evidence_ref=reference, environment=selection["environment"])
-    if observed.product_onboarding_enabled is not onboarding_enabled:
+    if observed.product_onboarding_enabled is not artifact.product_onboarding_enabled:
         raise ValueError("Observed onboarding admission differs from the selected release")
     check_served_assets(request, base_url, frontend, source)
     directory.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -388,7 +407,7 @@ def deployment_context(selection, frontend, config, session, request, base_url, 
                     "cli_checksum": observed.cli_manifest_sha256, "artifact_ref": reference}}
 
 
-def build_provider(environment, base_url, request, control, *, recovery_run_id=None, onboarding_enabled=False, scope_editor_enabled=False):
+def build_provider(environment, base_url, request, control, *, recovery_run_id=None, onboarding_enabled=None, scope_editor_enabled=False):
     import boto3
 
     selection = selection_from_environment(environment)
@@ -397,6 +416,12 @@ def build_provider(environment, base_url, request, control, *, recovery_run_id=N
                                          ssm=session.client("ssm"), cloudfront=session.client("cloudfront"))
     config = read_configuration(session.client("secretsmanager"), selection["environment"],
                                 scope_editor_enabled=scope_editor_enabled and not recovery_run_id)
+    # A connected evaluation workspace keeps both dedicated actors on its
+    # protected team, including for onboarding and recovery suites. Carry that
+    # identity contract from configuration even when this suite does not create
+    # multiple delivery scopes; otherwise its owner is checked against the
+    # unrelated isolated-workspace membership baseline.
+    scope_editor_enabled = scope_editor_enabled or config.get("scope_fixture_mode") == "connected_scope"
     run_id = recovery_run_id or f"product-{environment['GITHUB_RUN_ID']}-{environment['GITHUB_RUN_ATTEMPT']}"
     if scope_editor_enabled and not recovery_run_id:
         preflight_b03(config, base_url=base_url, environment=environment)
