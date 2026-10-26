@@ -259,6 +259,33 @@ def workspace_mount_command(volume_id):
     )
 
 
+SSH_HOST_KEY_STORE = f"{WORKSPACE_HOME}/.adp-ssh-host-keys"
+
+
+def ssh_host_key_command():
+    """Keep one SSH host identity per box across generations.
+
+    Every Replace launches a new instance with freshly generated host keys, so the owner's next
+    `adp devbox ssh` met OpenSSH's "HOST KEY HAS CHANGED" warning (dev 2026-10-26) — the warning the
+    setup text tells them never to bypass, and the fingerprint an operator is supposed to publish could
+    never be stable. The keys live root-only on the retained workspace disk: a generation that finds
+    them installs them (owner root:ssh_keys 0640, SELinux label restored) and restarts sshd only when
+    something changed; the first generation stores the keys it generated. Runs after the mount, prints
+    nothing and never fails the readiness chain.
+    """
+    store = SSH_HOST_KEY_STORE
+    return (
+        f"{{ install -d -m 0700 -o root -g root {store}"
+        f" && if ls {store}/ssh_host_*_key >/dev/null 2>&1; then changed=0;"
+        f" for key in {store}/ssh_host_*_key; do name=$(basename \"$key\");"
+        f" cmp -s \"$key\" /etc/ssh/$name || {{ cp -f \"$key\" \"$key.pub\" /etc/ssh/ && changed=1; }}; done;"
+        f" chown root:ssh_keys /etc/ssh/ssh_host_*_key && chmod 0640 /etc/ssh/ssh_host_*_key && chmod 0644 /etc/ssh/ssh_host_*_key.pub;"
+        f" command -v restorecon >/dev/null 2>&1 && restorecon -F /etc/ssh/ssh_host_*;"
+        f" [ \"$changed\" = 0 ] || systemctl restart sshd;"
+        f" else cp -p /etc/ssh/ssh_host_*_key /etc/ssh/ssh_host_*_key.pub {store}/; fi; }} >/dev/null 2>&1 || true"
+    )
+
+
 def crew_key_command():
     code = (
         "import os,stat,subprocess,sys; from pathlib import Path; "
@@ -807,7 +834,7 @@ async def reconcile_host_readiness(session_factory, ec2, ssm, store, instance_id
             DevBoxResource.box_id == box.id, DevBoxResource.resource_kind == "workspace_disk",
             DevBoxResource.retention_state == "retained",
         ).order_by(DevBoxResource.machine_generation.desc()).limit(1))
-        mount = f"{workspace_mount_command(workspace)} && " if workspace else ""
+        mount = f"{workspace_mount_command(workspace)} && {ssh_host_key_command()} && " if workspace else ""
         command_text = (
             f"{mount}{host_profile_command(pins)}"
             f" && (test -e /run/adp/crew-ready || {bootstrap})"

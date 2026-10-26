@@ -259,21 +259,30 @@ def write_host(box):
         else:
             previous = ""
         begin, end = marker + " begin", marker + " end"
-        remaining = previous
-        if begin in previous:
-            if previous.count(begin) != 1 or previous.count(end) != 1:
+        # A box released and provisioned again under the same name leaves this CLI's own entry for the old
+        # box behind (dev 2026-10-26: `ssh-config` then refused the alias as "already exists"). Entries this
+        # CLI wrote are recognised by their markers and replaced; any other entry with the alias is the
+        # user's own and is never touched.
+        base = previous
+        for stale in list(re.finditer(r"# ADP Dev Box [0-9a-f]{20} begin\n.*?# ADP Dev Box [0-9a-f]{20} end\n?", previous, flags=re.S)):
+            block = stale.group(0)
+            if not block.startswith(begin) and re.search(rf"(?im)^\s*Host\s+{re.escape(alias)}(?:\s|$)", block):
+                base = base.replace(block, "", 1)
+        remaining = base
+        if begin in base:
+            if base.count(begin) != 1 or base.count(end) != 1:
                 raise common.CliError("Dev Box SSH entry is malformed; inspect config.", "unsafe_file", 2)
-            start = previous.index(begin)
-            stop = previous.index(end, start) + len(end)
-            remaining = previous[:start] + previous[stop:]
+            start = base.index(begin)
+            stop = base.index(end, start) + len(end)
+            remaining = base[:start] + base[stop:]
         if re.search(rf"(?im)^\s*Host\s+{re.escape(alias)}(?:\s|$)", remaining):
             raise common.CliError("SSH host alias already exists; inspect config.", "unsafe_file", 2)
-        if begin in previous:
-            updated = previous[:start] + entry.rstrip("\n") + previous[stop:]
+        if begin in base:
+            updated = base[:start] + entry.rstrip("\n") + base[stop:]
         else:
-            first_host = re.search(r"(?im)^(?:Host|Match)\s", previous)
-            boundary = first_host.start() if first_host else len(previous)
-            updated = previous[:boundary].rstrip("\n") + ("\n\n" if boundary else "") + entry + previous[boundary:]
+            first_host = re.search(r"(?im)^(?:Host|Match)\s", base)
+            boundary = first_host.start() if first_host else len(base)
+            updated = base[:boundary].rstrip("\n") + ("\n\n" if boundary else "") + entry + base[boundary:]
         if updated != previous:
             descriptor, temporary = tempfile.mkstemp(prefix=".adp-devbox-", dir=directory)
             try:

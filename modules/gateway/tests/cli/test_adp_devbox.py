@@ -193,6 +193,31 @@ def test_ssh_config_does_not_replace_an_existing_alias_or_follow_a_symlink(monke
     assert target.read_text() == existing
 
 
+def test_ssh_config_replaces_this_clis_stale_entry_for_a_released_box_of_the_same_name(monkeypatch, capsys):
+    """Release → Provision keeps the box name, so the alias is the same while the box id (and the marker digest)
+    changes; the stale ADP-written entry is replaced, the user's own hosts stay (dev 2026-10-26)."""
+    owner_alias(monkeypatch)
+    directory = Path.home() / ".ssh"
+    directory.mkdir(mode=0o700)
+    config = directory / "config"
+    old_box = "74280768-fccb-481a-9dc4-780da42032c8"
+    stale = (
+        f"# ADP Dev Box 0123456789abcdef0123 begin\nHost adp-devbox-dev-assistant\n    HostName {old_box}\n"
+        f"    User ec2-user\n    ProxyCommand env adp devbox proxy {old_box}\n# ADP Dev Box 0123456789abcdef0123 end\n"
+    )
+    existing = "# user settings\n" + stale + "\nHost github.example.test\n    Port 2222\n"
+    config.write_text(existing)
+    config.chmod(0o600)
+    assert devbox.main(["ssh-config", "assistant"]) == 0
+    written = config.read_text()
+    assert written.count("Host adp-devbox-dev-assistant") == 1
+    assert old_box not in written and "0123456789abcdef0123" not in written
+    assert f"    HostName {BOX_ID}" in written
+    assert written.endswith("Host github.example.test\n    Port 2222\n") and written.startswith("# user settings")
+    assert devbox.main(["ssh-config", BOX_ID]) == 0 and config.read_text() == written
+    assert capsys.readouterr().out.count("SSH host configured: adp-devbox-dev-assistant") == 2
+
+
 def test_ssh_alias_refuses_gateway_switch_and_missing_owner(monkeypatch):
     api = owner_alias(monkeypatch)
     api.return_value = {"items": []}

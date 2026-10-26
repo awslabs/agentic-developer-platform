@@ -24,6 +24,7 @@ from controller.identity import (  # noqa: E402
     crew_profile_command,
     crew_source_revision,
     host_profile_command,
+    ssh_host_key_command,
     workspace_mount_command,
     expected_image_id,
     generation_pins,
@@ -239,6 +240,19 @@ def test_workspace_mount_command_addresses_the_disk_by_volume_id_and_never_forma
     )
     assert "stat -c" not in command, "after a restore the home belongs to agent; readiness must not insist on root"
     assert "echo" not in command and "printf 'crew" not in command
+
+
+def test_ssh_host_key_command_keeps_one_host_identity_on_the_retained_disk():
+    """A Replace must not look like a man-in-the-middle to the owner's ssh (dev 2026-10-26): stored keys are
+    installed (root:ssh_keys 0640, label restored) and sshd restarts only when they differ; a first
+    generation stores its own keys; the chain never fails on it and nothing is printed."""
+    command = ssh_host_key_command()
+    assert subprocess.run(["bash", "-n", "-c", command], capture_output=True).returncode == 0
+    assert "install -d -m 0700 -o root -g root /mnt/crew/.adp-ssh-host-keys" in command
+    assert 'cmp -s "$key" /etc/ssh/$name' in command and "systemctl restart sshd" in command
+    assert command.index("cmp -s") < command.index("chown root:ssh_keys /etc/ssh/ssh_host_*_key") < command.index("restorecon -F /etc/ssh/ssh_host_*") < command.index("systemctl restart sshd")
+    assert "else cp -p /etc/ssh/ssh_host_*_key /etc/ssh/ssh_host_*_key.pub /mnt/crew/.adp-ssh-host-keys/" in command
+    assert command.endswith(">/dev/null 2>&1 || true")
 
 
 @pytest.mark.parametrize("volume_id", ["", None, "vol-XYZ", "vol-09b67859b1a446c98; rm -rf /", "i-0123456789abcdef0"])
