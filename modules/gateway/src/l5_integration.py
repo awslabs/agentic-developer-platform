@@ -1,23 +1,28 @@
 """Host Security configuration using the current Product user's authority."""
 
 import hashlib
+import re
 from datetime import UTC, datetime
 
 import httpx
 from fastapi import Depends, Header, HTTPException, Response
 from l5_services.admission import reconcile_and_dispatch, retry_and_dispatch, submit_and_dispatch
+from l5_services.api.bindings import BindingStore
 from l5_services.api.configuration import ConfigurationStore, view
 from l5_services.api.router import create_router
 from l5_services.configuration_population import authorized_connection_refs, configuration_options
 from l5_services.devops.access import authorize_browser_launch
+from l5_services.dispatcher import dispatch_work
 from l5_services.models.configuration import ConfigurationVersion
 from l5_services.models.devops_space import DevopsSpaceIntent
 from l5_services.models.receipt import RunReceipt
+from l5_services.models.setup import SetupWork
 from l5_services.profile_handoff import link_configuration
 from l5_services.run_access import RunStore
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from src.auth.aws_connection_authority import verified_connection_evidence
 from src.auth.dependencies import get_current_user
 from src.auth.native_launch_revocation import require_native_launch_session
 from src.product_onboarding.handoffs import link_l5_configuration
@@ -26,6 +31,7 @@ from src.products import routes as product_routes
 from src.products.models import ProductProjectBinding
 from src.products.source_routes import permitted_source_refs, service_visible_bindings
 from src.shared.database import get_db
+from src.shared.models.vault import CredentialServiceDelegation, UserCredential
 from src.shared.schemas.auth import TokenContext
 
 
@@ -64,6 +70,114 @@ class GatewayConfigurationBackend:
         self.store = ConfigurationStore(db, actor.org_id, actor.user_id)
         self.sessions = async_sessionmaker(db.bind, expire_on_commit=False)
         self.publish = publish
+
+    async def binding_store(self, product_id, project_id, service_id):
+        await self.current(product_id, project_id, service_id)
+        return BindingStore(self.db, self.store.tenant_id, product_id, project_id, service_id)
+
+    async def list_bindings(self, product_id, project_id, service_id):
+        return await (await self.binding_store(product_id, project_id, service_id)).list_bindings()
+
+    async def get_binding(self, product_id, project_id, service_id, binding_id):
+        return await (await self.binding_store(product_id, project_id, service_id)).binding(binding_id)
+
+    async def get_binding_operation(self, product_id, project_id, service_id, operation_id):
+        return await (await self.binding_store(product_id, project_id, service_id)).operation(operation_id)
+
+    async def binding_authority(self, product_id, project_id, service_id):
+        configuration, version = await self.current(product_id, project_id, service_id)
+        if service_id != "security" or self.actor.account_type != "human" or configuration.owner_id != self.actor.user_id:
+            raise HTTPException(404, detail={"code": "not_found"})
+        connection = version.settings.get("connection_ref")
+        region = version.settings.get("region")
+        if not isinstance(connection, dict) or not isinstance(region, str) or not region:
+            raise HTTPException(409, detail={"code": "connection_not_selected"})
+        credential = await self.db.get(UserCredential, connection.get("record_id"))
+        if (
+            credential is None
+            or credential.id != connection.get("source_connection_id")
+            or credential.org_id != self.store.tenant_id
+            or credential.service != "aws"
+            or credential.credential_type != "aws_role"
+            or credential.aws_verified_version_id != connection.get("record_revision")
+        ):
+            raise HTTPException(404, detail={"code": "not_found"})
+        available = await _product_call(authorized_connections(self.db, self.actor))
+        if connection not in [item.get("record_ref") for item, _ in available]:
+            raise HTTPException(404, detail={"code": "not_found"})
+        try:
+            verified_connection_evidence(credential)
+        except HTTPException as exc:
+            raise HTTPException(503, detail={"code": "selected_connection_unavailable"}) from exc
+        selected_account = (credential.scopes or {}).get("account_id")
+        selected_role = (credential.scopes or {}).get("role_arn")
+        if (
+            not isinstance(selected_account, str)
+            or re.fullmatch(r"[0-9]{12}", selected_account) is None
+            or not isinstance(selected_role, str)
+            or re.fullmatch(rf"arn:aws:iam::{selected_account}:role/.+", selected_role) is None
+        ):
+            raise HTTPException(503, detail={"code": "selected_connection_unavailable"})
+        grant = await self.db.scalar(
+            select(CredentialServiceDelegation).where(
+                CredentialServiceDelegation.tenant_id == self.store.tenant_id,
+                CredentialServiceDelegation.product_id == product_id,
+                CredentialServiceDelegation.project_id == project_id,
+                CredentialServiceDelegation.credential_id == credential.id,
+                CredentialServiceDelegation.created_by == self.actor.user_id,
+                CredentialServiceDelegation.service_id == "l5-worker",
+                CredentialServiceDelegation.revoked_at.is_(None),
+                CredentialServiceDelegation.expires_at > datetime.now(UTC),
+            )
+        )
+        session_ref = {**connection, "record_type": "credential"}
+        if grant is None or "credential:session" not in grant.operations or session_ref not in grant.sources:
+            raise HTTPException(403, detail={"code": "delegation_denied"})
+        store = BindingStore(self.db, self.store.tenant_id, product_id, project_id, service_id)
+        verified = {
+            "configuration_id": configuration.configuration_id,
+            "configuration_revision": version.revision,
+            "scope": view(configuration, version)["scope"],
+            "connection_ref": connection,
+            "account_id": selected_account,
+            "region": region,
+            "role_arn": selected_role,
+            "authorization": {
+                "actor_id": self.actor.user_id,
+                "delegation_id": grant.id,
+                "delegation_revision": grant.revision,
+                "authorized_at": datetime.now(UTC).isoformat(),
+            },
+        }
+        return store, verified
+
+    async def dispatch_binding(self, operation):
+        work = await self.db.scalar(
+            select(SetupWork)
+            .where(
+                SetupWork.tenant_id == self.store.tenant_id,
+                SetupWork.operation_id == operation.operation_id,
+                SetupWork.completed_at.is_(None),
+            )
+            .order_by(SetupWork.generation.desc())
+        )
+        if self.publish is not None and work is not None:
+            await dispatch_work(self.sessions, self.store.tenant_id, work.work_id, self.publish, work_model=SetupWork)
+
+    async def start_binding(self, product_id, project_id, service_id, request, key, if_match=None):
+        store, verified = await self.binding_authority(product_id, project_id, service_id)
+        if request.get("action") in {"check", "update", "suspend", "resume", "unlink", "cleanup"}:
+            operation = await store.control(request, key, if_match, verified)
+        else:
+            operation = await store.start(request, key, verified)
+        await self.dispatch_binding(operation)
+        return operation
+
+    async def reconcile_binding(self, product_id, project_id, service_id, operation_id, reason, key):
+        store, verified = await self.binding_authority(product_id, project_id, service_id)
+        operation = await store.request_reconcile(operation_id, reason, key, verified)
+        await self.dispatch_binding(operation)
+        return operation
 
     async def launch_browser(self, product_id, project_id, binding_id, configuration_revision, request):
         if (

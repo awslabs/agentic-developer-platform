@@ -38,7 +38,7 @@ class ExecutionService:
     """One provider action per claimed message, with SQL-owned follow-up work."""
 
     def __init__(self, sessions, source_client, adapter, publish, authorize,
-                 *, archive_store=None, clock=None, verify_event_target=None):
+                 *, archive_store=None, clock=None, binding_authorize=None, verify_event_target=None):
         self.sessions = sessions
         self.source_client = source_client
         self.adapter = adapter
@@ -46,6 +46,7 @@ class ExecutionService:
         self.authorize = authorize
         self.archive_store = archive_store
         self.clock = clock or (lambda: datetime.now(UTC))
+        self.binding_authorize = binding_authorize
         self.verify_event_target = verify_event_target
 
     async def _authorize(self, run, claim, operation):
@@ -59,6 +60,19 @@ class ExecutionService:
             raise
 
     async def execute(self, envelope):
+        from sqlalchemy import select
+
+        from l5_services.models.setup import SetupWork
+        from l5_services.workers.bindings import execute_setup_work
+
+        if isinstance(envelope, dict) and isinstance(envelope.get("work_id"), str):
+            async with self.sessions() as session:
+                setup = await session.scalar(select(SetupWork.work_id).where(
+                    SetupWork.work_id == envelope["work_id"]))
+            if setup is not None:
+                if self.binding_authorize is None:
+                    raise RuntimeError("setup work requires a scoped provider authority")
+                return await execute_setup_work(self.sessions, envelope, self.binding_authorize, now=self.clock())
         now = self.clock()
 
         active_claim = None

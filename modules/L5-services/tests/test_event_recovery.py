@@ -1,7 +1,6 @@
 """Recover committed event admissions and owed work without inventing a run."""
 
 from datetime import UTC, datetime, timedelta
-from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
@@ -16,7 +15,9 @@ from l5_services.models.configuration import Configuration, ConfigurationVersion
 from l5_services.models.event import EventReceipt
 from l5_services.models.receipt import RunReceipt
 from l5_services.models.run import Run
+from l5_services.models.setup import SetupIntent, SetupWork
 from l5_services.models.work import Work
+from l5_services.workers.execution import ExecutionService
 from l5_services.workers.relay import repair_once
 
 
@@ -53,6 +54,7 @@ async def test_schedule_recovery_lineage_after_restart_transport_failure(tmp_pat
                 trigger_id="scheduled-a", scheduled_at=now + timedelta(hours=1), now=now,
             )
             run_id, work_id = str(uuid4()), str(uuid4())
+            setup_id, setup_work_id = str(uuid4()), str(uuid4())
             session.add_all([
                 Run(tenant_id="tenant-a", run_id=run_id, product_id="product-a", project_id="project-a",
                     service_id="security", configuration_id="config-a", configuration_revision=1,
@@ -65,6 +67,12 @@ async def test_schedule_recovery_lineage_after_restart_transport_failure(tmp_pat
                            expires_at=now + timedelta(hours=3)),
                 Work(tenant_id="tenant-a", work_id=work_id, run_id=run_id, kind="execute",
                      generation=1, step=0, due_at=now),
+                SetupIntent(tenant_id="tenant-a", operation_id=setup_id, product_id="product-a",
+                            project_id="project-a", service_id="security", actor_id="owner-a",
+                            idempotency_key="setup-a", configuration_id="config-a", scope={},
+                            request={"action": "link"}, authorization={}, intent_hash="b" * 64),
+                SetupWork(tenant_id="tenant-a", work_id=setup_work_id, operation_id=setup_id,
+                          generation=1, due_at=now),
             ])
             await session.commit()
             assert receipt.run_id is None and receipt.state == "pending"
@@ -92,7 +100,7 @@ async def test_schedule_recovery_lineage_after_restart_transport_failure(tmp_pat
             attempts.append((envelope, delay))
             raise OSError("publication outage")
 
-        first = SimpleNamespace(sessions=sessions, publish=unavailable, clock=lambda: now)
+        first = ExecutionService(sessions, None, None, unavailable, None, clock=lambda: now)
         assert await repair_once(first, now=now) == 0
         async with sessions() as session:
             lineage = await read_event_lineage(session, tenant_id="tenant-a", product_id="product-a",
@@ -107,6 +115,8 @@ async def test_schedule_recovery_lineage_after_restart_transport_failure(tmp_pat
                                                          "scheduled-a", pending.event_id))
             assert untouched.state == "pending" and untouched.run_id is None
             assert await session.scalar(select(func.count()).select_from(Run)) == 1
+            setup_work = await session.get(SetupWork, ("tenant-a", setup_work_id))
+            assert (setup_work.attempts, setup_work.last_error) == (1, "publication_failed")
 
         delivered = []
 
@@ -117,19 +127,25 @@ async def test_schedule_recovery_lineage_after_restart_transport_failure(tmp_pat
                 assert stored.state == "admitted" and stored.run_id == run_id
             delivered.append((envelope, delay))
 
-        restarted = SimpleNamespace(sessions=sessions, publish=available, clock=lambda: now + timedelta(minutes=1))
-        assert await repair_once(restarted, now=now + timedelta(minutes=1)) == 1
-        assert delivered == [({"schema_version": "1.0", "work_id": work_id, "generation": 1}, 0)]
-        assert attempts == [({"schema_version": "1.0", "work_id": work_id, "generation": 1}, 0)]
+        restarted = ExecutionService(sessions, None, None, available, None,
+                                     clock=lambda: now + timedelta(minutes=1))
+        assert await repair_once(restarted, now=now + timedelta(minutes=1)) == 2
+        expected = [({"schema_version": "1.0", "work_id": identifier, "generation": 1}, 0)
+                    for identifier in (work_id, setup_work_id)]
+        assert delivered == expected
+        assert attempts == expected
         async with sessions() as session:
             work = await session.get(Work, ("tenant-a", work_id))
             assert work.attempts == 2 and work.last_error is None
+            setup_work = await session.get(SetupWork, ("tenant-a", setup_work_id))
+            assert setup_work.attempts == 2 and setup_work.last_error is None
             lineage = await read_event_lineage(session, tenant_id="tenant-a", product_id="product-a",
                                                project_id="project-a", trigger_id="scheduled-a",
                                                event_id=receipt.event_id)
             assert lineage["work"][0]["work_id"] == work_id
             assert lineage["work"][0]["dispatch_attempts"] == 2
             work.completed_at = now + timedelta(minutes=2)
+            setup_work.completed_at = now + timedelta(minutes=2)
             await session.commit()
             assert await session.scalar(select(func.count()).select_from(Run)) == 1
             assert await session.scalar(select(func.count()).select_from(Work)) == 1
@@ -141,8 +157,8 @@ async def test_schedule_recovery_lineage_after_restart_transport_failure(tmp_pat
             verifications.append(receipt.event_id)
             raise HTTPException(503, detail={"code": "work_authority_unavailable"})
 
-        restoring = SimpleNamespace(sessions=sessions, publish=available, clock=lambda: now,
-                                    verify_event_target=transient)
+        restoring = ExecutionService(sessions, None, None, available, None, clock=lambda: now,
+                                     binding_authorize=unavailable, verify_event_target=transient)
         assert await repair_once(restoring, now=now + timedelta(minutes=2)) == 0
         assert verifications == []
         assert await repair_once(restoring, now=now + timedelta(hours=1)) == 0

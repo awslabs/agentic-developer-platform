@@ -10,11 +10,19 @@ from sqlalchemy import create_engine, inspect, text
 
 from l5_services import migrations
 from l5_services.migrations.versions import (
-    l5_admission_recovery, l5_configurations, l5_devops_resource_observation,
+    l5_admission_recovery, l5_bindings_and_setup, l5_configurations, l5_devops_resource_observation,
     l5_devops_space_intents, l5_events, l5_runs_and_work,
     l5_worker_attempts, l5_worker_evidence, l5_worker_fences, l5_worker_repair, l5_worker_runtime,
 )
 from l5_services.models.base import Base
+
+
+def test_execution_migrations_have_one_upgrade_path():
+    scripts = ScriptDirectory(str(Path(migrations.__file__).parent))
+    assert scripts.get_current_head() == "l5_events_bindings_merge"
+    revisions = [script.revision for script in scripts.walk_revisions()]
+    assert revisions.index(l5_bindings_and_setup.revision) < revisions.index(l5_devops_resource_observation.revision)
+    assert revisions.index(l5_bindings_and_setup.revision) < revisions.index(l5_devops_space_intents.revision)
 
 
 def test_execution_recovery_upgrade_and_downgrade():
@@ -41,6 +49,7 @@ def test_execution_recovery_upgrade_and_downgrade():
             l5_events.upgrade()
             l5_devops_space_intents.upgrade()
             l5_devops_resource_observation.upgrade()
+            l5_bindings_and_setup.upgrade()
             inspector = inspect(connection)
             for table in Base.metadata.sorted_tables:
                 columns = {column["name"] for column in inspector.get_columns(table.name)}
@@ -50,6 +59,7 @@ def test_execution_recovery_upgrade_and_downgrade():
                 }
             row = connection.execute(text("SELECT run_id, no_effect_proof, retry_of FROM l5_service_runs")).one()
             assert tuple(row) == ("run-a", None, None)
+            l5_bindings_and_setup.downgrade()
             l5_devops_resource_observation.downgrade()
             l5_devops_space_intents.downgrade()
             l5_events.downgrade()
@@ -69,10 +79,11 @@ def test_execution_recovery_upgrade_and_downgrade():
 
 @pytest.mark.parametrize("initial_revision", [
     "l5_events", "l5_devops_space_intents", "l5_events_devops_merge", "l5_devops_resource_observation",
+    "l5_bindings_and_setup", "l5_events_resource_merge",
 ])
 def test_migration_graph_upgrades_from_either_branch_and_downgrades(initial_revision):
     scripts = ScriptDirectory(str(Path(migrations.__file__).parent))
-    assert scripts.get_current_head() == "l5_events_resource_merge"
+    assert scripts.get_current_head() == "l5_events_bindings_merge"
     engine = create_engine("sqlite:///:memory:")
     try:
         with engine.begin() as connection:
@@ -82,7 +93,7 @@ def test_migration_graph_upgrades_from_either_branch_and_downgrades(initial_revi
                 })
                 with Operations.context(context):
                     context.run_migrations()
-            assert context.get_current_heads() == ("l5_events_resource_merge",)
+            assert context.get_current_heads() == ("l5_events_bindings_merge",)
             assert set(inspect(connection).get_table_names()) == {
                 *Base.metadata.tables, "alembic_version",
             }

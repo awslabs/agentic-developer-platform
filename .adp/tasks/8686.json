@@ -1,0 +1,642 @@
+{
+  "version": 2,
+  "issue": 8686,
+  "updated_at": "2026-10-26T23:17:25.397Z",
+  "node_address": "l5-security-8682/epic-8682/w02-lifecycle/sa04-build",
+  "flow_id": "53b84f8a-1d18-4432-a195-dbd1f148bc1a",
+  "plan": [
+    {
+      "id": "binding",
+      "title": "Keep a durable, scoped record of every Security Agent setup",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-t2"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "recovery",
+      "title": "Recover interrupted setup without creating duplicate paid resources",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "control",
+      "title": "Manage bindings without changing foreign or unauthorized resources",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "scenarios",
+      "title": "Prove replay, recovery, and isolation through reproducible integration scenarios",
+      "status": "done",
+      "taskIds": [
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "SCN-03-c1",
+        "SCN-03-t1"
+      ],
+      "completed": 6,
+      "total": 6
+    },
+    {
+      "id": "merge-repair",
+      "title": "Integrate current base behavior without losing Security binding functionality",
+      "status": "done",
+      "taskIds": [
+        "merge-repair-code",
+        "merge-repair-test"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "ci-repair",
+      "title": "Restore required gateway checks without changing binding behavior",
+      "status": "done",
+      "taskIds": [
+        "ci-lint-code",
+        "ci-lint-test",
+        "ci-archive-race-test"
+      ],
+      "completed": 3,
+      "total": 3
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Persist verified native binding and immutable link intent",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/api/bindings.py"
+      ],
+      "note": "Prior completion retained; no binding implementation edits in this investigation.",
+      "planStep": {
+        "id": "binding",
+        "title": "Keep a durable, scoped record of every Security Agent setup"
+      },
+      "commits": [
+        "9252498",
+        "89c855a"
+      ],
+      "started_at": "2026-10-26T18:59:56.685Z",
+      "finished_at": "2026-10-26T19:06:30.921Z",
+      "run_id": "orch:624dfd64-6278-56b6-96e2-cf50b9e78511",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; no binding implementation edits in this investigation."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Register link and readback on the lifecycle API and shared dispatcher",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/l5_integration.py",
+        "modules/L5-services/src/l5_services/workers/bindings.py"
+      ],
+      "note": "Prior integration and verification retained. Deployed wiring remains SA15 work.",
+      "planStep": {
+        "id": "binding",
+        "title": "Keep a durable, scoped record of every Security Agent setup"
+      },
+      "commits": [
+        "dba5dd0"
+      ],
+      "started_at": "2026-10-26T19:04:42.597Z",
+      "finished_at": "2026-10-26T19:18:43.086Z",
+      "run_id": "orch:624dfd64-6278-56b6-96e2-cf50b9e78511",
+      "attempt": 1,
+      "checkpoint_note": "Prior integration and verification retained. Deployed wiring remains SA15 work."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run isolated integration link-and-replay test with independent store and provider readback",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_security_binding.py"
+      ],
+      "note": "Prior synthetic-provider verification retained; not rerun for this CI-timeout investigation.",
+      "planStep": {
+        "id": "binding",
+        "title": "Keep a durable, scoped record of every Security Agent setup"
+      },
+      "commits": [
+        "44332a7"
+      ],
+      "started_at": "2026-10-26T19:04:42.597Z",
+      "finished_at": "2026-10-26T19:06:30.921Z",
+      "run_id": "orch:624dfd64-6278-56b6-96e2-cf50b9e78511",
+      "attempt": 1,
+      "checkpoint_note": "Prior synthetic-provider verification retained; not rerun for this CI-timeout investigation."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Reconcile uncertain provider creates against pinned setup intent",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/api/bindings.py",
+        "modules/L5-services/src/l5_services/adapters/security/binding.py"
+      ],
+      "note": "Prior implementation and recovery verification retained.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Recover interrupted setup without creating duplicate paid resources"
+      },
+      "commits": [
+        "8bff51b"
+      ],
+      "started_at": "2026-10-26T19:18:43.086Z",
+      "finished_at": "2026-10-26T19:27:28.885Z",
+      "run_id": "orch:624dfd64-6278-56b6-96e2-cf50b9e78511",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation and recovery verification retained."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run lost-response restart integration test with native and durable readback",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_security_binding.py"
+      ],
+      "note": "Prior synthetic-native restart verification retained; not rerun in this investigation.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Recover interrupted setup without creating duplicate paid resources"
+      },
+      "commits": [
+        "787ce6f"
+      ],
+      "started_at": "2026-10-26T19:27:28.885Z",
+      "finished_at": "2026-10-26T19:27:28.885Z",
+      "run_id": "orch:624dfd64-6278-56b6-96e2-cf50b9e78511",
+      "attempt": 1,
+      "checkpoint_note": "Prior synthetic-native restart verification retained; not rerun in this investigation."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Reject blind second create when native identity is unconfirmed",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_security_binding.py"
+      ],
+      "note": "Prior unconfirmed and ambiguous readback verification retained; not rerun in this investigation.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Recover interrupted setup without creating duplicate paid resources"
+      },
+      "commits": [
+        "4cb4b37"
+      ],
+      "started_at": "2026-10-26T19:27:28.885Z",
+      "finished_at": "2026-10-26T19:27:28.885Z",
+      "run_id": "orch:624dfd64-6278-56b6-96e2-cf50b9e78511",
+      "attempt": 1,
+      "checkpoint_note": "Prior unconfirmed and ambiguous readback verification retained; not rerun in this investigation."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Fence updates, controls and owned cleanup by scope and proof",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/api/bindings.py",
+        "modules/L5-services/src/l5_services/workers/bindings.py",
+        "modules/L5-services/src/l5_services/adapters/security/binding.py",
+        "modules/gateway/src/l5_integration.py"
+      ],
+      "note": "Prior authorization, scope, revocation, and cleanup verification retained.",
+      "planStep": {
+        "id": "control",
+        "title": "Manage bindings without changing foreign or unauthorized resources"
+      },
+      "commits": [
+        "47cb763"
+      ],
+      "started_at": "2026-10-26T19:27:28.885Z",
+      "finished_at": "2026-10-26T19:35:41.613Z",
+      "run_id": "orch:624dfd64-6278-56b6-96e2-cf50b9e78511",
+      "attempt": 1,
+      "checkpoint_note": "Prior authorization, scope, revocation, and cleanup verification retained."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run lifecycle scope-and-cleanup integration test with independent readback",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_security_binding.py"
+      ],
+      "note": "Prior verification retained; not rerun in this investigation.",
+      "planStep": {
+        "id": "control",
+        "title": "Manage bindings without changing foreign or unauthorized resources"
+      },
+      "started_at": "2026-10-26T19:35:41.613Z",
+      "finished_at": "2026-10-26T19:35:41.613Z",
+      "run_id": "orch:624dfd64-6278-56b6-96e2-cf50b9e78511",
+      "attempt": 1,
+      "checkpoint_note": "Prior verification retained; not rerun in this investigation."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Deny foreign scope and revoked connection mutations",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_security_binding.py"
+      ],
+      "note": "Prior handler, worker, and gateway denial verification retained; not rerun in this investigation.",
+      "planStep": {
+        "id": "control",
+        "title": "Manage bindings without changing foreign or unauthorized resources"
+      },
+      "commits": [
+        "9eaa8c9"
+      ],
+      "started_at": "2026-10-26T19:35:41.613Z",
+      "finished_at": "2026-10-26T19:40:16.487Z",
+      "run_id": "orch:624dfd64-6278-56b6-96e2-cf50b9e78511",
+      "attempt": 1,
+      "checkpoint_note": "Prior handler, worker, and gateway denial verification retained; not rerun in this investigation."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Reject missing cleanup proof and preserve linked resources",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_security_binding.py"
+      ],
+      "note": "Prior cleanup proof and absence-readback verification retained; not rerun in this investigation.",
+      "planStep": {
+        "id": "control",
+        "title": "Manage bindings without changing foreign or unauthorized resources"
+      },
+      "commits": [
+        "5bb1e3c"
+      ],
+      "started_at": "2026-10-26T19:40:16.487Z",
+      "finished_at": "2026-10-26T19:42:36.022Z",
+      "run_id": "orch:624dfd64-6278-56b6-96e2-cf50b9e78511",
+      "attempt": 1,
+      "checkpoint_note": "Prior cleanup proof and absence-readback verification retained; not rerun in this investigation."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Wire isolated two-Product and two-tenant link fixtures",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/api/bindings.py",
+        "modules/L5-services/tests/integration/test_security_binding.py"
+      ],
+      "note": "Prior fixture implementation and verification retained.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove replay, recovery, and isolation through reproducible integration scenarios"
+      },
+      "commits": [
+        "d345066"
+      ],
+      "started_at": "2026-10-26T19:42:36.022Z",
+      "finished_at": "2026-10-26T19:46:34.162Z",
+      "run_id": "orch:624dfd64-6278-56b6-96e2-cf50b9e78511",
+      "attempt": 1,
+      "checkpoint_note": "Prior fixture implementation and verification retained."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run test_link_and_replay with scoped integration fixtures",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_security_binding.py"
+      ],
+      "note": "Prior verification retained; not rerun in this investigation.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove replay, recovery, and isolation through reproducible integration scenarios"
+      },
+      "started_at": "2026-10-26T19:46:34.162Z",
+      "finished_at": "2026-10-26T19:46:34.162Z",
+      "run_id": "orch:624dfd64-6278-56b6-96e2-cf50b9e78511",
+      "attempt": 1,
+      "checkpoint_note": "Prior verification retained; not rerun in this investigation."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Inject a committed create with a lost provider response and worker restart",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/tests/integration/test_security_binding.py"
+      ],
+      "note": "Prior fault-injection fixture implementation and verification retained.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove replay, recovery, and isolation through reproducible integration scenarios"
+      },
+      "commits": [
+        "c323dba"
+      ],
+      "started_at": "2026-10-26T19:46:34.162Z",
+      "finished_at": "2026-10-26T19:49:15.989Z",
+      "run_id": "orch:624dfd64-6278-56b6-96e2-cf50b9e78511",
+      "attempt": 1,
+      "checkpoint_note": "Prior fault-injection fixture implementation and verification retained."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run test_uncertain_setup with restart and fault-injection fixtures",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_security_binding.py"
+      ],
+      "note": "Prior verification retained; not rerun in this investigation.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove replay, recovery, and isolation through reproducible integration scenarios"
+      },
+      "started_at": "2026-10-26T19:49:15.989Z",
+      "finished_at": "2026-10-26T19:49:15.989Z",
+      "run_id": "orch:624dfd64-6278-56b6-96e2-cf50b9e78511",
+      "attempt": 1,
+      "checkpoint_note": "Prior verification retained; not rerun in this investigation."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Wire foreign, revoked and owned-resource fixtures through the handler",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/tests/integration/test_security_binding.py"
+      ],
+      "note": "Prior handler isolation and cleanup fixture implementation and verification retained.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove replay, recovery, and isolation through reproducible integration scenarios"
+      },
+      "commits": [
+        "0166123"
+      ],
+      "started_at": "2026-10-26T19:49:15.989Z",
+      "finished_at": "2026-10-26T19:59:46.650Z",
+      "run_id": "orch:624dfd64-6278-56b6-96e2-cf50b9e78511",
+      "attempt": 1,
+      "checkpoint_note": "Prior handler isolation and cleanup fixture implementation and verification retained."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run test_scope_and_cleanup with isolated integration fixtures",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_security_binding.py"
+      ],
+      "note": "Prior verification retained; not rerun in this investigation.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove replay, recovery, and isolation through reproducible integration scenarios"
+      },
+      "started_at": "2026-10-26T19:59:46.650Z",
+      "finished_at": "2026-10-26T19:59:46.650Z",
+      "run_id": "orch:624dfd64-6278-56b6-96e2-cf50b9e78511",
+      "attempt": 1,
+      "checkpoint_note": "Prior verification retained; not rerun in this investigation."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Verify gateway delegation and post-commit setup dispatch through integration fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_security_binding.py"
+      ],
+      "note": "Prior gateway-dispatch and delegation verification retained; not rerun in this investigation.",
+      "planStep": {
+        "id": "binding",
+        "title": "Keep a durable, scoped record of every Security Agent setup"
+      },
+      "commits": [
+        "7440e8b"
+      ],
+      "started_at": "2026-10-26T19:18:43.086Z",
+      "finished_at": "2026-10-26T19:18:43.086Z",
+      "run_id": "orch:624dfd64-6278-56b6-96e2-cf50b9e78511",
+      "attempt": 1,
+      "checkpoint_note": "Prior gateway-dispatch and delegation verification retained; not rerun in this investigation."
+    },
+    {
+      "id": "merge-repair-code",
+      "kind": "code",
+      "criterion": "Current-base compatibility",
+      "title": "Preserve Security and DevOps persistence when resolving the prepared merge",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/api/router.py",
+        "modules/gateway/src/l5_integration.py",
+        "modules/L5-services/src/l5_services/models/__init__.py",
+        "modules/L5-services/src/l5_services/workers/execution.py",
+        "modules/L5-services/src/l5_services/workers/relay.py",
+        "modules/L5-services/src/l5_services/migrations/versions/l5_events_bindings_merge.py"
+      ],
+      "note": "Prior repairs retained in HEAD. The latest prepared base has no conflicts and was left unchanged.",
+      "planStep": {
+        "id": "merge-repair",
+        "title": "Integrate current base behavior without losing Security binding functionality"
+      },
+      "started_at": "2026-10-26T20:17:11.220Z",
+      "finished_at": "2026-10-26T20:17:11.220Z",
+      "run_id": "f2b32926-4f5a-57c8-8b6e-df48569ca795",
+      "attempt": 1,
+      "checkpoint_note": "Prior repairs retained in HEAD. The latest prepared base has no conflicts and was left unchanged."
+    },
+    {
+      "id": "merge-repair-test",
+      "kind": "test",
+      "criterion": "Current-base compatibility",
+      "title": "Verify one migration path and both lifecycle implementations",
+      "status": "done",
+      "covers": [
+        "merge-repair-code"
+      ],
+      "files": [
+        "modules/L5-services/tests/test_execution_migrations.py",
+        "modules/L5-services/tests/test_event_recovery.py",
+        "modules/L5-services/tests/integration/test_security_binding.py",
+        "modules/L5-services/tests/integration/test_devops_launch_api.py",
+        "modules/L5-services/tests/integration/test_devops_sessions.py",
+        "modules/L5-services/tests/integration/test_devops_federation.py",
+        "modules/gateway/tests/products/test_l5_configuration_host.py",
+        "modules/gateway/tests/products/test_devops_sso.py",
+        "modules/gateway/tests/auth/test_native_launch_revocation.py"
+      ],
+      "note": "Prior migration, full-suite, and 55 L5/63 gateway integration results retained. Those suites were not rerun for the unrelated archive-timeout investigation.",
+      "planStep": {
+        "id": "merge-repair",
+        "title": "Integrate current base behavior without losing Security binding functionality"
+      },
+      "started_at": "2026-10-26T20:17:11.220Z",
+      "finished_at": "2026-10-26T20:17:11.220Z",
+      "run_id": "f2b32926-4f5a-57c8-8b6e-df48569ca795",
+      "attempt": 1,
+      "checkpoint_note": "Prior migration, full-suite, and 55 L5/63 gateway integration results retained. Those suites were not rerun for the unrelated archive-timeout investigation."
+    },
+    {
+      "id": "ci-lint-code",
+      "kind": "code",
+      "criterion": "Required CI",
+      "title": "Apply required import order and formatting to gateway binding integration",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/l5_integration.py"
+      ],
+      "note": "Prior formatting repair retained; no new formatting or source changes.",
+      "planStep": {
+        "id": "ci-repair",
+        "title": "Restore required gateway checks without changing binding behavior"
+      },
+      "started_at": "2026-10-26T20:34:35.931Z",
+      "finished_at": "2026-10-26T20:34:35.931Z",
+      "run_id": "f2b32926-4f5a-57c8-8b6e-df48569ca795",
+      "attempt": 1,
+      "checkpoint_note": "Prior formatting repair retained; no new formatting or source changes."
+    },
+    {
+      "id": "ci-lint-test",
+      "kind": "test",
+      "criterion": "Required CI",
+      "title": "Verify exact gateway lint commands and affected binding tests",
+      "status": "done",
+      "covers": [
+        "ci-lint-code"
+      ],
+      "files": [
+        "modules/gateway/src/l5_integration.py",
+        "modules/gateway/tests/products/test_l5_configuration_host.py",
+        "modules/gateway/tests/products/test_l5_delegation.py",
+        "modules/gateway/tests/products/test_l5_credential_session.py",
+        "modules/gateway/tests/products/test_i05.py",
+        "modules/L5-services/tests/integration/test_security_binding.py"
+      ],
+      "note": "Prior lint and binding-test verification retained. Supplied current-head CI reports Lint successful; the separate shard timeout remains unresolved in CI.",
+      "planStep": {
+        "id": "ci-repair",
+        "title": "Restore required gateway checks without changing binding behavior"
+      },
+      "started_at": "2026-10-26T20:34:35.931Z",
+      "finished_at": "2026-10-26T20:34:35.931Z",
+      "run_id": "f2b32926-4f5a-57c8-8b6e-df48569ca795",
+      "attempt": 1,
+      "checkpoint_note": "Prior lint and binding-test verification retained. Supplied current-head CI reports Lint successful; the separate shard timeout remains unresolved in CI."
+    },
+    {
+      "id": "ci-archive-race-test",
+      "kind": "test",
+      "criterion": "Required CI",
+      "title": "Investigate the required PostgreSQL archive/dispatch timeout",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/orchestration/test_flow_archive_race_postgres.py",
+        "modules/gateway/tests/orchestration/test_flow_archive_postgres.py",
+        "modules/gateway/tests/orchestration/test_dispatch_preparation_postgres.py",
+        "modules/gateway/tests/orchestration/test_operations_cancelled_release.py",
+        "modules/gateway/src/orchestration/flow_controls.py",
+        "modules/gateway/src/orchestration/dispatch_pass.py"
+      ],
+      "note": "Investigation completed without a reproduced defect: 2 PostgreSQL race tests passed serially, then 106 related tests passed with four workers and unchanged timeouts/assertions. Test and archive/dispatch implementation match the base. This marks local investigation complete, not required CI successful; controller rerun is still needed.",
+      "planStep": {
+        "id": "ci-repair",
+        "title": "Restore required gateway checks without changing binding behavior"
+      },
+      "started_at": "2026-10-26T23:17:25.397Z",
+      "finished_at": "2026-10-26T23:17:25.397Z",
+      "run_id": "2cb9ac3d-7252-560c-9f6b-459ed212d9aa",
+      "attempt": 1,
+      "checkpoint_note": "Investigation completed without a reproduced defect: 2 PostgreSQL race tests passed serially, then 106 related tests passed with four workers and unchanged timeouts/assertions. Test and archive/dispatch implementation match the base. This marks local investigation complete, not required CI successful; controller rerun is still needed."
+    }
+  ]
+}
