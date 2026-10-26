@@ -19,8 +19,12 @@ at two levels:
   refuses the observation, rejects provider mutation and leaked bindings, and
   names a missing endpoint or fixture instead of skipping quietly.
 
-SCN-02 and SCN-03 stay without producers and keep failing the inventory guard
-until their producers land.
+``live_source_status`` is the matching deployed producer for 8256/AC-02: it
+observes one owned source before its pinned expiry, at the ``stale_after``
+boundary the deployed binding published and through both restricted phases, on
+every project surface, and applies the reviewed SCN-02 validator to the report
+it assembles. SCN-03 stays without a producer and keeps failing the inventory
+guard until its producer lands.
 """
 
 from __future__ import annotations
@@ -30,6 +34,7 @@ import os
 import re
 import sys
 from contextlib import contextmanager
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
@@ -40,17 +45,23 @@ from tests.e2e.product_onboarding.product_v06_live import (
     PREREQUISITES,
     SourcePrerequisite,
     build_source_ports,
+    build_status_ports,
     flatten_binding,
+    pinned_clock,
+    pinned_timestamps,
     protected_report,
     run_source_reuse,
+    run_source_status,
+    status_attempt,
     surface_views,
 )
+from tests.e2e.product_onboarding.test_v06 import STATUS_ARTIFACTS, STATUS_PHASES
 
 OWNED_CASE = "evidence"
 
 
 @contextmanager
-def owned_source_run(request):
+def owned_source_run(request, *, builder=build_source_ports, report="sources"):
     """Open the run-owned deployed Product fixture and wire its published ports."""
     from tests.e2e.new_ui.product_release import check_served_assets, private_capture_directory
     from tests.e2e.new_ui.test_product_resume import checked_fixture
@@ -66,8 +77,8 @@ def owned_source_run(request):
         checked_fixture(fixture, os.environ["PRODUCT_EXPECTED_REVISION"])
         check_served_assets(provider.request, provider.base_url, fixture["frontend_release"],
                             fixture["source_revision"])
-        ports = build_source_ports(provider, fixture, directory, page=page)
-        yield fixture, ports, directory / (fixture["run_id"] + "-v06-sources-report.json")
+        ports = builder(provider, fixture, directory, page=page)
+        yield fixture, ports, directory / (fixture["run_id"] + "-v06-" + report + "-report.json")
 
 
 @pytest.mark.live_only
@@ -82,6 +93,22 @@ def live_sources_reuse(request, tmp_path):
         written = run_source_reuse(ports, run_id=fixture["run_id"], tmp_path=tmp_path, report_path=report_path)
         observed = json.loads(Path(written).read_text())
     assert observed["run_id"] == fixture["run_id"] and observed["cleanup"]["remaining_owned_binding_ids"] == []
+    assert observed["cleanup"]["tombstoned_binding_ids"] == observed["owned_binding_ids"]
+
+
+@pytest.mark.live_only
+def live_source_status(request, tmp_path):
+    """Produce SCN-02: one owned source observed through expiry and restriction."""
+    if os.environ.get("PRODUCT_V06_LIVE_ENABLED") != "1":
+        pytest.skip("Issue-8256 AC-02 needs the authorized deployed Product fixtures")
+    for variable in ("PRODUCT_EXPECTED_REVISION", "E2E_SCREENSHOT_DIR"):
+        if not os.environ.get(variable):
+            raise ValueError("The deployed status producer needs " + variable + " from the pinned workflow")
+    with owned_source_run(request, builder=build_status_ports, report="status") as (fixture, ports, report_path):
+        written = run_source_status(ports, run_id=fixture["run_id"], tmp_path=tmp_path, report_path=report_path)
+        observed = json.loads(Path(written).read_text())
+    assert set(observed["attempts"]) == set(STATUS_PHASES)
+    assert observed["attempts"]["at_expiry"]["clock"] == observed["stale_after"]
     assert observed["cleanup"]["tombstoned_binding_ids"] == observed["owned_binding_ids"]
 
 
@@ -684,3 +711,234 @@ def test_binding_views_are_flattened_for_the_reviewed_surface_check():
     assert flattened["source_revision"] == "repo-rev" and "selection" not in flattened
     with pytest.raises(ValueError, match="not an object"):
         flatten_binding(["binding-1"])
+
+
+# --- The deployed SCN-02 status contract ---
+
+STATUS_SOURCE = {"connection_ref": {"kind": "credential", "id": "cred-1"}, "provider": "aws", "label": "dev",
+                 "capabilities": ["environment"]}
+
+
+class StatusGateway(FakeGateway):
+    """Answer the deployed status surfaces, including the stored ``+00:00`` observation clock.
+
+    The deployed route stores ``datetime.now(UTC).isoformat()`` in the binding observation, so the readback
+    publishes an offset clock while the reviewed SCN-02 check only accepts the equivalent ``Z`` form: the
+    producer has to pin the representation without moving the instant. Coverage, health, binding status and
+    the project progress checks follow ``binding_view`` and ``source_overlay``: healthy inside the pinned
+    window, degraded once ``stale_after`` passes, restricted while the connection authorization is withdrawn.
+    """
+
+    def __init__(self, *, window=6, unauthorize=False, naive_clock=False, **options):
+        super().__init__(**options)
+        self.window = window
+        self.unauthorize = unauthorize
+        self.naive_clock = naive_clock
+        self.observed = None
+        self.stale = None
+        self.restricted = None
+        self.sessions = 0
+        self.phases = []
+
+    def restrict(self, phase):
+        self.restricted = phase
+        self.phases.append(phase)
+
+    def release(self):
+        self.restricted = None
+
+    def expired(self):
+        return self.stale is not None and datetime.now(UTC) >= self.stale
+
+    def progress(self, identifier):
+        check = "missing" if self.restricted else ("stale" if self.expired() else "complete")
+        return {"id": identifier, "progress": {"checks": [{"id": "basic", "status": "complete"},
+                                                          {"id": "environment", "status": check}]}}
+
+    def status_source(self):
+        source = json.loads(json.dumps(STATUS_SOURCE))
+        if self.restricted:
+            return {**source, "coverage": "unavailable", "health": "unverified"}
+        return {**source, "coverage": "partial", "health": "healthy",
+                "verified_at": ENVIRONMENT_RESOURCE["observed_at"],
+                "resources": [json.loads(json.dumps(ENVIRONMENT_RESOURCE))]}
+
+    def binding_items(self):
+        items = []
+        for view in super().binding_items():
+            identity = {key: view[key] for key in ("id", "project_id", "generation", "revision")}
+            if view.get("status") == "unlinked":
+                items.append({**identity, "status": "unlinked"})
+            elif self.restricted:
+                items.append({**identity, "status": "restricted"})
+            else:
+                if view.get("status") == "healthy" and self.expired():
+                    view["status"] = "degraded"
+                items.append(view)
+        return items
+
+    def get(self, url, **options):
+        parts = urlsplit(url)
+        query = {key: value[0] for key, value in parse_qs(parts.query).items()}
+        headers = options.get("headers") or {}
+        if parts.path.endswith("/sources") and query.get("limit") == "1":
+            self._record("GET", url, headers)
+            if self.unauthorize and self.restricted:
+                return FakeResponse(404, {"code": "not_found"}, self.revision)
+            return FakeResponse(200, {"items": [self.status_source()], "next_cursor": None,
+                                      "coverage": "partial"}, self.revision)
+        if "/revisions/" in parts.path or "/onboarding-sessions/" in parts.path:
+            self._record("GET", url, headers)
+            return FakeResponse(200, self.progress(parts.path.rsplit("/", 1)[1]), self.revision)
+        response = super().get(url, **options)
+        if response.status == 200 and parts.path.endswith("/projects/" + FIXTURE["project_id"]):
+            return FakeResponse(200, {**response.json(), **self.progress(FIXTURE["project_id"])}, self.revision)
+        return response
+
+    def post(self, url, **options):
+        parts = urlsplit(url)
+        if parts.path.endswith("/onboarding-sessions"):
+            headers = options.get("headers") or {}
+            self._record("POST", url, headers, options.get("data"))
+            refusal = self._preconditions(headers)
+            if refusal is not None:
+                return FakeResponse(refusal, {"code": "precondition"}, self.revision)
+            self.sessions += 1
+            return FakeResponse(201, {"id": "session-" + str(self.sessions)}, self.revision)
+        response = super().post(url, **options)
+        if parts.path.endswith("/verify") and response.status == 202:
+            self.observed = datetime.now(UTC) - timedelta(seconds=1)
+            self.stale = self.observed + timedelta(seconds=self.window)
+            offset = "" if self.naive_clock else "+00:00"
+            self.bindings[parts.path.split("/")[-2]].update(
+                observed_at=self.observed.isoformat().replace("+00:00", offset),
+                stale_after=self.stale.isoformat().replace("+00:00", offset),
+            )
+        return response
+
+
+def status_fixture(gateway, **overrides):
+    fixture = dict(FIXTURE)
+    fixture["withdraw_source_authorization"] = gateway.restrict
+    fixture["restore_source_authorization"] = gateway.release
+    fixture.update(overrides)
+    return fixture
+
+
+def status_ports(gateway, directory, *, fixture=None, cli_calls=None, environ=None, page=None):
+    """Wire the real status adapter to the contract double and its served-CLI stand-in."""
+    directory = Path(directory)
+    directory.mkdir(parents=True, exist_ok=True)
+    provider = SimpleNamespace(base_url="https://product.example.test", request=gateway)
+
+    def runner(arguments):
+        if cli_calls is not None:
+            cli_calls.append(list(arguments))
+        if arguments[0] == "sources":
+            return {"items": [gateway.status_source()], "next_cursor": None}
+        if arguments[0] == "source-bindings":
+            return {"items": gateway.binding_items(), "next_cursor": None}
+        raise AssertionError("The installed client was asked for an unpublished command")
+
+    environment = dict(CONTRACT_ENVIRON if environ is None else environ)
+    environment.setdefault("PRODUCT_V06_STATUS_WAIT_SECONDS", "60")
+    return build_status_ports(provider, status_fixture(gateway) if fixture is None else fixture, directory,
+                              page=FakePage(gateway) if page is None else page, environ=environment, cli=runner,
+                              fetch=lambda url, token: json.loads(json.dumps(REPOSITORY_PAYLOAD)),
+                              identity=lambda: json.loads(json.dumps(CALLER_IDENTITY)))
+
+
+def test_status_producer_observes_every_deployed_phase_and_pins_the_stored_clock(tmp_path, stub_browser):
+    gateway = StatusGateway()
+    calls = []
+    written = run_source_status(status_ports(gateway, tmp_path / "captures", cli_calls=calls),
+                                run_id="example-run", tmp_path=tmp_path,
+                                report_path=tmp_path / "status-report.json")
+    report = json.loads(Path(written).read_text())
+    assert set(report["attempts"]) == set(STATUS_PHASES)
+    assert report["observed_at"] == gateway.observed.isoformat().replace("+00:00", "Z")
+    assert report["stale_after"] == gateway.stale.isoformat().replace("+00:00", "Z")
+    assert report["attempts"]["at_expiry"]["clock"] == report["stale_after"], (
+        "The expiry attempt is pinned to the boundary the deployed binding published"
+    )
+    assert report["attempts"]["before_expiry"]["surfaces"]["binding"]["status"] == "healthy"
+    assert report["attempts"]["partial"]["surfaces"]["source"]["coverage"] == "partial"
+    assert report["attempts"]["at_expiry"]["surfaces"]["binding"]["status"] == "degraded", (
+        "The producer has to wait for the deployed clock instead of asserting staleness"
+    )
+    for phase in ("unavailable", "revoked"):
+        surfaces = report["attempts"][phase]["surfaces"]
+        assert surfaces["binding"]["status"] == "restricted"
+        assert surfaces["source"]["coverage"] == "unavailable" and "resources" not in surfaces["source"]
+        assert ROLE_REF not in json.dumps(surfaces) and "000000000000" not in json.dumps(surfaces)
+    assert gateway.phases == ["unavailable", "revoked"] and gateway.restricted is None
+    assert report["provider_identity"] == {"account_id": "000000000000", "role_ref": ROLE_REF}
+    assert report["cleanup"]["tombstoned_binding_ids"] == report["owned_binding_ids"]
+    assert report["cleanup"]["remaining_owned_binding_ids"] == []
+    assert [call[0] for call in calls] == ["sources", "source-bindings"] * len(STATUS_PHASES), (
+        "The served client is executed for every status phase"
+    )
+    assert gateway.sessions == 1, "One run-owned onboarding session is created and reused by every phase"
+    assert Path(written).stat().st_mode & 0o077 == 0
+    for attempt in report["attempts"].values():
+        assert set(attempt["artifacts"]) == set(STATUS_ARTIFACTS)
+        assert len(set(attempt["artifacts"].values())) == len(STATUS_ARTIFACTS)
+        assert all(Path(ref).stat().st_mode & 0o077 == 0 for ref in attempt["artifacts"].values())
+
+
+def test_status_producer_refuses_a_capability_or_clock_it_was_not_given(tmp_path, stub_browser):
+    bare = StatusGateway()
+    with pytest.raises(SourcePrerequisite) as refusal:
+        run_source_status(status_ports(bare, tmp_path / "bare", fixture=dict(FIXTURE)), run_id="example-run",
+                          tmp_path=tmp_path, report_path=tmp_path / "bare.json")
+    assert str(refusal.value) == PREREQUISITES["status_restriction"]
+    assert [view["status"] for view in bare.binding_items()] == ["unlinked"], "Cleanup owns a refused run"
+    cases = {
+        "await_expiry": (StatusGateway(), {**CONTRACT_ENVIRON, "PRODUCT_V06_STATUS_WAIT_SECONDS": "1"}),
+        "status_restriction": (StatusGateway(unauthorize=True), None),
+        "status_clock": (StatusGateway(naive_clock=True), None),
+    }
+    for name, (gateway, environ) in cases.items():
+        with pytest.raises(SourcePrerequisite) as refusal:
+            run_source_status(status_ports(gateway, tmp_path / name, environ=environ), run_id="example-run",
+                              tmp_path=tmp_path, report_path=tmp_path / (name + ".json"))
+        assert str(refusal.value) == PREREQUISITES[name], "Every refusal names the missing capability"
+        assert [view["status"] for view in gateway.binding_items()] == ["unlinked"]
+        assert not (tmp_path / (name + ".json")).exists()
+
+
+def test_pinned_clock_keeps_the_deployed_instant_and_refuses_an_unanchored_stamp():
+    assert pinned_clock("2026-10-20T00:00:00.500000+00:00", "observed_at") == "2026-10-20T00:00:00.500000Z"
+    assert pinned_clock("2026-10-20T00:00:00Z", "stale_after") == "2026-10-20T00:00:00Z"
+    stored = {"observed_at": "2026-10-20T00:00:00+00:00", "status": "healthy",
+              "resources": [{"verified_at": "2026-10-20T00:00:00+00:00", "native_id": "us-east-1"}]}
+    assert pinned_timestamps(stored) == {
+        "observed_at": "2026-10-20T00:00:00Z", "status": "healthy",
+        "resources": [{"verified_at": "2026-10-20T00:00:00Z", "native_id": "us-east-1"}],
+    }
+    for value in ("2026-10-20T00:00:00", "2026-10-20T00:00:00+02:00", "", None, 1761523200):
+        with pytest.raises(SourcePrerequisite, match=re.escape("pinned UTC observation clock")):
+            pinned_clock(value, "observed_at")
+
+
+def test_status_attempt_refuses_a_phase_that_shares_or_skips_a_surface_artifact():
+    base = {"source": {"coverage": "partial"}, "binding": {"id": "binding-1", "status": "healthy"},
+            "profile": {"progress": {}}, "revision": {"progress": {}}, "session": {"progress": {}},
+            "native_id": "us-east-1", "artifacts": {name: name + ".json" for name in STATUS_ARTIFACTS}}
+
+    def attempt(view, phase="before_expiry"):
+        ports = {"status_surfaces": lambda name, binding_id: json.loads(json.dumps(view))}
+        return status_attempt(ports, phase, "binding-1", run_id="example-run", source_revision="a" * 40)
+
+    observed = attempt(base)
+    assert observed["status"] == "passed" and observed["clock"].endswith("Z")
+    assert observed["surfaces"]["native_id"] == "us-east-1"
+    assert observed["artifacts"] == base["artifacts"]
+    for change in ({"artifacts": dict.fromkeys(STATUS_ARTIFACTS, "shared.json")},
+                   {"artifacts": {"api": "api.json"}}, {"artifacts": {**base["artifacts"], "browser": ""}},
+                   {"binding": {"id": "someone-else"}}, {"native_id": ""}, {"source": None}):
+        with pytest.raises(ValueError):
+            attempt({**base, **change})
+    with pytest.raises(SourcePrerequisite) as refusal:
+        status_attempt({}, "before_expiry", "binding-1", run_id="example-run", source_revision="a" * 40)
+    assert str(refusal.value) == PREREQUISITES["status_surfaces"]

@@ -29,8 +29,17 @@ The reviewed validator is applied to the assembled report before it is written,
 so an incomplete, shared or uncleaned observation fails the producer instead of
 being published. Deployment access is injected as named ports, so a capability
 that is not authorized for the run raises ``SourcePrerequisite`` naming the
-missing endpoint or fixture instead of fabricating an observation. SCN-02 and
-SCN-03 keep failing the inventory guard until their producers land.
+missing endpoint or fixture instead of fabricating an observation.
+
+``run_source_status`` adds the deployed SCN-02 work behind 8256/AC-02: one owned
+environment binding is observed before its pinned expiry, again while coverage
+stays partial, exactly at the ``stale_after`` boundary the deployed binding
+itself published, and then through both restricted phases - each time on the
+paired sources read, the bindings read, the profile, the pinned historical
+revision and the onboarding session, with the installed client executed and the
+served UI read for every phase. Deployed UTC instants are recorded in the one
+representation the reviewed clock accepts, without moving the instant. SCN-03
+keeps failing the inventory guard until its producer lands.
 """
 
 from __future__ import annotations
@@ -38,11 +47,19 @@ from __future__ import annotations
 import json
 import os
 import re
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import quote, urlencode
 
-from tests.e2e.product_onboarding.test_v06 import collect_pinned_source_reuse, verify_live_source_reuse
+from tests.e2e.product_onboarding.test_v06 import (
+    STATUS_ARTIFACTS,
+    collect_pinned_source_reuse,
+    pinned_source_status_case,
+    source_status_clock,
+    verify_live_source_reuse,
+    verify_live_source_status,
+)
 
 CLIENT_SURFACES = ("api", "installed_cli", "browser")
 SELECTION_KINDS = ("repository", "environment")
@@ -105,6 +122,31 @@ PREREQUISITES = {
     ),
     "provider_calls": "The independent provider readback does not record its own calls",
     "artifact": "The run has no private capture directory for durable surface artifacts",
+    "status_surfaces": (
+        "Issue-8256 SCN-02 needs every project surface of one status phase: the paired GET /api/v1/products/"
+        "{product}/projects/{project}/sources, GET .../bindings, GET <project>, GET <project>/revisions/"
+        "{revision} and GET <project>/onboarding-sessions/{session} are not all available to this run"
+    ),
+    "status_clock": (
+        "SCN-02 requires a pinned UTC observation clock: the deployed binding readback published no "
+        "observed_at and stale_after that resolve to a single UTC instant"
+    ),
+    "await_expiry": (
+        "SCN-02 must observe the pinned expiry boundary on the deployed clock, so the run has to wait for "
+        "its own verified binding to go stale: publish PRODUCT_V06_STATUS_WAIT_SECONDS covering the "
+        "deployed verification lifetime"
+    ),
+    "status_restriction": (
+        "SCN-02 needs the restricted phases of this run's own source connection: the fixture must withdraw "
+        "and restore the verification evidence of the run-owned AWS environment connection while it stays "
+        "visible, because a connection that stops being authorized answers HTTP 404 on the paired sources "
+        "read instead of restricted coverage; no withdraw_source_authorization and "
+        "restore_source_authorization capability is published to this run"
+    ),
+    "provider_identity": (
+        "SCN-02 must report the independent provider identity (account_id and role_ref) it actually read "
+        "back, so revoked phases can be checked against it"
+    ),
 }
 
 
@@ -624,4 +666,308 @@ def build_source_ports(provider, fixture, directory, *, page=None, environ=None,
         "provider_calls": lambda: list(calls),
         "artifact": artifact,
         "revisions": lambda: list(revisions),
+        "profile_revision": profile_revision,
+        "mutation_headers": mutation_headers,
     }
+
+
+STATUS_SURFACE_KEYS = ("source", "binding", "profile", "revision", "session")
+RESTRICTED_PHASES = ("unavailable", "revoked")
+PINNED_CLOCK_KEYS = ("observed_at", "stale_after", "verified_at")
+UTC_OFFSET = "+00:00"
+
+
+def pinned_now():
+    """This run's own observation instant in the one pinned UTC representation."""
+    return datetime.now(UTC).isoformat().replace(UTC_OFFSET, "Z")
+
+
+def pinned_clock(value, field):
+    """Keep a deployed UTC timestamp's instant while recording it in the pinned representation.
+
+    ``modules/gateway/src/products/source_routes.py`` stores ``observed_at`` and ``stale_after`` as
+    ``datetime.now(UTC).isoformat()``, which ends in ``+00:00``; the reviewed SCN-02 clock only accepts the
+    equivalent ``Z`` form. Only the representation is changed, and the normalised text has to parse back to
+    exactly the same instant, so no observation is moved, rounded or invented.
+    """
+    if not isinstance(value, str) or not value.strip():
+        raise SourcePrerequisite(PREREQUISITES["status_clock"])
+    text = value.strip()
+    if not text.endswith("Z") and not text.endswith(UTC_OFFSET):
+        raise SourcePrerequisite(PREREQUISITES["status_clock"])
+    normalized = text[: -len(UTC_OFFSET)] + "Z" if text.endswith(UTC_OFFSET) else text
+    if source_status_clock(normalized) != datetime.fromisoformat(text.replace("Z", UTC_OFFSET)):
+        raise ValueError("Deployed " + str(field) + " does not resolve to the pinned UTC instant")
+    return normalized
+
+
+def pinned_timestamps(view):
+    """Record a deployed view unchanged except for the representation of its UTC instants."""
+    if isinstance(view, list):
+        return [pinned_timestamps(item) for item in view]
+    if isinstance(view, dict):
+        return {
+            key: pinned_clock(value, key) if key in PINNED_CLOCK_KEYS and isinstance(value, str) and value
+            else pinned_timestamps(value)
+            for key, value in view.items()
+        }
+    return view
+
+
+def provider_identity(readback):
+    """The independent provider identity this run actually read back, never a configured guess."""
+    environment = readback.get("environment") if isinstance(readback, dict) else None
+    identity = {
+        "account_id": (environment or {}).get("account_id"),
+        "role_ref": (environment or {}).get("role_ref"),
+    }
+    if any(not isinstance(value, str) or not value for value in identity.values()):
+        raise SourcePrerequisite(PREREQUISITES["provider_identity"])
+    return identity
+
+
+def status_attempt(ports, phase, binding_id, *, run_id, source_revision, clock=None):
+    """Observe one deployed status phase on every project surface, with its own durable artifacts."""
+    view = port(ports, "status_surfaces")(phase, binding_id)
+    if not isinstance(view, dict):
+        raise ValueError("The " + str(phase) + " status phase produced no surface readback")
+    artifacts = view.get("artifacts")
+    if (not isinstance(artifacts, dict) or set(artifacts) != set(STATUS_ARTIFACTS)
+            or any(not isinstance(ref, str) or not ref for ref in artifacts.values())
+            or len(set(artifacts.values())) != len(STATUS_ARTIFACTS)):
+        raise ValueError("The " + str(phase) + " status phase captured no independent artifact per surface")
+    surfaces = {key: pinned_timestamps(view.get(key)) for key in STATUS_SURFACE_KEYS}
+    if not isinstance(surfaces["source"], dict) or not isinstance(surfaces["binding"], dict):
+        raise ValueError("The " + str(phase) + " status phase read back no source or binding view")
+    if surfaces["binding"].get("id") != binding_id:
+        raise ValueError("The " + str(phase) + " status phase did not read back this run's own binding")
+    native_id = view.get("native_id")
+    if not isinstance(native_id, str) or not native_id:
+        raise ValueError("The " + str(phase) + " status phase has no selected native identity")
+    surfaces["native_id"] = native_id
+    return {
+        "status": "passed",
+        "run_id": run_id,
+        "source_revision": source_revision,
+        "clock": pinned_clock(clock, "clock") if clock is not None else pinned_now(),
+        "observed_instant": pinned_now(),
+        "artifacts": dict(artifacts),
+        "surfaces": surfaces,
+    }
+
+
+def run_source_status(ports, *, run_id, tmp_path, report_path):
+    """SCN-02: observe one owned source through expiry and restriction, then retire it."""
+    pinned = collect_pinned_source_reuse(tmp_path, run_id)
+    source_revision, requirements_revision = pinned["source_revision"], pinned["requirements_revision"]
+    selection = require_selections(port(ports, "discover")())["environment"]
+    provider_before = port(ports, "read_provider")()
+    identity = provider_identity(provider_before)
+    owned, attempts = [], {}
+    try:
+        binding = port(ports, "create_binding")(selection)
+        binding_id = checked_binding_id(binding)
+        owned.append(binding_id)
+        verified = port(ports, "verify_binding")(binding)
+        observed_at = pinned_clock(verified.get("observed_at"), "observed_at")
+        stale_after = pinned_clock(verified.get("stale_after"), "stale_after")
+        for phase in ("before_expiry", "partial"):
+            attempts[phase] = status_attempt(ports, phase, binding_id, run_id=run_id,
+                                             source_revision=source_revision)
+        port(ports, "await_expiry")(stale_after)
+        attempts["at_expiry"] = status_attempt(ports, "at_expiry", binding_id, run_id=run_id,
+                                               source_revision=source_revision, clock=stale_after)
+        restrict, restore = port(ports, "restrict"), port(ports, "restore")
+        try:
+            for phase in RESTRICTED_PHASES:
+                restrict(phase)
+                attempts[phase] = status_attempt(ports, phase, binding_id, run_id=run_id,
+                                                 source_revision=source_revision)
+        finally:
+            restore()
+    finally:
+        receipt = retire_owned(ports, owned, run_id, source_revision, provider_before)
+    report = {
+        "run_id": run_id,
+        "source_revision": source_revision,
+        "requirements_revision": requirements_revision,
+        "owned_binding_ids": sorted(owned),
+        "observed_at": observed_at,
+        "stale_after": stale_after,
+        "provider_identity": identity,
+        "attempts": attempts,
+        "cleanup": receipt,
+    }
+    case = pinned_source_status_case(source_revision, requirements_revision, run_id, observed_at, stale_after,
+                                     owned_binding_ids=sorted(owned))
+    if not verify_live_source_status(case, report):
+        raise ValueError("The deployed source status report was not accepted by the reviewed SCN-02 check")
+    return protected_report(report_path, report)
+
+
+def build_status_ports(provider, fixture, directory, *, page=None, environ=None, cli=None, fetch=None,
+                       identity=None, sleep=None):
+    """Wire the deployed SCN-02 status surfaces on top of the SCN-01 source ports."""
+    environ = os.environ if environ is None else environ
+    ports = build_source_ports(provider, fixture, directory, page=page, environ=environ, cli=cli, fetch=fetch,
+                               identity=identity)
+    base = provider.base_url + project_path(fixture)
+    owner = fixture["owner"]
+    record = fixture.get("evidence_record")
+    request = record.request(provider.request) if record is not None else provider.request
+    artifact = ports["artifact"]
+    state = {"selection": None, "revision": None, "session": None}
+
+    def discover():
+        selections = port(ports, "discover")()
+        state["selection"] = selections.get("environment") if isinstance(selections, dict) else None
+        return selections
+
+    def create_binding(selection):
+        binding = port(ports, "create_binding")(selection)
+        revision = binding.get("revision") if isinstance(binding, dict) else None
+        if not isinstance(revision, int) or isinstance(revision, bool) or revision < 1:
+            raise ValueError("The deployed binding readback published no profile revision to read back")
+        state["revision"] = revision
+        return binding
+
+    def session_id():
+        if state["session"] is None:
+            published = fixture.get("onboarding_session_id") or environ.get("PRODUCT_V06_ONBOARDING_SESSION_ID")
+            if isinstance(published, str) and published:
+                state["session"] = published
+            else:
+                created = api_json(request, owner, "post", base + "/onboarding-sessions", body={},
+                                   headers=ports["mutation_headers"]("v06-status-session"),
+                                   expected=(200, 201))
+                identifier = created.get("id") if isinstance(created, dict) else None
+                if not isinstance(identifier, str) or not identifier:
+                    raise SourcePrerequisite(PREREQUISITES["status_surfaces"])
+                state["session"] = identifier
+        return state["session"]
+
+    def paired_sources():
+        reference = (state["selection"] or {}).get("connection_ref") or {}
+        if reference.get("kind") not in CONNECTION_KINDS or not isinstance(reference.get("id"), str):
+            raise SourcePrerequisite(PREREQUISITES["environment_selection"])
+        query = {"limit": 1, "connection_kind": reference["kind"], "connection_id": reference["id"]}
+        body, _ = api_call(request, owner, "get", base + "/sources?" + urlencode(query), expected=(200, 404))
+        items = body.get("items") if isinstance(body, dict) else None
+        if not isinstance(items, list) or len(items) != 1 or not isinstance(items[0], dict):
+            raise SourcePrerequisite(PREREQUISITES["status_restriction"])
+        return items[0]
+
+    def optional_progress(url):
+        body, _ = api_call(request, owner, "get", url, expected=(200, 403, 404))
+        return body if isinstance(body, dict) and isinstance(body.get("progress"), dict) else None
+
+    def project_views(phase):
+        source = paired_sources()
+        bindings = api_json(request, owner, "get", base + "/bindings?" + urlencode({"limit": 50}), expected=(200,))
+        if not isinstance(bindings.get("items"), list):
+            raise SourcePrerequisite(PREREQUISITES["list_bindings"])
+        profile = optional_progress(base)
+        revision = optional_progress(base + "/revisions/" + quote(str(state["revision"]), safe=""))
+        session = optional_progress(base + "/onboarding-sessions/" + quote(session_id(), safe=""))
+        if phase not in RESTRICTED_PHASES and None in (profile, revision, session):
+            raise SourcePrerequisite(PREREQUISITES["status_surfaces"])
+        return {"source": source, "bindings": bindings, "profile": profile, "revision": revision,
+                "session": session}
+
+    def owned_binding(items, binding_id):
+        for item in items or []:
+            if isinstance(item, dict) and item.get("id") == binding_id:
+                return item
+        raise ValueError("The owned source binding is missing from its own status readback")
+
+    def cli_surface(phase, binding, source):
+        """Execute the served, digest-verified client and refuse a surface that disagrees with the API."""
+        run = cli if cli is not None else installed_cli_runner(provider, fixture, environ, record)
+        reference = (state["selection"] or {}).get("connection_ref") or {}
+        if reference.get("kind") not in CONNECTION_KINDS or not isinstance(reference.get("id"), str):
+            raise SourcePrerequisite(PREREQUISITES["environment_selection"])
+        listed = run(["sources", "--product", fixture["product_id"], "--project", fixture["project_id"],
+                      "--connection-kind", reference["kind"], "--connection-id", reference["id"]])
+        bound = run(["source-bindings", "--product", fixture["product_id"], "--project", fixture["project_id"]])
+        sources = listed.get("items") if isinstance(listed, dict) else None
+        bindings = bound.get("items") if isinstance(bound, dict) else None
+        if (not isinstance(sources, list) or len(sources) != 1 or not isinstance(sources[0], dict)
+                or not isinstance(bindings, list)):
+            raise ValueError("The installed Product client read back no source or binding items in " + str(phase))
+        if sources[0].get("coverage") != source.get("coverage"):
+            raise ValueError("The installed Product client disagrees with the API coverage in " + str(phase))
+        if owned_binding(bindings, binding.get("id")).get("status") != binding.get("status"):
+            raise ValueError("The installed Product client disagrees with the API binding status in " + str(phase))
+        return {"sources": listed, "source_bindings": bound}
+
+    def browser_surface(phase):
+        if page is None:
+            raise SourcePrerequisite(PREREQUISITES["browser_sources"])
+        from tests.e2e.chat.helpers import inject_tokens_and_navigate
+        from tests.e2e.new_ui.product_navigation import open_product_section
+
+        inject_tokens_and_navigate(page, owner, path=project_path(fixture).replace("/api/v1", ""))
+        with page.expect_response(
+            lambda response: "/bindings" in response.url and response.request.method == "GET"
+        ) as captured:
+            open_product_section(page, "Sources")
+        body = captured.value.json()
+        if not isinstance(body, dict) or not isinstance(body.get("items"), list):
+            raise ValueError("The served UI bindings response returned no items in " + str(phase))
+        return body
+
+    def status_surfaces(phase, binding_id):
+        views = project_views(phase)
+        binding = owned_binding(views["bindings"].get("items"), binding_id)
+        browser = browser_surface(phase)
+        observed = port(ports, "read_provider")()
+        artifacts = {
+            "api": artifact(str(phase) + "-api", {
+                "source": views["source"], "bindings": views["bindings"], "profile": views["profile"],
+                "revision": views["revision"], "session": views["session"],
+                "revisions": port(ports, "revisions")(),
+            }),
+            "installed_cli": artifact(str(phase) + "-installed-cli", cli_surface(phase, binding, views["source"])),
+            "browser": artifact(str(phase) + "-browser", browser),
+            "independent_provider": artifact(str(phase) + "-independent-provider", {
+                "calls": list(port(ports, "provider_calls")()), "observed": observed,
+            }),
+        }
+        return {
+            "source": views["source"], "binding": binding, "profile": views["profile"],
+            "revision": views["revision"], "session": views["session"],
+            "native_id": (state["selection"] or {}).get("native_id"), "artifacts": artifacts,
+        }
+
+    def await_expiry(stale_after):
+        """Wait on the real deployed clock for this run's own verification to expire."""
+        boundary = source_status_clock(stale_after)
+        try:
+            allowed = int(environ.get("PRODUCT_V06_STATUS_WAIT_SECONDS"))
+        except (TypeError, ValueError):
+            raise SourcePrerequisite(PREREQUISITES["await_expiry"]) from None
+        pause = sleep or time.sleep
+        if allowed < 1 or (boundary - datetime.now(UTC)).total_seconds() > allowed:
+            raise SourcePrerequisite(PREREQUISITES["await_expiry"])
+        while True:
+            remaining = (boundary - datetime.now(UTC)).total_seconds()
+            if remaining <= 0:
+                return pinned_now()
+            pause(min(remaining, 15))
+
+    def authorization_hook(name):
+        hook = fixture.get(name)
+        if not callable(hook):
+            raise SourcePrerequisite(PREREQUISITES["status_restriction"])
+        return hook
+
+    def restrict(phase):
+        if phase not in RESTRICTED_PHASES:
+            raise ValueError("Unknown restricted source status phase " + str(phase))
+        return authorization_hook("withdraw_source_authorization")(phase)
+
+    def restore():
+        return authorization_hook("restore_source_authorization")()
+
+    return {**ports, "discover": discover, "create_binding": create_binding, "status_surfaces": status_surfaces,
+            "await_expiry": await_expiry, "restrict": restrict, "restore": restore}
