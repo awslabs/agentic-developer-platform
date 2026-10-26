@@ -1,0 +1,565 @@
+{
+  "version": 2,
+  "issue": 8866,
+  "updated_at": "2026-10-26T11:31:46.576Z",
+  "node_address": "l5-devops-8865/epic-8865/w01-contracts-profile/da01-build",
+  "flow_id": "06fb767a-31dc-4546-abf0-e5b632930fe7",
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Make DevOps and Security share a portable, validated contract",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-t2",
+        "SCN-01-c1",
+        "SCN-01-t1"
+      ],
+      "completed": 6,
+      "total": 6
+    },
+    {
+      "id": "P2",
+      "title": "Keep lifecycle ownership and uncertain outcomes honest",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2",
+        "SCN-02-c1",
+        "SCN-02-t1"
+      ],
+      "completed": 5,
+      "total": 5
+    },
+    {
+      "id": "P3",
+      "title": "Distinguish demonstrated capabilities from unresolved dependencies",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t2",
+        "SCN-03-c1",
+        "SCN-03-t1"
+      ],
+      "completed": 5,
+      "total": 5
+    },
+    {
+      "id": "P4",
+      "title": "Validate independent projects and conditional prerequisites",
+      "status": "done",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-t1",
+        "AC-04-t2",
+        "SCN-04-c1",
+        "SCN-04-t1"
+      ],
+      "completed": 5,
+      "total": 5
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Extend shared schemas with typed DevOps configuration, scope and readiness",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/l5-services/contracts/v1/catalog.py",
+        "docs/l5-services/contracts/v1/schemas.json"
+      ],
+      "note": "R1 and R2 repaired: shared triggers accept DevOps capabilities with service-specific narrowing; options support four DevOps capabilities while retaining Security's two-item limit.",
+      "planStep": {
+        "id": "P1",
+        "title": "Make DevOps and Security share a portable, validated contract"
+      },
+      "commits": [
+        "b500fef"
+      ],
+      "started_at": "2026-10-26T07:27:12.305Z",
+      "finished_at": "2026-10-26T07:33:03.205Z",
+      "run_id": "orch:533441c4-acd6-5c85-bcaa-ef7f5c27e089",
+      "attempt": 1,
+      "checkpoint_note": "R1 and R2 repaired: shared triggers accept DevOps capabilities with service-specific narrowing; options support four DevOps capabilities while retaining Security's two-item limit."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Connect DevOps operations to API errors, CLI, MCP, events and readback",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/l5-services/contracts/v1/catalog.py",
+        "docs/l5-services/contracts/v1/operations.tsv",
+        "docs/l5-services/contracts/v1/validate.py",
+        "docs/l5-services/contracts/v1/mcp-tools.json"
+      ],
+      "note": "Regenerated the schema and MCP contracts. Validator confirms artifact consistency; operation IDs and mappings remain unchanged.",
+      "planStep": {
+        "id": "P1",
+        "title": "Make DevOps and Security share a portable, validated contract"
+      },
+      "started_at": "2026-10-26T07:33:03.205Z",
+      "finished_at": "2026-10-26T07:33:03.205Z",
+      "run_id": "orch:533441c4-acd6-5c85-bcaa-ef7f5c27e089",
+      "attempt": 1,
+      "checkpoint_note": "Regenerated the schema and MCP contracts. Validator confirms artifact consistency; operation IDs and mappings remain unchanged."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run offline contract unit fixtures for valid Security and DevOps operations",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/L5-services/tests/contracts/test_devops_contracts.py"
+      ],
+      "note": "Added enabled-trigger and complete-options regressions. Reproduced failures before repair; both services' positive controls now pass.",
+      "planStep": {
+        "id": "P1",
+        "title": "Make DevOps and Security share a portable, validated contract"
+      },
+      "started_at": "2026-10-26T07:33:03.205Z",
+      "finished_at": "2026-10-26T07:33:03.205Z",
+      "run_id": "orch:533441c4-acd6-5c85-bcaa-ef7f5c27e089",
+      "attempt": 1,
+      "checkpoint_note": "Added enabled-trigger and complete-options regressions. Reproduced failures before repair; both services' positive controls now pass."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Reject unknown capabilities, unknown fields and cross-scope references in unit fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/L5-services/tests/contracts/test_devops_contracts.py"
+      ],
+      "note": "Cross-service trigger/options rejection, missing trigger targets, capability bounds and existing scope negatives pass. Live authorization is not claimed.",
+      "planStep": {
+        "id": "P1",
+        "title": "Make DevOps and Security share a portable, validated contract"
+      },
+      "started_at": "2026-10-26T07:33:03.205Z",
+      "finished_at": "2026-10-26T07:33:03.205Z",
+      "run_id": "orch:533441c4-acd6-5c85-bcaa-ef7f5c27e089",
+      "attempt": 1,
+      "checkpoint_note": "Cross-service trigger/options rejection, missing trigger targets, capability bounds and existing scope negatives pass. Live authorization is not claimed."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Publish isolated compatible-contract scenario fixtures",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/l5-services/contracts/v1/examples.json"
+      ],
+      "note": "Existing generated examples remain unchanged and validate; new repair fixtures reside in the contract tests.",
+      "planStep": {
+        "id": "P1",
+        "title": "Make DevOps and Security share a portable, validated contract"
+      },
+      "started_at": "2026-10-26T07:33:03.205Z",
+      "finished_at": "2026-10-26T07:33:03.205Z",
+      "run_id": "orch:533441c4-acd6-5c85-bcaa-ef7f5c27e089",
+      "attempt": 1,
+      "checkpoint_note": "Existing generated examples remain unchanged and validate; new repair fixtures reside in the contract tests."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run test_compatible_contracts against published offline fixtures",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/contracts/test_devops_contracts.py"
+      ],
+      "note": "Named selector passes in the repaired 18-test contract suite.",
+      "planStep": {
+        "id": "P1",
+        "title": "Make DevOps and Security share a portable, validated contract"
+      },
+      "commits": [
+        "3cd0c00"
+      ],
+      "started_at": "2026-10-26T07:33:03.205Z",
+      "finished_at": "2026-10-26T07:33:03.205Z",
+      "run_id": "orch:533441c4-acd6-5c85-bcaa-ef7f5c27e089",
+      "attempt": 1,
+      "checkpoint_note": "Named selector passes in the repaired 18-test contract suite."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Specify owned lifecycle transitions and native-work origin without fabricated admission",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/l5-services/devopsagnent/architecture.md",
+        "docs/l5-services/contracts/v1/catalog.py",
+        "docs/l5-services/contracts/v1/README.md"
+      ],
+      "note": "R3 repaired using the existing Admission structure for submitted DevOps result provenance. Native results prohibit admissions; completion evidence and Security manifests remain required.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep lifecycle ownership and uncertain outcomes honest"
+      },
+      "commits": [
+        "5d69651"
+      ],
+      "started_at": "2026-10-26T07:33:03.205Z",
+      "finished_at": "2026-10-26T07:36:05.939Z",
+      "run_id": "orch:533441c4-acd6-5c85-bcaa-ef7f5c27e089",
+      "attempt": 1,
+      "checkpoint_note": "R3 repaired using the existing Admission structure for submitted DevOps result provenance. Native results prohibit admissions; completion evidence and Security manifests remain required."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Check setup, native-event, retained-asset and result lifecycle unit fixtures",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/contracts/test_devops_contracts.py"
+      ],
+      "note": "Existing lifecycle fixtures pass, together with the extended admission-through-result regression.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep lifecycle ownership and uncertain outcomes honest"
+      },
+      "started_at": "2026-10-26T07:36:05.939Z",
+      "finished_at": "2026-10-26T07:36:05.939Z",
+      "run_id": "orch:533441c4-acd6-5c85-bcaa-ef7f5c27e089",
+      "attempt": 1,
+      "checkpoint_note": "Existing lifecycle fixtures pass, together with the extended admission-through-result regression."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Reject uncertain outcomes reported as success and invented native admission",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/contracts/test_devops_contracts.py"
+      ],
+      "note": "Negative checks pass for missing completion evidence, missing or wrong-service admission, uncertain completion, fabricated native admission and retained-asset violations.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep lifecycle ownership and uncertain outcomes honest"
+      },
+      "started_at": "2026-10-26T07:36:05.939Z",
+      "finished_at": "2026-10-26T07:36:05.939Z",
+      "run_id": "orch:533441c4-acd6-5c85-bcaa-ef7f5c27e089",
+      "attempt": 1,
+      "checkpoint_note": "Negative checks pass for missing completion evidence, missing or wrong-service admission, uncertain completion, fabricated native admission and retained-asset violations."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Publish lifecycle and error scenario fixtures with explicit owners",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/l5-services/contracts/v1/lifecycle-fixtures.json"
+      ],
+      "note": "Existing implementation status preserved; lifecycle fixtures remain unchanged and pass against repaired schemas.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep lifecycle ownership and uncertain outcomes honest"
+      },
+      "started_at": "2026-10-26T07:36:05.939Z",
+      "finished_at": "2026-10-26T07:36:05.939Z",
+      "run_id": "orch:533441c4-acd6-5c85-bcaa-ef7f5c27e089",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation status preserved; lifecycle fixtures remain unchanged and pass against repaired schemas."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run test_lifecycle_contracts against offline lifecycle scenarios",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/contracts/test_devops_contracts.py"
+      ],
+      "note": "Named selector passes in the repaired contract suite.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep lifecycle ownership and uncertain outcomes honest"
+      },
+      "started_at": "2026-10-26T07:36:05.939Z",
+      "finished_at": "2026-10-26T07:36:05.939Z",
+      "run_id": "orch:533441c4-acd6-5c85-bcaa-ef7f5c27e089",
+      "attempt": 1,
+      "checkpoint_note": "Named selector passes in the repaired contract suite."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Publish source-backed capability qualifications and actual catalog identity mapping",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/l5-services/devopsagnent/capability-matrix.md",
+        "docs/l5-services/devopsagnent/capability-matrix.json",
+        "docs/l5-services/devopsagnent/architecture.md"
+      ],
+      "note": "Existing implementation status preserved. Catalog IDs remain explicitly unresolved under DA01/SA01/PranavSharma1000 before dependent dispatch; no live registry verification claimed.",
+      "planStep": {
+        "id": "P3",
+        "title": "Distinguish demonstrated capabilities from unresolved dependencies"
+      },
+      "commits": [
+        "37c6f31"
+      ],
+      "started_at": "2026-10-26T07:36:05.939Z",
+      "finished_at": "2026-10-26T07:39:24.849Z",
+      "run_id": "orch:533441c4-acd6-5c85-bcaa-ef7f5c27e089",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation status preserved. Catalog IDs remain explicitly unresolved under DA01/SA01/PranavSharma1000 before dependent dispatch; no live registry verification claimed."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Check SDK, POC and catalog evidence against capability-matrix unit fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/contracts/test_devops_contracts.py"
+      ],
+      "note": "Capability-evidence unit tests pass. Historical or live POC results were not reconstructed.",
+      "planStep": {
+        "id": "P3",
+        "title": "Distinguish demonstrated capabilities from unresolved dependencies"
+      },
+      "started_at": "2026-10-26T07:39:24.849Z",
+      "finished_at": "2026-10-26T07:39:24.849Z",
+      "run_id": "orch:533441c4-acd6-5c85-bcaa-ef7f5c27e089",
+      "attempt": 1,
+      "checkpoint_note": "Capability-evidence unit tests pass. Historical or live POC results were not reconstructed."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Check unsupported providers and unverified IDs cannot imply approval or live readiness",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/contracts/test_devops_contracts.py"
+      ],
+      "note": "Unqualified-evidence tests pass in the repaired contract suite.",
+      "planStep": {
+        "id": "P3",
+        "title": "Distinguish demonstrated capabilities from unresolved dependencies"
+      },
+      "started_at": "2026-10-26T07:39:24.849Z",
+      "finished_at": "2026-10-26T07:39:24.849Z",
+      "run_id": "orch:533441c4-acd6-5c85-bcaa-ef7f5c27e089",
+      "attempt": 1,
+      "checkpoint_note": "Unqualified-evidence tests pass in the repaired contract suite."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Publish attributable evidence and unresolved-owner scenario entries",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/l5-services/devopsagnent/capability-matrix.md",
+        "docs/l5-services/devopsagnent/capability-matrix.json"
+      ],
+      "note": "Existing implementation status preserved; qualification limits and ownership remain unchanged.",
+      "planStep": {
+        "id": "P3",
+        "title": "Distinguish demonstrated capabilities from unresolved dependencies"
+      },
+      "started_at": "2026-10-26T07:39:24.849Z",
+      "finished_at": "2026-10-26T07:39:24.849Z",
+      "run_id": "orch:533441c4-acd6-5c85-bcaa-ef7f5c27e089",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation status preserved; qualification limits and ownership remain unchanged."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run test_capability_evidence against source-backed offline scenarios",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/contracts/test_devops_contracts.py"
+      ],
+      "note": "Named selector passes; no live qualification claimed.",
+      "planStep": {
+        "id": "P3",
+        "title": "Distinguish demonstrated capabilities from unresolved dependencies"
+      },
+      "started_at": "2026-10-26T07:39:24.849Z",
+      "finished_at": "2026-10-26T07:39:24.849Z",
+      "run_id": "orch:533441c4-acd6-5c85-bcaa-ef7f5c27e089",
+      "attempt": 1,
+      "checkpoint_note": "Named selector passes; no live qualification claimed."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Define configuration-driven project portability and capability-specific connector prerequisites",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/l5-services/devopsagnent/architecture.md",
+        "docs/l5-services/devopsagnent/capability-matrix.md",
+        "docs/l5-services/contracts/v1/catalog.py"
+      ],
+      "note": "R3 closes the archive-free result gap for AWS-only admission. Source-backed DevOps and Security manifest requirements are preserved.",
+      "planStep": {
+        "id": "P4",
+        "title": "Validate independent projects and conditional prerequisites"
+      },
+      "commits": [
+        "71cf6b3",
+        "aaa3635"
+      ],
+      "started_at": "2026-10-26T07:39:24.849Z",
+      "finished_at": "2026-10-26T07:45:26.542Z",
+      "run_id": "orch:533441c4-acd6-5c85-bcaa-ef7f5c27e089",
+      "attempt": 1,
+      "checkpoint_note": "R3 closes the archive-free result gap for AWS-only admission. Source-backed DevOps and Security manifest requirements are preserved."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Validate renamed Product/project, sibling and EKS/non-EKS unit fixtures",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/contracts/test_devops_contracts.py"
+      ],
+      "note": "Portability tests pass. AWS-only regression now covers admission, completed run and archive-free result, with provenance and source-backed/Security controls.",
+      "planStep": {
+        "id": "P4",
+        "title": "Validate independent projects and conditional prerequisites"
+      },
+      "started_at": "2026-10-26T07:45:26.542Z",
+      "finished_at": "2026-10-26T07:45:26.542Z",
+      "run_id": "orch:533441c4-acd6-5c85-bcaa-ef7f5c27e089",
+      "attempt": 1,
+      "checkpoint_note": "Portability tests pass. AWS-only regression now covers admission, completed run and archive-free result, with provenance and source-backed/Security controls."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Check missing GitHub/EKS inputs block only dependent capabilities and explain unsupported connectors",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/contracts/test_devops_contracts.py"
+      ],
+      "note": "Conditional-readiness tests pass; connector prerequisites were not changed.",
+      "planStep": {
+        "id": "P4",
+        "title": "Validate independent projects and conditional prerequisites"
+      },
+      "started_at": "2026-10-26T07:45:26.542Z",
+      "finished_at": "2026-10-26T07:45:26.542Z",
+      "run_id": "orch:533441c4-acd6-5c85-bcaa-ef7f5c27e089",
+      "attempt": 1,
+      "checkpoint_note": "Conditional-readiness tests pass; connector prerequisites were not changed."
+    },
+    {
+      "id": "SCN-04-c1",
+      "kind": "code",
+      "criterion": "SCN-04",
+      "title": "Publish portable multi-project and conditional-connector scenario fixtures",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/l5-services/devopsagnent/portable-fixtures.json"
+      ],
+      "note": "Existing implementation status preserved; portable fixtures remain unchanged and validate.",
+      "planStep": {
+        "id": "P4",
+        "title": "Validate independent projects and conditional prerequisites"
+      },
+      "started_at": "2026-10-26T07:45:26.542Z",
+      "finished_at": "2026-10-26T07:45:26.542Z",
+      "run_id": "orch:533441c4-acd6-5c85-bcaa-ef7f5c27e089",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation status preserved; portable fixtures remain unchanged and validate."
+    },
+    {
+      "id": "SCN-04-t1",
+      "kind": "test",
+      "criterion": "SCN-04",
+      "title": "Run test_portable_contracts against offline project variants",
+      "status": "done",
+      "covers": [
+        "SCN-04-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/contracts/test_devops_contracts.py"
+      ],
+      "note": "Named selector passes in the repaired contract suite.",
+      "planStep": {
+        "id": "P4",
+        "title": "Validate independent projects and conditional prerequisites"
+      },
+      "commits": [
+        "9c2ce7d"
+      ],
+      "started_at": "2026-10-26T07:45:26.542Z",
+      "finished_at": "2026-10-26T07:45:26.542Z",
+      "run_id": "orch:533441c4-acd6-5c85-bcaa-ef7f5c27e089",
+      "attempt": 1,
+      "checkpoint_note": "Named selector passes in the repaired contract suite."
+    }
+  ]
+}

@@ -4,13 +4,16 @@ import hashlib
 
 import httpx
 from fastapi import Depends, HTTPException, Response
+from l5_services.admission import reconcile_and_dispatch, retry_and_dispatch, submit_and_dispatch
 from l5_services.api.configuration import ConfigurationStore, view
 from l5_services.api.router import create_router
 from l5_services.configuration_population import authorized_connection_refs, configuration_options
 from l5_services.models.configuration import ConfigurationVersion
+from l5_services.models.receipt import RunReceipt
 from l5_services.profile_handoff import link_configuration
+from l5_services.run_access import RunStore
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.auth.dependencies import get_current_user
 from src.product_onboarding.handoffs import link_l5_configuration
@@ -37,10 +40,71 @@ async def _product_call(operation):
 
 
 class GatewayConfigurationBackend:
-    def __init__(self, db: AsyncSession, actor: TokenContext):
+    def __init__(self, db: AsyncSession, actor: TokenContext, *, publish=None):
         self.db = db
         self.actor = actor
         self.store = ConfigurationStore(db, actor.org_id, actor.user_id)
+        self.sessions = async_sessionmaker(db.bind, expire_on_commit=False)
+        self.publish = publish
+
+    async def admission_authority(self, product_id, project_id, service_id):
+        await self.current(product_id, project_id, service_id)
+        raise HTTPException(503, detail={"code": "work_authority_unavailable"})
+
+    async def submit(self, product_id, project_id, service_id, run_input, idempotency_key):
+        verified, source_client = await self.admission_authority(product_id, project_id, service_id)
+        return await submit_and_dispatch(self.db, self.sessions, source_client, self.publish, run_input, verified, idempotency_key)
+
+    async def run_store(self, product_id, project_id, service_id):
+        await self.profile(product_id, project_id)
+        relationship = await self.relationship(product_id, project_id)
+        if relationship is None:
+            raise HTTPException(404, detail={"code": "not_found"})
+        return RunStore(self.db, self.actor.org_id, product_id, project_id, service_id, self.actor.user_id, str(relationship.relationship_revision))
+
+    async def run_source_rights(self, project_id, runs):
+        allowed = await _product_call(permitted_source_refs(self.db, self.actor, project_id))
+        return [
+            run
+            for run in runs
+            if all(
+                source.get("tenant_id") == self.actor.org_id
+                and source.get("project_id") == project_id
+                and (source.get("source_connection_id"), source.get("record_id")) in allowed
+                for source in run.input.get("sources", [])
+            )
+        ]
+
+    async def get_run(self, product_id, project_id, service_id, run_id):
+        store = await self.run_store(product_id, project_id, service_id)
+        run = await store.get(run_id)
+        if run not in await self.run_source_rights(project_id, [run]):
+            raise HTTPException(404, detail={"code": "not_found"})
+        return run
+
+    async def list_runs(self, product_id, project_id, service_id, cursor=None):
+        store = await self.run_store(product_id, project_id, service_id)
+        return await self.run_source_rights(project_id, await store.list(cursor=cursor))
+
+    async def cancel_run(self, product_id, project_id, service_id, run_id, reason, idempotency_key):
+        await self.get_run(product_id, project_id, service_id, run_id)
+        store = await self.run_store(product_id, project_id, service_id)
+        return await store.cancel_queued(run_id, reason, idempotency_key)
+
+    async def reconcile_run(self, product_id, project_id, service_id, run_id, reason, idempotency_key):
+        await self.get_run(product_id, project_id, service_id, run_id)
+        store = await self.run_store(product_id, project_id, service_id)
+        return await reconcile_and_dispatch(store, self.sessions, self.publish, run_id, reason, idempotency_key)
+
+    async def retry_run(self, product_id, project_id, service_id, run_id, reason, idempotency_key):
+        await self.get_run(product_id, project_id, service_id, run_id)
+        store = await self.run_store(product_id, project_id, service_id)
+        await store.owned(run_id)
+        receipt = await self.db.get(RunReceipt, store.receipt_key("retry", idempotency_key))
+        if receipt is None:
+            await store.retryable(run_id)
+        verified, source_client = await self.admission_authority(product_id, project_id, service_id)
+        return await retry_and_dispatch(self.db, self.sessions, source_client, self.publish, verified, run_id, reason, idempotency_key)
 
     async def profile(self, product_id: str, project_id: str) -> dict:
         if self.actor.account_type != "human":

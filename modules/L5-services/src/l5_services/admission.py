@@ -1,0 +1,291 @@
+"""Atomic admission of verified immutable inputs and owed execution work."""
+
+import json
+from datetime import UTC, datetime, timedelta
+from hashlib import sha256
+from uuid import uuid4
+
+from fastapi import HTTPException
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from l5_services.dispatcher import dispatch_work
+from l5_services.models.preparation import AdmissionPreparation
+from l5_services.models.receipt import RunReceipt
+from l5_services.models.run import Run, view_run
+from l5_services.models.work import Work
+from l5_services.run_access import RunStore
+from l5_services.run_input import validate_run_input
+
+
+async def persist_admission(session: AsyncSession, run: Run, receipt: RunReceipt, work: Work) -> None:
+    if not (run.tenant_id == receipt.tenant_id == work.tenant_id
+            and run.run_id == receipt.run_id == work.run_id):
+        raise ValueError("run, receipt and work must describe the same scoped admission")
+    try:
+        session.add(run)
+        await session.flush()
+        if receipt.operation == "retry":
+            receipt.response = view_run(run)
+        session.add_all((receipt, work))
+        await session.commit()
+    except Exception:
+        await session.rollback()
+        raise
+
+
+def _reject_source():
+    raise HTTPException(422, detail={"code": "immutable_source_required"})
+
+
+def _instant(value):
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        if parsed.tzinfo is not None:
+            return parsed.astimezone(UTC)
+    except (AttributeError, TypeError, ValueError):
+        pass
+    _reject_source()
+
+
+def _exact_sources(run_input, scope):
+    sources = run_input.get("sources")
+    capability = run_input.get("capability")
+    source_type = {"threat_model": "document", "code_review": "repository_commit"}.get(capability)
+    if source_type is None or not isinstance(sources, list) or not 1 <= len(sources) <= 100:
+        _reject_source()
+    keys = ("tenant_id", "project_id", "source_connection_id", "record_type", "record_id", "record_revision")
+    for source in sources:
+        if (not isinstance(source, dict) or set(source) != set(keys)
+                or any(not isinstance(source[key], str) or not source[key].strip() for key in keys)
+                or source["tenant_id"] != scope["tenant_id"] or source["project_id"] != scope["project_id"]
+                or source["record_type"] != source_type
+                or source["record_revision"].lower() in {"head", "latest", "null"}):
+            _reject_source()
+    if len({json.dumps(source, sort_keys=True) for source in sources}) != len(sources):
+        _reject_source()
+    pr_base, pr_head = run_input.get("pr_base"), run_input.get("pr_head")
+    if (pr_base is None) != (pr_head is None) or (pr_base is not None and (
+        capability != "code_review" or pr_base not in {source["record_revision"] for source in sources}
+        or pr_head not in {source["record_revision"] for source in sources}
+    )):
+        _reject_source()
+    return sources
+
+
+def _verify_snapshot(snapshot, source, exclusions, deadline):
+    if (not isinstance(snapshot, dict) or snapshot.get("source_ref") != source
+            or snapshot.get("exclusions") != exclusions or not snapshot.get("snapshot_id")
+            or _instant(snapshot.get("expires_at")) < deadline):
+        _reject_source()
+    for field in ("content", "file_manifest"):
+        artifact = snapshot.get(field)
+        if (not isinstance(artifact, dict) or not artifact.get("artifact_id") or not artifact.get("version")
+                or not artifact.get("media_type") or not isinstance(artifact.get("bytes"), int)
+                or artifact["bytes"] < 0 or not isinstance(artifact.get("sha256"), str)
+                or len(artifact["sha256"]) != 64
+                or any(character not in "0123456789abcdef" for character in artifact["sha256"])):
+            _reject_source()
+    if not isinstance(snapshot.get("file_count"), int) or not 1 <= snapshot["file_count"] <= 100000:
+        _reject_source()
+
+
+def _validate_target(run_input, verified):
+    trigger = verified.get("trigger")
+    if verified.get("configuration_enabled") is not True:
+        raise HTTPException(409, detail={"code": "configuration_disabled"})
+    if not isinstance(trigger, dict) or trigger.get("enabled") is not True:
+        raise HTTPException(409, detail={"code": "trigger_disabled"})
+    if (trigger.get("capability") != run_input.get("capability")
+            or trigger.get("binding_id") != run_input.get("binding_id")
+            or trigger.get("source_refs") != run_input.get("sources")):
+        raise HTTPException(404, detail={"code": "not_found"})
+    kind = trigger.get("kind")
+    if (kind not in {"manual", "pull_request", "document_revision", "schedule"}
+            or (kind == "manual") != (verified.get("event_id") is None)
+            or verified.get("actor_type") != ("human" if kind == "manual" else "service")):
+        raise HTTPException(409, detail={"code": "trigger_mismatch"})
+    if verified.get("binding_state") != "ready" or not verified.get("delegation_active"):
+        raise HTTPException(409, detail={"code": "binding_or_delegation_unavailable"})
+    if verified.get("connection_ref") != verified.get("binding_connection_ref"):
+        raise HTTPException(409, detail={"code": "binding_or_delegation_unavailable"})
+
+
+async def admit_run(
+    session: AsyncSession, source_client, run_input: dict, verified: dict, idempotency_key: str,
+    *, now: datetime | None = None, retry_of: str | None = None, reason: str | None = None,
+) -> Run:
+    """Admit a request after the caller has verified scope, binding and delegation."""
+    now = now or datetime.now(UTC)
+    validate_run_input(run_input)
+    scope = verified["scope"]
+    tenant_id, product_id, project_id = (scope[field] for field in ("tenant_id", "product_id", "project_id"))
+    service_id, actor_id = verified["service_id"], verified["actor_id"]
+    operation = "retry" if retry_of is not None else "submit"
+    receipt_key = (tenant_id, product_id, project_id, service_id, actor_id, operation, idempotency_key)
+    request_hash = sha256(json.dumps({
+        "input": run_input, "event_id": verified.get("event_id"),
+        "exclusions": verified.get("exclusions", []),
+        **({"run_id": retry_of, "reason": reason} if retry_of is not None else {}),
+    }, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+    async def replay():
+        receipt = await session.get(RunReceipt, receipt_key)
+        if receipt is None:
+            return None
+        if receipt.request_hash != request_hash:
+            raise HTTPException(409, detail={"code": "idempotency_conflict"})
+        run = await session.get(Run, (tenant_id, receipt.run_id))
+        if run is None:
+            raise HTTPException(409, detail={"code": "idempotency_conflict"})
+        return run
+
+    previous = await replay()
+    preparation = await session.get(AdmissionPreparation, receipt_key)
+    if preparation is not None and preparation.request_hash != request_hash:
+        raise HTTPException(409, detail={"code": "idempotency_conflict"})
+    _validate_target(run_input, verified)
+    if retry_of is not None:
+        store = RunStore(session, tenant_id, product_id, project_id, service_id, actor_id,
+                         scope["relationship_revision"])
+        original = await store.owned(retry_of)
+        if (original.input != run_input or original.configuration_id != verified["configuration_id"]
+                or original.binding_generation != verified["binding_generation"]
+                or any(original.admission[field] != verified[field] for field in (
+                    "connection_ref", "delegation_id", "delegation_version", "exclusions",
+                ))):
+            raise HTTPException(409, detail={"code": "stale_revision"})
+        if previous is None:
+            await store.retryable(retry_of)
+    if previous is not None:
+        return previous
+    sources = _exact_sources(run_input, scope)
+    if (run_input.get("configuration_revision") != verified["configuration_revision"]
+            or run_input.get("binding_id") != verified["binding_id"]):
+        raise HTTPException(409, detail={"code": "stale_revision"})
+    if preparation is None:
+        preparation = AdmissionPreparation(
+            tenant_id=tenant_id, product_id=product_id, project_id=project_id, service_id=service_id,
+            actor_id=actor_id, operation=operation, idempotency_key=idempotency_key,
+            request_hash=request_hash, verified=verified,
+            deadline_at=now + timedelta(seconds=verified["limits"]["deadline_seconds"]),
+        )
+        session.add(preparation)
+        try:
+            await session.commit()
+        except IntegrityError:
+            await session.rollback()
+            preparation = await session.get(AdmissionPreparation, receipt_key)
+            if preparation is None:
+                raise
+    if preparation.request_hash != request_hash:
+        raise HTTPException(409, detail={"code": "idempotency_conflict"})
+    if preparation.verified != verified:
+        raise HTTPException(409, detail={"code": "stale_revision"})
+    deadline = preparation.deadline_at.replace(tzinfo=preparation.deadline_at.tzinfo or UTC)
+    if deadline <= now:
+        raise HTTPException(410, detail={"code": "source_expired"})
+    exclusions = verified.get("exclusions", [])
+    snapshots = []
+    for index, source in enumerate(sources):
+        capture_request = {
+            "delegation_id": verified["delegation_id"],
+            "delegation_revision": verified["delegation_version"],
+            "source_ref": source, "exclusions": exclusions,
+            "max_bytes": verified["max_bytes"], "max_files": verified["max_files"],
+            "retain_until": deadline.isoformat().replace("+00:00", "Z"),
+        }
+        snapshot = await source_client.pin_source(
+            product_id, project_id, capture_request,
+            idempotency_key=sha256(f"{receipt_key}:{index}".encode()).hexdigest(),
+        )
+        _verify_snapshot(snapshot, source, exclusions, deadline)
+        snapshots.append(snapshot)
+    run_id = str(uuid4())
+    fields = (
+        "scope", "profile_ref", "connection_ref", "delegation_id", "delegation_version",
+        "binding_generation", "actor_id", "configuration_hash", "adapter_revision", "limits",
+        "visibility", "classification", "causal_origin", "exclusions", "monitoring_policy",
+    )
+    admission = {field: verified[field] for field in fields}
+    admission.update(admitted_at=now.isoformat().replace("+00:00", "Z"),
+                     expires_at=deadline.isoformat().replace("+00:00", "Z"), source_snapshots=snapshots)
+    if verified.get("event_id") is not None:
+        admission["event_id"] = verified["event_id"]
+    run = Run(
+        tenant_id=tenant_id, run_id=run_id, product_id=product_id, project_id=project_id, service_id=service_id,
+        configuration_id=verified["configuration_id"], configuration_revision=verified["configuration_revision"],
+        binding_id=verified["binding_id"], trigger_id=verified["trigger"]["trigger_id"],
+        binding_generation=verified["binding_generation"],
+        input=run_input, admission=admission, deadline_at=deadline, retry_of=retry_of,
+    )
+    receipt = RunReceipt(
+        tenant_id=tenant_id, product_id=product_id, project_id=project_id, service_id=service_id,
+        actor_id=actor_id, operation=operation, idempotency_key=idempotency_key,
+        request_hash=request_hash, run_id=run_id, expires_at=deadline,
+        request={"run_id": retry_of, "reason": reason} if retry_of is not None else None,
+    )
+    work = Work(tenant_id=tenant_id, work_id=str(uuid4()), run_id=run_id, kind="execute",
+                generation=1, step=0, due_at=now)
+    if retry_of is not None:
+        original = await store.retryable(retry_of)
+        if original.input != run_input:
+            raise HTTPException(409, detail={"code": "stale_revision"})
+    try:
+        await persist_admission(session, run, receipt, work)
+    except IntegrityError:
+        previous = await replay()
+        if previous is None:
+            raise
+        return previous
+    return run
+
+
+async def retry_and_dispatch(
+    session, sessions, source_client, publish, verified, run_id, reason, idempotency_key, *, now=None,
+):
+    scope = verified["scope"]
+    store = RunStore(session, scope["tenant_id"], scope["product_id"], scope["project_id"],
+                     verified["service_id"], verified["actor_id"], scope["relationship_revision"])
+    original = await store.owned(run_id)
+    await submit_and_dispatch(session, sessions, source_client, publish, original.input, verified,
+                              idempotency_key, now=now, retry_of=run_id, reason=reason)
+    receipt = await session.get(RunReceipt, store.receipt_key("retry", idempotency_key))
+    return receipt.response
+
+
+async def reconcile_and_dispatch(store, sessions, publish, run_id, reason, idempotency_key, *, now=None):
+    response = await store.reconcile(run_id, reason, idempotency_key, now=now)
+    try:
+        async with sessions() as independent:
+            work_id = await independent.scalar(select(Work.work_id).where(
+                Work.tenant_id == store.tenant_id, Work.run_id == run_id, Work.kind == "reconcile",
+                Work.generation == 1, Work.step == response["revision"],
+            ))
+        if work_id is not None:
+            await dispatch_work(sessions, store.tenant_id, work_id, publish, now=now)
+    except Exception:
+        pass
+    return response
+
+
+async def submit_and_dispatch(
+    session: AsyncSession, sessions, source_client, publish, run_input: dict, verified: dict,
+    idempotency_key: str, *, now: datetime | None = None,
+    retry_of: str | None = None, reason: str | None = None,
+) -> Run:
+    """Attempt immediate publication only after a durable admission or replay."""
+    run = await admit_run(session, source_client, run_input, verified, idempotency_key, now=now,
+                          retry_of=retry_of, reason=reason)
+    try:
+        async with sessions() as independent:
+            work_id = await independent.scalar(select(Work.work_id).where(
+                Work.tenant_id == run.tenant_id, Work.run_id == run.run_id,
+                Work.kind == "execute", Work.generation == 1, Work.step == 0,
+            ))
+        if work_id is not None:
+            await dispatch_work(sessions, run.tenant_id, work_id, publish, now=now)
+    except Exception:
+        pass
+    return run

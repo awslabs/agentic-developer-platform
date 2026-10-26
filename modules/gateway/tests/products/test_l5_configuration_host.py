@@ -1,5 +1,8 @@
 """Exercise the mounted L5 router and Product-owned conditional handoff."""
 
+from datetime import UTC, datetime, timedelta
+from uuid import uuid4
+
 import pytest
 from sqlalchemy import func, select
 
@@ -7,9 +10,12 @@ pytest.importorskip("l5_services")
 
 from l5_services.models.base import Base as L5Base
 from l5_services.models.configuration import Configuration, ConfigurationReceipt, ConfigurationVersion
+from l5_services.models.receipt import RunReceipt
+from l5_services.models.run import Run
+from l5_services.models.work import Work
 
 from src.auth.dependencies import get_current_user
-from src.products.models import ProductChange, Project
+from src.products.models import ProductChange, ProductProjectBinding, Project
 from src.shared.models.organization import Organization, User
 from tests.products.test_i05 import REQUEST
 
@@ -69,6 +75,26 @@ async def test_mounted_configuration_and_profile_handoff(test_client, test_engin
     checked = await test_client.post(f"{path}/check")
     assert checked.status_code == 200
     assert checked.json()["ready"] is False and checked.json()["provider_contacted"] is False
+    refused = await test_client.post(
+        f"{product_path}/services/security/runs",
+        json={
+            "configuration_revision": 1,
+            "binding_id": "unavailable",
+            "capability": "threat_model",
+            "sources": [
+                {
+                    "tenant_id": l5_owner.org_id,
+                    "project_id": project_id,
+                    "source_connection_id": "source-connection",
+                    "record_type": "document",
+                    "record_id": "source-document",
+                    "record_revision": "revision-1",
+                }
+            ],
+        },
+        headers={"Idempotency-Key": "attempt_l5_without_authority_0001"},
+    )
+    assert refused.status_code == 503 and refused.json()["detail"]["code"] == "work_authority_unavailable"
     db_session.expire_all()
     configuration = await db_session.scalar(select(Configuration))
     version = await db_session.scalar(select(ConfigurationVersion))
@@ -560,3 +586,207 @@ async def test_product_outage_preserves_saved_version_and_recovers(
     db_session.expire_all()
     assert (await db_session.get(Configuration, (l5_owner.org_id, first.json()["configuration_id"]))).current_revision == 1
     assert await db_session.scalar(select(func.count()).select_from(ConfigurationVersion)) == 1
+
+
+@pytest.mark.asyncio
+async def test_mounted_run_reads_and_queued_cancel_are_scoped(
+    app,
+    test_client,
+    test_engine,
+    db_session,
+    l5_owner,
+    monkeypatch,
+):
+    from src import l5_integration
+
+    async with test_engine.begin() as connection:
+        await connection.run_sync(L5Base.metadata.create_all)
+    created = await test_client.post(
+        "/v1/products",
+        json=REQUEST,
+        headers={"Idempotency-Key": "create_l5_run_scope_00001"},
+    )
+    assert created.status_code == 201, created.text
+    product_id, project_id = created.json()["product_id"], created.json()["project_id"]
+    relationship = await db_session.scalar(
+        select(ProductProjectBinding).where(
+            ProductProjectBinding.tenant_id == l5_owner.org_id,
+            ProductProjectBinding.product_id == product_id,
+            ProductProjectBinding.project_id == project_id,
+            ProductProjectBinding.valid_to.is_(None),
+        )
+    )
+    assert relationship is not None
+    config_id, run_id, work_id = (str(uuid4()) for _ in range(3))
+    db_session.add(
+        Configuration(
+            tenant_id=l5_owner.org_id,
+            configuration_id=config_id,
+            product_id=product_id,
+            project_id=project_id,
+            service_id="security",
+            relationship_revision=str(relationship.relationship_revision),
+            owner_id=l5_owner.user_id,
+            current_revision=1,
+            handoff_state="linked",
+        )
+    )
+    db_session.add(
+        ConfigurationVersion(
+            tenant_id=l5_owner.org_id,
+            configuration_id=config_id,
+            revision=1,
+            settings={},
+            inherited_fields=[],
+            gaps=[],
+            state="ready",
+            hash="a" * 64,
+        )
+    )
+    await db_session.flush()
+    source = {
+        "tenant_id": l5_owner.org_id,
+        "project_id": project_id,
+        "source_connection_id": "source-connection",
+        "record_type": "document",
+        "record_id": "source-document",
+        "record_revision": "document-revision",
+    }
+    db_session.add(
+        Run(
+            tenant_id=l5_owner.org_id,
+            run_id=run_id,
+            product_id=product_id,
+            project_id=project_id,
+            service_id="security",
+            configuration_id=config_id,
+            configuration_revision=1,
+            binding_id="verified-binding",
+            trigger_id="manual-test",
+            binding_generation=1,
+            input={"sources": [source]},
+            admission={
+                "scope": {
+                    "tenant_id": l5_owner.org_id,
+                    "product_id": product_id,
+                    "project_id": project_id,
+                    "relationship_revision": str(relationship.relationship_revision),
+                    "owner_id": l5_owner.user_id,
+                    "visibility": "only_me",
+                }
+            },
+            deadline_at=datetime.now(UTC) + timedelta(hours=1),
+        )
+    )
+    await db_session.flush()
+    db_session.add(
+        Work(
+            tenant_id=l5_owner.org_id,
+            work_id=work_id,
+            run_id=run_id,
+            kind="execute",
+            generation=1,
+            step=0,
+            due_at=datetime.now(UTC),
+        )
+    )
+    await db_session.commit()
+    rights = {("source-connection", "source-document")}
+
+    async def permitted_sources(db, actor, selected_project_id):
+        assert selected_project_id == project_id
+        return rights.copy()
+
+    monkeypatch.setattr(l5_integration, "permitted_source_refs", permitted_sources)
+    path = f"/v1/products/{product_id}/projects/{project_id}/services/security/runs"
+    read = await test_client.get(f"{path}/{run_id}")
+    assert read.status_code == 200, read.text
+    assert read.json()["run_id"] == run_id
+    assert read.headers["cache-control"] == "no-store"
+    listed = await test_client.get(path)
+    assert listed.status_code == 200 and [item["run_id"] for item in listed.json()["items"]] == [run_id]
+    db_session.expire_all()
+    assert (await db_session.get(Run, (l5_owner.org_id, run_id))).revision == 1
+    assert (await db_session.get(Work, (l5_owner.org_id, work_id))).completed_at is None
+
+    rights.clear()
+    assert (await test_client.get(f"{path}/{run_id}")).status_code == 404
+    assert (await test_client.get(path)).json()["items"] == []
+    for operation in ("cancel", "reconcile", "retry"):
+        assert (
+            await test_client.post(
+                f"{path}/{run_id}/{operation}", json={"reason": "no source rights"}, headers={"Idempotency-Key": "source_rights_mutation_01"}
+            )
+        ).status_code == 404
+    rights.add(("source-connection", "source-document"))
+    app.dependency_overrides[get_current_user] = lambda: l5_owner.model_copy(
+        update={
+            "org_id": "foreign-workspace",
+            "user_id": "foreign-actor",
+        }
+    )
+    assert (await test_client.get(f"{path}/{run_id}")).status_code == 404
+    assert (
+        await test_client.post(
+            f"{path}/{run_id}/cancel", json={"reason": "test cancellation"}, headers={"Idempotency-Key": "foreign_cancel_attempt_001"}
+        )
+    ).status_code == 404
+    for operation in ("reconcile", "retry"):
+        assert (
+            await test_client.post(
+                f"{path}/{run_id}/{operation}", json={"reason": "foreign request"}, headers={"Idempotency-Key": "foreign_mutation_attempt_01"}
+            )
+        ).status_code == 404
+    app.dependency_overrides[get_current_user] = lambda: l5_owner
+    assert (await test_client.post(f"{path}/{run_id}/cancel", json={"reason": "test cancellation"})).status_code == 428
+    cancelled = await test_client.post(
+        f"{path}/{run_id}/cancel",
+        json={"reason": "test cancellation"},
+        headers={"Idempotency-Key": "owner_cancel_queued_run_0001"},
+    )
+    assert cancelled.status_code == 202, cancelled.text
+    assert cancelled.json()["state"] == "cancelled"
+    db_session.expire_all()
+    assert (await db_session.get(Run, (l5_owner.org_id, run_id))).cancel_reason == "test cancellation"
+    work = await db_session.get(Work, (l5_owner.org_id, work_id))
+    assert work.completed_at is not None and work.fence == 1
+    replay = await test_client.post(
+        f"{path}/{run_id}/cancel",
+        json={"reason": "test cancellation"},
+        headers={"Idempotency-Key": "owner_cancel_queued_run_0001"},
+    )
+    assert replay.json() == cancelled.json()
+    assert (
+        await test_client.post(
+            f"{path}/{run_id}/cancel",
+            json={"reason": "changed"},
+            headers={"Idempotency-Key": "owner_cancel_queued_run_0001"},
+        )
+    ).status_code == 409
+    assert (
+        await test_client.post(
+            f"{path}/{run_id}/retry",
+            json={"reason": "no definitive failed-no-effect proof"},
+            headers={"Idempotency-Key": "owner_retry_refused_0001"},
+        )
+    ).status_code == 409
+    reconciled = await test_client.post(
+        f"{path}/{run_id}/reconcile",
+        json={"reason": "confirm native state"},
+        headers={"Idempotency-Key": "owner_reconcile_run_0001"},
+    )
+    assert reconciled.status_code == 202, reconciled.text
+    assert reconciled.json()["admission"] == cancelled.json()["admission"]
+    db_session.expire_all()
+    reconciliation = (await db_session.scalars(select(Work).where(Work.kind == "reconcile"))).one()
+    receipt = (await db_session.scalars(select(RunReceipt).where(RunReceipt.operation == "reconcile"))).one()
+    assert reconciliation.run_id == run_id and reconciliation.completed_at is None
+    assert receipt.response == reconciled.json()
+    rights.clear()
+    assert (
+        await test_client.post(
+            f"{path}/{run_id}/reconcile",
+            json={"reason": "confirm native state"},
+            headers={"Idempotency-Key": "owner_reconcile_run_0001"},
+        )
+    ).status_code == 404

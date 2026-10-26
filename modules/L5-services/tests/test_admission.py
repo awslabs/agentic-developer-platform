@@ -1,0 +1,628 @@
+"""Independent SQL readback of admission commits and failed commits."""
+
+import unittest
+import json
+from datetime import UTC, datetime, timedelta
+from uuid import uuid4
+
+import httpx
+from fastapi import HTTPException
+from l5_services.admission import admit_run, persist_admission
+from l5_services.models.base import Base
+from l5_services.models.configuration import Configuration, ConfigurationVersion
+from l5_services.models.receipt import RunReceipt
+from l5_services.models.run import Run
+from l5_services.models.work import Work
+from l5_services.models.preparation import AdmissionPreparation
+from l5_services.product_client import ProductClient
+from sqlalchemy import event, func, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+
+class AtomicAdmissionTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+
+        @event.listens_for(self.engine.sync_engine, "connect")
+        def enforce_foreign_keys(connection, connection_record):
+            connection.execute("PRAGMA foreign_keys=ON")
+
+        self.sessions = async_sessionmaker(self.engine, expire_on_commit=False)
+        async with self.engine.begin() as connection:
+            await connection.run_sync(Base.metadata.create_all)
+        async with self.sessions() as session:
+            session.add(Configuration(
+                tenant_id="tenant-a", configuration_id="configuration-a", product_id="product-a",
+                project_id="project-a", service_id="security", relationship_revision="1", owner_id="owner-a",
+                current_revision=1, handoff_state="linked",
+            ))
+            session.add(ConfigurationVersion(
+                tenant_id="tenant-a", configuration_id="configuration-a", revision=1, settings={},
+                inherited_fields=[], gaps=[], state="ready", hash="f" * 64,
+            ))
+            await session.commit()
+        self.now = datetime(2026, 1, 1, tzinfo=UTC)
+
+    async def asyncTearDown(self):
+        await self.engine.dispose()
+
+    def admission(self, key="key-1234567890123456"):
+        run_id = str(uuid4())
+        inputs = {"configuration_revision": 1, "binding_id": "binding-a", "capability": "threat_model",
+                  "sources": [{"record_revision": "document-1"}]}
+        snapshot = {"source_snapshots": [{"source_ref": inputs["sources"][0],
+                                         "snapshot_id": "captured-a", "expires_at": "2026-01-02T00:00:00Z"}],
+                    "binding_generation": 3, "delegation_id": "delegation-a",
+                    "monitoring_policy": {"poll_interval_seconds": 600, "poll_grace_seconds": 300}}
+        run = Run(tenant_id="tenant-a", run_id=run_id, product_id="product-a", project_id="project-a",
+                  service_id="security", configuration_id="configuration-a", configuration_revision=1,
+                  binding_id="binding-a", trigger_id="manual-a", binding_generation=3,
+                  input=inputs, admission=snapshot,
+                  deadline_at=self.now + timedelta(hours=1))
+        receipt = RunReceipt(tenant_id="tenant-a", product_id="product-a", project_id="project-a",
+                             service_id="security", actor_id="owner-a", operation="submit", idempotency_key=key,
+                             request_hash="a" * 64, run_id=run_id, expires_at=self.now + timedelta(days=1))
+        work = Work(tenant_id="tenant-a", work_id=str(uuid4()), run_id=run_id, kind="execute",
+                    generation=1, step=0, due_at=self.now)
+        return run, receipt, work
+
+    async def counts(self):
+        async with self.sessions() as session:
+            return [await session.scalar(select(func.count()).select_from(model))
+                    for model in (Run, RunReceipt, Work)]
+
+    async def test_run_receipt_and_work_commit_together(self):
+        run, receipt, work = self.admission()
+        async with self.sessions() as session:
+            await persist_admission(session, run, receipt, work)
+        async with self.sessions() as session:
+            stored = await session.get(Run, ("tenant-a", run.run_id))
+            owed = await session.get(Work, ("tenant-a", work.work_id))
+            self.assertEqual(stored.admission["source_snapshots"], run.admission["source_snapshots"])
+            self.assertEqual(stored.input, run.input)
+            self.assertEqual((stored.binding_generation, stored.state, owed.run_id), (3, "admitted", run.run_id))
+            self.assertEqual((await session.get(RunReceipt, (
+                "tenant-a", "product-a", "project-a", "security", "owner-a", "submit", receipt.idempotency_key,
+            ))).run_id, run.run_id)
+        self.assertEqual(await self.counts(), [1, 1, 1])
+
+    async def test_receipt_conflict_rolls_back_run_and_work(self):
+        async with self.sessions() as session:
+            await persist_admission(session, *self.admission())
+        async with self.sessions() as session:
+            with self.assertRaises(IntegrityError):
+                await persist_admission(session, *self.admission())
+        self.assertEqual(await self.counts(), [1, 1, 1])
+
+    async def test_mismatched_work_cannot_persist(self):
+        run, receipt, work = self.admission()
+        work.tenant_id = "tenant-b"
+        async with self.sessions() as session:
+            with self.assertRaises(ValueError):
+                await persist_admission(session, run, receipt, work)
+        self.assertEqual(await self.counts(), [0, 0, 0])
+
+    def submission(self):
+        source = {"tenant_id": "tenant-a", "project_id": "project-a", "source_connection_id": "connection-a",
+                  "record_type": "document", "record_id": "source-a", "record_revision": "revision-1"}
+        run_input = {"configuration_revision": 1, "binding_id": "binding-a", "capability": "threat_model",
+                     "sources": [source]}
+        verified = {
+            "scope": {"tenant_id": "tenant-a", "product_id": "product-a", "project_id": "project-a",
+                      "relationship_revision": "1", "owner_id": "owner-a", "visibility": "only_me"},
+            "service_id": "security", "actor_id": "owner-a", "actor_type": "human",
+            "configuration_id": "configuration-a",
+            "configuration_revision": 1, "binding_id": "binding-a", "binding_generation": 3,
+            "delegation_id": "delegation-a", "delegation_version": 2,
+            "configuration_enabled": True, "binding_state": "ready", "delegation_active": True,
+            "profile_ref": {"tenant_id": "tenant-a", "project_id": "project-a",
+                            "source_connection_id": "adp.profile", "record_type": "product",
+                            "record_id": "product-a", "record_revision": "1"},
+            "connection_ref": {"tenant_id": "tenant-a", "project_id": "project-a",
+                               "source_connection_id": "connection-a", "record_type": "connection",
+                               "record_id": "connection-a", "record_revision": "1"},
+            "binding_connection_ref": {"tenant_id": "tenant-a", "project_id": "project-a",
+                                       "source_connection_id": "connection-a", "record_type": "connection",
+                                       "record_id": "connection-a", "record_revision": "1"},
+            "trigger": {"trigger_id": "manual-a", "kind": "manual", "enabled": True,
+                        "capability": "threat_model", "binding_id": "binding-a", "source_refs": [source]},
+            "configuration_hash": "f" * 64, "adapter_revision": "adapter-v1",
+            "limits": {"deadline_seconds": 3600, "max_provider_attempts": 1, "max_polls": 20,
+                       "concurrency": 1, "max_cost": "1.00", "currency": "USD",
+                       "policy_ref": {"tenant_id": "tenant-a", "project_id": "project-a",
+                                      "source_connection_id": "policy", "record_type": "policy",
+                                      "record_id": "run-budget", "record_revision": "1"}},
+            "visibility": "only_me", "classification": "internal", "causal_origin": "manual",
+            "max_bytes": 1048576, "max_files": 100,
+            "exclusions": ["generated"], "monitoring_policy": {"poll_interval_seconds": 600,
+                                                           "poll_grace_seconds": 300},
+        }
+        return run_input, verified
+
+    async def test_exact_capture_preserves_source_order_and_replay_never_recaptures(self):
+        inputs, verified = self.submission()
+        second = {**inputs["sources"][0], "record_id": "source-b", "record_revision": "revision-2"}
+        inputs["sources"].append(second)
+        verified["trigger"]["source_refs"] = inputs["sources"]
+        captures = []
+
+        class Capturer:
+            async def pin_source(self, product_id, project_id, request, *, idempotency_key):
+                captures.append((product_id, project_id, request, idempotency_key))
+                return {
+                    "snapshot_id": f"snapshot-{len(captures)}", "source_ref": request["source_ref"],
+                    "exclusions": request["exclusions"], "expires_at": request["retain_until"],
+                    "content": {"artifact_id": "content", "version": "v1", "sha256": "a" * 64,
+                                "media_type": "application/octet-stream", "bytes": 5},
+                    "file_manifest": {"artifact_id": "manifest", "version": "v1", "sha256": "b" * 64,
+                                      "media_type": "application/json", "bytes": 10},
+                    "file_count": 1,
+                }
+
+        async with self.sessions() as session:
+            first = await admit_run(session, Capturer(), inputs, verified, "key-1234567890123456", now=self.now)
+        async with self.sessions() as session:
+            repeated = await admit_run(session, Capturer(), inputs, verified, "key-1234567890123456", now=self.now)
+        self.assertEqual(repeated.run_id, first.run_id)
+        self.assertEqual([item["source_ref"] for item in repeated.admission["source_snapshots"]], inputs["sources"])
+        self.assertEqual([entry[2]["source_ref"] for entry in captures], inputs["sources"])
+        self.assertEqual(captures[0][2]["retain_until"], "2026-01-01T01:00:00Z")
+        self.assertEqual(await self.counts(), [1, 1, 1])
+
+    async def test_changed_payload_conflicts_without_new_capture(self):
+        inputs, verified = self.submission()
+        captures = []
+
+        class Capturer:
+            async def pin_source(self, product_id, project_id, request, *, idempotency_key):
+                captures.append(request)
+                return {
+                    "snapshot_id": "snapshot-a", "source_ref": request["source_ref"],
+                    "exclusions": request["exclusions"], "expires_at": request["retain_until"],
+                    "content": {"artifact_id": "content", "version": "v1", "sha256": "a" * 64,
+                                "media_type": "application/octet-stream", "bytes": 5},
+                    "file_manifest": {"artifact_id": "manifest", "version": "v1", "sha256": "b" * 64,
+                                      "media_type": "application/json", "bytes": 10},
+                    "file_count": 1,
+                }
+
+        async with self.sessions() as session:
+            await admit_run(session, Capturer(), inputs, verified, "key-1234567890123456", now=self.now)
+        changed = {**inputs, "sources": [{**inputs["sources"][0], "record_revision": "revision-2"}]}
+        async with self.sessions() as session:
+            with self.assertRaisesRegex(Exception, "idempotency_conflict"):
+                await admit_run(session, Capturer(), changed, verified, "key-1234567890123456", now=self.now)
+        self.assertEqual(len(captures), 1)
+        self.assertEqual(await self.counts(), [1, 1, 1])
+
+    async def test_mismatched_capture_never_admits(self):
+        inputs, verified = self.submission()
+
+        class BadCapturer:
+            async def pin_source(self, product_id, project_id, request, *, idempotency_key):
+                return {"snapshot_id": "snapshot-a", "source_ref": {**request["source_ref"],
+                        "record_revision": "wrong-revision"}, "exclusions": request["exclusions"],
+                        "expires_at": request["retain_until"]}
+
+        async with self.sessions() as session:
+            with self.assertRaisesRegex(Exception, "immutable_source_required"):
+                await admit_run(session, BadCapturer(), inputs, verified, "key-1234567890123456", now=self.now)
+        self.assertEqual(await self.counts(), [0, 0, 0])
+
+    async def test_moving_alias_is_rejected_before_capture(self):
+        inputs, verified = self.submission()
+        inputs["sources"][0]["record_revision"] = "latest"
+
+        class ForbiddenCapturer:
+            async def pin_source(self, *args, **kwargs):
+                raise AssertionError("moving alias must not reach Product")
+
+        async with self.sessions() as session:
+            with self.assertRaisesRegex(Exception, "validation_error"):
+                await admit_run(session, ForbiddenCapturer(), inputs, verified,
+                                "key-1234567890123456", now=self.now)
+        self.assertEqual(await self.counts(), [0, 0, 0])
+
+    async def capture_recovery(self, source_count, fail_at):
+        inputs, verified = self.submission()
+        if source_count == 2:
+            inputs["sources"].append({**inputs["sources"][0], "record_id": "source-b"})
+            verified["trigger"]["source_refs"] = inputs["sources"]
+        stored, attempts = {}, []
+
+        def product_capture(request):
+            body = json.loads(request.content)
+            key = request.headers["Idempotency-Key"]
+            attempts.append((key, body))
+            if key in stored and stored[key][0] != body:
+                return httpx.Response(409, json={"code": "idempotency_conflict"})
+            snapshot = {
+                "snapshot_id": f"snapshot-{body['source_ref']['record_id']}", "source_ref": body["source_ref"],
+                "exclusions": body["exclusions"], "expires_at": body["retain_until"], "file_count": 1,
+                "content": {"artifact_id": "content", "version": "1", "sha256": "a" * 64,
+                            "media_type": "application/octet-stream", "bytes": 5},
+                "file_manifest": {"artifact_id": "manifest", "version": "1", "sha256": "b" * 64,
+                                  "media_type": "application/json", "bytes": 10},
+            }
+            stored[key] = (body, snapshot)
+            if len(attempts) == fail_at:
+                raise httpx.ReadTimeout("capture response lost", request=request)
+            return httpx.Response(200, json=stored[key][1])
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(product_capture),
+                                     base_url="http://product.test") as transport:
+            client = ProductClient(transport, verified["delegation_id"])
+            async with self.sessions() as session:
+                with self.assertRaises(httpx.ReadTimeout):
+                    await admit_run(session, client, inputs, verified, "capture-recovery-01", now=self.now)
+            self.assertEqual(await self.counts(), [0, 0, 0])
+            async with self.sessions() as independent:
+                preparation = (await independent.scalars(select(AdmissionPreparation))).one()
+                self.assertEqual(preparation.deadline_at.replace(tzinfo=UTC), self.now + timedelta(hours=1))
+            async with self.sessions() as session:
+                recovered = await admit_run(session, client, inputs, verified, "capture-recovery-01",
+                                             now=self.now + timedelta(seconds=1))
+            async with self.sessions() as session:
+                replay = await admit_run(session, client, inputs, verified, "capture-recovery-01",
+                                          now=self.now + timedelta(seconds=2))
+            self.assertEqual(replay.run_id, recovered.run_id)
+        self.assertEqual(attempts[0], attempts[fail_at])
+        self.assertEqual(len(stored), source_count)
+        self.assertEqual(await self.counts(), [1, 1, 1])
+        async with self.sessions() as independent:
+            run = await independent.get(Run, ("tenant-a", recovered.run_id))
+            self.assertEqual(run.deadline_at.replace(tzinfo=UTC), self.now + timedelta(hours=1))
+            self.assertEqual([snapshot["source_ref"] for snapshot in run.admission["source_snapshots"]],
+                             inputs["sources"])
+
+    async def test_lost_capture_response_reuses_persisted_request(self):
+        await self.capture_recovery(1, 1)
+
+    async def test_later_source_failure_reuses_all_capture_requests(self):
+        await self.capture_recovery(2, 2)
+
+    async def test_invalid_run_input_never_prepares_or_captures(self):
+        inputs, verified = self.submission()
+        invalid = [
+            {**inputs, "configuration_revision": True}, {**inputs, "configuration_revision": "1"},
+            {**inputs, "configuration_revision": 1.0}, {**inputs, "configuration_revision": 0},
+            {**inputs, "unexpected": "value"}, {**inputs, "binding_id": 42},
+            {**inputs, "parent_task_ref": None}, {**inputs, "parent_task_ref": {"record_id": "task"}},
+            {**inputs, "pr_base": "revision-1", "pr_head": "revision-1"},
+            {**inputs, "sources": []},
+            {**inputs, "sources": [{**inputs["sources"][0], "record_id": "x" * 256}]},
+        ]
+
+        class ForbiddenCapturer:
+            async def pin_source(self, *args, **kwargs):
+                raise AssertionError("invalid input must never reach Product")
+
+        for malformed in invalid:
+            with self.subTest(input=malformed):
+                async with self.sessions() as session:
+                    with self.assertRaises(HTTPException) as rejected:
+                        await admit_run(session, ForbiddenCapturer(), malformed, verified,
+                                        "invalid-input-001", now=self.now)
+                    self.assertEqual(rejected.exception.status_code, 422)
+        self.assertEqual(await self.counts(), [0, 0, 0])
+        async with self.sessions() as independent:
+            self.assertEqual(await independent.scalar(select(func.count()).select_from(AdmissionPreparation)), 0)
+
+    async def test_incomplete_capture_cannot_change_parameters_or_extend_deadline(self):
+        inputs, verified = self.submission()
+        calls = []
+
+        class FailedCapturer:
+            async def pin_source(self, *args, **kwargs):
+                calls.append(args)
+                raise TimeoutError("capture outcome unknown")
+
+        async with self.sessions() as session:
+            with self.assertRaises(TimeoutError):
+                await admit_run(session, FailedCapturer(), inputs, verified, "stable-prepare-001", now=self.now)
+        for changed, clock, status in (
+            ({**verified, "max_files": verified["max_files"] + 1}, self.now, 409),
+            (verified, self.now + timedelta(hours=1), 410),
+        ):
+            async with self.sessions() as session:
+                with self.assertRaises(HTTPException) as rejected:
+                    await admit_run(session, FailedCapturer(), inputs, changed, "stable-prepare-001", now=clock)
+                self.assertEqual(rejected.exception.status_code, status)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(await self.counts(), [0, 0, 0])
+
+    async def test_expired_capture_never_admits(self):
+        inputs, verified = self.submission()
+
+        class ExpiredCapturer:
+            async def pin_source(self, product_id, project_id, request, *, idempotency_key):
+                return {
+                    "snapshot_id": "snapshot-a", "source_ref": request["source_ref"],
+                    "exclusions": request["exclusions"], "expires_at": "2026-01-01T00:01:00Z",
+                    "content": {"artifact_id": "content", "version": "v1", "sha256": "a" * 64,
+                                "media_type": "application/octet-stream", "bytes": 5},
+                    "file_manifest": {"artifact_id": "manifest", "version": "v1", "sha256": "b" * 64,
+                                      "media_type": "application/json", "bytes": 10},
+                    "file_count": 1,
+                }
+
+        async with self.sessions() as session:
+            with self.assertRaisesRegex(Exception, "immutable_source_required"):
+                await admit_run(session, ExpiredCapturer(), inputs, verified,
+                                "key-1234567890123456", now=self.now)
+        self.assertEqual(await self.counts(), [0, 0, 0])
+
+    async def test_submit_route_returns_durable_run_and_replays(self):
+        import httpx
+        from fastapi import FastAPI
+        from l5_services.api.router import create_router
+        from l5_services.admission import submit_and_dispatch
+
+        inputs, verified = self.submission()
+        captures = []
+        delivered = []
+        owner = self
+
+        class Capturer:
+            async def pin_source(self, product_id, project_id, request, *, idempotency_key):
+                captures.append(request)
+                return {
+                    "snapshot_id": "snapshot-a", "source_ref": request["source_ref"],
+                    "exclusions": request["exclusions"], "expires_at": request["retain_until"],
+                    "content": {"artifact_id": "content", "version": "v1", "sha256": "a" * 64,
+                                "media_type": "application/octet-stream", "bytes": 5},
+                    "file_manifest": {"artifact_id": "manifest", "version": "v1", "sha256": "b" * 64,
+                                      "media_type": "application/json", "bytes": 10},
+                    "file_count": 1,
+                }
+
+        async def publish(envelope, delay):
+            async with self.sessions() as independent:
+                assert await independent.scalar(select(func.count()).select_from(Work)) == 1
+            delivered.append(envelope)
+
+        class VerifiedBackend:
+            async def submit(self, product_id, project_id, service_id, run_input, idempotency_key):
+                assert (product_id, project_id, service_id) == ("product-a", "project-a", "security")
+                async with owner.sessions() as session:
+                    return await submit_and_dispatch(session, owner.sessions, Capturer(), publish,
+                                                     run_input, verified, idempotency_key, now=owner.now)
+
+        app = FastAPI()
+        app.include_router(create_router(lambda: VerifiedBackend()))
+        path = "/v1/products/product-a/projects/project-a/services/security/runs"
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://local.test") as client:
+            first = await client.post(path, json=inputs, headers={"Idempotency-Key": "key-1234567890123456"})
+            replay = await client.post(path, json=inputs, headers={"Idempotency-Key": "key-1234567890123456"})
+            changed = await client.post(path, json={**inputs, "binding_id": "binding-b"},
+                                        headers={"Idempotency-Key": "key-1234567890123456"})
+            missing_key = await client.post(path, json=inputs)
+            verified["configuration_enabled"] = False
+            disabled_replay = await client.post(path, json=inputs,
+                                                headers={"Idempotency-Key": "key-1234567890123456"})
+        self.assertEqual(disabled_replay.status_code, 409)
+        self.assertEqual(first.status_code, 202)
+        self.assertEqual(first.headers["cache-control"], "no-store")
+        self.assertEqual(first.headers["etag"], '"1"')
+        self.assertEqual(replay.json(), first.json())
+        self.assertEqual(changed.status_code, 409)
+        self.assertEqual(missing_key.status_code, 428)
+        self.assertEqual(len(captures), 1)
+        self.assertEqual(len(delivered), 1)
+        self.assertEqual(await self.counts(), [1, 1, 1])
+
+    async def test_failed_send_remains_owed_and_restart_recovers_same_work(self):
+        from l5_services.dispatcher import dispatch_work
+
+        run, receipt, work = self.admission()
+        async with self.sessions() as session:
+            await persist_admission(session, run, receipt, work)
+        attempts = []
+
+        async def failed_publish(envelope, delay):
+            attempts.append((envelope, delay))
+            raise ConnectionError("offline transport")
+
+        self.assertFalse(await dispatch_work(self.sessions, "tenant-a", work.work_id, failed_publish, now=self.now))
+        async with self.sessions() as independent:
+            owed = await independent.get(Work, ("tenant-a", work.work_id))
+            self.assertIsNone(owed.last_enqueued_at)
+            self.assertIsNone(owed.dispatch_until)
+            self.assertEqual(owed.last_error, "publication_failed")
+            self.assertEqual(owed.attempts, 1)
+            self.assertIsNotNone(await independent.get(RunReceipt, (
+                "tenant-a", "product-a", "project-a", "security", "owner-a", "submit", receipt.idempotency_key,
+            )))
+        delivered = []
+
+        async def publish(envelope, delay):
+            delivered.append((envelope, delay))
+
+        restarted_sessions = async_sessionmaker(self.engine, expire_on_commit=False)
+        self.assertTrue(await dispatch_work(restarted_sessions, "tenant-a", work.work_id, publish, now=self.now))
+        expected = {"schema_version": "1.0", "work_id": work.work_id, "generation": 1}
+        self.assertEqual(attempts, [(expected, 0)])
+        self.assertEqual(delivered, [(expected, 0)])
+        async with restarted_sessions() as independent:
+            owed = await independent.get(Work, ("tenant-a", work.work_id))
+            self.assertEqual(owed.attempts, 2)
+            self.assertEqual(owed.last_enqueued_at.replace(tzinfo=UTC), self.now)
+            self.assertIsNone(owed.completed_at)
+        self.assertEqual(await self.counts(), [1, 1, 1])
+
+    async def test_future_work_is_delayed_and_not_redispatched_before_bound(self):
+        from l5_services.dispatcher import dispatch_work
+
+        run, receipt, work = self.admission()
+        work.due_at = self.now + timedelta(minutes=10)
+        async with self.sessions() as session:
+            await persist_admission(session, run, receipt, work)
+        sent = []
+
+        async def publish(envelope, delay):
+            sent.append((envelope, delay))
+
+        self.assertTrue(await dispatch_work(self.sessions, "tenant-a", work.work_id, publish, now=self.now))
+        self.assertEqual(sent[0][1], 600)
+        self.assertFalse(await dispatch_work(self.sessions, "tenant-a", work.work_id, publish,
+                                             now=self.now + timedelta(minutes=11)))
+        self.assertEqual(len(sent), 1)
+        self.assertTrue(await dispatch_work(self.sessions, "tenant-a", work.work_id, publish,
+                                            now=self.now + timedelta(minutes=26)))
+        self.assertEqual(sent[0][0], sent[1][0])
+
+    async def test_post_commit_failure_is_repaired_without_resubmission(self):
+        from l5_services.admission import submit_and_dispatch
+        from l5_services.dispatcher import repair_owed_work
+
+        inputs, verified = self.submission()
+        captures = []
+        delivered = []
+
+        class Capturer:
+            async def pin_source(self, product_id, project_id, request, *, idempotency_key):
+                captures.append(request)
+                return {
+                    "snapshot_id": "snapshot-a", "source_ref": request["source_ref"],
+                    "exclusions": request["exclusions"], "expires_at": request["retain_until"],
+                    "content": {"artifact_id": "content", "version": "v1", "sha256": "a" * 64,
+                                "media_type": "application/octet-stream", "bytes": 5},
+                    "file_manifest": {"artifact_id": "manifest", "version": "v1", "sha256": "b" * 64,
+                                      "media_type": "application/json", "bytes": 10},
+                    "file_count": 1,
+                }
+
+        async def failed_publish(envelope, delay):
+            async with self.sessions() as independent:
+                assert await independent.scalar(select(func.count()).select_from(Run)) == 1
+                assert await independent.scalar(select(func.count()).select_from(RunReceipt)) == 1
+                assert await independent.scalar(select(func.count()).select_from(Work)) == 1
+            delivered.append((envelope, delay))
+            raise ConnectionError("simulated queue outage")
+
+        async with self.sessions() as session:
+            run = await submit_and_dispatch(session, self.sessions, Capturer(), failed_publish, inputs, verified,
+                                            "key-1234567890123456", now=self.now)
+        self.assertEqual(run.state, "admitted")
+        self.assertEqual(len(delivered), 1)
+        async with self.sessions() as independent:
+            work = await independent.scalar(select(Work))
+            self.assertEqual(work.last_error, "publication_failed")
+            self.assertIsNone(work.last_enqueued_at)
+
+        async def publish(envelope, delay):
+            delivered.append((envelope, delay))
+
+        restarted = async_sessionmaker(self.engine, expire_on_commit=False)
+        self.assertEqual(await repair_owed_work(restarted, publish, now=self.now), 1)
+        self.assertEqual(len(delivered), 2)
+        self.assertEqual(delivered[0][0], delivered[1][0])
+        self.assertEqual(await repair_owed_work(restarted, publish, now=self.now + timedelta(minutes=1)), 0)
+        self.assertEqual(len(delivered), 2)
+        self.assertEqual(await repair_owed_work(restarted, publish, now=self.now + timedelta(minutes=16)), 1)
+        self.assertEqual(delivered[0][0], delivered[2][0])
+        self.assertEqual(len(captures), 1)
+        self.assertEqual(await self.counts(), [1, 1, 1])
+
+    async def test_disabled_or_wrong_trigger_creates_no_work(self):
+        inputs, verified = self.submission()
+
+        class ForbiddenCapturer:
+            async def pin_source(self, *args, **kwargs):
+                raise AssertionError("refused submissions cannot capture sources")
+
+        for override, expected in (
+            ({"configuration_enabled": False}, "configuration_disabled"),
+            ({"trigger": {**verified["trigger"], "enabled": False}}, "trigger_disabled"),
+            ({"trigger": {**verified["trigger"], "binding_id": "other-binding"}}, "not_found"),
+            ({"binding_state": "blocked"}, "binding_or_delegation_unavailable"),
+            ({"binding_connection_ref": {"kind": "credential", "id": "different"}},
+             "binding_or_delegation_unavailable"),
+        ):
+            async with self.sessions() as session:
+                with self.subTest(expected=expected), self.assertRaisesRegex(Exception, expected):
+                    await admit_run(session, ForbiddenCapturer(), inputs, {**verified, **override},
+                                    "key-1234567890123456", now=self.now)
+        event_trigger = {**verified["trigger"], "kind": "schedule", "enabled": False}
+        async with self.sessions() as session:
+            with self.assertRaisesRegex(Exception, "trigger_disabled"):
+                await admit_run(session, ForbiddenCapturer(), inputs, {
+                    **verified, "trigger": event_trigger, "actor_type": "service", "event_id": "event-a",
+                }, "event-1234567890123456", now=self.now)
+        self.assertEqual(await self.counts(), [0, 0, 0])
+
+    async def test_run_reads_hide_private_and_foreign_scope_without_side_effects(self):
+        from l5_services.run_access import RunStore
+
+        run, receipt, work = self.admission()
+        run.admission = {"scope": {"tenant_id": "tenant-a", "product_id": "product-a",
+                                   "project_id": "project-a", "owner_id": "owner-a", "visibility": "only_me"}}
+        async with self.sessions() as session:
+            await persist_admission(session, run, receipt, work)
+        before = await self.counts()
+        async with self.sessions() as session:
+            owner = RunStore(session, "tenant-a", "product-a", "project-a", "security", "owner-a")
+            member = RunStore(session, "tenant-a", "product-a", "project-a", "security", "member-a")
+            foreign = RunStore(session, "tenant-b", "product-a", "project-a", "security", "owner-a")
+            wrong_project = RunStore(session, "tenant-a", "product-a", "project-b", "security", "owner-a")
+            self.assertEqual((await owner.get(run.run_id)).run_id, run.run_id)
+            for denied in (member, foreign, wrong_project):
+                with self.assertRaisesRegex(Exception, "not_found"):
+                    await denied.get(run.run_id)
+                self.assertEqual(await denied.list(), [])
+            self.assertEqual([item.run_id for item in await owner.list()], [run.run_id])
+        self.assertEqual(await self.counts(), before)
+        async with self.sessions() as session:
+            unchanged = await session.get(Run, ("tenant-a", run.run_id))
+            self.assertEqual((unchanged.revision, unchanged.state), (1, "admitted"))
+
+    async def test_queued_cancellation_fences_work_and_repair_ignores_it(self):
+        from l5_services.dispatcher import dispatch_work, repair_owed_work
+        from l5_services.run_access import RunStore
+
+        run, receipt, work = self.admission()
+        run.admission = {"scope": {"tenant_id": "tenant-a", "product_id": "product-a",
+                                   "project_id": "project-a", "owner_id": "owner-a", "visibility": "product_team"}}
+        async with self.sessions() as session:
+            await persist_admission(session, run, receipt, work)
+        async with self.sessions() as session:
+            owner = RunStore(session, "tenant-a", "product-a", "project-a", "security", "owner-a")
+            member = RunStore(session, "tenant-a", "product-a", "project-a", "security", "member-a")
+            self.assertEqual((await member.get(run.run_id)).run_id, run.run_id)
+            with self.assertRaisesRegex(Exception, "not_found"):
+                await member.cancel_queued(run.run_id, "stop", "cancel-key-000001", now=self.now)
+            stopped = await owner.cancel_queued(run.run_id, "stop", "cancel-key-000001", now=self.now)
+            self.assertEqual((stopped["state"], stopped["revision"]), ("cancelled", 2))
+            self.assertEqual(await owner.cancel_queued(run.run_id, "stop", "cancel-key-000001", now=self.now), stopped)
+        sent = []
+
+        async def publish(envelope, delay):
+            sent.append(envelope)
+
+        self.assertFalse(await dispatch_work(self.sessions, "tenant-a", work.work_id, publish, now=self.now))
+        self.assertEqual(await repair_owed_work(self.sessions, publish, now=self.now), 0)
+        self.assertEqual(sent, [])
+        async with self.sessions() as session:
+            fenced = await session.get(Work, ("tenant-a", work.work_id))
+            self.assertEqual(fenced.fence, 1)
+            self.assertIsNotNone(fenced.completed_at)
+        self.assertEqual(await self.counts(), [1, 2, 1])
+
+    async def test_active_execution_lease_cannot_be_cancelled_as_queued(self):
+        from l5_services.run_access import RunStore
+
+        run, receipt, work = self.admission()
+        run.admission = {"scope": {"tenant_id": "tenant-a", "product_id": "product-a",
+                                   "project_id": "project-a", "owner_id": "owner-a", "visibility": "only_me"}}
+        work.lease_until = self.now + timedelta(minutes=5)
+        work.lease_owner = "worker-a"
+        async with self.sessions() as session:
+            await persist_admission(session, run, receipt, work)
+        async with self.sessions() as session:
+            owner = RunStore(session, "tenant-a", "product-a", "project-a", "security", "owner-a")
+            with self.assertRaisesRegex(Exception, "not_queued"):
+                await owner.cancel_queued(run.run_id, "stop", "cancel-key-000001", now=self.now)
+        async with self.sessions() as session:
+            self.assertEqual((await session.get(Run, ("tenant-a", run.run_id))).state, "admitted")
+            self.assertIsNone((await session.get(Work, ("tenant-a", work.work_id))).completed_at)

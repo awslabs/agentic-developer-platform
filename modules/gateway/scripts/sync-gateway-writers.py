@@ -103,6 +103,10 @@ def entrypoint(container, registry):
             return "chat-tls"
         if len(argv) >= 3 and argv[1:3] == ["-m", "controller.worker"]:
             return "controller"  # Shares the image; does not run src.app.
+        if gateway_image and argv[1:] == ["-m", "src.shared.identity.oauth_setup_worker", "--once"]:
+            # The separately deployed CronJob reconciles Identity setup/grants;
+            # it never starts src.app or orchestration work-claim cleanup.
+            return "identity-recovery"
         if len(argv) >= 3 and argv[1:3] == ["-m", "uvicorn"]:
             argv = argv[2:]
     if argv[0] == "uvicorn" and "src.app:create_app" in argv[1:]:
@@ -270,7 +274,7 @@ class Writers:
         for name, deployment in deployments.items():
             for container in containers(deployment["spec"]["template"]["spec"]):
                 kind = potential_writer(container, deployment["spec"]["template"]["spec"], self.registry)
-                if kind in {None, "controller"}:
+                if kind in {None, "controller", "identity-recovery"}:
                     continue
                 if name not in managed or container["name"] != self.inventory[name]["container"]:
                     raise ValueError(f"Unregistered or uncertain application writer: {name}/{container['name']}")
@@ -282,7 +286,7 @@ class Writers:
                 continue
             for field, container in active_pod_containers(pod):
                 kind = potential_writer(container, pod["spec"], self.registry)
-                if kind in {None, "controller"}:
+                if kind in {None, "controller", "identity-recovery"}:
                     continue
                 owners = [x for x in pod["metadata"].get("ownerReferences", []) if x.get("controller") and x["kind"] == "ReplicaSet"]
                 rs = replicasets.get(owners[0]["uid"]) if len(owners) == 1 else None

@@ -1,0 +1,108 @@
+"""Public run submission contract; admission is delegated to a scoped backend."""
+
+import re
+
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
+
+from l5_services.models.run import view_run
+from l5_services.run_input import validate_run_input
+
+
+def validate_mutation(service_id, body, idempotency_key):
+    if service_id != "security":
+        raise HTTPException(404, detail={"code": "not_found"})
+    if idempotency_key is None:
+        raise HTTPException(428, detail={"code": "precondition_required"})
+    if re.fullmatch(r"[A-Za-z0-9_-]{16,128}", idempotency_key) is None:
+        raise HTTPException(422, detail={"code": "validation_error"})
+    reason = body.get("reason")
+    if set(body) != {"reason"} or not isinstance(reason, str) or not reason.strip() or len(reason) > 1000:
+        raise HTTPException(422, detail={"code": "validation_error"})
+    return reason
+
+
+def mutation_response(run, response):
+    result = view_run(run)
+    response.headers["ETag"] = f'"{result["revision"]}"'
+    response.headers["Cache-Control"] = "no-store"
+    return result
+
+
+def create_runs_router(backend_dependency):
+    router = APIRouter(tags=["l5-security"])
+
+    @router.post("/runs", operation_id="submitRun", status_code=202)
+    async def submit_run(
+        product_id: str, project_id: str, service_id: str, run_input: dict, response: Response,
+        idempotency_key: str | None = Header(None, alias="Idempotency-Key"),
+        backend=Depends(backend_dependency),
+    ):
+        if service_id != "security":
+            raise HTTPException(404, detail={"code": "not_found"})
+        if idempotency_key is None:
+            raise HTTPException(428, detail={"code": "precondition_required"})
+        if re.fullmatch(r"[A-Za-z0-9_-]{16,128}", idempotency_key) is None:
+            raise HTTPException(422, detail={"code": "validation_error"})
+        validate_run_input(run_input)
+        run = await backend.submit(product_id, project_id, service_id, run_input, idempotency_key)
+        response.headers["ETag"] = f'"{run.revision}"'
+        response.headers["Cache-Control"] = "no-store"
+        return view_run(run)
+
+    @router.get("/runs", operation_id="listRuns")
+    async def list_runs(
+        product_id: str, project_id: str, service_id: str, response: Response,
+        limit: int = Query(25, ge=1, le=100), cursor: str | None = Query(None, min_length=1, max_length=2048),
+        backend=Depends(backend_dependency),
+    ):
+        if service_id != "security":
+            raise HTTPException(404, detail={"code": "not_found"})
+        runs = await backend.list_runs(product_id, project_id, service_id, cursor)
+        page = runs[:limit]
+        response.headers["Cache-Control"] = "no-store"
+        result = {"items": [view_run(run) for run in page]}
+        if len(runs) > limit:
+            result["next_cursor"] = page[-1].run_id
+        return result
+
+    @router.get("/runs/{run_id}", operation_id="getRun")
+    async def get_run(product_id: str, project_id: str, service_id: str, run_id: str,
+                      response: Response, backend=Depends(backend_dependency)):
+        if service_id != "security":
+            raise HTTPException(404, detail={"code": "not_found"})
+        run = await backend.get_run(product_id, project_id, service_id, run_id)
+        response.headers["ETag"] = f'"{run.revision}"'
+        response.headers["Cache-Control"] = "no-store"
+        return view_run(run)
+
+    @router.post("/runs/{run_id}/cancel", operation_id="cancelRun", status_code=202)
+    async def cancel_run(
+        product_id: str, project_id: str, service_id: str, run_id: str, body: dict, response: Response,
+        idempotency_key: str | None = Header(None, alias="Idempotency-Key"),
+        backend=Depends(backend_dependency),
+    ):
+        reason = validate_mutation(service_id, body, idempotency_key)
+        run = await backend.cancel_run(product_id, project_id, service_id, run_id, reason, idempotency_key)
+        return mutation_response(run, response)
+
+    @router.post("/runs/{run_id}/reconcile", operation_id="reconcileRun", status_code=202)
+    async def reconcile_run(
+        product_id: str, project_id: str, service_id: str, run_id: str, body: dict, response: Response,
+        idempotency_key: str | None = Header(None, alias="Idempotency-Key"),
+        backend=Depends(backend_dependency),
+    ):
+        reason = validate_mutation(service_id, body, idempotency_key)
+        run = await backend.reconcile_run(product_id, project_id, service_id, run_id, reason, idempotency_key)
+        return mutation_response(run, response)
+
+    @router.post("/runs/{run_id}/retry", operation_id="retryRun", status_code=202)
+    async def retry_run(
+        product_id: str, project_id: str, service_id: str, run_id: str, body: dict, response: Response,
+        idempotency_key: str | None = Header(None, alias="Idempotency-Key"),
+        backend=Depends(backend_dependency),
+    ):
+        reason = validate_mutation(service_id, body, idempotency_key)
+        run = await backend.retry_run(product_id, project_id, service_id, run_id, reason, idempotency_key)
+        return mutation_response(run, response)
+
+    return router

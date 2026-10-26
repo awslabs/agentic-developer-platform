@@ -1,6 +1,7 @@
 import re
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Response
+from l5_services.api.runs import create_runs_router
 
 
 def _check_service(service_id: str):
@@ -100,5 +101,7 @@ def create_router(backend_dependency):
         response.headers["ETag"] = f'"{configuration["hash"]}"'
         response.headers["Cache-Control"] = "no-store"
         return configuration
+
+    router.include_router(create_runs_router(backend_dependency))
 
     return router
