@@ -67,6 +67,9 @@ fi
 case "$SHARED_REPO" in
   adp-gateway)
     bash modules/gateway/scripts/stage-contracts.sh
+    if grep -Fq 'COPY l5-wheel/' modules/gateway/Dockerfile; then
+      bash modules/L5-services/scripts/stage-gateway.sh
+    fi
     cd modules/gateway
     docker build ${SHARED_BUILD_OPTIONS[@]+"${SHARED_BUILD_OPTIONS[@]}"} --build-arg "GATEWAY_RELEASE=$ADP_SOURCE_SHA" -t "$SHARED_IMAGE" .
     docker run --rm --entrypoint python "$SHARED_IMAGE" -m pricing_policy.selfcheck

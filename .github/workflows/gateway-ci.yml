@@ -23,6 +23,11 @@ on:
       - 'platform/scripts/adversarial-test-assert.py'
       - 'platform/scripts/adversarial-e2e-config.json'
       - 'modules/gateway/src/**'
+      - 'modules/L5-services/src/**'
+      - 'modules/L5-services/pyproject.toml'
+      - 'modules/L5-services/scripts/build-package.sh'
+      - 'modules/L5-services/scripts/stage-gateway.sh'
+      - 'docs/l5-services/contracts/v1/*.json'
       - 'modules/gateway/deployment_evidence/**'
       - 'modules/gateway/scripts/publish-deployment-evidence.py'
       # Gateway stages the canonical harness decoder into its image.
@@ -138,7 +143,7 @@ on:
       - 'platform/scripts/zip-source.sh'
       - 'platform/scripts/publish-shared-image.sh'
       - 'platform/scripts/publish-local-image.sh'
-      # Documentation-only changes do not start this workflow.
+      # Prose-only changes do not start this workflow; L5 schema JSON does.
       - '!docs/**'
       - '!**/docs/**'
       - '!**/README*'
@@ -146,6 +151,7 @@ on:
       - '!**/CONTRIBUTING*'
       - '!**/*.rst'
       - '!modules/tools/facade/**'
+      - 'docs/l5-services/contracts/v1/*.json'
     branches:
       - main
   push:
@@ -156,6 +162,11 @@ on:
       - 'platform/scripts/adversarial-test-assert.py'
       - 'platform/scripts/adversarial-e2e-config.json'
       - 'modules/gateway/src/**'
+      - 'modules/L5-services/src/**'
+      - 'modules/L5-services/pyproject.toml'
+      - 'modules/L5-services/scripts/build-package.sh'
+      - 'modules/L5-services/scripts/stage-gateway.sh'
+      - 'docs/l5-services/contracts/v1/*.json'
       - 'modules/gateway/deployment_evidence/**'
       - 'modules/gateway/scripts/publish-deployment-evidence.py'
       # Gateway stages the canonical harness decoder into its image.
@@ -200,13 +211,14 @@ on:
       - 'platform/scripts/zip-source.sh'
       - 'platform/scripts/publish-shared-image.sh'
       - 'platform/scripts/publish-local-image.sh'
-      # Documentation-only changes do not start this workflow.
+      # Prose-only changes do not start this workflow; L5 schema JSON does.
       - '!docs/**'
       - '!**/docs/**'
       - '!**/README*'
       - '!**/CHANGELOG*'
       - '!**/CONTRIBUTING*'
       - '!**/*.rst'
+      - 'docs/l5-services/contracts/v1/*.json'
     branches:
       - main
 

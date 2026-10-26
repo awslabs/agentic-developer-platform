@@ -1,0 +1,724 @@
+{
+  "version": 2,
+  "issue": 8883,
+  "updated_at": "2026-10-26T20:00:39.224Z",
+  "node_address": "l5-devops-8865/epic-8865/w02-setup-access/da18-build",
+  "flow_id": "06fb767a-31dc-4546-abf0-e5b632930fe7",
+  "plan": [
+    {
+      "id": "package",
+      "title": "Build one reproducible shared runtime without loading provider SDKs in the gateway",
+      "status": "blocked",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-t1",
+        "AC-01-t2",
+        "AC-01-t3",
+        "SCN-01-c1",
+        "SCN-01-t1"
+      ],
+      "completed": 5,
+      "total": 6
+    },
+    {
+      "id": "wiring",
+      "title": "Route and recover DevOps work through scoped shared infrastructure",
+      "status": "blocked",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-c-wire",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "CI-gateway-t1",
+        "CI-gateway-smoke-t1"
+      ],
+      "completed": 8,
+      "total": 9
+    },
+    {
+      "id": "release",
+      "title": "Release once only after verified health and preserve recovery on rollback",
+      "status": "blocked",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3",
+        "SCN-03-c1",
+        "SCN-03-t1"
+      ],
+      "completed": 0,
+      "total": 6
+    },
+    {
+      "id": "onboard",
+      "title": "Onboard another project without rebuilding or redeploying the platform",
+      "status": "blocked",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-c-wire",
+        "AC-04-t1",
+        "AC-04-t2",
+        "AC-04-t3",
+        "SCN-04-c1",
+        "SCN-04-t1"
+      ],
+      "completed": 0,
+      "total": 7
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Package version-matched gateway and DevOps worker artifacts with isolated provider extras",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/pyproject.toml",
+        "modules/L5-services/scripts/build-package.sh",
+        "modules/L5-services/scripts/build-workers.sh"
+      ],
+      "note": "Existing packaging preserved. Gateway buildspecs now select Python 3.12; wheel identity and archived schema checks passed.",
+      "planStep": {
+        "id": "package",
+        "title": "Build one reproducible shared runtime without loading provider SDKs in the gateway"
+      },
+      "commits": [
+        "b91a17f"
+      ],
+      "started_at": "2026-10-26T18:24:35.981Z",
+      "finished_at": "2026-10-26T18:28:17.079Z",
+      "run_id": "orch:c1b5fb2c-794b-595d-a774-2c7d0a923ec6",
+      "attempt": 1,
+      "checkpoint_note": "Existing packaging preserved. Gateway buildspecs now select Python 3.12; wheel identity and archived schema checks passed."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Verify clean artifact identity and packaged worker handlers with offline build fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/deployment/test_devops_release.py"
+      ],
+      "note": "Reverified: package identity and packaged-handler checks passed.",
+      "planStep": {
+        "id": "package",
+        "title": "Build one reproducible shared runtime without loading provider SDKs in the gateway"
+      },
+      "started_at": "2026-10-26T18:28:17.079Z",
+      "finished_at": "2026-10-26T18:28:17.079Z",
+      "run_id": "orch:c1b5fb2c-794b-595d-a774-2c7d0a923ec6",
+      "attempt": 1,
+      "checkpoint_note": "Reverified: package identity and packaged-handler checks passed."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Verify gateway imports succeed without DevOps provider dependencies",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/deployment/test_devops_release.py"
+      ],
+      "note": "Reverified: built-wheel gateway import isolation passed.",
+      "planStep": {
+        "id": "package",
+        "title": "Build one reproducible shared runtime without loading provider SDKs in the gateway"
+      },
+      "started_at": "2026-10-26T18:28:17.079Z",
+      "finished_at": "2026-10-26T18:28:17.079Z",
+      "run_id": "orch:c1b5fb2c-794b-595d-a774-2c7d0a923ec6",
+      "attempt": 1,
+      "checkpoint_note": "Reverified: built-wheel gateway import isolation passed."
+    },
+    {
+      "id": "AC-01-t3",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Read back deployed artifact identity and handler availability with DA19's live fixture",
+      "status": "blocked",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: DA19 owns authorized post-merge live release and readback.",
+      "planStep": {
+        "id": "package",
+        "title": "Build one reproducible shared runtime without loading provider SDKs in the gateway"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: DA19 owns authorized post-merge live release and readback."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Provide isolated clean-build and schema fixtures for the package-identity scenario",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/scripts/build-package.sh",
+        "modules/L5-services/tests/deployment/test_devops_release.py"
+      ],
+      "note": "Existing fixtures preserved and exercised successfully.",
+      "planStep": {
+        "id": "package",
+        "title": "Build one reproducible shared runtime without loading provider SDKs in the gateway"
+      },
+      "commits": [
+        "e847da3"
+      ],
+      "started_at": "2026-10-26T18:28:17.079Z",
+      "finished_at": "2026-10-26T18:29:50.717Z",
+      "run_id": "orch:c1b5fb2c-794b-595d-a774-2c7d0a923ec6",
+      "attempt": 1,
+      "checkpoint_note": "Existing fixtures preserved and exercised successfully."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run test_package_identity against independent artifact and schema readback",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/deployment/test_devops_release.py"
+      ],
+      "note": "Reverified: clean-build identity and schema-byte comparisons passed.",
+      "planStep": {
+        "id": "package",
+        "title": "Build one reproducible shared runtime without loading provider SDKs in the gateway"
+      },
+      "started_at": "2026-10-26T18:29:50.717Z",
+      "finished_at": "2026-10-26T18:29:50.717Z",
+      "run_id": "orch:c1b5fb2c-794b-595d-a774-2c7d0a923ec6",
+      "attempt": 1,
+      "checkpoint_note": "Reverified: clean-build identity and schema-byte comparisons passed."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Wire scoped worker queues, event and repair schedules, permissions and secret references",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/infra/devops-events.tf"
+      ],
+      "note": "Existing infrastructure preserved; isolated Terraform plan checks passed. Prior integration limitations remain.",
+      "planStep": {
+        "id": "wiring",
+        "title": "Route and recover DevOps work through scoped shared infrastructure"
+      },
+      "commits": [
+        "399cfc2"
+      ],
+      "started_at": "2026-10-26T18:29:50.717Z",
+      "finished_at": "2026-10-26T18:33:50.945Z",
+      "run_id": "orch:c1b5fb2c-794b-595d-a774-2c7d0a923ec6",
+      "attempt": 1,
+      "checkpoint_note": "Existing infrastructure preserved; isolated Terraform plan checks passed. Prior integration limitations remain."
+    },
+    {
+      "id": "AC-02-c-wire",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Connect exact-case DevOps paths to the correct release and host workflows",
+      "status": "done",
+      "covers": [],
+      "files": [
+        ".github/workflows/l5-services-ci.yml",
+        ".github/workflows/gateway-deploy.yml",
+        ".github/workflows/gateway-ci.yml",
+        "modules/gateway/Dockerfile",
+        "platform/scripts/publish-shared-image.sh",
+        "platform/scripts/zip-source.sh",
+        "codebuild/bs-gateway-build.yml",
+        "codebuild/bs-gateway-smoke.yml"
+      ],
+      "note": "Added smoke-build L5 staging, archived schema inputs, compatible Python selection, and L5 CI path selection. Prior archived-publication repair remains intact.",
+      "planStep": {
+        "id": "wiring",
+        "title": "Route and recover DevOps work through scoped shared infrastructure"
+      },
+      "commits": [
+        "8b55186"
+      ],
+      "started_at": "2026-10-26T18:33:50.945Z",
+      "finished_at": "2026-10-26T18:39:49.942Z",
+      "run_id": "orch:c1b5fb2c-794b-595d-a774-2c7d0a923ec6",
+      "attempt": 1,
+      "checkpoint_note": "Added smoke-build L5 staging, archived schema inputs, compatible Python selection, and L5 CI path selection. Prior archived-publication repair remains intact."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Verify producer/consumer routing, permissions and exact-case workflow selection offline",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [
+        "modules/L5-services/tests/deployment/test_devops_release.py"
+      ],
+      "note": "Reverified: offline routing, permissions, staging, and expanded workflow-filter checks passed.",
+      "planStep": {
+        "id": "wiring",
+        "title": "Route and recover DevOps work through scoped shared infrastructure"
+      },
+      "started_at": "2026-10-26T18:39:49.942Z",
+      "finished_at": "2026-10-26T18:39:49.942Z",
+      "run_id": "orch:c1b5fb2c-794b-595d-a774-2c7d0a923ec6",
+      "attempt": 1,
+      "checkpoint_note": "Reverified: offline routing, permissions, staging, and expanded workflow-filter checks passed."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Reject SSO Function URLs, public grants and launcher origins across planned policies and aliases",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/deployment/test_devops_release.py"
+      ],
+      "note": "Reverified within the isolated DevOps module plan. Account-wide deployed policies remain unverified.",
+      "planStep": {
+        "id": "wiring",
+        "title": "Route and recover DevOps work through scoped shared infrastructure"
+      },
+      "started_at": "2026-10-26T18:33:50.945Z",
+      "finished_at": "2026-10-26T18:33:50.945Z",
+      "run_id": "orch:c1b5fb2c-794b-595d-a774-2c7d0a923ec6",
+      "attempt": 1,
+      "checkpoint_note": "Reverified within the isolated DevOps module plan. Account-wide deployed policies remain unverified."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Read back effective deployed ingress, roles and routing with DA19's live fixture",
+      "status": "blocked",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "Unchanged: DA19 owns deployed effective-policy and routing qualification, including aliases.",
+      "planStep": {
+        "id": "wiring",
+        "title": "Route and recover DevOps work through scoped shared infrastructure"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: DA19 owns deployed effective-policy and routing qualification, including aliases."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Provide isolated Terraform-plan and workflow-invocation fixtures for route and role inspection",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/pyproject.toml",
+        "modules/L5-services/tests/deployment/test_devops_release.py"
+      ],
+      "note": "Existing fixtures preserved and successfully exercised.",
+      "planStep": {
+        "id": "wiring",
+        "title": "Route and recover DevOps work through scoped shared infrastructure"
+      },
+      "commits": [
+        "1c97b4c"
+      ],
+      "started_at": "2026-10-26T18:39:49.942Z",
+      "finished_at": "2026-10-26T18:42:07.449Z",
+      "run_id": "orch:c1b5fb2c-794b-595d-a774-2c7d0a923ec6",
+      "attempt": 1,
+      "checkpoint_note": "Existing fixtures preserved and successfully exercised."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run test_release_wiring with independent route and denial assertions",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/deployment/test_devops_release.py"
+      ],
+      "note": "Reverified: offline plan and actual gateway-filter script checks passed.",
+      "planStep": {
+        "id": "wiring",
+        "title": "Route and recover DevOps work through scoped shared infrastructure"
+      },
+      "started_at": "2026-10-26T18:42:07.449Z",
+      "finished_at": "2026-10-26T18:42:07.449Z",
+      "run_id": "orch:c1b5fb2c-794b-595d-a774-2c7d0a923ec6",
+      "attempt": 1,
+      "checkpoint_note": "Reverified: offline plan and actual gateway-filter script checks passed."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Gate release admissions on candidate identity and health while retaining recovery receipts",
+      "status": "blocked",
+      "covers": [],
+      "files": [
+        ".github/workflows/l5-services-release.yml"
+      ],
+      "note": "Prior status preserved: SA15 protected release integration was not assessed or completed in this CI repair.",
+      "planStep": {
+        "id": "release",
+        "title": "Release once only after verified health and preserve recovery on rollback"
+      },
+      "started_at": "2026-10-26T18:42:07.449Z",
+      "finished_at": null,
+      "run_id": "orch:c1b5fb2c-794b-595d-a774-2c7d0a923ec6",
+      "attempt": 1,
+      "checkpoint_note": "Prior status preserved: SA15 protected release integration was not assessed or completed in this CI repair."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Verify failed identity/health disables admissions and rollback preserves owed work",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/deployment/test_devops_release.py"
+      ],
+      "note": "Unchanged: requires protected release and rollback integration.",
+      "planStep": {
+        "id": "release",
+        "title": "Release once only after verified health and preserve recovery on rollback"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: requires protected release and rollback integration."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Verify duplicate release attempts do not claim success without combined qualification",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/deployment/test_devops_release.py"
+      ],
+      "note": "Unchanged: requires SA15 orchestration and DA19 qualification integration.",
+      "planStep": {
+        "id": "release",
+        "title": "Release once only after verified health and preserve recovery on rollback"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: requires SA15 orchestration and DA19 qualification integration."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Qualify release and rollback against the deployed runtime with DA19's live evidence",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: DA19 owns authorized live release, rollback, and cleanup proof.",
+      "planStep": {
+        "id": "release",
+        "title": "Release once only after verified health and preserve recovery on rollback"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: DA19 owns authorized live release, rollback, and cleanup proof."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Provide deterministic failed-health and rollback fixtures with retained receipts",
+      "status": "blocked",
+      "covers": [],
+      "files": [
+        "modules/L5-services/tests/deployment/test_devops_release.py"
+      ],
+      "note": "Unchanged: requires SA15 release-state and receipt interfaces.",
+      "planStep": {
+        "id": "release",
+        "title": "Release once only after verified health and preserve recovery on rollback"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: requires SA15 release-state and receipt interfaces."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run test_release_recovery against independent admission and receipt oracles",
+      "status": "blocked",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/deployment/test_devops_release.py"
+      ],
+      "note": "Unchanged: release/recovery scenario was not run.",
+      "planStep": {
+        "id": "release",
+        "title": "Release once only after verified health and preserve recovery on rollback"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: release/recovery scenario was not run."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Separate scoped customer-resource setup from deployment of the shared artifact",
+      "status": "blocked",
+      "covers": [],
+      "files": [
+        "modules/L5-services/infra/devops-events.tf"
+      ],
+      "note": "Prior status preserved: completion of this integration was not established.",
+      "planStep": {
+        "id": "onboard",
+        "title": "Onboard another project without rebuilding or redeploying the platform"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Prior status preserved: completion of this integration was not established."
+    },
+    {
+      "id": "AC-04-c-wire",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Connect project binding configuration to scoped resource creation or adoption",
+      "status": "blocked",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/devops_configuration.py"
+      ],
+      "note": "Prior status preserved: binding/setup integration was not assessed in this CI repair.",
+      "planStep": {
+        "id": "onboard",
+        "title": "Onboard another project without rebuilding or redeploying the platform"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Prior status preserved: binding/setup integration was not assessed in this CI repair."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Verify second-project onboarding keeps artifact digests fixed without platform deployment",
+      "status": "blocked",
+      "covers": [
+        "AC-04-c1",
+        "AC-04-c-wire"
+      ],
+      "files": [
+        "modules/L5-services/tests/deployment/test_devops_release.py"
+      ],
+      "note": "Unchanged: two-project setup and artifact-release integration was not exercised.",
+      "planStep": {
+        "id": "onboard",
+        "title": "Onboard another project without rebuilding or redeploying the platform"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: two-project setup and artifact-release integration was not exercised."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Reject cross-project resource adoption or scope substitution",
+      "status": "blocked",
+      "covers": [
+        "AC-04-c1",
+        "AC-04-c-wire"
+      ],
+      "files": [
+        "modules/L5-services/tests/deployment/test_devops_release.py"
+      ],
+      "note": "Unchanged: adoption and scope-check integration was not exercised.",
+      "planStep": {
+        "id": "onboard",
+        "title": "Onboard another project without rebuilding or redeploying the platform"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: adoption and scope-check integration was not exercised."
+    },
+    {
+      "id": "AC-04-t3",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Confirm unchanged deployed digests and scoped resources for two projects with DA19",
+      "status": "blocked",
+      "covers": [
+        "AC-04-c1",
+        "AC-04-c-wire"
+      ],
+      "files": [],
+      "note": "Unchanged: DA19 owns live two-project onboarding and independent artifact readback.",
+      "planStep": {
+        "id": "onboard",
+        "title": "Onboard another project without rebuilding or redeploying the platform"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: DA19 owns live two-project onboarding and independent artifact readback."
+    },
+    {
+      "id": "SCN-04-c1",
+      "kind": "code",
+      "criterion": "SCN-04",
+      "title": "Provide isolated two-project configuration and scoped resource fixtures",
+      "status": "blocked",
+      "covers": [],
+      "files": [
+        "modules/L5-services/tests/deployment/test_devops_release.py"
+      ],
+      "note": "Prior status preserved: two-project fixture completion was not established.",
+      "planStep": {
+        "id": "onboard",
+        "title": "Onboard another project without rebuilding or redeploying the platform"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Prior status preserved: two-project fixture completion was not established."
+    },
+    {
+      "id": "SCN-04-t1",
+      "kind": "test",
+      "criterion": "SCN-04",
+      "title": "Run test_shared_release against two-project artifact and resource readback",
+      "status": "blocked",
+      "covers": [
+        "SCN-04-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/deployment/test_devops_release.py"
+      ],
+      "note": "Unchanged: shared-release onboarding scenario was not run.",
+      "planStep": {
+        "id": "onboard",
+        "title": "Onboard another project without rebuilding or redeploying the platform"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: shared-release onboarding scenario was not run."
+    },
+    {
+      "id": "CI-gateway-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Verify archived gateway publication compatibility and required L5 staging failures",
+      "status": "done",
+      "covers": [
+        "AC-02-c-wire"
+      ],
+      "files": [
+        "platform/scripts/tests/test_local_image_publication.py",
+        "platform/scripts/tests/test_shared_image_publication.py"
+      ],
+      "note": "Prior repair and its passing verification are preserved. The supplied CI confirms Agent gateway build context passed at f3461912da5f25e94a95fac16d8af45c81815c00; this batch also passed 11 related archive/build-context tests.",
+      "planStep": {
+        "id": "wiring",
+        "title": "Route and recover DevOps work through scoped shared infrastructure"
+      },
+      "started_at": "2026-10-26T19:12:29.323Z",
+      "finished_at": "2026-10-26T19:12:29.323Z",
+      "run_id": "474cf95f-144b-5430-83ef-ad8fab8b02fb",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair and its passing verification are preserved. The supplied CI confirms Agent gateway build context passed at f3461912da5f25e94a95fac16d8af45c81815c00; this batch also passed 11 related archive/build-context tests."
+    },
+    {
+      "id": "CI-gateway-smoke-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Verify smoke-build wheel staging from the actual source archive",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [
+        "modules/L5-services/tests/deployment/test_devops_release.py"
+      ],
+      "note": "Added for the container-build failure investigation. Three regressions reproduced missing schemas, missing wheel staging, and Docker invocation despite missing prerequisites; all pass after repair. Builds a real wheel from extracted source, with Docker substituted. Real CodeBuild qualification remains pending.",
+      "planStep": {
+        "id": "wiring",
+        "title": "Route and recover DevOps work through scoped shared infrastructure"
+      },
+      "started_at": "2026-10-26T20:00:39.224Z",
+      "finished_at": "2026-10-26T20:00:39.224Z",
+      "run_id": "474cf95f-144b-5430-83ef-ad8fab8b02fb",
+      "attempt": 1,
+      "checkpoint_note": "Added for the container-build failure investigation. Three regressions reproduced missing schemas, missing wheel staging, and Docker invocation despite missing prerequisites; all pass after repair. Builds a real wheel from extracted source, with Docker substituted. Real CodeBuild qualification remains pending."
+    }
+  ]
+}

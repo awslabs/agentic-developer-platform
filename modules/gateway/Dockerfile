@@ -81,6 +81,10 @@ COPY --from=builder /usr/local/lib/python3.13/urllib/request.py /usr/local/lib/p
 COPY security/stdlib /opt/gateway-stdlib-security/
 RUN python /opt/gateway-stdlib-security/apply.py --verify-only --manifest-file manifest-3.13.16.json \
     && python /opt/gateway-stdlib-security/check.py
+COPY l5-wheel/ /opt/l5-wheel/
+RUN cd /opt/l5-wheel && sha256sum -c wheel.sha256 \
+    && python -m pip install --no-deps --no-cache-dir adp_l5_services-*.whl \
+    && python -c 'from l5_services.api.router import create_router'
 COPY src/ src/
 COPY deployment_evidence/ deployment_evidence/
 # Issue #4969: the shared Bedrock pricing policy and its immutable rate snapshots.

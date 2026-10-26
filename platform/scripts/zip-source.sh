@@ -28,6 +28,7 @@ INCLUDE_DIRS=(platform/ modules/ environments/ libs/)
 [ -d codebuild ] && INCLUDE_DIRS+=(codebuild/)
 # Gateway staging and the worker Dockerfile both consume the shared validators.
 [ -d contracts ] && INCLUDE_DIRS+=(contracts/)
+[ -d docs/l5-services/contracts/v1 ] && INCLUDE_DIRS+=(docs/l5-services/contracts/v1/)
 
 # Include root-level config files needed by CodeBuild steps (e.g. grype scans).
 ROOT_CONFIGS=()

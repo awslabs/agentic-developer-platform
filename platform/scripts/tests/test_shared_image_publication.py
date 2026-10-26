@@ -29,6 +29,7 @@ class ReleaseTests(unittest.TestCase):
         build.write_text('''#!/bin/bash
 exit 0
 ''')
+        (build.parent.parent / "Dockerfile").write_text("FROM scratch\n")
         self.log = self.root / "calls"
         self.bin = self.root / "bin"
         self.bin.mkdir()
