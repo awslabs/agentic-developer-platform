@@ -10,7 +10,7 @@ AWS CLI v2 must include the `devops-agent` command group. Confirm with
 missing. Use [AWS's CLI onboarding guide][aws-cli] for the full IAM-role creation
 commands and [the CLI reference][cli-reference] for current operation parameters.
 
-## 1. Read ADP's current profile
+## 1. Read the selected Product's Profile
 
 Use the installed ADP CLI against the intended deployment:
 
@@ -21,7 +21,9 @@ adp product source-bindings --product "$PRODUCT_ID" --project "$PROJECT_ID" --js
 adp product sources --product "$PRODUCT_ID" --project "$PROJECT_ID" --json
 ```
 
-`PRODUCT_ID` and `PROJECT_ID` must be existing authorized IDs. Follow pagination
+`PRODUCT_ID` and `PROJECT_ID` identify the onboarded project being configured;
+they are not fixed to the ADP Product or repository. Both must be existing
+authorized IDs. Follow pagination
 when responses include a continuation cursor. Profile and binding responses are
 separate: use bindings for current environment/connection evidence and inspect
 `status`, `observed_at`, `stale_after` and `verified_environment`.

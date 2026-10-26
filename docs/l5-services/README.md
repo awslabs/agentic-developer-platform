@@ -18,6 +18,7 @@ in [modules/L5-services](../../modules/L5-services/README.md).
 - [Repository audit](audit.md): complete tracked-artifact and entry-point inventory.
 - [Consistency and verification](verification.md): evidence limits and acceptance mapping.
 - [DevOps Agent configuration manual](devopsagnent/configuration/README.md): AWS setup steps, existing CLI operations and the Product Profile configuration mapping.
+- [DevOps Agent implementation backlog](devopsagnent/backlog.md): common architecture, 19 stories, shared Security dependencies, delivery waves and advisory file groups.
 
 Status: proposed for the repository's normal PR review. An issue reference to
 this document is not approval. The accepted revision must be recorded only after

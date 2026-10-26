@@ -5,6 +5,12 @@ This review answers two different questions: **what ADP can capture today**, and
 is not evidence that a particular Product has populated it or that AWS has received it.
 Use this table with the [configuration manual](README.md).
 
+These fields belong to whichever onboarded Product/project is selected. ADP
+source links identify the implementation of the Profile API; they do not select
+ADP as the workload. Resolve values separately for every project. See the proposed
+[portability contract](../architecture.md#project-portability-contract) for the
+shared runtime and conditional connector requirements.
+
 Baseline: ADP main commit
 [`925ed8d3d`](https://github.com/aws-e/adp/commit/925ed8d3d9a67aa7b0eb33ea91343e7356d5c5be),
 reviewed 2026-10-26. The older [Profile architecture][profile-design] and
