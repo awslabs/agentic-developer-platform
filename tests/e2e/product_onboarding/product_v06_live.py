@@ -38,8 +38,15 @@ itself published, and then through both restricted phases - each time on the
 paired sources read, the bindings read, the profile, the pinned historical
 revision and the onboarding session, with the installed client executed and the
 served UI read for every phase. Deployed UTC instants are recorded in the one
-representation the reviewed clock accepts, without moving the instant. SCN-03
-keeps failing the inventory guard until its producer lands.
+representation the reviewed clock accepts, without moving the instant.
+
+``run_source_recovery`` adds the deployed SCN-03 work behind 8256/AC-03: a
+bounded ``limit=1`` resource read is interrupted and resumed on the
+``resource_cursor`` the deployed read itself published, one verification is
+replayed under a single idempotency key for the same operation receipt, and only
+the binding this run owns is unlinked while a peer binding and the confirmed
+Product values are read back intact - again on the paired API read, the
+installed client, the served UI and a read-only provider readback.
 """
 
 from __future__ import annotations
@@ -53,10 +60,14 @@ from pathlib import Path
 from urllib.parse import quote, urlencode
 
 from tests.e2e.product_onboarding.test_v06 import (
+    LIVE_SURFACES,
+    RECOVERY_PHASES,
     STATUS_ARTIFACTS,
     collect_pinned_source_reuse,
+    pinned_source_recovery_case,
     pinned_source_status_case,
     source_status_clock,
+    verify_live_source_recovery,
     verify_live_source_reuse,
     verify_live_source_status,
 )
@@ -146,6 +157,36 @@ PREREQUISITES = {
     "provider_identity": (
         "SCN-02 must report the independent provider identity (account_id and role_ref) it actually read "
         "back, so revoked phases can be checked against it"
+    ),
+    "recovery_pages": (
+        "SCN-03 needs an interruptible deployed resource page: GET /api/v1/products/{product}/projects/"
+        "{project}/sources?connection_kind=github_installation&connection_id=...&limit=1 must answer one "
+        "resource plus a resource_cursor that resumes on a second, different authorized repository; the "
+        "connections authorized for this run publish a single resource page"
+    ),
+    "recovery_isolation": (
+        "SCN-03 must observe that owned cleanup preserves a binding it does not unlink, so the run-owned "
+        "Project has to start with no pre-existing source bindings and allow one peer repository binding "
+        "to be created beside the owned one"
+    ),
+    "recovery_values": (
+        "SCN-03 must prove the confirmed Product values survive owned cleanup, but GET /api/v1/products/"
+        "{product}/projects/{project} published no confirmed product or project values to compare"
+    ),
+    "recovery_surfaces": (
+        "SCN-03 needs every independent surface of one recovery phase: the paged GET .../sources, "
+        "GET .../bindings, the served 'adp product sources --limit 1 --resource-cursor' client and the "
+        "served UI bindings view are not all available to this run"
+    ),
+    "repository_provider": (
+        "SCN-03 needs a read-only independent readback of both paged repository identities (authorized "
+        "GitHub GET /repositories/{id} with GITHUB_TOKEN or GH_TOKEN, and no other provider call); no "
+        "such independent provider credential is published to this run"
+    ),
+    "verify_receipt": (
+        "SCN-03 must replay POST /api/v1/products/{product}/projects/{project}/bindings/{binding}/verify "
+        "with one idempotency key and read the same operation receipt back; the deployed verification "
+        "published no operation identifier to replay"
     ),
 }
 
@@ -726,6 +767,24 @@ def provider_identity(readback):
     return identity
 
 
+def served_bindings_view(page, owner, fixture, label):
+    """Read the served UI's own bindings response for one observation, through the real page."""
+    if page is None:
+        raise SourcePrerequisite(PREREQUISITES["browser_sources"])
+    from tests.e2e.chat.helpers import inject_tokens_and_navigate
+    from tests.e2e.new_ui.product_navigation import open_product_section
+
+    inject_tokens_and_navigate(page, owner, path=project_path(fixture).replace("/api/v1", ""))
+    with page.expect_response(
+        lambda response: "/bindings" in response.url and response.request.method == "GET"
+    ) as captured:
+        open_product_section(page, "Sources")
+    body = captured.value.json()
+    if not isinstance(body, dict) or not isinstance(body.get("items"), list):
+        raise ValueError("The served UI bindings response returned no items in " + str(label))
+    return body
+
+
 def status_attempt(ports, phase, binding_id, *, run_id, source_revision, clock=None):
     """Observe one deployed status phase on every project surface, with its own durable artifacts."""
     view = port(ports, "status_surfaces")(phase, binding_id)
@@ -900,26 +959,10 @@ def build_status_ports(provider, fixture, directory, *, page=None, environ=None,
             raise ValueError("The installed Product client disagrees with the API binding status in " + str(phase))
         return {"sources": listed, "source_bindings": bound}
 
-    def browser_surface(phase):
-        if page is None:
-            raise SourcePrerequisite(PREREQUISITES["browser_sources"])
-        from tests.e2e.chat.helpers import inject_tokens_and_navigate
-        from tests.e2e.new_ui.product_navigation import open_product_section
-
-        inject_tokens_and_navigate(page, owner, path=project_path(fixture).replace("/api/v1", ""))
-        with page.expect_response(
-            lambda response: "/bindings" in response.url and response.request.method == "GET"
-        ) as captured:
-            open_product_section(page, "Sources")
-        body = captured.value.json()
-        if not isinstance(body, dict) or not isinstance(body.get("items"), list):
-            raise ValueError("The served UI bindings response returned no items in " + str(phase))
-        return body
-
     def status_surfaces(phase, binding_id):
         views = project_views(phase)
         binding = owned_binding(views["bindings"].get("items"), binding_id)
-        browser = browser_surface(phase)
+        browser = served_bindings_view(page, owner, fixture, phase)
         observed = port(ports, "read_provider")()
         artifacts = {
             "api": artifact(str(phase) + "-api", {
@@ -971,3 +1014,286 @@ def build_status_ports(provider, fixture, directory, *, page=None, environ=None,
 
     return {**ports, "discover": discover, "create_binding": create_binding, "status_surfaces": status_surfaces,
             "await_expiry": await_expiry, "restrict": restrict, "restore": restore}
+
+
+def recovery_page(payload, cursor, page_count):
+    """One bounded deployed resource page, as the reviewed resource_cursor contract publishes it.
+
+    ``modules/gateway/src/products/source_routes.py`` answers ``items[0]["resources"]`` for the paired
+    connection read and publishes the next page in ``items[0]["resource_cursor"]`` (a decimal page number
+    for github and gitlab), so an interrupted discovery resumes exactly where it stopped.
+    """
+    item = (payload.get("items") or [None])[0] if isinstance(payload, dict) else None
+    resources = item.get("resources") if isinstance(item, dict) else None
+    if not isinstance(resources, list) or len(resources) != 1 or not isinstance(resources[0], dict):
+        raise SourcePrerequisite(PREREQUISITES["recovery_pages"])
+    native_id = resources[0].get("native_id")
+    if not isinstance(native_id, str) or not native_id:
+        raise ValueError("A deployed repository resource page published no native identity")
+    next_cursor = item.get("resource_cursor")
+    if next_cursor is not None and (not isinstance(next_cursor, str) or not next_cursor):
+        raise ValueError("A deployed repository resource page published an unusable resource cursor")
+    return {"requested_cursor": cursor, "resource_cursor": next_cursor, "resource_ids": [native_id],
+            "page_count": page_count, "source": item}
+
+
+def recovery_attempt(ports, phase, *, run_id, source_revision, detail, evidence=None):
+    """Observe one deployed recovery phase on every independent surface, with its own artifacts."""
+    if not isinstance(detail, dict) or not detail:
+        raise ValueError("The " + str(phase) + " recovery phase reported no deployed detail")
+    view = port(ports, "recovery_surfaces")(phase, detail, evidence)
+    artifacts = view.get("artifacts") if isinstance(view, dict) else None
+    if (not isinstance(artifacts, dict) or set(artifacts) != set(LIVE_SURFACES)
+            or any(not isinstance(ref, str) or not ref for ref in artifacts.values())
+            or len(set(artifacts.values())) != len(LIVE_SURFACES)):
+        raise ValueError("The " + str(phase) + " recovery phase captured no independent artifact per surface")
+    return {"status": "passed", "run_id": run_id, "source_revision": source_revision,
+            "observed_at": pinned_now(), "artifacts": dict(artifacts), **detail}
+
+
+def run_source_recovery(ports, *, run_id, tmp_path, report_path):
+    """SCN-03: resume an interrupted deployed source run, replay one verification and unlink only owned.
+
+    The peer binding is created beside the owned one so the deployed unlink can be observed preserving a
+    binding it does not own, exactly as the reviewed local recovery case does. It is excluded from the
+    cleanup receipt's owned set and retired by this run's own teardown, which the report records, so the
+    run still leaves the Project as it found it.
+    """
+    pinned = collect_pinned_source_reuse(tmp_path, run_id)
+    source_revision, requirements_revision = pinned["source_revision"], pinned["requirements_revision"]
+    started_at = pinned_now()
+    selection = require_selections(port(ports, "discover")())["repository"]
+    port(ports, "require_isolation")()
+    first = port(ports, "source_page")(None, 1)
+    resumed = port(ports, "source_page")(first["resource_cursor"], 2)
+    if (not isinstance(first["resource_cursor"], str) or resumed["resource_cursor"] is not None
+            or first["resource_ids"] == resumed["resource_ids"]):
+        raise SourcePrerequisite(PREREQUISITES["recovery_pages"])
+    port(ports, "pin_resources")(first["resource_ids"] + resumed["resource_ids"])
+    provider_before = port(ports, "read_provider")()
+    owned, preserved, attempts = [], None, {}
+    try:
+        for phase, page in (("interrupted", first), ("resumed", resumed)):
+            detail = {key: value for key, value in page.items() if key != "source"}
+            attempts[phase] = recovery_attempt(ports, phase, run_id=run_id, source_revision=source_revision,
+                                               detail=detail, evidence=page["source"])
+        preserved = checked_binding_id(port(ports, "create_binding")(
+            {**selection, "native_id": resumed["resource_ids"][0]}))
+        binding = port(ports, "create_binding")({**selection, "native_id": first["resource_ids"][0]})
+        binding_id = checked_binding_id(binding)
+        owned.append(binding_id)
+        receipts = port(ports, "replay_verify")(binding_id)
+        live = port(ports, "live_bindings")()
+        attempts["reverified"] = recovery_attempt(
+            ports, "reverified", run_id=run_id, source_revision=source_revision,
+            detail={"binding_id": binding_id, "binding_ids": sorted(live),
+                    "selected_native_id": first["resource_ids"][0],
+                    "binding_native_id": port(ports, "binding_native_id")(binding_id), **receipts},
+            evidence=receipts)
+        before_values = port(ports, "confirmed_values")()
+        tombstone = port(ports, "unlink_binding")(binding_id)
+        after_values = port(ports, "confirmed_values")()
+        attempts["unlinked"] = recovery_attempt(
+            ports, "unlinked", run_id=run_id, source_revision=source_revision,
+            detail={"unlinked_binding_ids": sorted(owned), "remaining_binding_ids": port(ports, "live_bindings")(),
+                    "confirmed_values_before": before_values, "confirmed_values_after": after_values,
+                    "cleanup_attempts": 1},
+            evidence={"tombstone": tombstone})
+    finally:
+        receipt = retire_owned(ports, owned, run_id, source_revision, provider_before)
+        retired_peer = port(ports, "retire_peer")(preserved)
+    finished_at = pinned_now()
+    provider_after = port(ports, "read_provider")()
+    calls = list(port(ports, "provider_calls")())
+    artifact = port(ports, "artifact")
+    report = {
+        "run_id": run_id,
+        "source_revision": source_revision,
+        "requirements_revision": requirements_revision,
+        "owned_binding_ids": sorted(owned),
+        "preserved_binding_id": preserved,
+        "started_at": started_at,
+        "finished_at": finished_at,
+        "attempts": attempts,
+        "independent_provider": {
+            "artifact_ref": checked_ref(artifact("recovery-independent-provider", {
+                "calls": calls, "before": provider_before, "after": provider_after}), "independent_provider"),
+            "before": provider_before, "after": provider_after, "calls": calls,
+        },
+        "preserved_cleanup": retired_peer,
+        "cleanup": {
+            **receipt,
+            "recovery_ref": checked_ref(artifact("recovery-attempts", attempts), "recovery"),
+            "owned_readback_ref": checked_ref(artifact("recovery-owned-readback", {
+                "owned": receipt, "preserved": retired_peer}), "owned_readback"),
+        },
+    }
+    case = pinned_source_recovery_case(source_revision, requirements_revision, run_id, started_at,
+                                       sorted(owned), preserved)
+    if set(attempts) != set(RECOVERY_PHASES):
+        raise ValueError("The deployed recovery run did not observe every reviewed phase")
+    if not verify_live_source_recovery(case, report):
+        raise ValueError("The deployed source recovery report was not accepted by the reviewed SCN-03 check")
+    return protected_report(report_path, report)
+
+
+def build_recovery_ports(provider, fixture, directory, *, page=None, environ=None, cli=None, fetch=None):
+    """Wire the deployed SCN-03 recovery surfaces on top of the SCN-01 source ports."""
+    environ = os.environ if environ is None else environ
+    ports = build_source_ports(provider, fixture, directory, page=page, environ=environ, cli=cli, fetch=fetch)
+    base = provider.base_url + project_path(fixture)
+    owner = fixture["owner"]
+    record = fixture.get("evidence_record")
+    request = record.request(provider.request) if record is not None else provider.request
+    artifact = ports["artifact"]
+    state = {"selection": None, "natives": []}
+    calls = []
+
+    def discover():
+        selections = port(ports, "discover")()
+        state["selection"] = selections.get("repository") if isinstance(selections, dict) else None
+        return selections
+
+    def live_bindings():
+        """The bindings the Project still holds, ignoring the tombstones cleanup leaves behind."""
+        return sorted(view["id"] for view in port(ports, "list_bindings")()
+                      if isinstance(view, dict) and isinstance(view.get("id"), str)
+                      and view.get("status") != "unlinked")
+
+    def require_isolation():
+        if live_bindings():
+            raise SourcePrerequisite(PREREQUISITES["recovery_isolation"])
+        return True
+
+    def source_page(cursor, page_count):
+        reference = (state["selection"] or {}).get("connection_ref") or {}
+        if reference.get("kind") not in CONNECTION_KINDS or not isinstance(reference.get("id"), str):
+            raise SourcePrerequisite(PREREQUISITES["repository_selection"])
+        query = {"limit": 1, "connection_kind": reference["kind"], "connection_id": reference["id"]}
+        if cursor is not None:
+            query["resource_cursor"] = cursor
+        payload = api_json(request, owner, "get", base + "/sources?" + urlencode(query), expected=(200,))
+        return recovery_page(payload, cursor, page_count)
+
+    def pin_resources(native_ids):
+        pinned = sorted({value for value in native_ids if isinstance(value, str) and value})
+        if len(pinned) != 2:
+            raise SourcePrerequisite(PREREQUISITES["recovery_pages"])
+        state["natives"] = pinned
+        return pinned
+
+    def read_provider():
+        """Read both paged repository identities back from GitHub itself, with GET calls only."""
+        token = environ.get("GITHUB_TOKEN") or environ.get("GH_TOKEN")
+        if not token or not state["natives"]:
+            raise SourcePrerequisite(PREREQUISITES["repository_provider"])
+        observed = {}
+        for native_id in state["natives"]:
+            url = "https://api.github.com/repositories/" + quote(native_id, safe="")
+            calls.append("GET " + url)
+            payload = (fetch or github_repository)(url, token)
+            try:
+                observed[native_id] = {"id": payload["id"], "owner": {"id": payload["owner"]["id"]},
+                                       "updated_at": payload["updated_at"], "name": payload.get("name")}
+            except (KeyError, TypeError) as error:
+                raise ValueError("The independent GitHub readback returned no repository identity") from error
+        return observed
+
+    def replay_verify(binding_id):
+        """Replay one verification under a single idempotency key and read one receipt back."""
+        url = base + "/bindings/" + quote(binding_id, safe="") + "/verify"
+        headers = ports["mutation_headers"]("v06-recover-" + binding_id)
+        receipts = []
+        for _ in range(2):
+            body, _ = api_call(request, owner, "post", url, headers=dict(headers), expected=(200, 202))
+            identifier = (body.get("operation_id") or body.get("id")) if isinstance(body, dict) else None
+            if not isinstance(identifier, str) or not identifier:
+                raise SourcePrerequisite(PREREQUISITES["verify_receipt"])
+            receipts.append(identifier)
+        if receipts[0] != receipts[1]:
+            raise ValueError("Repeated deployed verification did not reuse one operation receipt")
+        return {"verify_receipt_ids": receipts, "verify_attempts": len(receipts)}
+
+    def binding_native_id(binding_id):
+        for view in port(ports, "list_bindings")():
+            observed = flatten_binding(view)
+            if observed.get("id") == binding_id:
+                native_id = observed.get("native_id")
+                if not isinstance(native_id, str) or not native_id:
+                    raise ValueError("The owned source binding readback published no native identity")
+                return native_id
+        raise ValueError("The owned source binding is missing from its own recovery readback")
+
+    def confirmed_values():
+        body = api_json(request, owner, "get", base, expected=(200,))
+        sections = {key: body.get(key) if isinstance(body.get(key), dict) else {} for key in ("product", "project")}
+        values = {}
+        for section, keys in (("product", ("name", "purpose")), ("project", ("name", "environment_class"))):
+            for key in keys:
+                value = sections[section].get(key)
+                if isinstance(value, str) and value:
+                    values[section + "_" + key] = value
+        if not values:
+            raise SourcePrerequisite(PREREQUISITES["recovery_values"])
+        return values
+
+    def cli_recovery(phase, cursor):
+        run = cli if cli is not None else installed_cli_runner(provider, fixture, environ, record)
+        reference = (state["selection"] or {}).get("connection_ref") or {}
+        scope = ["--product", fixture["product_id"], "--project", fixture["project_id"]]
+        arguments = ["sources", *scope, "--connection-kind", str(reference.get("kind")),
+                     "--connection-id", str(reference.get("id")), "--limit", "1"]
+        if cursor is not None:
+            arguments += ["--resource-cursor", cursor]
+        listed = run(arguments)
+        bound = run(["source-bindings", *scope])
+        items = listed.get("items") if isinstance(listed, dict) else None
+        if (not isinstance(items, list) or len(items) != 1 or not isinstance(bound, dict)
+                or not isinstance(bound.get("items"), list)):
+            raise ValueError("The installed Product client read back no paged source or bindings in " + str(phase))
+        return {"sources": listed, "source_bindings": bound}
+
+    def recovery_surfaces(phase, detail, evidence=None):
+        bindings = api_json(request, owner, "get", base + "/bindings?" + urlencode({"limit": 50}), expected=(200,))
+        if not isinstance(bindings.get("items"), list):
+            raise SourcePrerequisite(PREREQUISITES["list_bindings"])
+        client = cli_recovery(phase, detail.get("requested_cursor"))
+        browser = served_bindings_view(page, owner, fixture, phase)
+        observed = read_provider()
+        name = str(phase) + "-recovery"
+        return {"artifacts": {
+            "api": artifact(name + "-api", {"detail": detail, "evidence": evidence, "bindings": bindings,
+                                            "revisions": port(ports, "revisions")()}),
+            "installed_cli": artifact(name + "-installed-cli", client),
+            "browser": artifact(name + "-browser", browser),
+            "independent_provider": artifact(name + "-independent-provider", {
+                "calls": list(calls), "observed": observed}),
+        }}
+
+    def unlink_binding(binding_id):
+        """Unlink the owned binding once; the owned retirement then reads its deployed tombstone back.
+
+        SCN-03 unlinks inside the observed run, and ``retire_owned`` retires the same binding again in the
+        run's teardown. The deployed DELETE answers a tombstone that stays in the readback, so a second
+        request is not sent for an already unlinked binding; its published tombstone is read instead.
+        """
+        for view in port(ports, "list_bindings")():
+            if isinstance(view, dict) and view.get("id") == binding_id and view.get("status") == "unlinked":
+                return dict(view)
+        return port(ports, "unlink_binding")(binding_id)
+
+    def retire_peer(binding_id):
+        """Retire the peer binding this run created beside the owned one."""
+        if binding_id is None:
+            return {"preserved_binding_id": None, "status": None, "readback": None}
+        tombstone = port(ports, "unlink_binding")(binding_id)
+        readback = {view.get("id"): view.get("status") for view in port(ports, "list_bindings")()
+                    if isinstance(view, dict)}
+        return {"preserved_binding_id": binding_id, "status": tombstone.get("status"),
+                "readback": readback.get(binding_id), "observed_at": utc_now()}
+
+    return {**ports, "discover": discover, "require_isolation": require_isolation, "source_page": source_page,
+            "pin_resources": pin_resources, "read_provider": read_provider, "provider_calls": lambda: list(calls),
+            "replay_verify": replay_verify, "binding_native_id": binding_native_id,
+            "confirmed_values": confirmed_values, "recovery_surfaces": recovery_surfaces,
+            "live_bindings": live_bindings, "retire_peer": retire_peer, "unlink_binding": unlink_binding}

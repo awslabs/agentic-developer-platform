@@ -23,8 +23,14 @@ at two levels:
 observes one owned source before its pinned expiry, at the ``stale_after``
 boundary the deployed binding published and through both restricted phases, on
 every project surface, and applies the reviewed SCN-02 validator to the report
-it assembles. SCN-03 stays without a producer and keeps failing the inventory
-guard until its producer lands.
+it assembles.
+
+``live_source_recovery`` is the deployed producer for 8256/AC-03: it interrupts
+a bounded ``limit=1`` resource page, resumes it on the ``resource_cursor`` the
+deployed read published, replays one verification under a single idempotency key
+and unlinks only the binding it owns while a peer binding and the confirmed
+Product values stay intact, then applies the reviewed SCN-03 validator to the
+report it assembles.
 """
 
 from __future__ import annotations
@@ -44,18 +50,22 @@ import pytest
 from tests.e2e.product_onboarding.product_v06_live import (
     PREREQUISITES,
     SourcePrerequisite,
+    build_recovery_ports,
     build_source_ports,
     build_status_ports,
     flatten_binding,
     pinned_clock,
     pinned_timestamps,
     protected_report,
+    recovery_attempt,
+    recovery_page,
+    run_source_recovery,
     run_source_reuse,
     run_source_status,
     status_attempt,
     surface_views,
 )
-from tests.e2e.product_onboarding.test_v06 import STATUS_ARTIFACTS, STATUS_PHASES
+from tests.e2e.product_onboarding.test_v06 import RECOVERY_PHASES, STATUS_ARTIFACTS, STATUS_PHASES
 
 OWNED_CASE = "evidence"
 
@@ -109,6 +119,23 @@ def live_source_status(request, tmp_path):
         observed = json.loads(Path(written).read_text())
     assert set(observed["attempts"]) == set(STATUS_PHASES)
     assert observed["attempts"]["at_expiry"]["clock"] == observed["stale_after"]
+    assert observed["cleanup"]["tombstoned_binding_ids"] == observed["owned_binding_ids"]
+
+
+@pytest.mark.live_only
+def live_source_recovery(request, tmp_path):
+    """Produce SCN-03: an interrupted deployed source run resumed, replayed and partly unlinked."""
+    if os.environ.get("PRODUCT_V06_LIVE_ENABLED") != "1":
+        pytest.skip("Issue-8256 AC-03 needs the authorized deployed Product fixtures")
+    for variable in ("PRODUCT_EXPECTED_REVISION", "E2E_SCREENSHOT_DIR"):
+        if not os.environ.get(variable):
+            raise ValueError("The deployed recovery producer needs " + variable + " from the pinned workflow")
+    with owned_source_run(request, builder=build_recovery_ports,
+                          report="recovery") as (fixture, ports, report_path):
+        written = run_source_recovery(ports, run_id=fixture["run_id"], tmp_path=tmp_path, report_path=report_path)
+        observed = json.loads(Path(written).read_text())
+    assert set(observed["attempts"]) == set(RECOVERY_PHASES)
+    assert observed["attempts"]["unlinked"]["remaining_binding_ids"] == [observed["preserved_binding_id"]]
     assert observed["cleanup"]["tombstoned_binding_ids"] == observed["owned_binding_ids"]
 
 
@@ -942,3 +969,217 @@ def test_status_attempt_refuses_a_phase_that_shares_or_skips_a_surface_artifact(
     with pytest.raises(SourcePrerequisite) as refusal:
         status_attempt({}, "before_expiry", "binding-1", run_id="example-run", source_revision="a" * 40)
     assert str(refusal.value) == PREREQUISITES["status_surfaces"]
+
+
+# --- SCN-03: the deployed paged resource_cursor, verify replay and owned-only unlink ---
+
+REPOSITORY_PAGES = {None: (REPOSITORY_RESOURCE, "2"), "2": (OTHER_REPOSITORY, None)}
+OTHER_PAYLOAD = {"id": 99, "owner": {"id": 27}, "updated_at": "other-rev", "name": "other",
+                 "default_branch": "main", "visibility": "private"}
+PROFILE_VALUES = {"product": {"name": "Example product", "purpose": "Serve the regression story"},
+                  "project": {"name": "Example project", "environment_class": "development"}}
+
+
+class RecoveryGateway(FakeGateway):
+    """Answer one bounded resource page at a time and keep one receipt per verification."""
+
+    def __init__(self, *, pages=None, receipts=True, values=None, **options):
+        super().__init__(**options)
+        self.pages = dict(REPOSITORY_PAGES if pages is None else pages)
+        self.receipts = receipts
+        self.values = PROFILE_VALUES if values is None else values
+
+    def paged_sources(self, query):
+        if query.get("connection_kind") != "github_installation" or not query.get("connection_id"):
+            return FakeResponse(422, {"code": "validation_error"}, self.revision)
+        cursor = query.get("resource_cursor")
+        if cursor not in self.pages:
+            return FakeResponse(400, {"code": "invalid_cursor"}, self.revision)
+        resource, next_cursor = self.pages[cursor]
+        item = {key: value for key, value in CONNECTIONS[0].items() if key != "resources"}
+        item["resources"] = [json.loads(json.dumps(resource))]
+        item["coverage"] = "partial"
+        item["resource_cursor"] = next_cursor
+        return FakeResponse(200, {"items": [item], "next_cursor": None, "coverage": "partial"}, self.revision)
+
+    def get(self, url, **options):
+        parts = urlsplit(url)
+        query = {key: value[0] for key, value in parse_qs(parts.query).items()}
+        headers = options.get("headers") or {}
+        if parts.path.endswith("/sources") and query.get("limit") == "1":
+            self._record("GET", url, headers)
+            if not self._authorized(headers):
+                return FakeResponse(401, {"code": "unauthorized"}, self.revision)
+            return self.paged_sources(query)
+        response = super().get(url, **options)
+        if parts.path.endswith("/projects/" + FIXTURE["project_id"]) and response.status == 200:
+            return FakeResponse(200, {**response.json(), **self.values}, self.revision)
+        return response
+
+    def post(self, url, **options):
+        response = super().post(url, **options)
+        if urlsplit(url).path.endswith("/verify") and response.status == 202 and not self.receipts:
+            return FakeResponse(202, {"state": "succeeded"}, self.revision)
+        return response
+
+
+def recovery_ports(gateway, directory, *, cli_calls=None, environ=None, page=None):
+    """Wire the real recovery adapter to the contract double, with a served-CLI stand-in."""
+    directory = Path(directory)
+    directory.mkdir(parents=True, exist_ok=True)
+    provider = SimpleNamespace(base_url="https://product.example.test", request=gateway)
+    payloads = {"35": REPOSITORY_PAYLOAD, "99": OTHER_PAYLOAD}
+
+    def runner(arguments):
+        if cli_calls is not None:
+            cli_calls.append(list(arguments))
+        if arguments[0] == "sources":
+            assert "--limit" in arguments and arguments[arguments.index("--limit") + 1] == "1"
+            cursor = (arguments[arguments.index("--resource-cursor") + 1]
+                      if "--resource-cursor" in arguments else None)
+            resource, next_cursor = gateway.pages[cursor]
+            item = {key: value for key, value in CONNECTIONS[0].items() if key != "resources"}
+            return {"items": [{**item, "resources": [resource], "resource_cursor": next_cursor}],
+                    "next_cursor": None, "next_prerequisites": []}
+        if arguments[0] == "source-bindings":
+            return {"items": gateway.binding_items(), "next_cursor": None}
+        raise AssertionError("The installed client was asked for an unpublished command")
+
+    def readback(url, token):
+        native_id = url.rsplit("/", 1)[-1]
+        if native_id not in payloads:
+            raise AssertionError("The independent provider was asked for an unselected repository")
+        return json.loads(json.dumps(payloads[native_id]))
+
+    return build_recovery_ports(provider, dict(FIXTURE), directory, page=page,
+                                environ=dict(CONTRACT_ENVIRON if environ is None else environ), cli=runner,
+                                fetch=readback)
+
+
+def test_recovery_producer_resumes_the_interrupted_page_and_unlinks_only_what_it_owns(tmp_path, stub_browser):
+    gateway = RecoveryGateway()
+    calls = []
+    ports = recovery_ports(gateway, tmp_path / "captures", cli_calls=calls, page=FakePage(gateway))
+    written = run_source_recovery(ports, run_id="example-run", tmp_path=tmp_path,
+                                  report_path=tmp_path / "recovery-report.json")
+    report = json.loads(Path(written).read_text())
+    assert set(report["attempts"]) == set(RECOVERY_PHASES)
+    first, resumed = report["attempts"]["interrupted"], report["attempts"]["resumed"]
+    assert first["requested_cursor"] is None and first["resource_cursor"] == "2"
+    assert resumed["requested_cursor"] == "2" and resumed["resource_cursor"] is None, (
+        "The resumed page continues on the cursor the deployed read published and then exhausts it"
+    )
+    assert [first["resource_ids"], resumed["resource_ids"]] == [["35"], ["99"]]
+    assert [first["page_count"], resumed["page_count"]] == [1, 2]
+    paged = [query for query in source_queries(gateway) if query.get("limit") == "1"]
+    assert [query.get("resource_cursor") for query in paged] == [None, "2"]
+    assert all(query["connection_kind"] == "github_installation" and query["connection_id"] == "inst-1"
+               for query in paged), "Paged discovery stays on the authorized connection pair"
+    reverified = report["attempts"]["reverified"]
+    assert reverified["binding_ids"] == sorted(report["owned_binding_ids"] + [report["preserved_binding_id"]])
+    assert reverified["selected_native_id"] == "35" == reverified["binding_native_id"]
+    assert len(set(reverified["verify_receipt_ids"])) == 1 and reverified["verify_attempts"] == 2
+    verifies = [call for call in gateway.calls if call["method"] == "POST" and call["url"].endswith("/verify")]
+    assert len(verifies) == 2 and verifies[0]["headers"] == verifies[1]["headers"], (
+        "The replayed verification sends one identical idempotency key and profile revision"
+    )
+    unlinked = report["attempts"]["unlinked"]
+    assert unlinked["unlinked_binding_ids"] == report["owned_binding_ids"]
+    assert unlinked["remaining_binding_ids"] == [report["preserved_binding_id"]]
+    assert unlinked["confirmed_values_after"] == unlinked["confirmed_values_before"]
+    assert unlinked["confirmed_values_before"]["product_purpose"] == PROFILE_VALUES["product"]["purpose"]
+    assert report["cleanup"]["tombstoned_binding_ids"] == report["owned_binding_ids"]
+    assert report["cleanup"]["remaining_owned_binding_ids"] == [] and report["cleanup"]["cleanup_attempts"] == 1
+    assert report["preserved_cleanup"]["readback"] == "unlinked", "The run also retires the peer it created"
+    deleted = [call["url"].rsplit("/", 1)[-1] for call in gateway.calls if call["method"] == "DELETE"]
+    assert sorted(deleted) == sorted(report["owned_binding_ids"] + [report["preserved_binding_id"]]), (
+        "An already unlinked owned binding is read back as a tombstone, not deleted twice"
+    )
+    provider = report["independent_provider"]
+    assert set(provider["before"]) == {"35", "99"} and provider["after"] == provider["before"]
+    assert all(call.startswith("GET ") for call in provider["calls"]), "Recovery never mutates a provider"
+    assert [call[0] for call in calls] == ["sources", "source-bindings"] * len(RECOVERY_PHASES)
+    assert [("--resource-cursor" in call) for call in calls if call[0] == "sources"] == [False, True, False, False]
+    assert Path(written).stat().st_mode & 0o077 == 0
+    for attempt in report["attempts"].values():
+        assert attempt["status"] == "passed" and set(attempt["artifacts"]) == {"api", "installed_cli", "browser",
+                                                                              "independent_provider"}
+        assert len(set(attempt["artifacts"].values())) == 4
+        assert all(Path(ref).stat().st_mode & 0o077 == 0 for ref in attempt["artifacts"].values())
+
+
+def test_recovery_producer_refuses_a_page_receipt_value_or_provider_it_was_not_given(tmp_path, stub_browser):
+    cases = {
+        "recovery_pages": (RecoveryGateway(pages={None: (REPOSITORY_RESOURCE, None)}), None),
+        "verify_receipt": (RecoveryGateway(receipts=False), None),
+        "recovery_values": (RecoveryGateway(values={}), None),
+        "repository_provider": (RecoveryGateway(),
+                                {key: value for key, value in CONTRACT_ENVIRON.items() if key != "GITHUB_TOKEN"}),
+    }
+    for name, (gateway, environ) in cases.items():
+        ports = recovery_ports(gateway, tmp_path / name, environ=environ, page=FakePage(gateway))
+        with pytest.raises(SourcePrerequisite) as refusal:
+            run_source_recovery(ports, run_id="example-run", tmp_path=tmp_path,
+                                report_path=tmp_path / (name + ".json"))
+        assert str(refusal.value) == PREREQUISITES[name], "Every refusal names the missing capability"
+        assert not (tmp_path / (name + ".json")).exists()
+        assert all(view["status"] == "unlinked" for view in gateway.binding_items()), (
+            "A refused recovery observation still retires every binding the run created"
+        )
+
+
+def test_recovery_refuses_a_project_that_already_holds_a_binding_it_does_not_own(tmp_path, stub_browser):
+    gateway = RecoveryGateway()
+    gateway.bindings["binding-foreign"] = {"id": "binding-foreign", "project_id": FIXTURE["project_id"],
+                                           "generation": 1, "revision": gateway.revision, "status": "healthy"}
+    ports = recovery_ports(gateway, tmp_path / "isolation", page=FakePage(gateway))
+    with pytest.raises(SourcePrerequisite) as refusal:
+        run_source_recovery(ports, run_id="example-run", tmp_path=tmp_path,
+                            report_path=tmp_path / "isolation.json")
+    assert str(refusal.value) == PREREQUISITES["recovery_isolation"]
+    assert gateway.bindings["binding-foreign"]["status"] == "healthy", "A binding this run does not own is untouched"
+    assert [call["method"] for call in gateway.calls].count("DELETE") == 0
+    tombstoned = RecoveryGateway()
+    tombstoned.bindings["binding-old"] = {"id": "binding-old", "project_id": FIXTURE["project_id"],
+                                          "generation": 1, "revision": tombstoned.revision, "status": "unlinked"}
+    assert recovery_ports(tombstoned, tmp_path / "tombstone")["require_isolation"]() is True, (
+        "An earlier run's tombstone is not a live binding"
+    )
+
+
+def test_recovery_page_and_attempt_refuse_an_unusable_page_or_a_shared_artifact():
+    payload = {"items": [{"resources": [REPOSITORY_RESOURCE], "resource_cursor": "2"}]}
+    assert recovery_page(payload, None, 1) == {
+        "requested_cursor": None, "resource_cursor": "2", "resource_ids": ["35"], "page_count": 1,
+        "source": payload["items"][0],
+    }
+    assert recovery_page({"items": [{"resources": [OTHER_REPOSITORY]}]}, "2", 2)["resource_cursor"] is None
+    for unusable in ({"items": []}, {"items": [{"resources": []}]}, {},
+                     {"items": [{"resources": [REPOSITORY_RESOURCE, OTHER_REPOSITORY]}]}):
+        with pytest.raises(SourcePrerequisite) as refusal:
+            recovery_page(unusable, None, 1)
+        assert str(refusal.value) == PREREQUISITES["recovery_pages"]
+    for broken in ({"resources": [{**REPOSITORY_RESOURCE, "native_id": ""}]},
+                   {"resources": [REPOSITORY_RESOURCE], "resource_cursor": ""}):
+        with pytest.raises(ValueError):
+            recovery_page({"items": [broken]}, None, 1)
+
+    surfaces = {name: name + ".json" for name in ("api", "installed_cli", "browser", "independent_provider")}
+
+    def attempt(artifacts, detail=None):
+        ports = {"recovery_surfaces": lambda phase, observed, evidence=None: {"artifacts": artifacts}}
+        return recovery_attempt(ports, "interrupted", run_id="example-run", source_revision="a" * 40,
+                                detail={"page_count": 1} if detail is None else detail)
+
+    observed = attempt(surfaces)
+    assert observed["status"] == "passed" and observed["page_count"] == 1
+    assert observed["artifacts"] == surfaces and observed["observed_at"].endswith("Z")
+    for change in (dict.fromkeys(surfaces, "shared.json"), {"api": "api.json"}, {**surfaces, "browser": ""}):
+        with pytest.raises(ValueError):
+            attempt(change)
+    with pytest.raises(ValueError):
+        attempt(surfaces, detail={})
+    with pytest.raises(SourcePrerequisite) as refusal:
+        recovery_attempt({}, "interrupted", run_id="example-run", source_revision="a" * 40,
+                         detail={"page_count": 1})
+    assert str(refusal.value) == PREREQUISITES["recovery_surfaces"]
