@@ -12,10 +12,12 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from tests.e2e.product_onboarding.product_completion_regression import select_manifest
+from tests.e2e.product_onboarding.product_shared_release import verify_shared_source_lineage
 from tests.e2e.new_ui.product_fixture_bootstrap import validate_configuration
 
 
-def fixture_environment(manifest, observations, configuration, environment):
+def fixture_environment(manifest, observations, configuration, environment, *,
+                        lineage_verified=False):
     """Return only non-secret setup values; never change fixture configuration."""
     from src.orchestration.deployment_runtime_contract import ReleaseArtifact
 
@@ -26,7 +28,7 @@ def fixture_environment(manifest, observations, configuration, environment):
         raise ValueError("Product regression fixture origin is invalid")
     validate_configuration(configuration, base_url=origin)
     source = manifest["source_revision"]
-    if environment.get("ADP_SOURCE_REVISION") not in (None, "", source):
+    if not lineage_verified and environment.get("ADP_SOURCE_REVISION") not in (None, "", source):
         raise ValueError("Selected Product release differs from the engine source")
     selected = {}
     for name, workflow in (("gateway-backend", "gateway-deploy.yml"),
@@ -117,7 +119,9 @@ def main():
     observations = load_observations(manifest, environment, EvidenceStore())
     config = read_configuration(boto3.client("secretsmanager"), environment["ENVIRONMENT"],
                                 scope_editor_enabled=True)
-    values = fixture_environment(manifest, observations, config, environment)
+    values = fixture_environment(
+        manifest, observations, config, environment,
+        lineage_verified=verify_shared_source_lineage(manifest, environment))
     with Path(environment["GITHUB_ENV"]).open("a") as output:
         for key, value in values.items():
             if not re.fullmatch(r"[A-Z][A-Z0-9_]+", key):

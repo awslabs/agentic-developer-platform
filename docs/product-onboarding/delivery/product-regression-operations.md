@@ -191,6 +191,24 @@ changes to application code or build inputs require a matching deployment.
 The checkout must retain both revisions so compatibility can be verified even
 when a test runs from an isolated evidence directory.
 
+The engine pins its own reviewed `main` revision, which advances every time a
+repair or follow-up change merges, while the named shared release stays
+immutable. Setup therefore verifies **lineage** rather than equality:
+[`product_shared_release.py`](../../../tests/e2e/product_onboarding/product_shared_release.py)
+requires the release manifest's `source_revision` to be the engine source
+itself or an ancestor of it, with both revisions present in the engine
+attempt's full-history checkout, and the engine source identical to the
+revision actually checked out. A release built from a revision the attempt does
+not contain, a short or non-commit revision, or a checkout that differs from the
+pinned source still fails before any fixture allocation, and the exported
+`PRODUCT_EXPECTED_REVISION` remains the release's own source revision so live
+readback keeps asserting the deployed components' commit. Standalone selection
+transports no engine source and so can never claim engine lineage. Run
+`40338993789` failed with
+`ValueError: Selected Product release differs from the engine source` because
+the old equality check made the shared release unusable as soon as `main` moved
+past it.
+
 The other four required checks are `baseline-regression`, `repeatability`,
 `cleanup` and `evidence-index` are assembled by `product_completion_attempt.py`.
 It executes the existing Product create/conflict/evidence baseline alongside
