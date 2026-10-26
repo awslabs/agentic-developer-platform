@@ -52,6 +52,12 @@ if [[ "$REGISTRY" != "$SOURCE_ARTIFACT_REGISTRY" ]] && \
   SHARED_BUILD_OPTIONS=(--build-arg "CURL_SECURITY_IMAGE=$CURL_SECURITY_IMAGE")
   [[ "${PUBLISH_LOCAL_BUILD:-false}" == true ]] || SHARED_BUILD_OPTIONS=(--no-cache "${SHARED_BUILD_OPTIONS[@]}")
   if [[ "$SHARED_REPO" == adp-agent-runtime ]]; then
+    # Reuse the reviewed source pins, dependency patches and licenses for the
+    # worker's gh, yq and kubectl. This target excludes the full ARC runner.
+    GO_SECURITY_IMAGE="adp-go-security:$ADP_SOURCE_SHA"
+    docker build --pull --no-cache --target go-security-artifact \
+      -t "$GO_SECURITY_IMAGE" platform/arc-runner
+    SHARED_BUILD_OPTIONS+=(--build-arg "GO_SECURITY_IMAGE=$GO_SECURITY_IMAGE")
     PYTHON314_EXPAT_IMAGE="adp-python314-expat:$ADP_SOURCE_SHA"
     docker build --pull --no-cache \
       -f platform/arc-runner/security/high-tools/Dockerfile.python314-expat \

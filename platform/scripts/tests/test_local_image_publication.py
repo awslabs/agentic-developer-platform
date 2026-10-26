@@ -260,7 +260,7 @@ class LocalPublicationTests(unittest.TestCase):
                     "adp-gateway": 1,
                     "adp-agent-gateway": 2,
                     "adp-chat-agent": 1,
-                    "adp-agent-runtime": 3,
+                    "adp-agent-runtime": 4,
                 }[repo])
                 self.assertTrue(all(build["marker"] == "committed input" for build in builds))
                 self.assertNotIn("--no-cache", builds[-1]["args"])
