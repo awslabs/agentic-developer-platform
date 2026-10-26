@@ -139,10 +139,21 @@ parametrization: the scan reports `held` only for an attempt already resolved to
 `unknown`, so a concurrently executing sibling scenario sharing the same
 Postgres target can leave `killed-after` unknown before this case scans.
 
-Treat a shard-8 failure in these metering recovery or Bedrock deadline
-scenarios as shard instability: re-run the required `Test` aggregate and record
-the run ID. Do not weaken, skip or re-scope the proxy and metering assertions,
-which are outside this repair's accepted paths, to land a regression change.
+A third Gateway CI run of the same change, `40328534766`, then failed a
+different shard with a different pre-existing concurrency scenario:
+`Test shard 7` reported
+`FAILED tests/orchestration/test_draft_revision_postgres.py::test_save_and_approval_races[revision-save_first] - TimeoutError`
+(1 failed, 6203 passed, 1 skipped), while shard 8 and every other shard passed.
+Gateway CI only collects `modules/gateway/tests`, so none of this repair's
+files - live source producers under `tests/e2e/product_onboarding` and this
+runbook - are even collected by the shards that fail, and the failing shard
+moves between runs.
+
+Treat a single-shard failure in these shared-Postgres race or Bedrock deadline
+scenarios as shard instability: publish a fresh head so the required `Test`
+aggregate re-evaluates, and record the run ID. Do not weaken, skip or re-scope
+the proxy, metering or orchestration assertions, which are outside this
+repair's accepted paths, to land a regression change.
 
 ## Release-to-issue evidence index
 
