@@ -294,8 +294,8 @@ async def get_budget_config(
     current_user: Annotated[TokenContext, Depends(get_current_user)],
 ) -> BudgetConfigResponse | None:
     """Get budget configuration for an entity."""
-    await access.check_permission(current_user, Permission.BUDGET_READ, target_org_id=org_id)
-    return await service.get_budget_config(org_id, entity_type, entity_id)
+    canonical = await _exact_budget_target(org_id, entity_type, entity_id, service, access, current_user, Permission.BUDGET_READ)
+    return await service.get_budget_config(org_id, entity_type, canonical)
 
 
 @router.get(
@@ -311,8 +311,8 @@ async def get_budget_status(
     current_user: Annotated[TokenContext, Depends(get_current_user)],
 ) -> BudgetStatusResponse:
     """Get budget status with current spend for an entity."""
-    await access.check_permission(current_user, Permission.BUDGET_READ, target_org_id=org_id)
-    return await service.get_budget_status(org_id, entity_type, entity_id)
+    canonical = await _exact_budget_target(org_id, entity_type, entity_id, service, access, current_user, Permission.BUDGET_READ)
+    return await service.get_budget_status(org_id, entity_type, canonical)
 
 
 @router.put("/organizations/{org_id}/budget/{entity_type}/{entity_id}", response_model=BudgetConfigResponse)
@@ -1584,11 +1584,10 @@ async def list_agents(
     Platform admins can specify org_id to list agents for any org.
     Org admins can only list agents for their own organization.
     """
-    # Determine which org to query
-    if org_id:
-        await access.check_permission(current_user, Permission.ORG_READ, target_org_id=org_id)
-    else:
-        org_id = current_user.org_id
+    org_id = org_id or current_user.org_id
+    if not org_id:
+        raise AccessDeniedError("An organization is required to list agents")
+    await access.check_permission(current_user, Permission.ORG_READ, target_org_id=org_id)
 
     return await service.list_agents(org_id, page, page_size)
 

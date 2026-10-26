@@ -146,6 +146,16 @@ class AccessControl:
         # must never lend its role to this token's org/team/billing context.
         return membership_role_to_admin_role(pair[1].role), context.org_id
 
+    async def _resolve_department(self, context: TokenContext) -> str | None:
+        """Resolve department scope from current workspace membership, never JWT hints."""
+        if self.db is None:
+            return None
+        from src.shared.identity.workspaces import primary_team_for_workspace, workspace_user
+
+        user = await workspace_user(self.db, context.user_id, context.org_id, username=context.cognito_username)
+        team = await primary_team_for_workspace(self.db, user, context.org_id) if user else None
+        return team.department_id if team else None
+
     async def get_user_role(self, context: TokenContext) -> tuple[AdminRole, str | None, str | None]:
         """
         Get the admin role for a user.
@@ -173,8 +183,11 @@ class AccessControl:
             return cached
 
         resolved: tuple[AdminRole, str | None] | None = None
+        department = None
         try:
             resolved = await self._resolve_membership_role(context)
+            if resolved is not None and resolved[0] == AdminRole.DEPT_ADMIN:
+                department = await self._resolve_department(context)
         except Exception as exc:
             # Fail closed: never fall through to a higher role because a query
             # errored. Logged at WARN with a greppable event name.
@@ -184,11 +197,12 @@ class AccessControl:
                 context.org_id,
                 exc,
             )
-            resolved = None
+            # A known department role must not fall through to the legacy
+            # org-admin fallback if only its department lookup failed.
 
         if resolved is not None:
             role, tenant_id = resolved
-            result = (role, tenant_id, None)
+            result = (role, tenant_id, department)
         else:
             # No membership row (or no session). Issue #3987 PR 2 made least
             # privilege the default, so this path now demotes to MEMBER rather
@@ -232,8 +246,11 @@ class AccessControl:
         if cache_key in self._discovery_role_unavailable or self.db is None:
             return None
 
+        department = None
         try:
             resolved = await self._resolve_membership_role(context)
+            if resolved is not None and resolved[0] == AdminRole.DEPT_ADMIN:
+                department = await self._resolve_department(context)
         except Exception as exc:
             logger.warning(
                 "rbac_role_lookup_failed user=%s org=%s error=%s",
@@ -246,7 +263,7 @@ class AccessControl:
 
         if resolved is not None:
             role, tenant_id = resolved
-            result = (role, tenant_id, None)
+            result = (role, tenant_id, department)
         else:
             least_privilege = get_admin_config().rbac_least_privilege_default
             role = AdminRole.MEMBER if least_privilege else AdminRole.ORG_ADMIN
@@ -306,7 +323,7 @@ class AccessControl:
                     allowed_scope=f"org:{allowed_org_id}",
                     requested_scope=f"org:{target_org_id}",
                 )
-            if target_dept_id and allowed_dept_id and target_dept_id != allowed_dept_id:
+            if role == AdminRole.DEPT_ADMIN and target_dept_id and target_dept_id != allowed_dept_id:
                 raise InvalidScopeError(
                     message="Cannot access resources from another department",
                     allowed_scope=f"dept:{allowed_dept_id}",

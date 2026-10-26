@@ -92,9 +92,9 @@ async def current_host(
     template = await db.get(DevBoxTemplate, box.template_id, populate_existing=True)
     if policy is None or template is None or not template.approved:
         return None
+    if box.profile == "crew" and not await ec2_crew_allowed(db, org_id):
+        return None
     if run_id:
-        if box.profile == "crew" and not await ec2_crew_allowed(db, org_id):
-            return None
         if box.auth_readiness != "ready":
             return None
         authorized = await db.scalar(

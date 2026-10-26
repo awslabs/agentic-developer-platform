@@ -1035,7 +1035,7 @@ async def gateway_product_bound_multi_repository_case(repository_evaluation, mon
             await db.flush()
             with pytest.raises(CycleBlockedError, match="evaluation_repository_context_changed"):
                 await validate_human_gate_evidence(db, node, preview["evidence_id"])
-            human = SimpleNamespace(org_id=node.org_id, user_id="approver", account_type="human", cognito_username="approver")
+            human = SimpleNamespace(org_id=node.org_id, user_id="approver", account_type="human", auth_source="jwt", cognito_username="approver")
             answer = dict(
                 context=human,
                 node_id=node.id,

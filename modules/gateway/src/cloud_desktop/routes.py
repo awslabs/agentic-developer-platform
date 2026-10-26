@@ -394,6 +394,10 @@ async def setup(
 ):
     deployment = deployment_id()
     user_id = await owner(db, context)
+    from src.cloud_desktop.host_identity import ec2_crew_allowed
+
+    if request.profile == "crew" and not await ec2_crew_allowed(db, context.org_id):
+        raise HTTPException(403, "EC2 crew is not permitted by organization policy")
     policy = await policy_for_update(db, context.org_id, deployment)
     request_digest = digest("setup", request.model_dump())
     previous = await replay(db, user_id, context.org_id, deployment, idempotency_key, request_digest)

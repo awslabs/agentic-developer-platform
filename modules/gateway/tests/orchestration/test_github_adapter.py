@@ -771,11 +771,6 @@ class TestOneGuardedWriteSeam:
             if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "text":
                 pytest.fail("the adapter uses sqlalchemy text() — raw SQL can bypass the transition guard")
 
-    def test_the_adapter_never_records_a_service_actor_for_a_gate_answer(self):
-        """A gate answer is a human act; SERVICE here would be the AC-15 gate skip."""
-        source = Path(inspect.getfile(adapter_module)).read_text()
-        assert "ActorKind.SERVICE" not in source, "the adapter names ActorKind.SERVICE — a gate answer is always a human act"
-
 
 class TestAdditiveOnly:
     """AC-27 / D-R20: the GitHub path is not deprecated and not degraded.

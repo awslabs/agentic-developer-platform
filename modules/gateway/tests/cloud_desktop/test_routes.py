@@ -321,7 +321,7 @@ async def concurrent_database(tmp_path, monkeypatch):
         await connection.run_sync(lambda sync: Base.metadata.create_all(sync, tables=tables))
     factory = async_sessionmaker(engine, expire_on_commit=False)
     async with factory() as session:
-        session.add(Organization(id="one", name="One"))
+        session.add(Organization(id="one", name="One", settings={"crew": {"allowed_targets": ["ec2-instance"]}}))
         session.add_all(
             [
                 User(id=identity, org_id="one", team_id="team", email=f"{identity}@example.test", cognito_sub=f"{identity}-sub")
@@ -2739,6 +2739,16 @@ async def test_ssh_access_is_fenced_audited_and_scoped_to_the_running_owner_inst
         events = await db.scalars(select(DevBoxEvent).where(DevBoxEvent.operation_id == operation.id))
         assert [event.event_type for event in events] == ["ssh_access_issued"]
 
+    # Policy revocation must also fence host access without a run_id.
+    async with database() as db:
+        org = await db.get(Organization, "one")
+        org.settings = {"crew": {"allowed_targets": ["eks-pod"]}}
+        await db.commit()
+    assert alice.post(uri).status_code == 409
+    assert sts.assume_role.call_count == 1
+    async with database() as db:
+        assert await db.scalar(select(func.count()).select_from(DevBoxOperation).where(DevBoxOperation.action == "ssh_access")) == 1
+
 
 @pytest.mark.asyncio
 async def test_ssh_access_refuses_foreign_instance_and_wrong_account_without_sts(database, monkeypatch):
@@ -3143,3 +3153,19 @@ async def test_release_delete_preserves_snapshots_until_provider_expiry(database
         assert snapshot_row.retention_state == "retained" and snapshot_row.deletion_state == "present"
         assert disk.deletion_state == "verified_deleted"
     assert all(action[0] != "delete_snapshot" for action in ec2.actions)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("existing", [False, True])
+async def test_direct_setup_checks_crew_policy_before_creating_or_replaying(database, existing):
+    http = client(database, context("alice-sub"))
+    if existing:
+        assert create(http).status_code == 202
+    async with database() as db:
+        org = await db.get(Organization, "one")
+        org.settings = {"crew": {"allowed_targets": ["eks-pod"]}}
+        await db.commit()
+    assert create(http).status_code == 403
+    async with database() as db:
+        assert await db.scalar(select(func.count()).select_from(DevBox)) == int(existing)
+        assert await db.scalar(select(func.count()).select_from(DevBoxOperation)) == int(existing)

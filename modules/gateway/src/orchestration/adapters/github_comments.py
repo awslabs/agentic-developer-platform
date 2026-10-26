@@ -448,6 +448,7 @@ async def _record_refusal(
     node_id: str,
     actor_id: str,
     actor_role: str,
+    actor_kind: ActorKind,
     input_path: InputPath,
     reason: str | None,
     rejection_reason: str,
@@ -472,7 +473,7 @@ async def _record_refusal(
         kind=DecisionKind.TRANSITION_REJECTED,
         actor_id=actor_id,
         actor_role=actor_role,
-        actor_kind=ActorKind.HUMAN,
+        actor_kind=actor_kind,
         input_path=input_path,
         reason=reason,
         rejection_reason=rejection_reason,
@@ -977,6 +978,7 @@ async def apply_gate_answer_for_context(
         )
 
     actor_role = (await access.get_user_role(context))[0].value
+    actor_kind = ActorKind.HUMAN if context.account_type == "human" and context.auth_source == "jwt" else ActorKind.SERVICE
     observed_state = node.state
     target_state = (NodeState.PASSED if approve else NodeState.REJECTED_AT_GATE).value
 
@@ -994,6 +996,7 @@ async def apply_gate_answer_for_context(
             node_id=node_id,
             actor_id=context.user_id,
             actor_role=actor_role,
+            actor_kind=actor_kind,
             input_path=input_path,
             reason=reason,
             rejection_reason=f"{Permission.PLAN_APPROVE.value} is required to answer a gate: {exc}",
@@ -1105,6 +1108,7 @@ async def apply_gate_answer_for_context(
                 node_id=node_id,
                 actor_id=context.user_id,
                 actor_role=actor_role,
+                actor_kind=actor_kind,
                 input_path=input_path,
                 reason=reason,
                 rejection_reason=stale_reason,
@@ -1178,6 +1182,7 @@ async def apply_gate_answer_for_context(
                 node_id=node_id,
                 actor_id=context.user_id,
                 actor_role=actor_role,
+                actor_kind=actor_kind,
                 input_path=input_path,
                 reason=reason,
                 rejection_reason=rejection_reason,
@@ -1222,6 +1227,7 @@ async def apply_gate_answer_for_context(
                 node_id=node_id,
                 actor_id=context.user_id,
                 actor_role=actor_role,
+                actor_kind=actor_kind,
                 input_path=input_path,
                 reason=reason,
                 rejection_reason=refusal,
@@ -1281,6 +1287,7 @@ async def apply_gate_answer_for_context(
             node_id=node_id,
             actor_id=context.user_id,
             actor_role=actor_role,
+            actor_kind=actor_kind,
             input_path=input_path,
             reason=reason,
             rejection_reason=rejection_reason or "transition refused",

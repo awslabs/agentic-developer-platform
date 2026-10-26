@@ -544,7 +544,7 @@ async def test_human_evaluation_presents_gate_and_approval_releases_successors(e
         )
         result = await apply_gate_answer_for_context(
             db,
-            context=SimpleNamespace(org_id=parent.org_id, user_id="approver"),
+            context=SimpleNamespace(org_id=parent.org_id, user_id="approver", account_type="human", auth_source="jwt"),
             node_id=ctx.eval_id,
             approve=True,
             reason="Accept predecessor evidence",
@@ -611,7 +611,7 @@ async def answer_human_gate(ctx, db, preview, *, authorized=True):
     access = gate_access(authorized=authorized)
     result = await apply_gate_answer_for_context(
         db,
-        context=SimpleNamespace(org_id=ctx.node.org_id, user_id="approver"),
+        context=SimpleNamespace(org_id=ctx.node.org_id, user_id="approver", account_type="human", auth_source="jwt"),
         node_id=ctx.eval_id,
         approve=True,
         reason="Reviewed current evaluation evidence",
@@ -902,7 +902,7 @@ async def test_dashboard_route_rejects_stale_human_evidence_and_accepts_fresh_ga
             )
         )
         await db.commit()
-        user = SimpleNamespace(org_id=ctx.node.org_id, user_id="approver")
+        user = SimpleNamespace(org_id=ctx.node.org_id, user_id="approver", account_type="human", auth_source="jwt")
         with pytest.raises(HTTPException) as refused:
             await _answer_gate(
                 ctx.eval_id,

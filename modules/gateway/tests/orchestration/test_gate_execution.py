@@ -69,7 +69,7 @@ async def executable_gate(scan):  # noqa: F811
 async def answer(ctx, db, reviewed):
     return await apply_gate_answer_for_context(
         db,
-        context=SimpleNamespace(org_id=ctx.actor.org_id, user_id=ctx.actor.actor_id),
+        context=SimpleNamespace(org_id=ctx.actor.org_id, user_id=ctx.actor.actor_id, account_type="human", auth_source="jwt"),
         node_id=ctx.gate_id,
         approve=True,
         reason="Run reviewed qualification",

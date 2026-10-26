@@ -954,7 +954,7 @@ async def test_product_bound_deployed_human_gate_requires_fresh_evidence_and_app
             external.setattr("src.orchestration.compile.require_accessible_product", product_access)
             result = await apply_gate_answer_for_context(
                 session,
-                context=SimpleNamespace(org_id=node.org_id, user_id="approver", account_type="human", cognito_username="approver"),
+                context=SimpleNamespace(org_id=node.org_id, user_id="approver", account_type="human", auth_source="jwt", cognito_username="approver"),
                 node_id=node.id,
                 approve=True,
                 reason="Reviewed the exact deployed API/client probe",

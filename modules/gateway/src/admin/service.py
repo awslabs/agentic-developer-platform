@@ -560,8 +560,10 @@ class AdminService:
             ).scalar_one_or_none()
             if user is None:
                 raise ResourceNotFoundError("User", entity_id)
-            department = await self.db.scalar(select(Team.department_id).where(Team.id == user.team_id, Team.org_id == org_id))
-            return resolved, department
+            from src.shared.identity.workspaces import primary_team_for_workspace
+
+            team = await primary_team_for_workspace(self.db, user, org_id)
+            return resolved, team.department_id if team else None
         model = {"org": Organization, "department": Department, "team": Team}.get(entity_type)
         if model is None or (entity_type == "org" and entity_id != org_id):
             raise ResourceNotFoundError("BudgetTarget", entity_id)
@@ -2278,8 +2280,24 @@ class AdminService:
 
         if department_id is not None:
             teams = select(Team.id).where(Team.org_id == org_id, Team.department_id == department_id)
-            users = select(User.id).where(User.org_id == org_id, User.team_id.in_(teams))
-            subjects = select(User.cognito_sub).where(User.org_id == org_id, User.team_id.in_(teams))
+            from src.shared.models.organization import TeamMembership
+
+            memberships = select(TeamMembership.id).where(TeamMembership.user_id == User.id, TeamMembership.org_id == org_id)
+            primary_count = (
+                select(func.count())
+                .select_from(TeamMembership)
+                .where(TeamMembership.user_id == User.id, TeamMembership.org_id == org_id, TeamMembership.is_primary.is_(True))
+                .scalar_subquery()
+            )
+            primary_in_department = memberships.where(TeamMembership.is_primary.is_(True), TeamMembership.team_id.in_(teams)).exists()
+            # Match primary_team_for_workspace: membership wins over the legacy
+            # pointer; absent or ambiguous primaries never lend another scope.
+            in_department = or_(
+                (primary_count == 1) & primary_in_department,
+                ~memberships.exists() & User.team_id.in_(teams),
+            )
+            users = select(User.id).where(User.org_id == org_id, in_department)
+            subjects = select(User.cognito_sub).where(User.org_id == org_id, in_department)
             allowed = or_(
                 (BudgetConfig.entity_type == "department") & (BudgetConfig.entity_id == department_id),
                 (BudgetConfig.entity_type == "team") & BudgetConfig.entity_id.in_(teams),

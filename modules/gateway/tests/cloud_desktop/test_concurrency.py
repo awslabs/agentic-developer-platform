@@ -35,7 +35,7 @@ async def test_concurrent_setup_never_exceeds_one_live_slot(pg_url, monkeypatch)
     factory = async_sessionmaker(engine, expire_on_commit=False)
     try:
         async with factory() as db:
-            db.add(Organization(id="org-box", name="Box Org"))
+            db.add(Organization(id="org-box", name="Box Org", settings={"crew": {"allowed_targets": ["ec2-instance"]}}))
             db.add_all(
                 [
                     User(id=identity, org_id="org-box", team_id="team", email=f"{identity}@example.test", cognito_sub=identity)

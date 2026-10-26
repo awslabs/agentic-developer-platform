@@ -1909,3 +1909,28 @@ async def test_accepted_story_resume_adopts_only_its_repository_lane(session, ap
     assert response.status_code == 200, response.text
     claim = await session.get(OrchestrationWorkClaim, receipt.claim_id)
     assert (claim.provider_repository_id, claim.state, claim.generation) == (987_654_321, ClaimState.RELEASED.value, receipt.generation + 1)
+
+
+@pytest.mark.parametrize("account_type,auth_source,is_admin", [("service", "jwt", False), ("service", "iam", True), ("human", "iam", True)])
+async def test_nonhuman_gate_refusal_is_recorded_as_service(session, account_type, auth_source, is_admin):
+    from src.admin.access_control import AccessControl
+    from src.orchestration.adapters.github_comments import GateAnswerStatus, InputPath, apply_gate_answer_for_context
+
+    flow = await seed_flow(session)
+    gate = await seed_node(session, flow)
+    caller = _token_context(ORG_A).model_copy(update={"account_type": account_type, "auth_source": auth_source, "is_admin": is_admin})
+    outcome = await apply_gate_answer_for_context(
+        session,
+        context=caller,
+        node_id=gate.id,
+        approve=True,
+        reason="attempted approval",
+        access=AccessControl(session),
+        input_path=InputPath.DASHBOARD,
+    )
+    assert outcome.status == GateAnswerStatus.REFUSED_NO_PERMISSION
+    assert await state_of(session, gate.id) == NodeState.AWAITING_GATE.value
+    refusals = [row for row in await decisions_for(session, flow.id) if row.kind == DecisionKind.TRANSITION_REJECTED.value]
+    assert len(refusals) == 1
+    assert refusals[0].actor_kind == ActorKind.SERVICE.value
+    assert refusals[0].actor_id == caller.user_id
