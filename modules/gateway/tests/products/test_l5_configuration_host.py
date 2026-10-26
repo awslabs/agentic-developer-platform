@@ -1,27 +1,32 @@
 """Exercise the mounted L5 router and Product-owned conditional handoff."""
 
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
 import pytest
+from fastapi import HTTPException
 from sqlalchemy import func, select
 
 pytest.importorskip("l5_services")
 
+from l5_services.adapters.devops import federation
 from l5_services.models.base import Base as L5Base
 from l5_services.models.configuration import Configuration, ConfigurationReceipt, ConfigurationVersion
 from l5_services.models.receipt import RunReceipt
 from l5_services.models.run import Run
 from l5_services.models.work import Work
 
+from src.admin.membership_revocation import revoke_membership
 from src.auth.dependencies import get_current_user
-from src.products.models import ProductChange, ProductProjectBinding, Project
+from src.products.models import Product, ProductChange, ProductProjectBinding, Project
 from src.shared.models.organization import Organization, User
 from tests.products.test_i05 import REQUEST
 
 
 @pytest.fixture
-async def l5_owner(app, db_session, valid_token_context):
+async def l5_owner(app, db_session, valid_token_context, monkeypatch):
     db_session.add(Organization(id=valid_token_context.org_id, name="Fixture workspace"))
     db_session.add(
         User(
@@ -33,6 +38,10 @@ async def l5_owner(app, db_session, valid_token_context):
         )
     )
     await db_session.commit()
+    from src import l5_integration
+
+    valid_token_context = valid_token_context.model_copy(update={"token_use": "access"})
+    monkeypatch.setattr(l5_integration, "require_native_launch_session", AsyncMock())
     app.dependency_overrides[get_current_user] = lambda: valid_token_context
     return valid_token_context
 
@@ -790,3 +799,196 @@ async def test_mounted_run_reads_and_queued_cancel_are_scoped(
             headers={"Idempotency-Key": "owner_reconcile_run_0001"},
         )
     ).status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_native_browser_launch_without_configured_binding_fails_closed(test_client, test_engine, l5_owner, app, monkeypatch):
+    limiter = AsyncMock(return_value=SimpleNamespace(allowed=True))
+    monkeypatch.setattr(app.state.ratelimit_service, "consume_tool_rate_limit", limiter)
+    async with test_engine.begin() as connection:
+        await connection.run_sync(L5Base.metadata.create_all)
+    created = await test_client.post("/v1/products", json=REQUEST, headers={"Idempotency-Key": "create_l5_launch_fixture_0001"})
+    assert created.status_code == 201, created.text
+    path = f"/v1/products/{created.json()['product_id']}/projects/{created.json()['project_id']}/services/devops/bindings/unconfigured/browser-launch"
+    rejected = await test_client.post(path, headers={"Authorization": "Bearer offline-placeholder"}, json={"configuration_revision": 1})
+    assert rejected.status_code == 404
+    assert rejected.json() == {"detail": {"code": "not_found"}}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "case,status",
+    [
+        ("missing", 401),
+        ("service", 401),
+        ("iam", 401),
+        ("expired", 401),
+        ("throttled", 429),
+        ("limiter_unavailable", 503),
+    ],
+)
+async def test_browser_launch_denials_precede_product_and_provider_work(
+    test_client,
+    app,
+    l5_owner,
+    monkeypatch,
+    case,
+    status,
+):
+    from src import l5_integration
+
+    selected = l5_owner
+    if case == "service":
+        selected = selected.model_copy(update={"account_type": "service"})
+    elif case == "iam":
+        selected = selected.model_copy(update={"auth_source": "iam"})
+    elif case == "expired":
+        selected = selected.model_copy(update={"expires_at": datetime.now(UTC) - timedelta(seconds=1)})
+    app.dependency_overrides[get_current_user] = lambda: selected
+    scope = AsyncMock()
+    monkeypatch.setattr(l5_integration.product_routes, "scoped_product", scope)
+    guard = Mock()
+    provider = AsyncMock()
+    monkeypatch.setattr(l5_integration, "authorize_browser_launch", guard)
+    monkeypatch.setattr(federation, "mint_browser_launch", provider)
+    result = SimpleNamespace(allowed=case != "throttled", retry_after_seconds=12)
+    limiter = AsyncMock(return_value=result)
+    if case == "limiter_unavailable":
+        limiter.side_effect = RuntimeError("offline limiter unavailable")
+    monkeypatch.setattr(app.state.ratelimit_service, "consume_tool_rate_limit", limiter)
+    headers = {} if case == "missing" else {"Authorization": "Bearer offline-placeholder"}
+    response = await test_client.post(
+        "/v1/products/product/projects/project/services/devops/bindings/binding/browser-launch",
+        json={"configuration_revision": 1},
+        headers=headers,
+    )
+    assert response.status_code == status
+    assert response.headers.get("Retry-After") == ("12" if case == "throttled" else None)
+    scope.assert_not_awaited()
+    guard.assert_not_called()
+    provider.assert_not_awaited()
+    if case in {"missing", "service", "iam", "expired"}:
+        limiter.assert_not_awaited()
+    else:
+        limiter.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_foreign_product_bookmark_does_not_reach_binding_or_federation(
+    test_client,
+    test_engine,
+    l5_owner,
+    app,
+    monkeypatch,
+):
+    from src import l5_integration
+
+    async with test_engine.begin() as connection:
+        await connection.run_sync(L5Base.metadata.create_all)
+    created = await test_client.post("/v1/products", json=REQUEST, headers={"Idempotency-Key": "create_foreign_bookmark_0001"})
+    assert created.status_code == 201
+    limiter = AsyncMock(return_value=SimpleNamespace(allowed=True))
+    monkeypatch.setattr(app.state.ratelimit_service, "consume_tool_rate_limit", limiter)
+    guard = Mock()
+    monkeypatch.setattr(l5_integration, "authorize_browser_launch", guard)
+    result = await test_client.post(
+        f"/v1/products/{created.json()['product_id']}/projects/another-project/services/devops/bindings/binding/browser-launch",
+        headers={"Authorization": "Bearer offline-placeholder"},
+        json={"configuration_revision": 1},
+    )
+    assert result.status_code == 404
+    guard.assert_not_called()
+    limiter.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_removed_member_with_unexpired_token_cannot_retry_native_launch(
+    test_client,
+    test_engine,
+    db_session,
+    l5_owner,
+    app,
+    monkeypatch,
+):
+    from src import l5_integration
+
+    async with test_engine.begin() as connection:
+        await connection.run_sync(L5Base.metadata.create_all)
+    created = await test_client.post("/v1/products", json=REQUEST, headers={"Idempotency-Key": "create_native_removal_0001"})
+    assert created.status_code == 201
+    await revoke_membership(db_session, org_id=l5_owner.org_id, user_id=l5_owner.user_id)
+    limiter = AsyncMock(return_value=SimpleNamespace(allowed=True))
+    monkeypatch.setattr(app.state.ratelimit_service, "consume_tool_rate_limit", limiter)
+    guard = Mock()
+    provider = AsyncMock()
+    current_binding = AsyncMock()
+    monkeypatch.setattr(l5_integration, "authorize_browser_launch", guard)
+    monkeypatch.setattr(federation, "mint_browser_launch", provider)
+    monkeypatch.setattr(l5_integration.ConfigurationStore, "current", current_binding)
+
+    result = await test_client.post(
+        f"/v1/products/{created.json()['product_id']}/projects/{created.json()['project_id']}/services/devops/bindings/binding/browser-launch",
+        headers={"Authorization": "Bearer offline-placeholder"},
+        json={"configuration_revision": 1},
+    )
+    assert result.status_code == 404
+    limiter.assert_awaited_once()
+    current_binding.assert_not_awaited()
+    guard.assert_not_called()
+    provider.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("target", ["product", "project"])
+async def test_archived_product_scope_cannot_retry_native_launch(
+    test_client,
+    test_engine,
+    db_session,
+    l5_owner,
+    app,
+    monkeypatch,
+    target,
+):
+    async with test_engine.begin() as connection:
+        await connection.run_sync(L5Base.metadata.create_all)
+    created = await test_client.post("/v1/products", json=REQUEST, headers={"Idempotency-Key": "create_native_archived_0001"})
+    assert created.status_code == 201
+    model, identity = (Product, created.json()["product_id"]) if target == "product" else (Project, created.json()["project_id"])
+    archived = await db_session.get(model, (l5_owner.org_id, identity))
+    archived.archived_at = datetime.now(UTC)
+    await db_session.commit()
+    limiter = AsyncMock(return_value=SimpleNamespace(allowed=True))
+    monkeypatch.setattr(app.state.ratelimit_service, "consume_tool_rate_limit", limiter)
+    result = await test_client.post(
+        f"/v1/products/{created.json()['product_id']}/projects/{created.json()['project_id']}/services/devops/bindings/binding/browser-launch",
+        headers={"Authorization": "Bearer offline-placeholder"},
+        json={"configuration_revision": 1},
+    )
+    assert result.status_code == 404
+    limiter.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_logged_out_native_launch_is_denied_before_rate_or_provider(
+    test_client,
+    app,
+    l5_owner,
+    monkeypatch,
+):
+    from src import l5_integration
+
+    limiter = AsyncMock()
+    monkeypatch.setattr(app.state.ratelimit_service, "consume_tool_rate_limit", limiter)
+    session = AsyncMock(side_effect=HTTPException(401, detail={"code": "session_required"}))
+    monkeypatch.setattr(l5_integration, "require_native_launch_session", session)
+    scope = AsyncMock()
+    monkeypatch.setattr(l5_integration.product_routes, "scoped_product", scope)
+    result = await test_client.post(
+        "/v1/products/product/projects/project/services/devops/bindings/binding/browser-launch",
+        headers={"Authorization": "Bearer offline-placeholder"},
+        json={"configuration_revision": 1},
+    )
+    assert result.status_code == 401
+    session.assert_awaited_once_with("Bearer offline-placeholder")
+    limiter.assert_not_awaited()
+    scope.assert_not_awaited()

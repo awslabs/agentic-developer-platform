@@ -394,8 +394,19 @@ async def test_devops_link_retains_scoped_reference_on_replay(test_client, db_se
     assert project.configuration["selected_capabilities"][0]["configuration_ref"] == reference
 
 
+@pytest.fixture
+def devops_draft():
+    return {
+        "service_id": "devops",
+        "capabilities": ["investigation"],
+        "enabled": False,
+        "triggers": [],
+        "devops": {"space_mode": "create", "accounts": [], "integrations": []},
+    }
+
+
 @pytest.mark.asyncio
-async def test_handoff_replay(test_client, test_engine, db_session, app, source_member, monkeypatch, record_property):
+async def test_handoff_replay(test_client, test_engine, db_session, app, source_member, monkeypatch, record_property, devops_draft):
     pytest.importorskip("l5_services")
     from l5_services.models.base import Base as L5Base
     from l5_services.models.configuration import Configuration, ConfigurationReceipt, ConfigurationVersion
@@ -430,32 +441,37 @@ async def test_handoff_replay(test_client, test_engine, db_session, app, source_
         "record_id": selection["native_id"],
         "record_revision": secret.version,
     }
-    assert options.json()["capabilities"] == ["devops"]
+    assert options.json()["capabilities"] == ["investigation", "release_readiness", "release_verification", "prevention"]
     assert options.json()["sources"] == [environment_ref]
 
     monkeypatch.setattr("boto3.client", lambda *args, **kwargs: pytest.fail("configuration save must not contact a provider"))
     rejected = await test_client.put(
         configuration_path,
-        json={"capabilities": ["devops"], "enabled": True},
+        json={**devops_draft, "enabled": True},
         headers={"Idempotency-Key": "devops_enabled_12345", "If-None-Match": "*"},
     )
     assert rejected.status_code == 422, rejected.text
     assert (await db_session.scalar(sa.select(sa.func.count()).select_from(Configuration))) == 0
 
     headers = {"Idempotency-Key": "create_devops_config_12345", "If-None-Match": "*"}
-    saved = await test_client.put(configuration_path, json={"capabilities": ["devops"]}, headers=headers)
+    saved = await test_client.put(configuration_path, json=devops_draft, headers=headers)
     assert saved.status_code == 201, saved.text
     assert saved.json()["state"] == "disabled" and saved.json()["handoff_state"] == "linked"
-    assert saved.json()["gaps"] == ["provider_setup_unavailable"]
+    assert saved.json()["gaps"] == [
+        "investigation.needs_space",
+        "investigation.needs_account",
+        "investigation.needs_resources",
+        "investigation.needs_telemetry",
+    ]
     assert saved.json()["settings"]["source_refs"] == [environment_ref]
-    assert (await test_client.put(configuration_path, json={"capabilities": ["devops"]}, headers=headers)).json() == saved.json()
+    assert (await test_client.put(configuration_path, json=devops_draft, headers=headers)).json() == saved.json()
     replay = await test_client.post(
         configuration_path + "/handoff",
         headers={"Idempotency-Key": "scn02_replay_handoff_12345", "If-Match": saved.headers["etag"]},
     )
     assert replay.status_code == 200, replay.text
     assert replay.json() == saved.json()
-    assert (await test_client.put(configuration_path, json={"capabilities": ["devops"]}, headers=headers)).json() == saved.json()
+    assert (await test_client.put(configuration_path, json=devops_draft, headers=headers)).json() == saved.json()
     assert (await test_client.get(configuration_path)).json() == saved.json()
     profile = (await test_client.get(root)).json()
     linked = profile["configuration"]["selected_capabilities"]
@@ -514,7 +530,7 @@ async def test_handoff_replay(test_client, test_engine, db_session, app, source_
 
 
 @pytest.mark.asyncio
-async def test_handoff_recovery(test_client, test_engine, db_session, source_member, monkeypatch, record_property):
+async def test_handoff_recovery(test_client, test_engine, db_session, source_member, monkeypatch, record_property, devops_draft):
     pytest.importorskip("l5_services")
     from fastapi import HTTPException
     from httpx import ASGITransport, AsyncClient
@@ -553,7 +569,7 @@ async def test_handoff_recovery(test_client, test_engine, db_session, source_mem
 
     with monkeypatch.context() as outage:
         outage.setattr(l5_integration, "link_l5_configuration", failed_link)
-        failed = await test_client.put(path, json={"capabilities": ["devops"]}, headers=create_headers)
+        failed = await test_client.put(path, json=devops_draft, headers=create_headers)
         assert failed.status_code == 201, failed.text
         for attempt in range(2):
             unavailable = await test_client.post(
@@ -593,11 +609,11 @@ async def test_handoff_recovery(test_client, test_engine, db_session, source_mem
     restarted.dependency_overrides[get_current_user] = lambda: source_member
     monkeypatch.setattr("boto3.client", lambda *args, **kwargs: pytest.fail("handoff retry must not contact a provider"))
     async with AsyncClient(transport=ASGITransport(app=restarted), base_url="http://test") as fresh:
-        recovered = await fresh.put(path, json={"capabilities": ["devops"]}, headers=create_headers)
+        recovered = await fresh.put(path, json=devops_draft, headers=create_headers)
         assert recovered.status_code == 201, recovered.text
         assert recovered.json()["handoff_state"] == "linked"
         assert recovered.json()["configuration_id"] == failed.json()["configuration_id"]
-        assert (await fresh.put(path, json={"capabilities": ["devops"]}, headers=create_headers)).json() == recovered.json()
+        assert (await fresh.put(path, json=devops_draft, headers=create_headers)).json() == recovered.json()
         for attempt in range(3):
             retry = await fresh.post(
                 path + "/handoff",
@@ -622,7 +638,7 @@ async def test_handoff_recovery(test_client, test_engine, db_session, source_mem
             headers={"Idempotency-Key": "scn03_foreign_selection_12345", "If-Profile-Revision": "1"},
         )
         foreign_read = await fresh.get(root)
-        foreign_retry = await fresh.put(path, json={"capabilities": ["devops"]}, headers=create_headers)
+        foreign_retry = await fresh.put(path, json=devops_draft, headers=create_headers)
         for denied in (foreign_selection, foreign_read, foreign_retry):
             assert denied.status_code == 404 and denied.json() == {"detail": {"code": "not_found"}}
             assert recovered.json()["configuration_id"] not in denied.text

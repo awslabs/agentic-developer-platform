@@ -1,0 +1,815 @@
+{
+  "version": 2,
+  "issue": 8873,
+  "updated_at": "2026-10-26T21:22:51.436Z",
+  "node_address": "l5-devops-8865/epic-8865/w02-setup-access/da08-build",
+  "flow_id": "06fb767a-31dc-4546-abf0-e5b632930fe7",
+  "plan": [
+    {
+      "id": "launch",
+      "title": "Open the selected native UI only through an authorized Product session",
+      "status": "blocked",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-t2",
+        "AC-01-t3",
+        "AC-01-t4"
+      ],
+      "completed": 3,
+      "total": 6
+    },
+    {
+      "id": "identity",
+      "title": "Keep native identity and permissions separate for each member",
+      "status": "blocked",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3"
+      ],
+      "completed": 3,
+      "total": 4
+    },
+    {
+      "id": "lifecycle",
+      "title": "Stop new access when a member’s ADP authorization ends",
+      "status": "blocked",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3",
+        "SCN-03-c1",
+        "SCN-03-t1"
+      ],
+      "completed": 5,
+      "total": 6
+    },
+    {
+      "id": "projects",
+      "title": "Apply each onboarded project’s own DevOps access policy",
+      "status": "blocked",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-t1",
+        "AC-04-t2",
+        "AC-04-t3",
+        "SCN-04-c1",
+        "SCN-04-t1"
+      ],
+      "completed": 4,
+      "total": 6
+    },
+    {
+      "id": "scenarios",
+      "title": "Prove launch and isolation with reproducible offline scenarios",
+      "status": "done",
+      "taskIds": [
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "SCN-02-c1",
+        "SCN-02-t1"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "ci-format",
+      "title": "Restore required formatting checks without changing launch behavior",
+      "status": "done",
+      "taskIds": [
+        "CI-ruff-code",
+        "CI-ruff-test"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "ci-dependencies",
+      "title": "Run gateway integration tests with their required L5 package",
+      "status": "done",
+      "taskIds": [
+        "CI-l5-dependencies",
+        "CI-l5-tests"
+      ],
+      "completed": 2,
+      "total": 2
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Authorize a current human and bound DevOps launch before federation",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/devops/access.py"
+      ],
+      "note": "Prior passing offline guard evidence retained; production wiring remains separate.",
+      "planStep": {
+        "id": "launch",
+        "title": "Open the selected native UI only through an authorized Product session"
+      },
+      "commits": [
+        "480b199"
+      ],
+      "started_at": "2026-10-26T19:11:41.836Z",
+      "finished_at": "2026-10-26T19:15:05.161Z",
+      "run_id": "orch:af22a994-fcc5-5631-b41a-f4cf79314636",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing offline guard evidence retained; production wiring remains separate."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Wire browser launch through the shared gateway and L5 operation",
+      "status": "blocked",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/l5_integration.py"
+      ],
+      "note": "Unchanged: authoritative active-binding, per-member action/role and human-launch credential wiring remains unfinished; production fails closed.",
+      "planStep": {
+        "id": "launch",
+        "title": "Open the selected native UI only through an authorized Product session"
+      },
+      "commits": [
+        "4419b38"
+      ],
+      "started_at": "2026-10-26T19:15:05.161Z",
+      "finished_at": null,
+      "run_id": "orch:af22a994-fcc5-5631-b41a-f4cf79314636",
+      "attempt": 1,
+      "checkpoint_note": "Unchanged: authoritative active-binding, per-member action/role and human-launch credential wiring remains unfinished; production fails closed."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run offline gateway/L5 contract and session-launch fixtures",
+      "status": "blocked",
+      "covers": [
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/L5-services/tests/contracts/test_devops_contracts.py",
+        "modules/L5-services/tests/integration/test_devops_launch_api.py"
+      ],
+      "note": "Prior offline contract evidence retained. Successful production gateway federation remains unavailable.",
+      "planStep": {
+        "id": "launch",
+        "title": "Open the selected native UI only through an authorized Product session"
+      },
+      "commits": [
+        "60179f7"
+      ],
+      "started_at": "2026-10-26T19:18:56.650Z",
+      "finished_at": null,
+      "run_id": "orch:af22a994-fcc5-5631-b41a-f4cf79314636",
+      "attempt": 1,
+      "checkpoint_note": "Prior offline contract evidence retained. Successful production gateway federation remains unavailable."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Reject missing, invalid, expired and throttled sessions before provider calls",
+      "status": "done",
+      "covers": [
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_l5_configuration_host.py"
+      ],
+      "note": "Gateway denial tests passed with the installed L5 package and no PYTHONPATH override.",
+      "planStep": {
+        "id": "launch",
+        "title": "Open the selected native UI only through an authorized Product session"
+      },
+      "commits": [
+        "dbb5108"
+      ],
+      "started_at": "2026-10-26T19:21:36.086Z",
+      "finished_at": "2026-10-26T19:26:04.768Z",
+      "run_id": "orch:af22a994-fcc5-5631-b41a-f4cf79314636",
+      "attempt": 1,
+      "checkpoint_note": "Gateway denial tests passed with the installed L5 package and no PYTHONPATH override."
+    },
+    {
+      "id": "AC-01-t3",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Qualify live gateway ingress and console transition with DA19",
+      "status": "blocked",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Unchanged: DA19 owns real-user, gateway-ingress and supported console-route evidence. Not run.",
+      "planStep": {
+        "id": "launch",
+        "title": "Open the selected native UI only through an authorized Product session"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: DA19 owns real-user, gateway-ingress and supported console-route evidence. Not run."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Derive distinct person identity and destination from authorized scope",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/adapters/devops/federation.py"
+      ],
+      "note": "Prior offline adapter evidence retained; production gateway integration remains blocked.",
+      "planStep": {
+        "id": "identity",
+        "title": "Keep native identity and permissions separate for each member"
+      },
+      "commits": [
+        "dec43c8"
+      ],
+      "started_at": "2026-10-26T19:26:04.768Z",
+      "finished_at": "2026-10-26T19:28:58.359Z",
+      "run_id": "orch:af22a994-fcc5-5631-b41a-f4cf79314636",
+      "attempt": 1,
+      "checkpoint_note": "Prior offline adapter evidence retained; production gateway integration remains blocked."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run two-member repeat-session identity fixtures",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_federation.py"
+      ],
+      "note": "Prior passing stable-repeat and distinct-member attribution evidence retained.",
+      "planStep": {
+        "id": "identity",
+        "title": "Keep native identity and permissions separate for each member"
+      },
+      "started_at": "2026-10-26T19:28:58.359Z",
+      "finished_at": "2026-10-26T19:28:58.359Z",
+      "run_id": "orch:af22a994-fcc5-5631-b41a-f4cf79314636",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing stable-repeat and distinct-member attribution evidence retained."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Reject foreign bookmarks and binding, role and redirect tampering",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_l5_configuration_host.py"
+      ],
+      "note": "Mounted-gateway denial tests passed with installed L5; prior adapter evidence retained.",
+      "planStep": {
+        "id": "identity",
+        "title": "Keep native identity and permissions separate for each member"
+      },
+      "commits": [
+        "7b6c283"
+      ],
+      "started_at": "2026-10-26T19:28:58.359Z",
+      "finished_at": "2026-10-26T19:31:17.547Z",
+      "run_id": "orch:af22a994-fcc5-5631-b41a-f4cf79314636",
+      "attempt": 1,
+      "checkpoint_note": "Mounted-gateway denial tests passed with installed L5; prior adapter evidence retained."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Qualify distinct real-user history and visibility with DA19",
+      "status": "blocked",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: DA19 owns live two-user identity, history, visibility and console-route evidence. Not run.",
+      "planStep": {
+        "id": "identity",
+        "title": "Keep native identity and permissions separate for each member"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: DA19 owns live two-user identity, history, visibility and console-route evidence. Not run."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Deny subsequent launches on expiry, logout and membership removal",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/auth/native_launch_revocation.py",
+        "modules/gateway/src/auth/routes.py",
+        "modules/gateway/src/l5_integration.py"
+      ],
+      "note": "Affected session tests passed. New-launch denial does not revoke an existing native session.",
+      "planStep": {
+        "id": "lifecycle",
+        "title": "Stop new access when a member’s ADP authorization ends"
+      },
+      "commits": [
+        "5ef24e1"
+      ],
+      "started_at": "2026-10-26T19:31:17.547Z",
+      "finished_at": "2026-10-26T19:45:05.780Z",
+      "run_id": "orch:af22a994-fcc5-5631-b41a-f4cf79314636",
+      "attempt": 1,
+      "checkpoint_note": "Affected session tests passed. New-launch denial does not revoke an existing native session."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run fixed-clock refresh and logout lifecycle fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/auth/test_native_launch_revocation.py",
+        "modules/gateway/tests/auth/test_auth_routes.py"
+      ],
+      "note": "Passed with the corrected dependency installation and CI-style four-worker execution.",
+      "planStep": {
+        "id": "lifecycle",
+        "title": "Stop new access when a member’s ADP authorization ends"
+      },
+      "started_at": "2026-10-26T19:45:05.780Z",
+      "finished_at": "2026-10-26T19:45:05.780Z",
+      "run_id": "orch:af22a994-fcc5-5631-b41a-f4cf79314636",
+      "attempt": 1,
+      "checkpoint_note": "Passed with the corrected dependency installation and CI-style four-worker execution."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Reject removed members and expired sessions without provider calls",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_l5_configuration_host.py"
+      ],
+      "note": "Mounted expiry and removal denial fixtures passed without a PYTHONPATH override.",
+      "planStep": {
+        "id": "lifecycle",
+        "title": "Stop new access when a member’s ADP authorization ends"
+      },
+      "commits": [
+        "505ee69"
+      ],
+      "started_at": "2026-10-26T19:45:05.780Z",
+      "finished_at": "2026-10-26T19:48:02.420Z",
+      "run_id": "orch:af22a994-fcc5-5631-b41a-f4cf79314636",
+      "attempt": 1,
+      "checkpoint_note": "Mounted expiry and removal denial fixtures passed without a PYTHONPATH override."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Measure existing native-session revocation with DA19",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: DA19 owns measured native-session expiry/revocation evidence. Not run.",
+      "planStep": {
+        "id": "lifecycle",
+        "title": "Stop new access when a member’s ADP authorization ends"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: DA19 owns measured native-session expiry/revocation evidence. Not run."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Select each project’s active binding and member action policy",
+      "status": "blocked",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/products/models.py",
+        "modules/gateway/src/l5_integration.py"
+      ],
+      "note": "Unchanged: authoritative per-member DevOps action/role policy remains unfinished. Product intended_users is not an authorization grant.",
+      "planStep": {
+        "id": "projects",
+        "title": "Apply each onboarded project’s own DevOps access policy"
+      },
+      "started_at": "2026-10-26T19:48:02.420Z",
+      "finished_at": null,
+      "run_id": "orch:af22a994-fcc5-5631-b41a-f4cf79314636",
+      "attempt": 1,
+      "checkpoint_note": "Unchanged: authoritative per-member DevOps action/role policy remains unfinished. Product intended_users is not an authorization grant."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run two-project policy and binding fixtures",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_sessions.py"
+      ],
+      "note": "Prior passing synthetic-policy evidence retained; production policy resolution was not exercised.",
+      "planStep": {
+        "id": "projects",
+        "title": "Apply each onboarded project’s own DevOps access policy"
+      },
+      "commits": [
+        "18c69b5"
+      ],
+      "started_at": "2026-10-26T19:53:23.503Z",
+      "finished_at": "2026-10-26T19:55:25.833Z",
+      "run_id": "orch:af22a994-fcc5-5631-b41a-f4cf79314636",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing synthetic-policy evidence retained; production policy resolution was not exercised."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Reject cross-project binding and action attempts",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_devops_sso.py"
+      ],
+      "note": "Cross-project binding and forged-action denial fixtures passed with installed L5.",
+      "planStep": {
+        "id": "projects",
+        "title": "Apply each onboarded project’s own DevOps access policy"
+      },
+      "commits": [
+        "e4f3500"
+      ],
+      "started_at": "2026-10-26T19:55:25.833Z",
+      "finished_at": "2026-10-26T19:58:52.643Z",
+      "run_id": "orch:af22a994-fcc5-5631-b41a-f4cf79314636",
+      "attempt": 1,
+      "checkpoint_note": "Cross-project binding and forged-action denial fixtures passed with installed L5."
+    },
+    {
+      "id": "AC-04-t3",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Qualify two onboarded non-ADP projects with DA19",
+      "status": "blocked",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: DA19 owns real-project fixtures and independent live readback. Not run.",
+      "planStep": {
+        "id": "projects",
+        "title": "Apply each onboarded project’s own DevOps access policy"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: DA19 owns real-project fixtures and independent live readback. Not run."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Provide isolated launch fixtures and a bounded federation seam",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/tests/e2e/test_devops_sso.py"
+      ],
+      "note": "Fixed-clock router, guard and fake-provider fixture preserved; prior evidence retained.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove launch and isolation with reproducible offline scenarios"
+      },
+      "commits": [
+        "0c4421c"
+      ],
+      "started_at": "2026-10-26T19:58:52.643Z",
+      "finished_at": "2026-10-26T20:00:48.176Z",
+      "run_id": "orch:af22a994-fcc5-5631-b41a-f4cf79314636",
+      "attempt": 1,
+      "checkpoint_note": "Fixed-clock router, guard and fake-provider fixture preserved; prior evidence retained."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run test_session_launch with a fixed offline clock",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/e2e/test_devops_sso.py"
+      ],
+      "note": "Prior positive fake-backend handoff evidence retained; not a production gateway launch.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove launch and isolation with reproducible offline scenarios"
+      },
+      "started_at": "2026-10-26T20:00:48.176Z",
+      "finished_at": "2026-10-26T20:00:48.176Z",
+      "run_id": "orch:af22a994-fcc5-5631-b41a-f4cf79314636",
+      "attempt": 1,
+      "checkpoint_note": "Prior positive fake-backend handoff evidence retained; not a production gateway launch."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Provide separate member and foreign bookmark fixtures",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/tests/e2e/test_devops_sso.py"
+      ],
+      "note": "Existing member-isolation fixtures and prior evidence preserved.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove launch and isolation with reproducible offline scenarios"
+      },
+      "commits": [
+        "6de9845"
+      ],
+      "started_at": "2026-10-26T20:00:48.176Z",
+      "finished_at": "2026-10-26T20:03:11.654Z",
+      "run_id": "orch:af22a994-fcc5-5631-b41a-f4cf79314636",
+      "attempt": 1,
+      "checkpoint_note": "Existing member-isolation fixtures and prior evidence preserved."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run test_member_isolation with distinct identities",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/e2e/test_devops_sso.py"
+      ],
+      "note": "Prior passing repeat-member, distinct-member and foreign-bookmark evidence retained.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove launch and isolation with reproducible offline scenarios"
+      },
+      "started_at": "2026-10-26T20:03:11.654Z",
+      "finished_at": "2026-10-26T20:03:11.654Z",
+      "run_id": "orch:af22a994-fcc5-5631-b41a-f4cf79314636",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing repeat-member, distinct-member and foreign-bookmark evidence retained."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Provide expiry, refresh and removal fixtures",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/products/test_devops_sso.py"
+      ],
+      "note": "Existing mounted-gateway fixture preserved and executed with installed L5.",
+      "planStep": {
+        "id": "lifecycle",
+        "title": "Stop new access when a member’s ADP authorization ends"
+      },
+      "started_at": "2026-10-26T19:53:23.503Z",
+      "finished_at": "2026-10-26T19:53:23.503Z",
+      "run_id": "orch:af22a994-fcc5-5631-b41a-f4cf79314636",
+      "attempt": 1,
+      "checkpoint_note": "Existing mounted-gateway fixture preserved and executed with installed L5."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run test_session_lifecycle under controlled time",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_devops_sso.py"
+      ],
+      "note": "Previously uncollectable module now collects and its lifecycle scenario passes. Production federation remains unwired.",
+      "planStep": {
+        "id": "lifecycle",
+        "title": "Stop new access when a member’s ADP authorization ends"
+      },
+      "commits": [
+        "9dae9e3"
+      ],
+      "started_at": "2026-10-26T19:53:23.503Z",
+      "finished_at": "2026-10-26T19:53:23.503Z",
+      "run_id": "orch:af22a994-fcc5-5631-b41a-f4cf79314636",
+      "attempt": 1,
+      "checkpoint_note": "Previously uncollectable module now collects and its lifecycle scenario passes. Production federation remains unwired."
+    },
+    {
+      "id": "SCN-04-c1",
+      "kind": "code",
+      "criterion": "SCN-04",
+      "title": "Provide independent two-project configuration fixtures",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/tests/e2e/test_devops_sso.py"
+      ],
+      "note": "Existing independent project fixtures and prior evidence preserved; policies and providers are synthetic.",
+      "planStep": {
+        "id": "projects",
+        "title": "Apply each onboarded project’s own DevOps access policy"
+      },
+      "commits": [
+        "476b244"
+      ],
+      "started_at": "2026-10-26T20:03:11.654Z",
+      "finished_at": "2026-10-26T20:06:57.612Z",
+      "run_id": "orch:af22a994-fcc5-5631-b41a-f4cf79314636",
+      "attempt": 1,
+      "checkpoint_note": "Existing independent project fixtures and prior evidence preserved; policies and providers are synthetic."
+    },
+    {
+      "id": "SCN-04-t1",
+      "kind": "test",
+      "criterion": "SCN-04",
+      "title": "Run test_project_session_policy with foreign denial",
+      "status": "done",
+      "covers": [
+        "SCN-04-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/e2e/test_devops_sso.py"
+      ],
+      "note": "Prior passing offline evidence retained; not rerun for this CI-dependency repair.",
+      "planStep": {
+        "id": "projects",
+        "title": "Apply each onboarded project’s own DevOps access policy"
+      },
+      "started_at": "2026-10-26T20:06:57.612Z",
+      "finished_at": "2026-10-26T20:06:57.612Z",
+      "run_id": "orch:af22a994-fcc5-5631-b41a-f4cf79314636",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing offline evidence retained; not rerun for this CI-dependency repair."
+    },
+    {
+      "id": "AC-01-t4",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run isolated human session and binding-scope guard checks",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_sessions.py"
+      ],
+      "note": "Prior passing offline L5 evidence retained; not rerun for this CI-dependency repair.",
+      "planStep": {
+        "id": "launch",
+        "title": "Open the selected native UI only through an authorized Product session"
+      },
+      "started_at": "2026-10-26T19:15:05.161Z",
+      "finished_at": "2026-10-26T19:15:05.161Z",
+      "run_id": "orch:af22a994-fcc5-5631-b41a-f4cf79314636",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing offline L5 evidence retained; not rerun for this CI-dependency repair."
+    },
+    {
+      "id": "CI-ruff-code",
+      "kind": "code",
+      "criterion": "Required CI: Lint",
+      "title": "Apply repository-required formatting to native-launch code and tests",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/l5_integration.py",
+        "modules/gateway/tests/auth/test_auth_routes.py",
+        "modules/gateway/tests/auth/test_native_launch_revocation.py",
+        "modules/gateway/tests/products/test_devops_sso.py",
+        "modules/gateway/tests/products/test_l5_configuration_host.py"
+      ],
+      "note": "Previous mechanical formatting repair is present in current head 90df3489. Formatting remains valid; no application-source changes in this batch.",
+      "planStep": {
+        "id": "ci-format",
+        "title": "Restore required formatting checks without changing launch behavior"
+      },
+      "started_at": "2026-10-26T20:35:09.187Z",
+      "finished_at": "2026-10-26T20:35:09.187Z",
+      "run_id": "8c7097a4-eed3-5d5d-852b-75df9793dc9b",
+      "attempt": 1,
+      "checkpoint_note": "Previous mechanical formatting repair is present in current head 90df3489. Formatting remains valid; no application-source changes in this batch."
+    },
+    {
+      "id": "CI-ruff-test",
+      "kind": "test",
+      "criterion": "Required CI: Lint",
+      "title": "Verify local Ruff checks and affected offline behavior",
+      "status": "done",
+      "covers": [
+        "CI-ruff-code"
+      ],
+      "files": [],
+      "note": "Both exact CI Ruff commands pass locally, with 2532 files already formatted. Prior L5 suite evidence retained; full new-head CI remains controller-owned.",
+      "planStep": {
+        "id": "ci-format",
+        "title": "Restore required formatting checks without changing launch behavior"
+      },
+      "started_at": "2026-10-26T20:35:09.187Z",
+      "finished_at": "2026-10-26T20:35:09.187Z",
+      "run_id": "8c7097a4-eed3-5d5d-852b-75df9793dc9b",
+      "attempt": 1,
+      "checkpoint_note": "Both exact CI Ruff commands pass locally, with 2532 files already formatted. Prior L5 suite evidence retained; full new-head CI remains controller-owned."
+    },
+    {
+      "id": "CI-l5-dependencies",
+      "kind": "infra",
+      "criterion": "Required CI: Test shard 2",
+      "title": "Install mounted L5 dependencies in every gateway test shard",
+      "status": "done",
+      "covers": [],
+      "files": [
+        ".github/workflows/gateway-ci.yml"
+      ],
+      "note": "Mechanical repair: install both checked-out packages before collection. The exact corrected command succeeds without PYTHONPATH overrides. Test selection, permissions and remaining incoming base changes are preserved.",
+      "planStep": {
+        "id": "ci-dependencies",
+        "title": "Run gateway integration tests with their required L5 package"
+      },
+      "started_at": "2026-10-26T21:22:51.436Z",
+      "finished_at": "2026-10-26T21:22:51.436Z",
+      "run_id": "8c7097a4-eed3-5d5d-852b-75df9793dc9b",
+      "attempt": 1,
+      "checkpoint_note": "Mechanical repair: install both checked-out packages before collection. The exact corrected command succeeds without PYTHONPATH overrides. Test selection, permissions and remaining incoming base changes are preserved."
+    },
+    {
+      "id": "CI-l5-tests",
+      "kind": "test",
+      "criterion": "Required CI: Test shard 2",
+      "title": "Prevent missing L5 dependencies and verify gateway collection",
+      "status": "done",
+      "covers": [
+        "CI-l5-dependencies"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_l5_ci_dependencies.py",
+        "modules/gateway/tests/products/test_devops_handoff.py"
+      ],
+      "note": "Reproduced the import error and a failing dependency-order regression, then verified both clear. Updated two newly activated handoff fixtures to the current disabled draft contract without removing behavioral assertions. The 54 session/host tests passed; all 17 handoff/CI tests passed after correction using four workers. pip check passes. Repairs remain local and uncommitted.",
+      "planStep": {
+        "id": "ci-dependencies",
+        "title": "Run gateway integration tests with their required L5 package"
+      },
+      "started_at": "2026-10-26T21:22:51.436Z",
+      "finished_at": "2026-10-26T21:22:51.436Z",
+      "run_id": "8c7097a4-eed3-5d5d-852b-75df9793dc9b",
+      "attempt": 1,
+      "checkpoint_note": "Reproduced the import error and a failing dependency-order regression, then verified both clear. Updated two newly activated handoff fixtures to the current disabled draft contract without removing behavioral assertions. The 54 session/host tests passed; all 17 handoff/CI tests passed after correction using four workers. pip check passes. Repairs remain local and uncommitted."
+    }
+  ]
+}

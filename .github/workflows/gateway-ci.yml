@@ -391,7 +391,7 @@ jobs:
 
       - name: Install dependencies
         working-directory: modules/gateway
-        run: pip install -e ".[dev]"
+        run: pip install -e ".[dev]" -e "../L5-services[dev]"
 
       - name: Stage canonical Insights read contract
         run: bash modules/gateway/scripts/stage-contracts.sh

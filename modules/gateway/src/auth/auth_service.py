@@ -348,6 +348,7 @@ class AuthService(IAuthService):
             cognito_username=claims.username or "",
             is_admin=is_admin,
             expires_at=datetime.fromtimestamp(claims.exp, UTC),
+            token_use=claims.token_use,
         )
 
     async def revoke_token(self, token: str, db: AsyncSession) -> None:

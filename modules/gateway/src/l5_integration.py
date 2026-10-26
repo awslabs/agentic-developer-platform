@@ -1,6 +1,7 @@
 """Host Security configuration using the current Product user's authority."""
 
 import hashlib
+from datetime import UTC, datetime
 
 import httpx
 from fastapi import Depends, Header, HTTPException, Response
@@ -8,7 +9,9 @@ from l5_services.admission import reconcile_and_dispatch, retry_and_dispatch, su
 from l5_services.api.configuration import ConfigurationStore, view
 from l5_services.api.router import create_router
 from l5_services.configuration_population import authorized_connection_refs, configuration_options
+from l5_services.devops.access import authorize_browser_launch
 from l5_services.models.configuration import ConfigurationVersion
+from l5_services.models.devops_space import DevopsSpaceIntent
 from l5_services.models.receipt import RunReceipt
 from l5_services.profile_handoff import link_configuration
 from l5_services.run_access import RunStore
@@ -16,6 +19,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.auth.dependencies import get_current_user
+from src.auth.native_launch_revocation import require_native_launch_session
 from src.product_onboarding.handoffs import link_l5_configuration
 from src.product_onboarding.source_discovery import authorized_connections
 from src.products import routes as product_routes
@@ -60,6 +64,65 @@ class GatewayConfigurationBackend:
         self.store = ConfigurationStore(db, actor.org_id, actor.user_id)
         self.sessions = async_sessionmaker(db.bind, expire_on_commit=False)
         self.publish = publish
+
+    async def launch_browser(self, product_id, project_id, binding_id, configuration_revision, request):
+        if (
+            self.actor.account_type != "human"
+            or self.actor.auth_source != "jwt"
+            or self.actor.token_use != "access"
+            or self.actor.expires_at is None
+            or self.actor.expires_at.astimezone(UTC) <= datetime.now(UTC)
+        ):
+            raise HTTPException(401, detail={"code": "session_required"})
+        await require_native_launch_session(request.headers.get("Authorization", ""))
+        try:
+            limit = await request.app.state.ratelimit_service.consume_tool_rate_limit(
+                self.actor,
+                "l5-devops-browser-launch",
+            )
+        except Exception:
+            raise HTTPException(503, detail={"code": "rate_limit_unavailable"}) from None
+        if not limit.allowed:
+            raise HTTPException(429, detail={"code": "rate_limited"}, headers={"Retry-After": str(max(1, limit.retry_after_seconds or 1))})
+        member, product, project = await _product_call(
+            product_routes.scoped_product(
+                self.db,
+                self.actor,
+                product_id,
+                project_id,
+            )
+        )
+        if product.archived_at is not None or project.archived_at is not None:
+            raise HTTPException(404, detail={"code": "not_found"})
+        configuration, version = await self.store.current(product_id, project_id, "devops")
+        relationship = await self.relationship(product_id, project_id)
+        if relationship is None:
+            raise HTTPException(404, detail={"code": "not_found"})
+        receipts = (
+            await self.db.scalars(
+                select(DevopsSpaceIntent).where(
+                    DevopsSpaceIntent.tenant_id == self.actor.org_id,
+                    DevopsSpaceIntent.configuration_revision == configuration_revision,
+                    DevopsSpaceIntent.selection["binding_id"].as_string() == binding_id,
+                )
+            )
+        ).all()
+        if len(receipts) != 1:
+            raise HTTPException(404, detail={"code": "not_found"})
+        authorize_browser_launch(
+            self.actor,
+            member,
+            configuration,
+            version,
+            receipts[0],
+            product_id=product_id,
+            project_id=project_id,
+            binding_id=binding_id,
+            configuration_revision=configuration_revision,
+            relationship_revision=relationship.relationship_revision,
+            action_allowed=False,
+        )
+        raise HTTPException(503, detail={"code": "launch_policy_unavailable"})
 
     async def admission_authority(self, product_id, project_id, service_id):
         await self.current(product_id, project_id, service_id)
