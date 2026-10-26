@@ -1,0 +1,268 @@
+"""Save DevOps create intent before effects and recover uncertain outcomes."""
+
+import hashlib
+from dataclasses import asdict
+
+from sqlalchemy import select, update
+
+from l5_services.adapters.devops.spaces import SpaceSelection
+from l5_services.models.devops_space import DevopsSpaceIntent
+
+
+class SpaceLifecycle:
+    def __init__(self, sessions, adapter):
+        self.sessions = sessions
+        self.adapter = adapter
+
+    async def prepare_create(self, selection: SpaceSelection, operation_id: str,
+                             configuration_revision: int) -> None:
+        fingerprint = selection.fingerprint()
+        if not operation_id or not isinstance(configuration_revision, int) or configuration_revision < 1:
+            raise ValueError("durable operation ID and pinned configuration revision required")
+        intent_hash = hashlib.sha256(f"{fingerprint}:{configuration_revision}".encode()).hexdigest()
+        async with self.sessions() as session:
+            existing = await session.get(DevopsSpaceIntent, (selection.tenant_id, operation_id))
+            if existing:
+                if existing.intent_hash != intent_hash:
+                    raise ValueError("operation ID reused with changed creation intent")
+                return
+            session.add(DevopsSpaceIntent(tenant_id=selection.tenant_id, operation_id=operation_id,
+                                         selection=asdict(selection), configuration_revision=configuration_revision,
+                                         intent_hash=intent_hash, state="accepted"))
+            await session.commit()
+
+    async def execute_create(self, tenant_id: str, operation_id: str):
+        async with self.sessions() as session:
+            claimed = await session.execute(update(DevopsSpaceIntent).where(
+                DevopsSpaceIntent.tenant_id == tenant_id, DevopsSpaceIntent.operation_id == operation_id,
+                DevopsSpaceIntent.state == "accepted").values(state="effect_started"))
+            await session.commit()
+            if claimed.rowcount != 1:
+                return await self.reconcile_create(tenant_id, operation_id)
+            receipt = await session.get(DevopsSpaceIntent, (tenant_id, operation_id))
+            selection = SpaceSelection(**receipt.selection)
+        try:
+            readback = self.adapter.create(selection, operation_id)
+        except Exception:
+            async with self.sessions() as session:
+                await session.execute(update(DevopsSpaceIntent).where(
+                    DevopsSpaceIntent.tenant_id == tenant_id, DevopsSpaceIntent.operation_id == operation_id,
+                    DevopsSpaceIntent.state == "effect_started").values(state="outcome_unknown"))
+                await session.commit()
+            raise
+        await self._record(tenant_id, operation_id, readback)
+        return readback
+
+    async def reconcile_create(self, tenant_id: str, operation_id: str):
+        async with self.sessions() as session:
+            receipt = await session.get(DevopsSpaceIntent, (tenant_id, operation_id))
+            if receipt is None:
+                raise ValueError("unknown durable setup intent")
+            selection = SpaceSelection(**receipt.selection)
+            if receipt.state not in {"effect_started", "outcome_unknown", "succeeded"}:
+                raise ValueError("creation effect has not started")
+            previously_verified_id = receipt.native_space_id
+        readback = self.adapter.reconcile_create(selection)
+        if readback is None:
+            return None
+        if previously_verified_id and previously_verified_id != readback.agent_space_id:
+            raise ValueError("native space changed since verified receipt")
+        await self._record(tenant_id, operation_id, readback)
+        return readback
+
+    async def _record(self, tenant_id, operation_id, readback):
+        async with self.sessions() as session:
+            await session.execute(update(DevopsSpaceIntent).where(
+                DevopsSpaceIntent.tenant_id == tenant_id, DevopsSpaceIntent.operation_id == operation_id,
+                DevopsSpaceIntent.state.in_(("effect_started", "outcome_unknown"))).values(
+                    state="succeeded", native_space_id=readback.agent_space_id,
+                    ownership=readback.ownership, scope_fingerprint=readback.scope_fingerprint))
+            await session.commit()
+
+    async def _binding_receipt(self, selection: SpaceSelection, operation_id: str):
+        async with self.sessions() as session:
+            receipt = await session.get(DevopsSpaceIntent, (selection.tenant_id, operation_id))
+            if receipt is None or receipt.selection != asdict(selection):
+                raise ValueError("binding scope does not match original creation intent")
+            return receipt
+
+    async def suspend(self, selection: SpaceSelection, operation_id: str, scheduler):
+        if scheduler is None:
+            raise ValueError("native managed automation verifier is required")
+        receipt = await self._binding_receipt(selection, operation_id)
+        if receipt.ownership != "adp_created" or receipt.scope_fingerprint != selection.fingerprint():
+            raise ValueError("cannot suspend automation without original creation ownership")
+        if receipt.state not in {"succeeded", "ready", "suspending", "suspended"}:
+            raise ValueError("binding cannot be suspended from current state")
+        agent_space_id = receipt.native_space_id
+        owned_trigger_ids = receipt.owned_trigger_ids
+        states = self.adapter._triggers(selection, agent_space_id)
+        if any(status not in {"ENABLED", "DISABLED"} for status in states.values()):
+            raise ValueError("unknown native trigger status")
+        if any(status == "ENABLED" and trigger_id not in owned_trigger_ids
+               for trigger_id, status in states.items()):
+            raise ValueError("unowned native automation remains enabled")
+        if any(trigger_id not in states for trigger_id in owned_trigger_ids):
+            raise ValueError("owned native trigger missing")
+        resume_ids = (receipt.resume_trigger_ids if receipt.state in {"suspending", "suspended"}
+                      else [trigger_id for trigger_id in owned_trigger_ids if states[trigger_id] == "ENABLED"])
+        async with self.sessions() as session:
+            current = await session.get(DevopsSpaceIntent, (selection.tenant_id, operation_id))
+            current.state = "suspending"
+            current.resume_trigger_ids = resume_ids
+            await session.commit()
+        self.adapter.pause_owned_triggers(selection, agent_space_id, owned_trigger_ids)
+        scheduler.pause(selection, agent_space_id)
+        if not scheduler.is_paused(selection, agent_space_id):
+            raise ValueError("native managed automation pause is not verified")
+        active = self.adapter.observe_work(selection, agent_space_id)
+        async with self.sessions() as session:
+            current = await session.get(DevopsSpaceIntent, (selection.tenant_id, operation_id))
+            current.state = "suspended"
+            current.active_executions = active
+            await session.commit()
+        return active
+
+    async def resume(self, selection: SpaceSelection, operation_id: str, scheduler):
+        receipt = await self._binding_receipt(selection, operation_id)
+        if receipt.ownership != "adp_created" or receipt.scope_fingerprint != selection.fingerprint():
+            raise ValueError("cannot resume automation without original creation ownership")
+        if receipt.state not in {"suspended", "resuming"}:
+            raise ValueError("binding is not suspended")
+        self.adapter._read(selection, receipt.native_space_id, created=True, fingerprint=selection.fingerprint())
+        async with self.sessions() as session:
+            current = await session.get(DevopsSpaceIntent, (selection.tenant_id, operation_id))
+            current.state = "resuming"
+            await session.commit()
+        scheduler.resume(selection, receipt.native_space_id)
+        if scheduler.is_paused(selection, receipt.native_space_id):
+            raise ValueError("native managed automation resume is not verified")
+        self.adapter.restore_owned_triggers(selection, receipt.native_space_id, receipt.resume_trigger_ids)
+        async with self.sessions() as session:
+            current = await session.get(DevopsSpaceIntent, (selection.tenant_id, operation_id))
+            current.state = "ready"
+            current.active_executions = []
+            await session.commit()
+
+    async def retire(self, selection: SpaceSelection, operation_id: str, scheduler, *,
+                     cleanup_policy_accepted: bool, owned_cleanup_confirmed: bool):
+        receipt = await self._binding_receipt(selection, operation_id)
+        if receipt.ownership == "customer_linked":
+            async with self.sessions() as session:
+                current = await session.get(DevopsSpaceIntent, (selection.tenant_id, operation_id))
+                current.state = "retained"
+                await session.commit()
+            return "retained"
+        if receipt.ownership != "adp_created" or receipt.scope_fingerprint != selection.fingerprint():
+            raise ValueError("original creation ownership is unverified")
+        if receipt.state != "suspended" or not scheduler.is_paused(selection, receipt.native_space_id):
+            raise ValueError("native automation must be paused before retirement")
+        if any(status != "DISABLED" for status in self.adapter._triggers(selection, receipt.native_space_id).values()):
+            raise ValueError("native triggers remain enabled")
+        active = self.adapter.observe_work(selection, receipt.native_space_id)
+        async with self.sessions() as session:
+            current = await session.get(DevopsSpaceIntent, (selection.tenant_id, operation_id))
+            current.active_executions = active
+            await session.commit()
+        if active:
+            return "draining"
+        if cleanup_policy_accepted is not True or owned_cleanup_confirmed is not True:
+            return "retained"
+        async with self.sessions() as session:
+            other_receipts = (await session.scalars(select(DevopsSpaceIntent).where(
+                DevopsSpaceIntent.native_space_id == receipt.native_space_id,
+                ~((DevopsSpaceIntent.tenant_id == selection.tenant_id) &
+                  (DevopsSpaceIntent.operation_id == operation_id))))).all()
+        if any(other.selection.get("account_id") == selection.account_id
+               and other.selection.get("region") == selection.region for other in other_receipts):
+            raise ValueError("native space is also linked to another binding")
+        self.adapter.validate_owned_cleanup(selection, receipt.native_space_id)
+        async with self.sessions() as session:
+            current = await session.get(DevopsSpaceIntent, (selection.tenant_id, operation_id))
+            current.state = "cleanup_pending"
+            await session.commit()
+        self.adapter.delete_owned(selection, receipt.native_space_id)
+        return "cleanup_pending"
+
+    async def prepare_update(self, selection: SpaceSelection, creation_operation_id: str,
+                             update_operation_id: str, configuration_revision: int,
+                             description: str) -> None:
+        receipt = await self._binding_receipt(selection, creation_operation_id)
+        if receipt.ownership != "adp_created" or receipt.scope_fingerprint != selection.fingerprint():
+            raise ValueError("native update requires original creation ownership")
+        if (not update_operation_id or not isinstance(configuration_revision, int)
+                or configuration_revision < 1 or not isinstance(description, str)
+                or not 1 <= len(description) <= 1000 or not description.strip()):
+            raise ValueError("update requires an operation, pinned revision and valid description")
+        if receipt.update_operation_id == update_operation_id:
+            if (receipt.update_configuration_revision != configuration_revision
+                    or receipt.requested_description != description):
+                raise ValueError("update operation reused with changed intent")
+            return
+        if receipt.state not in {"succeeded", "ready"}:
+            raise ValueError("previous space operation must be reconciled before update")
+        async with self.sessions() as session:
+            claimed = await session.execute(update(DevopsSpaceIntent).where(
+                DevopsSpaceIntent.tenant_id == selection.tenant_id,
+                DevopsSpaceIntent.operation_id == creation_operation_id,
+                DevopsSpaceIntent.state == receipt.state).values(
+                    state="update_pending", update_operation_id=update_operation_id,
+                    update_configuration_revision=configuration_revision,
+                    requested_description=description))
+            await session.commit()
+            if claimed.rowcount != 1:
+                raise ValueError("concurrent space operation")
+
+    async def execute_update(self, selection: SpaceSelection, creation_operation_id: str,
+                             update_operation_id: str):
+        receipt = await self._binding_receipt(selection, creation_operation_id)
+        if receipt.update_operation_id != update_operation_id:
+            raise ValueError("update operation does not match pinned intent")
+        async with self.sessions() as session:
+            claimed = await session.execute(update(DevopsSpaceIntent).where(
+                DevopsSpaceIntent.tenant_id == selection.tenant_id,
+                DevopsSpaceIntent.operation_id == creation_operation_id,
+                DevopsSpaceIntent.update_operation_id == update_operation_id,
+                DevopsSpaceIntent.state == "update_pending").values(state="update_effect_started"))
+            await session.commit()
+        if claimed.rowcount != 1:
+            return await self.reconcile_update(selection, creation_operation_id, update_operation_id)
+        try:
+            readback = self.adapter.update_description(selection, receipt.native_space_id,
+                                                       receipt.requested_description)
+        except Exception:
+            async with self.sessions() as session:
+                await session.execute(update(DevopsSpaceIntent).where(
+                    DevopsSpaceIntent.tenant_id == selection.tenant_id,
+                    DevopsSpaceIntent.operation_id == creation_operation_id,
+                    DevopsSpaceIntent.state == "update_effect_started").values(state="update_outcome_unknown"))
+                await session.commit()
+            raise
+        await self._record_update(selection.tenant_id, creation_operation_id, update_operation_id,
+                                  receipt.requested_description)
+        return readback
+
+    async def reconcile_update(self, selection: SpaceSelection, creation_operation_id: str,
+                               update_operation_id: str):
+        receipt = await self._binding_receipt(selection, creation_operation_id)
+        if receipt.update_operation_id != update_operation_id:
+            raise ValueError("update operation does not match pinned intent")
+        if receipt.state not in {"update_effect_started", "update_outcome_unknown", "ready"}:
+            raise ValueError("update effect has not started")
+        if self.adapter.read_description(selection, receipt.native_space_id) != receipt.requested_description:
+            return None
+        await self._record_update(selection.tenant_id, creation_operation_id, update_operation_id,
+                                  receipt.requested_description)
+        return self.adapter._read(selection, receipt.native_space_id, created=True,
+                                  fingerprint=selection.fingerprint())
+
+    async def _record_update(self, tenant_id: str, creation_operation_id: str,
+                             update_operation_id: str, description: str) -> None:
+        async with self.sessions() as session:
+            await session.execute(update(DevopsSpaceIntent).where(
+                DevopsSpaceIntent.tenant_id == tenant_id,
+                DevopsSpaceIntent.operation_id == creation_operation_id,
+                DevopsSpaceIntent.update_operation_id == update_operation_id,
+                DevopsSpaceIntent.state.in_(("update_effect_started", "update_outcome_unknown"))).values(
+                    state="ready", effective_description=description))
+            await session.commit()

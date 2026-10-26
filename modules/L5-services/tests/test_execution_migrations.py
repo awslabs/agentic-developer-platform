@@ -5,7 +5,7 @@ from alembic.operations import Operations
 from sqlalchemy import create_engine, inspect, text
 
 from l5_services.migrations.versions import (
-    l5_admission_recovery, l5_configurations, l5_runs_and_work,
+    l5_admission_recovery, l5_configurations, l5_devops_space_intents, l5_runs_and_work,
     l5_worker_attempts, l5_worker_evidence, l5_worker_fences, l5_worker_repair, l5_worker_runtime,
 )
 from l5_services.models.base import Base
@@ -32,6 +32,7 @@ def test_execution_recovery_upgrade_and_downgrade():
             l5_worker_attempts.upgrade()
             l5_worker_repair.upgrade()
             l5_worker_fences.upgrade()
+            l5_devops_space_intents.upgrade()
             inspector = inspect(connection)
             for table in Base.metadata.sorted_tables:
                 columns = {column["name"] for column in inspector.get_columns(table.name)}
@@ -41,6 +42,7 @@ def test_execution_recovery_upgrade_and_downgrade():
                 }
             row = connection.execute(text("SELECT run_id, no_effect_proof, retry_of FROM l5_service_runs")).one()
             assert tuple(row) == ("run-a", None, None)
+            l5_devops_space_intents.downgrade()
             l5_worker_fences.downgrade()
             l5_worker_repair.downgrade()
             l5_worker_attempts.downgrade()

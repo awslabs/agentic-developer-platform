@@ -1,0 +1,727 @@
+{
+  "version": 2,
+  "issue": 8869,
+  "updated_at": "2026-10-26T18:58:56.524Z",
+  "node_address": "l5-devops-8865/epic-8865/w02-setup-access/da04-build",
+  "flow_id": "06fb767a-31dc-4546-abf0-e5b632930fe7",
+  "plan": [
+    {
+      "id": "binding",
+      "title": "Bind one verified space to the explicitly selected Product and project",
+      "status": "blocked",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-t2",
+        "AC-01-t3",
+        "AC-01-t-live",
+        "AC-01-t4"
+      ],
+      "completed": 2,
+      "total": 7
+    },
+    {
+      "id": "recovery",
+      "title": "Recover interrupted setup without creating a second space",
+      "status": "blocked",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-c-wire",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t-live",
+        "AC-02-t3"
+      ],
+      "completed": 2,
+      "total": 6
+    },
+    {
+      "id": "retirement",
+      "title": "Pause work and retire only assets this Product owns",
+      "status": "blocked",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-c-wire",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3",
+        "AC-03-t-live",
+        "AC-03-c2",
+        "AC-03-t4",
+        "AC-03-t5"
+      ],
+      "completed": 4,
+      "total": 9
+    },
+    {
+      "id": "scenarios",
+      "title": "Prove the three lifecycle scenarios through independent offline readback",
+      "status": "blocked",
+      "taskIds": [
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "SCN-03-c1",
+        "SCN-03-t1"
+      ],
+      "completed": 0,
+      "total": 6
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Implement provider create and adopt with scoped identity verification",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/adapters/devops/spaces.py"
+      ],
+      "note": "Existing completion retained. Associated offline adapter tests pass on the prepared merge.",
+      "planStep": {
+        "id": "binding",
+        "title": "Bind one verified space to the explicitly selected Product and project"
+      },
+      "commits": [
+        "6aede4a"
+      ],
+      "started_at": "2026-10-26T18:24:29.331Z",
+      "finished_at": "2026-10-26T18:28:48.657Z",
+      "run_id": "orch:88c913dd-c116-5a73-8c9b-debdef363ef3",
+      "attempt": 1,
+      "checkpoint_note": "Existing completion retained. Associated offline adapter tests pass on the prepared merge."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Connect scoped binding operations to persisted identity and ownership receipts",
+      "status": "blocked",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/api/bindings.py"
+      ],
+      "note": "Carried forward: shared binding interface dependency #8686; not part of this merge-repair batch.",
+      "planStep": {
+        "id": "binding",
+        "title": "Bind one verified space to the explicitly selected Product and project"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Carried forward: shared binding interface dependency #8686; not part of this merge-repair batch."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run offline integration create, adopt and replay tests with isolated space fixtures",
+      "status": "blocked",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_spaces.py"
+      ],
+      "note": "Carried forward: binding-entry-point coverage depends on #8686; not established by adapter tests.",
+      "planStep": {
+        "id": "binding",
+        "title": "Bind one verified space to the explicitly selected Product and project"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Carried forward: binding-entry-point coverage depends on #8686; not established by adapter tests."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Reject foreign Product spaces and mismatched account or Region with offline fixtures",
+      "status": "blocked",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_spaces.py"
+      ],
+      "note": "Carried forward: API-level coverage depends on #8686; adapter tests pass.",
+      "planStep": {
+        "id": "binding",
+        "title": "Bind one verified space to the explicitly selected Product and project"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Carried forward: API-level coverage depends on #8686; adapter tests pass."
+    },
+    {
+      "id": "AC-01-t3",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Reject changed idempotency payload and concurrent duplicate binding in offline tests",
+      "status": "blocked",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_spaces.py"
+      ],
+      "note": "Carried forward: shared operation-level coverage depends on #8686.",
+      "planStep": {
+        "id": "binding",
+        "title": "Bind one verified space to the explicitly selected Product and project"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Carried forward: shared operation-level coverage depends on #8686."
+    },
+    {
+      "id": "AC-01-t-live",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Collect deployed create and adopt native readback for DA19",
+      "status": "blocked",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "DA19 owns authorized post-merge live evidence; not executed.",
+      "planStep": {
+        "id": "binding",
+        "title": "Bind one verified space to the explicitly selected Product and project"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "DA19 owns authorized post-merge live evidence; not executed."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Persist setup intent and reconcile uncertain create against native readback",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/devops/lifecycle.py",
+        "modules/L5-services/src/l5_services/models/devops_space.py",
+        "modules/L5-services/src/l5_services/migrations/versions/l5_devops_space_intents.py"
+      ],
+      "note": "Existing completion retained. Associated recovery and migration tests pass on the prepared merge.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Recover interrupted setup without creating a second space"
+      },
+      "commits": [
+        "3d29713"
+      ],
+      "started_at": "2026-10-26T18:28:48.657Z",
+      "finished_at": "2026-10-26T18:32:23.698Z",
+      "run_id": "orch:88c913dd-c116-5a73-8c9b-debdef363ef3",
+      "attempt": 1,
+      "checkpoint_note": "Existing completion retained. Associated recovery and migration tests pass on the prepared merge."
+    },
+    {
+      "id": "AC-02-c-wire",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Connect operation dispatch and repair to durable reconciliation state",
+      "status": "blocked",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/workers/recovery.py"
+      ],
+      "note": "Carried forward: shared operation dispatch dependency #8686; not part of this merge-repair batch.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Recover interrupted setup without creating a second space"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Carried forward: shared operation dispatch dependency #8686; not part of this merge-repair batch."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run offline lost-response and worker-restart integration tests with provider readback",
+      "status": "blocked",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_spaces.py"
+      ],
+      "note": "Carried forward: end-to-end operation restart requires shared setup dispatch; isolated recovery tests pass.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Recover interrupted setup without creating a second space"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Carried forward: end-to-end operation restart requires shared setup dispatch; isolated recovery tests pass."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Prove repair survives queue acknowledgement and reporting failure in offline tests",
+      "status": "blocked",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_spaces.py"
+      ],
+      "note": "Carried forward: depends on shared binding-operation dispatch from #8686.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Recover interrupted setup without creating a second space"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Carried forward: depends on shared binding-operation dispatch from #8686."
+    },
+    {
+      "id": "AC-02-t-live",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Collect deployed uncertain-create recovery readback for DA19",
+      "status": "blocked",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "DA19 owns authorized post-merge live recovery evidence; not executed.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Recover interrupted setup without creating a second space"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "DA19 owns authorized post-merge live recovery evidence; not executed."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Suspend and resume native automation and retire only verified owned assets",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/adapters/devops/spaces.py",
+        "modules/L5-services/src/l5_services/devops/lifecycle.py",
+        "modules/L5-services/src/l5_services/models/devops_space.py"
+      ],
+      "note": "Existing provider/lifecycle completion retained; isolated tests pass. Real scheduler and shared-route integration remain unfinished.",
+      "planStep": {
+        "id": "retirement",
+        "title": "Pause work and retire only assets this Product owns"
+      },
+      "commits": [
+        "e69d9db"
+      ],
+      "started_at": "2026-10-26T18:32:23.698Z",
+      "finished_at": "2026-10-26T18:38:37.444Z",
+      "run_id": "orch:88c913dd-c116-5a73-8c9b-debdef363ef3",
+      "attempt": 1,
+      "checkpoint_note": "Existing provider/lifecycle completion retained; isolated tests pass. Real scheduler and shared-route integration remain unfinished."
+    },
+    {
+      "id": "AC-03-c-wire",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Expose lifecycle transitions through selected shared binding operations",
+      "status": "blocked",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/api/bindings.py"
+      ],
+      "note": "Carried forward: depends on #8686 and verified managed-scheduler integration.",
+      "planStep": {
+        "id": "retirement",
+        "title": "Pause work and retire only assets this Product owns"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Carried forward: depends on #8686 and verified managed-scheduler integration."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run offline suspend, resume and retirement tests with active-work fixtures",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_spaces.py"
+      ],
+      "note": "Carried forward: binding-entry-point test depends on #8686; isolated lifecycle tests pass.",
+      "planStep": {
+        "id": "retirement",
+        "title": "Pause work and retire only assets this Product owns"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Carried forward: binding-entry-point test depends on #8686; isolated lifecycle tests pass."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Prove adopted and cross-Product spaces remain intact in offline retirement tests",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_spaces.py"
+      ],
+      "note": "Carried forward: API-level coverage depends on #8686; isolated ownership-guard tests pass.",
+      "planStep": {
+        "id": "retirement",
+        "title": "Pause work and retire only assets this Product owns"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Carried forward: API-level coverage depends on #8686; isolated ownership-guard tests pass."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Prove active work and shared registrations are preserved or recorded in offline tests",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_spaces.py"
+      ],
+      "note": "Carried forward: end-to-end binding-operation coverage depends on #8686; isolated guards pass.",
+      "planStep": {
+        "id": "retirement",
+        "title": "Pause work and retire only assets this Product owns"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Carried forward: end-to-end binding-operation coverage depends on #8686; isolated guards pass."
+    },
+    {
+      "id": "AC-03-t-live",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Collect deployed suspend and ownership-safe retirement readback for DA19",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire",
+        "AC-03-c2"
+      ],
+      "files": [],
+      "note": "DA19 owns authorized post-merge live lifecycle and cleanup evidence; not executed.",
+      "planStep": {
+        "id": "retirement",
+        "title": "Pause work and retire only assets this Product owns"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "DA19 owns authorized post-merge live lifecycle and cleanup evidence; not executed."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Prepare isolated create and adopt scenario fixtures at the binding entry point",
+      "status": "blocked",
+      "covers": [],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_spaces.py"
+      ],
+      "note": "Carried forward: specified binding entry point depends on #8686.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the three lifecycle scenarios through independent offline readback"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Carried forward: specified binding entry point depends on #8686."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run test_space_lifecycle with isolated fixtures and independent stored readback",
+      "status": "blocked",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_spaces.py"
+      ],
+      "note": "Carried forward: depends on #8686; not established by the passing adapter suite.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the three lifecycle scenarios through independent offline readback"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Carried forward: depends on #8686; not established by the passing adapter suite."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Prepare deterministic lost-response and restart scenario fixtures",
+      "status": "blocked",
+      "covers": [],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_spaces.py"
+      ],
+      "note": "Carried forward: durable-consumer scenario depends on shared setup work in #8686.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the three lifecycle scenarios through independent offline readback"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Carried forward: durable-consumer scenario depends on shared setup work in #8686."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run test_uncertain_create with provider-call count and recovered-state assertions",
+      "status": "blocked",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_spaces.py"
+      ],
+      "note": "Carried forward: depends on #8686; not established by isolated receipt-recovery tests.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the three lifecycle scenarios through independent offline readback"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Carried forward: depends on #8686; not established by isolated receipt-recovery tests."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Prepare separate owned, adopted and foreign retirement scenario fixtures",
+      "status": "blocked",
+      "covers": [],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_spaces.py"
+      ],
+      "note": "Carried forward: binding-operation scenario depends on the shared route in #8686.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the three lifecycle scenarios through independent offline readback"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Carried forward: binding-operation scenario depends on the shared route in #8686."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run test_retirement_scope with independent ownership and cleanup assertions",
+      "status": "blocked",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_spaces.py"
+      ],
+      "note": "Carried forward: depends on #8686; not established by isolated retirement tests.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the three lifecycle scenarios through independent offline readback"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Carried forward: depends on #8686; not established by isolated retirement tests."
+    },
+    {
+      "id": "AC-01-t4",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run offline provider adapter create, adopt, replay and identity tests with an isolated native-space fixture",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_spaces.py"
+      ],
+      "note": "Revalidated in the passing focused and full offline L5 runs on the prepared merge.",
+      "planStep": {
+        "id": "binding",
+        "title": "Bind one verified space to the explicitly selected Product and project"
+      },
+      "started_at": "2026-10-26T18:28:48.657Z",
+      "finished_at": "2026-10-26T18:28:48.657Z",
+      "run_id": "orch:88c913dd-c116-5a73-8c9b-debdef363ef3",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated in the passing focused and full offline L5 runs on the prepared merge."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run SQLite receipt, lost-response and unobserved-effect recovery tests",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_recovery.py",
+        "modules/L5-services/tests/test_execution_migrations.py"
+      ],
+      "note": "Revalidated in the passing focused and full offline L5 runs on the prepared merge.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Recover interrupted setup without creating a second space"
+      },
+      "started_at": "2026-10-26T18:32:23.698Z",
+      "finished_at": "2026-10-26T18:32:23.698Z",
+      "run_id": "orch:88c913dd-c116-5a73-8c9b-debdef363ef3",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated in the passing focused and full offline L5 runs on the prepared merge."
+    },
+    {
+      "id": "AC-03-c2",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Apply scoped native space updates without enabling automation or changing ownership",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/adapters/devops/spaces.py",
+        "modules/L5-services/src/l5_services/devops/lifecycle.py",
+        "modules/L5-services/src/l5_services/models/devops_space.py"
+      ],
+      "note": "Existing completion retained. Associated scoped-update tests pass on the prepared merge.",
+      "planStep": {
+        "id": "retirement",
+        "title": "Pause work and retire only assets this Product owns"
+      },
+      "commits": [
+        "eb8464c"
+      ],
+      "started_at": "2026-10-26T18:38:37.444Z",
+      "finished_at": "2026-10-26T18:43:31.309Z",
+      "run_id": "orch:88c913dd-c116-5a73-8c9b-debdef363ef3",
+      "attempt": 1,
+      "checkpoint_note": "Existing completion retained. Associated scoped-update tests pass on the prepared merge."
+    },
+    {
+      "id": "AC-03-t4",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run isolated SQL/provider suspension and ownership-safe retirement tests with active-work fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_retirement.py"
+      ],
+      "note": "Revalidated in the passing focused and full offline L5 runs; these use an offline scheduler fixture.",
+      "planStep": {
+        "id": "retirement",
+        "title": "Pause work and retire only assets this Product owns"
+      },
+      "commits": [
+        "09fc56e"
+      ],
+      "started_at": "2026-10-26T18:38:37.444Z",
+      "finished_at": "2026-10-26T18:38:37.444Z",
+      "run_id": "orch:88c913dd-c116-5a73-8c9b-debdef363ef3",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated in the passing focused and full offline L5 runs; these use an offline scheduler fixture."
+    },
+    {
+      "id": "AC-03-t5",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run offline scoped-update tests with unchanged ownership and disabled-automation fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c2"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_updates.py"
+      ],
+      "note": "Revalidated in the passing focused and full offline L5 runs on the prepared merge.",
+      "planStep": {
+        "id": "retirement",
+        "title": "Pause work and retire only assets this Product owns"
+      },
+      "started_at": "2026-10-26T18:43:31.309Z",
+      "finished_at": "2026-10-26T18:43:31.309Z",
+      "run_id": "orch:88c913dd-c116-5a73-8c9b-debdef363ef3",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated in the passing focused and full offline L5 runs on the prepared merge."
+    }
+  ]
+}
