@@ -19,6 +19,7 @@ class DevopsSpaceIntent(Base):
     native_space_id: Mapped[str | None] = mapped_column(String(255))
     ownership: Mapped[str | None] = mapped_column(String(32))
     scope_fingerprint: Mapped[str | None] = mapped_column(String(64))
+    resource_observation: Mapped[dict | None] = mapped_column(JSON().with_variant(JSONB(), "postgresql"))
     owned_trigger_ids: Mapped[list] = mapped_column(JSON().with_variant(JSONB(), "postgresql"), nullable=False, default=list)
     resume_trigger_ids: Mapped[list] = mapped_column(JSON().with_variant(JSONB(), "postgresql"), nullable=False, default=list)
     active_executions: Mapped[list] = mapped_column(JSON().with_variant(JSONB(), "postgresql"), nullable=False, default=list)

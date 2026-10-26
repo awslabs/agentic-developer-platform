@@ -1,0 +1,850 @@
+{
+  "version": 2,
+  "issue": 8870,
+  "updated_at": "2026-10-26T20:04:39.992Z",
+  "node_address": "l5-devops-8865/epic-8865/w02-setup-access/da05-build",
+  "flow_id": "06fb767a-31dc-4546-abf0-e5b632930fe7",
+  "plan": [
+    {
+      "id": "access",
+      "title": "Verify selected Kubernetes access before reporting readiness",
+      "status": "blocked",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-t2",
+        "AC-01-t-live",
+        "AC-01-c2",
+        "AC-01-t3",
+        "AC-01-t4",
+        "AC-01-t5"
+      ],
+      "completed": 8,
+      "total": 9
+    },
+    {
+      "id": "permissions",
+      "title": "Block readiness when effective access exceeds or misses the selected scope",
+      "status": "blocked",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3",
+        "AC-02-t4",
+        "AC-02-t-live"
+      ],
+      "completed": 5,
+      "total": 6
+    },
+    {
+      "id": "freshness",
+      "title": "Recheck access after rotation, revocation or selection changes",
+      "status": "blocked",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3",
+        "AC-03-t-live"
+      ],
+      "completed": 4,
+      "total": 5
+    },
+    {
+      "id": "non-eks",
+      "title": "Verify selected non-Kubernetes workloads without EKS setup",
+      "status": "blocked",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-c-wire",
+        "AC-04-t1",
+        "AC-04-t2",
+        "AC-04-t-live"
+      ],
+      "completed": 4,
+      "total": 5
+    },
+    {
+      "id": "scenarios",
+      "title": "Prove the four access scenarios with independent offline observations",
+      "status": "done",
+      "taskIds": [
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "SCN-03-c1",
+        "SCN-03-t1",
+        "SCN-04-c1",
+        "SCN-04-t1"
+      ],
+      "completed": 8,
+      "total": 8
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Verify delegated roles and selected EKS resources through the binding operation",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/adapters/devops/aws_access.py"
+      ],
+      "note": "Existing implementation preserved; offline access suite passes.",
+      "planStep": {
+        "id": "access",
+        "title": "Verify selected Kubernetes access before reporting readiness"
+      },
+      "commits": [
+        "5620203"
+      ],
+      "started_at": "2026-10-26T19:11:57.887Z",
+      "finished_at": "2026-10-26T19:16:29.674Z",
+      "run_id": "orch:0b0980aa-b1ae-5285-b512-d1a4f3e4d3d5",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation preserved; offline access suite passes."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Wire verified resource observations into the existing binding operation",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/devops/lifecycle.py"
+      ],
+      "note": "Existing implementation preserved; offline access suite passes.",
+      "planStep": {
+        "id": "access",
+        "title": "Verify selected Kubernetes access before reporting readiness"
+      },
+      "started_at": "2026-10-26T19:16:29.674Z",
+      "finished_at": "2026-10-26T19:16:29.674Z",
+      "run_id": "orch:0b0980aa-b1ae-5285-b512-d1a4f3e4d3d5",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation preserved; offline access suite passes."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run isolated provider integration test for selected pod, event and log reads",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_access.py"
+      ],
+      "note": "Revalidated in the passing offline L5 suite.",
+      "planStep": {
+        "id": "access",
+        "title": "Verify selected Kubernetes access before reporting readiness"
+      },
+      "started_at": "2026-10-26T19:16:29.674Z",
+      "finished_at": "2026-10-26T19:16:29.674Z",
+      "run_id": "orch:0b0980aa-b1ae-5285-b512-d1a4f3e4d3d5",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated in the passing offline L5 suite."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Reject an unselected namespace in the offline provider integration fixture",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_access.py"
+      ],
+      "note": "Revalidated in the passing offline L5 suite.",
+      "planStep": {
+        "id": "access",
+        "title": "Verify selected Kubernetes access before reporting readiness"
+      },
+      "started_at": "2026-10-26T19:16:29.674Z",
+      "finished_at": "2026-10-26T19:16:29.674Z",
+      "run_id": "orch:0b0980aa-b1ae-5285-b512-d1a4f3e4d3d5",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated in the passing offline L5 suite."
+    },
+    {
+      "id": "AC-01-t-live",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "DA19 records bounded live EKS readback and revisions",
+      "status": "blocked",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "DA19 owns live native-service evidence after merge; not run.",
+      "planStep": {
+        "id": "access",
+        "title": "Verify selected Kubernetes access before reporting readiness"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "DA19 owns live native-service evidence after merge; not run."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Evaluate effective role trust and permissions before declaring resource access ready",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/devops/resource_scope.py"
+      ],
+      "note": "Existing implementation preserved; offline access suite passes.",
+      "planStep": {
+        "id": "permissions",
+        "title": "Block readiness when effective access exceeds or misses the selected scope"
+      },
+      "commits": [
+        "1cbb933"
+      ],
+      "started_at": "2026-10-26T19:16:29.674Z",
+      "finished_at": "2026-10-26T19:20:20.798Z",
+      "run_id": "orch:0b0980aa-b1ae-5285-b512-d1a4f3e4d3d5",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation preserved; offline access suite passes."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run offline provider integration test for effective-policy scope",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_access.py"
+      ],
+      "note": "Revalidated in the passing offline L5 suite.",
+      "planStep": {
+        "id": "permissions",
+        "title": "Block readiness when effective access exceeds or misses the selected scope"
+      },
+      "started_at": "2026-10-26T19:20:20.798Z",
+      "finished_at": "2026-10-26T19:20:20.798Z",
+      "run_id": "orch:0b0980aa-b1ae-5285-b512-d1a4f3e4d3d5",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated in the passing offline L5 suite."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Reject wrong role trust in an isolated provider fixture",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_access.py"
+      ],
+      "note": "Revalidated in the passing offline L5 suite.",
+      "planStep": {
+        "id": "permissions",
+        "title": "Block readiness when effective access exceeds or misses the selected scope"
+      },
+      "started_at": "2026-10-26T19:20:20.798Z",
+      "finished_at": "2026-10-26T19:20:20.798Z",
+      "run_id": "orch:0b0980aa-b1ae-5285-b512-d1a4f3e4d3d5",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated in the passing offline L5 suite."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Reject unknown effective permissions in an isolated provider fixture",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_access.py"
+      ],
+      "note": "Revalidated in the passing offline L5 suite.",
+      "planStep": {
+        "id": "permissions",
+        "title": "Block readiness when effective access exceeds or misses the selected scope"
+      },
+      "started_at": "2026-10-26T19:20:20.798Z",
+      "finished_at": "2026-10-26T19:20:20.798Z",
+      "run_id": "orch:0b0980aa-b1ae-5285-b512-d1a4f3e4d3d5",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated in the passing offline L5 suite."
+    },
+    {
+      "id": "AC-02-t4",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Reject a broad grant even alongside a scoped allow",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_access.py"
+      ],
+      "note": "Revalidated in the passing offline L5 suite.",
+      "planStep": {
+        "id": "permissions",
+        "title": "Block readiness when effective access exceeds or misses the selected scope"
+      },
+      "started_at": "2026-10-26T19:20:20.798Z",
+      "finished_at": "2026-10-26T19:20:20.798Z",
+      "run_id": "orch:0b0980aa-b1ae-5285-b512-d1a4f3e4d3d5",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated in the passing offline L5 suite."
+    },
+    {
+      "id": "AC-02-t-live",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "DA19 records bounded live trust and effective-policy counterexample",
+      "status": "blocked",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "DA19 owns independent live readback after merge; not run.",
+      "planStep": {
+        "id": "permissions",
+        "title": "Block readiness when effective access exceeds or misses the selected scope"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "DA19 owns independent live readback after merge; not run."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Invalidate stale access on credential or selection drift and reconcile safe refresh",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/devops/lifecycle.py"
+      ],
+      "note": "Existing implementation preserved; offline access suite passes.",
+      "planStep": {
+        "id": "freshness",
+        "title": "Recheck access after rotation, revocation or selection changes"
+      },
+      "commits": [
+        "aaff7f0"
+      ],
+      "started_at": "2026-10-26T19:20:20.798Z",
+      "finished_at": "2026-10-26T19:23:49.948Z",
+      "run_id": "orch:0b0980aa-b1ae-5285-b512-d1a4f3e4d3d5",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation preserved; offline access suite passes."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run fixed-clock offline integration test for drift and safe refresh",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_access.py"
+      ],
+      "note": "Revalidated in the passing offline L5 suite.",
+      "planStep": {
+        "id": "freshness",
+        "title": "Recheck access after rotation, revocation or selection changes"
+      },
+      "started_at": "2026-10-26T19:23:49.948Z",
+      "finished_at": "2026-10-26T19:23:49.948Z",
+      "run_id": "orch:0b0980aa-b1ae-5285-b512-d1a4f3e4d3d5",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated in the passing offline L5 suite."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Reject revoked credentials before subsequent access",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_access.py"
+      ],
+      "note": "Revalidated in the passing offline L5 suite.",
+      "planStep": {
+        "id": "freshness",
+        "title": "Recheck access after rotation, revocation or selection changes"
+      },
+      "started_at": "2026-10-26T19:23:49.948Z",
+      "finished_at": "2026-10-26T19:23:49.948Z",
+      "run_id": "orch:0b0980aa-b1ae-5285-b512-d1a4f3e4d3d5",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated in the passing offline L5 suite."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Reject changed cluster selection without modifying shared authentication",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_access.py"
+      ],
+      "note": "Revalidated in the passing offline L5 suite.",
+      "planStep": {
+        "id": "freshness",
+        "title": "Recheck access after rotation, revocation or selection changes"
+      },
+      "started_at": "2026-10-26T19:23:49.948Z",
+      "finished_at": "2026-10-26T19:23:49.948Z",
+      "run_id": "orch:0b0980aa-b1ae-5285-b512-d1a4f3e4d3d5",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated in the passing offline L5 suite."
+    },
+    {
+      "id": "AC-03-t-live",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "DA19 records bounded live rotation and selection-drift readback",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "DA19 owns live subsequent-operation evidence after merge; not run.",
+      "planStep": {
+        "id": "freshness",
+        "title": "Recheck access after rotation, revocation or selection changes"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "DA19 owns live subsequent-operation evidence after merge; not run."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Verify cross-account non-EKS resources and telemetry without Kubernetes grants",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/adapters/devops/aws_access.py"
+      ],
+      "note": "Existing implementation preserved; offline access suite passes.",
+      "planStep": {
+        "id": "non-eks",
+        "title": "Verify selected non-Kubernetes workloads without EKS setup"
+      },
+      "commits": [
+        "2c558cd"
+      ],
+      "started_at": "2026-10-26T19:23:49.948Z",
+      "finished_at": "2026-10-26T19:28:51.040Z",
+      "run_id": "orch:0b0980aa-b1ae-5285-b512-d1a4f3e4d3d5",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation preserved; offline access suite passes."
+    },
+    {
+      "id": "AC-04-c-wire",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Route non-EKS selections through the same binding verification entry point",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/devops/lifecycle.py"
+      ],
+      "note": "Existing implementation preserved; offline access suite passes.",
+      "planStep": {
+        "id": "non-eks",
+        "title": "Verify selected non-Kubernetes workloads without EKS setup"
+      },
+      "started_at": "2026-10-26T19:28:51.040Z",
+      "finished_at": "2026-10-26T19:28:51.040Z",
+      "run_id": "orch:0b0980aa-b1ae-5285-b512-d1a4f3e4d3d5",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation preserved; offline access suite passes."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run isolated cross-account non-EKS resource and telemetry integration test",
+      "status": "done",
+      "covers": [
+        "AC-04-c1",
+        "AC-04-c-wire"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_access.py"
+      ],
+      "note": "Revalidated in the passing offline L5 suite.",
+      "planStep": {
+        "id": "non-eks",
+        "title": "Verify selected non-Kubernetes workloads without EKS setup"
+      },
+      "started_at": "2026-10-26T19:28:51.040Z",
+      "finished_at": "2026-10-26T19:28:51.040Z",
+      "run_id": "orch:0b0980aa-b1ae-5285-b512-d1a4f3e4d3d5",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated in the passing offline L5 suite."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Reject wrong account and unselected non-EKS resources",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_access.py"
+      ],
+      "note": "Revalidated in the passing offline L5 suite.",
+      "planStep": {
+        "id": "non-eks",
+        "title": "Verify selected non-Kubernetes workloads without EKS setup"
+      },
+      "started_at": "2026-10-26T19:28:51.040Z",
+      "finished_at": "2026-10-26T19:28:51.040Z",
+      "run_id": "orch:0b0980aa-b1ae-5285-b512-d1a4f3e4d3d5",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated in the passing offline L5 suite."
+    },
+    {
+      "id": "AC-04-t-live",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "DA19 records bounded live non-EKS cross-account resource readback",
+      "status": "blocked",
+      "covers": [
+        "AC-04-c1",
+        "AC-04-c-wire"
+      ],
+      "files": [],
+      "note": "DA19 owns live integration and cleanup after merge; not run.",
+      "planStep": {
+        "id": "non-eks",
+        "title": "Verify selected non-Kubernetes workloads without EKS setup"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "DA19 owns live integration and cleanup after merge; not run."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Provide an isolated EKS verification scenario with selected and unselected reads",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_access.py"
+      ],
+      "note": "Existing scenario preserved and executed successfully.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the four access scenarios with independent offline observations"
+      },
+      "commits": [
+        "a8441ee"
+      ],
+      "started_at": "2026-10-26T19:28:51.040Z",
+      "finished_at": "2026-10-26T19:30:16.343Z",
+      "run_id": "orch:0b0980aa-b1ae-5285-b512-d1a4f3e4d3d5",
+      "attempt": 1,
+      "checkpoint_note": "Existing scenario preserved and executed successfully."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run test_resource_access with independent fixture readback",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_access.py"
+      ],
+      "note": "Revalidated in the passing offline L5 suite.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the four access scenarios with independent offline observations"
+      },
+      "started_at": "2026-10-26T19:30:16.343Z",
+      "finished_at": "2026-10-26T19:30:16.343Z",
+      "run_id": "orch:0b0980aa-b1ae-5285-b512-d1a4f3e4d3d5",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated in the passing offline L5 suite."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Provide isolated trust and extra-policy counterexamples",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_access.py"
+      ],
+      "note": "Existing scenario preserved and executed successfully.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the four access scenarios with independent offline observations"
+      },
+      "commits": [
+        "374b32d"
+      ],
+      "started_at": "2026-10-26T19:30:16.343Z",
+      "finished_at": "2026-10-26T19:31:41.846Z",
+      "run_id": "orch:0b0980aa-b1ae-5285-b512-d1a4f3e4d3d5",
+      "attempt": 1,
+      "checkpoint_note": "Existing scenario preserved and executed successfully."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run test_effective_scope against independent effective-policy fixture",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_access.py"
+      ],
+      "note": "Revalidated in the passing offline L5 suite.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the four access scenarios with independent offline observations"
+      },
+      "started_at": "2026-10-26T19:31:41.846Z",
+      "finished_at": "2026-10-26T19:31:41.846Z",
+      "run_id": "orch:0b0980aa-b1ae-5285-b512-d1a4f3e4d3d5",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated in the passing offline L5 suite."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Provide fixed-clock rotation and drift scenario fixtures",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_access.py"
+      ],
+      "note": "Existing scenario preserved and executed successfully.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the four access scenarios with independent offline observations"
+      },
+      "commits": [
+        "807ccd9"
+      ],
+      "started_at": "2026-10-26T19:31:41.846Z",
+      "finished_at": "2026-10-26T19:33:06.878Z",
+      "run_id": "orch:0b0980aa-b1ae-5285-b512-d1a4f3e4d3d5",
+      "attempt": 1,
+      "checkpoint_note": "Existing scenario preserved and executed successfully."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run test_access_drift with revoked and changed-selection attempts",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_access.py"
+      ],
+      "note": "Revalidated in the passing offline L5 suite.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the four access scenarios with independent offline observations"
+      },
+      "started_at": "2026-10-26T19:33:06.878Z",
+      "finished_at": "2026-10-26T19:33:06.878Z",
+      "run_id": "orch:0b0980aa-b1ae-5285-b512-d1a4f3e4d3d5",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated in the passing offline L5 suite."
+    },
+    {
+      "id": "SCN-04-c1",
+      "kind": "code",
+      "criterion": "SCN-04",
+      "title": "Provide isolated non-EKS cross-account scenario fixtures",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_access.py"
+      ],
+      "note": "Existing scenario preserved and executed successfully.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the four access scenarios with independent offline observations"
+      },
+      "commits": [
+        "61233d9"
+      ],
+      "started_at": "2026-10-26T19:33:06.878Z",
+      "finished_at": "2026-10-26T19:35:29.057Z",
+      "run_id": "orch:0b0980aa-b1ae-5285-b512-d1a4f3e4d3d5",
+      "attempt": 1,
+      "checkpoint_note": "Existing scenario preserved and executed successfully."
+    },
+    {
+      "id": "SCN-04-t1",
+      "kind": "test",
+      "criterion": "SCN-04",
+      "title": "Run test_non_eks_access with independent resource and telemetry readback",
+      "status": "done",
+      "covers": [
+        "SCN-04-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_access.py"
+      ],
+      "note": "Revalidated in the passing offline L5 suite.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the four access scenarios with independent offline observations"
+      },
+      "started_at": "2026-10-26T19:35:29.057Z",
+      "finished_at": "2026-10-26T19:35:29.057Z",
+      "run_id": "orch:0b0980aa-b1ae-5285-b512-d1a4f3e4d3d5",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated in the passing offline L5 suite."
+    },
+    {
+      "id": "AC-01-c2",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Verify the native resource role's EKS access entry, namespace policy and network prerequisites",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/adapters/devops/aws_access.py"
+      ],
+      "note": "Existing implementation preserved; offline access suite passes.",
+      "planStep": {
+        "id": "access",
+        "title": "Verify selected Kubernetes access before reporting readiness"
+      },
+      "commits": [
+        "d487b62"
+      ],
+      "started_at": "2026-10-26T19:35:29.057Z",
+      "finished_at": "2026-10-26T19:47:32.531Z",
+      "run_id": "orch:0b0980aa-b1ae-5285-b512-d1a4f3e4d3d5",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation preserved; offline access suite passes."
+    },
+    {
+      "id": "AC-01-t3",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run isolated provider integration test for native role EKS access-entry readback",
+      "status": "done",
+      "covers": [
+        "AC-01-c2"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_access.py",
+        "modules/L5-services/tests/test_execution_migrations.py"
+      ],
+      "note": "Revalidated in the passing offline L5 suite.",
+      "planStep": {
+        "id": "access",
+        "title": "Verify selected Kubernetes access before reporting readiness"
+      },
+      "started_at": "2026-10-26T19:47:32.531Z",
+      "finished_at": "2026-10-26T19:47:32.531Z",
+      "run_id": "orch:0b0980aa-b1ae-5285-b512-d1a4f3e4d3d5",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated in the passing offline L5 suite."
+    },
+    {
+      "id": "AC-01-t4",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Reject missing or cluster-wide native role access in an offline fixture",
+      "status": "done",
+      "covers": [
+        "AC-01-c2"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_access.py"
+      ],
+      "note": "Revalidated in the passing offline L5 suite.",
+      "planStep": {
+        "id": "access",
+        "title": "Verify selected Kubernetes access before reporting readiness"
+      },
+      "started_at": "2026-10-26T19:47:32.531Z",
+      "finished_at": "2026-10-26T19:47:32.531Z",
+      "run_id": "orch:0b0980aa-b1ae-5285-b512-d1a4f3e4d3d5",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated in the passing offline L5 suite."
+    },
+    {
+      "id": "AC-01-t5",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Reject unsupported EKS authentication mode or unreachable network prerequisites",
+      "status": "done",
+      "covers": [
+        "AC-01-c2"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_access.py"
+      ],
+      "note": "Revalidated in the passing offline L5 suite.",
+      "planStep": {
+        "id": "access",
+        "title": "Verify selected Kubernetes access before reporting readiness"
+      },
+      "started_at": "2026-10-26T19:47:32.531Z",
+      "finished_at": "2026-10-26T19:47:32.531Z",
+      "run_id": "orch:0b0980aa-b1ae-5285-b512-d1a4f3e4d3d5",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated in the passing offline L5 suite."
+    }
+  ]
+}

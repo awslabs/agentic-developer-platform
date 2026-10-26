@@ -1,18 +1,24 @@
 """Save DevOps create intent before effects and recover uncertain outcomes."""
 
+import asyncio
 import hashlib
+import uuid
 from dataclasses import asdict
+from datetime import UTC, datetime
 
+from botocore.exceptions import BotoCoreError, ClientError
 from sqlalchemy import select, update
 
 from l5_services.adapters.devops.spaces import SpaceSelection
+from l5_services.adapters.devops.aws_access import AccessDenied
 from l5_services.models.devops_space import DevopsSpaceIntent
 
 
 class SpaceLifecycle:
-    def __init__(self, sessions, adapter):
+    def __init__(self, sessions, adapter, *, clock=None):
         self.sessions = sessions
         self.adapter = adapter
+        self.clock = clock or (lambda: datetime.now(UTC))
 
     async def prepare_create(self, selection: SpaceSelection, operation_id: str,
                              configuration_revision: int) -> None:
@@ -85,6 +91,106 @@ class SpaceLifecycle:
             if receipt is None or receipt.selection != asdict(selection):
                 raise ValueError("binding scope does not match original creation intent")
             return receipt
+
+    async def verify_resource_access(self, selection: SpaceSelection, operation_id: str,
+                                     resource_selection, access_adapter, *, delegation_id: str,
+                                     delegation_revision: int, attempt_id: str):
+        receipt = await self._binding_receipt(selection, operation_id)
+        if receipt.state not in {"succeeded", "ready"} or not receipt.native_space_id:
+            raise ValueError("space binding must be verified before resource access")
+        if (resource_selection.connection_ref["tenant_id"], resource_selection.connection_ref["project_id"]) != (
+            selection.tenant_id, selection.project_id
+        ):
+            raise ValueError("resource connection is outside selected binding")
+        scope_fingerprint = resource_selection.fingerprint()
+        verification_id = uuid.uuid4().hex
+        pending = {"status": "verifying", "reason": "rechecking_current_access",
+                   "scope_fingerprint": scope_fingerprint, "verification_id": verification_id}
+        async with self.sessions() as session:
+            claimed = await session.execute(update(DevopsSpaceIntent).where(
+                DevopsSpaceIntent.tenant_id == selection.tenant_id,
+                DevopsSpaceIntent.operation_id == operation_id,
+                DevopsSpaceIntent.state == receipt.state,
+                DevopsSpaceIntent.configuration_revision == receipt.configuration_revision,
+            ).values(resource_observation=pending))
+            await session.commit()
+            if claimed.rowcount != 1:
+                raise ValueError("binding changed before resource verification")
+        try:
+            try:
+                native = await asyncio.to_thread(self.adapter.client.get_agent_space,
+                                                 agentSpaceId=receipt.native_space_id)
+            except (ClientError, BotoCoreError, ConnectionError, TimeoutError) as exc:
+                raise AccessDenied("native_space_readback_unavailable") from exc
+            space = native.get("agentSpace") or {}
+            if space.get("agentSpaceId") != receipt.native_space_id:
+                raise AccessDenied("native_space_identity_unverified")
+            space_arn = (f"arn:aws:aidevops:{selection.region}:{selection.account_id}:"
+                         f"agent-space/{receipt.native_space_id}")
+            observation = await access_adapter.verify(
+                resource_selection, delegation_id=delegation_id,
+                delegation_revision=delegation_revision, operation_id=operation_id, attempt_id=attempt_id,
+                host_account=selection.account_id, space_arn=space_arn,
+                host_client=self.adapter.client, space_id=receipt.native_space_id,
+                reconcile_only=(receipt.resource_observation or {}).get("reason") == "association_outcome_unknown",
+            )
+        except AccessDenied as exc:
+            observation = {"status": "blocked", "reason": str(exc),
+                           "scope_fingerprint": scope_fingerprint, "checked_at": self.clock().isoformat()}
+        async with self.sessions() as session:
+            updated = await session.execute(update(DevopsSpaceIntent).where(
+                DevopsSpaceIntent.tenant_id == selection.tenant_id,
+                DevopsSpaceIntent.operation_id == operation_id,
+                DevopsSpaceIntent.state == receipt.state,
+                DevopsSpaceIntent.configuration_revision == receipt.configuration_revision,
+                DevopsSpaceIntent.resource_observation["verification_id"].as_string() == verification_id,
+            ).values(resource_observation=observation))
+            await session.commit()
+            if updated.rowcount != 1:
+                raise ValueError("binding changed while verifying resource access")
+        return observation
+
+    async def require_current_resource_access(self, selection: SpaceSelection, operation_id: str,
+                                              resource_selection, access_adapter=None, *, delegation_id=None,
+                                              delegation_revision=None, attempt_id=None):
+        receipt = await self._binding_receipt(selection, operation_id)
+        observation = receipt.resource_observation or {}
+        reason = None
+        if observation.get("scope_fingerprint") != resource_selection.fingerprint():
+            reason = "resource_selection_changed"
+        elif observation.get("status") != "ready":
+            raise AccessDenied(observation.get("reason") or "resource_access_unverified")
+        else:
+            try:
+                expiry = datetime.fromisoformat(observation["expires_at"])
+                if expiry.tzinfo is None or expiry <= self.clock():
+                    reason = "resource_access_expired"
+            except (KeyError, ValueError, TypeError):
+                reason = "resource_access_expired"
+        if reason:
+            async with self.sessions() as session:
+                await session.execute(update(DevopsSpaceIntent).where(
+                    DevopsSpaceIntent.tenant_id == selection.tenant_id,
+                    DevopsSpaceIntent.operation_id == operation_id,
+                    DevopsSpaceIntent.resource_observation["scope_fingerprint"].as_string()
+                    == observation.get("scope_fingerprint"),
+                    DevopsSpaceIntent.resource_observation["status"].as_string()
+                    == observation.get("status"),
+                    DevopsSpaceIntent.resource_observation["expires_at"].as_string()
+                    == observation.get("expires_at"),
+                ).values(resource_observation={"status": "blocked", "reason": reason,
+                                               "scope_fingerprint": resource_selection.fingerprint()}))
+                await session.commit()
+            raise AccessDenied(reason)
+        if access_adapter is None or not all((delegation_id, delegation_revision, attempt_id)):
+            raise AccessDenied("current_broker_verification_required")
+        refreshed = await self.verify_resource_access(
+            selection, operation_id, resource_selection, access_adapter,
+            delegation_id=delegation_id, delegation_revision=delegation_revision, attempt_id=attempt_id,
+        )
+        if refreshed.get("status") != "ready":
+            raise AccessDenied(refreshed.get("reason") or "resource_access_unverified")
+        return refreshed
 
     async def suspend(self, selection: SpaceSelection, operation_id: str, scheduler):
         if scheduler is None:
