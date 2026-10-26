@@ -14,7 +14,14 @@ import boto3
 from botocore.exceptions import ClientError
 
 import guard_release
-from handoff_release import CONNECTORS, MAX_DOCUMENT, Backend, require
+from handoff_release import (
+    CONNECTORS,
+    FOUNDATION_GROUP,
+    MAX_DOCUMENT,
+    Backend,
+    connector_configuration,
+    require,
+)
 
 CREDENTIALS = [
     {
@@ -549,10 +556,14 @@ class Preparer:
         config = json.loads(
             backend.kubectl("-n", namespace, "get", "configmap", "tool-adapters-contract", "-o", "json")
         )
-        release = json.loads(config["data"]["config.json"])["release"]
-        require(
-            all(release[key] == self.config["release"][key] for key in ("source_revision", "image_digest", "group"))
-        )
+        configured = connector_configuration(json.loads(config["data"]["config.json"]))
+        release = configured.release.model_dump(mode="json")
+        # Require the exact configured foundation image and revision. The fenced
+        # transition is what changes the release group, so accept either the
+        # foundation group it was installed under or the requested connector
+        # group, and nothing else.
+        require(all(release[key] == self.config["release"][key] for key in ("source_revision", "image_digest")))
+        require(release["group"] in {self.config["release"]["group"], FOUNDATION_GROUP})
         deployment = json.loads(backend.kubectl("-n", namespace, "get", "deployment", "tool-adapters", "-o", "json"))
         spec, status = deployment["spec"], deployment["status"]
         require(deployment["metadata"]["generation"] == status["observedGeneration"])
