@@ -22,6 +22,7 @@ PROFILE = "tests/e2e/new_ui/test_product_profile.py::"
 GUIDANCE = "tests/e2e/new_ui/test_product_guidance.py::"
 CATALOG = "tests/e2e/product_onboarding/test_v12.py::"
 V06_LIVE = "tests/e2e/product_onboarding/test_product_v06_live.py::"
+V07_LIVE = "tests/e2e/product_onboarding/test_product_v07_live.py::"
 
 
 def case(version, owner, *producers, validator=""):
@@ -56,8 +57,15 @@ CASES = {
     8258: {
         "AC-01": case("07", "product_resume_provider", *(GUIDANCE + f"test_guided_journeys[{start}]"
                       for start in ("idea", "existing_assets", "running_product"))),
-        "AC-02": case("07", "owned_guidance_run", validator="tests/e2e/product_onboarding/test_v07.py::live_guidance_effects"),
-        "AC-03": case("07", "owned_guidance_run", validator="tests/e2e/product_onboarding/test_v07.py::live_guidance_resume"),
+        # The deployed V07_LIVE producers perform every guidance turn through the
+        # installed CLI and the served API, read the metered calls back from the
+        # independent authorized usage journal, select and then revoke a real
+        # document source, and resume the pending proposals in the browser, the CLI
+        # and the API before applying the reviewed SCN report checks to the evidence
+        # they assemble. The report-only test_v07.py checks are therefore not the
+        # selected evidence: a report validator is not a deployed test producer.
+        "AC-02": case("07", "owned_guidance_run", V07_LIVE + "live_guidance_effects"),
+        "AC-03": case("07", "owned_guidance_run", V07_LIVE + "live_guidance_resume"),
     },
     8261: {
         "AC-01": case("08", "owned_handoff_run", "tests/e2e/product_onboarding/test_v08.py::live_admin_handoff"),
