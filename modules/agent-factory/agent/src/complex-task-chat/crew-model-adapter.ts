@@ -30,7 +30,10 @@ function buildSdkRequestSchema(limits: ModelRequestLimits) {
       // non-default model is selected (dev 2026-10-25: every `--model opus/haiku` turn answered 400
       // messages.1:unrecognized_keys). Accepted here, dropped before forwarding like the top-level key.
       output_config: z.record(z.string(), z.unknown()).optional() }).strict(),
-    z.object({ role: z.literal('system'), content: systemSchema }).strict()]);
+    // With a non-default model Claude Code attaches `output_config: { effort }` to its trailing *system*
+    // reminder as well (gen 48, 2026-10-25: `--model opus` still answered messages.1:unrecognized_keys
+    // after the user/assistant fix). Accepted and dropped like everywhere else.
+    z.object({ role: z.literal('system'), content: systemSchema, output_config: z.record(z.string(), z.unknown()).optional() }).strict()]);
   const toolSchema = buildModelRequestSchema(limits).shape.tools.unwrap().element;
   return z.object({
     model: z.string().min(1).max(256),
@@ -470,7 +473,7 @@ export async function startCrewModelAdapter(client: ChatDataClient, modelId: str
         : !systemBlocks.length ? undefined : systemBlocks.map(block => block.text).filter(Boolean).join('\n');
       const conversation = limits.cacheMarkers ? messages : messages.filter(message => message.role !== 'system');
       const modelRequest: ChatModelRequest = {
-        ...data, messages: conversation.map(message => message.role === 'system' ? message : ({
+        ...data, messages: conversation.map(message => message.role === 'system' ? { role: message.role, content: message.content } : ({
           // `output_config` on a message is never forwarded; `role` and `content` are the contract.
           role: message.role, content: typeof message.content === 'string' ? message.content : message.content.map(block =>
             block.type === 'tool_result' && Array.isArray(block.content)

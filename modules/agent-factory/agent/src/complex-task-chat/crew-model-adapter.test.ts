@@ -850,7 +850,8 @@ describe('Claude Code non-default model request shape (dev 2026-10-25)', () => {
   const post = (adapter: Awaited<ReturnType<typeof started>>, body: Record<string, unknown>) =>
     fetch(`${adapter.baseUrl}/v1/messages`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-api-key': adapter.secret },
       body: JSON.stringify({ stream: false, thinking: { type: 'adaptive', display: 'updates' }, output_config: { effort: 'medium' },
-        messages: [{ role: 'user', content: 'ping' }, { role: 'user', content: 'pong?', output_config: { effort: 'medium' } }], ...body }) });
+        messages: [{ role: 'user', content: 'ping' }, { role: 'system', content: 'reminder', output_config: { effort: 'medium' } },
+          { role: 'user', content: 'pong?', output_config: { effort: 'medium' } }], ...body }) });
 
   it('accepts message-level output_config and a 128000 max_tokens for the box model, forwarding neither as sent', async () => {
     // Claude Code sends `output_config: { effort }` on the last user message and max_tokens 128000 for Opus;
@@ -861,7 +862,7 @@ describe('Claude Code non-default model request shape (dev 2026-10-25)', () => {
       expect(response.status).toBe(200);
       const forwarded = invokeModel.mock.calls[0][1] as { max_tokens: number; messages: Array<Record<string, unknown>> };
       expect(forwarded.max_tokens).toBe(HOST_MODEL_REQUEST_LIMITS.maxTokens);
-      expect(forwarded.messages.map(message => Object.keys(message).sort())).toEqual([['content', 'role'], ['content', 'role']]);
+      expect(forwarded.messages.map(message => Object.keys(message).sort())).toEqual([['content', 'role'], ['content', 'role'], ['content', 'role']]);
       expect(forwarded).not.toHaveProperty('output_config');
     } finally { await adapter.close(); }
   });
