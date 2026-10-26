@@ -218,8 +218,11 @@ def bootstrap_no_effects(proof):
             and not {
                 "denied_grant",
                 "retained_revocation",
-                "attempt_extension",
             }.intersection(proof)
+            and (
+                "attempt_extension" not in proof
+                or proof["evidence_kind"] == "bootstrap-acquisition-revoked-v1"
+            )
             and all(
                 isinstance(j, dict)
                 and all(
@@ -414,12 +417,78 @@ def bootstrap_retained_predecessor(proof, prior):
         )
 
 
+def _complete_acquisition_extension(owner):
+    """The final 10→11 exception cannot be used by a partial/retained boundary."""
+    revoked = owner.get("revoked_bootstrap", {})
+    generation = revoked.get("current_generation")
+    current = [
+        j for j in revoked.get("journals", []) if j.get("generation") == generation
+    ]
+    if not generation or len(current) != 1:
+        return False
+    journal = current[0]
+    prefix = journal.get("acquisition_prefix", [])
+    order = (
+        "registrar-entry",
+        "registrar-policy",
+        "workspace-namespace",
+        "supervisor-entry",
+        "supervisor-cluster-role",
+        "supervisor-cluster-binding",
+        "supervisor-namespace-role",
+        "supervisor-namespace-binding",
+        "supervisor-system-role",
+        "supervisor-system-binding",
+        "installer-entry",
+        "installer-cluster-role",
+        "installer-cluster-binding",
+        "installer-namespace-role",
+        "installer-namespace-binding",
+        "installer-system-role",
+        "installer-system-binding",
+        "retirement-fence-policy",
+        "retirement-fence-binding",
+        "cleanup-cluster-role",
+        "cleanup-cluster-binding",
+        "cleanup-namespace-role",
+        "cleanup-namespace-binding",
+        "cleanup-system-role",
+        "cleanup-system-binding",
+    )
+    return (
+        tuple(g.get("key") for g in prefix) == order
+        and all(g.get("generation") == generation for g in prefix)
+        and bool(
+            re.fullmatch(r"[a-f0-9]{64}", journal.get("revoked_progress_sha256", ""))
+        )
+        and bool(
+            journal.get("retained_namespace", {})
+            .get("progress", {})
+            .get("identity", {})
+            .get("uid")
+        )
+        and bool(
+            re.fullmatch(
+                r"[a-f0-9]{64}",
+                owner.get("source_hashes", {}).get(
+                    "workspace_bootstrap/superplane_bootstrap/retirement_fence.py", ""
+                ),
+            )
+        )
+    )
+
+
 def bootstrap_boundary_identity(proof):
     owner = proof.get("owner_evidence", {})
     if "attempt_extension" in proof or "attempt_extension" in owner:
         extension = proof.get("attempt_extension")
+        acquisition = proof.get("evidence_kind") == "bootstrap-acquisition-revoked-v1"
         if (
-            proof.get("evidence_kind") != "bootstrap-retained-revocation-barrier-v1"
+            proof.get("evidence_kind")
+            not in {
+                "bootstrap-retained-revocation-barrier-v1",
+                "bootstrap-acquisition-revoked-v1",
+            }
             or not isinstance(extension, dict)
             or extension != owner.get("attempt_extension")
             or set(extension)
@@ -440,7 +509,17 @@ def bootstrap_boundary_identity(proof):
             )
             or not 1 <= extension["additional_attempts"] <= 5
             or not 1 <= extension["recorded_attempts"] == extension["previous_limit"]
-            or extension["previous_limit"] + extension["additional_attempts"] > 10
+            or (
+                (
+                    extension["previous_limit"],
+                    extension["recorded_attempts"],
+                    extension["additional_attempts"],
+                )
+                != (10, 10, 1)
+                or not _complete_acquisition_extension(owner)
+                if acquisition
+                else extension["previous_limit"] + extension["additional_attempts"] > 10
+            )
         ):
             raise OperationRefused("bootstrap attempt extension is not owner-bound")
     if (
@@ -872,6 +951,11 @@ async def recover_uncredentialed(
             ceiling = lease["max_attempts"]
             extension = proof.get("attempt_extension")
             if extension is not None:
+                extension_cap = 10
+                if recovery_scope == "unstarted-bootstrap":
+                    bootstrap_boundary_identity(proof)
+                    if proof["evidence_kind"] == "bootstrap-acquisition-revoked-v1":
+                        extension_cap = 11
                 if (
                     recovery_scope not in {"unstarted-planning", "unstarted-bootstrap"}
                     or not proof.get("owner_evidence_id")
@@ -885,7 +969,7 @@ async def recover_uncredentialed(
                     or extension.get("authorized_by") != principal.subject
                     or not isinstance(extension.get("authorization"), str)
                     or not extension["authorization"].strip()
-                    or ceiling + extension["additional_attempts"] > 10
+                    or ceiling + extension["additional_attempts"] > extension_cap
                 ):
                     raise OperationRefused(
                         "protected attempt extension differs from authorization"

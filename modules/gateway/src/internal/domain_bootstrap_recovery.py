@@ -375,8 +375,16 @@ async def prove(db, store, binding, operation, lease, call):
     evidence = await run_in_threadpool(read_evidence, identity)
     authority = await run_in_threadpool(read_authority, credential[0])
     if "attempt_extension" in evidence:
+        if evidence["evidence_kind"] == ACQUISITION_KIND:
+            from src.shared.domain_bootstrap_acquisition import extension_boundary
+
+            extension_boundary(evidence)
         validate_attempt_extension(
-            evidence["attempt_extension"], subject=operation["requester"], attempts=lease["attempts"], ceiling=lease["max_attempts"]
+            evidence["attempt_extension"],
+            subject=operation["requester"],
+            attempts=lease["attempts"],
+            ceiling=lease["max_attempts"],
+            acquisition=evidence["evidence_kind"] == ACQUISITION_KIND,
         )
     mappings = await expired_execution_proof(store, binding, operation, lease, source_principal=call["attempt_id"])
     checked = datetime.fromisoformat(evidence["checked_at"])

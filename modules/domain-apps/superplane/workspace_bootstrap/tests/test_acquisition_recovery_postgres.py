@@ -16,7 +16,9 @@ from .test_authority_journal_postgres import authority  # noqa: F401
 from .test_registry_postgres import database, loop, schema_ddl, server  # noqa: F401
 
 
-@pytest.fixture(params=[(14, "grant_intent"), (25, "grant_intent"), (25, "revoke_intent")])
+@pytest.fixture(
+    params=[(14, "grant_intent"), (25, "grant_intent"), (25, "revoke_intent")]
+)
 def acquisition(authority, request):  # noqa: F811
     journal, registry, _ = authority
     count, interrupted_phase = request.param
@@ -255,10 +257,20 @@ def test_source_boundary_rejects_unqualified_progress(acquisition, fault):
 
 
 @pytest.mark.parametrize("acquisition", [(25, "revoke_intent")], indirect=True)
-@pytest.mark.parametrize("fault", [
-    "active-fence", "foreign-binding", "wrong-api", "wrong-name",
-    "wrong-kind", "allocation", "namespace", "unknown-grant", "beyond-plan",
-])
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "active-fence",
+        "foreign-binding",
+        "wrong-api",
+        "wrong-name",
+        "wrong-kind",
+        "allocation",
+        "namespace",
+        "unknown-grant",
+        "beyond-plan",
+    ],
+)
 def test_full_acquisition_refuses_changed_retirement_grants(acquisition, fault):
     *_, original = acquisition
     row = copy.deepcopy(original)

@@ -16,6 +16,207 @@ from .test_provider_retry_postgres import recover, source
 pytestmark = requires_postgres
 
 
+async def complete_acquisition_boundary(operation, lease, call):
+    import copy
+
+    from .test_admission_postgres import principal
+
+    value = await boundary(operation, lease, call)
+    owner = value["owner_evidence"]
+    keys = ["registrar-entry", "registrar-policy", "workspace-namespace"]
+    for actor in ("supervisor", "installer"):
+        keys.append(actor + "-entry")
+        for scope in ("cluster", "namespace", "system"):
+            keys.extend(
+                actor + "-" + scope + "-" + kind for kind in ("role", "binding")
+            )
+    keys.extend(["retirement-fence-policy", "retirement-fence-binding"])
+    for scope in ("cluster", "namespace", "system"):
+        keys.extend("cleanup-" + scope + "-" + kind for kind in ("role", "binding"))
+    journal = {
+        **{k: operation[k] for k in ("operation_id", "org_id", "workspace_id")},
+        "cluster_arn": "arn:aws:eks:us-west-2:123456789012:cluster/original",
+        "generation": "d" * 64,
+        "claim": "a" * 64,
+        "plan_sha256": "b" * 64,
+        "revoked_progress_sha256": "c" * 64,
+        "acquisition_prefix": [{"key": key, "generation": "d" * 64} for key in keys],
+        "retained_namespace": {"progress": {"identity": {"uid": "original-namespace"}}},
+    }
+    revoked = {
+        "current_generation": journal["generation"],
+        "journals": [journal],
+        "predecessor": None,
+    }
+    extension = {
+        "authorized_by": principal().subject,
+        "authorization": (
+            "Authorize exactly one additional bootstrap attempt after cleanup, "
+            "raising ten to eleven"
+        ),
+        "previous_limit": 10,
+        "recorded_attempts": 10,
+        "additional_attempts": 1,
+    }
+    owner["source_hashes"][
+        "workspace_bootstrap/superplane_bootstrap/retirement_fence.py"
+    ] = "e" * 64
+    for target in (owner, value):
+        target.update(
+            evidence_kind="bootstrap-acquisition-revoked-v1",
+            revoked_bootstrap=copy.deepcopy(revoked),
+            attempt_extension=copy.deepcopy(extension),
+        )
+    value.update(
+        bootstrap_mutations_started=True,
+        bootstrap_grants_created=True,
+        bootstrap_components_started=True,
+        bootstrap_journal_revoked=True,
+    )
+    return value
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        None,
+        "actor",
+        "missing-authorization",
+        "extra-attempt",
+        "old-limit",
+        "bool",
+        "not-exhausted",
+        "already-extended",
+        "partial-prefix",
+        "no-current-journal",
+        "unrevoked",
+        "unqualified-source",
+        "owner-mismatch",
+        "changed-artifact",
+        "live-session",
+        "approval-denied",
+        "extra-field",
+    ],
+)
+async def test_final_acquisition_attempt_is_exactly_once_and_keeps_paid_history(
+    pool, fault
+):
+    import copy
+
+    from harness_jobs.provider_retry import effective_step_key
+
+    record, original, step = await source(pool, bootstrap=True)
+
+    async def prove(operation, lease, call):
+        value = await complete_acquisition_boundary(operation, lease, call)
+        owner = value["owner_evidence"]
+        extension = value["attempt_extension"]
+        if fault == "actor":
+            extension["authorized_by"] = "another-human"
+        elif fault == "missing-authorization":
+            extension["authorization"] = " "
+        elif fault == "extra-attempt":
+            extension["additional_attempts"] = 2
+        elif fault == "old-limit":
+            extension["previous_limit"] = extension["recorded_attempts"] = 9
+        elif fault == "bool":
+            extension["additional_attempts"] = True
+        elif fault == "extra-field":
+            extension["bypass"] = True
+        elif fault == "partial-prefix":
+            value["revoked_bootstrap"]["journals"][0]["acquisition_prefix"].pop()
+        elif fault == "no-current-journal":
+            value["revoked_bootstrap"]["current_generation"] = None
+        elif fault == "unrevoked":
+            value["bootstrap_journal_revoked"] = False
+        elif fault == "unqualified-source":
+            owner["source_hashes"] = {"runtime": "qualified"}
+        elif fault == "changed-artifact":
+            value["source_artifact_id"] = "c" * 64
+        elif fault == "live-session":
+            value["issued_sessions_expired"] = False
+        owner["attempt_extension"] = copy.deepcopy(extension)
+        owner["revoked_bootstrap"] = copy.deepcopy(value["revoked_bootstrap"])
+        if fault == "owner-mismatch":
+            owner["attempt_extension"]["authorization"] = "different"
+        return value
+
+    async with pool.acquire() as c:
+        attempts, ceiling = (
+            (9, 10)
+            if fault == "not-exhausted"
+            else (11, 11)
+            if fault == "already-extended"
+            else (10, 10)
+        )
+        await c.execute(
+            "UPDATE harness_operation_leases SET attempts=$1,max_attempts=$2",
+            attempts,
+            ceiling,
+        )
+        before = dict(await c.fetchrow("SELECT * FROM harness_operation_leases"))
+        admission = dict(await c.fetchrow("SELECT * FROM harness_approval_consumption"))
+        operation = dict(await c.fetchrow("SELECT * FROM harness_operations"))
+        kwargs = dict(recovery_scope="unstarted-bootstrap", prove_not_started=prove)
+        if fault == "approval-denied":
+
+            async def denied(*args):
+                raise OperationRefused("fresh original-human decision required")
+
+            kwargs["authorize"] = denied
+        if fault:
+            with pytest.raises(OperationRefused):
+                await recover(c, record, **kwargs)
+            assert (
+                dict(await c.fetchrow("SELECT * FROM harness_operation_leases"))
+                == before
+            )
+            assert (
+                dict(await c.fetchrow("SELECT * FROM harness_operations")) == operation
+            )
+            assert (
+                await c.fetchval("SELECT count(*) FROM harness_provider_retries") == 0
+            )
+        else:
+            receipt = await recover(c, record, **kwargs)
+            assert await recover(c, record, **kwargs) == receipt
+            assert (
+                await c.fetchval("SELECT attempts FROM harness_operation_leases") == 10
+            )
+            assert (
+                await c.fetchval("SELECT max_attempts FROM harness_operation_leases")
+                == 11
+            )
+            assert (
+                await c.fetchval(
+                    "SELECT count(*) FROM harness_execution_audit "
+                    "WHERE event='execution-attempt-limit-extended'"
+                )
+                == 1
+            )
+            assert (
+                await effective_step_key(c, record, step) == receipt["replacement_key"]
+            )
+            current = dict(await c.fetchrow("SELECT * FROM harness_operations"))
+            for key in (
+                "request_payload",
+                "plan_digest",
+                "job_id",
+                "attempt_id",
+                "operation_id",
+            ):
+                assert current[key] == operation[key]
+            next_lease = await acquire(
+                c, operation_id=record.operation_id, holder="final", attempt_id="final"
+            )
+            assert (next_lease.attempts, next_lease.max_attempts) == (11, 11)
+            assert next_lease.fence_token == original.fence_token + 2
+        assert (
+            dict(await c.fetchrow("SELECT * FROM harness_approval_consumption"))
+            == admission
+        )
+
+
 async def boundary(operation, lease, call):
     owner = {
         **{

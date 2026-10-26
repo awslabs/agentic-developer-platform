@@ -57,6 +57,22 @@ def validate_source_prefix(source, identity):
         require("workspace_bootstrap/superplane_bootstrap/retirement_fence.py" in source["hashes"])
 
 
+def extension_boundary(value):
+    """One final attempt requires this source's complete, positively revoked plan."""
+    require(value.get("evidence_kind") == KIND)
+    revoked = value.get("revoked_bootstrap", {})
+    generation = revoked.get("current_generation")
+    current = [j for j in revoked.get("journals", []) if j.get("generation") == generation]
+    require(bool(generation) and len(current) == 1)
+    journal = current[0]
+    require(re.fullmatch(r"[a-f0-9]{64}", journal.get("revoked_progress_sha256", "")))
+    prefix = journal.get("acquisition_prefix", [])
+    require(tuple(g.get("key") for g in prefix) == PREFIX + CLEANUP_PREFIX)
+    require(all(g.get("generation") == generation for g in prefix))
+    require(journal.get("retained_namespace", {}).get("progress", {}).get("identity", {}).get("uid"))
+    return journal
+
+
 def journal_identity(row, *, complete):
     plan, progress = json.loads(row["plan_json"]), json.loads(row["progress_json"])
     grants = plan.get("grants", [])
@@ -91,7 +107,7 @@ def journal_identity(row, *, complete):
     if len(order) > len(PREFIX):
         allocation = grants[len(PREFIX)].get("original_allocation_id")
         require(isinstance(allocation, str) and bool(allocation))
-        for spec in grants[len(PREFIX):]:
+        for spec in grants[len(PREFIX) :]:
             require(spec.get("actor") == "registrar" and spec.get("lifetime") == "workspace")
             require(spec.get("kind") == "kubernetes" and spec.get("original_allocation_id") == allocation)
             body = spec.get("body", {})
@@ -103,10 +119,15 @@ def journal_identity(row, *, complete):
                 require(metadata.get("name") == stem + "-retirement" and not metadata.get("namespace"))
                 if key.endswith("policy"):
                     require(body.get("kind") == "ValidatingAdmissionPolicy")
-                    require(body.get("spec", {}).get("validations") == [{
-                        "expression": "true",
-                        "message": "dedicated workspace retirement has closed workload admission",
-                    }])
+                    require(
+                        body.get("spec", {}).get("validations")
+                        == [
+                            {
+                                "expression": "true",
+                                "message": "dedicated workspace retirement has closed workload admission",
+                            }
+                        ]
+                    )
                 else:
                     require(body.get("kind") == "ValidatingAdmissionPolicyBinding")
                     require(body.get("spec") == {"policyName": stem + "-retirement", "validationActions": ["Deny"]})
@@ -157,10 +178,17 @@ def journal_identity(row, *, complete):
                 require(identity.get("scope") in ({"type": "cluster"}, {"type": "cluster", "namespaces": []}))
         else:
             require(spec["kind"] == "kubernetes" and spec["lifetime"] in {"temporary", "workspace"})
-            require(spec["body"]["kind"] in {
-                "Role", "RoleBinding", "ClusterRole", "ClusterRoleBinding",
-                "ValidatingAdmissionPolicy", "ValidatingAdmissionPolicyBinding",
-            })
+            require(
+                spec["body"]["kind"]
+                in {
+                    "Role",
+                    "RoleBinding",
+                    "ClusterRole",
+                    "ClusterRoleBinding",
+                    "ValidatingAdmissionPolicy",
+                    "ValidatingAdmissionPolicyBinding",
+                }
+            )
             require(identity.get("uid") and re.fullmatch(r"[a-f0-9]{64}", identity.get("digest", "")))
     return {
         **{k: row[k] for k in ("operation_id", "org_id", "workspace_id", "cluster_arn", "generation", "claim")},

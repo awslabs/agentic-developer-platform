@@ -119,7 +119,9 @@ def test_owned_grant_create_and_uid_precondition_delete(grants):
 
 @pytest.mark.parametrize("document", [0, 1])
 @pytest.mark.parametrize("fault", [None, "changed-policy", "replaced-during-delete"])
-def test_retirement_grant_cleanup_preserves_changed_or_replaced_objects(grants, document, fault):
+def test_retirement_grant_cleanup_preserves_changed_or_replaced_objects(
+    grants, document, fault
+):
     from superplane_bootstrap.retirement_fence import documents
 
     backend, api, original = grants
@@ -150,7 +152,10 @@ def test_retirement_grant_cleanup_preserves_changed_or_replaced_objects(grants, 
     else:
         backend.delete(spec, identity)
         assert backend.observe(spec) is None
-        assert api.deletes[0][1]["preconditions"] == {"uid": "original-uid", "resourceVersion": "1"}
+        assert api.deletes[0][1]["preconditions"] == {
+            "uid": "original-uid",
+            "resourceVersion": "1",
+        }
     if fault:
         assert api.body is not None
         assert not api.deletes

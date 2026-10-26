@@ -604,7 +604,8 @@ async def test_later_unstarted_attempt_requires_exact_consumed_revocation(denied
 
 
 @pytest.mark.parametrize("fault", [None, "actor", "count", "ceiling", "cap", "missing-authorization"])
-async def test_gateway_binds_extension_to_actual_exhausted_lease(denied_bootstrap, monkeypatch, db_session, fault):
+@pytest.mark.parametrize("complete_acquisition", [False, True])
+async def test_gateway_binds_extension_to_actual_exhausted_lease(denied_bootstrap, monkeypatch, db_session, fault, complete_acquisition):
     from harness_jobs.execution import OperationExecutor
     from harness_jobs.leases import acquire
 
@@ -615,6 +616,7 @@ async def test_gateway_binds_extension_to_actual_exhausted_lease(denied_bootstra
     from src.shared.domain_bootstrap_retained import KIND
 
     paid, body, evidence, journal = denied_bootstrap
+    previous_limit = 10 if complete_acquisition else 5
     async with paid.connect() as c:
         original = dict(await c.fetchrow("SELECT * FROM harness_operation_leases"))
     response = await paid.post("/recover-unstarted-bootstrap", body, role="producer")
@@ -630,8 +632,9 @@ async def test_gateway_binds_extension_to_actual_exhausted_lease(denied_bootstra
     async with paid.connect() as c:
         # Exhaustion is fixture state only. Production recovery reads these counts.
         await c.execute(
-            "UPDATE harness_operation_leases SET attempts=5,max_attempts=5,expires_at=now()-interval '1 hour',"
-            "runtime_deadline=now()-interval '1 hour'"
+            "UPDATE harness_operation_leases SET attempts=$1,max_attempts=$1,expires_at=now()-interval '1 hour',"
+            "runtime_deadline=now()-interval '1 hour'",
+            previous_limit,
         )
         stopped = dict(await c.fetchrow("SELECT * FROM harness_operation_leases"))
         call = dict(await c.fetchrow("SELECT * FROM harness_provider_call_intent WHERE idempotency_key=$1", prior["replacement_key"]))
@@ -646,21 +649,52 @@ async def test_gateway_binds_extension_to_actual_exhausted_lease(denied_bootstra
         source_acquired_at=stopped["acquired_at"].isoformat(),
         retained_revocation=retained,
     )
+    if complete_acquisition:
+        from src.shared.domain_bootstrap_boundary import QUALIFIED_SOURCES
+        from src.shared.domain_bootstrap_revoked import ACQUISITION_KIND
+
+        row = registrar_row(journal)
+        plan = json.loads(row["plan_json"])
+        plan["grants"][2].update(actor="registrar", lifetime="resource")
+        plan["grants"][2]["body"].update(apiVersion="v1", metadata={"name": "superplane-system"})
+        row["plan_json"] = json.dumps(plan)
+        row = acquisition_row(row, complete=True)
+        async with paid.connect() as c:
+            await c.execute(
+                "INSERT INTO workspace_bootstrap_authority VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)",
+                *[
+                    row[k]
+                    for k in ("workspace_id", "operation_id", "org_id", "cluster_arn", "generation", "claim", "revoked", "plan_json", "progress_json")
+                ],
+            )
+        snapshot = await bootstrap.registrar_snapshot(
+            binding, operation, call["idempotency_key"], call["fence_token"], retained_namespace=True, acquisition=True
+        )
+        source_image = "sha256:77695ebc2e5d141181908fa44020b88b0bdb6e1ff44f64cc0b23f1ee00fe6890"
+        qualified = QUALIFIED_SOURCES[source_image]
+        evidence.pop("retained_revocation")
+        evidence.update(
+            evidence_kind=ACQUISITION_KIND,
+            revoked_bootstrap=snapshot["revoked_bootstrap"],
+            source_image="qualified@" + source_image,
+            source_revision=qualified["revision"],
+            source_hashes=qualified["hashes"],
+        )
     evidence["record_id"] = record_id(evidence)
     extension = dict(
         authorized_by=operation["requester"],
-        authorization="Authorize five additional attempts",
-        previous_limit=5,
-        recorded_attempts=5,
-        additional_attempts=5,
+        authorization="Authorize one final attempt after full cleanup" if complete_acquisition else "Authorize five additional attempts",
+        previous_limit=previous_limit,
+        recorded_attempts=previous_limit,
+        additional_attempts=1 if complete_acquisition else 5,
     )
     evidence["attempt_extension"] = extension
     if fault == "actor":
         extension["authorized_by"] = "other"
     if fault == "count":
-        stopped["attempts"] = 4
+        stopped["attempts"] = previous_limit - 1
     if fault == "ceiling":
-        stopped["max_attempts"] = 6
+        stopped["max_attempts"] = previous_limit + 1
     if fault == "cap":
         extension["additional_attempts"] = 6
     if fault == "missing-authorization":
@@ -672,9 +706,9 @@ async def test_gateway_binds_extension_to_actual_exhausted_lease(denied_bootstra
         proof = await bootstrap.prove(db_session, paid.store, binding, operation, stopped, call)
         assert proof["attempt_extension"] == proof["owner_evidence"]["attempt_extension"] == extension
     async with paid.connect() as c:
-        assert await c.fetchval("SELECT attempts FROM harness_operation_leases") == 5
-        assert await c.fetchval("SELECT max_attempts FROM harness_operation_leases") == 5
-        assert dict(await c.fetchrow("SELECT * FROM workspace_bootstrap_authority")) == journal
+        assert await c.fetchval("SELECT attempts FROM harness_operation_leases") == previous_limit
+        assert await c.fetchval("SELECT max_attempts FROM harness_operation_leases") == previous_limit
+        assert dict(await c.fetchrow("SELECT * FROM workspace_bootstrap_authority WHERE generation=$1", journal["generation"])) == journal
 
     if not fault:
         from harness_jobs.identity import ResolvedPrincipal
@@ -699,9 +733,15 @@ async def test_gateway_binds_extension_to_actual_exhausted_lease(denied_bootstra
                 recovery_scope="unstarted-bootstrap",
             )
         operation = await paid_operation(binding, body["operation_id"])
-        next_reference = await bootstrap.retained_revocation(binding, operation, second["replacement_key"], call["fence_token"] + 2, journal)
-        assert next_reference["reauthorization_id"] == second["reauthorization_id"]
-        assert next_reference["journal"] == retained["journal"]
+        if complete_acquisition:
+            async with paid.connect() as c:
+                assert await c.fetchval("SELECT attempts FROM harness_operation_leases") == 10
+                assert await c.fetchval("SELECT max_attempts FROM harness_operation_leases") == 11
+                assert dict(await c.fetchrow("SELECT * FROM workspace_bootstrap_authority WHERE generation=$1", row["generation"])) == row
+        else:
+            next_reference = await bootstrap.retained_revocation(binding, operation, second["replacement_key"], call["fence_token"] + 2, journal)
+            assert next_reference["reauthorization_id"] == second["reauthorization_id"]
+            assert next_reference["journal"] == retained["journal"]
 
 
 def registrar_row(previous):
@@ -756,7 +796,7 @@ def registrar_row(previous):
     }
 
 
-def acquisition_row(row):
+def acquisition_row(row, *, complete=False):
     """Synthetic native grant prefix with a positively revoked lost acknowledgement."""
     import hashlib
 
@@ -803,8 +843,52 @@ def acquisition_row(row):
             }
             identity = {"uid": key + "-uid", "generation": generation, "digest": "e" * 64}
         plan["grants"].append(spec)
-        if len(plan["grants"]) <= 14:
+        if complete or len(plan["grants"]) <= 14:
             progress[key] = {"phase": "revoked", "identity": None if key == "installer-namespace-role" else identity}
+            if complete:
+                progress[key]["identity"] = identity
+    if complete:
+        from src.shared.domain_bootstrap_acquisition import CLEANUP_PREFIX
+
+        for key in CLEANUP_PREFIX:
+            metadata = {"name": stem + "-retirement", "annotations": {"superplane.aws-e/authority-generation": generation}}
+            if key == "retirement-fence-policy":
+                body = {
+                    "apiVersion": "admissionregistration.k8s.io/v1",
+                    "kind": "ValidatingAdmissionPolicy",
+                    "metadata": metadata,
+                    "spec": {"validations": [{"expression": "true", "message": "dedicated workspace retirement has closed workload admission"}]},
+                }
+            elif key == "retirement-fence-binding":
+                body = {
+                    "apiVersion": "admissionregistration.k8s.io/v1",
+                    "kind": "ValidatingAdmissionPolicyBinding",
+                    "metadata": metadata,
+                    "spec": {"policyName": stem + "-retirement", "validationActions": ["Deny"]},
+                }
+            else:
+                scope, kind = key.removeprefix("cleanup-").split("-")
+                metadata["name"] = stem + "-cleanup-" + scope
+                if scope != "cluster":
+                    metadata["namespace"] = "superplane-system" if scope == "namespace" else "kube-system"
+                body = {
+                    "apiVersion": "rbac.authorization.k8s.io/v1",
+                    "kind": ("ClusterRole" if scope == "cluster" else "Role") + ("Binding" if kind == "binding" else ""),
+                    "metadata": metadata,
+                }
+            plan["grants"].append(
+                {
+                    "key": key,
+                    "kind": "kubernetes",
+                    "actor": "registrar",
+                    "lifetime": "workspace",
+                    "original_allocation_id": "original-allocation",
+                    "generation": generation,
+                    "cluster_arn": row["cluster_arn"],
+                    "body": body,
+                }
+            )
+            progress[key] = {"phase": "revoked", "identity": {"uid": key + "-uid", "generation": generation, "digest": "e" * 64}}
     return {**row, "plan_json": json.dumps(plan), "progress_json": json.dumps(progress)}
 
 

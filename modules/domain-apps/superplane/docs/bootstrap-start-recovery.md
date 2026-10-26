@@ -225,6 +225,36 @@ protected journal set and original apply artifact; Harness verifies the consumed
 predecessor again. The ordinary recovery decision and next existing attempt are
 still required. Neither the attempt ceiling nor infrastructure history changes.
 
+### One final attempt after complete acquisition cleanup
+
+A complete, positively revoked 25-grant acquisition has one separate bounded
+continuation: an exhausted operation at exactly ten of ten may receive exactly
+one additional attempt. The owner supplies `attempt_extension` with the existing
+five fields, `previous_limit=10`, `recorded_attempts=10`, `additional_attempts=1`,
+and the actual original human's explicit authorization. Inspection, a retry
+request or this documented capability does not supply that authorization.
+
+The current generation must be present, fully revoked, and retain the original
+namespace identity and complete grant prefix. The source qualification must cover
+the retirement-fence compiler. A partial prefix, predecessor-only boundary,
+missing cleanup proof, changed live counts, blank or different human authorization,
+or any further extension refuses. Owner collection checks the protected snapshot
+and expiry before and after qualification and proves the disposable cleanup
+principal absent. Gateway repeats the boundary, requester and live-lease checks;
+Harness repeats the exact 10-to-11 rule under the operation/lease locks.
+
+The ordinary fresh recovery decision is still required. Its immutable receipt
+retains the same paid admission, completed apply artifact, budget, ten consumed
+attempts, and every prior receipt. Recovery advances the fence and records one
+extension audit; replay returns the same receipt and cannot add capacity. The next
+ordinary lease consumes attempt eleven. No provider credential, expired owner
+proof or old human decision is reused. No other recovery scope gains this exception.
+
+Deploy compatible Gateway, API, Harness and worker readers together before
+recording this evidence. Keep compatible readers while the receipt remains in
+active operation history; older readers reject the extended acquisition proof.
+This requires no schema migration or Terraform replay.
+
 For owner Kubernetes access, the separately planned
 `infra/bootstrap-acquisition-cleanup` root creates a disposable role and an EKS
 admin entry on this one cluster. Its trust accepts only the existing installer,

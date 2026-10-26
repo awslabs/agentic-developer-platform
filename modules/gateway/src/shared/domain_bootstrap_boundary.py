@@ -196,7 +196,7 @@ def qualified_source(image):
     return QUALIFIED_SOURCES.get(image.rsplit("@", 1)[-1])
 
 
-def validate_attempt_extension(extension, subject=None, attempts=None, ceiling=None):
+def validate_attempt_extension(extension, subject=None, attempts=None, ceiling=None, *, acquisition=False):
     """An explicit bounded authorization for an exhausted retained bootstrap."""
     if (
         not isinstance(extension, dict)
@@ -208,7 +208,11 @@ def validate_attempt_extension(extension, subject=None, attempts=None, ceiling=N
         or any(type(extension[k]) is not int for k in ("previous_limit", "recorded_attempts", "additional_attempts"))
         or not 1 <= extension["additional_attempts"] <= 5
         or not 1 <= extension["recorded_attempts"] == extension["previous_limit"]
-        or extension["previous_limit"] + extension["additional_attempts"] > 10
+        or (
+            (extension["previous_limit"], extension["recorded_attempts"], extension["additional_attempts"]) != (10, 10, 1)
+            if acquisition
+            else extension["previous_limit"] + extension["additional_attempts"] > 10
+        )
         or subject is not None
         and extension["authorized_by"] != subject
         or attempts is not None

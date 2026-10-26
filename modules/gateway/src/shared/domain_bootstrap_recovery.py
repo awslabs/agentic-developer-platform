@@ -4,7 +4,7 @@ import re
 from datetime import UTC, datetime, timedelta
 
 from src.shared.domain_bootstrap_acquisition import KIND as ACQUISITION_KIND
-from src.shared.domain_bootstrap_acquisition import validate_source_prefix
+from src.shared.domain_bootstrap_acquisition import extension_boundary, validate_source_prefix
 from src.shared.domain_bootstrap_boundary import qualified_source, validate_attempt_extension
 from src.shared.domain_bootstrap_denial import KIND as DENIED_KIND
 from src.shared.domain_bootstrap_denial import validate_denial
@@ -81,7 +81,10 @@ def validate(value):
     elif "denied_grant" in value or "denial_source_hashes" in value:
         raise ValueError("denied grant cannot be presented as an absent journal")
     if "attempt_extension" in value:
-        if value["evidence_kind"] != RETAINED_KIND:
+        acquisition = value["evidence_kind"] == ACQUISITION_KIND
+        if acquisition:
+            validate_source_prefix(source, extension_boundary(value))
+        elif value["evidence_kind"] != RETAINED_KIND:
             raise ValueError("attempt extension requires retained revocation")
-        validate_attempt_extension(value["attempt_extension"])
+        validate_attempt_extension(value["attempt_extension"], acquisition=acquisition)
     return value

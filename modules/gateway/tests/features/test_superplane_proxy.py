@@ -180,11 +180,20 @@ def test_missing_bearer_and_feature_off(client, monkeypatch):
     assert client.get("/superplane/v1/workspaces", headers={"Authorization": "Bearer test"}).status_code == 404
 
 
-@pytest.mark.parametrize("fault,expected", [
-    (None, 200), ("different-tenant", 409), ("forged", 401), ("expired", 401),
-    ("different-subject", 401), ("different-pool", 401), ("revoked", 403),
-    ("invalid-cognito", 401), ("malformed", 401),
-])
+@pytest.mark.parametrize(
+    "fault,expected",
+    [
+        (None, 200),
+        ("different-tenant", 409),
+        ("forged", 401),
+        ("expired", 401),
+        ("different-subject", 401),
+        ("different-pool", 401),
+        ("revoked", 403),
+        ("invalid-cognito", 401),
+        ("malformed", 401),
+    ],
+)
 def test_tenant_envelope_never_loses_its_verified_scope(client, monkeypatch, fault, expected):
     from contextlib import asynccontextmanager
     from datetime import UTC, datetime, timedelta
@@ -199,8 +208,13 @@ def test_tenant_envelope_never_loses_its_verified_scope(client, monkeypatch, fau
     now = datetime.now(UTC)
     signing_key = "synthetic-tenant-context-test-key-32-bytes"
     context = TokenContext(
-        user_id="verified-human", org_id="home-tenant", team_id="", department_id="",
-        account_type="human", auth_source="jwt", cognito_username="human-login",
+        user_id="verified-human",
+        org_id="home-tenant",
+        team_id="",
+        department_id="",
+        account_type="human",
+        auth_source="jwt",
+        cognito_username="human-login",
         expires_at=now + timedelta(minutes=10),
     )
     verified = []
@@ -230,11 +244,13 @@ def test_tenant_envelope_never_loses_its_verified_scope(client, monkeypatch, fau
     monkeypatch.setattr(tenant_context, "get_session_factory", lambda: session)
     monkeypatch.setattr(tenant_context, "membership", membership)
     claims = {
-        "iss": tenant_context.ISSUER, "aud": tenant_context.AUDIENCE,
+        "iss": tenant_context.ISSUER,
+        "aud": tenant_context.AUDIENCE,
         "pool": "other-pool" if fault == "different-pool" else "pool",
         "sub": "other-human" if fault == "different-subject" else "verified-human",
         "tenant": "other-tenant" if fault == "different-tenant" else "home-tenant",
-        "user_id": "canonical-human", "membership_id": "current-membership",
+        "user_id": "canonical-human",
+        "membership_id": "current-membership",
         "iat": now - timedelta(minutes=1),
         "exp": now + timedelta(minutes=-1 if fault == "expired" else 5),
     }
