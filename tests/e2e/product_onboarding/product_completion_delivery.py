@@ -40,6 +40,13 @@ def publish_inventory(evidence_root, *, context, contract, component):
         "PRODUCT_EXPECTED_REVISION": context.source_revision,
         "PRODUCT_BROWSER_WORKFLOW_REVISION": context.workflow_revision,
         "PRODUCT_CORRELATION": context.correlation,
+        "ADP_SOURCE_REVISION": context.source_revision,
+        "ADP_DEFINITION_REVISION": context.workflow_revision,
+        "ADP_CORRELATION": context.correlation,
+        "GITHUB_WORKFLOW_REF": (
+            f"{os.environ.get('GITHUB_REPOSITORY')}/{context.workflow_path}"
+            "@refs/heads/main"
+        ),
     }
     if any(os.environ.get(key) != value for key, value in workflow_identity.items()):
         raise ValueError("Product delivery context differs from the running workflow")
@@ -66,11 +73,11 @@ def publish_inventory(evidence_root, *, context, contract, component):
         verify_contract_pins,
     )
 
-    verify_contract_pins(contract, {
-        "ADP_SOURCE_REVISION": context.source_revision,
-        "ADP_DEFINITION_REVISION": context.workflow_revision,
-        "GITHUB_WORKFLOW_REF": f"aws-e/adp/{context.workflow_path}@refs/heads/main",
-    })
+    verify_contract_pins(
+        contract,
+        os.environ,
+        authorization=root / "engine-authorization.json",
+    )
     destination = root / "delivery.json"
     if destination.exists() or destination.is_symlink():
         raise ValueError("Delivery evidence already exists for this attempt")

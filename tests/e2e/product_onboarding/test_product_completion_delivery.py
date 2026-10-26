@@ -1,32 +1,60 @@
 """Offline delivery assembly; controlled reports never constitute live acceptance."""
 
 import json
+import os
 
 import pytest
 
 from tests.e2e.product_onboarding import product_completion_delivery as delivery
+from tests.e2e.product_onboarding.product_completion_regression import engine_identity
+from tests.e2e.product_onboarding.product_v02_record import private_json
 from tests.e2e.product_onboarding.test_product_completion_attempt import attempt as controlled_attempt  # noqa: F401
 
+CORRELATION = "d" * 64
+WORKFLOW_PATH = ".github/workflows/product-profile-regression.yml"
+# The engine supplies the same transport the authenticated receipt is minted
+# from; the synthetic three-key environment could not be authorized at all.
+ENGINE_ENVIRONMENT = {
+    "GITHUB_REPOSITORY": "aws-e/adp",
+    "GITHUB_REF": "refs/heads/main",
+    "GITHUB_EVENT_NAME": "workflow_dispatch",
+    "GITHUB_WORKFLOW_REF": f"aws-e/adp/{WORKFLOW_PATH}@refs/heads/main",
+    "GITHUB_SHA": "a" * 40,
+    "GITHUB_WORKFLOW_SHA": "b" * 40,
+    "ADP_SOURCE_REVISION": "a" * 40,
+    "ADP_DEFINITION_REVISION": "b" * 40,
+    "ADP_CORRELATION": CORRELATION,
+    "PRODUCT_CORRELATION": CORRELATION,
+    "PRODUCT_ENVIRONMENT": "dev",
+    "PRODUCT_SUITE": "product-profile",
+    "PRODUCT_MAX_PARALLEL": "8",
+}
 
-@pytest.fixture
-def delivery_attempt(controlled_attempt, monkeypatch):  # noqa: F811 - imported pytest fixture
+
+@pytest.fixture(params=["accepted_definition", "repaired_definition"])
+def delivery_attempt(controlled_attempt, monkeypatch, request):  # noqa: F811 - imported pytest fixture
     attempt = controlled_attempt
     from src.orchestration.delivery_contract import DeliveryContract
     from src.orchestration.deployment_workflow_provider import WorkflowContext
 
+    for key, value in ENGINE_ENVIRONMENT.items():
+        monkeypatch.setenv(key, value)
     checks = (*attempt["cases"], "baseline-regression", "repeatability", "cleanup", "evidence-index")
     contract = DeliveryContract(
         schema_version=2, connection_id="fictional-connection", resource_kind="service",
-        resource_id="fictional-test/service", baseline_revision="a" * 40, definition_revision="b" * 40,
+        resource_id="fictional-test/service", baseline_revision="a" * 40,
+        definition_revision="e" * 40 if request.param == "repaired_definition" else "b" * 40,
         required_checks=list(checks), cleanup_required=True,
     )
+    monkeypatch.setenv("ADP_CONTRACT_DIGEST", contract.digest)
     context = WorkflowContext(
         schema_version=1, repository_id=123, run_id=42, run_attempt=1,
-        workflow_path=".github/workflows/example.yml", workflow_revision="b" * 40,
+        workflow_path=WORKFLOW_PATH, workflow_revision="b" * 40,
         source_revision="a" * 40, account_id="123456789012", region="us-east-1",
-        resource_kind="service", resource_id="fictional-test/service", correlation="execution-1",
+        resource_kind="service", resource_id="fictional-test/service", correlation=CORRELATION,
         inputs=contract.inputs,
     )
+    private_json(attempt["root"] / "engine-authorization.json", engine_identity(os.environ))
     monkeypatch.setattr(delivery, "required_cases", lambda: attempt["cases"])
     monkeypatch.setattr(delivery, "required_checks", lambda: checks)
     return attempt, context, contract
@@ -48,12 +76,25 @@ def test_assembles_all_checks_from_two_executed_passes(delivery_attempt):
                              digest="d" * 64, reference="evidence/delivery.json")
 
 
-@pytest.mark.parametrize("failure", ["wrong_release", "wrong_workflow", "wrong_correlation", "wrong_attempt",
-                                      "wrong_digest", "missing_aggregate", "replayed_delivery", "uncorrelated"])
+@pytest.mark.parametrize("failure", ["wrong_release", "wrong_workflow", "wrong_workflow_path",
+                                      "wrong_correlation", "wrong_attempt", "wrong_digest",
+                                      "missing_aggregate", "replayed_delivery", "uncorrelated",
+                                      "missing_receipt", "stale_receipt"])
 def test_refuses_mismatched_contract_before_execution(delivery_attempt, failure):
     attempt, context, contract = delivery_attempt
     root = attempt["root"]
-    if failure == "wrong_release":
+    receipt = root / "engine-authorization.json"
+    if failure == "missing_receipt":
+        receipt.unlink()
+    elif failure == "stale_receipt":
+        receipt.unlink()
+        identity = engine_identity(os.environ)
+        private_json(receipt, {**identity, "run_attempt": identity["run_attempt"] + 1})
+    elif failure == "wrong_workflow_path":
+        context = context.model_copy(
+            update={"workflow_path": ".github/workflows/product-profile-release.yml"}
+        )
+    elif failure == "wrong_release":
         context = context.model_copy(update={"source_revision": "c" * 40})
     elif failure == "wrong_workflow":
         context = context.model_copy(update={"workflow_revision": "c" * 40})

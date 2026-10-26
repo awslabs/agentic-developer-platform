@@ -17,7 +17,15 @@ from tests.e2e.product_onboarding.test_product_completion_release import attempt
 
 @pytest.mark.parametrize(
     "failure",
-    [None, "unhealthy", "missing_observation", "changed_manifest", "wrong_checks"],
+    [
+        None,
+        "repaired_definition",
+        "stale_receipt",
+        "unhealthy",
+        "missing_observation",
+        "changed_manifest",
+        "wrong_checks",
+    ],
 )
 def test_delivery_needs_complete_matching_observed_manifest(attempt, failure):  # noqa: F811
     from src.orchestration.delivery_contract import (
@@ -32,7 +40,9 @@ def test_delivery_needs_complete_matching_observed_manifest(attempt, failure):  
         connection_id="test-connection",
         resource_kind="service",
         resource_id="test-product",
-        definition_revision=environment["ADP_DEFINITION_REVISION"],
+        definition_revision="d" * 40
+        if failure == "repaired_definition"
+        else environment["ADP_DEFINITION_REVISION"],
         baseline_revision=environment["ADP_SOURCE_REVISION"],
         workflow_inputs={
             "environment": "dev",
@@ -84,7 +94,13 @@ def test_delivery_needs_complete_matching_observed_manifest(attempt, failure):  
         resource_id=contract.resource_id,
         inputs=contract.inputs,
     )
-    release._write(engine_identity(environment), root / "engine-authorization.json")
+    receipt_identity = engine_identity(environment)
+    if failure == "stale_receipt":
+        receipt_identity = {
+            **receipt_identity,
+            "run_attempt": receipt_identity["run_attempt"] + 1,
+        }
+    release._write(receipt_identity, root / "engine-authorization.json")
     release._write(context.model_dump(mode="json"), root / "workflow-context.json")
     release._write(contract.model_dump(mode="json"), root / "delivery-contract.json")
     evidence = root / "evidence"
@@ -100,12 +116,23 @@ def test_delivery_needs_complete_matching_observed_manifest(attempt, failure):  
         (evidence / "schema.json").unlink()
     if failure == "changed_manifest":
         (root / "manifest.json").write_text("{}")
-    if failure:
+    if failure and failure != "repaired_definition":
         with pytest.raises(ValueError):
             publish_delivery(root, environment)
         assert not (root / "delivery.json").exists()
     else:
+        # An accepted repair merged after acceptance advances the definition;
+        # the authenticated receipt already approved these effective pins.
+        assert (failure == "repaired_definition") == (
+            contract.definition_revision != context.workflow_revision
+        )
         publish_delivery(root, environment)
+        assert (
+            WorkflowDeliveryEvidence.model_validate_json(
+                (root / "delivery.json").read_text()
+            ).workflow_revision
+            == environment["ADP_DEFINITION_REVISION"]
+        )
         artifact = WorkflowDeliveryEvidence.model_validate_json(
             (root / "delivery.json").read_text()
         )
