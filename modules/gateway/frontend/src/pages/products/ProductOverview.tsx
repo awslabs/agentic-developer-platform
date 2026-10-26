@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { createScope, getProduct, linkScope, listProductScopes, listProjectBindings, listProjects, productPath, unlinkScope, updateProduct, updateProject, productReceipt, type GovernedProject, type ProductProfile } from '@/services/products';
+import { Button } from '@/components/ui';
 import { useAuth } from '@/hooks/useAuth';
 import ProductOnboarding from './ProductOnboarding';
 import ProductSources from './ProductSources';
@@ -384,16 +385,16 @@ export default function ProductOverview() {
       <div className="product-content-grid">
         <div className="min-w-0 space-y-5">
           <div hidden={tab !== 'overview'} className="space-y-5">
-            <section className="product-hero"><p className="product-eyebrow">One home for your product</p>
+            <section className="blueprint-card product-card product-hero"><p className="product-eyebrow">One home for your product</p>
               <h2>From idea to delivery.</h2><p>{server.product.purpose || 'Bring your people, connections and delivery context together.'}</p>
               <button className="product-primary" onClick={() => setTab('setup')}>Continue profile setup</button>
             </section>
-            <section aria-label="Information" className="product-card"><div className="flex items-center justify-between gap-3"><h2>About this product</h2><button className="product-text-button" onClick={() => { setSection('information'); setTab('setup'); }}>Edit information</button></div>
+            <section aria-label="Information" className="blueprint-card product-card"><div className="flex items-center justify-between gap-3"><h2>About this product</h2><button className="product-text-button" onClick={() => { setSection('information'); setTab('setup'); }}>Edit information</button></div>
               <p className="mt-3 break-words">{server.product.purpose}</p><p className="product-muted mt-2">Built for {server.product.intended_users.join(', ') || 'your users'}.</p>
             </section>
             <div className="product-action-grid">
-              <button onClick={() => { setSection('basic'); setTab('setup'); }}><strong>Connect your tools</strong><span>Choose repositories, planning and documents.</span></button>
-              <button onClick={() => { setSection('advanced'); setTab('setup'); }}><strong>Prepare for delivery</strong><span>Link environments, pipelines and operations.</span></button>
+              <button className="blueprint-card" onClick={() => { setSection('basic'); setTab('setup'); }}><strong>Connect your tools</strong><span>Choose repositories, planning and documents.</span></button>
+              <button className="blueprint-card" onClick={() => { setSection('advanced'); setTab('setup'); }}><strong>Prepare for delivery</strong><span>Link environments, pipelines and operations.</span></button>
             </div>
           </div>
           <div hidden={tab !== 'setup'} className="space-y-5">
@@ -402,7 +403,7 @@ export default function ProductOverview() {
                 <button type="button" key={value} aria-current={section === value ? 'step' : undefined} onClick={() => setSection(value)}><span>{index + 1}</span>{label}</button>)}
             </nav>
             <div hidden={section !== 'information'} className="space-y-5">
-      <form noValidate className="product-card space-y-4" onSubmit={(event) => void save(event)}>
+      <form noValidate className="blueprint-card product-card space-y-4" onSubmit={(event) => void save(event)}>
         <h2 className="text-xl font-semibold">Product information</h2>
         <label className="block">Name<input id="product-edit-name" className="mt-1 block w-full rounded border p-2" value={draft.name} disabled={saving || !!pending} aria-invalid={!!errors.name} aria-describedby={errors.name ? "product-edit-name-error" : undefined} maxLength={200} onChange={(event) => changeDraft({ ...draft, name: event.target.value })} /></label>
         {errors.name && <p id="product-edit-name-error">{errors.name}</p>}
@@ -423,17 +424,17 @@ export default function ProductOverview() {
         </div>}
         {status && <p role="status">{status}</p>}
         {pending && <button type="button" className="underline" disabled={saving} onClick={() => void reconcile(pending)}>Check save status</button>}
-        <button className="rounded bg-primary-600 px-4 py-2 text-white disabled:opacity-50" disabled={saving || !!pending || !baseline || !isDirty(draft, baseline) || conflict}>Save changes</button>
+        <Button type="submit" disabled={saving || !!pending || !baseline || !isDirty(draft, baseline) || conflict}>Save changes</Button>
       </form>
 
-              {productId && projectId && <details className="product-card" onToggle={(event) => setOrganizationOpen(event.currentTarget.open)}>
+              {productId && projectId && <details className="blueprint-card product-card" onToggle={(event) => setOrganizationOpen(event.currentTarget.open)}>
                 <summary>Organization and Portfolios</summary>
                 {organizationOpen && <ProductOrganization key={`${productId}:${projectId}`} productId={productId} projectId={projectId} profile={server} />}
               </details>}
             </div>
             <div hidden={section !== 'basic' && section !== 'advanced'}>{sourcesVisited && productId && projectId && <ProductSources key={`${productId}:${projectId}`} productId={productId} projectId={projectId} section={section === 'advanced' ? 'advanced' : 'basic'} onSaved={refresh} />}</div>
             <div hidden={section !== 'advanced'} className="space-y-5">
-      {server.project && projectLoadedKey.current === projectKey && <section aria-label="Project configuration" className="space-y-3 rounded-lg border p-4">
+      {server.project && projectLoadedKey.current === projectKey && <section aria-label="Project configuration" className="blueprint-card product-card space-y-4">
         <h2 className="text-xl font-semibold">Project configuration</h2>
         <form className="space-y-3" onSubmit={(event) => {
           event.preventDefault();
@@ -460,12 +461,12 @@ export default function ProductOverview() {
           </div>}
           {projectStatus && <p role="status">{projectStatus}</p>}
           {projectPending && <button type="button" className="underline" disabled={projectSaving} onClick={() => void saveProject(projectPending)}>Check Project save status</button>}
-          <button className="rounded bg-primary-600 px-4 py-2 text-white disabled:opacity-50" disabled={projectSaving || !!projectPending || projectConflict || projectName === projectBaseline || !projectName.trim()}>Save Project</button>
+          <Button type="submit" disabled={projectSaving || !!projectPending || projectConflict || projectName === projectBaseline || !projectName.trim()}>Save Project</Button>
         </form>
       </section>}
-      <details onToggle={(event) => setManageOpen(event.currentTarget.open)}>
+      <details className="blueprint-card product-card" onToggle={(event) => setManageOpen(event.currentTarget.open)}>
         <summary>More options</summary>
-        <section className="space-y-3 p-3" aria-label="Manage delivery scopes">
+        <section className="mt-4 space-y-4" aria-label="Manage delivery scopes">
           <h2 className="font-semibold">Manage delivery scopes</h2>
           {!isOwner ? <p>Ask your organization administrator for team access and the Product owner to manage delivery scopes. You can still edit permitted Product information.</p> : <>
             <form onSubmit={(event) => {
@@ -515,7 +516,7 @@ export default function ProductOverview() {
             <div hidden={section !== 'financials'}>{financialsVisited && productId && projectId && user?.id && user?.orgId && <ProductOnboarding productId={productId} projectId={projectId} revision={server.revision} userId={user.id} orgId={user.orgId} onSaved={refresh} />}</div>
           </div>
           <div hidden={tab !== 'services'}>
-            <section aria-label="Context and Services" className="product-card space-y-4"><h2>Context &amp; services</h2>
+            <section aria-label="Context and Services" className="blueprint-card product-card space-y-4"><h2>Context &amp; services</h2>
               {server.peer_availability ? (['context', 'l5'] as const).map(peer => <div key={peer}>
                 <h3 className="font-semibold">{peer === 'context' ? 'Product Context' : 'L5 services'}: {server.peer_availability![peer].status}</h3><p className="product-muted">{server.peer_availability![peer].message}</p>
               </div>) : <p className="product-muted">Context and service availability has not been reported. Your saved product remains available.</p>}
@@ -526,12 +527,12 @@ export default function ProductOverview() {
           </div>
         </div>
         <aside className="space-y-5" aria-label="Product summary">
-          <section className="product-card"><p className="product-eyebrow">Profile at a glance</p><h2 className="mt-2">{server.progress?.maturity?.replace(/_/g, ' ') ?? 'Saved'}</h2>
+          <section className="blueprint-card product-card"><p className="product-eyebrow">Profile at a glance</p><h2 className="mt-2">{server.progress?.maturity?.replace(/_/g, ' ') ?? 'Saved'}</h2>
             {server.progress && <><p className="product-muted mt-3">{server.progress.completed} of {server.progress.applicable} checks complete</p><progress className="product-progress" max={100} value={server.progress.percentage}>{server.progress.percentage}%</progress></>}
             <dl className="product-summary-list"><div><dt>Owner</dt><dd>{people?.owner.name ?? 'Loading…'}</dd></div><div><dt>Team</dt><dd>{people ? people.team?.name ?? 'Not assigned' : 'Loading…'}</dd></div><div><dt>Delivery scopes</dt><dd>{scopes.length || 1}</dd></div></dl>
             <p className="product-muted">Start with the essentials. Add more detail as your product grows.</p>
           </section>
-          <details className="product-card"><summary>CLI &amp; saved details</summary><p className="product-muted mt-3">Read this same profile from the CLI.</p><code className="product-command">adp product show --product {productId} --project {projectId} --json</code><p className="product-muted mt-3">Saved revision {server.revision}</p>{bindingId && <p className="product-muted break-all">Binding: {bindingId}</p>}</details>
+          <details className="blueprint-card product-card"><summary>CLI &amp; saved details</summary><p className="product-muted mt-3">Read this same profile from the CLI.</p><code className="product-command">adp product show --product {productId} --project {projectId} --json</code><p className="product-muted mt-3">Saved revision {server.revision}</p>{bindingId && <p className="product-muted break-all">Binding: {bindingId}</p>}</details>
         </aside>
       </div>
     </>}

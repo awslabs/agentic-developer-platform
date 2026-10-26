@@ -1,8 +1,10 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '@/hooks/useAuth';
+import { Button, Card, Input, Textarea } from '@/components/ui';
 import { createProduct, getProduct, productPath, productReceipt } from '@/services/products';
 import { productDraftKey, readProductDraft, serverFieldErrors, validateProductFields, writeProductDraft, type FieldErrors, type ProductFields, type PendingProductWrite } from './productDraft';
+import './productWorkspace.css';
 
 export default function ProductCreate() {
   const navigate = useNavigate();
@@ -94,23 +96,29 @@ export default function ProductCreate() {
     void reconcile(write);
   }
 
-  return <main className="mx-auto max-w-2xl min-w-0 space-y-6 p-4 sm:p-8">
-    <h1 className="text-2xl font-bold">Create product</h1>
-    <p>Save the information you know now. No repository, budget or external resource is needed.</p>
-    <form noValidate onSubmit={(event) => void save(event)} className="space-y-4">
-      <label className="block" htmlFor="product-create-name">Name</label>
-      <input id="product-create-name" className="block w-full rounded border p-2" value={fields.name} disabled={saving || !!pending} onChange={(event) => change({ ...fields, name: event.target.value })} aria-invalid={!!errors.name} aria-describedby={errors.name ? 'product-create-name-error' : undefined} maxLength={200} />
-      {errors.name && <p id="product-create-name-error">{errors.name}</p>}
-      <label className="block" htmlFor="product-create-purpose">Purpose</label>
-      <textarea id="product-create-purpose" className="block w-full rounded border p-2" value={fields.purpose} disabled={saving || !!pending} onChange={(event) => change({ ...fields, purpose: event.target.value })} aria-invalid={!!errors.purpose} aria-describedby={errors.purpose ? 'product-create-purpose-error' : undefined} maxLength={10000} />
-      {errors.purpose && <p id="product-create-purpose-error">{errors.purpose}</p>}
-      <label className="block" htmlFor="product-create-users">Intended users</label>
-      <input id="product-create-users" className="block w-full rounded border p-2" value={fields.users} disabled={saving || !!pending} onChange={(event) => change({ ...fields, users: event.target.value })} aria-invalid={!!errors.users} aria-describedby={errors.users ? 'product-create-users-error' : undefined} placeholder="e.g. Maintainers" />
-      {errors.users && <p id="product-create-users-error">{errors.users}</p>}
-      <p>We’ll set up the product for you. You can add more details later.</p>
+  return <main className="product-workspace space-y-6">
+    <header className="space-y-2"><h1>Create product</h1>
+      <p className="product-muted">Save the information you know now. No repository, budget or external resource is needed.</p>
+    </header>
+    <Card className="max-w-2xl">
+    <form noValidate onSubmit={(event) => void save(event)} className="space-y-5">
+      <div>
+        <Input id="product-create-name" label="Name" value={fields.name} disabled={saving || !!pending} onChange={(event) => change({ ...fields, name: event.target.value })} aria-invalid={!!errors.name} aria-describedby={errors.name ? 'product-create-name-error' : undefined} maxLength={200} />
+        {errors.name && <p id="product-create-name-error">{errors.name}</p>}
+      </div>
+      <div>
+        <Textarea id="product-create-purpose" label="Purpose" value={fields.purpose} disabled={saving || !!pending} onChange={(event) => change({ ...fields, purpose: event.target.value })} aria-invalid={!!errors.purpose} aria-describedby={errors.purpose ? 'product-create-purpose-error' : undefined} maxLength={10000} />
+        {errors.purpose && <p id="product-create-purpose-error">{errors.purpose}</p>}
+      </div>
+      <div>
+        <Input id="product-create-users" label="Intended users" value={fields.users} disabled={saving || !!pending} onChange={(event) => change({ ...fields, users: event.target.value })} aria-invalid={!!errors.users} aria-describedby={errors.users ? 'product-create-users-error' : undefined} placeholder="e.g. Maintainers" />
+        {errors.users && <p id="product-create-users-error">{errors.users}</p>}
+      </div>
+      <p className="product-muted">We’ll set up the product for you. You can add more details later.</p>
       {message && <p role="alert" aria-live="assertive">{message}</p>}
       {pending && <button type="button" className="underline" disabled={saving} onClick={() => void reconcile(pending)}>Check save status</button>}
-      <div className="flex flex-wrap gap-4"><button className="rounded bg-primary-600 px-4 py-2 text-white disabled:opacity-50" disabled={saving || !!pending}>Save product</button><Link className="py-2 underline" to="/products">Cancel</Link></div>
+      <div className="flex flex-wrap items-center gap-4"><Button type="submit" disabled={saving || !!pending}>Save product</Button><Link className="product-text-button py-2" to="/products">Cancel</Link></div>
     </form>
+    </Card>
   </main>;
 }

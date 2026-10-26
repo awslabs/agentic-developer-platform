@@ -116,7 +116,7 @@ export default function ProductPeople({ productId, projectId, orgId, userId, rev
   }
 
   const canManage = people?.permissions.manage_team || people?.permissions.manage_people;
-  return <section aria-label="People and access" className="product-card space-y-4">
+  return <section aria-label="People and access" className="blueprint-card product-card space-y-4">
     <div className="flex flex-wrap items-center justify-between gap-3"><h2>People &amp; access</h2>
       {canManage && <button type="button" className="product-text-button" disabled={busy || !!pending} onClick={() => {
         setTeamId(people?.team?.id ?? ''); setOwnerId(people?.owner.id ?? ''); setError(''); setEditing(!editing);
@@ -134,7 +134,7 @@ export default function ProductPeople({ productId, projectId, orgId, userId, rev
         {people.next_offset !== null && <button type="button" onClick={() => void refresh(people.next_offset!).catch(() => setError('Could not load more members.'))}>Load more members</button>}
       </div>}
       {!canManage && <p className="product-muted">An organization administrator can change the owner, assign a team, or add people.</p>}
-      {editing && <div className="space-y-5 border-t pt-4">
+      {editing && <div className="space-y-5 border-t border-gray-200 pt-4">
         {!choicesReady && <p>Loading organization choices…</p>}
         <form className="space-y-3" onSubmit={event => {
           event.preventDefault();

@@ -285,7 +285,7 @@ export default function ProductOnboarding({ productId, projectId, revision, user
     ? contributions.filter((record) => record.data.initiative_ref.record_id === selectedId && record.data.product_ref.record_id === productId)
     : [];
   const maturity = saved && ({ saved: 'Saved', getting_started: 'Getting Started', advanced: 'Advanced', pro: 'Pro' }[saved.progress.maturity] ?? saved.progress.maturity);
-  return <section aria-label="Product onboarding" className="product-card product-financials">
+  return <section aria-label="Product onboarding" className="blueprint-card product-card product-financials">
     <h2 className="text-xl font-semibold">Financials</h2><p>Plan costs and a target date when you are ready. You can come back to this later.</p>
     <button type="button" className={saved ? "product-secondary" : "product-primary"} disabled={loading} onClick={() => void resume()}>
       {loading ? 'Checking saved session…' : 'Start or resume onboarding'}

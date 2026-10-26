@@ -136,7 +136,7 @@ export default function ProductOrganization({ productId, projectId, profile }: P
   }
 
   const available = portfolios.filter((portfolio) => !memberships.some((membership) => membership.portfolio.id === portfolio.id));
-  return <section aria-label="Portfolio organization" className="space-y-3 rounded-lg border p-4">
+  return <section aria-label="Portfolio organization" className="space-y-4 pt-4">
     <h2 className="text-xl font-semibold">Portfolio organization</h2>
     <p>Portfolios are optional collections. They do not change Product or Project access.</p>
     {coverage === 'loading' && <p role="status">Loading authorized Portfolios…</p>}
@@ -146,7 +146,7 @@ export default function ProductOrganization({ productId, projectId, profile }: P
     {coverage === 'ready' && <>
       {confirmedStart && <p role="status">Membership confirmed from {confirmedStart}. It is not in the current membership list.</p>}
       {memberships.length === 0 && !confirmedStart && <p>No visible Portfolio memberships for this Product.</p>}
-      <ul>{memberships.map((membership) => <li key={membership.relationship.relationship_id} className="space-y-2 border-b py-2">
+      <ul>{memberships.map((membership) => <li key={membership.relationship.relationship_id} className="space-y-2 border-b border-gray-200 py-4 last:border-0">
         <span>{membership.portfolio.data.name}: {membership.relationship.valid_from.slice(0, 10)} to {membership.relationship.valid_to?.slice(0, 10) ?? 'ongoing'}</span>
         {canEdit && <div><label>End membership on <input type="date" value={validTo} onChange={(event) => setValidTo(event.target.value)} /></label>
           <button className="ml-2 underline" disabled={busy || !validTo || validTo <= membership.relationship.valid_from.slice(0, 10)} onClick={() => void close(membership)}>End {membership.portfolio.data.name} membership</button></div>}

@@ -1,8 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { LineIcon } from '@/components/ui/LineIcon';
+import { ProviderIcon } from '@/components/ui/ProviderIcon';
 import { bindProductSource, confirmRepository, getProduct, inspectProductPipelines, inspectProductSource, listProductSources, listSourceBindings, previewRepository, productReceipt, repositoryOptions, startOnboarding, type ProductSource, type RepositoryPlan, type SourceBinding, type SourceResource } from '@/services/products';
 
 type Props = { productId: string; projectId: string; onSaved: () => void; section?: 'basic' | 'advanced' };
+
+function providerLabel(provider: string) {
+  switch (provider.toLowerCase()) {
+    case 'github': return 'GitHub';
+    case 'aws': return 'AWS';
+    default: return provider;
+  }
+}
 
 export default function ProductSources({ productId, projectId, onSaved, section }: Props) {
   const scope = `${productId}:${projectId}`;
@@ -278,7 +288,7 @@ export default function ProductSources({ productId, projectId, onSaved, section 
     }
   }
 
-  return <section aria-label="Project sources" className="product-card product-sources space-y-3">
+  return <section aria-label="Project sources" className="blueprint-card product-card product-sources space-y-3">
     <h2 className="text-xl font-semibold">{section === 'basic' ? 'Connections' : section === 'advanced' ? 'Environments & delivery' : 'Existing Project sources'}</h2>
     <p>Choose from your organization’s connected tools. You can save your product and connect tools later.</p>
     {coverage === 'loading' && <p role="status">Checking authorized connections…</p>}
@@ -287,8 +297,11 @@ export default function ProductSources({ productId, projectId, onSaved, section 
     {coverage === 'ready' && sources.map((source) => <div className="product-connection" key={`${source.connection_ref.kind}:${source.connection_ref.id}`}>
       <button type="button" aria-expanded={selected?.connection_ref.kind === source.connection_ref.kind && selected.connection_ref.id === source.connection_ref.id}
         onClick={() => void inspect(source)}>
-        <span>Inspect {source.label} <span className="product-provider-label">· {source.provider}</span></span>
-        <span aria-hidden="true">›</span>
+        <span className="product-connection-identity">
+          <span className="product-provider-icon"><ProviderIcon provider={source.provider} /></span>
+          <span className="product-connection-copy"><span>Inspect {source.label}</span><span className="product-provider-label">{providerLabel(source.provider)}</span></span>
+        </span>
+        <LineIcon className="h-4 w-4 shrink-0"><path d="m9 5 7 7-7 7" /></LineIcon>
       </button>
     </div>)}
     {coverage === 'ready' && nextCursor && <button type="button" disabled={busy} onClick={() => void moreConnections()}>More connections</button>}
@@ -296,7 +309,7 @@ export default function ProductSources({ productId, projectId, onSaved, section 
     {section !== 'basic' && coverage === 'ready' && !nextCursor && !hasAdapter('pipeline') && <p>Pipeline selection unavailable: connect a supported existing pipeline adapter when available. No pipeline will be created.</p>}
     {section !== 'basic' && coverage === 'ready' && !nextCursor && !hasAdapter('support') && <p>Support selection unavailable: connect a supported existing support adapter when available.</p>}
     {selected && <div aria-label="Source coverage" className="product-source-results">
-      <p>{selected.label} · {selected.provider} · {selected.coverage} coverage · {selected.health}</p>
+      <p className="flex items-center gap-2"><ProviderIcon provider={selected.provider} /><span>{selected.label} · {providerLabel(selected.provider)} · {selected.coverage} coverage · {selected.health}</span></p>
       {selected.coverage === 'partial' && <p>Only listed native IDs are covered. Verify other regions or add a supported adapter before selecting them.</p>}
       {(selected.coverage === 'unavailable' || selected.coverage === 'denied') && <p role="alert">Connection metadata unavailable. Verify or reconnect before selecting; Product saving remains available.</p>}
       {selected.resources?.filter(resource => accepts(resource.kind) || (section === 'advanced' && resource.kind === 'repository')).map((resource) => <div className="product-source-resource" key={`${resource.kind}:${resource.namespace}:${resource.native_id}:${resource.source_revision}`}>

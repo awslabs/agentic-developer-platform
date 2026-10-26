@@ -1,7 +1,15 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { Button, Card, Table, type Column } from '@/components/ui';
 import './productWorkspace.css';
 import { listProducts, productPath, type ProductSummary } from '@/services/products';
+
+const columns: Column<ProductSummary>[] = [
+  { key: 'name', header: 'Product', render: item => <Link className="font-semibold text-primary-600 hover:underline" to={productPath(item.id, item.project_ids[0])}>{item.name}</Link> },
+  { key: 'team', header: 'Team', render: item => item.team?.name ?? 'Not assigned' },
+  { key: 'project_ids', header: 'Delivery scopes', render: item => item.project_ids.length },
+  { key: 'lifecycle_status', header: 'Status', render: item => <span className="capitalize">{item.lifecycle_status ?? 'Saved'}</span> },
+];
 
 export default function ProductsList() {
   const [items, setItems] = useState<ProductSummary[]>([]);
@@ -29,19 +37,15 @@ export default function ProductsList() {
     <main className="product-workspace space-y-6">
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div><p className="product-eyebrow">Your workspace</p><h1>Products</h1><p className="product-muted mt-2">Your people, tools and delivery context, together.</p></div>
-        <Link className="rounded bg-primary-600 px-4 py-2 text-white" to="/products/new">Create product</Link>
+        <Link className="product-primary" to="/products/new">Create product</Link>
       </header>
-      {error && <div role="alert">Could not load products. <button className="underline" onClick={() => void load()}>Try again</button></div>}
-      {!loading && !error && items.length === 0 && <p>No products yet. Create your first product.</p>}
-      {items.length > 0 && <div className="overflow-x-auto rounded-xl border bg-white"><table className="w-full text-left text-sm">
-        <thead className="border-b bg-slate-50 text-xs text-slate-500"><tr><th className="p-4">Product</th><th className="p-4">Team</th><th className="p-4">Delivery scopes</th><th className="p-4">Status</th></tr></thead>
-        <tbody>{items.map(item => <tr key={item.id} className="border-b last:border-0">
-          <td className="p-4"><Link className="font-semibold text-blue-700 hover:underline" to={productPath(item.id, item.project_ids[0])}>{item.name}</Link></td>
-          <td className="p-4">{item.team?.name ?? 'Not assigned'}</td><td className="p-4">{item.project_ids.length}</td><td className="p-4 capitalize">{item.lifecycle_status ?? 'Saved'}</td>
-        </tr>)}</tbody>
-      </table></div>}
-      {loading && <p role="status">Loading products…</p>}
-      {cursor && !loading && <button className="underline" onClick={() => void load(cursor)}>Load more</button>}
+      <Card padding="none" className="overflow-hidden">
+        {error && <div role="alert" className="m-6">Could not load products. <button className="underline" onClick={() => void load()}>Try again</button></div>}
+        {!loading && !error && items.length === 0 && <p className="p-6 text-center text-gray-500">No products yet. Create your first product.</p>}
+        {items.length > 0 && <Table columns={columns} data={items} keyExtractor={item => item.id} />}
+        {loading && <p role="status" className="p-6 text-center text-gray-500">Loading products…</p>}
+        {cursor && !loading && <div className="border-t border-gray-200 p-4 text-center"><Button variant="outline" onClick={() => void load(cursor)}>Load more</Button></div>}
+      </Card>
     </main>
   );
 }
