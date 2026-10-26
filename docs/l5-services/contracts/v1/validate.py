@@ -25,6 +25,16 @@ def walk_refs(value, definitions):
             walk_refs(child, definitions)
 
 
+def references_in_scope(value, tenant_id, project_id):
+    if isinstance(value, dict):
+        if {"tenant_id", "project_id", "source_connection_id", "record_type", "record_id", "record_revision"} <= value.keys():
+            if (value["tenant_id"], value["project_id"]) != (tenant_id, project_id):
+                return False
+        return all(references_in_scope(child, tenant_id, project_id) for child in value.values())
+    if isinstance(value, list):
+        return all(references_in_scope(child, tenant_id, project_id) for child in value)
+    return True
+
 def main():
     for filename, expected in artifacts().items():
         assert (HOME / filename).read_text() == expected, f"Regenerate {filename}"
@@ -46,7 +56,7 @@ def main():
     names = [operation[0] for operation in OPERATIONS]
     assert len(names) == len(set(names))
     tools = json.loads((HOME / "mcp-tools.json").read_text())
-    assert {tool["x-http-operation"] for tool in tools} == set(names)
+    assert {tool["x-http-operation"] for tool in tools} == set(names) - {"launchNativeBrowser"}
     for tool in tools:
         assert re.fullmatch(r"[a-z][a-z0-9_]{0,63}___[a-z][a-z0-9_]{0,63}", tool["name"])
         Draft202012Validator.check_schema(tool["inputSchema"])

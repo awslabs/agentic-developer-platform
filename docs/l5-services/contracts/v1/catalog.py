@@ -39,13 +39,16 @@ def schemas():
     definitions["ETag"] = {"type": "string", "pattern": '^"[!#-~]+"$', "maxLength": 128}
     definitions["Visibility"] = enum("only_me", "product_team")
     definitions["Capability"] = enum("threat_model", "code_review")
+    definitions["DevopsCapability"] = enum("investigation", "release_readiness", "release_verification", "prevention")
+    definitions["SharedCapability"] = enum(*definitions["Capability"]["enum"], *definitions["DevopsCapability"]["enum"])
+    definitions["ServiceId"] = enum("security", "devops")
     definitions["MonitoringPolicy"] = obj({"poll_interval_seconds": {"type": "integer", "minimum": 60, "maximum": 900, "default": 600}, "poll_grace_seconds": {"type": "integer", "minimum": 60, "maximum": 900, "default": 300}, "stall_after_seconds": {"type": "integer", "minimum": 600, "maximum": 86400}}, optional=("poll_interval_seconds", "poll_grace_seconds", "stall_after_seconds"))
     definitions["EffectiveMonitoringPolicy"] = {**definitions["MonitoringPolicy"], "required": ["poll_interval_seconds", "poll_grace_seconds"]}
     definitions["RecordRef"] = obj({key: ref("Id") for key in ("tenant_id", "project_id", "source_connection_id", "record_type", "record_id")} | {"record_revision": ref("Revision")})
     definitions["Scope"] = obj({key: ref("Id") for key in ("tenant_id", "product_id", "project_id", "relationship_revision", "owner_id")} | {"visibility": ref("Visibility")})
     definitions["ArtifactRef"] = obj({"artifact_id": ref("Id"), "version": ref("Revision"), "sha256": ref("Hash"), "media_type": text(128), "bytes": {"type": "integer", "minimum": 0}})
     definitions["Limits"] = obj({"deadline_seconds": {"type": "integer", "minimum": 60, "maximum": 86400}, "max_provider_attempts": {"type": "integer", "minimum": 1, "maximum": 10}, "max_polls": {"type": "integer", "minimum": 1, "maximum": 2880}, "concurrency": {"type": "integer", "minimum": 1, "maximum": 10}, "max_cost": {"type": "string", "pattern": "^[0-9]+(\\.[0-9]{1,6})?$"}, "currency": enum("USD"), "policy_ref": ref("RecordRef")})
-    definitions["Trigger"] = obj({"trigger_id": ref("Id"), "kind": enum("manual", "pull_request", "document_revision", "schedule"), "enabled": {"type": "boolean"}, "capability": ref("Capability"), "binding_id": ref("Id"), "source_refs": array(ref("RecordRef")), "schedule": text(128), "debounce_seconds": {"type": "integer", "minimum": 0, "maximum": 300}}, optional=("schedule", "capability", "binding_id"))
+    definitions["Trigger"] = obj({"trigger_id": ref("Id"), "kind": enum("manual", "pull_request", "document_revision", "schedule"), "enabled": {"type": "boolean"}, "capability": ref("SharedCapability"), "binding_id": ref("Id"), "source_refs": array(ref("RecordRef")), "schedule": text(128), "debounce_seconds": {"type": "integer", "minimum": 0, "maximum": 300}}, optional=("schedule", "capability", "binding_id"))
     definitions["Trigger"]["dependentRequired"] = {"capability": ["binding_id"], "binding_id": ["capability"]}
     definitions["Trigger"]["allOf"] = [
         {"if": {"properties": {"enabled": {"const": True}}}, "then": {"required": ["capability", "binding_id"], "properties": {"source_refs": {"minItems": 1}}}},
@@ -60,14 +63,85 @@ def schemas():
         {"if": {"properties": {"field": {"const": field}}}, "then": {"properties": {"value": value}}}
         for field, value in override_types.items()
     ]
-    definitions["ConfigurationInput"] = obj({"profile_ref": ref("RecordRef"), "source_refs": array(ref("RecordRef")), "connection_ref": ref("RecordRef"), "region": text(64), "capabilities": {**array(ref("Capability"), 2), "minItems": 1, "uniqueItems": True}, "enabled": {"type": "boolean"}, "visibility": ref("Visibility"), "exclusions": array(text(1024)), "overrides": array(ref("Override")), "triggers": array(ref("Trigger"), 20), "limits": ref("Limits")})
+    definitions["DevopsEnvironment"] = obj({"environment_ref": ref("RecordRef"), "workload_kind": enum("eks", "aws_resource"),
+                                               "resource_refs": {**array(ref("RecordRef")), "minItems": 1},
+                                               "cluster_ref": ref("RecordRef"), "namespace": text(255)}, optional=("cluster_ref", "namespace"))
+    definitions["DevopsEnvironment"]["allOf"] = [
+        {"if": {"properties": {"workload_kind": {"const": "aws_resource"}}},
+         "then": {"not": {"anyOf": [{"required": ["cluster_ref"]}, {"required": ["namespace"]}]}}},
+    ]
+    definitions["DevopsAccount"] = obj({"connection_ref": ref("RecordRef"), "purpose": enum("source", "monitor"),
+                                          "resource_role_ref": ref("RecordRef"),
+                                          "environments": {**array(ref("DevopsEnvironment")), "minItems": 1}})
+    definitions["DevopsIntegration"] = obj({"kind": enum("github", "cloudwatch"), "connection_ref": ref("RecordRef"),
+                                              "access_mode": enum("read", "read_write"), "event_support": {"type": "boolean"},
+                                              "repository_refs": {**array(ref("RecordRef")), "minItems": 1},
+                                              "resource_refs": {**array(ref("RecordRef")), "minItems": 1},
+                                              "association_ref": ref("RecordRef")},
+                                             optional=("repository_refs", "resource_refs", "association_ref"))
+    definitions["DevopsIntegration"]["allOf"] = [
+        {"if": {"properties": {"kind": {"const": "github"}}},
+         "then": {"not": {"required": ["resource_refs"]}},
+         "else": {"not": {"required": ["repository_refs"]}}},
+    ]
+    definitions["DevopsTriggerPolicy"] = obj({"capability": ref("DevopsCapability"), "kind": enum("manual", "native_event", "schedule"),
+                                                "enabled": {"type": "boolean"}, "source_refs": array(ref("RecordRef"))})
+    definitions["DevopsKnowledgePolicy"] = obj({"source_refs": array(ref("RecordRef")), "visibility": ref("Visibility"),
+                                                  "publish_results": {"type": "boolean"}, "refresh": enum("manual", "on_change")})
+    definitions["DevopsSettings"] = obj({"hosting_connection_ref": ref("RecordRef"), "region": text(64),
+                                           "space_mode": enum("create", "adopt"), "existing_space_id": ref("Id"),
+                                           "accounts": array(ref("DevopsAccount")), "integrations": array(ref("DevopsIntegration")),
+                                           "access_policy_ref": ref("RecordRef"), "authentication_mode": enum("scoped_iam_federation"),
+                                           "permitted_native_actions": array(text(128)), "knowledge_policy": ref("DevopsKnowledgePolicy"),
+                                           "trigger_policies": array(ref("DevopsTriggerPolicy"), 20),
+                                           "prevention_enabled": {"type": "boolean"}, "retention_days": {"type": "integer", "minimum": 1, "maximum": 3650},
+                                           "browser_launch_policy": enum("disabled", "scoped_session")}, optional=("existing_space_id",))
+    definitions["DevopsSettings"]["allOf"] = [
+        {"if": {"properties": {"space_mode": {"const": "adopt"}}},
+         "then": {"required": ["existing_space_id"]}, "else": {"not": {"required": ["existing_space_id"]}}},
+    ]
+    definitions["DevopsReadinessKey"] = enum(*definitions["DevopsCapability"]["enum"], "native_ui", "knowledge")
+    definitions["ReadinessReason"] = enum(*("needs_" + field for field in (
+        "space", "membership", "qualified_session", "account", "resources", "telemetry",
+        "cluster_ref", "namespace", "network_access", "repository", "base_revision", "head_revision",
+        "native_eligibility", "source_deployment_link", "isolated_target", "credential_ref",
+        "scenarios", "verified_schedule", "explicit_enablement", "entitled_sources",
+        "publication_policy", "retrieval_evidence")), "unsupported_connector", "provider_unqualified", "stale_readback")
+    definitions["CapabilityReadiness"] = obj({"capability": ref("DevopsReadinessKey"),
+                                                "state": enum("ready", "needs_input", "verifying", "blocked", "degraded"),
+                                                "reason_codes": array(ref("ReadinessReason")), "configuration_revision": ref("Version"),
+                                                "binding_generation": ref("Version"), "observed_at": ref("Instant"),
+                                                "valid_until": ref("Instant")}, optional=("valid_until",))
+    definitions["CapabilityReadiness"]["allOf"] = [
+        {"if": {"properties": {"state": {"const": "ready"}}},
+         "then": {"required": ["valid_until"], "properties": {"reason_codes": {"maxItems": 0}}}},
+        {"if": {"properties": {"state": {"enum": ["needs_input", "blocked", "degraded"]}}},
+         "then": {"properties": {"reason_codes": {"minItems": 1}}}},
+    ]
+    definitions["ConfigurationInput"] = obj({"profile_ref": ref("RecordRef"), "source_refs": array(ref("RecordRef")), "connection_ref": ref("RecordRef"), "region": text(64), "capabilities": {**array(ref("SharedCapability"), 2), "minItems": 1, "uniqueItems": True}, "enabled": {"type": "boolean"}, "visibility": ref("Visibility"), "exclusions": array(text(1024)), "overrides": array(ref("Override")), "triggers": array(ref("Trigger"), 20), "limits": ref("Limits")})
     definitions["ConfigurationInput"]["properties"].update({"purpose": text(10000), "classification": enum("public", "internal", "confidential", "restricted")})
     definitions["ConfigurationInput"]["properties"]["monitoring"] = ref("MonitoringPolicy")
+    definitions["ConfigurationInput"]["properties"].update({"service_id": ref("ServiceId"), "devops": ref("DevopsSettings")})
     definitions["ConfigurationInput"]["required"] = [field for field in definitions["ConfigurationInput"]["required"] if field not in {"connection_ref", "region", "limits"}]
+    definitions["ConfigurationInput"]["properties"]["capabilities"]["maxItems"] = 4
+    definitions["ConfigurationInput"]["allOf"] = [
+        {"if": {"required": ["service_id"], "properties": {"service_id": {"const": "devops"}}},
+         "then": {"required": ["devops"], "properties": {"capabilities": {"items": ref("DevopsCapability")},
+                                                       "triggers": {"items": {"properties": {"capability": ref("DevopsCapability")}}}}},
+         "else": {"not": {"required": ["devops"]},
+                  "properties": {"capabilities": {"items": ref("Capability")},
+                                 "triggers": {"items": {"properties": {"capability": ref("Capability")}}}}}},
+    ]
     definitions["Configuration"] = obj({"configuration_id": ref("Id"), "revision": ref("Version"), "scope": ref("Scope"), "state": enum("draft", "needs_input", "ready", "disabled"), "settings": ref("ConfigurationInput"), "inherited_fields": array(text(255)), "gaps": array(text(255)), "handoff_state": enum("pending", "linked", "conflict", "unavailable"), "hash": ref("Hash")})
     definitions["RefreshInput"] = obj({"profile_ref": ref("RecordRef")})
     definitions["Check"] = obj({"ready": {"type": "boolean"}, "gaps": array(text(255)), "provider_contacted": {"const": False}})
-    definitions["Options"] = obj({"connections": array(ref("RecordRef")), "sources": array(ref("RecordRef")), "regions": array(text(64)), "capabilities": array(ref("Capability"), 2), "unavailable_reasons": array(text(255))})
+    definitions["Options"] = obj({"connections": array(ref("RecordRef")), "sources": array(ref("RecordRef")), "regions": array(text(64)), "capabilities": array(ref("SharedCapability"), 4), "unavailable_reasons": array(text(255))})
+    definitions["Options"]["properties"]["service_id"] = ref("ServiceId")
+    definitions["Options"]["allOf"] = [
+        {"if": {"required": ["service_id"], "properties": {"service_id": {"const": "devops"}}},
+         "then": {"properties": {"capabilities": {"items": ref("DevopsCapability")}}},
+         "else": {"properties": {"capabilities": {"items": ref("Capability"), "maxItems": 2}}}},
+    ]
     definitions["BindingAction"] = enum("create", "link", "check", "update", "suspend", "resume", "unlink", "cleanup")
     definitions["BindingInput"] = obj({"action": ref("BindingAction"), "configuration_revision": ref("Version"), "binding_id": ref("Id"), "native_resource_ref": ref("RecordRef"), "owned_cleanup_confirmed": {"const": True}}, optional=("binding_id", "native_resource_ref", "owned_cleanup_confirmed"))
     definitions["BindingInput"]["allOf"] = [
@@ -76,7 +150,27 @@ def schemas():
         {"if": {"properties": {"action": {"const": "cleanup"}}}, "then": {"required": ["owned_cleanup_confirmed"]}},
     ]
     definitions["Binding"] = obj({"binding_id": ref("Id"), "scope": ref("Scope"), "configuration_id": ref("Id"), "revision": ref("Version"), "generation": ref("Version"), "state": enum("unconfigured", "checking", "provisioning", "ready", "blocked", "outcome_unknown", "suspended", "unlinking", "unlinked", "cleanup_pending", "cleaned", "cleanup_failed"), "ownership": enum("adp_created", "customer_linked"), "native_resource_ref": ref("RecordRef"), "connection_ref": ref("RecordRef"), "gaps": array(text(255))}, optional=("native_resource_ref",))
+    definitions["Configuration"]["properties"]["service_id"] = ref("ServiceId")
+    definitions["Binding"]["properties"].update({"service_id": ref("ServiceId"), "readiness": array(ref("CapabilityReadiness"))})
+    definitions["DevopsAsset"] = obj({"asset_id": ref("Id"), "binding_id": ref("Id"), "scope": ref("Scope"),
+                                       "ownership": enum("adp_created", "adopted", "shared"),
+                                       "state": enum("active", "suspended", "retained", "removed", "outcome_unknown"),
+                                       "native_resource_ref": ref("RecordRef"), "ownership_receipt": ref("ArtifactRef")},
+                                      optional=("ownership_receipt",))
+    definitions["DevopsAsset"]["allOf"] = [
+        {"if": {"properties": {"state": {"const": "removed"}}},
+         "then": {"properties": {"ownership": {"const": "adp_created"}}, "required": ["ownership_receipt"]}},
+    ]
+    definitions["Binding"]["properties"]["assets"] = array(ref("DevopsAsset"))
     definitions["Operation"] = obj({"operation_id": ref("Id"), "action": ref("BindingAction"), "state": enum("accepted", "running", "waiting", "succeeded", "blocked", "failed", "outcome_unknown"), "binding_id": ref("Id"), "revision": ref("Version"), "gaps": array(text(255))}, optional=("binding_id",))
+    definitions["Operation"]["properties"].update({"service_id": ref("ServiceId"), "readback_ref": ref("RecordRef")})
+    definitions["Operation"]["allOf"] = [
+        {"if": {"required": ["service_id"], "properties": {"service_id": {"const": "devops"},
+                                                        "state": {"const": "succeeded"}}},
+         "then": {"required": ["readback_ref"]}},
+        {"if": {"properties": {"state": {"const": "outcome_unknown"}}},
+         "then": {"not": {"required": ["readback_ref"]}}},
+    ]
     definitions["SetupAuthorization"] = obj({"actor_id": ref("Id"), "delegation_id": ref("Id"), "delegation_revision": ref("Version"), "authorized_at": ref("Instant")})
     definitions["SetupIntent"] = obj({"operation_id": ref("Id"), "scope": ref("Scope"), "configuration_id": ref("Id"), "request": ref("BindingInput"), "binding_generation": ref("Version"), "authorization": ref("SetupAuthorization"), "owned_resource_receipt": ref("ArtifactRef"), "intent_hash": ref("Hash")}, optional=("binding_generation", "owned_resource_receipt"))
     definitions["SetupIntent"]["allOf"] = [
@@ -86,12 +180,39 @@ def schemas():
     definitions["WorkerAttempt"] = obj({"attempt_id": ref("Id"), "lease_fence": ref("Version"), "generation": ref("Version"), "deadline_at": ref("Instant")})
     definitions["DocumentSourceRef"] = obj({**definitions["RecordRef"]["properties"], "record_type": {"const": "document"}})
     definitions["RepositorySourceRef"] = obj({**definitions["RecordRef"]["properties"], "record_type": {"const": "repository_commit"}})
-    definitions["RunInput"] = obj({"configuration_revision": ref("Version"), "binding_id": ref("Id"), "capability": ref("Capability"), "sources": {**array(ref("RecordRef")), "minItems": 1}, "pr_base": ref("Revision"), "pr_head": ref("Revision"), "parent_task_ref": ref("RecordRef")}, optional=("pr_base", "pr_head", "parent_task_ref"))
+    definitions["DevopsInvestigationInput"] = obj({"kind": {"const": "investigation"},
+                                                    "resource_refs": {**array(ref("RecordRef")), "minItems": 1},
+                                                    "telemetry_refs": array(ref("RecordRef")), "question": text(4000)})
+    definitions["DevopsReadinessInput"] = obj({"kind": {"const": "release_readiness"},
+                                                "repository_ref": ref("RecordRef"), "base_revision": ref("Revision"),
+                                                "head_revision": ref("Revision"), "eligibility_ref": ref("RecordRef")},
+                                               optional=("eligibility_ref",))
+    definitions["DevopsVerificationInput"] = obj({"kind": {"const": "release_verification"},
+                                                   "source_ref": ref("RecordRef"), "deployment_ref": ref("RecordRef"),
+                                                   "target_ref": ref("RecordRef"), "credential_ref": ref("RecordRef"),
+                                                   "scenarios": {**array(ref("ArtifactRef")), "minItems": 1}})
+    definitions["DevopsRunOptions"] = {"oneOf": [ref(name) for name in
+                                             ("DevopsInvestigationInput", "DevopsReadinessInput", "DevopsVerificationInput")]}
+    definitions["RunInput"] = obj({"configuration_revision": ref("Version"), "binding_id": ref("Id"), "capability": ref("SharedCapability"), "sources": {**array(ref("RecordRef")), "minItems": 1}, "pr_base": ref("Revision"), "pr_head": ref("Revision"), "parent_task_ref": ref("RecordRef")}, optional=("pr_base", "pr_head", "parent_task_ref"))
+    definitions["RunInput"]["properties"].update({"service_id": ref("ServiceId"), "devops_input": ref("DevopsRunOptions")})
+    definitions["RunInput"]["required"].remove("sources")
     definitions["RunInput"]["dependentRequired"] = {"pr_base": ["pr_head"], "pr_head": ["pr_base"]}
     definitions["RunInput"]["allOf"] = [
+        {"if": {"required": ["service_id"], "properties": {"service_id": {"const": "devops"}}},
+         "then": {"required": ["devops_input"],
+                  "properties": {"capability": {"enum": ["investigation", "release_readiness", "release_verification"]}},
+                  "not": {"anyOf": [{"required": ["pr_base"]}, {"required": ["pr_head"]}]}},
+         "else": {"required": ["sources"], "not": {"required": ["devops_input"]},
+                  "properties": {"capability": ref("Capability"), "sources": {"minItems": 1}}}},
         {"if": {"properties": {"capability": {"const": "threat_model"}}},
          "then": {"properties": {"sources": {"items": ref("DocumentSourceRef")}}, "not": {"anyOf": [{"required": ["pr_base"]}, {"required": ["pr_head"]}]}},
-         "else": {"properties": {"sources": {"items": ref("RepositorySourceRef")}}}},
+         "else": {"if": {"properties": {"capability": {"const": "code_review"}}},
+                  "then": {"properties": {"sources": {"items": ref("RepositorySourceRef")}}}}},
+        *({"if": {"properties": {"capability": {"const": capability}}},
+           "then": {"properties": {"devops_input": ref(input_name)}}}
+          for capability, input_name in (("investigation", "DevopsInvestigationInput"),
+                                         ("release_readiness", "DevopsReadinessInput"),
+                                         ("release_verification", "DevopsVerificationInput"))),
     ]
     definitions["Admission"] = obj({"scope": ref("Scope"), "profile_ref": ref("RecordRef"), "connection_ref": ref("RecordRef"), "delegation_id": ref("Id"), "delegation_version": ref("Version"), "binding_generation": ref("Version"), "actor_id": ref("Id"), "configuration_hash": ref("Hash"), "adapter_revision": ref("Revision"), "limits": ref("Limits"), "visibility": ref("Visibility"), "classification": enum("public", "internal", "confidential", "restricted"), "event_id": ref("Id"), "causal_origin": ref("Id"), "admitted_at": ref("Instant"), "expires_at": ref("Instant"), "exclusions": array(text(1024))}, optional=("event_id",))
     definitions["Admission"]["properties"]["monitoring_policy"] = ref("EffectiveMonitoringPolicy")
@@ -101,10 +222,20 @@ def schemas():
     definitions["SourceSnapshot"] = obj({"snapshot_id": ref("Id"), "source_ref": ref("RecordRef"), "content": ref("ArtifactRef"), "file_manifest": ref("ArtifactRef"), "file_count": {"type": "integer", "minimum": 1, "maximum": 100000}, "exclusions": array(text(1024)), "expires_at": ref("Instant")})
     definitions["SourceFileManifest"] = obj({"source_ref": ref("RecordRef"), "files": {**array(ref("FileEntry"), 100000), "minItems": 1}, "exclusions": array(text(1024))})
     definitions["SourceReadRequest"] = obj({"delegation_id": ref("Id"), "delegation_revision": ref("Version"), "operation_id": ref("Id"), "attempt_id": ref("Id"), "lease_fence": ref("Version")})
-    definitions["Admission"]["properties"]["source_snapshots"] = {**array(ref("SourceSnapshot")), "minItems": 1}
+    definitions["Admission"]["properties"].update({"source_snapshots": array(ref("SourceSnapshot")),
+                                                     "service_id": ref("ServiceId")})
     definitions["Admission"]["required"].append("source_snapshots")
+    definitions["Admission"]["allOf"] = [
+        {"if": {"required": ["service_id"], "properties": {"service_id": {"const": "devops"}}},
+         "else": {"properties": {"source_snapshots": {"minItems": 1}}}},
+    ]
     definitions["Manifest"] = obj({"schema_version": {"const": "1.0"}, "scope": ref("Scope"), "run_id": ref("Id"), "configuration_revision": ref("Version"), "configuration_hash": ref("Hash"), "binding_generation": ref("Version"), "profile_ref": ref("RecordRef"), "sources": array(ref("RecordRef")), "files": array(ref("FileEntry"), 100000), "archive": ref("ArtifactRef"), "coverage_mode": enum("documents", "full_snapshot", "selected_files"), "exclusions": array(text(1024)), "materializer_revision": ref("Revision"), "adapter_revision": ref("Revision"), "sealed_at": ref("Instant")})
     definitions["Run"] = obj({"run_id": ref("Id"), "scope": ref("Scope"), "revision": ref("Version"), "input": ref("RunInput"), "state": enum("admitted", "materializing", "queued", "submitting", "running", "collecting", "succeeded", "partial", "failed", "cancel_requested", "cancelled", "outcome_unknown", "expired", "blocked"), "provider_state": enum("not_started", "running", "stopped", "completed", "failed", "unknown"), "manifest_ref": ref("ArtifactRef"), "native_job_ref": ref("RecordRef"), "deadline_at": ref("Instant"), "publication_id": ref("Id"), "retry_of": ref("Id")}, optional=("manifest_ref", "native_job_ref", "publication_id", "retry_of"))
+    definitions["Run"]["properties"].update({"service_id": ref("ServiceId"),
+                                                 "origin": enum("adp_submitted", "native"),
+                                                 "native_event_ref": ref("RecordRef"),
+                                                 "provider_readback_ref": ref("ArtifactRef"),
+                                                 "attribution": enum("observed", "unverified")})
     definitions["MonitoringError"] = obj({"code": text(128), "message": text(1000)}, optional=("code", "message"))
     definitions["MonitoringError"]["anyOf"] = [{"required": ["code"]}, {"required": ["message"]}]
     definitions["PhaseObservation"] = obj({"name": text(128), "native_status": text(128), "provider_updated_at": ref("Instant")}, optional=("native_status", "provider_updated_at"))
@@ -114,7 +245,30 @@ def schemas():
     definitions["Run"]["properties"]["monitoring"] = ref("RunMonitoring")
     definitions["RunMonitoring"]["properties"]["progress_baseline_at"] = ref("Instant")
     definitions["Run"]["properties"]["admission"] = ref("Admission")
-    definitions["Run"]["required"].append("admission")
+    definitions["Run"]["required"].remove("input")
+    definitions["Run"]["allOf"] = [
+        {"if": {"required": ["origin"], "properties": {"origin": {"const": "native"}}},
+         "then": {"required": ["service_id", "native_event_ref", "attribution"],
+                  "properties": {"service_id": {"const": "devops"},
+                                 "state": {"enum": ["running", "collecting", "succeeded", "partial", "failed",
+                                                     "outcome_unknown", "expired", "blocked", "cancel_requested", "cancelled"]}},
+                  "not": {"anyOf": [{"required": ["admission"]}, {"required": ["manifest_ref"]}]}},
+         "else": {"required": ["input", "admission"], "not": {"required": ["native_event_ref"]}}},
+        {"if": {"required": ["service_id"], "properties": {"service_id": {"const": "devops"}}},
+         "then": {"properties": {"input": {"required": ["service_id"],
+                                           "properties": {"service_id": {"const": "devops"}}},
+                                  "admission": {"required": ["service_id"],
+                                                "properties": {"service_id": {"const": "devops"}}}}}},
+        {"if": {"required": ["origin"], "properties": {"origin": {"const": "native"},
+                                                     "state": {"const": "succeeded"}}},
+         "then": {"required": ["provider_readback_ref"], "properties": {"provider_state": {"const": "completed"}}}},
+        {"if": {"required": ["origin"], "properties": {"origin": {"const": "native"},
+                                                     "state": {"const": "failed"}}},
+         "then": {"required": ["provider_readback_ref"], "properties": {"provider_state": {"const": "failed"}}}},
+        {"if": {"properties": {"state": {"const": "outcome_unknown"}}},
+         "then": {"properties": {"provider_state": {"enum": ["unknown", "running"]}},
+                  "not": {"required": ["provider_readback_ref"]}}},
+    ]
     definitions["Manifest"]["properties"]["admission_hash"] = ref("Hash")
     definitions["Manifest"]["required"].append("admission_hash")
     definitions["Manifest"]["properties"]["source_snapshot_ids"] = {**array(ref("Id")), "minItems": 1, "uniqueItems": True}
@@ -125,23 +279,71 @@ def schemas():
     definitions["Triage"] = obj({"finding_id": ref("Id"), "revision": ref("Version"), "actor_id": ref("Id"), "observed_at": ref("Instant"), "decision": ref("TriageInput")})
     definitions["Cost"] = obj({"kind": enum("unknown", "estimated", "observed"), "currency": enum("USD"), "amount": {"type": "string", "pattern": "^[0-9]+(\\.[0-9]{1,6})?$"}, "evidence_ref": ref("ArtifactRef")}, optional=("amount", "evidence_ref"))
     definitions["Cost"]["allOf"] = [{"if": {"properties": {"kind": {"const": "unknown"}}}, "then": {"not": {"required": ["amount"]}}, "else": {"required": ["amount"]}}]
-    definitions["Result"] = obj({"result_id": ref("Id"), "run_id": ref("Id"), "scope": ref("Scope"), "revision": ref("Version"), "manifest_ref": ref("ArtifactRef"), "native_job_ref": ref("RecordRef"), "observed_at": ref("Instant"), "coverage": enum("complete", "partial", "unknown"), "coverage_mode": enum("documents", "full_snapshot", "selected_files"), "findings_artifact": ref("ArtifactRef"), "finding_count": {"type": "integer", "minimum": 0}, "costs": array(ref("Cost"), 3), "publication_id": ref("Id")})
+    definitions["Result"] = obj({"result_id": ref("Id"), "run_id": ref("Id"), "scope": ref("Scope"), "revision": ref("Version"), "manifest_ref": ref("ArtifactRef"), "native_job_ref": ref("RecordRef"), "observed_at": ref("Instant"), "coverage": enum("complete", "partial", "unknown"), "coverage_mode": enum("documents", "full_snapshot", "selected_files", "native_observation"), "findings_artifact": ref("ArtifactRef"), "finding_count": {"type": "integer", "minimum": 0}, "costs": array(ref("Cost"), 3), "publication_id": ref("Id")})
+    definitions["Result"]["properties"].update({"service_id": ref("ServiceId"),
+                                                    "origin": enum("adp_submitted", "native"),
+                                                    "admission": ref("Admission"),
+                                                    "native_event_ref": ref("RecordRef"),
+                                                    "provider_outcome": enum("completed", "failed", "outcome_unknown"),
+                                                    "evidence_ref": ref("ArtifactRef")})
+    definitions["Result"]["required"] = [key for key in definitions["Result"]["required"]
+                                          if key not in {"manifest_ref", "findings_artifact", "finding_count", "publication_id"}]
+    definitions["Result"]["allOf"] = [
+        {"if": {"required": ["origin"], "properties": {"origin": {"const": "native"}}},
+         "then": {"required": ["service_id", "native_event_ref", "provider_outcome"],
+                  "properties": {"service_id": {"const": "devops"}},
+                  "not": {"anyOf": [{"required": ["manifest_ref"]}, {"required": ["admission"]}]}},
+         "else": {"required": ["findings_artifact", "finding_count", "publication_id"],
+                  "not": {"required": ["native_event_ref"]},
+                  "if": {"required": ["service_id"], "properties": {"service_id": {"const": "devops"}}},
+                  "then": {"required": ["admission", "provider_outcome"],
+                           "properties": {"admission": {"required": ["service_id"],
+                                                        "properties": {"service_id": {"const": "devops"}}}},
+                           "if": {"properties": {"admission": {"properties": {"source_snapshots": {"minItems": 1}}}}},
+                           "then": {"required": ["manifest_ref"]}},
+                  "else": {"required": ["manifest_ref"], "not": {"required": ["admission"]}}}},
+        {"if": {"properties": {"provider_outcome": {"enum": ["failed", "outcome_unknown"]}},
+                "required": ["provider_outcome"]},
+         "then": {"properties": {"coverage": {"enum": ["partial", "unknown"]}}}},
+        {"if": {"properties": {"provider_outcome": {"const": "completed"}},
+                "required": ["provider_outcome"]},
+         "then": {"required": ["evidence_ref"]}},
+        {"if": {"properties": {"provider_outcome": {"const": "outcome_unknown"}},
+                "required": ["provider_outcome"]},
+         "then": {"properties": {"coverage": {"const": "unknown"}},
+                  "not": {"anyOf": [{"required": ["findings_artifact"]}, {"required": ["publication_id"]}]}}},
+    ]
     definitions["Publication"] = obj({"publication_id": ref("Id"), "result_id": ref("Id"), "state": enum("pending", "publishing", "published", "retry_wait", "unavailable", "invalidated"), "contribution_hash": ref("Hash"), "receipt_id": ref("Id"), "consumer_revision": ref("Revision"), "invalidation_watermark": {"type": "integer", "minimum": 0}}, optional=("receipt_id", "consumer_revision"))
     definitions["Publication"]["allOf"] = [{"if": {"properties": {"state": {"const": "published"}}}, "then": {"required": ["receipt_id", "consumer_revision"]}}]
     definitions["Contribution"] = obj({"schema_version": {"const": "1.0"}, "contribution_id": ref("Id"), "scope": ref("Scope"), "result_ref": ref("RecordRef"), "run_id": ref("Id"), "native_job_ref": ref("RecordRef"), "manifest_ref": ref("ArtifactRef"), "source_refs": array(ref("RecordRef")), "classification": enum("public", "internal", "confidential", "restricted"), "validation": enum("candidate", "supported", "contradicted", "unverified"), "observed_at": ref("Instant"), "causal_origin": ref("Id"), "evidence": array(ref("ArtifactRef")), "invalidation_watermark": {"type": "integer", "minimum": 0}})
     definitions["ComparisonInput"] = obj({"baseline_result_id": ref("Id"), "candidate_result_id": ref("Id")})
     definitions["Comparison"] = obj({"comparability": enum("comparable", "partial", "incomparable"), "reasons": array(text(1000)), "artifact_ref": ref("ArtifactRef")}, optional=("artifact_ref",))
+    definitions["DevopsEvent"] = obj({"event_id": ref("Id"), "scope": ref("Scope"), "binding_id": ref("Id"),
+                                       "origin": {"const": "native_event"}, "native_event_ref": ref("RecordRef"),
+                                       "received_at": ref("Instant"),
+                                       "state": enum("received", "processing", "reconciled", "unavailable"),
+                                       "result_ref": ref("RecordRef")}, optional=("result_ref",))
+    definitions["DevopsEventList"] = obj({"items": array(ref("DevopsEvent")), "next_cursor": text(2048)},
+                                           optional=("next_cursor",))
+    definitions["BrowserLaunchInput"] = obj({"configuration_revision": ref("Version")})
+    definitions["BrowserLaunch"] = obj({"binding_id": ref("Id"), "launch_url": {**text(2048), "format": "uri", "pattern": "^https://"},
+                                         "expires_at": ref("Instant")})
     definitions["Error"] = obj({"code": text(128), "message": text(1000), "retryable": {"type": "boolean"}, "request_id": ref("Id"), "operation_ref": ref("Id")}, optional=("operation_ref",))
     definitions["McpError"] = obj({"http_status": {"type": "integer", "minimum": 400, "maximum": 599}, "error": ref("Error")})
     definitions["ArtifactAccess"] = obj({"artifact": ref("ArtifactRef"), "download_path": {**text(1024), "pattern": "^/v1/"}, "expires_at": ref("Instant")})
     definitions["ProviderIdentity"] = obj({"account_id": {"type": "string", "pattern": "^[0-9]{12}$"}, "role_arn": {**text(2048), "pattern": "^arn:aws:iam::[0-9]{12}:role/"}, "region": text(64), "verified_at": ref("Instant")})
     definitions["Binding"]["properties"]["provider_identity"] = ref("ProviderIdentity")
-    definitions["Service"] = obj({"service_id": ref("Id"), "availability": enum("available", "unavailable"), "capabilities": array(ref("Capability"), 2), "contract_version": {"const": "1.0"}, "reason": text(1000)}, optional=("reason",))
+    definitions["Service"] = obj({"service_id": ref("ServiceId"), "availability": enum("available", "unavailable"), "capabilities": array(ref("SharedCapability"), 4), "contract_version": {"const": "1.0"}, "reason": text(1000)}, optional=("reason",))
+    definitions["Service"]["allOf"] = [
+        {"if": {"properties": {"service_id": {"const": "devops"}}},
+         "then": {"properties": {"capabilities": {"items": ref("DevopsCapability")}}},
+         "else": {"properties": {"capabilities": {"items": ref("Capability")}}}},
+    ]
     definitions["ServiceList"] = obj({"items": array(ref("Service"))})
     definitions["AdapterOutcome"] = obj({"state": enum("accepted", "definitive_failure", "outcome_unknown", "pending", "completed", "cancelled", "unsupported"), "native_refs": array(ref("RecordRef")), "complete_pages": {"type": "boolean"}, "next_poll_at": ref("Instant"), "gaps": array(text(255)), "artifacts": array(ref("ArtifactRef"))}, optional=("next_poll_at",))
     definitions["AdapterOutcome"]["properties"]["observation"] = ref("ProviderObservation")
     definitions["CredentialSessionRequest"] = obj({"delegation_id": ref("Id"), "delegation_revision": ref("Version"), "operation_id": ref("Id"), "attempt_id": ref("Id"), "connection_ref": ref("RecordRef")})
-    definitions["Delegation"] = obj({"delegation_id": ref("Id"), "revision": ref("Version"), "scope": ref("Scope"), "registered_service_id": ref("Id"), "credential_id": ref("Id"), "operations": array(text(128)), "sources": array(ref("RecordRef")), "capabilities": array(ref("Capability"), 2), "expires_at": ref("Instant"), "revoked_at": ref("Instant")}, optional=("revoked_at",))
+    definitions["Delegation"] = obj({"delegation_id": ref("Id"), "revision": ref("Version"), "scope": ref("Scope"), "registered_service_id": ref("Id"), "credential_id": ref("Id"), "operations": array(text(128)), "sources": array(ref("RecordRef")), "capabilities": array(ref("SharedCapability"), 4), "expires_at": ref("Instant"), "revoked_at": ref("Instant")}, optional=("revoked_at",))
     definitions["CredentialSession"] = obj({"access_key_id": text(255), "secret_access_key": text(4096), "session_token": text(16384), "expires_at": ref("Instant"), "provider_identity": ref("ProviderIdentity"), "delegation_revision": ref("Version"), "operation_id": ref("Id"), "attempt_id": ref("Id")})
     definitions["ContextReceipt"] = obj({"receipt_id": ref("Id"), "contribution_id": ref("Id"), "admitted_schema": ref("Revision"), "consumer_revision": ref("Revision"), "record_refs": array(ref("RecordRef"))})
     definitions["ContextInvalidation"] = obj({"source_refs": array(ref("RecordRef")), "invalidation_watermark": {"type": "integer", "minimum": 0}, "reason": text(1000)})
@@ -165,6 +367,8 @@ OPERATIONS = [
     ("checkConfiguration", "post", "/configuration/check", None, "Check", "read", "check", "Check configuration only"),
     ("listBindings", "get", "/bindings", None, "BindingList", "read", "binding list", "Bindings"),
     ("getBinding", "get", "/bindings/{binding_id}", None, "Binding", "read", "binding show", "Binding detail"),
+    ("launchNativeBrowser", "post", "/bindings/{binding_id}/browser-launch", "BrowserLaunchInput", "BrowserLaunch", "launch", "-", "Launch scoped native browser session (UI only)"),
+    ("listBindingEvents", "get", "/bindings/{binding_id}/events", None, "DevopsEventList", "read", "binding events", "Native event receipts and reconciliation"),
     ("startBindingOperation", "post", "/binding-operations", "BindingInput", "Operation", "binding", "binding create|link|check|update|suspend|resume|unlink|cleanup", "Create / link / verify / update / suspend / resume / unlink / owned cleanup"),
     ("getBindingOperation", "get", "/binding-operations/{operation_id}", None, "Operation", "read", "binding status", "Setup progress and uncertain outcome"),
     ("reconcileBindingOperation", "post", "/binding-operations/{operation_id}/reconcile", "Reason", "Operation", "mutate", "binding reconcile", "Reconcile original setup without another create"),
@@ -230,7 +434,7 @@ def artifacts():
         for code in (401, 403, 404, 409, 410, 412, 422, 429, 503):
             operation["responses"][str(code)] = {"description": "See architecture error contract", "content": {"application/json": {"schema": {"$ref": "./schemas.json#/$defs/Error"}}}}
         paths.setdefault(path, {})[method] = operation
-        tool_name = "l5___" + re.sub(r"(?<!^)(?=[A-Z])", "_", name).lower()
+        tool_name = "-" if effect == "launch" else "l5___" + re.sub(r"(?<!^)(?=[A-Z])", "_", name).lower()
         arguments = {("assessment_ref" if parameter["name"] == "run_id" else parameter["name"]): parameter["schema"] for parameter in parameters if parameter["in"] == "path"}
         optional = []
         if request:
@@ -249,7 +453,8 @@ def artifacts():
             optional.extend(["limit", "cursor"])
         input_schema = with_definitions(obj(arguments, optional), schema["$defs"])
         output_schema = with_definitions(obj({"data": ref(response), "http_status": {"const": int(status)}, "etag": ref("ETag")}, optional=() if response in {"Configuration", "Binding", "Triage", "TriageList"} else ("etag",)), schema["$defs"])
-        tools.append({"name": tool_name, "description": ui, "inputSchema": input_schema, "outputSchema": output_schema, "annotations": {"readOnlyHint": effect == "read", "destructiveHint": name in {"startBindingOperation", "cancelRun"}}, "x-http-operation": name})
+        if effect != "launch":
+            tools.append({"name": tool_name, "description": ui, "inputSchema": input_schema, "outputSchema": output_schema, "annotations": {"readOnlyHint": effect == "read", "destructiveHint": name in {"startBindingOperation", "cancelRun"}}, "x-http-operation": name})
         matrix.append([name, method.upper(), suffix or "../services", request or "-", "binary" if name == "downloadArtifact" else response, effect, ui, cli, tool_name])
     openapi = {"openapi": "3.1.0", "info": {"title": "Proposed ADP L5 API", "version": "1.0.0"}, "servers": [{"url": "https://api.example.org"}], "security": [{"platformAuth": []}], "components": {"securitySchemes": {"platformAuth": {"type": "http", "scheme": "bearer", "description": "Existing gateway identity middleware; verified internal IAM transport is separately enforced for service callers."}}}, "paths": paths}
     record = {"tenant_id": "example-team", "project_id": "project-example", "source_connection_id": "connection-example", "record_type": "repository_commit", "record_id": "repository-example", "record_revision": "a" * 40}
@@ -258,6 +463,8 @@ def artifacts():
         {"schema": "RecordRef", "valid": False, "value": record | {"record_revision": "latest"}},
         {"schema": "RunInput", "valid": True, "value": {"configuration_revision": 1, "binding_id": "binding-example", "capability": "code_review", "sources": [record]}},
         {"schema": "RunInput", "valid": False, "value": {"configuration_revision": 1, "binding_id": "binding-example", "capability": "pentest", "sources": [record]}},
+        {"schema": "RunInput", "valid": True, "value": {"configuration_revision": 1, "binding_id": "binding-example", "service_id": "devops", "capability": "investigation", "devops_input": {"kind": "investigation", "resource_refs": [record], "telemetry_refs": [], "question": "What changed?"}}},
+        {"schema": "RunInput", "valid": False, "value": {"configuration_revision": 1, "binding_id": "binding-example", "service_id": "devops", "capability": "prevention", "devops_input": {"kind": "investigation", "resource_refs": [record], "telemetry_refs": [], "question": "What changed?"}}},
         {"schema": "BindingInput", "valid": False, "value": {"action": "cleanup", "configuration_revision": 1, "binding_id": "binding-example"}},
         {"schema": "BindingInput", "valid": True, "value": {"action": "cleanup", "configuration_revision": 1, "binding_id": "binding-example", "owned_cleanup_confirmed": True}},
         {"schema": "Publication", "valid": False, "value": {"publication_id": "publication-example", "result_id": "result-example", "state": "published", "contribution_hash": "0" * 64, "invalidation_watermark": 0}},

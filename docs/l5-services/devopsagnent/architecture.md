@@ -92,6 +92,16 @@ artifact digests and records distinct configuration/native scope, results and
 cleanup. ADP may be an additional fixture; ADP-only evidence cannot pass EC-10.
 All other committed capabilities still require their mapped live qualification.
 
+The [offline portability fixtures](portable-fixtures.json) include two non-ADP
+Products, sibling projects within a Product, EKS and non-EKS workloads. They
+exercise input readiness only; the matrix's `blocked_live` status remains until
+native provider qualification. Readiness reason codes and checked configuration/
+binding revisions are returned per capability, not as one misleading global
+ready flag. Missing GitHub affects release readiness/verification, missing EKS
+fields affects EKS investigation only, and absent inputs never prevent saving a
+configuration. The authenticated Product/project and selected binding must be
+verified on every read/write; schema shape cannot prove that scope comparison.
+
 ## Evidence and remaining qualification
 
 | Evidence | Established | Still required / owner |
@@ -106,6 +116,12 @@ All other committed capabilities still require their mapped live qualification.
 An empty space, successful login, green schema check or uploaded archive is not
 operational readiness. A blocked committed capability keeps its live acceptance
 incomplete. Do not relabel unsupported capability output as success.
+
+The [DA01 capability and catalog qualification matrix](capability-matrix.md)
+records the source-backed status, per-capability prerequisites and concrete
+owners/enablement phases for all remaining unknowns. Module/Feature IDs remain
+unresolved pending authoritative registry verification before dependent dispatch;
+this does not block schema preparation and does not select a runtime Product.
 
 ## Ownership and topology
 
@@ -148,17 +164,21 @@ provider context cannot be isolated by hiding an ADP navigation link.
 Use the shared configuration, options, binding-operation, run, result, artifact
 and publication operation IDs in `../contracts/v1/operations.tsv`. DA01 extends
 the versioned schemas and generated API/CLI/MCP mapping; consumers do not invent
-parallel `devops` CRUD routes. DA08 adds a narrowly scoped browser-launch operation
-under the same service/binding boundary, without exposing session URLs through
-MCP or ordinary logs. DA13 adds typed prevention policy/status controls where the
+parallel `devops` CRUD routes. DA01 freezes `launchNativeBrowser` under the same service/binding boundary;
+DA08 implements it after identity qualification. The short-lived launch URL
+is returned only to the authorized first-party UI, never to CLI/MCP or ordinary logs.
+`listBindingEvents` provides scoped native-event receipts separately from ADP
+run history. DA13 adds typed prevention policy/status controls where the
 shared trigger representation cannot express native managed schedules.
 
 The DevOps configuration contains:
 
 - `profile_ref`, inherited values, typed explicit overrides and selected source
   references; Profile revision plus binding generation establish provenance.
-- `binding_id`, `hosting_connection_ref`, `region`, `space_mode` (`create` or
-  `adopt`), and explicit `existing_space_id` for adoption; native IDs are verified.
+- `hosting_connection_ref`, `region`, `space_mode` (`create` or `adopt`),
+  and explicit `existing_space_id` for adoption; native IDs are verified.
+  `binding_id` selects one of several bindings **at operation time**, not a
+  platform default or a single binding baked into reusable configuration.
 - `accounts[]` with monitor/source purpose, resource role and selected environment
   refs; workload kind and resource/Region boundaries; EKS cluster/namespace only
   where applicable. Non-EKS configuration must not require Kubernetes fields.
@@ -221,6 +241,23 @@ or records ongoing work, invalidates contributions, and removes only resources
 covered by verified ownership and the accepted cleanup policy. Preserve adopted
 spaces and external credentials by default.
 
+### Contract transition owners
+
+`configuration_api` saves settings without provider effects; `setup_worker`
+persists the intent, verifies the provider response and reconciles the original
+operation on uncertainty. `lifecycle_api` retains adopted/shared assets and only
+removes ADP-created assets with verified ownership receipts. `native_event_ingress`
+persists a scoped, deduplicated native receipt; `monitoring_worker` obtains native
+readback and may import a `Run` with `origin=native` and no ADP admission or
+manifest. It never submits another provider job for this receipt. `publication_worker`
+retries Context publication independently of setup and native execution.
+
+An uncertain setup operation has no success readback; a native timeout preserves
+`outcome_unknown` and unknown cost instead of inventing completion. Native
+terminal outcomes require provider readback, with an evidence reference for a
+completed result. The [offline lifecycle fixtures](../contracts/v1/lifecycle-fixtures.json)
+exercise these boundaries; they do not qualify a live connector.
+
 ## Human access
 
 DA08 productionizes the demonstrated IAM federation route behind a current
@@ -246,6 +283,13 @@ the verified tenant/Product/binding, source-event identity, capability and pinne
 configuration. Deduplicate retries and reject forged or stale bindings before
 any provider effect. Retain the distinction between one recurring policy and its
 individual executions.
+
+Submitted DevOps results preserve the run's pinned admission and identify the
+provider outcome; completed outcomes require provider evidence. AWS-only work
+with no Product source snapshots can return a result without a Product archive
+manifest. Source-backed DevOps work retains its manifest requirement, as does
+Security. Result collection must verify scope and admission equality with the
+stored run; schema validation alone cannot establish that association.
 
 DA10 maps provider events and readback into shared run/attempt/result records.
 Use documented EventBridge investigation/mitigation lifecycle events where

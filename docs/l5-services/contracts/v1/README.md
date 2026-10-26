@@ -67,3 +67,35 @@ Compatible additions use optional fields only; breaking field/state/operation
 changes require a new contract version and explicit consumer compatibility tests.
 This unshipped v1 proposal can be corrected before acceptance; these required-field
 changes supersede its earlier review draft, not a deployed v1 consumer contract.
+
+## DevOps extension (DA01)
+
+`service_id: devops` selects typed DevOps settings and run inputs; omitted
+`service_id` preserves existing Security payloads. Admitted AWS-only DevOps
+investigations may have zero Product source snapshots; Security admission still
+requires at least one pinned Product source. Scope, selected resources, limits and
+configuration remain pinned in the DevOps admission without inventing an archive. A DevOps run admits only
+investigation, release readiness or release verification. Native prevention and
+native events are not fabricated as ADP-submitted runs. `DevopsEventList` exposes
+scoped event readback independently of run history, while binding readback carries
+per-capability freshness/reason observations. The same versioned operation IDs
+serve both services; unsupported capabilities, modes and extra fields fail
+schema validation. The `launchNativeBrowser` operation returns a short-lived
+browser URL exclusively to the authorized first-party UI: CLI and MCP mapping
+are explicitly `-`, never a session URL.
+
+Enabled shared triggers accept the selected service's capabilities, and DevOps
+options can list all four supported capabilities; Security options retain their
+two-capability limit. Submitted DevOps results carry the run's pinned `admission`
+and an explicit `provider_outcome`. Completed outcomes require `evidence_ref`.
+When that admission has no Product source snapshots, the result does not require
+a `manifest_ref`; source-backed DevOps results and all Security results still do.
+The host must verify that the result's scope, admission and provider evidence
+match the referenced run, rather than trust a caller-supplied copy. Native results
+continue to prohibit fabricated admission and manifest records.
+
+JSON Schema cannot compare a nested source reference against the authenticated
+Product/project. The host must use verified scope at each API and worker boundary;
+`validate.py` supplies an offline `references_in_scope` oracle used in the
+contract fixtures, not a replacement for runtime authorization. A valid schema
+is not evidence that AWS connector prerequisites or live qualification are met.

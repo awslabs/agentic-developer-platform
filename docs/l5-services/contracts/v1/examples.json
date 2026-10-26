@@ -62,6 +62,56 @@
     }
   },
   {
+    "schema": "RunInput",
+    "valid": true,
+    "value": {
+      "configuration_revision": 1,
+      "binding_id": "binding-example",
+      "service_id": "devops",
+      "capability": "investigation",
+      "devops_input": {
+        "kind": "investigation",
+        "resource_refs": [
+          {
+            "tenant_id": "example-team",
+            "project_id": "project-example",
+            "source_connection_id": "connection-example",
+            "record_type": "repository_commit",
+            "record_id": "repository-example",
+            "record_revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          }
+        ],
+        "telemetry_refs": [],
+        "question": "What changed?"
+      }
+    }
+  },
+  {
+    "schema": "RunInput",
+    "valid": false,
+    "value": {
+      "configuration_revision": 1,
+      "binding_id": "binding-example",
+      "service_id": "devops",
+      "capability": "prevention",
+      "devops_input": {
+        "kind": "investigation",
+        "resource_refs": [
+          {
+            "tenant_id": "example-team",
+            "project_id": "project-example",
+            "source_connection_id": "connection-example",
+            "record_type": "repository_commit",
+            "record_id": "repository-example",
+            "record_revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          }
+        ],
+        "telemetry_refs": [],
+        "question": "What changed?"
+      }
+    }
+  },
+  {
     "schema": "BindingInput",
     "valid": false,
     "value": {
