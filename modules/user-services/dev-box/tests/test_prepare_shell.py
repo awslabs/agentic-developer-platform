@@ -115,6 +115,8 @@ def test_owner_codex_uses_nonsecret_profile_and_runtime_adapter(tmp_path):
     assert settings['model_providers']['adp-shell']['env_key'] == 'OPENAI_API_KEY'
     assert settings['projects']['/home/ec2-user']['trust_level'] == 'trusted', 'owner home pre-trusted: no Codex setup screen (#8719)'
     assert settings['model_providers']['adp-shell']['base_url'] == 'http://127.0.0.1:1/v1'
+    # GPT via Bedrock rejects Codex's default hosted web_search tool; the config turns it off (#8859).
+    assert settings['web_search'] == 'disabled'
     assert 'install -m 0600 -o ec2-user -g ec2-user /dev/null /home/ec2-user/.codex/config.toml' in source
     assert 'synthetic-boot-key' not in config
     runtime = tmp_path / 'runtime'

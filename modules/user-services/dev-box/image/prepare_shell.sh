@@ -49,6 +49,9 @@ if [ ! -e /home/ec2-user/.codex/config.toml ] && [ ! -L /home/ec2-user/.codex/co
   cat > /home/ec2-user/.codex/config.toml <<'CONFIG'
 model = "adp-unavailable"
 model_provider = "adp-shell"
+# Bedrock serves no hosted web-search tool for GPT models; Codex sends it by default and the whole turn is
+# rejected ("web search is not supported for this request"). ADP's websearch lives in adp-tools (#8859).
+web_search = "disabled"
 [model_providers.adp-shell]
 name = "ADP Dev Box"
 base_url = "http://127.0.0.1:1/v1"
