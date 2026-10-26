@@ -124,7 +124,7 @@ def validate_revoked(value):
     revoked = value.get("revoked_bootstrap", {})
     require(set(revoked) == {"journals", "current_generation", "predecessor"})
     journals = revoked["journals"]
-    require(isinstance(journals, list) and 1 <= len(journals) <= 10)
+    require(isinstance(journals, list) and 1 <= len(journals) <= 20)
     generations = [j.get("generation") for j in journals]
     require(generations == sorted(set(generations)))
     require(revoked["current_generation"] is None or revoked["current_generation"] in generations)

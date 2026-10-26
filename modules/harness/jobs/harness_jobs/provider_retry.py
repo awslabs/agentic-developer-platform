@@ -195,7 +195,7 @@ def bootstrap_no_effects(proof):
             and set(revoked) == {"journals", "current_generation", "predecessor"}
             and revoked == owner.get("revoked_bootstrap")
             and isinstance(journals, list)
-            and 1 <= len(journals) <= 10
+            and 1 <= len(journals) <= 20
             and proof.get("bootstrap_mutations_started") is (generation is not None)
             and proof.get("bootstrap_grants_created") is (generation is not None)
             and proof.get("bootstrap_journal_revoked") is True
@@ -418,8 +418,10 @@ def bootstrap_retained_predecessor(proof, prior):
 
 
 def _complete_acquisition_extension(owner):
-    """The final 10→11 exception cannot be used by a partial/retained boundary."""
+    """The exhausted-ten exception cannot use a partial/retained boundary."""
     revoked = owner.get("revoked_bootstrap", {})
+    if not 1 <= len(revoked.get("journals", [])) <= 10:
+        return False
     generation = revoked.get("current_generation")
     current = [
         j for j in revoked.get("journals", []) if j.get("generation") == generation
@@ -507,15 +509,14 @@ def bootstrap_boundary_identity(proof):
                 type(extension[k]) is not int
                 for k in ("previous_limit", "recorded_attempts", "additional_attempts")
             )
-            or not 1 <= extension["additional_attempts"] <= 5
+            or not 1 <= extension["additional_attempts"] <= (10 if acquisition else 5)
             or not 1 <= extension["recorded_attempts"] == extension["previous_limit"]
             or (
                 (
                     extension["previous_limit"],
                     extension["recorded_attempts"],
-                    extension["additional_attempts"],
                 )
-                != (10, 10, 1)
+                != (10, 10)
                 or not _complete_acquisition_extension(owner)
                 if acquisition
                 else extension["previous_limit"] + extension["additional_attempts"] > 10
@@ -952,16 +953,18 @@ async def recover_uncredentialed(
             extension = proof.get("attempt_extension")
             if extension is not None:
                 extension_cap = 10
+                additional_cap = 5
                 if recovery_scope == "unstarted-bootstrap":
                     bootstrap_boundary_identity(proof)
                     if proof["evidence_kind"] == "bootstrap-acquisition-revoked-v1":
-                        extension_cap = 11
+                        extension_cap = 20
+                        additional_cap = 10
                 if (
                     recovery_scope not in {"unstarted-planning", "unstarted-bootstrap"}
                     or not proof.get("owner_evidence_id")
                     or not isinstance(extension, dict)
                     or type(extension.get("additional_attempts")) is not int
-                    or not 1 <= extension["additional_attempts"] <= 5
+                    or not 1 <= extension["additional_attempts"] <= additional_cap
                     or type(extension.get("previous_limit")) is not int
                     or type(extension.get("recorded_attempts")) is not int
                     or extension["previous_limit"] != ceiling

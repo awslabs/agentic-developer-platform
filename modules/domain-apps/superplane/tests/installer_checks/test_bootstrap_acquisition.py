@@ -73,22 +73,29 @@ def test_retirement_grants_require_the_additional_source_qualification(
 
 
 @pytest.mark.parametrize(
-    "fault",
-    [
-        None,
-        "actor",
-        "count",
-        "limit",
-        "two-attempts",
-        "blank",
-        "partial",
-        "retained-only",
-        "changed-expiry",
-        "cleanup-present",
+    "fault,additional_attempts",
+    [(None, 1), (None, 10)]
+    + [
+        (fault, 10)
+        for fault in (
+            "actor",
+            "count",
+            "limit",
+            "over-allowance",
+            "zero",
+            "bool",
+            "reextension",
+            "blank",
+            "partial",
+            "retained-only",
+            "changed-expiry",
+            "changed-ceiling",
+            "cleanup-present",
+        )
     ],
 )
-def test_owner_final_attempt_requires_fresh_full_cleanup_and_actual_authorization(
-    monkeypatch, fault
+def test_owner_allowance_requires_fresh_full_cleanup_and_actual_authorization(
+    monkeypatch, fault, additional_attempts
 ):
     import copy
     from datetime import datetime, timedelta, timezone
@@ -107,10 +114,10 @@ def test_owner_final_attempt_requires_fresh_full_cleanup_and_actual_authorizatio
     )
     extension = dict(
         authorized_by="human",
-        authorization="Authorize exactly one final attempt after cleanup",
+        authorization="Authorize up to ten additional attempts after cleanup",
         previous_limit=10,
         recorded_attempts=10,
-        additional_attempts=1,
+        additional_attempts=additional_attempts,
     )
     descriptor["attempt_extension"] = extension
     namespace = {
@@ -188,8 +195,16 @@ def test_owner_final_attempt_requires_fresh_full_cleanup_and_actual_authorizatio
         expiry["attempts"] = 9
     elif fault == "limit":
         expiry["max_attempts"] = 11
-    elif fault == "two-attempts":
-        extension["additional_attempts"] = 2
+    elif fault == "over-allowance":
+        extension["additional_attempts"] = 11
+    elif fault == "zero":
+        extension["additional_attempts"] = 0
+    elif fault == "bool":
+        extension["additional_attempts"] = True
+    elif fault == "reextension":
+        extension["previous_limit"] = extension["recorded_attempts"] = 11
+        extension["additional_attempts"] = 1
+        expiry["attempts"] = expiry["max_attempts"] = 11
     elif fault == "blank":
         extension["authorization"] = " "
     elif fault == "partial":
@@ -204,6 +219,8 @@ def test_owner_final_attempt_requires_fresh_full_cleanup_and_actual_authorizatio
         value = copy.deepcopy(expiry)
         if fault == "changed-expiry" and reads > 1:
             value["attempts"] = 11
+        if fault == "changed-ceiling" and reads > 1:
+            value["max_attempts"] = 20
         return value
 
     def collect():

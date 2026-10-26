@@ -206,10 +206,10 @@ def validate_attempt_extension(extension, subject=None, attempts=None, ceiling=N
         or not isinstance(extension["authorization"], str)
         or not 1 <= len(extension["authorization"].strip()) <= 2048
         or any(type(extension[k]) is not int for k in ("previous_limit", "recorded_attempts", "additional_attempts"))
-        or not 1 <= extension["additional_attempts"] <= 5
+        or not 1 <= extension["additional_attempts"] <= (10 if acquisition else 5)
         or not 1 <= extension["recorded_attempts"] == extension["previous_limit"]
         or (
-            (extension["previous_limit"], extension["recorded_attempts"], extension["additional_attempts"]) != (10, 10, 1)
+            (extension["previous_limit"], extension["recorded_attempts"]) != (10, 10)
             if acquisition
             else extension["previous_limit"] + extension["additional_attempts"] > 10
         )

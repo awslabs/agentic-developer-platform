@@ -604,8 +604,10 @@ async def test_later_unstarted_attempt_requires_exact_consumed_revocation(denied
 
 
 @pytest.mark.parametrize("fault", [None, "actor", "count", "ceiling", "cap", "missing-authorization"])
-@pytest.mark.parametrize("complete_acquisition", [False, True])
-async def test_gateway_binds_extension_to_actual_exhausted_lease(denied_bootstrap, monkeypatch, db_session, fault, complete_acquisition):
+@pytest.mark.parametrize("complete_acquisition,additional_attempts", [(False, 5), (True, 1), (True, 10)])
+async def test_gateway_binds_extension_to_actual_exhausted_lease(
+    denied_bootstrap, monkeypatch, db_session, fault, complete_acquisition, additional_attempts
+):
     from harness_jobs.execution import OperationExecutor
     from harness_jobs.leases import acquire
 
@@ -683,10 +685,10 @@ async def test_gateway_binds_extension_to_actual_exhausted_lease(denied_bootstra
     evidence["record_id"] = record_id(evidence)
     extension = dict(
         authorized_by=operation["requester"],
-        authorization="Authorize one final attempt after full cleanup" if complete_acquisition else "Authorize five additional attempts",
+        authorization="Authorize up to ten additional attempts after full cleanup" if complete_acquisition else "Authorize five additional attempts",
         previous_limit=previous_limit,
         recorded_attempts=previous_limit,
-        additional_attempts=1 if complete_acquisition else 5,
+        additional_attempts=additional_attempts,
     )
     evidence["attempt_extension"] = extension
     if fault == "actor":
@@ -696,7 +698,7 @@ async def test_gateway_binds_extension_to_actual_exhausted_lease(denied_bootstra
     if fault == "ceiling":
         stopped["max_attempts"] = previous_limit + 1
     if fault == "cap":
-        extension["additional_attempts"] = 6
+        extension["additional_attempts"] = 11 if complete_acquisition else 6
     if fault == "missing-authorization":
         extension.pop("authorization")
     if fault:
@@ -736,7 +738,7 @@ async def test_gateway_binds_extension_to_actual_exhausted_lease(denied_bootstra
         if complete_acquisition:
             async with paid.connect() as c:
                 assert await c.fetchval("SELECT attempts FROM harness_operation_leases") == 10
-                assert await c.fetchval("SELECT max_attempts FROM harness_operation_leases") == 11
+                assert await c.fetchval("SELECT max_attempts FROM harness_operation_leases") == 10 + additional_attempts
                 assert dict(await c.fetchrow("SELECT * FROM workspace_bootstrap_authority WHERE generation=$1", row["generation"])) == row
         else:
             next_reference = await bootstrap.retained_revocation(binding, operation, second["replacement_key"], call["fence_token"] + 2, journal)

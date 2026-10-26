@@ -148,12 +148,13 @@ receipt chain must retain the identical completed apply artifact. The original
 attempt ceiling applies unless a supported exhausted boundary carries explicit
 owner-bound authorization from the current original human requester. A
 retained-revocation extension adds at most five attempts and caps the total at ten. The
-separate complete-acquisition exception permits exactly one final attempt from
-ten of ten, only after all 25 recorded grants are positively revoked and the
-retained namespace and original source are verified. Partial or predecessor-only
-boundaries cannot use that exception. Both paths record the exact previous
+separate complete-acquisition exception permits one explicitly authorized allowance
+of up to ten additional attempts from ten of ten, for a total ceiling at most
+twenty, only after all 25 recorded grants are positively revoked and the retained
+namespace and original source are verified. Partial or predecessor-only boundaries
+and already raised ceilings cannot use that exception. Both paths record the exact previous
 ceiling and attempts without resetting history; see the
-[complete acquisition continuation](docs/bootstrap-start-recovery.md#one-final-attempt-after-complete-acquisition-cleanup)
+[complete acquisition continuation](docs/bootstrap-start-recovery.md#bounded-extension-after-complete-acquisition-cleanup)
 for the required fresh evidence and authorization. Execution uses separate private scratch and the exact completed apply
 artifact bound in that receipt even after its review age expires. It rechecks
 current authority and prerequisites; this neither refreshes a Terraform plan nor

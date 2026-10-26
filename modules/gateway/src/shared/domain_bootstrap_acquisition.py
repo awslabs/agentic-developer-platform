@@ -58,9 +58,10 @@ def validate_source_prefix(source, identity):
 
 
 def extension_boundary(value):
-    """One final attempt requires this source's complete, positively revoked plan."""
+    """An additional allowance requires this complete, positively revoked plan."""
     require(value.get("evidence_kind") == KIND)
     revoked = value.get("revoked_bootstrap", {})
+    require(1 <= len(revoked.get("journals", [])) <= 10)
     generation = revoked.get("current_generation")
     current = [j for j in revoked.get("journals", []) if j.get("generation") == generation]
     require(bool(generation) and len(current) == 1)

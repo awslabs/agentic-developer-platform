@@ -178,7 +178,7 @@ async def registrar_snapshot(binding, operation, source_key, source_fence, *, co
                 }
                 for r in await connection.fetch("SELECT * FROM workspace_bootstrap_authority WHERE workspace_id::text=$1", operation["workspace_id"])
             ]
-            require(1 <= len(rows) <= 10 and len({r["generation"] for r in rows}) == len(rows))
+            require(1 <= len(rows) <= 20 and len({r["generation"] for r in rows}) == len(rows))
             artifact = await connection.fetchrow(
                 "SELECT * FROM workspace_lifecycle_artifacts WHERE artifact_id=$1 AND org_id=$2 AND workspace_id=$3",
                 request.parameters["lifecycle_artifact_id"],
