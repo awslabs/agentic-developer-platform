@@ -1,0 +1,819 @@
+{
+  "version": 2,
+  "issue": 8868,
+  "updated_at": "2026-10-26T17:19:24.346Z",
+  "node_address": "l5-devops-8865/epic-8865/w01-contracts-profile/da03-build",
+  "flow_id": "06fb767a-31dc-4546-abf0-e5b632930fe7",
+  "plan": [
+    {
+      "id": "scope-readiness",
+      "title": "Save each project's DevOps choices and show only relevant readiness gaps",
+      "status": "blocked",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-t1",
+        "AC-01-t2",
+        "AC-01-t3"
+      ],
+      "completed": 3,
+      "total": 4
+    },
+    {
+      "id": "safe-refresh",
+      "title": "Refresh inherited inputs without overwriting explicit choices",
+      "status": "blocked",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3"
+      ],
+      "completed": 3,
+      "total": 4
+    },
+    {
+      "id": "delegation",
+      "title": "Reject stale or foreign delegated access before credentials or provider work",
+      "status": "blocked",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-c-wire",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3",
+        "AC-03-t4"
+      ],
+      "completed": 5,
+      "total": 6
+    },
+    {
+      "id": "portability",
+      "title": "Keep independent projects and their source policies separate",
+      "status": "blocked",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-c-wire",
+        "AC-04-t1",
+        "AC-04-t2",
+        "AC-04-t3",
+        "AC-04-t4",
+        "AC-04-c2",
+        "AC-04-t5"
+      ],
+      "completed": 5,
+      "total": 8
+    },
+    {
+      "id": "scenarios",
+      "title": "Prove the specified configuration scenarios through integration tests",
+      "status": "done",
+      "taskIds": [
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "SCN-03-c1",
+        "SCN-03-t1",
+        "SCN-04-c1",
+        "SCN-04-t1"
+      ],
+      "completed": 8,
+      "total": 8
+    },
+    {
+      "id": "ci-repair",
+      "title": "Restore required CI without changing configuration behavior",
+      "status": "done",
+      "taskIds": [
+        "CI-lint-c1",
+        "CI-lint-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Persist scoped DevOps settings and capability-specific readiness",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion preserved; no behavior changes in this repair.",
+      "planStep": {
+        "id": "scope-readiness",
+        "title": "Save each project's DevOps choices and show only relevant readiness gaps"
+      },
+      "commits": [
+        "b42a866"
+      ],
+      "started_at": "2026-10-26T16:04:56.635Z",
+      "finished_at": "2026-10-26T16:08:19.139Z",
+      "run_id": "orch:f6482ecc-8f38-5a09-9018-a8bf477272b3",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; no behavior changes in this repair."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run offline configuration readiness unit tests with two Products and fixed source fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [],
+      "note": "Prior passing evidence preserved.",
+      "planStep": {
+        "id": "scope-readiness",
+        "title": "Save each project's DevOps choices and show only relevant readiness gaps"
+      },
+      "started_at": "2026-10-26T16:08:19.139Z",
+      "finished_at": "2026-10-26T16:08:19.139Z",
+      "run_id": "orch:f6482ecc-8f38-5a09-9018-a8bf477272b3",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing evidence preserved."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Reject false readiness and duplicate candidate selection using isolated fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [],
+      "note": "Prior passing evidence preserved.",
+      "planStep": {
+        "id": "scope-readiness",
+        "title": "Save each project's DevOps choices and show only relevant readiness gaps"
+      },
+      "commits": [
+        "30ceed1"
+      ],
+      "started_at": "2026-10-26T16:08:19.139Z",
+      "finished_at": "2026-10-26T16:09:29.998Z",
+      "run_id": "orch:f6482ecc-8f38-5a09-9018-a8bf477272b3",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing evidence preserved."
+    },
+    {
+      "id": "AC-01-t3",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Collect live scoped readback and provider-inactivity evidence",
+      "status": "blocked",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [],
+      "note": "DA19 owns mapped live evidence after release; not performed.",
+      "planStep": {
+        "id": "scope-readiness",
+        "title": "Save each project's DevOps choices and show only relevant readiness gaps"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "DA19 owns mapped live evidence after release; not performed."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Refresh inherited Profile values while retaining explicit overrides and conditional-write safety",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion preserved.",
+      "planStep": {
+        "id": "safe-refresh",
+        "title": "Refresh inherited inputs without overwriting explicit choices"
+      },
+      "commits": [
+        "7c78be2"
+      ],
+      "started_at": "2026-10-26T16:09:29.998Z",
+      "finished_at": "2026-10-26T16:10:50.410Z",
+      "run_id": "orch:f6482ecc-8f38-5a09-9018-a8bf477272b3",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run refresh and readback tests with changed Profile and current ETag",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Prior passing evidence preserved.",
+      "planStep": {
+        "id": "safe-refresh",
+        "title": "Refresh inherited inputs without overwriting explicit choices"
+      },
+      "started_at": "2026-10-26T16:10:50.410Z",
+      "finished_at": "2026-10-26T16:10:50.410Z",
+      "run_id": "orch:f6482ecc-8f38-5a09-9018-a8bf477272b3",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing evidence preserved."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Reject stale ETag and implicit widening while retaining previous revision",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Prior passing evidence preserved.",
+      "planStep": {
+        "id": "safe-refresh",
+        "title": "Refresh inherited inputs without overwriting explicit choices"
+      },
+      "commits": [
+        "f1e1c04"
+      ],
+      "started_at": "2026-10-26T16:10:50.410Z",
+      "finished_at": "2026-10-26T16:13:07.034Z",
+      "run_id": "orch:f6482ecc-8f38-5a09-9018-a8bf477272b3",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing evidence preserved."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Collect live refresh and conflict readback evidence",
+      "status": "blocked",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "DA19 owns mapped live evidence after release; not performed.",
+      "planStep": {
+        "id": "safe-refresh",
+        "title": "Refresh inherited inputs without overwriting explicit choices"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "DA19 owns mapped live evidence after release; not performed."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Authorize configuration reads and writes against current Product and source delegation",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion preserved; formatting repair has an identical syntax tree.",
+      "planStep": {
+        "id": "delegation",
+        "title": "Reject stale or foreign delegated access before credentials or provider work"
+      },
+      "commits": [
+        "631ddcd"
+      ],
+      "started_at": "2026-10-26T16:13:07.034Z",
+      "finished_at": "2026-10-26T16:18:52.340Z",
+      "run_id": "orch:f6482ecc-8f38-5a09-9018-a8bf477272b3",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; formatting repair has an identical syntax tree."
+    },
+    {
+      "id": "AC-03-c-wire",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Wire delegated verification into mounted configuration and worker access paths",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion preserved; formatting repair has an identical syntax tree.",
+      "planStep": {
+        "id": "delegation",
+        "title": "Reject stale or foreign delegated access before credentials or provider work"
+      },
+      "commits": [
+        "4fd4fa6"
+      ],
+      "started_at": "2026-10-26T16:18:52.340Z",
+      "finished_at": "2026-10-26T16:22:35.562Z",
+      "run_id": "orch:f6482ecc-8f38-5a09-9018-a8bf477272b3",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; formatting repair has an identical syntax tree."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run mounted-route tests for authorized human and service reads",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [],
+      "note": "Affected gateway and mounted DevOps tests passed after repair.",
+      "planStep": {
+        "id": "delegation",
+        "title": "Reject stale or foreign delegated access before credentials or provider work"
+      },
+      "started_at": "2026-10-26T16:22:35.562Z",
+      "finished_at": "2026-10-26T16:22:35.562Z",
+      "run_id": "orch:f6482ecc-8f38-5a09-9018-a8bf477272b3",
+      "attempt": 1,
+      "checkpoint_note": "Affected gateway and mounted DevOps tests passed after repair."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Reject revoked delegation, stale work and foreign sources before credential calls",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [],
+      "note": "Affected gateway and mounted DevOps tests passed after repair.",
+      "planStep": {
+        "id": "delegation",
+        "title": "Reject stale or foreign delegated access before credentials or provider work"
+      },
+      "commits": [
+        "26749f1"
+      ],
+      "started_at": "2026-10-26T16:22:35.562Z",
+      "finished_at": "2026-10-26T16:25:12.367Z",
+      "run_id": "orch:f6482ecc-8f38-5a09-9018-a8bf477272b3",
+      "attempt": 1,
+      "checkpoint_note": "Affected gateway and mounted DevOps tests passed after repair."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Collect live denial and authorized-read evidence",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [],
+      "note": "DA19 owns mapped live evidence after release; not performed.",
+      "planStep": {
+        "id": "delegation",
+        "title": "Reject stale or foreign delegated access before credentials or provider work"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "DA19 owns mapped live evidence after release; not performed."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Select project-specific sources, policies and bindings without ADP defaults",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion preserved.",
+      "planStep": {
+        "id": "portability",
+        "title": "Keep independent projects and their source policies separate"
+      },
+      "commits": [
+        "fa2aa49"
+      ],
+      "started_at": "2026-10-26T16:25:12.367Z",
+      "finished_at": "2026-10-26T16:27:32.162Z",
+      "run_id": "orch:f6482ecc-8f38-5a09-9018-a8bf477272b3",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved."
+    },
+    {
+      "id": "AC-04-c-wire",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Expose project-specific options and configuration through the shared mounted API",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion preserved; no behavior changes.",
+      "planStep": {
+        "id": "portability",
+        "title": "Keep independent projects and their source policies separate"
+      },
+      "commits": [
+        "460b978"
+      ],
+      "started_at": "2026-10-26T16:27:32.162Z",
+      "finished_at": "2026-10-26T16:32:56.681Z",
+      "run_id": "orch:f6482ecc-8f38-5a09-9018-a8bf477272b3",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; no behavior changes."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run project portability tests with two Products and sibling project fixtures",
+      "status": "done",
+      "covers": [
+        "AC-04-c1",
+        "AC-04-c-wire"
+      ],
+      "files": [],
+      "note": "Mounted DevOps tests passed after repair.",
+      "planStep": {
+        "id": "portability",
+        "title": "Keep independent projects and their source policies separate"
+      },
+      "started_at": "2026-10-26T16:32:56.681Z",
+      "finished_at": "2026-10-26T16:32:56.681Z",
+      "run_id": "orch:f6482ecc-8f38-5a09-9018-a8bf477272b3",
+      "attempt": 1,
+      "checkpoint_note": "Mounted DevOps tests passed after repair."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Reject foreign scope and implicit platform defaults without blocking unrelated capabilities",
+      "status": "done",
+      "covers": [
+        "AC-04-c1",
+        "AC-04-c-wire"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_configuration.py"
+      ],
+      "note": "Mounted DevOps tests passed after repair.",
+      "planStep": {
+        "id": "portability",
+        "title": "Keep independent projects and their source policies separate"
+      },
+      "commits": [
+        "5dd0567"
+      ],
+      "started_at": "2026-10-26T16:32:56.681Z",
+      "finished_at": "2026-10-26T16:35:13.087Z",
+      "run_id": "orch:f6482ecc-8f38-5a09-9018-a8bf477272b3",
+      "attempt": 1,
+      "checkpoint_note": "Mounted DevOps tests passed after repair."
+    },
+    {
+      "id": "AC-04-t3",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Collect live cross-project readback and isolation evidence",
+      "status": "blocked",
+      "covers": [
+        "AC-04-c1",
+        "AC-04-c-wire"
+      ],
+      "files": [],
+      "note": "DA19 owns mapped live evidence after release; not performed.",
+      "planStep": {
+        "id": "portability",
+        "title": "Keep independent projects and their source policies separate"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "DA19 owns mapped live evidence after release; not performed."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Build deterministic two-Product configuration readiness fixture",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_configuration.py"
+      ],
+      "note": "Existing fixture preserved.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the specified configuration scenarios through integration tests"
+      },
+      "commits": [
+        "11bcbe0"
+      ],
+      "started_at": "2026-10-26T16:35:13.087Z",
+      "finished_at": "2026-10-26T16:38:58.799Z",
+      "run_id": "orch:f6482ecc-8f38-5a09-9018-a8bf477272b3",
+      "attempt": 1,
+      "checkpoint_note": "Existing fixture preserved."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run test_configuration_readiness against isolated fixed-clock fixtures",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_configuration.py"
+      ],
+      "note": "Passed after the formatting repair.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the specified configuration scenarios through integration tests"
+      },
+      "started_at": "2026-10-26T16:38:58.799Z",
+      "finished_at": "2026-10-26T16:38:58.799Z",
+      "run_id": "orch:f6482ecc-8f38-5a09-9018-a8bf477272b3",
+      "attempt": 1,
+      "checkpoint_note": "Passed after the formatting repair."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Build changed-Profile and stale-write integration fixture",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_configuration.py"
+      ],
+      "note": "Existing fixture preserved.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the specified configuration scenarios through integration tests"
+      },
+      "commits": [
+        "97c9bb8"
+      ],
+      "started_at": "2026-10-26T16:38:58.799Z",
+      "finished_at": "2026-10-26T16:41:00.535Z",
+      "run_id": "orch:f6482ecc-8f38-5a09-9018-a8bf477272b3",
+      "attempt": 1,
+      "checkpoint_note": "Existing fixture preserved."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run test_refresh_conflict with independent revision readback",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_configuration.py"
+      ],
+      "note": "Passed after the formatting repair.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the specified configuration scenarios through integration tests"
+      },
+      "started_at": "2026-10-26T16:41:00.535Z",
+      "finished_at": "2026-10-26T16:41:00.535Z",
+      "run_id": "orch:f6482ecc-8f38-5a09-9018-a8bf477272b3",
+      "attempt": 1,
+      "checkpoint_note": "Passed after the formatting repair."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Build revoked-delegation and foreign-source mounted-route fixtures",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_configuration.py"
+      ],
+      "note": "Existing fixture preserved.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the specified configuration scenarios through integration tests"
+      },
+      "commits": [
+        "f2eda94"
+      ],
+      "started_at": "2026-10-26T16:41:00.535Z",
+      "finished_at": "2026-10-26T16:43:54.508Z",
+      "run_id": "orch:f6482ecc-8f38-5a09-9018-a8bf477272b3",
+      "attempt": 1,
+      "checkpoint_note": "Existing fixture preserved."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run test_delegation_denial with no provider or credential access",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_configuration.py"
+      ],
+      "note": "Passed after the formatting repair.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the specified configuration scenarios through integration tests"
+      },
+      "started_at": "2026-10-26T16:43:54.508Z",
+      "finished_at": "2026-10-26T16:43:54.508Z",
+      "run_id": "orch:f6482ecc-8f38-5a09-9018-a8bf477272b3",
+      "attempt": 1,
+      "checkpoint_note": "Passed after the formatting repair."
+    },
+    {
+      "id": "SCN-04-c1",
+      "kind": "code",
+      "criterion": "SCN-04",
+      "title": "Build distinct-Product and sibling-project portability fixtures",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_configuration.py"
+      ],
+      "note": "Existing fixture preserved.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the specified configuration scenarios through integration tests"
+      },
+      "commits": [
+        "9732069"
+      ],
+      "started_at": "2026-10-26T16:43:54.508Z",
+      "finished_at": "2026-10-26T16:52:50.467Z",
+      "run_id": "orch:f6482ecc-8f38-5a09-9018-a8bf477272b3",
+      "attempt": 1,
+      "checkpoint_note": "Existing fixture preserved."
+    },
+    {
+      "id": "SCN-04-t1",
+      "kind": "test",
+      "criterion": "SCN-04",
+      "title": "Run test_project_configuration with independent source and policy readbacks",
+      "status": "done",
+      "covers": [
+        "SCN-04-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_configuration.py"
+      ],
+      "note": "Passed after repair; all 7 mounted DevOps tests passed.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the specified configuration scenarios through integration tests"
+      },
+      "started_at": "2026-10-26T16:52:50.467Z",
+      "finished_at": "2026-10-26T16:52:50.467Z",
+      "run_id": "orch:f6482ecc-8f38-5a09-9018-a8bf477272b3",
+      "attempt": 1,
+      "checkpoint_note": "Passed after repair; all 7 mounted DevOps tests passed."
+    },
+    {
+      "id": "AC-03-t4",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run mounted DevOps human read and denied foreign-write test with isolated source rights",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Mounted DevOps tests passed after repair.",
+      "planStep": {
+        "id": "delegation",
+        "title": "Reject stale or foreign delegated access before credentials or provider work"
+      },
+      "started_at": "2026-10-26T16:18:52.340Z",
+      "finished_at": "2026-10-26T16:18:52.340Z",
+      "run_id": "orch:f6482ecc-8f38-5a09-9018-a8bf477272b3",
+      "attempt": 1,
+      "checkpoint_note": "Mounted DevOps tests passed after repair."
+    },
+    {
+      "id": "AC-04-t4",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run project-bound population tests with two Products and sibling projects",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [],
+      "note": "Prior passing evidence preserved.",
+      "planStep": {
+        "id": "portability",
+        "title": "Keep independent projects and their source policies separate"
+      },
+      "started_at": "2026-10-26T16:27:32.162Z",
+      "finished_at": "2026-10-26T16:27:32.162Z",
+      "run_id": "orch:f6482ecc-8f38-5a09-9018-a8bf477272b3",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing evidence preserved."
+    },
+    {
+      "id": "AC-04-c2",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Record unsupported connector selections as capability-specific readiness gaps",
+      "status": "blocked",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/devops_configuration.py"
+      ],
+      "note": "Existing DA01 contract-representation dependency preserved; outside this CI repair.",
+      "planStep": {
+        "id": "portability",
+        "title": "Keep independent projects and their source policies separate"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Existing DA01 contract-representation dependency preserved; outside this CI repair."
+    },
+    {
+      "id": "AC-04-t5",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run mounted unsupported-connector save and independent readiness readback test",
+      "status": "blocked",
+      "covers": [
+        "AC-04-c2"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_configuration.py"
+      ],
+      "note": "Still depends on DA01's compatible representation and AC-04-c2; not performed.",
+      "planStep": {
+        "id": "portability",
+        "title": "Keep independent projects and their source policies separate"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Still depends on DA01's compatible representation and AC-04-c2; not performed."
+    },
+    {
+      "id": "CI-lint-c1",
+      "kind": "code",
+      "criterion": "Required CI: Lint",
+      "title": "Repair gateway formatting without changing configuration authorization",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/l5_integration.py"
+      ],
+      "note": "Mechanical repair of E501 and Ruff formatting. Original and repaired syntax trees are identical; no CI rules changed.",
+      "planStep": {
+        "id": "ci-repair",
+        "title": "Restore required CI without changing configuration behavior"
+      },
+      "started_at": "2026-10-26T17:19:24.346Z",
+      "finished_at": "2026-10-26T17:19:24.346Z",
+      "run_id": "cbbc6682-6d56-56d4-b70e-5d5fab9571ac",
+      "attempt": 1,
+      "checkpoint_note": "Mechanical repair of E501 and Ruff formatting. Original and repaired syntax trees are identical; no CI rules changed."
+    },
+    {
+      "id": "CI-lint-t1",
+      "kind": "test",
+      "criterion": "Required CI: Lint",
+      "title": "Verify CI lint commands and affected configuration tests after repair",
+      "status": "done",
+      "covers": [
+        "CI-lint-c1"
+      ],
+      "files": [
+        "modules/gateway/src/l5_integration.py"
+      ],
+      "note": "Pinned Ruff 0.9.6 check and format --check pass across 2,523 files; 7 mounted DevOps and 53 affected gateway tests pass. Remote required CI remains controller-owned.",
+      "planStep": {
+        "id": "ci-repair",
+        "title": "Restore required CI without changing configuration behavior"
+      },
+      "started_at": "2026-10-26T17:19:24.346Z",
+      "finished_at": "2026-10-26T17:19:24.346Z",
+      "run_id": "cbbc6682-6d56-56d4-b70e-5d5fab9571ac",
+      "attempt": 1,
+      "checkpoint_note": "Pinned Ruff 0.9.6 check and format --check pass across 2,523 files; 7 mounted DevOps and 53 affected gateway tests pass. Remote required CI remains controller-owned."
+    }
+  ]
+}

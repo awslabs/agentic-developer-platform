@@ -124,7 +124,9 @@ class ConfigurationStore:
             if field != "profile_ref" and field not in inherited
         }
         try:
-            settings, inherited_fields = populate_settings(profile, profile_ref, authorized_sources, choices, configuration.service_id)
+            settings, inherited_fields = populate_settings(
+                profile, profile_ref, authorized_sources, choices, configuration.service_id, refreshing=True,
+            )
         except ValueError as error:
             raise HTTPException(409, detail={"code": "source_scope_conflict", "message": str(error)}) from None
         source_change = False

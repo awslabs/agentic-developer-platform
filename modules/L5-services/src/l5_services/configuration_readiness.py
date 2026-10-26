@@ -1,5 +1,7 @@
 """Local Security configuration readiness and effective monitoring policy."""
 
+from l5_services.devops_configuration import readiness_gaps
+
 
 SOURCE_TYPE = {"threat_model": "document", "code_review": "repository_commit"}
 MONITORING_DEFAULTS = {"poll_interval_seconds": 600, "poll_grace_seconds": 300}
@@ -32,9 +34,7 @@ def assess_readiness(
     """Check the saved choices without contacting any provider or changing bindings."""
     policy = effective_monitoring(settings)
     if service_id == "devops":
-        if settings.get("capabilities") != ["devops"] or settings.get("enabled") is not False or settings.get("triggers"):
-            raise ValueError("DevOps configuration cannot start provider work")
-        return "disabled", ["provider_setup_unavailable"], policy
+        return "disabled", readiness_gaps(settings), policy
     if service_id != "security":
         raise ValueError("unsupported L5 service")
 

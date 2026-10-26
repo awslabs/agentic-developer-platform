@@ -135,3 +135,87 @@ class RefreshTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(edited.settings["classification"], "internal")
             self.assertEqual(edited.inherited_fields, ["purpose", "classification", "source_refs"])
             self.assertEqual(edited.settings["exclusions"], ["no-secret/"])
+
+    async def test_devops_refresh_retains_overrides_and_does_not_inherit_added_environment(self):
+        environment = self.reference("environment", "environment-a", "environment-revision-a")
+        extra_environment = self.reference("environment", "environment-b", "environment-revision-b")
+        devops_profile = {**self.profile, "configuration": {
+            "selected_capabilities": [{"capability": "devops", "ownership_mode": "owned"}],
+            "advanced": {"environments": [environment]},
+            "governance": {"data_classification": "internal"},
+        }}
+        choices = {"service_id": "devops", "capabilities": ["investigation"], "enabled": False,
+                   "triggers": [], "classification": "internal", "overrides": [
+                       {"field": "classification", "value": "internal", "reason": "Keep restricted review"}],
+                   "devops": {"space_mode": "create", "accounts": [], "integrations": []}}
+        async with self.sessions() as session:
+            store = ConfigurationStore(session, "tenant-a", "user-a")
+            _, first = await store.create("product-a", "project-a", "devops", 1, devops_profile,
+                                          self.profile_ref, self.available([environment]), choices)
+            original_etag = f'"{first.hash}"'
+            newer = {**devops_profile, "revision": 8, "configuration": {
+                **devops_profile["configuration"], "advanced": {"environments": [environment, extra_environment]},
+                "governance": {"data_classification": "restricted"},
+            }}
+            new_ref = self.reference("product", "product-a", "8", "adp.profile")
+            configuration, previous = await store.current("product-a", "project-a", "devops")
+            _, updated = await store.refresh(configuration, previous, newer, new_ref,
+                                             self.available([environment, extra_environment]), original_etag)
+            self.assertEqual(updated.revision, 2)
+            self.assertEqual(updated.settings["profile_ref"], new_ref)
+            self.assertEqual(updated.settings["classification"], "internal")
+            self.assertEqual(updated.settings["overrides"], choices["overrides"])
+            self.assertEqual(updated.settings["source_refs"], [environment])
+            self.assertEqual(updated.settings["devops"], choices["devops"])
+            self.assertIn("source_scope_changed", updated.gaps)
+            self.assertEqual(updated.state, "disabled")
+        async with self.sessions() as reader:
+            original = await reader.get(ConfigurationVersion, ("tenant-a", configuration.configuration_id, 1))
+            current = await reader.get(ConfigurationVersion, ("tenant-a", configuration.configuration_id, 2))
+            self.assertEqual(original.settings["source_refs"], current.settings["source_refs"])
+            self.assertEqual(original.settings["profile_ref"], self.profile_ref)
+            self.assertNotEqual(original.hash, current.hash)
+
+    async def test_devops_stale_write_and_implicit_widening_preserve_current_version(self):
+        environment = self.reference("environment", "environment-a", "environment-revision-a")
+        extra_environment = self.reference("environment", "environment-b", "environment-revision-b")
+        devops_profile = {**self.profile, "configuration": {
+            "selected_capabilities": [{"capability": "devops", "ownership_mode": "owned"}],
+            "advanced": {"environments": [environment]},
+        }}
+        choices = {"service_id": "devops", "capabilities": ["investigation"], "enabled": False,
+                   "triggers": [], "devops": {"space_mode": "create", "accounts": [], "integrations": []}}
+        newer = {**devops_profile, "revision": 8, "configuration": {
+            **devops_profile["configuration"], "advanced": {"environments": [environment, extra_environment]},
+        }}
+        new_ref = self.reference("product", "product-a", "8", "adp.profile")
+        available = self.available([environment, extra_environment])
+        async with self.sessions() as session:
+            store = ConfigurationStore(session, "tenant-a", "user-a")
+            configuration, old = await store.create("product-a", "project-a", "devops", 1, devops_profile,
+                                                    self.profile_ref, self.available([environment]), choices)
+            old_etag = f'"{old.hash}"'
+            configuration, old = await store.current("product-a", "project-a", "devops")
+            _, current = await store.refresh(configuration, old, newer, new_ref, available, old_etag)
+            self.assertEqual(current.settings["source_refs"], [environment])
+            configuration_id = configuration.configuration_id
+            current_hash = current.hash
+            with self.assertRaises(HTTPException) as widened:
+                await store.edit(configuration, current, newer, available,
+                                 {"source_refs": [environment, extra_environment]}, f'"{current.hash}"')
+            self.assertEqual(widened.exception.status_code, 422)
+            selection = [environment, extra_environment]
+            _, selected = await store.edit(configuration, current, newer, available,
+                {"source_refs": selection, "overrides": [{"field": "source_refs", "value": selection,
+                    "reason": "Explicitly add the second environment"}]}, f'"{current.hash}"')
+            self.assertEqual(selected.settings["source_refs"], selection)
+            with self.assertRaises(HTTPException) as stale:
+                await store.refresh(configuration, old, newer, new_ref, available, old_etag)
+            self.assertEqual(stale.exception.status_code, 412)
+        async with self.sessions() as reader:
+            saved = await reader.get(ConfigurationVersion, ("tenant-a", configuration_id, 2))
+            self.assertEqual(saved.settings["source_refs"], [environment])
+            self.assertEqual(saved.hash, current_hash)
+            selected_version = await reader.get(ConfigurationVersion, ("tenant-a", configuration_id, 3))
+            self.assertEqual(selected_version.settings["source_refs"], [environment, extra_environment])
+            self.assertEqual(await reader.scalar(select(func.count()).select_from(ConfigurationVersion)), 4)

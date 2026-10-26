@@ -3,7 +3,7 @@
 import hashlib
 
 import httpx
-from fastapi import Depends, HTTPException, Response
+from fastapi import Depends, Header, HTTPException, Response
 from l5_services.admission import reconcile_and_dispatch, retry_and_dispatch, submit_and_dispatch
 from l5_services.api.configuration import ConfigurationStore, view
 from l5_services.api.router import create_router
@@ -20,9 +20,21 @@ from src.product_onboarding.handoffs import link_l5_configuration
 from src.product_onboarding.source_discovery import authorized_connections
 from src.products import routes as product_routes
 from src.products.models import ProductProjectBinding
-from src.products.source_routes import permitted_source_refs
+from src.products.source_routes import permitted_source_refs, service_visible_bindings
 from src.shared.database import get_db
 from src.shared.schemas.auth import TokenContext
+
+
+def _record_refs(value):
+    if isinstance(value, dict):
+        if {"tenant_id", "project_id", "source_connection_id", "record_type", "record_id", "record_revision"} <= value.keys():
+            yield value
+        else:
+            for child in value.values():
+                yield from _record_refs(child)
+    elif isinstance(value, list):
+        for child in value:
+            yield from _record_refs(child)
 
 
 async def _product_call(operation):
@@ -40,9 +52,11 @@ async def _product_call(operation):
 
 
 class GatewayConfigurationBackend:
-    def __init__(self, db: AsyncSession, actor: TokenContext, *, publish=None):
+    def __init__(self, db: AsyncSession, actor: TokenContext, *, publish=None, delegation_id=None):
         self.db = db
         self.actor = actor
+        self.delegation_id = delegation_id
+        self.grant = None
         self.store = ConfigurationStore(db, actor.org_id, actor.user_id)
         self.sessions = async_sessionmaker(db.bind, expire_on_commit=False)
         self.publish = publish
@@ -107,14 +121,33 @@ class GatewayConfigurationBackend:
         return await retry_and_dispatch(self.db, self.sessions, source_client, self.publish, verified, run_id, reason, idempotency_key)
 
     async def profile(self, product_id: str, project_id: str) -> dict:
-        if self.actor.account_type != "human":
-            raise HTTPException(404, detail={"code": "not_found"})
-        return await _product_call(product_routes.get_profile(product_id, project_id, Response(), self.db, self.actor))
+        if self.actor.account_type == "service":
+            grant, _, _ = await _product_call(
+                product_routes.scoped_product(
+                    self.db,
+                    self.actor,
+                    product_id,
+                    project_id,
+                    self.delegation_id,
+                )
+            )
+            self.grant = grant
+            self.store = ConfigurationStore(self.db, grant.tenant_id, grant.created_by)
+        return await _product_call(
+            product_routes.get_profile(
+                product_id,
+                project_id,
+                Response(),
+                self.db,
+                self.actor,
+                self.delegation_id,
+            )
+        )
 
     async def relationship(self, product_id: str, project_id: str):
         return await self.db.scalar(
             select(ProductProjectBinding).where(
-                ProductProjectBinding.tenant_id == self.actor.org_id,
+                ProductProjectBinding.tenant_id == self.store.tenant_id,
                 ProductProjectBinding.product_id == product_id,
                 ProductProjectBinding.project_id == project_id,
                 ProductProjectBinding.valid_to.is_(None),
@@ -130,17 +163,30 @@ class GatewayConfigurationBackend:
         await self.authorize_sources(version, project_id)
         return configuration, version
 
+    async def source_rights(self, project_id):
+        if self.actor.account_type == "service":
+            if self.grant is None or self.grant.project_id != project_id:
+                raise HTTPException(404, detail={"code": "not_found"})
+            return {
+                (binding.installation_id or binding.credential_id, binding.native_id)
+                for binding in await service_visible_bindings(self.db, self.grant)
+            }
+        return await _product_call(permitted_source_refs(self.db, self.actor, project_id))
+
     async def authorize_sources(self, version, project_id):
-        allowed = await _product_call(permitted_source_refs(self.db, self.actor, project_id))
-        for reference in version.settings.get("source_refs", []):
+        await self.authorize_settings(version.settings, project_id)
+
+    async def authorize_settings(self, settings, project_id):
+        allowed = await self.source_rights(project_id)
+        for reference in settings.get("source_refs", []):
             if (
-                reference.get("tenant_id") != self.actor.org_id
+                reference.get("tenant_id") != self.store.tenant_id
                 or reference.get("project_id") != project_id
                 or (reference.get("source_connection_id"), reference.get("record_id")) not in allowed
             ):
                 raise HTTPException(404, detail={"code": "not_found"})
-        connection = version.settings.get("connection_ref")
-        if connection is not None:
+        connection = settings.get("connection_ref")
+        if connection is not None and self.actor.account_type == "human":
             connections = await _product_call(authorized_connections(self.db, self.actor))
             allowed_connections = {connection_id for connection_id, _ in allowed}
             available = {
@@ -148,16 +194,44 @@ class GatewayConfigurationBackend:
                 "next_cursor": None,
                 "items": [item for item, _ in connections if item.get("connection_ref", {}).get("id") in allowed_connections],
             }
-            if connection not in authorized_connection_refs(available, self.actor.org_id, project_id):
+            if connection not in authorized_connection_refs(available, self.store.tenant_id, project_id):
                 raise HTTPException(404, detail={"code": "not_found"})
+        devops = settings.get("devops")
+        if devops is not None:
+            connections = await _product_call(authorized_connections(self.db, self.actor)) if self.actor.account_type == "human" else []
+            allowed_connections = {connection_id for connection_id, _ in allowed}
+            available = {
+                "coverage": "complete",
+                "next_cursor": None,
+                "items": [item for item, _ in connections if item.get("connection_ref", {}).get("id") in allowed_connections],
+            }
+            connection_refs = authorized_connection_refs(available, self.store.tenant_id, project_id)
+            for reference in _record_refs(devops):
+                if reference.get("tenant_id") != self.store.tenant_id or reference.get("project_id") != project_id:
+                    raise HTTPException(404, detail={"code": "not_found"})
+                if reference.get("record_type") == "connection":
+                    permitted = (
+                        reference in connection_refs
+                        if self.actor.account_type == "human"
+                        else reference.get("source_connection_id") == reference.get("record_id")
+                        and reference.get("record_id") in {connection_id for connection_id, _ in allowed}
+                    )
+                else:
+                    permitted = (reference.get("source_connection_id"), reference.get("record_id")) in allowed
+                if not permitted:
+                    raise HTTPException(404, detail={"code": "not_found"})
 
     async def get(self, product_id, project_id, service_id):
         return view(*await self.current(product_id, project_id, service_id))
 
     async def version(self, product_id, project_id, service_id, revision):
         configuration, _ = await self.current(product_id, project_id, service_id)
-        historical = await self.db.get(ConfigurationVersion, (self.actor.org_id, configuration.configuration_id, revision))
-        if historical is None or (configuration.owner_id != self.actor.user_id and historical.settings.get("visibility") != "product_team"):
+        historical = await self.db.get(ConfigurationVersion, (self.store.tenant_id, configuration.configuration_id, revision))
+        if historical is None or (
+            self.actor.account_type == "human"
+            and configuration.owner_id != self.actor.user_id
+            and historical.settings.get("visibility") != "product_team"
+        ):
             raise HTTPException(404, detail={"code": "not_found"})
         await self.authorize_sources(historical, project_id)
         return view(configuration, historical)
@@ -172,6 +246,7 @@ class GatewayConfigurationBackend:
         return configuration_options(profile, available, service_id)
 
     async def handoff(self, configuration, version, product_id, project_id, idempotency_key):
+        product_capabilities = ["devops"] if configuration.service_id == "devops" else version.settings["capabilities"]
         relationship = await self.relationship(product_id, project_id)
         if relationship is None or configuration.relationship_revision != str(relationship.relationship_revision):
             raise HTTPException(404, detail={"code": "not_found"})
@@ -179,7 +254,7 @@ class GatewayConfigurationBackend:
         if profile_ref["source_connection_id"] != relationship.source_connection_id:
             raise HTTPException(404, detail={"code": "not_found"})
         reference = {
-            "tenant_id": self.actor.org_id,
+            "tenant_id": self.store.tenant_id,
             "project_id": project_id,
             "source_connection_id": relationship.source_connection_id,
             "record_type": "l5_configuration",
@@ -198,7 +273,7 @@ class GatewayConfigurationBackend:
                 product_id,
                 project_id,
                 reference,
-                version.settings["capabilities"],
+                product_capabilities,
                 revision,
                 request_key,
             )
@@ -209,7 +284,7 @@ class GatewayConfigurationBackend:
                 read_profile,
                 patch_profile,
                 reference,
-                version.settings["capabilities"],
+                product_capabilities,
                 key,
             )
         except ValueError:
@@ -218,6 +293,8 @@ class GatewayConfigurationBackend:
         return view(configuration, version)
 
     async def retry_handoff(self, product_id, project_id, service_id, idempotency_key, if_match):
+        if self.actor.account_type != "human":
+            raise HTTPException(404, detail={"code": "not_found"})
         configuration, version = await self.current(product_id, project_id, service_id)
         if if_match != f'"{version.hash}"':
             raise HTTPException(412, detail={"code": "stale_revision"})
@@ -267,6 +344,8 @@ class GatewayConfigurationBackend:
         return relationship, profile_ref, available
 
     async def refresh(self, product_id, project_id, service_id, profile_ref, idempotency_key, if_match):
+        if self.actor.account_type != "human":
+            raise HTTPException(404, detail={"code": "not_found"})
         configuration, previous = await self.current(product_id, project_id, service_id)
         profile = await self.profile(product_id, project_id)
         _, current_ref, available = await self.profile_inputs(profile, product_id, project_id, service_id)
@@ -283,6 +362,8 @@ class GatewayConfigurationBackend:
         return await self.handoff(configuration, version, product_id, project_id, idempotency_key)
 
     async def save(self, product_id, project_id, service_id, settings, idempotency_key, if_none_match, if_match):
+        if self.actor.account_type != "human":
+            raise HTTPException(404, detail={"code": "not_found"})
         if if_none_match == "*":
             profile = await self.profile(product_id, project_id)
             relationship, profile_ref, available = await self.profile_inputs(profile, product_id, project_id, service_id)
@@ -298,6 +379,8 @@ class GatewayConfigurationBackend:
                 return view(*replay)
             if "profile_ref" in settings and settings["profile_ref"] != profile_ref:
                 raise HTTPException(422, detail={"code": "invalid_profile_ref"})
+            if service_id == "devops":
+                await self.authorize_settings(settings, project_id)
             configuration, version = await self.store.create(
                 product_id,
                 project_id,
@@ -326,6 +409,8 @@ class GatewayConfigurationBackend:
             _, pinned_ref, available = await self.profile_inputs(profile, product_id, project_id, service_id)
             if pinned_ref != previous.settings["profile_ref"]:
                 raise HTTPException(409, detail={"code": "refresh_required"})
+            if service_id == "devops":
+                await self.authorize_settings(settings, project_id)
             configuration, version = await self.store.edit(
                 configuration,
                 previous,
@@ -337,8 +422,12 @@ class GatewayConfigurationBackend:
         return await self.handoff(configuration, version, product_id, project_id, idempotency_key)
 
 
-def backend(db: AsyncSession = Depends(get_db), actor: TokenContext = Depends(get_current_user)):
-    return GatewayConfigurationBackend(db, actor)
+def backend(
+    db: AsyncSession = Depends(get_db),
+    actor: TokenContext = Depends(get_current_user),
+    x_l5_delegation_id: str | None = Header(None, alias="X-L5-Delegation-ID"),
+):
+    return GatewayConfigurationBackend(db, actor, delegation_id=x_l5_delegation_id)
 
 
 router = create_router(backend)

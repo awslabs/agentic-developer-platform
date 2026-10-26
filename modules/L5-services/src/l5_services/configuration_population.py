@@ -2,6 +2,8 @@
 
 from copy import deepcopy
 
+from l5_services.devops_configuration import validate_devops_selection
+
 REFERENCE_FIELDS = frozenset({
     "tenant_id", "project_id", "source_connection_id",
     "record_type", "record_id", "record_revision",
@@ -10,7 +12,7 @@ SOURCE_TYPES = frozenset({"document", "repository_commit"})
 CHOICE_FIELDS = frozenset({
     "source_refs", "connection_ref", "region", "capabilities", "enabled",
     "visibility", "exclusions", "overrides", "triggers", "limits",
-    "purpose", "classification", "monitoring",
+    "purpose", "classification", "monitoring", "service_id", "devops",
 })
 
 
@@ -58,10 +60,15 @@ def configuration_options(profile: dict, available_sources: dict, service_id: st
                     and reference["record_type"] in source_types and reference not in sources):
                     sources.append(deepcopy(reference))
     selections = (profile.get("configuration") or {}).get("selected_capabilities") or []
-    supported = ("devops",) if service_id == "devops" else ("threat_model", "code_review")
-    capabilities = [capability for capability in supported
-                    if any(isinstance(selection, dict) and selection.get("capability") == capability
-                           and (service_id != "devops" or selection.get("ownership_mode") != "not_applicable") for selection in selections)]
+    if service_id == "devops":
+        selected = any(isinstance(selection, dict) and selection.get("capability") == "devops"
+                       and selection.get("ownership_mode") != "not_applicable" for selection in selections)
+        capabilities = (["investigation", "release_readiness", "release_verification", "prevention"]
+                        if selected else [])
+    else:
+        capabilities = [capability for capability in ("threat_model", "code_review")
+                        if any(isinstance(selection, dict) and selection.get("capability") == capability
+                               for selection in selections)]
     reasons = []
     if not complete:
         reasons.append("source_coverage_incomplete")
@@ -75,7 +82,8 @@ def configuration_options(profile: dict, available_sources: dict, service_id: st
 
 
 def populate_settings(
-    profile: dict, profile_ref: dict, available_sources: dict, choices: dict, service_id: str = "security"
+    profile: dict, profile_ref: dict, available_sources: dict, choices: dict, service_id: str = "security",
+    *, refreshing: bool = False,
 ) -> tuple[dict, list[str]]:
     """Inherit only currently authorized Profile references; never guess a connection."""
     source_types = {"environment"} if service_id == "devops" else SOURCE_TYPES
@@ -94,6 +102,11 @@ def populate_settings(
         raise ValueError("profile_ref must identify the authorized Profile revision")
     if set(choices) - CHOICE_FIELDS:
         raise ValueError("unsupported configuration choice")
+    if service_id == "devops":
+        if choices.get("service_id") != "devops" or not isinstance(choices.get("devops"), dict):
+            raise ValueError("DevOps settings and service_id are required")
+    elif "devops" in choices or "service_id" in choices:
+        raise ValueError("DevOps choices require the DevOps service")
     overrides = choices.get("overrides", [])
     if not isinstance(overrides, list) or any(
         not isinstance(override, dict)
@@ -126,6 +139,8 @@ def populate_settings(
         for reference in section.get(field) or []:
             if _scoped_ref(reference, tenant_id, project_id) and _ref_key(reference) in authorized and reference not in inherited_sources:
                 inherited_sources.append(deepcopy(reference))
+    if service_id == "devops" and not refreshing and len(inherited_sources) > 1 and "source_refs" not in choices:
+        raise ValueError("multiple DevOps environments require explicit selection")
 
     selected_sources = choices.get("source_refs", inherited_sources)
     if not isinstance(selected_sources, list) or any(
@@ -135,6 +150,9 @@ def populate_settings(
         raise ValueError("source_refs must be currently authorized")
     if len(selected_sources) != len({_ref_key(reference) for reference in selected_sources}):
         raise ValueError("duplicate source_ref")
+    if service_id == "devops":
+        validate_devops_selection(choices["devops"], tenant_id, project_id, selected_sources,
+                                  authorized_connection_refs(available_sources, tenant_id, project_id))
 
     connection = choices.get("connection_ref")
     if connection is not None and (
@@ -169,4 +187,7 @@ def populate_settings(
     for field in ("connection_ref", "region", "limits", "monitoring"):
         if field in choices:
             settings[field] = deepcopy(choices[field])
+    if service_id == "devops":
+        settings["service_id"] = "devops"
+        settings["devops"] = deepcopy(choices["devops"])
     return settings, inherited_fields
