@@ -236,6 +236,20 @@ const defaultReport = (line: string) => { process.stderr.write(`${line}\n`); };
 export const GITHUB_TOKEN_REFRESH_MARGIN_SECONDS = 300;
 export const GITHUB_TOKEN_HORIZON_SECONDS = 600;
 
+/**
+ * The tools catalogue (`GET /tools`) is served from this process's memory (#8835).
+ *
+ * Kiro Crew probes the adp-tools MCP server with a 15 s limit at start and quarantines it after three
+ * timeouts; Claude Code lists the tools again on every Crew turn. Through the signed host route the
+ * listing cost 15.5 s cold and 0.4–3.8 s warm on dev 2026-10-26 (gen 51), and the gateway's own 60 s
+ * cache lives per replica (12 of them), so a probe rarely hit it. The catalogue changes only with the
+ * owner's policy, so the adapter answers from the last successful listing for up to
+ * TOOLS_LISTING_MAX_AGE_MS, refreshing in the background once it is older than TOOLS_LISTING_FRESH_MS.
+ * Concurrent listings share one upstream call. Tool calls themselves are never cached.
+ */
+export const TOOLS_LISTING_FRESH_MS = 60_000;
+export const TOOLS_LISTING_MAX_AGE_MS = 600_000;
+
 type GithubTokenMint = { requestGithubToken?: () => Promise<{ token: string; login: string; expires_at: number }> };
 type OpenAIResponsesRelay = { requestOpenAIResponses?: (body: unknown, abort?: AbortSignal) => Promise<{
   status: number; contentType: string; body: ReadableStream<Uint8Array> | null; finish: (completed: boolean) => Promise<void>; stopped: AbortController }> };
@@ -345,6 +359,20 @@ export async function startCrewModelAdapter(client: ChatDataClient, modelId: str
     const bounded = AbortSignal.any([signal, scopeCancellation.signal]);
     scope = { client: client.withSignal(bounded), modelId, signal: bounded, deliverResponse };
     gatewayError = undefined;
+    listing = undefined;
+    listingInFlight = undefined;
+  };
+  // #8835: one remembered catalogue per bound scope (a new turn or run never shares it).
+  let listing: { owner: object; body: unknown; at: number } | undefined;
+  let listingInFlight: { owner: object; promise: Promise<{ status: number; body: unknown }> } | undefined;
+  const fetchListing = (current: typeof scope): Promise<{ status: number; body: unknown }> => {
+    if (listingInFlight?.owner === current) return listingInFlight.promise;
+    const promise = current.client.requestTools('GET', '/tools', undefined).then(result => {
+      if (result.status === 200 && current === scope) listing = { owner: current, body: result.body, at: Date.now() };
+      return result;
+    }).finally(() => { if (listingInFlight?.promise === promise) listingInFlight = undefined; });
+    listingInFlight = { owner: current, promise };
+    return promise;
   };
   const server = createServer(async (request, response) => {
     if (request.headers['x-api-key'] !== secret && request.headers.authorization !== `Bearer ${secret}`) {
@@ -395,7 +423,19 @@ export async function startCrewModelAdapter(client: ChatDataClient, modelId: str
         const body = request.method === 'POST' ? await readBody(request, limits.bodyBytes) : undefined;
         if (current !== scope || scopeCancellation.signal.aborted) throw new ChatDataError('scope_mismatch');
         phase = 'invoke';
-        const result = await current.client.requestTools(request.method, request.url!, body);
+        const catalogue = request.method === 'GET' && request.url === '/tools';
+        const remembered = catalogue && listing?.owner === current ? listing : undefined;
+        const age = remembered ? Date.now() - remembered.at : Number.POSITIVE_INFINITY;
+        let result: { status: number; body: unknown };
+        if (remembered && age < TOOLS_LISTING_MAX_AGE_MS) {
+          result = { status: 200, body: remembered.body };
+          if (age >= TOOLS_LISTING_FRESH_MS && listingInFlight?.owner !== current) {
+            const refreshStartedAt = Date.now();
+            fetchListing(current).catch((error: unknown) => logFailure('tools', error, sdkFailure(error, 'invoke'), refreshStartedAt, report));
+          }
+        } else {
+          result = catalogue ? await fetchListing(current) : await current.client.requestTools(request.method, request.url!, body);
+        }
         current.signal?.throwIfAborted();
         if (current !== scope || scopeCancellation.signal.aborted) throw new ChatDataError('scope_mismatch');
         response.writeHead(result.status, { 'content-type': 'application/json', 'cache-control': 'no-store' });
@@ -592,10 +632,14 @@ export async function startCrewModelAdapter(client: ChatDataClient, modelId: str
   return { baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, secret,
     get gatewayError() { return gatewayError; },
     bindTurn,
-    suspend: () => { scopeCancellation.abort(); githubToken = undefined; },
+    /** Fill the tools catalogue for the current scope before anyone asks (#8835); resolves to the gateway's status. */
+    warmTools: async () => (await fetchListing(scope)).status,
+    suspend: () => { scopeCancellation.abort(); githubToken = undefined; listing = undefined; listingInFlight = undefined; },
     close: () => {
       scopeCancellation.abort();
       githubToken = undefined;
+      listing = undefined;
+      listingInFlight = undefined;
       return new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
     } };
 }

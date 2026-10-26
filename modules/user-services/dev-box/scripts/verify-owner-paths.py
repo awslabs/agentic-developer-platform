@@ -256,6 +256,9 @@ def run(http, aws, *, box_id, deployment_id, region, expected_revision, no_repla
         # then healthy; the first full run failed here on the non-empty envelope).
         servers = (report['quarantine'] or {}).get('servers') or {}
         evidence['probe_failures'] = {name: int(state.get('fails') or 0) for name, state in servers.items()}
+        # #8835: a quarantine (or a near miss) names the server and Kiro's last probe error in the evidence.
+        evidence['quarantine'] = {name: {key: state.get(key) for key in ('fails', 'last_status', 'last_error', 'crossed_at')}
+                                  for name, state in servers.items()}
         record('quarantine', lambda: not any(state.get('crossed_at') for state in servers.values()))
         if not no_replace:
             record('staged_bundle', lambda: report['revision'] == report['link'] == expected_revision)

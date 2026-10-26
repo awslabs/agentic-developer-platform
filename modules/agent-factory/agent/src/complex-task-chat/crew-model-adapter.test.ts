@@ -1,5 +1,5 @@
 import { ChatDataClient, ChatDataError } from './gateway/chat-data-client';
-import { GITHUB_TOKEN_HORIZON_SECONDS, startCrewModelAdapter } from './crew-model-adapter';
+import { GITHUB_TOKEN_HORIZON_SECONDS, TOOLS_LISTING_FRESH_MS, TOOLS_LISTING_MAX_AGE_MS, startCrewModelAdapter } from './crew-model-adapter';
 import { HOST_MODEL_REQUEST_LIMITS } from './gateway/chat-model-contract';
 import { connect } from 'node:net';
 import { ServerResponse } from 'node:http';
@@ -1016,5 +1016,81 @@ describe('Codex on GPT models: Responses passthrough (dev 2026-10-26)', () => {
       await response;
       await adapter.close();
     }
+  });
+});
+
+
+describe('tools catalogue cache (#8835)', () => {
+  // Kiro Crew's 15 s MCP probe and Claude Code's per-turn listing must not pay the host route's
+  // 0.4–15.5 s every time (dev gen 51); the adapter answers GET /tools from the last good listing.
+  const invokeModel = jest.fn();
+  const requestTools = jest.fn();
+  const lines: string[] = [];
+  let adapter: Awaited<ReturnType<typeof startCrewModelAdapter>>;
+  let now = 1_700_000_000_000;
+  beforeEach(async () => {
+    invokeModel.mockReset();
+    requestTools.mockReset().mockResolvedValue({ status: 200, body: { tools: [{ name: 'websearch___search' }] } });
+    lines.length = 0;
+    jest.spyOn(Date, 'now').mockImplementation(() => now);
+    adapter = await startCrewModelAdapter({ invokeModel, requestTools } as unknown as ChatDataClient, model, undefined, true,
+      HOST_MODEL_REQUEST_LIMITS, line => lines.push(line));
+  });
+  afterEach(async () => { jest.restoreAllMocks(); await adapter.close(); });
+  const list = (path = '/tools', init: RequestInit = {}) => fetch(`${adapter.baseUrl}${path}`, { ...init, headers: {
+    'x-api-key': adapter.secret, ...(init.body ? { 'content-type': 'application/json' } : {}) } });
+  const flush = () => new Promise(resolve => setImmediate(resolve));
+
+  it('answers a repeated listing from memory and shares one upstream call between concurrent probes', async () => {
+    const [first, second] = await Promise.all([list(), list()]);
+    expect(first.status).toBe(200);
+    expect(await second.json()).toEqual({ tools: [{ name: 'websearch___search' }] });
+    expect(await (await list()).json()).toEqual({ tools: [{ name: 'websearch___search' }] });
+    expect(requestTools).toHaveBeenCalledTimes(1);
+  });
+
+  it('refreshes in the background once the listing is older than the fresh window, serving the old one meanwhile', async () => {
+    await list();
+    requestTools.mockResolvedValue({ status: 200, body: { tools: [{ name: 'websearch___search' }, { name: 'adp___operations_list' }] } });
+    now += TOOLS_LISTING_FRESH_MS;
+    expect(await (await list()).json()).toEqual({ tools: [{ name: 'websearch___search' }] });
+    await flush();
+    expect(requestTools).toHaveBeenCalledTimes(2);
+    expect((await (await list()).json() as { tools: unknown[] }).tools).toHaveLength(2);
+    expect(requestTools).toHaveBeenCalledTimes(2);
+  });
+
+  it('lists again synchronously past the maximum age and never caches a refusal or a tool call', async () => {
+    await list();
+    now += TOOLS_LISTING_MAX_AGE_MS;
+    requestTools.mockResolvedValueOnce({ status: 403, body: { error: 'denied' } });
+    expect((await list()).status).toBe(403);
+    expect((await list()).status).toBe(200);           // the refusal was not remembered; this call went upstream
+    expect(requestTools).toHaveBeenCalledTimes(3);
+    await list('/tools/websearch___search', { method: 'POST', body: JSON.stringify({ query: 'x' }) });
+    await list('/tools/websearch___search', { method: 'POST', body: JSON.stringify({ query: 'x' }) });
+    expect(requestTools).toHaveBeenCalledTimes(5);
+    expect(requestTools).toHaveBeenLastCalledWith('POST', '/tools/websearch___search', { query: 'x' });
+  });
+
+  it('warms the catalogue for the current scope and forgets it when the scope ends', async () => {
+    await expect(adapter.warmTools()).resolves.toBe(200);
+    expect(requestTools).toHaveBeenCalledTimes(1);
+    expect((await list()).status).toBe(200);
+    expect(requestTools).toHaveBeenCalledTimes(1);
+    adapter.suspend();
+    adapter.bindTurn({ invokeModel, requestTools, withSignal() { return this; } } as unknown as ChatDataClient, model, new AbortController().signal);
+    expect((await list()).status).toBe(200);
+    expect(requestTools).toHaveBeenCalledTimes(2);
+  });
+
+  it('journals a failed background refresh and keeps serving the remembered listing', async () => {
+    await list();
+    now += TOOLS_LISTING_FRESH_MS;
+    requestTools.mockRejectedValue(new ChatDataError('unavailable', 503));
+    expect((await list()).status).toBe(200);
+    await flush();
+    expect(lines.map(line => JSON.parse(line))).toEqual([expect.objectContaining({ event: 'crew_model_adapter_failure', route: 'tools', gateway_code: 'unavailable' })]);
+    expect((await list()).status).toBe(200);
   });
 });

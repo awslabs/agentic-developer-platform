@@ -3,7 +3,7 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync }
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ChildProcess } from 'node:child_process';
-import { currentCrewHostModel, currentCrewModelToken, currentCrewModelTokenExpiry, probeClaudeBackend, startCrewHostModel, verifyCrewHostModelProfile } from './crew-host-model-entrypoint';
+import { currentCrewHostModel, currentCrewModelToken, currentCrewModelTokenExpiry, probeClaudeBackend, startCrewHostModel, verifyCrewHostModelProfile, TOOLS_WARMUP_WAIT_MS, warmCrewTools } from './crew-host-model-entrypoint';
 import type { currentCrewHostAuthority } from './crew-host-entrypoint';
 
 const runId = '11111111-2222-4333-8444-555555555555';
@@ -48,7 +48,8 @@ it('boots Crew with only an ephemeral loopback key and refuses model calls after
       model_aliases: { opus: 'global.anthropic.claude-opus-5-5', sonnet: 'global.anthropic.claude-sonnet-5', haiku: 'global.anthropic.claude-haiku-4-5-20251001-v1:0' } });
   });
   const removeShell = jest.fn(async () => undefined);
-  const supervisor = await startCrewHostModel({ probeBackend, report: line => reported.push(line), config: () => {
+  const warmTools = jest.fn(async () => { expect(renderTools).toHaveBeenCalledTimes(1); expect(publishShell).not.toHaveBeenCalled(); return 200; });
+  const supervisor = await startCrewHostModel({ probeBackend, warmTools, report: line => reported.push(line), config: () => {
     if (!active) throw new Error('rotated');
     return { runId, modelId, region: 'us-east-1', gatewayUrl };
   }, publishShell, removeShell, credentials: async () => ({ accessKeyId: 'TESTACCESSKEY', secretAccessKey: 'synthetic', sessionToken: 'temporary' }),
@@ -74,7 +75,11 @@ it('boots Crew with only an ephemeral loopback key and refuses model calls after
     // The Claude backend probe runs under the Crew environment, is reported line by line, and a
     // failing component never stops Kiro Crew from starting (the ACP attempt is the authority).
     expect(probeBackend).toHaveBeenCalledTimes(1);
-    expect(reported).toEqual(['probe saw /opt/adp/crew/current/clients/node_modules/.bin/claude',
+    // #8835: the catalogue is warmed after the shim is registered and before Kiro Crew starts.
+    expect(warmTools).toHaveBeenCalledTimes(1);
+    expect(reported.map(line => { try { return JSON.parse(line); } catch { return line; } })).toContainEqual(
+      expect.objectContaining({ event: 'crew_tools_warmup', status: 200 }));
+    expect(reported.slice(1)).toEqual(['probe saw /opt/adp/crew/current/clients/node_modules/.bin/claude',
       'Crew host model: claude-agent-acp --version failed (ENOENT)']);
     expect(environment.AWS_ACCESS_KEY_ID).toBeUndefined();
     const invoke = () => fetch(`${supervisor.adapter.baseUrl}/v1/messages`, { method: 'POST',
@@ -194,7 +199,7 @@ test('stopping the host cancels an in-flight owner shell call without an auth pr
     credentials: async () => ({ accessKeyId: 'TESTACCESSKEY', secretAccessKey: 'synthetic', sessionToken: 'temporary' }),
     send, modelToken: async () => 'eyJ0ZXN0IjoidG9rZW4ifQ.signature', verifyProfile: () => modelId,
     renderTools: async () => undefined, ensureGhWrapper: async () => undefined, publishShell: async () => undefined, removeShell: async () => undefined,
-    probeBackend: async () => [], launch: () => child });
+    probeBackend: async () => [], warmTools: async () => 200, launch: () => child });
   const ongoing = fetch(`${supervisor.adapter.baseUrl}/v1/messages`, { method: 'POST', headers: {
     'content-type': 'application/json', 'x-api-key': supervisor.adapter.secret },
   body: JSON.stringify({ model: modelId, messages: [{ role: 'user', content: 'hello' }], max_tokens: 20 }) });
@@ -215,7 +220,7 @@ test('failed owner credential publication closes the adapter without starting Cr
   const launch = jest.fn();
   await expect(startCrewHostModel({ config: () => ({ runId, modelId, region: 'us-east-1', gatewayUrl }),
     verifyProfile: () => modelId, renderTools: async () => undefined, ensureGhWrapper: async () => undefined,
-    publishShell: async () => { throw new Error('synthetic publisher refused'); }, removeShell, launch,
+    publishShell: async () => { throw new Error('synthetic publisher refused'); }, removeShell, launch, warmTools: async () => 200,
   })).rejects.toThrow('synthetic publisher refused');
   expect(removeShell).toHaveBeenCalledTimes(1);
   expect(launch).not.toHaveBeenCalled();
@@ -255,4 +260,26 @@ test('the token expiry reader shares the token reader\'s trust checks and return
     expect(() => currentCrewModelTokenExpiry(id, 3, tokenFile, 1_800_000_060, process.getuid!())).toThrow('expired or replaced');
     expect(() => currentCrewModelTokenExpiry(id, 4, tokenFile, 1_800_000_000, process.getuid!())).toThrow('expired or replaced');
   } finally { rmSync(directory, { recursive: true, force: true }); }
+});
+
+
+describe('tools warm-up (#8835)', () => {
+  it('journals a failed warm-up and lets Crew start', async () => {
+    const reported: string[] = [];
+    await warmCrewTools(async () => { throw new Error('synthetic tools route refused'); }, line => reported.push(line));
+    expect(reported.map(line => JSON.parse(line))).toEqual([
+      expect.objectContaining({ event: 'crew_tools_warmup', error: 'synthetic tools route refused' })]);
+  });
+
+  it('stops waiting after the bound while the listing keeps running, then journals its outcome', async () => {
+    const reported: string[] = [];
+    let finish!: (status: number) => void;
+    const slow = new Promise<number>(resolve => { finish = resolve; });
+    await warmCrewTools(() => slow, line => reported.push(line), 20);
+    expect(reported.map(line => JSON.parse(line))).toEqual([{ event: 'crew_tools_warmup_pending', waited_ms: 20 }]);
+    finish(200);
+    await new Promise(resolve => setImmediate(resolve));
+    expect(reported.map(line => JSON.parse(line)).at(-1)).toEqual(expect.objectContaining({ event: 'crew_tools_warmup', status: 200 }));
+    expect(TOOLS_WARMUP_WAIT_MS).toBe(10_000);
+  });
 });

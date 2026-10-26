@@ -119,6 +119,8 @@ def test_failed_path_names_check_without_secret(monkeypatch, failed, report):
     assert status == 1
     assert evidence['checks'][failed]['status'] == 'failed'
     assert 'secret' not in json.dumps(evidence)
+    if failed == 'quarantine':  # #8835: the evidence names the server and Kiro's verdict
+        assert evidence['quarantine']['adp-tools']['crossed_at'] == 1792796404.9
 
 
 def test_missing_handoff_fails_and_names_check(monkeypatch):
@@ -244,3 +246,4 @@ def test_early_probe_failures_are_recorded_but_not_a_quarantine(monkeypatch):
     assert status == 0
     assert evidence['checks']['quarantine']['status'] == 'passed'
     assert evidence['probe_failures'] == {'adp-tools': 2}
+    assert evidence['quarantine'] == {'adp-tools': {'fails': 2, 'last_status': 'error', 'last_error': None, 'crossed_at': 0.0}}

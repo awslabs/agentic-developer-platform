@@ -97,6 +97,33 @@ export const CREW_MODEL_FAMILY_DEFAULTS = {
   haiku: 'global.anthropic.claude-haiku-4-5-20251001-v1:0',
 } as const;
 
+/**
+ * How long Kiro Crew's start waits for the first tools listing (#8835).
+ *
+ * Kiro probes the adp-tools MCP server as soon as its gateway is up and quarantines it after three
+ * 15 s timeouts; on dev the first listing through the host route took 15.5 s (gen 51). The adapter
+ * remembers the catalogue, so the warm-up here makes the probe a memory read. The wait is bounded
+ * because Kiro must start promptly (its `kirocrew token` backs the dashboard mint), and the listing
+ * keeps running after the wait: a probe that arrives meanwhile joins the same upstream call.
+ */
+export const TOOLS_WARMUP_WAIT_MS = 10_000;
+
+/** Start the catalogue listing, wait at most `waitMs`, journal the outcome; never throws. */
+export async function warmCrewTools(warm: () => Promise<number>, report: (line: string) => void,
+  waitMs = TOOLS_WARMUP_WAIT_MS): Promise<void> {
+  const startedAt = Date.now();
+  let settled = false;
+  const outcome = warm().then(status => ({ status }), (error: unknown) => ({
+    error: error instanceof Error ? error.message.slice(0, 200) : 'unknown' })).then(result => {
+    settled = true;
+    report(JSON.stringify({ event: 'crew_tools_warmup', ...result, elapsed_ms: Date.now() - startedAt }));
+  });
+  let timer: NodeJS.Timeout | undefined;
+  await Promise.race([outcome, new Promise<void>(resolve => { timer = setTimeout(resolve, waitMs); timer.unref(); })]);
+  if (timer) clearTimeout(timer);
+  if (!settled) report(JSON.stringify({ event: 'crew_tools_warmup_pending', waited_ms: waitMs }));
+}
+
 export async function startCrewHostModel(options: {
   config?: () => ReturnType<typeof currentCrewHostModel>;
   credentials?: ReturnType<typeof defaultProvider>;
@@ -110,6 +137,8 @@ export async function startCrewHostModel(options: {
     model_aliases: typeof CREW_MODEL_FAMILY_DEFAULTS }) => Promise<void>;
   removeShell?: () => Promise<void>;
   probeBackend?: typeof probeClaudeBackend;
+  warmTools?: () => Promise<number>;
+  warmupWaitMs?: number;
   report?: (line: string) => void;
 } = {}) {
   const config = options.config ?? currentCrewHostModel;
@@ -151,6 +180,10 @@ export async function startCrewHostModel(options: {
     // #8748: an agent-installed ~/.local/bin/gh must not shadow the bundle wrapper on Crew's PATH.
     await (options.ensureGhWrapper ?? (home => ensureGhWrapperFirst(home, undefined,
       options.report ?? (text => process.stderr.write(`${text}\n`)))))('/mnt/crew');
+    currentRun();
+    // #8835: list the tools once now so Kiro Crew's first MCP probe answers from the adapter's memory.
+    await warmCrewTools(options.warmTools ?? adapter.warmTools, options.report ?? (text => process.stderr.write(`${text}\n`)),
+      options.warmupWaitMs);
     currentRun();
     shellPublished = true;
     await (options.publishShell ?? publishOwnerShellModel)({ run_id: initial.runId, model_id: initial.modelId,
