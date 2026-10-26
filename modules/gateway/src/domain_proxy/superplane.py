@@ -170,6 +170,29 @@ async def installation_support():
     }
 
 
+async def _domain_authorization(authorization: str) -> str:
+    """Bridge a verified tenant envelope only when its tenant is unchanged.
+
+    Superplane independently verifies the original Cognito token. Until the
+    domain can verify selected-tenant leases, a different selection must refuse
+    here rather than silently sending the request to the Cognito home tenant.
+    """
+    from src.auth.middleware import validate_cognito_jwt
+    from src.auth.tenant_context import apply_context, split_token
+
+    token, lease = split_token(authorization[7:])
+    if lease is None:
+        return authorization
+    original = await validate_cognito_jwt("Bearer " + token)
+    selected = await apply_context(original, lease)
+    if selected.org_id != original.org_id:
+        raise HTTPException(
+            409,
+            {"error": "superplane_tenant_context_unavailable", "message": "Superplane cannot yet serve this selected account."},
+        )
+    return "Bearer " + token
+
+
 async def _proxy_to_domain(request: Request, native_path: str, *, content: bytes | None = None, before_send=None) -> Response:
     active = await asyncio.to_thread(enabled)
     config = await asyncio.to_thread(registration)
@@ -194,6 +217,7 @@ async def _proxy_to_domain(request: Request, native_path: str, *, content: bytes
         async with httpx.AsyncClient(timeout=30, follow_redirects=False, trust_env=False) as client:
             if before_send is not None:
                 await before_send()
+            headers["Authorization"] = await _domain_authorization(authorization)
             async with client.stream(
                 request.method,
                 target,
