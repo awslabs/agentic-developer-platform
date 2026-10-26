@@ -37,9 +37,10 @@ def test_all_original_cases_have_unique_check_names_and_an_execution_slot():
     assert cases["issue-8250-ac-01"].fixture_owner == "product_scope_fixture"
 
 
-def test_current_inventory_refuses_missing_deployed_insights_producer():
+def test_current_inventory_refuses_missing_deployed_guidance_producer():
+    """8256 now selects its deployed producers; 8258 guidance is still unwired."""
     with pytest.raises(
-        ValueError, match="issue-8256-ac-01 has no deployed test producer"
+        ValueError, match="issue-8258-ac-02 has no deployed test producer"
     ):
         required_cases()
 
@@ -67,14 +68,16 @@ def test_collection_and_not_run_cannot_serve_as_producers(selector):
         required_cases(inventory)
 
 
-@pytest.mark.parametrize("issue, criterion", [
-    (8256, "AC-01"), (8256, "AC-02"), (8256, "AC-03"),
-    (8258, "AC-02"), (8258, "AC-03"),
+@pytest.mark.parametrize("issue, criterion, report_check", [
+    (8256, "AC-01", "tests/e2e/product_onboarding/test_v06.py::live_sources_reuse"),
+    (8256, "AC-02", "tests/e2e/product_onboarding/test_v06.py::live_source_status"),
+    (8256, "AC-03", "tests/e2e/product_onboarding/test_v06.py::live_source_recovery"),
+    (8258, "AC-02", None), (8258, "AC-03", None),
 ])
-def test_live_report_validator_cannot_substitute_for_deployed_producer(issue, criterion):
+def test_live_report_validator_cannot_substitute_for_deployed_producer(issue, criterion, report_check):
     inventory = complete_inventory()
     spec = inventory[issue][criterion]
-    inventory[issue][criterion] = replace(spec, producers=(spec.validator,))
+    inventory[issue][criterion] = replace(spec, producers=(report_check or spec.validator,))
     with pytest.raises(ValueError, match="nonexecuting producer"):
         required_cases(inventory)
 

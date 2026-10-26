@@ -21,6 +21,7 @@ RESUME = "tests/e2e/new_ui/test_product_resume.py::"
 PROFILE = "tests/e2e/new_ui/test_product_profile.py::"
 GUIDANCE = "tests/e2e/new_ui/test_product_guidance.py::"
 CATALOG = "tests/e2e/product_onboarding/test_v12.py::"
+V06_LIVE = "tests/e2e/product_onboarding/test_product_v06_live.py::"
 
 
 def case(version, owner, *producers, validator=""):
@@ -43,13 +44,14 @@ CASES = {
         "AC-03": case("05", "product_resume_fixture", RESUME + "test_resume_recovery"),
     },
     8256: {
-        # The deployed SCN-01 producer now exists in
-        # tests/e2e/product_onboarding/test_product_v06_live.py::live_sources_reuse, but it cannot be
-        # wired here yet: test_product_completion_inventory.py (outside the repair scope) asserts that
-        # every 8256 case has no producers and only a validator. The guard keeps refusing this case.
-        "AC-01": case("06", "owned_sources_run", validator="tests/e2e/product_onboarding/test_v06.py::live_sources_reuse"),
-        "AC-02": case("06", "owned_sources_run", validator="tests/e2e/product_onboarding/test_v06.py::live_source_status"),
-        "AC-03": case("06", "owned_sources_run", validator="tests/e2e/product_onboarding/test_v06.py::live_source_recovery"),
+        # The deployed V06_LIVE producers run real discovery, binding, verification,
+        # independent readback and cleanup against the run-owned Project and apply the
+        # reviewed SCN validators to the reports they assemble, so an incomplete, shared
+        # or uncleaned observation fails the producer instead of being published. The
+        # report-only test_v06.py checks are therefore not the selected evidence.
+        "AC-01": case("06", "owned_sources_run", V06_LIVE + "live_sources_reuse"),
+        "AC-02": case("06", "owned_sources_run", V06_LIVE + "live_source_status"),
+        "AC-03": case("06", "owned_sources_run", V06_LIVE + "live_source_recovery"),
     },
     8258: {
         "AC-01": case("07", "product_resume_provider", *(GUIDANCE + f"test_guided_journeys[{start}]"
