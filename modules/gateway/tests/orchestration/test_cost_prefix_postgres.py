@@ -58,8 +58,9 @@ async def test_literal_subtrees_and_generic_index_bounds(pg_url):  # noqa: F811
             captured = []
 
             def capture(conn, cursor, sql, params, context, many):
-                if sql.startswith("SELECT usage_logs.graph_address"):
-                    captured.append((sql, params))
+                # Capture the actual call, including a query with a derived
+                # outer SELECT. SQL projection spelling must not hide reads.
+                captured.append((sql, params))
 
             event.listen(engine.sync_engine, "before_cursor_execute", capture)
             try:

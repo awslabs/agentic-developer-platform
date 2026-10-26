@@ -5,6 +5,7 @@
  */
 
 import { apiClient } from './api';
+import { getAccessToken } from './auth';
 
 export interface FeatureFlags {
   product_profile?: boolean;
@@ -94,7 +95,18 @@ export const ALL_FEATURES_ENABLED: FeatureFlags = {
   agent_models: false,
 };
 
-export async function fetchFeatures(): Promise<FeatureFlags> {
-  const response = await apiClient.get<FeaturesResponse>('/features');
-  return response.features;
+// Legacy and preview flags intentionally have different query-cache lifetimes.
+// Share only concurrent HTTP reads for the same session, never settled results.
+const pendingFeatures = new Map<string | null, Promise<FeatureFlags>>();
+
+export function fetchFeatures(): Promise<FeatureFlags> {
+  const token = getAccessToken();
+  const pending = pendingFeatures.get(token);
+  if (pending) return pending;
+
+  const request = apiClient.get<FeaturesResponse>('/features')
+    .then((response) => response.features)
+    .finally(() => pendingFeatures.delete(token));
+  pendingFeatures.set(token, request);
+  return request;
 }

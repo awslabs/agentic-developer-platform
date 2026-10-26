@@ -1271,7 +1271,7 @@ async def list_flows_route(
 async def _flow_summaries(db: AsyncSession, org_id: str, page) -> list[FlowSummaryResponse]:
     # ONE grouped ledger query for the whole page: a flow's slug is its graph
     # address prefix (`compile.address_of`), so every flow's spend comes back from
-    # a single `or_()` of prefix predicates. A per-flow cost call here would be the
+    # a single statement over those prefixes. A per-flow cost call here would be the
     # N+1 the address-keyed cost model exists to avoid.
     slugs = [aggregate.flow.slug for aggregate in page.flows]
     ledger = await get_cost_by_address_prefixes(db, org_id=org_id, address_prefixes=slugs)
