@@ -242,6 +242,28 @@ export async function ensureGhWrapperFirst(home: string, wrapper = '/opt/adp/cre
   report(JSON.stringify({ event: 'crew_gh_wrapper_restored', moved_aside: aside }));
 }
 
+/**
+ * Forget a stale quarantine of the ADP tools server before Kiro Crew starts (#8835).
+ *
+ * Kiro records failed MCP probes in `<home>/mcp-quarantine.json`; after three in a row it never
+ * spawns that server again until the entry is cleared. The home is the retained workspace disk, so
+ * the verdict survives a Replace (dev gen 52, 2026-10-26: adp-tools stayed quarantined on a fresh
+ * box). The server is this host's own shim and its listing is warmed at every start, so an old
+ * verdict is history, not evidence. Only that one entry is touched; the file is otherwise kept as is.
+ */
+export async function clearToolsQuarantine(home: string, report: (line: string) => void = () => undefined,
+  server = 'adp-tools'): Promise<void> {
+  const file = join(home, 'mcp-quarantine.json');
+  const state = await readConfig(file, {});
+  const servers = state.servers;
+  if (!servers || typeof servers !== 'object' || Array.isArray(servers) || !(server in servers)) return;
+  const { [server]: entry, ...rest } = servers as Record<string, unknown>;
+  await writeConfig(file, { ...state, servers: rest });
+  const record = entry && typeof entry === 'object' ? entry as Record<string, unknown> : {};
+  report(JSON.stringify({ event: 'crew_tools_quarantine_cleared', server, fails: record.fails,
+    crossed_at: record.crossed_at, last_error: record.last_error }));
+}
+
 export async function startKiroCrew(
   home: string, modelId: string, signal?: AbortSignal,
   options: { modelPath?: string; modelSha256?: string; defaultAgent?: string; toolsRunId?: string;

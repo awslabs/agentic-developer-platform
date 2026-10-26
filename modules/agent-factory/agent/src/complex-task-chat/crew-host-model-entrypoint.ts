@@ -1,5 +1,6 @@
 import { execFile as runFile, spawn, type ChildProcess } from 'node:child_process';
 import { promisify } from 'node:util';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { constants, closeSync, fstatSync, lstatSync, openSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { statSync } from 'node:fs';
@@ -8,7 +9,7 @@ import { z } from 'zod';
 import { startCrewModelAdapter } from './crew-model-adapter';
 import { HOST_MODEL_REQUEST_LIMITS } from './gateway/chat-model-contract';
 import { crewHostModelClient } from './crew-host-model-client';
-import { ensureGhWrapperFirst, renderCrewToolsServer } from './crew-kirocrew';
+import { clearToolsQuarantine, ensureGhWrapperFirst, renderCrewToolsServer } from './crew-kirocrew';
 import { crewHostToolsServer, type CrewToolsServer } from './crew-tools';
 import { currentCrewHostAuthority, readTrustedJson } from './crew-host-trusted';
 
@@ -98,28 +99,47 @@ export const CREW_MODEL_FAMILY_DEFAULTS = {
 } as const;
 
 /**
- * How long Kiro Crew's start waits for the first tools listing (#8835).
+ * Tools catalogue warm-up before Kiro Crew starts (#8835).
  *
- * Kiro probes the adp-tools MCP server as soon as its gateway is up and quarantines it after three
- * 15 s timeouts; on dev the first listing through the host route took 15.5 s (gen 51). The adapter
- * remembers the catalogue, so the warm-up here makes the probe a memory read. The wait is bounded
- * because Kiro must start promptly (its `kirocrew token` backs the dashboard mint), and the listing
- * keeps running after the wait: a probe that arrives meanwhile joins the same upstream call.
+ * Kiro probes the adp-tools MCP server as soon as a session needs it and quarantines it after three
+ * 15 s timeouts; on dev the first listing through the host route took 15.5–16.3 s (gens 51–52). The
+ * adapter remembers the catalogue, so a listing that already happened makes the probe a memory read.
+ * The listing cannot succeed until the controller has bound this host (gen 52: 403 at boot, bound
+ * ~25 s later), so the warm-up keeps retrying every TOOLS_WARMUP_RETRY_MS until one listing is
+ * answered 200 or TOOLS_WARMUP_GIVE_UP_MS have passed. Kiro's start waits at most
+ * TOOLS_WARMUP_WAIT_MS for it (its `kirocrew token` backs the dashboard mint); a probe that arrives
+ * while a listing is in flight joins that same upstream call.
  */
 export const TOOLS_WARMUP_WAIT_MS = 10_000;
+export const TOOLS_WARMUP_RETRY_MS = 5_000;
+export const TOOLS_WARMUP_GIVE_UP_MS = 300_000;
 
-/** Start the catalogue listing, wait at most `waitMs`, journal the outcome; never throws. */
+/** Run the warm-up loop, wait at most `waitMs` for it, journal first failure, success and abandonment; never throws. */
 export async function warmCrewTools(warm: () => Promise<number>, report: (line: string) => void,
-  waitMs = TOOLS_WARMUP_WAIT_MS): Promise<void> {
+  options: { waitMs?: number; retryMs?: number; giveUpMs?: number; signal?: AbortSignal } = {}): Promise<void> {
+  const { waitMs = TOOLS_WARMUP_WAIT_MS, retryMs = TOOLS_WARMUP_RETRY_MS, giveUpMs = TOOLS_WARMUP_GIVE_UP_MS, signal } = options;
   const startedAt = Date.now();
   let settled = false;
-  const outcome = warm().then(status => ({ status }), (error: unknown) => ({
-    error: error instanceof Error ? error.message.slice(0, 200) : 'unknown' })).then(result => {
-    settled = true;
-    report(JSON.stringify({ event: 'crew_tools_warmup', ...result, elapsed_ms: Date.now() - startedAt }));
-  });
+  const loop = (async () => {
+    for (let attempt = 1; ; attempt++) {
+      let outcome: { status: number } | { error: string };
+      try { outcome = { status: await warm() }; }
+      catch (error) { outcome = { error: error instanceof Error ? error.message.slice(0, 200) : 'unknown' }; }
+      if ('status' in outcome && outcome.status === 200) {
+        report(JSON.stringify({ event: 'crew_tools_warmup', status: 200, attempt, elapsed_ms: Date.now() - startedAt }));
+        return;
+      }
+      if (attempt === 1) report(JSON.stringify({ event: 'crew_tools_warmup', ...outcome, attempt, elapsed_ms: Date.now() - startedAt }));
+      if (signal?.aborted) return;
+      if (Date.now() - startedAt + retryMs >= giveUpMs) {
+        report(JSON.stringify({ event: 'crew_tools_warmup_abandoned', ...outcome, attempts: attempt, elapsed_ms: Date.now() - startedAt }));
+        return;
+      }
+      try { await sleep(retryMs, undefined, { signal, ref: false }); } catch { return; }
+    }
+  })().then(() => { settled = true; });
   let timer: NodeJS.Timeout | undefined;
-  await Promise.race([outcome, new Promise<void>(resolve => { timer = setTimeout(resolve, waitMs); timer.unref(); })]);
+  await Promise.race([loop, new Promise<void>(resolve => { timer = setTimeout(resolve, waitMs); timer.unref(); })]);
   if (timer) clearTimeout(timer);
   if (!settled) report(JSON.stringify({ event: 'crew_tools_warmup_pending', waited_ms: waitMs }));
 }
@@ -139,6 +159,7 @@ export async function startCrewHostModel(options: {
   probeBackend?: typeof probeClaudeBackend;
   warmTools?: () => Promise<number>;
   warmupWaitMs?: number;
+  clearQuarantine?: (home: string) => Promise<void>;
   report?: (line: string) => void;
 } = {}) {
   const config = options.config ?? currentCrewHostModel;
@@ -181,9 +202,13 @@ export async function startCrewHostModel(options: {
     await (options.ensureGhWrapper ?? (home => ensureGhWrapperFirst(home, undefined,
       options.report ?? (text => process.stderr.write(`${text}\n`)))))('/mnt/crew');
     currentRun();
-    // #8835: list the tools once now so Kiro Crew's first MCP probe answers from the adapter's memory.
-    await warmCrewTools(options.warmTools ?? adapter.warmTools, options.report ?? (text => process.stderr.write(`${text}\n`)),
-      options.warmupWaitMs);
+    const report = options.report ?? ((text: string) => { process.stderr.write(`${text}\n`); });
+    // #8835: a quarantine verdict on the retained home is history, not evidence; never fatal.
+    try { await (options.clearQuarantine ?? (home => clearToolsQuarantine(home, report)))('/mnt/crew'); }
+    catch (error) { report(JSON.stringify({ event: 'crew_tools_quarantine_unreadable', message: error instanceof Error ? error.message.slice(0, 200) : 'unknown' })); }
+    // #8835: list the tools now (and keep trying until the host is bound) so Kiro Crew's first MCP
+    // probe answers from the adapter's memory.
+    await warmCrewTools(options.warmTools ?? adapter.warmTools, report, { waitMs: options.warmupWaitMs, signal: hostCancellation.signal });
     currentRun();
     shellPublished = true;
     await (options.publishShell ?? publishOwnerShellModel)({ run_id: initial.runId, model_id: initial.modelId,
@@ -205,13 +230,17 @@ export async function startCrewHostModel(options: {
     // the dashboard offered "set up Kiro CLI" and nothing on the host said whether the Claude
     // adapter and CLI it is configured to use were even runnable). Advisory: a failed probe is
     // logged, never fatal, because the ACP attempt itself is the authority for a turn.
-    for (const line of await (options.probeBackend ?? probeClaudeBackend)(environment)) {
-      (options.report ?? (text => process.stderr.write(`${text}\n`)))(line);
-    }
+    // It runs alongside Kiro's start, not before it: on a fresh box the two `--version` calls took
+    // 22 s off a cold disk (dev gen 52, 2026-10-26) and the owner's first handoff reached a Kiro that
+    // had not started yet (503 after 21 s).
+    const probe = (options.probeBackend ?? probeClaudeBackend)(environment)
+      .then(lines => lines.forEach(line => report(line)),
+        (error: unknown) => report(`Crew host model: backend probe failed (${error instanceof Error ? error.message.slice(0, 120) : 'unknown'})`));
     const args = ['gateway', '--no-open', '--no-tunnel', '--no-crons', '--port', '5476'];
     const child = options.launch?.(environment, args) ?? spawn('/opt/adp/crew/current/venv/bin/kirocrew',
       args,
       { cwd: '/mnt/crew', env: environment, stdio: 'ignore' });
+    await probe;
     let closed = false;
     return { child, adapter, close: async () => {
       if (closed) return;

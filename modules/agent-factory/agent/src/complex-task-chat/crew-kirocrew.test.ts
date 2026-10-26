@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawn, type ChildProcess } from 'node:child_process';
-import { ADP_TOOLS_AUTO_APPROVE, CREW_MODEL_SHA256, KIRO_CLI_SETUP_MARKER, consolidateKiroCrew, ensureGhWrapperFirst, renderCrewConfig, renderCrewToolsServer, startKiroCrew, withClaudeOnboarding } from './crew-kirocrew';
+import { ADP_TOOLS_AUTO_APPROVE, CREW_MODEL_SHA256, KIRO_CLI_SETUP_MARKER, clearToolsQuarantine, consolidateKiroCrew, ensureGhWrapperFirst, renderCrewConfig, renderCrewToolsServer, startKiroCrew, withClaudeOnboarding } from './crew-kirocrew';
 import { crewHostToolsServer, crewToolsServer } from './crew-tools';
 import { crewHostModelClient } from './crew-host-model-client';
 import { startCrewModelAdapter } from './crew-model-adapter';
@@ -485,5 +485,43 @@ describe("the bundle's gh wrapper stays first on Kiro Crew's PATH (#8748)", () =
       expect(readlinkSync(join(home, '.local', 'bin', 'gh'))).toBe(wrapper);
       expect(reported).toHaveLength(2);
     } finally { rmSync(home, { recursive: true, force: true }); }
+  });
+});
+
+
+describe('stale adp-tools quarantine on the retained home (#8835)', () => {
+  const file = () => join(home, 'mcp-quarantine.json');
+  const verdict = { version: 1, servers: {
+    'adp-tools': { fails: 3, last_status: 'error', last_error: 'timeout', last_failed_at: 1793018073.4, crossed_at: 1793018073.4 },
+    other: { fails: 1, last_status: 'error', crossed_at: 0 } } };
+
+  it('removes only the adp-tools entry and journals the verdict it discarded', async () => {
+    mkdirSync(home, { recursive: true });
+    writeFileSync(file(), JSON.stringify(verdict));
+    const reported: string[] = [];
+    await clearToolsQuarantine(home, line => reported.push(line));
+    expect(JSON.parse(readFileSync(file(), 'utf8'))).toEqual({ version: 1, servers: { other: verdict.servers.other } });
+    expect(reported.map(line => JSON.parse(line))).toEqual([{ event: 'crew_tools_quarantine_cleared', server: 'adp-tools',
+      fails: 3, crossed_at: 1793018073.4, last_error: 'timeout' }]);
+  });
+
+  it('leaves a missing file or a file without the entry untouched', async () => {
+    mkdirSync(home, { recursive: true });
+    const reported: string[] = [];
+    await clearToolsQuarantine(home, line => reported.push(line));
+    expect(() => statSync(file())).toThrow();
+    writeFileSync(file(), JSON.stringify({ version: 1, servers: { other: verdict.servers.other } }));
+    const before = statSync(file()).mtimeMs;
+    await clearToolsQuarantine(home, line => reported.push(line));
+    expect(statSync(file()).mtimeMs).toBe(before);
+    expect(reported).toEqual([]);
+  });
+
+  it('refuses to follow a symlinked quarantine file', async () => {
+    mkdirSync(home, { recursive: true });
+    writeFileSync(join(root, 'elsewhere.json'), JSON.stringify(verdict));
+    symlinkSync(join(root, 'elsewhere.json'), file());
+    await expect(clearToolsQuarantine(home)).rejects.toThrow();
+    expect(JSON.parse(readFileSync(join(root, 'elsewhere.json'), 'utf8'))).toEqual(verdict);
   });
 });

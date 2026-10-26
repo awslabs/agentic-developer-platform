@@ -3,7 +3,7 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync }
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ChildProcess } from 'node:child_process';
-import { currentCrewHostModel, currentCrewModelToken, currentCrewModelTokenExpiry, probeClaudeBackend, startCrewHostModel, verifyCrewHostModelProfile, TOOLS_WARMUP_WAIT_MS, warmCrewTools } from './crew-host-model-entrypoint';
+import { currentCrewHostModel, currentCrewModelToken, currentCrewModelTokenExpiry, probeClaudeBackend, startCrewHostModel, verifyCrewHostModelProfile, TOOLS_WARMUP_GIVE_UP_MS, TOOLS_WARMUP_RETRY_MS, TOOLS_WARMUP_WAIT_MS, warmCrewTools } from './crew-host-model-entrypoint';
 import type { currentCrewHostAuthority } from './crew-host-entrypoint';
 
 const runId = '11111111-2222-4333-8444-555555555555';
@@ -49,7 +49,8 @@ it('boots Crew with only an ephemeral loopback key and refuses model calls after
   });
   const removeShell = jest.fn(async () => undefined);
   const warmTools = jest.fn(async () => { expect(renderTools).toHaveBeenCalledTimes(1); expect(publishShell).not.toHaveBeenCalled(); return 200; });
-  const supervisor = await startCrewHostModel({ probeBackend, warmTools, report: line => reported.push(line), config: () => {
+  const clearQuarantine = jest.fn(async (home: string) => { expect(home).toBe('/mnt/crew'); expect(command).toEqual([]); });
+  const supervisor = await startCrewHostModel({ probeBackend, warmTools, clearQuarantine, report: line => reported.push(line), config: () => {
     if (!active) throw new Error('rotated');
     return { runId, modelId, region: 'us-east-1', gatewayUrl };
   }, publishShell, removeShell, credentials: async () => ({ accessKeyId: 'TESTACCESSKEY', secretAccessKey: 'synthetic', sessionToken: 'temporary' }),
@@ -77,6 +78,7 @@ it('boots Crew with only an ephemeral loopback key and refuses model calls after
     expect(probeBackend).toHaveBeenCalledTimes(1);
     // #8835: the catalogue is warmed after the shim is registered and before Kiro Crew starts.
     expect(warmTools).toHaveBeenCalledTimes(1);
+    expect(clearQuarantine).toHaveBeenCalledTimes(1);
     expect(reported.map(line => { try { return JSON.parse(line); } catch { return line; } })).toContainEqual(
       expect.objectContaining({ event: 'crew_tools_warmup', status: 200 }));
     expect(reported.slice(1)).toEqual(['probe saw /opt/adp/crew/current/clients/node_modules/.bin/claude',
@@ -199,7 +201,7 @@ test('stopping the host cancels an in-flight owner shell call without an auth pr
     credentials: async () => ({ accessKeyId: 'TESTACCESSKEY', secretAccessKey: 'synthetic', sessionToken: 'temporary' }),
     send, modelToken: async () => 'eyJ0ZXN0IjoidG9rZW4ifQ.signature', verifyProfile: () => modelId,
     renderTools: async () => undefined, ensureGhWrapper: async () => undefined, publishShell: async () => undefined, removeShell: async () => undefined,
-    probeBackend: async () => [], warmTools: async () => 200, launch: () => child });
+    probeBackend: async () => [], warmTools: async () => 200, clearQuarantine: async () => undefined, launch: () => child });
   const ongoing = fetch(`${supervisor.adapter.baseUrl}/v1/messages`, { method: 'POST', headers: {
     'content-type': 'application/json', 'x-api-key': supervisor.adapter.secret },
   body: JSON.stringify({ model: modelId, messages: [{ role: 'user', content: 'hello' }], max_tokens: 20 }) });
@@ -220,7 +222,7 @@ test('failed owner credential publication closes the adapter without starting Cr
   const launch = jest.fn();
   await expect(startCrewHostModel({ config: () => ({ runId, modelId, region: 'us-east-1', gatewayUrl }),
     verifyProfile: () => modelId, renderTools: async () => undefined, ensureGhWrapper: async () => undefined,
-    publishShell: async () => { throw new Error('synthetic publisher refused'); }, removeShell, launch, warmTools: async () => 200,
+    publishShell: async () => { throw new Error('synthetic publisher refused'); }, removeShell, launch, warmTools: async () => 200, clearQuarantine: async () => undefined,
   })).rejects.toThrow('synthetic publisher refused');
   expect(removeShell).toHaveBeenCalledTimes(1);
   expect(launch).not.toHaveBeenCalled();
@@ -264,22 +266,51 @@ test('the token expiry reader shares the token reader\'s trust checks and return
 
 
 describe('tools warm-up (#8835)', () => {
-  it('journals a failed warm-up and lets Crew start', async () => {
+  const parsed = (lines: string[]) => lines.map(line => JSON.parse(line));
+  const flush = () => new Promise(resolve => setTimeout(resolve, 5));
+
+  it('journals the first refusal, keeps retrying until the host is bound, then journals the success', async () => {
     const reported: string[] = [];
-    await warmCrewTools(async () => { throw new Error('synthetic tools route refused'); }, line => reported.push(line));
-    expect(reported.map(line => JSON.parse(line))).toEqual([
-      expect.objectContaining({ event: 'crew_tools_warmup', error: 'synthetic tools route refused' })]);
+    const warm = jest.fn<Promise<number>, []>()
+      .mockRejectedValueOnce(new Error('Chat data denied (HTTP 403)'))
+      .mockResolvedValueOnce(403)
+      .mockResolvedValue(200);
+    await warmCrewTools(warm, line => reported.push(line), { waitMs: 500, retryMs: 5 });
+    expect(warm).toHaveBeenCalledTimes(3);
+    expect(parsed(reported)).toEqual([
+      expect.objectContaining({ event: 'crew_tools_warmup', error: 'Chat data denied (HTTP 403)', attempt: 1 }),
+      expect.objectContaining({ event: 'crew_tools_warmup', status: 200, attempt: 3 })]);
   });
 
-  it('stops waiting after the bound while the listing keeps running, then journals its outcome', async () => {
+  it('stops waiting after the bound while the loop keeps running, then journals its outcome', async () => {
     const reported: string[] = [];
     let finish!: (status: number) => void;
     const slow = new Promise<number>(resolve => { finish = resolve; });
-    await warmCrewTools(() => slow, line => reported.push(line), 20);
-    expect(reported.map(line => JSON.parse(line))).toEqual([{ event: 'crew_tools_warmup_pending', waited_ms: 20 }]);
+    await warmCrewTools(() => slow, line => reported.push(line), { waitMs: 20 });
+    expect(parsed(reported)).toEqual([{ event: 'crew_tools_warmup_pending', waited_ms: 20 }]);
     finish(200);
-    await new Promise(resolve => setImmediate(resolve));
-    expect(reported.map(line => JSON.parse(line)).at(-1)).toEqual(expect.objectContaining({ event: 'crew_tools_warmup', status: 200 }));
-    expect(TOOLS_WARMUP_WAIT_MS).toBe(10_000);
+    await flush();
+    expect(parsed(reported).at(-1)).toEqual(expect.objectContaining({ event: 'crew_tools_warmup', status: 200, attempt: 1 }));
+  });
+
+  it('gives up after the deadline and journals the abandonment once', async () => {
+    const reported: string[] = [];
+    const warm = jest.fn(async () => 403);
+    await warmCrewTools(warm, line => reported.push(line), { waitMs: 500, retryMs: 5, giveUpMs: 40 });
+    const events = parsed(reported).map(line => line.event);
+    expect(events[0]).toBe('crew_tools_warmup');
+    expect(events.at(-1)).toBe('crew_tools_warmup_abandoned');
+    expect(events.filter(event => event === 'crew_tools_warmup_abandoned')).toHaveLength(1);
+    expect(warm.mock.calls.length).toBeGreaterThan(1);
+  });
+
+  it('stops quietly when the host is closing', async () => {
+    const reported: string[] = [];
+    const controller = new AbortController();
+    const warm = jest.fn(async () => { controller.abort(); return 503; });
+    await warmCrewTools(warm, line => reported.push(line), { waitMs: 500, retryMs: 5, signal: controller.signal });
+    expect(warm).toHaveBeenCalledTimes(1);
+    expect(parsed(reported).map(line => line.event)).toEqual(['crew_tools_warmup']);
+    expect([TOOLS_WARMUP_WAIT_MS, TOOLS_WARMUP_RETRY_MS, TOOLS_WARMUP_GIVE_UP_MS]).toEqual([10_000, 5_000, 300_000]);
   });
 });
