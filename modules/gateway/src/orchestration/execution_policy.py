@@ -363,6 +363,9 @@ class PolicyRejectedError(ValueError):
     """
 
 
+MAX_WALL_CLOCK_SECONDS = 30 * 86_400
+
+
 class PolicyLimits(BaseModel):
     """The bounds an accepted policy places on autonomous work.
 
@@ -382,7 +385,7 @@ class PolicyLimits(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     # Shared wall-clock ceiling from the flow's first committed dispatch.
-    max_wall_clock_seconds: int = Field(gt=0, le=604_800)
+    max_wall_clock_seconds: int = Field(gt=0, le=MAX_WALL_CLOCK_SECONDS)
     # Total spend this policy authorizes, reserved plus settled, across every
     # descendant. NOT per run and NOT per child — see `flow_budget_binding` for why
     # the allowance has to be shared to mean anything.
