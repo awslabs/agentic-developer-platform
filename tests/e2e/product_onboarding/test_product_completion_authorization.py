@@ -289,7 +289,7 @@ def test_context_artifact_uses_provider_name_and_precedes_delivery_run():
     names = [step.get("name") for step in steps]
     assert (
         names.index("Refuse source outside reviewed main")
-        < names.index("Install pinned gateway contract dependencies")
+        < names.index("Install live browser and gateway dependencies")
         < names.index("Verify source and authenticated engine ownership")
     )
     assert (
@@ -306,3 +306,184 @@ def test_context_artifact_uses_provider_name_and_precedes_delivery_run():
     assert names.index("Establish trusted deployment identity") < names.index("Retain provider-owned attempt context")
     assert "publish-deployment-evidence.py context product-profile-regression.yml" in upload["run"]
     assert upload["run"].endswith('/deployment-context.json"')
+
+
+def _git_pins(tmp_path, repaired_workflow):
+    """Two real commits: the accepted baseline and a later merged repair."""
+    repository = tmp_path / "pinned-source"
+    (repository / ".github/workflows").mkdir(parents=True)
+    workflow = repository / ".github/workflows/product-profile-regression.yml"
+
+    def git(*arguments):
+        return subprocess.run(
+            ["git", *arguments],
+            cwd=repository,
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+
+    git("init", "-q", "-b", "main")
+    git("config", "user.email", "worker@example.invalid")
+    git("config", "user.name", "Repair worker")
+    workflow.write_text("name: accepted\n")
+    git("add", "-A")
+    git("commit", "-qm", "accepted baseline")
+    baseline = git("rev-parse", "HEAD")
+    workflow.write_text(repaired_workflow)
+    # An unrelated change keeps the repair commit non-empty even when the
+    # workflow definition itself is untouched.
+    (repository / "note.txt").write_text("merged repair\n")
+    git("add", "-A")
+    git("commit", "-qm", "merged repair")
+    return repository, baseline, git("rev-parse", "HEAD")
+
+
+@pytest.fixture
+def pinned_source(tmp_path, monkeypatch):
+    repository, baseline, repaired = _git_pins(tmp_path, "name: repaired\n")
+    monkeypatch.setattr(context_publisher, "SOURCE_ROOT", repository)
+    return baseline, repaired
+
+
+def _pinned_contract(environment, **overrides):
+    from src.orchestration.delivery_contract import DeliveryContract
+
+    fields = {
+        "schema_version": 2,
+        "connection_id": "fictional-connection",
+        "resource_kind": "service",
+        "resource_id": "fictional/product",
+        "definition_revision": environment["ADP_DEFINITION_REVISION"],
+        "baseline_revision": environment["ADP_SOURCE_REVISION"],
+        "workflow_inputs": {
+            "environment": "dev",
+            "suite": "product-profile",
+            "max_parallel": "8",
+        },
+        "required_checks": list(required_checks()),
+        "cleanup_required": True,
+        "job_mutation_role_arn": environment["PRODUCT_MUTATION_ROLE_ARN"],
+    }
+    return DeliveryContract(**{**fields, **overrides})
+
+
+def _authenticated_pins(attempt, baseline, repaired, *, source=None, **overrides):
+    """Mint the receipt the authenticated run itself would obtain."""
+    environment, receipt = attempt
+    source = source or repaired
+    environment.update(
+        ADP_SOURCE_REVISION=source,
+        GITHUB_SHA=source,
+        ADP_DEFINITION_REVISION=repaired,
+        GITHUB_WORKFLOW_SHA=repaired,
+    )
+    contract = _pinned_contract(
+        environment,
+        **{
+            "baseline_revision": baseline,
+            "definition_revision": baseline,
+            **overrides,
+        },
+    )
+    environment["ADP_CONTRACT_DIGEST"] = contract.digest
+    authorization.authorize_engine(environment, receipt, opener=Opener())
+    return environment, receipt, contract
+
+
+def test_unauthenticated_pins_still_reject_a_changed_workflow(attempt, pinned_source):
+    baseline, repaired = pinned_source
+    environment, _, contract = _authenticated_pins(attempt, baseline, repaired)
+    with pytest.raises(ValueError, match="differs from the accepted definition"):
+        context_publisher.verify_contract_pins(contract, environment)
+
+
+def test_unauthenticated_pins_accept_an_unchanged_workflow(
+    attempt, tmp_path, monkeypatch
+):
+    repository, baseline, repaired = _git_pins(tmp_path, "name: accepted\n")
+    monkeypatch.setattr(context_publisher, "SOURCE_ROOT", repository)
+    environment, _, contract = _authenticated_pins(attempt, baseline, repaired)
+    context_publisher.verify_contract_pins(contract, environment)
+
+
+def test_authenticated_receipt_accepts_the_merged_repair(attempt, pinned_source):
+    baseline, repaired = pinned_source
+    environment, receipt, contract = _authenticated_pins(attempt, baseline, repaired)
+    assert contract.definition_revision != environment["ADP_DEFINITION_REVISION"]
+    context_publisher.verify_contract_pins(
+        contract, environment, authorization=receipt
+    )
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("ADP_SOURCE_REVISION", "0" * 40),
+        ("ADP_DEFINITION_REVISION", "0" * 40),
+        ("GITHUB_RUN_ID", "43"),
+        ("GITHUB_RUN_ATTEMPT", "3"),
+        ("ADP_CORRELATION", "orch:00000000-0000-0000-0000-000000000000"),
+        ("ADP_CONTRACT_DIGEST", "0" * 64),
+    ],
+)
+def test_receipt_from_another_attempt_rejects_the_pins(
+    attempt, pinned_source, field, value
+):
+    baseline, repaired = pinned_source
+    environment, receipt, contract = _authenticated_pins(attempt, baseline, repaired)
+    environment[field] = value
+    with pytest.raises(ValueError):
+        context_publisher.verify_contract_pins(
+            contract, environment, authorization=receipt
+        )
+
+
+def test_authorization_for_another_contract_rejects_the_pins(attempt, pinned_source):
+    baseline, repaired = pinned_source
+    environment, receipt, _ = _authenticated_pins(attempt, baseline, repaired)
+    foreign = _pinned_contract(
+        environment,
+        baseline_revision=baseline,
+        definition_revision=baseline,
+        resource_id="fictional/other-product",
+    )
+    assert foreign.digest != environment["ADP_CONTRACT_DIGEST"]
+    with pytest.raises(ValueError, match="belongs to another contract"):
+        context_publisher.verify_contract_pins(
+            foreign, environment, authorization=receipt
+        )
+
+
+def test_missing_receipt_rejects_the_pins(attempt, pinned_source):
+    baseline, repaired = pinned_source
+    environment, receipt, contract = _authenticated_pins(attempt, baseline, repaired)
+    receipt.unlink()
+    with pytest.raises(ValueError, match="missing or symlinked"):
+        context_publisher.verify_contract_pins(
+            contract, environment, authorization=receipt
+        )
+
+
+def test_authenticated_pins_still_require_the_accepted_baseline(
+    attempt, pinned_source
+):
+    baseline, repaired = pinned_source
+    environment, receipt, contract = _authenticated_pins(
+        attempt, baseline, repaired, source=baseline, baseline_revision=repaired
+    )
+    with pytest.raises(ValueError, match="does not contain the accepted baseline"):
+        context_publisher.verify_contract_pins(
+            contract, environment, authorization=receipt
+        )
+
+
+def test_context_publishes_through_an_accepted_repair(attempt, pinned_source):
+    baseline, repaired = pinned_source
+    environment, receipt, contract = _authenticated_pins(attempt, baseline, repaired)
+    environment["PRODUCT_ACCEPTED_CONTRACT_JSON"] = contract.model_dump_json()
+    environment["PRODUCT_TARGET_REGION"] = "us-east-1"
+    context = context_publisher.publish_context(environment, receipt.parent)
+    assert contract.definition_revision == baseline
+    assert context.workflow_revision == repaired
+    assert context.source_revision == repaired

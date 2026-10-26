@@ -52,7 +52,9 @@ def publish_delivery(root, environment=os.environ):
         or contract.digest != identity["contract_digest"]
     ):
         raise ValueError("Shared release differs from the authorized contract")
-    verify_contract_pins(contract, environment)
+    verify_contract_pins(
+        contract, environment, authorization=root / "engine-authorization.json"
+    )
     for field in (
         "repository_id",
         "run_id",

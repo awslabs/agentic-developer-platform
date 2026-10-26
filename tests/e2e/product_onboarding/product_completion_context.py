@@ -21,8 +21,22 @@ from tests.e2e.product_onboarding.product_completion_release import _write
 SOURCE_ROOT = Path(__file__).resolve().parents[3]
 
 
-def verify_contract_pins(contract, environment):
-    """A baseline may precede the merge; the reviewed workflow bytes must match."""
+def verify_contract_pins(contract, environment, *, authorization=None):
+    """A baseline may precede the merge; the reviewed workflow bytes must match.
+
+    An authenticated engine receipt already approved the effective source and
+    definition pins of this very run: ``engine_identity`` binds them to
+    ``GITHUB_SHA``/``GITHUB_WORKFLOW_SHA`` and the gateway job check accepted
+    them. An accepted repair merged after the contract was recorded therefore
+    advances the definition legitimately, and re-comparing the running
+    workflow bytes against the stale baseline would reject it. Without a
+    receipt the supplied pins are unauthenticated, so the reviewed workflow
+    bytes must still match the accepted definition exactly.
+    """
+    if authorization is not None:
+        guard_engine(environment, authorization)
+        if environment["ADP_CONTRACT_DIGEST"] != contract.digest:
+            raise ValueError("Product authorization belongs to another contract")
     source = environment["ADP_SOURCE_REVISION"]
     definition = environment["ADP_DEFINITION_REVISION"]
     if source != contract.baseline_revision:
@@ -35,6 +49,8 @@ def verify_contract_pins(contract, environment):
         )
         if result.returncode != 0:
             raise ValueError("Product source does not contain the accepted baseline")
+    if authorization is not None:
+        return
     if definition != contract.definition_revision:
         path = ".github/workflows/" + engine_workflow(environment) + ".yml"
         expected = subprocess.check_output(
@@ -92,7 +108,9 @@ def publish_context(environment, root):
         or not re.fullmatch(r"[a-z0-9-]{3,64}", region)
     ):
         raise ValueError("Product context differs from the accepted delivery contract")
-    verify_contract_pins(contract, environment)
+    verify_contract_pins(
+        contract, environment, authorization=root / "engine-authorization.json"
+    )
     context = WorkflowContext(
         schema_version=1,
         repository_id=int(environment["GITHUB_REPOSITORY_ID"]),
