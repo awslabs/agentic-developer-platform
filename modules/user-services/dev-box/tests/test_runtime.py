@@ -533,6 +533,7 @@ def enable_host_policies(provider, *, gateway=True, run_table_key=False):
                         f"{provider.manifest['gateway_execute_arn']}/POST/agent/crew/host-checkpoint/begin",
                         f"{provider.manifest['gateway_execute_arn']}/POST/agent/crew/host-checkpoint/complete",
                         f"{provider.manifest['gateway_execute_arn']}/POST/agent/crew/github-token",
+                        f"{provider.manifest['gateway_execute_arn']}/POST/agent/openai/v1/responses",
                     ],
                 }
             ]

@@ -1,4 +1,4 @@
-import { CrewHostModelRouteError, TOOLS_REQUEST_MAX_BYTES, TOOLS_TOKEN_REFRESH_MARGIN_SECONDS, invokeCrewHostModel, invokeCrewHostModelStream, invokeCrewHostTools, parseServerSentEvents } from './crew-host-model-route';
+import { CrewHostModelRouteError, TOOLS_REQUEST_MAX_BYTES, TOOLS_TOKEN_REFRESH_MARGIN_SECONDS, invokeCrewHostModel, invokeCrewHostModelStream, invokeCrewHostResponses, invokeCrewHostTools, parseServerSentEvents } from './crew-host-model-route';
 
 const runId = '11111111-2222-3333-4444-555555555555';
 const gatewayUrl = 'https://exampleapi.execute-api.us-east-1.amazonaws.com/dev';
@@ -414,5 +414,39 @@ describe("the owner's per-call model choice (dev 2026-10-25)", () => {
     send.mockClear();
     await expect(invokeCrewHostModel(options(), { max_tokens: 10, messages: [] }, undefined, 'bad model/../x')).rejects.toThrow('unavailable');
     expect(send).not.toHaveBeenCalled();
+  });
+});
+
+describe('Codex Responses passthrough for GPT models (dev 2026-10-26)', () => {
+  const send = jest.fn<ReturnType<typeof fetch>, Parameters<typeof fetch>>();
+  const options = () => ({ gatewayUrl, region: 'us-east-1', modelId: 'us.anthropic.example-v1:0', runId, currentRun: () => runId, credentials,
+    modelToken: async () => 'eyJ0ZXN0IjoidG9rZW4ifQ.signature', modelTokenExpiresAt: async () => Math.floor(Date.now() / 1000) + 60, send });
+  beforeEach(() => send.mockReset().mockImplementation(async url => String(url).includes('/model-token/refresh')
+    ? new Response(null, { status: 204 })
+    : new Response('{"output_text":"pong"}', { status: 200, headers: { 'content-type': 'application/json' } })));
+
+  it("signs the owner's Responses request to the gateway's OpenAI passthrough with the run and model token", async () => {
+    const reply = await invokeCrewHostResponses(options(), { model: 'openai.gpt-6-astra', input: 'pong', stream: false });
+    expect(reply.status).toBe(200);
+    expect(reply.contentType).toBe('application/json');
+    expect(await new Response(reply.body).text()).toBe('{"output_text":"pong"}');
+    await reply.finish(true);
+    const [url, init] = send.mock.calls.find(call => String(call[0]).includes('/agent/openai/'))!;
+    expect(url).toBe(`${gatewayUrl}/agent/openai/v1/responses`);
+    expect(JSON.parse(String(init?.body))).toEqual({ model: 'openai.gpt-6-astra', input: 'pong', stream: false });
+    const headers = init?.headers as Record<string, string>;
+    expect(headers['x-agent-runid']).toBe(runId);
+    expect(headers['x-adp-crew-model-token']).toBe('eyJ0ZXN0IjoidG9rZW4ifQ.signature');
+    expect(headers.authorization).toContain('Credential=TESTACCESSKEY/');
+  });
+
+  it('returns upstream 4xx bodies for Codex and throws on host refusals', async () => {
+    send.mockImplementation(async url => String(url).includes('/model-token/refresh') ? new Response(null, { status: 204 })
+      : new Response('{"error":{"message":"model not served"}}', { status: 400, headers: { 'content-type': 'application/json' } }));
+    const invalid = await invokeCrewHostResponses(options(), { model: 'openai.nope', input: 'x' });
+    expect(invalid.status).toBe(400);
+    await invalid.finish(false);
+    send.mockImplementation(async url => String(url).includes('/model-token/refresh') ? new Response(null, { status: 204 }) : new Response(null, { status: 403 }));
+    await expect(invokeCrewHostResponses(options(), { model: 'openai.gpt-6-astra', input: 'x' })).rejects.toThrow('refused (403)');
   });
 });

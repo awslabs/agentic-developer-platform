@@ -235,7 +235,7 @@ resource "aws_iam_role_policy" "guest_gateway" {
     Statement = [{
       Effect   = "Allow"
       Action   = ["execute-api:Invoke"]
-      Resource = ["${local.gateway_execute_arn}/POST/agent/model/*/invoke", "${local.gateway_execute_arn}/POST/agent/model/*/invoke-with-response-stream", "${local.gateway_execute_arn}/POST/agent/crew/model-token/refresh", "${local.gateway_execute_arn}/POST/agent/crew/host-restore/context", "${local.gateway_execute_arn}/POST/agent/crew/host-restore/grant", "${local.gateway_execute_arn}/POST/agent/crew/host-restore/release", "${local.gateway_execute_arn}/POST/agent/crew/tools", "${local.gateway_execute_arn}/POST/agent/crew/host-checkpoint/begin", "${local.gateway_execute_arn}/POST/agent/crew/host-checkpoint/complete", "${local.gateway_execute_arn}/POST/agent/crew/github-token"]
+      Resource = ["${local.gateway_execute_arn}/POST/agent/model/*/invoke", "${local.gateway_execute_arn}/POST/agent/model/*/invoke-with-response-stream", "${local.gateway_execute_arn}/POST/agent/crew/model-token/refresh", "${local.gateway_execute_arn}/POST/agent/crew/host-restore/context", "${local.gateway_execute_arn}/POST/agent/crew/host-restore/grant", "${local.gateway_execute_arn}/POST/agent/crew/host-restore/release", "${local.gateway_execute_arn}/POST/agent/crew/tools", "${local.gateway_execute_arn}/POST/agent/crew/host-checkpoint/begin", "${local.gateway_execute_arn}/POST/agent/crew/host-checkpoint/complete", "${local.gateway_execute_arn}/POST/agent/crew/github-token", "${local.gateway_execute_arn}/POST/agent/openai/v1/responses"]
     }]
   })
   lifecycle {

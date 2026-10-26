@@ -165,6 +165,7 @@ class TestHostRunRouteAllowlist:
         "/crew/host-checkpoint/begin",
         "/crew/host-checkpoint/complete",
         "/crew/github-token",
+        "/openai/v1/responses",
     }
 
     def test_every_host_route_is_registered(self):

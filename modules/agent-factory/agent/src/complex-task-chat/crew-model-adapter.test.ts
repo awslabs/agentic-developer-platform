@@ -890,3 +890,56 @@ describe('Claude Code non-default model request shape (dev 2026-10-25)', () => {
     } finally { await sandbox.close(); }
   });
 });
+
+describe('Codex on GPT models: Responses passthrough (dev 2026-10-26)', () => {
+  const model = 'us.anthropic.example-v1:0';
+  const upstream = (status: number, contentType: string, chunks: string[]) => ({
+    status, contentType, finish: jest.fn(async () => undefined), stopped: new AbortController(),
+    body: new ReadableStream<Uint8Array>({ start(controller) { for (const c of chunks) controller.enqueue(new TextEncoder().encode(c)); controller.close(); } }),
+  });
+
+  it('forwards an openai.* Responses request untouched and relays the JSON reply bytes', async () => {
+    const reply = upstream(200, 'application/json', ['{"output_text":"pong","model":"us.openai.gpt-6-astra"}']);
+    const requestOpenAIResponses = jest.fn().mockResolvedValue(reply);
+    const invokeModel = jest.fn();
+    const adapter = await startCrewModelAdapter({ invokeModel, requestOpenAIResponses } as unknown as ChatDataClient, model, undefined, true, HOST_MODEL_REQUEST_LIMITS);
+    try {
+      const body = { model: 'openai.gpt-6-astra', input: 'reply pong', stream: false, reasoning: { effort: 'low' } };
+      const response = await fetch(`${adapter.baseUrl}/v1/responses`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-api-key': adapter.secret }, body: JSON.stringify(body) });
+      expect(response.status).toBe(200);
+      expect(await response.text()).toBe('{"output_text":"pong","model":"us.openai.gpt-6-astra"}');
+      expect(requestOpenAIResponses).toHaveBeenCalledWith(body, undefined);
+      expect(invokeModel).not.toHaveBeenCalled();
+      expect(reply.finish).toHaveBeenCalledWith(true);
+    } finally { await adapter.close(); }
+  });
+
+  it('relays an SSE reply as it streams and keeps Anthropic models on the translated path', async () => {
+    const reply = upstream(200, 'text/event-stream', ['event: response.created\ndata: {"type":"response.created"}\n\n', 'event: response.completed\ndata: {"type":"response.completed"}\n\n']);
+    const requestOpenAIResponses = jest.fn().mockResolvedValue(reply);
+    const invokeModel = jest.fn().mockResolvedValue({ modelId: model, stopReason: 'end_turn', content: [{ type: 'text', text: 'pong' }], usage: { input_tokens: 1, output_tokens: 1 } });
+    const adapter = await startCrewModelAdapter({ invokeModel, requestOpenAIResponses } as unknown as ChatDataClient, model, undefined, true, HOST_MODEL_REQUEST_LIMITS);
+    try {
+      const streamed = await fetch(`${adapter.baseUrl}/v1/responses`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-api-key': adapter.secret },
+        body: JSON.stringify({ model: 'us.openai.gpt-6-sol', input: 'reply pong', stream: true }) });
+      expect(streamed.headers.get('content-type')).toBe('text/event-stream');
+      expect(await streamed.text()).toContain('response.completed');
+      const translated = await fetch(`${adapter.baseUrl}/v1/responses`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-api-key': adapter.secret },
+        body: JSON.stringify({ model, input: [{ type: 'message', role: 'user', content: 'reply pong' }], stream: false }) });
+      expect(translated.status).toBe(200);
+      expect(invokeModel).toHaveBeenCalledTimes(1);
+      expect(requestOpenAIResponses).toHaveBeenCalledTimes(1);
+    } finally { await adapter.close(); }
+  });
+
+  it('passes the gateway refusal through as the Responses error when the owner is not entitled', async () => {
+    const requestOpenAIResponses = jest.fn().mockRejectedValue(new ChatDataError('denied', 403));
+    const adapter = await startCrewModelAdapter({ invokeModel: jest.fn(), requestOpenAIResponses } as unknown as ChatDataClient, model, undefined, true, HOST_MODEL_REQUEST_LIMITS);
+    try {
+      const response = await fetch(`${adapter.baseUrl}/v1/responses`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-api-key': adapter.secret },
+        body: JSON.stringify({ model: 'openai.gpt-6-luna', input: 'x' }) });
+      expect(response.status).toBe(400);
+      expect(((await response.json()) as { error: { message: string } }).error.message).toContain('denied');
+    } finally { await adapter.close(); }
+  });
+});

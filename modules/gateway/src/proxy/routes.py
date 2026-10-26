@@ -1140,7 +1140,11 @@ def _mantle_model_configured(model: str) -> bool:
     return any(fnmatch.fnmatch(model, pattern) for pattern in patterns)
 
 
-@router.post("/openai/v1/responses")
+# A Dev Box host may call this route for the owner's Codex sessions on GPT models: the
+# loopback adapter forwards Codex's Responses request untouched under the host's signed
+# identity (same proof as the model route below), and the mantle passthrough attributes
+# the call to the owner through the same routing principal as Bedrock (dev 2026-10-26).
+@router.post(host_run_route("/openai/v1/responses"))
 async def create_openai_response(
     request: Request,
     context: Annotated[TokenContext, Depends(get_token_context)],
@@ -1182,6 +1186,17 @@ async def create_openai_response(
             detail={"error": "invalid_request", "message": f"model '{model}' is not served by the OpenAI passthrough route"},
         )
 
+    if context._dev_box_instance_id:
+        # Same host proof as /model/{id}/invoke: the owner's current host run on this instance,
+        # plus the gateway-minted model token the host carries (fenced with the lease).
+        from src.crew import model_token as crew_model_token
+        from src.crew.host_tools import current_host_target
+
+        now = int(time.time())
+        _owner, target = await current_host_target(context, _agent_run_id, now=now)  # 409 lease_fenced when the lease ended
+        claims = await crew_model_token.verify_model_token(request.headers.get("x-adp-crew-model-token", ""), target, now=now)
+        if claims["run"] != _agent_run_id:
+            raise HTTPException(401, detail={"error": "crew_model_credential_denied"})
     # Per-tenant model-allowlist enforcement (same middleware as existing routes).
     # A tenant without an openai.* allowlist entry gets 403.
     try:

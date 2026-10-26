@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { ChatDataError, type ChatDataClient } from './gateway/chat-data-client';
 import { modelOutputBlock, type ChatModelRequest } from './gateway/chat-model-contract';
-import { CrewHostModelRouteError, invokeCrewHostGithubToken, invokeCrewHostModel, invokeCrewHostModelStream, invokeCrewHostTools } from './crew-host-model-route';
+import { CrewHostModelRouteError, invokeCrewHostGithubToken, invokeCrewHostModel, invokeCrewHostModelStream, invokeCrewHostResponses, invokeCrewHostTools } from './crew-host-model-route';
 
 const replySchema = z.object({
   content: z.array(modelOutputBlock).max(64),
@@ -55,6 +55,18 @@ export function crewHostModelClient(route: Route, signal?: AbortSignal): ChatDat
     },
     // The trailing `model` names the owner's per-call choice (Claude Code `/model`, Codex `-c model=`);
     // absent, the run's model. The sandbox client has no such parameter and ignores it.
+    // Codex on GPT models (dev 2026-10-26): the Responses body goes to the gateway's OpenAI passthrough
+    // untouched; the caller relays the reply bytes. Refusals keep the gateway status.
+    requestOpenAIResponses: async (body: unknown, abort?: AbortSignal) => {
+      signal?.throwIfAborted();
+      try {
+        return await invokeCrewHostResponses(route, body, abort ? AbortSignal.any([abort, ...(signal ? [signal] : [])]) : signal);
+      } catch (error) {
+        if (error instanceof ChatDataError) throw error;
+        if (error instanceof CrewHostModelRouteError) throw routeFailure(error);
+        throw unavailable(error);
+      }
+    },
     invokeModel: async (_operation: string, request: ChatModelRequest, _onText?: unknown, _deliver?: boolean, _evidence?: unknown, model?: string) => {
       signal?.throwIfAborted();
       try {

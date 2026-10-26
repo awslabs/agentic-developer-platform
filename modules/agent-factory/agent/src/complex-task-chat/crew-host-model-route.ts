@@ -180,6 +180,38 @@ export async function invokeCrewHostGithubToken(options: CrewHostRouteOptions, s
 }
 
 
+export type CrewHostResponsesReply = { status: number; contentType: string; body: ReadableStream<Uint8Array> | null };
+
+/**
+ * Forward a Codex Responses request untouched to the gateway's OpenAI passthrough (GPT models,
+ * dev 2026-10-26). Same signed host proof and heartbeat as a model call; the reply (JSON or SSE)
+ * is handed back as a byte stream for the adapter to relay verbatim. Upstream 4xx are returned,
+ * not thrown, so Codex sees the gateway's own error body (model not allowed, invalid request).
+ */
+export async function invokeCrewHostResponses(options: CrewHostRouteOptions, body: unknown, signal?: AbortSignal):
+  Promise<CrewHostResponsesReply & { finish: (completed: boolean) => Promise<void>; stopped: AbortController }> {
+  signal?.throwIfAborted();
+  const call = await beginHostModelCall(options, body, 'openai-responses', { accept: 'text/event-stream, application/json' });
+  try {
+    const response = await (options.send ?? fetch)(`${call.url.origin}${call.path}`, {
+      method: 'POST', redirect: 'error', headers: call.headers, body: call.payload,
+      signal: AbortSignal.any([AbortSignal.timeout(3_660_000), call.stopped.signal, ...(signal ? [signal] : [])]),
+    });
+    if (call.failure()) { await response.body?.cancel(); throw call.failure(); }
+    if (response.status >= 500 || response.status === 401 || response.status === 403 || response.status === 409) {
+      await response.body?.cancel();
+      throw new CrewHostModelRouteError(response.status);
+    }
+    if (options.currentRun() !== options.runId) { await response.body?.cancel(); throw new Error('Crew host run was fenced'); }
+    return { status: response.status, contentType: response.headers.get('content-type') ?? 'application/json',
+      body: response.body as ReadableStream<Uint8Array> | null, finish: call.finish, stopped: call.stopped };
+  } catch (error) {
+    call.stopped.abort();
+    await call.finish(false);
+    throw call.failure() ?? error;
+  }
+}
+
 /**
  * Run a pre-call (token refresh, busy mark) again once when it failed on transport or a 5xx: one
  * slow or dropped answer must not fail the owner's turn (#8223 cause 48). A refusal (4xx) or a
@@ -214,7 +246,7 @@ type HostModelCall = {
 /** A model id the owner may name per call (Claude Code `/model`, Codex `-c model=`); the gateway decides entitlement. */
 export const MODEL_ID_PATTERN = /^[A-Za-z0-9_.:-]{1,256}$/;
 
-async function beginHostModelCall(options: CrewHostRouteOptions, body: unknown, route: 'invoke' | 'invoke-with-response-stream',
+async function beginHostModelCall(options: CrewHostRouteOptions, body: unknown, route: 'invoke' | 'invoke-with-response-stream' | 'openai-responses',
   extraHeaders: Record<string, string> = {}, model?: string): Promise<HostModelCall> {
   const url = approvedHostRoute(options);
   // The owner may name another model per call; the gateway resolves it and applies their entitlement.
@@ -271,7 +303,10 @@ async function beginHostModelCall(options: CrewHostRouteOptions, body: unknown, 
   };
   await retryOnce(() => activity(true));
   const modelToken = await readToken();
-  const path = `${url.pathname.replace(/\/$/, '')}/agent/model/${encodeURIComponent(modelId)}/${route}`;
+  // Codex on GPT models: the gateway's OpenAI passthrough, admitted for the host with the same proof.
+  const path = route === 'openai-responses'
+    ? `${url.pathname.replace(/\/$/, '')}/agent/openai/v1/responses`
+    : `${url.pathname.replace(/\/$/, '')}/agent/model/${encodeURIComponent(modelId)}/${route}`;
   const payload = JSON.stringify(body);
   const signed = await signer.sign({
     method: 'POST', protocol: 'https:', hostname: url.hostname, path, body: payload,

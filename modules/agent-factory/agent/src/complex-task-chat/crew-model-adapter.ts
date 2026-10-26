@@ -235,6 +235,10 @@ export const GITHUB_TOKEN_REFRESH_MARGIN_SECONDS = 300;
 export const GITHUB_TOKEN_HORIZON_SECONDS = 600;
 
 type GithubTokenMint = { requestGithubToken?: () => Promise<{ token: string; login: string; expires_at: number }> };
+type OpenAIResponsesRelay = { requestOpenAIResponses?: (body: unknown, abort?: AbortSignal) => Promise<{
+  status: number; contentType: string; body: ReadableStream<Uint8Array> | null; finish: (completed: boolean) => Promise<void>; stopped: AbortController }> };
+/** Models the gateway serves on its OpenAI passthrough rather than the Bedrock invoke route. */
+const OPENAI_MODEL = /^(?:[a-z]{2,6}\.)?openai\.[A-Za-z0-9_.:-]{1,200}$/;
 
 /**
  * The step that fixes a refused GitHub token, in the words the box's `gh`/`git` print (#8555).
@@ -410,6 +414,35 @@ export async function startCrewModelAdapter(client: ChatDataClient, modelId: str
       try {
         current.signal?.throwIfAborted();
         const body = await readBody(request, limits.bodyBytes);
+        const openaiModel = typeof (body as { model?: unknown })?.model === 'string' && OPENAI_MODEL.test((body as { model: string }).model);
+        const relay = (current.client as unknown as OpenAIResponsesRelay).requestOpenAIResponses;
+        if (openaiModel && relay) {
+          // GPT models (dev 2026-10-26): no translation — Codex's own Responses request and the gateway's
+          // reply (JSON or SSE) pass through byte for byte under the signed host identity.
+          current.signal?.throwIfAborted();
+          if (current !== scope || scopeCancellation.signal.aborted) throw new ChatDataError('scope_mismatch');
+          phase = 'invoke';
+          const upstream = await relay.call(current.client, body, current.signal);
+          let completed = false;
+          try {
+            response.writeHead(upstream.status, { 'content-type': upstream.contentType, 'cache-control': 'no-store' });
+            if (upstream.body) {
+              const reader = upstream.body.getReader();
+              while (true) {
+                const { done, value } = await reader.read();
+                if (done) break;
+                if (current !== scope || scopeCancellation.signal.aborted) throw new ChatDataError('scope_mismatch');
+                if (!response.write(value)) await new Promise<void>(resolve => response.once('drain', resolve));
+              }
+            }
+            response.end();
+            completed = true;
+          } finally {
+            upstream.stopped.abort();
+            await upstream.finish(completed);
+          }
+          return;
+        }
         const requested = limits.cacheMarkers && typeof (body as { model?: unknown })?.model === 'string' &&
           /^[A-Za-z0-9_.:-]{1,256}$/.test((body as { model: string }).model) ? (body as { model: string }).model : current.modelId;
         const { modelRequest, customTools } = buildResponsesRequest(body, requested, limits);
