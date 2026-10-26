@@ -21,7 +21,7 @@ def test_adapter_activation_migration_is_additive_and_fenced_by_default(pg_url):
     engine = create_engine(pg_url)
     try:
         with engine.connect() as connection:
-            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "136_tool_adapter_activation"
+            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "137_platform_admin_grants"
             assert inspect(connection).has_table("tool_adapter_activations")
             assert connection.scalar(text("SELECT count(*) FROM tool_adapter_activations")) == 0
             columns = {column["name"] for column in inspect(connection).get_columns("tool_adapter_activations")}
@@ -63,7 +63,7 @@ def test_adapter_activation_downgrade_preserves_release_generation(pg_url):
         assert refused.returncode != 0
         assert "Retain adapter activation and group generation during rollback" in refused.stderr
         with engine.connect() as connection:
-            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "136_tool_adapter_activation"
+            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "137_platform_admin_grants"
             assert connection.scalar(text("SELECT release->>'group_generation' FROM tool_adapter_activations")) == "2"
             assert connection.scalar(text("SELECT state FROM oauth_grant_revocations WHERE id = 'pending-grant'")) == "pending"
     finally:

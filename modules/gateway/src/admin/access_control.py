@@ -162,9 +162,9 @@ class AccessControl:
 
         Authority model (Issue #3987): the token establishes *identity*; the
         database establishes *authority*. Org-level role comes from the caller's
-        token-scoped ``tenant_memberships`` row. Platform admin remains a token claim
-        (``is_admin``) — a tracked follow-up will back it with a server-side
-        platform-admin membership lookup.
+        token-scoped ``tenant_memberships`` row. Authentication resolves
+        ``is_admin`` against current platform authority (durable grants or the
+        live IdP for existing/bootstrap admins), rather than trusting a JWT claim.
 
         Args:
             context: The authenticated user's token context
@@ -172,8 +172,7 @@ class AccessControl:
         Returns:
             Tuple of (role, org_id, dept_id) - org_id/dept_id are the scope limits
         """
-        # Platform admin resolves from the token claim alone and needs no DB hit,
-        # so this path stays valid when no session was injected.
+        # is_admin is the current authority decision made by authentication.
         if context.is_admin:
             return (AdminRole.PLATFORM_ADMIN, None, None)
 

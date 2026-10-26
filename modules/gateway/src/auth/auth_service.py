@@ -250,8 +250,14 @@ class AuthService(IAuthService):
         # Authorization runs after credential resolution, outside its fallback.
         # A valid but revoked Cognito identity must never try a legacy token path.
         from src.admin.membership_revocation import require_not_revoked_context
+        from src.admin.platform_authority import apply_platform_admin_authority
 
         try:
+            # Tenant-configurable legacy exchange identities never confer
+            # platform authority. Only verified Cognito logins can request it.
+            if cognito_context is None:
+                token_context = token_context.model_copy(update={"is_admin": False})
+            token_context = await apply_platform_admin_authority(token_context, db)
             await require_not_revoked_context(token_context, db)
         except HTTPException:
             raise

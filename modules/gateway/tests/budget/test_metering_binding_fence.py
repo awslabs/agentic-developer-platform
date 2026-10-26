@@ -99,6 +99,7 @@ async def test_membership_writer_waits_for_admission_without_changing_historical
 
     monkeypatch.setattr("src.auth.dependencies._get_cognito_validator", lambda: ControlledValidator())
     monkeypatch.setattr("src.shared.database.get_session_factory", lambda: sessions)
+    monkeypatch.setattr("src.admin.platform_authority.current_cognito_admin", lambda subject, username="": subject == "admin-sub")
 
     async def change_membership():
         return await client.put(

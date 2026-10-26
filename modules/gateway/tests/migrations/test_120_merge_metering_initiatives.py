@@ -94,7 +94,7 @@ def test_parent_upgrade_and_refused_rollback_preserve_both_histories(pg_url, sta
     assert snapshot(existing_tables) == before_upgrade
     with psycopg2.connect(pg_url) as connection, connection.cursor() as cursor:
         cursor.execute("SELECT version_num FROM alembic_version")
-        assert cursor.fetchall() == [("136_tool_adapter_activation",)]
+        assert cursor.fetchall() == [("137_platform_admin_grants",)]
         cursor.execute("SELECT to_regclass('product_onboarding_sessions'), to_regclass('metering_reconciliation_events')")
         assert cursor.fetchone() == ("product_onboarding_sessions", "metering_reconciliation_events")
         cursor.execute("SELECT to_regclass('product_source_bindings')")
@@ -111,7 +111,7 @@ def test_parent_upgrade_and_refused_rollback_preserve_both_histories(pg_url, sta
     assert "Retain adapter activation and group generation during rollback" in refused.stderr
     with psycopg2.connect(pg_url) as connection, connection.cursor() as cursor:
         cursor.execute("SELECT version_num FROM alembic_version")
-        assert cursor.fetchall() == [("136_tool_adapter_activation",)]
+        assert cursor.fetchall() == [("137_platform_admin_grants",)]
     assert snapshot(METERING_TABLES + CATALOG_TABLES) == before_rollback
     upgrade(pg_url, "head")
     assert snapshot(METERING_TABLES + CATALOG_TABLES) == before_rollback

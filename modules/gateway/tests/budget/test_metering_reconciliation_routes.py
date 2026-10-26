@@ -80,6 +80,7 @@ async def admin_app(pg_url, journal, monkeypatch):
     app.include_router(routes.router)
     monkeypatch.setattr("src.auth.dependencies._get_cognito_validator", lambda: ControlledValidator())
     monkeypatch.setattr("src.shared.database.get_session_factory", lambda: factory)
+    monkeypatch.setattr("src.admin.platform_authority.current_cognito_admin", lambda subject, username="": subject == "operator-login")
 
     async def db():
         async with factory() as session:
@@ -340,7 +341,8 @@ async def test_unverified_bearer_never_enters_reconciliation(metering_db, journa
         await engine.dispose()
 
 
-async def test_revoked_human_membership_does_not_inherit_platform_claim(metering_db, journal, monkeypatch):
+@pytest.mark.parametrize("revocation", ["membership", "platform"])
+async def test_revoked_authority_cannot_reconcile_with_platform_claim(metering_db, journal, monkeypatch, revocation):
     admission, engine = admission_for(metering_db, journal)
     app_engine = None
     try:
@@ -349,7 +351,10 @@ async def test_revoked_human_membership_does_not_inherit_platform_claim(metering
         grant(monkeypatch, receipt, body)
         app, app_engine = await admin_app(metering_db, journal, monkeypatch)
         with psycopg2.connect(metering_db) as connection, connection.cursor() as cursor:
-            cursor.execute("UPDATE tenant_memberships SET revoked_at=NOW() WHERE user_id='human-operator'")
+            if revocation == "membership":
+                cursor.execute("UPDATE tenant_memberships SET revoked_at=NOW() WHERE user_id='human-operator'")
+            else:
+                cursor.execute("INSERT INTO platform_admin_grants (cognito_sub, enabled, updated_at) VALUES ('operator-login', false, NOW())")
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app), base_url="http://test", headers={"Authorization": "Bearer admin-fixture"}
         ) as client:

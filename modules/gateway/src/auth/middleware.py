@@ -639,7 +639,10 @@ async def validate_cognito_jwt(authorization: str) -> TokenContext:
         claims = validator.validate_token(token)
 
         # Convert claims to TokenContext
-        context = await apply_context(_cognito_claims_to_context(claims), tenant_lease)
+        from src.admin.platform_authority import apply_platform_admin_authority
+
+        context = await apply_platform_admin_authority(_cognito_claims_to_context(claims))
+        context = await apply_context(context, tenant_lease)
         if tenant_lease is None:
             from src.admin.membership_revocation import require_not_revoked_context
 

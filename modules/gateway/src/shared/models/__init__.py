@@ -46,6 +46,7 @@ from src.shared.models.organization import (
     Team,
     User,
 )
+from src.shared.models.platform_admin import PlatformAdminGrant
 from src.shared.models.provenance import ActionProvenance
 from src.shared.models.usage import (
     BedrockPoolAccount,
@@ -64,6 +65,7 @@ from src.shared.models.vault import (
 )
 
 __all__ = [
+    "PlatformAdminGrant",
     "MeteringAttempt",
     "MeteringAttemptScope",
     "MeteringLegacyAdmission",

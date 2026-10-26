@@ -1893,6 +1893,14 @@ class AdminService:
             user.name = request.name
 
         if request.role is not None:
+            from src.admin.platform_authority import PLATFORM_ROLES, set_platform_admin_grant
+            from src.shared.identity.workspaces import login_subject_for_user
+
+            if request.role in PLATFORM_ROLES or previous_role in PLATFORM_ROLES:
+                subject = await login_subject_for_user(self.db, user, lock=True)
+                if not subject:
+                    raise ResourceConflictError("User", "cognito_sub", "Global role changes require a canonical login identity")
+                await set_platform_admin_grant(self.db, subject, enabled=request.role in PLATFORM_ROLES)
             await set_membership_role(
                 self.db,
                 user_id=user.id,

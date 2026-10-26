@@ -296,7 +296,10 @@ async def get_current_user(
             claims = validator.validate_token(token)
 
             # Convert claims to TokenContext
-            context = await apply_context(_cognito_claims_to_context(claims), tenant_lease)
+            from src.admin.platform_authority import apply_platform_admin_authority
+
+            context = await apply_platform_admin_authority(_cognito_claims_to_context(claims))
+            context = await apply_context(context, tenant_lease)
             # Workspace discovery/exchange must remain usable after removal from
             # the token's previous org. Each selection independently checks DB
             # membership; product requests cannot use stale Cognito claims.
