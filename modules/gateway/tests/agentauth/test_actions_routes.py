@@ -1352,3 +1352,88 @@ async def test_actions_boolean_defaults_preserve_the_evidence_protocol(broker, g
         provider(), binding, workflow="deploy.yml", revision="b" * 40, branch="main", token="test-token", generic_delivery=generic_delivery
     )
     assert defaults["dry_run"] == expected
+
+
+async def test_grouped_release_admission_follows_the_manifest_not_one_wave(monkeypatch):
+    """A reviewed release group installs admission for every accepted node that owns it.
+
+    The adapter release story holds its own operations node for the grouped
+    adp-dev-tool-adapters target (#8453). While admission was keyed to a single flow
+    slug and wave name, that node's correlated dispatch was refused as "not installed"
+    and no deployment run could ever exist. The manifest entry's release_group is the
+    reviewed approval; reserve_native_release still re-verifies pins, the signed job
+    and the shared lease under lock.
+    """
+    from src.orchestration import accepted_node, operations_shared_release, review_cycle_dispatch
+    from src.orchestration.deployment_manifest import EntryStatus
+    from src.orchestration.models import OrchestrationFlow, OrchestrationNode
+    from src.orchestration.run_reports import OrchestrationRunReport
+
+    node = SimpleNamespace(id="node-1", org_id="org", flow_id="flow", wave_ref="w07b-adapter-release", attempts=2)
+    flow = SimpleNamespace(id="flow", org_id="org", slug="atlassian-adapters-8445-parallel")
+    release = SimpleNamespace(
+        target="adp-dev-tool-adapters",
+        component="tool-adapters",
+        repository="owner/repo",
+        workflows=["tools-platform-deploy.yml"],
+    )
+    contract = SimpleNamespace(
+        plan_version=28,
+        node=SimpleNamespace(operational_release_binding=release, evidence_expectations=["runtime_verified:tool-adapters"]),
+        environment_connection_ids=["connection"],
+    )
+    entry = SimpleNamespace(
+        entry_id="adp-dev-tool-adapters",
+        status=EntryStatus.ENABLED,
+        docs_only=False,
+        release_group="atlassian-foundation",
+        connection_id="connection",
+        covers=lambda component: component == "tool-adapters",
+        workflow=SimpleNamespace(path=".github/workflows/tools-platform-deploy.yml"),
+    )
+    row = SimpleNamespace(id="execution", org_id="org", node_id="node-1", flow_id="flow", cycle=2, claim_id="claim", claim_generation=4, revision=3)
+    report = SimpleNamespace(org_id="org", node_id="node-1", run_id="run-1", repo="owner/repo", provider_repository_id=789)
+
+    class Session:
+        committed = False
+
+        async def get(self, model, _identifier, **_kwargs):
+            return {OrchestrationNode: node, OrchestrationFlow: flow, OrchestrationRunReport: report}[model]
+
+        async def scalar(self, _statement):
+            return row
+
+        async def commit(self):
+            self.committed = True
+
+    session = Session()
+
+    @asynccontextmanager
+    async def factory():
+        yield session
+
+    reserve = AsyncMock()
+    monkeypatch.setattr(accepted_node, "accepted_node_contract", AsyncMock(return_value=contract))
+    monkeypatch.setattr(actions_routes, "release_manifest", lambda *_args: SimpleNamespace(entry=lambda _target: entry))
+    monkeypatch.setattr(operations_shared_release, "reserve_native_release", reserve)
+    monkeypatch.setattr(
+        review_cycle_dispatch, "ReviewCycleServices", lambda _factory: SimpleNamespace(authority_context=AsyncMock(return_value=("values",)))
+    )
+
+    component = await actions_routes._require_shared_release_admission(
+        SimpleNamespace(node_id="node-1", plan_version=28),
+        SimpleNamespace(repo="owner/repo", org_id="org", provider_repository_id=789),
+        "tools-platform-deploy.yml",
+        factory,
+        {"invocation_id": {"S": "run-1"}, "source_revision": {"S": "a" * 40}, "definition_revision": {"S": "b" * 40}},
+        environment="dev",
+        initial=True,
+        dispatch_revision="c" * 40,
+    )
+
+    assert component == "tool-adapters"
+    assert session.committed is True
+    assert reserve.await_args.kwargs["workflow"] == "tools-platform-deploy.yml"
+    assert reserve.await_args.kwargs["environment"] == "dev"
+    assert reserve.await_args.kwargs["initial"] is True
+    assert reserve.await_args.kwargs["dispatch_revision"] == "c" * 40

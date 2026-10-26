@@ -635,7 +635,14 @@ async def _require_shared_release_admission(
             )
             await session.commit()
             return reservation
-        if foundation and entry.release_group is not None and environment == "dev" and (initial or continuation_context is not None):
+        # The reviewed manifest entry's release_group is what installs shared-release
+        # admission, not the flow slug or a wave name: the adapter release story owns
+        # its own accepted node for the same grouped target, and that node is refused
+        # before it can dispatch while admission is keyed to one wave (#8453). Every
+        # binding is still re-verified under lock by reserve_native_release: enabled
+        # entry, covered component, accepted connection, allow-listed workflow, pins,
+        # signed job identity and the shared release-group lease.
+        if entry.release_group is not None and environment == "dev" and (initial or continuation_context is not None):
             if not isinstance(dispatch_revision, str) or not re.fullmatch(r"[0-9a-f]{40}", dispatch_revision):
                 raise OperationRefusedError("shared release dispatch revision unavailable")
             from sqlalchemy import select
