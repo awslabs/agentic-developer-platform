@@ -1901,10 +1901,8 @@ print(json.dumps(v, separators=(",", ":")))')
 
     # Post-rollout health check (§2)
     sleep 5
-    HEALTH=$(kubectl exec -n adp-gateway deploy/bedrockgateway -- \
-      curl -sf http://localhost:8080/health 2>/dev/null) || true
-    echo "$HEALTH" | grep -q '"status"' \
-      || warn "Health check inconclusive. Verify: kubectl exec -n adp-gateway deploy/bedrockgateway -- curl http://localhost:8080/health"
+    gateway_healthcheck >/dev/null 2>&1 \
+      || warn "Health check inconclusive. Verify: source \"${SCRIPT_DIR}/gateway-rollout.sh\"; gateway_healthcheck"
 
   else
     # Fresh deployments require the same release-image readiness as updates.
