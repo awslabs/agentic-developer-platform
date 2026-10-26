@@ -43,8 +43,8 @@ export default function WorkspaceSnapshots({ desktopId, onSnapshotsChange }: { d
     return () => { active = false; window.removeEventListener('focus', refresh); };
   }, [desktopId, onSnapshotsChange]);
 
-  return <section aria-label="Workspace snapshots" className="mt-4 rounded-lg border border-gray-200 p-4 dark:border-gray-700">
-    <h2 className="font-semibold">Workspace snapshots</h2>
+  return <section aria-label="Workspace snapshots" className="rounded-xl border border-gray-200 bg-white p-6 shadow-sm dark:border-gray-700 dark:bg-gray-900">
+    <h2 className="text-lg font-semibold text-gray-900 dark:text-gray-100">Workspace snapshots</h2>
     <p className="mt-1 text-sm text-gray-600 dark:text-gray-300">
       Daily encrypted whole-disk snapshots can contain anything on disk, including secrets. Restore a chosen snapshot during Replace
       into the new machine&apos;s zone; recovery takes minutes. Unlike Crew context backups, these are not portable instant restores.

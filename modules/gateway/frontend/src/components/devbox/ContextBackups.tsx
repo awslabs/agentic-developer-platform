@@ -21,8 +21,8 @@ function captureTime(row: CrewCheckpoint) {
 export default function ContextBackups() {
   const { loading, unavailable, checkpoints, failedCapture, selectedId } = useCrewCheckpoints();
   const newestVerifiedSize = checkpoints[0]?.archive_size;
-  return <section aria-label="Context backups" className="mt-8 rounded-lg border border-gray-200 p-4 dark:border-gray-700">
-    <h2 className="font-semibold">Context backups</h2>
+  return <section aria-label="Context backups" className="rounded-xl border border-gray-200 bg-white p-6 shadow-sm dark:border-gray-700 dark:bg-gray-900">
+    <h2 className="text-lg font-semibold text-gray-900 dark:text-gray-100">Context backups</h2>
     <p className="mt-1 text-sm text-gray-600 dark:text-gray-300">
       Captured every 15 minutes while the box runs and before every stop; a Replace restores the marked backup.
       Crew home only (~5 MB), no disk secrets; restores in seconds on any machine.

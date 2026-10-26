@@ -58,9 +58,9 @@ export default function Lifecycle({ box, timeline, resources, phase, crewTarget 
   const lease = leaseRemaining(box?.lease_expires_at, now);
   const reached = new Map(timeline.map(event => [event.step, event]));
 
-  return <section aria-label="Dev Box lifecycle" className="mt-6">
-    <h2 className="font-semibold">Lifecycle</h2>
-    {timeline.length > 0 && <ol className="mt-2 space-y-1" aria-label="Provisioning timeline">
+  return <section aria-label="Dev Box lifecycle" className="mt-6 border-t border-gray-200 pt-4 dark:border-gray-700">
+    <h3 className="font-medium text-gray-900 dark:text-gray-100">Lifecycle</h3>
+    {timeline.length > 0 && <ol className="mt-2 space-y-1 text-sm text-gray-700 dark:text-gray-300" aria-label="Provisioning timeline">
       {STEPS.map(({ step }) => {
         const event = reached.get(step);
         return <li key={step} className={event ? '' : 'text-gray-500 dark:text-gray-400'}>
@@ -70,8 +70,8 @@ export default function Lifecycle({ box, timeline, resources, phase, crewTarget 
         </li>;
       })}
     </ol>}
-    {phase && <p role="status" className="mt-2">{phase}</p>}
-    {box && <dl className="mt-4 grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-sm">
+    {phase && <p role="status" className="mt-2 text-sm text-gray-700 dark:text-gray-300">{phase}</p>}
+    {box && <dl className="mt-4 grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-sm text-gray-700 dark:text-gray-300 [&>dt]:text-gray-500 dark:[&>dt]:text-gray-400">
       <dt>Status</dt><dd>{box.status} (observed {box.observed_state}{box.desired_state ? `, wanted ${box.desired_state}` : ''})</dd>
       <dt>Generation</dt><dd>{box.machine_generation}</dd>
       {box.template && <><dt>Template</dt><dd>{box.template}{box.template_revision != null ? ` rev ${box.template_revision}` : ''}</dd></>}
@@ -84,8 +84,8 @@ export default function Lifecycle({ box, timeline, resources, phase, crewTarget 
       {lease && <><dt>Lease</dt><dd>{lease}{box.lease_expires_at ? <> (<time dateTime={box.lease_expires_at}>{new Date(box.lease_expires_at).toLocaleString()}</time>)</> : null}</dd></>}
     </dl>}
     {resources && resources.length > 0 && <>
-      <h3 className="mt-4 font-medium">Resources</h3>
-      <ul className="mt-1 text-sm" aria-label="Dev Box resources">
+      <h4 className="mt-4 font-medium text-gray-900 dark:text-gray-100">Resources</h4>
+      <ul className="mt-1 text-sm text-gray-700 dark:text-gray-300" aria-label="Dev Box resources">
         {resources.map(resource => <li key={resource.resource_id}>
           {resource.resource_kind}{resource.size_gb != null ? ` ${resource.size_gb} GB` : ''} — {resource.retention_state}
           {resource.deletion_state ? ` (${resource.deletion_state})` : ''}{resource.encrypted ? ', encrypted' : ''}; generation {resource.machine_generation}

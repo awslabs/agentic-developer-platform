@@ -29,6 +29,7 @@ import { Button } from '@/components/ui/Button';
 import { Spinner } from '@/components/ui/Spinner';
 import CrewHostEnrollment from '@/components/chat/CrewHostEnrollment';
 import ConnectSsh from '@/components/devbox/ConnectSsh';
+import Panel from '@/components/devbox/Panel';
 import ContextBackups from '@/components/devbox/ContextBackups';
 import Lifecycle from '@/components/devbox/Lifecycle';
 import ReleaseDialog from '@/components/devbox/ReleaseDialog';
@@ -157,45 +158,52 @@ export default function DevBoxPage() {
     void devBox.act('release', retention);
   };
 
-  return <main className="max-w-3xl p-6">
-    <h1 className="text-2xl font-semibold">Dev Box</h1>
-    <a href="/settings/dev-box/chats" className="text-blue-600 underline">My Dev Box chats</a>
-    <p className="mt-1 text-sm text-gray-600 dark:text-gray-300">
-      Your EC2 box for Kiro Crew: one box per owner, running on your organisation's approved Crew template.
-      One click starts it, enrolls this host and opens the Crew dashboard.
-    </p>
+  return <main className="mx-auto max-w-3xl px-4 py-8">
+    <div className="mb-8 flex items-start justify-between gap-4">
+      <div>
+        <h1 className="text-2xl font-bold text-gray-900 dark:text-gray-100">Dev Box</h1>
+        <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">
+          Your EC2 box for Kiro Crew: one box per owner, running on your organisation's approved Crew template.
+          One click starts it, enrolls this host and opens the Crew dashboard.
+        </p>
+      </div>
+      <a href="/settings/dev-box/chats" className="shrink-0 text-sm text-blue-600 underline dark:text-blue-400">My Dev Box chats</a>
+    </div>
 
-    <section aria-label="GitHub on this box" className="mt-6 rounded-lg border border-gray-200 p-4 dark:border-gray-700">
-      <h2 className="font-semibold">GitHub on this box</h2>
+    <div className="space-y-6">
+    <Panel label="GitHub on this box" title="GitHub on this box" description="Your connected GitHub account, used by gh, git, Kiro Crew, Codex and Claude Code on the box.">
+      <div className="mt-4 text-sm text-gray-700 dark:text-gray-300">
       {github.state === 'loading' && <p role="status">Checking GitHub connection…</p>}
       {github.state === 'unavailable' && <p>GitHub connection setup is unavailable. Ask a platform administrator to check the GitHub App.</p>}
       {github.state === 'connected' && <p>{github.login ? `Connected as @${github.login}` : 'Connected'}</p>}
       {github.state === 'paused' && <p>{github.reconnect ? 'Paused. Reconnect GitHub to approve access again.' : 'Paused. Resume access in Connections to use GitHub on this box.'}</p>}
       {github.state === 'reconnect' && <p>Reconnect to use GitHub on your box. Your previous connection cannot provide App-scoped tokens.</p>}
+      </div>
       {(github.state === 'not_connected' || github.state === 'reconnect' || (github.state === 'paused' && github.reconnect)) &&
-        <Button type="button" disabled={githubBusy} onClick={() => void connectGithub()}>
+        <Button type="button" className="mt-3" disabled={githubBusy} onClick={() => void connectGithub()}>
           {github.state === 'reconnect' || github.state === 'paused' ? 'Reconnect GitHub for this box' : 'Use GitHub as you on this box'}
         </Button>}
-      {githubError && <p role="alert">Could not start GitHub consent. Try again.</p>}
-    </section>
+      {githubError && <p role="alert" className="mt-2 text-sm text-red-700 dark:text-red-300">Could not start GitHub consent. Try again.</p>}
+    </Panel>
 
-    {loading && <p role="status" className="mt-6 flex items-center gap-2"><Spinner size="sm" /> Checking your Dev Box…</p>}
+    {loading && <p role="status" className="flex items-center gap-2 text-sm text-gray-500 dark:text-gray-400"><Spinner size="sm" /> Checking your Dev Box…</p>}
 
-    {failureText && <div className="mt-6"><Alert variant="error" title="Dev Box request failed">
+    {failureText && <div><Alert variant="error" title="Dev Box request failed">
       <span data-testid="devbox-failure">{failureText}</span>
       {' '}
       {!busy && primaryAvailable && handoffUrl && <Button type="button" size="sm" variant="outline" onClick={open}>Retry</Button>}
     </Alert></div>}
 
     {!loading && denied && <section aria-label="Dev Box availability"
-      className="mt-6 rounded-lg border border-yellow-200 bg-yellow-50 p-4 text-sm text-yellow-800 dark:border-yellow-800 dark:bg-yellow-900/20 dark:text-yellow-300">
+      className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800 dark:border-amber-700 dark:bg-amber-900/20 dark:text-amber-300">
       <h2 className="font-medium">Dev Box is not available</h2>
       <p data-testid="policy-denied" className="mt-1">{policy?.reason ?? 'Your organisation has not enabled Dev Box.'}</p>
     </section>}
 
-    {primaryAvailable && <section className="mt-6" aria-label="Open my Dev Box">
-      {!box && <p>No Dev Box yet. Provisioning launches a Crew-ready EC2 box and takes a few minutes.</p>}
-      <Button type="button" className="mt-3" disabled={busy || !handoffUrl} title={primaryReason ?? undefined}
+    {primaryAvailable && <Panel label="Open my Dev Box" title="Open my Dev Box"
+      description={box ? 'One click starts the box if needed, enrolls this host and opens the Crew dashboard in a new tab.'
+        : 'No Dev Box yet. Provisioning launches a Crew-ready EC2 box and takes a few minutes.'}>
+      <Button type="button" className="mt-4" disabled={busy || !handoffUrl} title={primaryReason ?? undefined}
         aria-describedby={primaryReason || nextStep ? 'open-my-dev-box-reason' : undefined} onClick={open}>{primaryLabel}</Button>
       {(primaryReason || nextStep) && <p id="open-my-dev-box-reason" className="mt-1 text-sm text-gray-600 dark:text-gray-300">{primaryReason ?? nextStep}</p>}
       {watching && !blockedHref && <p role="status" className="mt-2 text-sm" data-testid="connecting-in-tab">
@@ -205,19 +213,20 @@ export default function DevBoxPage() {
       {/* The SSH route sits next to the launch button, not behind a toggle (owner, 2026-10-26): developers
           who work in a terminal, VS Code or Kiro over SSH should see how from the same place. */}
       {box && <ConnectSsh box={box} />}
-    </section>}
+    </Panel>}
 
-    {!loading && (box || busy || timeline.length > 0) && <>
-      {box && <section aria-label="Dev Box actions" className="mt-6 flex flex-wrap gap-2">
+    {!loading && (box || busy || timeline.length > 0) && <Panel label="Manage my Dev Box" title="Manage my Dev Box"
+      description="Stop when you are done for the day; Replace moves the retained disk onto a fresh machine; Release gives the box back.">
+      {box && <section aria-label="Dev Box actions" className="mt-4 flex flex-wrap gap-2">
         {running && <Button type="button" variant="outline" disabled={busy} onClick={() => void devBox.act('stop')}>Stop</Button>}
         {running && <Button type="button" variant="outline" disabled title="Stop the box first: replacement requires a stopped, verified workspace.">Replace</Button>}
         {stopped && <Button type="button" variant="outline" disabled={busy} onClick={() => void devBox.act('replace', undefined, availableSnapshot)}>Replace</Button>}
         {transitioning && <Button type="button" variant="secondary" disabled={busy} onClick={() => void devBox.refresh()}>Refresh</Button>}
         {(running || stopped || state === 'failed') && <Button type="button" variant="danger" disabled={busy} onClick={() => setReleasing(true)}>Release</Button>}
       </section>}
-      {stopped && snapshots.some(snapshot => snapshot.state === 'present') && <label className="mt-2 block text-sm">
+      {stopped && snapshots.some(snapshot => snapshot.state === 'present') && <label className="mt-3 block text-sm text-gray-700 dark:text-gray-300">
         Restore workspace during Replace
-        <select className="ml-2 rounded border border-gray-300 p-1 dark:border-gray-600" value={availableSnapshot ?? ''}
+        <select className="ml-2 rounded border border-gray-300 bg-white p-1 dark:border-gray-600 dark:bg-gray-800" value={availableSnapshot ?? ''}
           disabled={busy} onChange={event => setSelectedSnapshot(event.target.value)}>
           <option value="">Keep current workspace (ordinary Replace)</option>
           {snapshots.filter(snapshot => snapshot.state === 'present').map(snapshot => <option key={snapshot.snapshot_id} value={snapshot.snapshot_id}>
@@ -227,32 +236,32 @@ export default function DevBoxPage() {
           </option>)}
         </select>
       </label>}
-      {transitioning && box && <p role="status" className="mt-2 text-sm" data-testid="transitioning">
+      {transitioning && box && <p role="status" className="mt-3 text-sm text-gray-600 dark:text-gray-300" data-testid="transitioning">
         The controller is moving this box ({box.status}, observed {box.observed_state}{box.desired_state ? `, wanted ${box.desired_state}` : ''}). Actions return once the state is verified.
       </p>}
       <Lifecycle box={box} timeline={timeline} resources={resources} phase={phase} crewTarget={crewTarget} />
-      <p className="mt-2 text-sm">{costSummary(cost)}</p>
-    </>}
+      <p className="mt-4 text-sm text-gray-500 dark:text-gray-400">{costSummary(cost)}</p>
+    </Panel>}
 
     <ContextBackups />
     <WorkspaceSnapshots desktopId={box?.desktop_id ?? null} onSnapshotsChange={setSnapshots} />
 
-    {isAdmin && (box || policy) && <section aria-label="Release values" className="mt-8 border-t pt-4 text-sm">
-      <h2 className="font-semibold">Release values (read-only)</h2>
-      <dl className="mt-2 grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1">
+    {isAdmin && (box || policy) && <Panel label="Release values" title="Release values (read-only)" description="Visible to platform admins only.">
+      <dl className="mt-4 grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-sm text-gray-700 dark:text-gray-300">
         <dt>Crew bootstrap mode</dt><dd>{box?.crew_bootstrap ?? 'unknown until a box exists'}</dd>
         <dt>Template</dt><dd>{box?.template ?? '—'}{box?.template_revision != null ? ` (revision ${box.template_revision})` : ''}</dd>
         <dt>Admission</dt><dd>{box ? 'box reserved' : policy?.admission_allowed ? 'allowed' : policy?.reason ?? '—'}</dd>
       </dl>
-      <p className="mt-2 text-gray-600 dark:text-gray-300">Image revision, Crew profile revision and model pin are published to SSM by the release
+      <p className="mt-3 text-sm text-gray-500 dark:text-gray-400">Image revision, Crew profile revision and model pin are published to SSM by the release
         pipeline and are not exposed by the owner API; read them with the Dev Box runbook.</p>
-    </section>}
+    </Panel>}
 
-    {runtime.hostAllowed && <details className="mt-8 text-sm">
-      <summary className="cursor-pointer font-medium">Advanced: enroll my Crew box manually</summary>
-      <p className="mt-2 text-gray-600 dark:text-gray-300">Normally unnecessary: the button above enrolls the host automatically. Use this only if that failed.</p>
+    {runtime.hostAllowed && <details className="rounded-xl border border-dashed border-gray-300 p-4 text-sm dark:border-gray-600">
+      <summary className="cursor-pointer font-medium text-gray-700 dark:text-gray-300">Advanced: enroll my Crew box manually</summary>
+      <p className="mt-2 text-gray-500 dark:text-gray-400">Normally unnecessary: the button above enrolls the host automatically. Use this only if that failed.</p>
       <CrewHostEnrollment />
     </details>}
+    </div>
 
     <ReleaseDialog isOpen={releasing} busy={busy} onClose={() => setReleasing(false)} onConfirm={confirmRelease} />
   </main>;

@@ -21,8 +21,8 @@ export default function ConnectSsh({ box }: { box: DevBox }) {
   const setup = ['adp update', `adp devbox ssh-config ${target}`, `adp devbox ssh ${target}`].join('\n');
   const running = box.status === 'running' && box.observed_state === 'running';
 
-  return <details open className="mt-6 rounded border border-gray-200 p-4 dark:border-gray-700">
-    <summary className="cursor-pointer font-semibold" aria-label="Connect via SSH">Connect via SSH — terminal, VS Code Remote-SSH, Kiro</summary>
+  return <details open className="mt-6 border-t border-gray-200 pt-4 text-gray-700 dark:border-gray-700 dark:text-gray-300">
+    <summary className="cursor-pointer font-semibold text-gray-900 dark:text-gray-100" aria-label="Connect via SSH">Connect via SSH — terminal, VS Code Remote-SSH, Kiro</summary>
     <p className="mt-2 text-sm">
       No public IP, no bastion, no AWS keys of your own: the ADP CLI fetches a 15-minute grant for your box on every connection,
       pushes your SSH key for <code>ec2-user</code> and opens the session through AWS Systems Manager. You land in tmux with{' '}
@@ -31,7 +31,7 @@ export default function ConnectSsh({ box }: { box: DevBox }) {
     {!running && <p role="note" className="mt-2 text-sm text-amber-700 dark:text-amber-300">
       The box must be running before a connection can be established.
     </p>}
-    <h3 className="mt-3 font-medium">On your laptop, once</h3>
+    <h3 className="mt-3 font-medium text-gray-900 dark:text-gray-100">On your laptop, once</h3>
     <ul className="list-disc pl-5 text-sm">
       <li>Install OpenSSH (with <code>ssh-keygen</code>), AWS CLI v2 and the Session Manager plugin. They only carry the temporary grant
         the CLI receives from ADP: do not run <code>aws configure</code> or supply personal AWS keys.</li>
@@ -44,7 +44,7 @@ export default function ConnectSsh({ box }: { box: DevBox }) {
       fetches a fresh grant each time; nothing long-lived is stored on your laptop or on the box. Named deployments prefix the deployment
       name (for example <code>adp-devbox-dev-{target}</code>); the CLI prints the exact alias it wrote.
     </p>
-    <h3 className="mt-3 font-medium">Every time</h3>
+    <h3 className="mt-3 font-medium text-gray-900 dark:text-gray-100">Every time</h3>
     <ul className="list-disc pl-5 text-sm">
       <li><code>adp devbox ssh {target}</code> for a terminal, or plain <code>ssh {alias}</code>.</li>
       <li>VS Code: Remote - SSH → <em>Connect to Host</em> → <code>{alias}</code>. Kiro IDE and Kiro Crew remote-host (SSH) mode use the same alias.</li>
