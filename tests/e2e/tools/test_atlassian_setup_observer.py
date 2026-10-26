@@ -113,8 +113,9 @@ def test_oidc_observer_uses_isolated_profile_not_deployment_credentials(
         _aws(config, "core", "sts", "get-caller-identity")
 
 
+@pytest.mark.parametrize("legacy_metadata", [False, True])
 def test_dcr_provider_is_read_back_from_registered_client_and_pinned_plan(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, legacy_metadata
 ):
     _, config = configuration(tmp_path)
     callback = "https://bedrock-agentcore.us-east-1.amazonaws.com/identities/oauth2/callback/owned"
@@ -138,6 +139,7 @@ def test_dcr_provider_is_read_back_from_registered_client_and_pinned_plan(
     provider_arn = (
         "arn:aws:bedrock-agentcore:us-east-1:123456789012:oauth2-provider/owned"
     )
+    overrides = {}
 
     def aws(_, role, service, operation, *, arguments=(), **kwargs):
         assert role == "core"
@@ -153,7 +155,8 @@ def test_dcr_provider_is_read_back_from_registered_client_and_pinned_plan(
                 "credentialProviderArn": provider_arn,
                 "callbackUrl": callback,
                 "clientSecretSource": "EXTERNAL",
-                "clientSecretArn": config["client_secret_arn"],
+                "clientSecretArn": {"secretArn": config["client_secret_arn"]},
+                "clientSecretJsonKey": "client_secret",
                 "oauth2ProviderConfigOutput": {
                     "customOauth2ProviderConfig": {
                         "clientId": "registered-client",
@@ -164,11 +167,12 @@ def test_dcr_provider_is_read_back_from_registered_client_and_pinned_plan(
                                 "authorizationEndpoint": plan["authorization_endpoint"],
                                 "tokenEndpoint": plan["token_endpoint"],
                                 "responseTypes": ["code"],
-                                "tokenEndpointAuthMethods": ["client_secret_basic"],
+                                **({"tokenEndpointAuthMethods": ["client_secret_basic"]} if legacy_metadata else {}),
                             }
                         },
                     }
                 },
+                **overrides,
             }
         if operation == "get-workload-identity":
             return {"allowedResourceOauth2ReturnUrls": [plan["return_url"]]}
@@ -185,6 +189,11 @@ def test_dcr_provider_is_read_back_from_registered_client_and_pinned_plan(
     monkeypatch.setattr("tests.e2e.tools.atlassian_setup_observer._aws", aws)
     observer = IndependentSetupObserver(config)
     assert observer._provider()[0] == plan
+    for field, value in (("clientSecretArn", config["client_secret_arn"]), ("clientSecretJsonKey", "bootstrap_secret")):
+        overrides[field] = value
+        with pytest.raises(ValueError, match="readback differs"):
+            observer._provider()
+        overrides.clear()
     stored["client_id"] = "different-client"
     with pytest.raises(ValueError, match="readback differs"):
         observer._provider()

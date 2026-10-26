@@ -53,6 +53,8 @@ class ProviderPlan:
 
     @property
     def metadata(self):
+        # Retain the durable setup-intent digest for already owned probes.
+        # New AWS requests omit the deprecated field below.
         return {
             "issuer": self.identity.issuer,
             "authorizationEndpoint": self.authorization_server["authorization_endpoint"],
@@ -111,13 +113,16 @@ class ProviderSetup:
 
     def _verify_provider(self, provider):
         identity = self.plan.identity
-        expected = {"oauthDiscovery": {"authorizationServerMetadata": self.plan.metadata}, "clientId": self.plan.client_id,
+        expected = {"clientId": self.plan.client_id,
                     "clientAuthenticationMethod": "CLIENT_SECRET_BASIC"}
+        metadata = {key: value for key, value in self.plan.metadata.items() if key != "tokenEndpointAuthMethods"}
         actual = provider.get("oauth2ProviderConfigOutput", {}).get("customOauth2ProviderConfig", {})
         callback = urlsplit(provider.get("callbackUrl", ""))
         if (provider.get("name") != identity.provider_name or provider.get("credentialProviderVendor") != "CustomOauth2"
                 or provider.get("status") != "READY" or any(actual.get(key) != value for key, value in expected.items())
-                or provider.get("clientSecretSource") != "EXTERNAL" or provider.get("clientSecretArn") != self.plan.secret_id
+                or actual.get("oauthDiscovery") not in ({"authorizationServerMetadata": metadata}, {"authorizationServerMetadata": self.plan.metadata})
+                or provider.get("clientSecretSource") != "EXTERNAL" or provider.get("clientSecretArn") != {"secretArn": self.plan.secret_id}
+                or provider.get("clientSecretJsonKey") != "client_secret"
                 or callback.scheme != "https" or callback.netloc != f"bedrock-agentcore.{self.plan.region}.amazonaws.com"
                 or not callback.path.startswith("/identities/oauth2/callback/") or callback.query or callback.fragment):
             raise ProbeBlocked("Provider configuration, callback or app secret differs from the isolated plan")
@@ -181,7 +186,9 @@ class ProviderSetup:
                         credentialProviderVendor="CustomOauth2",
                         tags={OWNERSHIP_TAG: record["ownership_nonce"]},
                         oauth2ProviderConfigInput={"customOauth2ProviderConfig": {
-                            "oauthDiscovery": {"authorizationServerMetadata": self.plan.metadata},
+                            "oauthDiscovery": {"authorizationServerMetadata": {
+                                key: value for key, value in self.plan.metadata.items() if key != "tokenEndpointAuthMethods"
+                            }},
                             "clientId": self.plan.client_id,
                             "clientSecretSource": "EXTERNAL",
                             "clientSecretConfig": {"secretId": self.plan.secret_id, "jsonKey": "client_secret"},

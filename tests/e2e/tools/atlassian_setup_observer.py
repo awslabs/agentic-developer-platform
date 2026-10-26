@@ -208,7 +208,6 @@ class IndependentSetupObserver:
             "authorizationEndpoint": plan.get("authorization_endpoint"),
             "tokenEndpoint": plan.get("token_endpoint"),
             "responseTypes": ["code"],
-            "tokenEndpointAuthMethods": ["client_secret_basic"],
         }
         callback = provider.get("callbackUrl", "")
         parsed_callback = urlsplit(callback)
@@ -224,7 +223,7 @@ class IndependentSetupObserver:
         if (
             provider.get("status") != "READY"
             or actual.get("oauthDiscovery", {}).get("authorizationServerMetadata")
-            != expected_metadata
+            not in (expected_metadata, {**expected_metadata, "tokenEndpointAuthMethods": ["client_secret_basic"]})
             or actual.get("clientAuthenticationMethod") != "CLIENT_SECRET_BASIC"
             or not provider_arn.startswith(
                 f"arn:aws:bedrock-agentcore:{config['region']}:{config['account']}:"
@@ -237,7 +236,8 @@ class IndependentSetupObserver:
             or parsed_callback.query
             or parsed_callback.fragment
             or actual.get("clientId") != stored["client_id"]
-            or provider.get("clientSecretArn") != config["client_secret_arn"]
+            or provider.get("clientSecretArn") != {"secretArn": config["client_secret_arn"]}
+            or provider.get("clientSecretJsonKey") != "client_secret"
             or provider.get("clientSecretSource") != "EXTERNAL"
             or hashlib.sha256(callback.encode()).hexdigest()
             != stored.get("callback_sha256")

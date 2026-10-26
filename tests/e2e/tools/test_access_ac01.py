@@ -26,12 +26,15 @@ os.environ["AWS_EC2_METADATA_DISABLED"] = "true"
 os.environ["BG_TOKEN_SECRET_KEY"] = "test-secret-key-do-not-use-in-production"
 os.environ["JWT_SECRET_KEY"] = "test-secret-key-do-not-use-in-production"
 
+# Initialize authentication before the audited routes, as gateway startup does.
+# Starting with admin.audit instead recurses through auth and rate-limit routes.
+from src.auth.dependencies import get_current_user
+from src.auth import vault_routes
+
 from src.admin import tool_routes
 from src.agentauth.native_test_enrollment import FixtureDesignation, NativeTestStore
 from src.agentauth.native_test_runtime import NativeTestRuntime
 from src.agentauth.routes import get_agent_runtime
-from src.auth import vault_routes
-from src.auth.dependencies import get_current_user
 from src.auth.middleware import get_current_user_context
 from src.internal import tools_authorize
 from src.internal.tools_policy import ToolsPolicyStore

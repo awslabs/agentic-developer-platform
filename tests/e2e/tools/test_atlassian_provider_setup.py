@@ -62,13 +62,17 @@ class ControlFixture:
             raise TimeoutError("response lost")
 
     def create_oauth2_credential_provider(self, **kwargs):
+        config = kwargs["oauth2ProviderConfigInput"]["customOauth2ProviderConfig"]
+        if "tokenEndpointAuthMethods" in config["oauthDiscovery"]["authorizationServerMetadata"]:
+            raise ValueError("AWS rejects deprecated metadata alongside clientAuthenticationMethod")
         self.calls.append(("create_provider", kwargs))
         self.provider = {
             "name": kwargs["name"], "credentialProviderArn": self.provider_arn,
             "credentialProviderVendor": "CustomOauth2", "status": "READY",
-            "callbackUrl": CALLBACK, "clientSecretSource": "EXTERNAL", "clientSecretArn": self.plan.secret_id,
+            "callbackUrl": CALLBACK, "clientSecretSource": "EXTERNAL", "clientSecretArn": {"secretArn": self.plan.secret_id},
+            "clientSecretJsonKey": "client_secret",
             "oauth2ProviderConfigOutput": {"customOauth2ProviderConfig": {
-                "oauthDiscovery": {"authorizationServerMetadata": self.plan.metadata},
+                "oauthDiscovery": config["oauthDiscovery"],
                 "clientId": self.plan.client_id, "clientAuthenticationMethod": "CLIENT_SECRET_BASIC",
             }},
         }
@@ -124,6 +128,26 @@ def test_prepare_isolated_custom_provider_and_reuse_after_restart(tmp_path):
     assert control.tags[control.provider_arn][OWNERSHIP_TAG] == ledger["ownership_nonce"]
     assert "approved-app-client" not in setup.ledger.path.read_text()
     assert SECRET not in setup.ledger.path.read_text()
+
+
+def test_existing_probe_metadata_and_ledger_remain_recoverable(tmp_path):
+    setup, control = setup_for(tmp_path)
+    first = setup.prepare()
+    original = setup.ledger.path.read_bytes()
+    config = control.provider["oauth2ProviderConfigOutput"]["customOauth2ProviderConfig"]
+    config["oauthDiscovery"]["authorizationServerMetadata"]["tokenEndpointAuthMethods"] = ["client_secret_basic"]
+    assert setup.prepare() == first
+    assert setup.ledger.path.read_bytes() == original
+    assert setup.cleanup()["status"] == "cleaned"
+
+
+@pytest.mark.parametrize("field,value", [("clientSecretArn", SECRET), ("clientSecretJsonKey", "bootstrap_secret")])
+def test_probe_rejects_wrong_secret_reference_shape_or_key(tmp_path, field, value):
+    setup, control = setup_for(tmp_path)
+    setup.prepare()
+    control.provider[field] = value
+    with pytest.raises(ProbeBlocked, match="app secret differs"):
+        setup.prepare()
 
 
 @pytest.mark.parametrize("which", ["lose_workload_reply", "lose_provider_reply"])
