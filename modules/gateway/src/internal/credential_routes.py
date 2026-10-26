@@ -384,8 +384,8 @@ def _validate_credential_host_binding(cred_service: str, url: str, settings: Set
 
     Raises HTTPException(403) when a bound service targets a host outside its set
     AND ``vault_enforce_credential_host_binding`` is True.  When the flag is
-    False (shadow mode, the default) the violation is logged and allowed, so
-    rollback is a config flip rather than a redeploy.
+    False (explicit shadow-mode override) the violation is logged and allowed.
+    Enforcement is the default; rollback requires an explicit config change.
     """
     hostname = httpx.URL(url).host
 

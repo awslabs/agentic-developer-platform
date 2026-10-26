@@ -120,9 +120,9 @@ data:
   # GIVEN service's credential may be sent to (a github credential must not go
   # to slack.com). The service -> host map is a code constant, see
   # src/internal/credential_egress.py.
-  # "false" = shadow mode (violations WARN-logged, allowed) — the default, so
-  # coverage gaps surface in logs first. "true" = enforce (403 + audit row).
-  # Flip via SSM: /adp/{env}/gateway/vault-enforce-credential-host-binding
+  # Default "true" = enforce (403 + audit row before secret retrieval).
+  # Explicit "false" = temporary shadow mode (violations WARN-logged, allowed).
+  # Configure via SSM: /adp/{env}/gateway/vault-enforce-credential-host-binding
   # =============================================================================
   BG_VAULT_ENFORCE_CREDENTIAL_HOST_BINDING: "__VAULT_ENFORCE_CREDENTIAL_HOST_BINDING__"
 

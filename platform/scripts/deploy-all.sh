@@ -1321,11 +1321,15 @@ print(value[0]["address"] if isinstance(value, list) and value else value or "lo
   BUDGET_FAIL_MODE=$(_get_ssm "/adp/$ENVIRONMENT/gateway/budget-fail-mode" "closed")
   if [ -z "$BUDGET_FAIL_MODE" ] || [ "$BUDGET_FAIL_MODE" = "None" ]; then BUDGET_FAIL_MODE="closed"; fi
 
-  # #4076: Credential->host egress binding. Default "false" (shadow mode) — violations
-  # are WARN-logged but allowed, so operators can confirm the service->host map covers
-  # live traffic before anyone gets a 403. Flip to "true" per env via SSM once clean.
-  VAULT_ENFORCE_CREDENTIAL_HOST_BINDING=$(_get_ssm "/adp/$ENVIRONMENT/gateway/vault-enforce-credential-host-binding" "false")
-  if [ "$VAULT_ENFORCE_CREDENTIAL_HOST_BINDING" = "None" ]; then VAULT_ENFORCE_CREDENTIAL_HOST_BINDING="false"; fi
+  # #8848/#4076: Enforce credential destinations by default. Only an explicit
+  # "false" opts into temporary shadow mode; reject typos.
+  VAULT_ENFORCE_CREDENTIAL_HOST_BINDING=$(_get_ssm "/adp/$ENVIRONMENT/gateway/vault-enforce-credential-host-binding" "true")
+  case "$VAULT_ENFORCE_CREDENTIAL_HOST_BINDING" in
+    ""|None) VAULT_ENFORCE_CREDENTIAL_HOST_BINDING="true" ;;
+    true) ;;
+    false) echo "WARNING: Credential destination binding explicitly disabled (shadow mode)" >&2 ;;
+    *) echo "ERROR: vault-enforce-credential-host-binding must be true or false" >&2; exit 1 ;;
+  esac
 
   # #5653 (A01): whether the pod may believe X-Caller-Identity, which it treats as
   # proof of identity (resolved against the agent registry to a privileged
