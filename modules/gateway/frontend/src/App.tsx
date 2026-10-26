@@ -140,7 +140,6 @@ function App() {
               <Route path="/assistant/activity/:invocationId" element={<AssistantActivityChat />} />
               <Route path="/assistant/installation/:installationId" element={<AssistantInstallationChat />} />
               {/* The Runtime page folded into the Dev Box page (#8864); the chat header keeps the per-conversation switch. */}
-              <Route path="/settings/runtime" element={<Navigate to="/settings/dev-box" replace />} />
               <Route path="/settings/dev-box" element={<FeatureGate feature="crew_dashboard"><DevBox /></FeatureGate>} /> {/* Issue #8094 */}
               <Route path="/settings/dev-box/chats" element={<FeatureGate feature="crew_dashboard"><DevBoxChats /></FeatureGate>} />
               <Route path="/settings/connections" element={<FeatureGate feature="connections"><Connections /></FeatureGate>} /> {/* Issue #465 */}
