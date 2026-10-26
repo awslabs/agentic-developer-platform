@@ -228,6 +228,45 @@ async def test_unfinished_work_blocks_plan_version_change(session, appendable, c
     assert len(list(await session.scalars(select(OrchestrationAcceptedPlan)))) == 1
 
 
+async def test_released_worker_report_does_not_block_amendment_or_gain_terminal_evidence(session, appendable):  # noqa: F811
+    ctx = appendable
+    state = await settled_history(session, ctx)
+    state.claim.state, state.claim.active_run_id = "released", None
+    state.report.terminal_receipt = None
+    await session.commit()
+    result, _ = await accept(session, ctx)
+    assert result["created"] is True
+    await session.refresh(state.report)
+    await session.refresh(state.node)
+    assert state.report.terminal_receipt is None
+    assert state.node.state == "passed" and state.node.attempts == 2
+
+
+@pytest.mark.parametrize("unsettled", ["execution", "effect"])
+async def test_released_claim_does_not_hide_unsettled_execution_or_effect(session, appendable, unsettled):  # noqa: F811
+    ctx = appendable
+    state = await settled_history(session, ctx)
+    state.claim.state, state.claim.active_run_id = "released", None
+    state.report.terminal_receipt = None
+    if unsettled == "execution":
+        state.execution.status = "awaiting_external"
+    else:
+        state.action.status = "unknown"
+    await session.commit()
+    with pytest.raises(SharedAppendError):
+        await preview(session, ctx)
+
+
+@pytest.mark.parametrize("field,value", [("run_id", "foreign"), ("attempt", 99), ("outcome", "unknown"), ("recorded_at", None)])
+async def test_retained_claim_requires_matching_terminal_worker_receipt(session, appendable, field, value):  # noqa: F811
+    ctx = appendable
+    state = await settled_history(session, ctx)
+    state.report.terminal_receipt = {**state.report.terminal_receipt, field: value}
+    await session.commit()
+    with pytest.raises(SharedAppendError, match="unsettled_work_claim"):
+        await preview(session, ctx)
+
+
 @pytest.mark.parametrize("case", ["existing_node", "kind", "new_wave", "cycle", "started_target", "service", "different_owner", "stale_snapshot"])
 async def test_append_refuses_scope_changes_and_stale_preview(session, appendable, case):  # noqa: F811
     ctx = appendable

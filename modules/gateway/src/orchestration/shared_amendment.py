@@ -158,26 +158,23 @@ def quiescence_failures(found):
     if not all(a.status in {"succeeded", "failed"} for a in found["actions"]):
         failures.append("unsettled_action")
     reports = {r.run_id: r for r in found["reports"]}
-    for row in reports.values():
-        terminal = row.terminal_receipt or {}
-        if not (
-            terminal.get("contract_version") == 1
-            and terminal.get("run_id") == row.run_id
-            and terminal.get("attempt") == row.attempt
-            and terminal.get("outcome") in {"complete", "failed"}
-            and terminal.get("recorded_at")
-        ):
-            failures.append("unfinished_or_unverified_worker_report")
-            break
     for claim in found["claims"]:
         if claim.state == "released":
             continue
         # A concluded cycle can retain its lane until ordinary reconciliation.
         # Preserve it, but only when its exact worker and generation are settled.
+        # Released claims and concluded executions already retired historical
+        # workers. Their missing reports cannot invalidate a new plan's authority.
         report = reports.get(claim.active_run_id)
+        terminal = report.terminal_receipt or {} if report is not None else {}
         if not (
             claim.state == "held"
             and report is not None
+            and terminal.get("contract_version") == 1
+            and terminal.get("run_id") == report.run_id
+            and terminal.get("attempt") == report.attempt
+            and terminal.get("outcome") in {"complete", "failed"}
+            and terminal.get("recorded_at")
             and any(
                 e.status == "concluded" and e.claim_id == claim.id and e.claim_generation == claim.generation and e.node_id == report.node_id
                 for e in found["executions"]
