@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "status": "planning_not_registered",
-  "requirements_revision": "R2-project-portability",
+  "requirements_revision": "R3-secure-native-ui-ingress",
   "epic_url": "https://github.com/aws-e/adp/issues/8865",
   "source_baseline": "33fa3ffbb2c428fc67f70d5514cb62099ed9517e",
   "architecture": "docs/l5-services/devopsagnent/architecture.md",
@@ -377,7 +377,7 @@
     {
       "alias": "DA08",
       "title": "Provide Product-authorized DevOps native UI access from ADP sign-in",
-      "outcome": "Productionize the demonstrated federation launch with per-person policy and verified session behaviour.",
+      "outcome": "Implement gateway-only native UI launch, current Product authorization and verified person/session policy; no Function URL.",
       "depends_on": [
         "DA04"
       ],
@@ -887,7 +887,7 @@
     {
       "alias": "DA18",
       "title": "Package and deploy DevOps through the shared L5 release pipeline",
-      "outcome": "Ship one shared runtime; onboard further projects through configuration and scoped resource setup.",
+      "outcome": "Package one shared release and verify scoped roles, gateway-only SSO and absence of public launcher infrastructure.",
       "depends_on": [
         "DA01",
         "DA03"
@@ -953,7 +953,7 @@
     {
       "alias": "DA19",
       "title": "Qualify DevOps across projects and reusable context on one shared release",
-      "outcome": "Qualify all capabilities plus two non-ADP projects, including non-EKS, on the same release.",
+      "outcome": "Qualify all capabilities, R3 SSO ingress/denials and two non-ADP projects, including non-EKS, on the same release.",
       "depends_on": [
         "DA04",
         "DA05",
@@ -1037,5 +1037,23 @@
   "final_story_phases": [
     "DA19-build-harness",
     "DA19-release-and-qualify"
-  ]
+  ],
+  "requirements_amendment": {
+    "baseline": "R2-project-portability",
+    "affected_stories": [
+      "DA08",
+      "DA18",
+      "DA19"
+    ],
+    "acceptance_ids_preserved": true,
+    "unaffected_evidence_preserved": true,
+    "required_live_checks": [
+      "sso-gateway-only-ingress",
+      "sso-denial-before-federation"
+    ],
+    "browser_operation": "launchNativeBrowser",
+    "ingress": "existing_authenticated_gateway_l5_api",
+    "sso_function_urls_allowed": false,
+    "separate_public_launcher_allowed": false
+  }
 }

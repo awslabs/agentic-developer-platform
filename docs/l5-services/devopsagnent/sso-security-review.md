@@ -3,8 +3,10 @@
 Reviewed **2026-10-26** against POC [PR #8817][poc] at
 `7f82f551d2f1b8aa4ec46a829a217d6c95daf17e`, the deployed POC, the
 [DevOps architecture](architecture.md#human-access) and [DA08 #8873][da08].
-This is a review and proposed design refinement. It does not change the running
-delivery plan, acceptance IDs or deployed infrastructure.
+The requested design correction is incorporated into the authoritative
+[R3 Human access contract](architecture.md#human-access). The observations below
+describe the reviewed POC, not deployed R3 behavior. Acceptance IDs are preserved;
+the affected delivery nodes and final evaluator must use the pinned R3 revision.
 
 ## Conclusion
 
@@ -60,7 +62,7 @@ The architecture already identifies two-user attribution, native history
 visibility, membership removal and native-session revocation as qualification
 gaps. They remain required; today's negative ingress probes do not close them.
 
-## Proposed production launch path
+## Required production launch path
 
 ```mermaid
 sequenceDiagram
@@ -117,11 +119,11 @@ sequenceDiagram
 | [DA18 #8883](https://github.com/aws-e/adp/issues/8883) | Verify the full Terraform plan and effective roles: no SSO Function URL, public invocation grant or standalone launcher route. If a helper exists, prove its invocation scope. Do not create unrelated infrastructure solely to host this login handoff. |
 | [DA19 #8884](https://github.com/aws-e/adp/issues/8884) | Independently read deployed ingress/IAM, verify unauthorized and rate-limited requests create no provider sessions, retain cross-Product and two-user lifecycle checks, and record cleanup of any superseded owned POC endpoint. |
 
-Before dispatching affected work, bind the adopted architecture revision and
+Before dispatching affected work, bind the R3 architecture revision and
 scenario changes into the accepted delivery plan. Preserve stable IDs and past
 evidence, but reassess changed requirements; do not silently edit issue prose
-while leaving the running plan pinned to an older contract. The current review
-does not introduce a new recurring approval gate or authorize a new deployment.
+while leaving the running plan pinned to an older contract. R3 does not introduce
+a recurring approval gate or an extra deployment.
 
 POC cleanup must identify ownership from private state, remove only the owned
 CloudFront behavior/origin, wait for propagation, then remove its Function URL,
