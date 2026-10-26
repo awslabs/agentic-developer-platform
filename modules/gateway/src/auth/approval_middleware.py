@@ -168,9 +168,14 @@ class ApprovalEnforcementMiddleware:
                 selected = context.org_id.strip() if context else ""
                 if not selected and len(tenant_ids) == 1:
                     selected = next(iter(tenant_ids))
-                    if context is not None:
-                        context.org_id = selected
                 approved = bool(selected and selected in tenant_ids)
+            if approved and context is not None and context.account_type == "human":
+                # Human spend belongs to the workspace whose current membership
+                # was just verified. TokenContext's attribution default only runs
+                # at construction, before an absent claim is resolved here.
+                # Machine attribution is handled by the separate branches above.
+                context.org_id = selected
+                context.attributed_org_id = selected
             return Verdict.APPROVED if approved else Verdict.NOT_APPROVED
         except Exception as e:
             if get_settings().approval_fail_open:
