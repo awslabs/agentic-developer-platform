@@ -79,6 +79,17 @@ def test_live_report_validator_cannot_substitute_for_deployed_producer(issue, cr
         required_cases(inventory)
 
 
+def test_deployed_sources_producer_is_accepted_once_the_inventory_can_select_it():
+    """The new 8256/AC-01 producer executes a run; the reviewed report check does not."""
+    inventory = complete_inventory()
+    producer = "tests/e2e/product_onboarding/test_product_v06_live.py::live_sources_reuse"
+    inventory[8256]["AC-01"] = replace(inventory[8256]["AC-01"], producers=(producer,))
+    assert required_cases(inventory)["issue-8256-ac-01"].producers == (producer,)
+    inventory[8256]["AC-01"] = replace(inventory[8256]["AC-01"], producers=())
+    with pytest.raises(ValueError, match="issue-8256-ac-01 has no deployed test producer"):
+        required_cases(inventory)
+
+
 def test_missing_original_case_rejected():
     inventory = complete_inventory()
     del inventory[8276]["AC-04"]

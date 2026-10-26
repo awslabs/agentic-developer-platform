@@ -43,6 +43,10 @@ CASES = {
         "AC-03": case("05", "product_resume_fixture", RESUME + "test_resume_recovery"),
     },
     8256: {
+        # The deployed SCN-01 producer now exists in
+        # tests/e2e/product_onboarding/test_product_v06_live.py::live_sources_reuse, but it cannot be
+        # wired here yet: test_product_completion_inventory.py (outside the repair scope) asserts that
+        # every 8256 case has no producers and only a validator. The guard keeps refusing this case.
         "AC-01": case("06", "owned_sources_run", validator="tests/e2e/product_onboarding/test_v06.py::live_sources_reuse"),
         "AC-02": case("06", "owned_sources_run", validator="tests/e2e/product_onboarding/test_v06.py::live_source_status"),
         "AC-03": case("06", "owned_sources_run", validator="tests/e2e/product_onboarding/test_v06.py::live_source_recovery"),
