@@ -1,0 +1,840 @@
+{
+  "version": 2,
+  "issue": 8691,
+  "updated_at": "2026-10-26T20:21:22.414Z",
+  "node_address": "l5-security-8682/epic-8682/w02-lifecycle/sa09-build",
+  "flow_id": "53b84f8a-1d18-4432-a195-dbd1f148bc1a",
+  "plan": [
+    {
+      "id": "pr",
+      "title": "Run each authenticated PR revision once against its selected assessment target",
+      "status": "blocked",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-t2",
+        "AC-01-t3",
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "AC-01-t4",
+        "AC-01-t5",
+        "SCN-01-t2"
+      ],
+      "completed": 5,
+      "total": 10
+    },
+    {
+      "id": "document",
+      "title": "Refresh source configuration safely and admit only enabled document changes",
+      "status": "blocked",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-c-wire",
+        "AC-02-t1",
+        "AC-02-t2",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "AC-02-t3",
+        "AC-02-t4",
+        "SCN-02-t2"
+      ],
+      "completed": 6,
+      "total": 9
+    },
+    {
+      "id": "schedule",
+      "title": "Resume scheduled assessments without unauthorized runs or causal loops",
+      "status": "blocked",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-c-wire",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3",
+        "SCN-03-c1",
+        "SCN-03-t1",
+        "AC-03-t4",
+        "AC-03-t5",
+        "SCN-03-t2"
+      ],
+      "completed": 6,
+      "total": 10
+    },
+    {
+      "id": "merge-repair",
+      "title": "Preserve event assessments and DevOps persistence across the base merge",
+      "status": "done",
+      "taskIds": [
+        "MERGE-c1",
+        "MERGE-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "ci-repair",
+      "title": "Pass the required Gateway checks without changing assessment behavior",
+      "status": "in_progress",
+      "taskIds": [
+        "CI-c1"
+      ],
+      "completed": 1,
+      "total": 1
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Persist semantic PR receipts with frozen targets and source revisions",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/models/event.py"
+      ],
+      "note": "Prior implementation retained; event receipt tests pass in the current focused suite.",
+      "planStep": {
+        "id": "pr",
+        "title": "Run each authenticated PR revision once against its selected assessment target"
+      },
+      "commits": [
+        "d7dcba7"
+      ],
+      "started_at": "2026-10-26T18:59:55.292Z",
+      "finished_at": "2026-10-26T19:03:14.515Z",
+      "run_id": "orch:44bb824f-2b93-541c-b3ea-de50a69d7f1a",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation retained; event receipt tests pass in the current focused suite."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Forward authenticated PR identities into admission and immediate dispatch",
+      "status": "blocked",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/events/sources.py",
+        "modules/agent-factory/webhook-ingress/lambda/github/handler.py"
+      ],
+      "note": "Unchanged: gateway work authority and authenticated producer transport remain unavailable; synthetic admission tests do not establish wiring.",
+      "planStep": {
+        "id": "pr",
+        "title": "Run each authenticated PR revision once against its selected assessment target"
+      },
+      "commits": [
+        "e044bea"
+      ],
+      "started_at": "2026-10-26T19:03:14.515Z",
+      "finished_at": null,
+      "run_id": "orch:44bb824f-2b93-541c-b3ea-de50a69d7f1a",
+      "attempt": 1,
+      "checkpoint_note": "Unchanged: gateway work authority and authenticated producer transport remain unavailable; synthetic admission tests do not establish wiring."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run PR ordering integration test with fixed clock and independent run readback",
+      "status": "blocked",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_triggers.py"
+      ],
+      "note": "Unchanged: requires authenticated PR producer and current gateway authority.",
+      "planStep": {
+        "id": "pr",
+        "title": "Run each authenticated PR revision once against its selected assessment target"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: requires authenticated PR producer and current gateway authority."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Reject wrong-scope and unconfigured PR targets in two-tenant integration fixtures",
+      "status": "blocked",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_triggers.py"
+      ],
+      "note": "Unchanged: requires the actual authenticated PR entry point.",
+      "planStep": {
+        "id": "pr",
+        "title": "Run each authenticated PR revision once against its selected assessment target"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: requires the actual authenticated PR entry point."
+    },
+    {
+      "id": "AC-01-t3",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Prove duplicate and older PR deliveries cannot create paid duplicate or latest-target runs",
+      "status": "blocked",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_triggers.py"
+      ],
+      "note": "Unchanged: native-job assertions require verified admission authority and producer transport.",
+      "planStep": {
+        "id": "pr",
+        "title": "Run each authenticated PR revision once against its selected assessment target"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: native-job assertions require verified admission authority and producer transport."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Expose PR receipt and exact-run lineage for independent scenario readback",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/events/readback.py"
+      ],
+      "note": "Prior implementation retained; scoped local lineage tests pass. Caller-supplied verified scope remains required.",
+      "planStep": {
+        "id": "pr",
+        "title": "Run each authenticated PR revision once against its selected assessment target"
+      },
+      "commits": [
+        "5f4abe1"
+      ],
+      "started_at": "2026-10-26T19:08:49.083Z",
+      "finished_at": "2026-10-26T19:10:50.889Z",
+      "run_id": "orch:44bb824f-2b93-541c-b3ea-de50a69d7f1a",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation retained; scoped local lineage tests pass. Caller-supplied verified scope remains required."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run SCN-01 entry-point integration fixture with isolated products and fault injection",
+      "status": "blocked",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_triggers.py"
+      ],
+      "note": "Unchanged: requires authenticated webhook transport and gateway authority.",
+      "planStep": {
+        "id": "pr",
+        "title": "Run each authenticated PR revision once against its selected assessment target"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: requires authenticated webhook transport and gateway authority."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Honor inherited exclusions and enabled document revision policies without triggering on refresh",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/events/handler.py"
+      ],
+      "note": "Prior implementation retained; local document receipt tests pass.",
+      "planStep": {
+        "id": "document",
+        "title": "Refresh source configuration safely and admit only enabled document changes"
+      },
+      "commits": [
+        "67ae4cb"
+      ],
+      "started_at": "2026-10-26T19:08:49.083Z",
+      "finished_at": "2026-10-26T19:08:49.083Z",
+      "run_id": "orch:44bb824f-2b93-541c-b3ea-de50a69d7f1a",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation retained; local document receipt tests pass."
+    },
+    {
+      "id": "AC-02-c-wire",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Connect supported document revision producers while advertising unavailable feeds",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/products/source_routes.py"
+      ],
+      "note": "Prior implementation and formatting repair retained; no production feed was added or verified.",
+      "planStep": {
+        "id": "document",
+        "title": "Refresh source configuration safely and admit only enabled document changes"
+      },
+      "commits": [
+        "2ea663e"
+      ],
+      "started_at": "2026-10-26T19:10:50.889Z",
+      "finished_at": "2026-10-26T19:15:00.474Z",
+      "run_id": "orch:44bb824f-2b93-541c-b3ea-de50a69d7f1a",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation and formatting repair retained; no production feed was added or verified."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run document and Profile integration test with exclusion and checkpoint readback",
+      "status": "blocked",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_triggers.py"
+      ],
+      "note": "Unchanged: requires verified document revision feed and run-admission authority.",
+      "planStep": {
+        "id": "document",
+        "title": "Refresh source configuration safely and admit only enabled document changes"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: requires verified document revision feed and run-admission authority."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Prove disabled document triggers and unsupported feeds create no assessment",
+      "status": "blocked",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_triggers.py"
+      ],
+      "note": "Local receipt tests pass; entry-point no-run evidence still requires producer and authority fixtures.",
+      "planStep": {
+        "id": "document",
+        "title": "Refresh source configuration safely and admit only enabled document changes"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Local receipt tests pass; entry-point no-run evidence still requires producer and authority fixtures."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Preserve document event identity through refresh and replay",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/models/event.py"
+      ],
+      "note": "Prior implementation retained; local replay tests pass.",
+      "planStep": {
+        "id": "document",
+        "title": "Refresh source configuration safely and admit only enabled document changes"
+      },
+      "commits": [
+        "64aeee5"
+      ],
+      "started_at": "2026-10-26T19:15:00.474Z",
+      "finished_at": "2026-10-26T19:16:35.500Z",
+      "run_id": "orch:44bb824f-2b93-541c-b3ea-de50a69d7f1a",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation retained; local replay tests pass."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run SCN-02 integration fixture with isolated tenants and replay fault injection",
+      "status": "blocked",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_triggers.py"
+      ],
+      "note": "Unchanged: source entry-point fault injection requires a verified feed and admission authority.",
+      "planStep": {
+        "id": "document",
+        "title": "Refresh source configuration safely and admit only enabled document changes"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: source entry-point fault injection requires a verified feed and admission authority."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Deduplicate scheduled instants and fence revoked or self-caused events",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/events/schedules.py"
+      ],
+      "note": "Local schedule tests pass; native-job denial remains unverified.",
+      "planStep": {
+        "id": "schedule",
+        "title": "Resume scheduled assessments without unauthorized runs or causal loops"
+      },
+      "commits": [
+        "50db289"
+      ],
+      "started_at": "2026-10-26T19:16:35.500Z",
+      "finished_at": "2026-10-26T19:18:44.705Z",
+      "run_id": "orch:44bb824f-2b93-541c-b3ea-de50a69d7f1a",
+      "attempt": 1,
+      "checkpoint_note": "Local schedule tests pass; native-job denial remains unverified."
+    },
+    {
+      "id": "AC-03-c-wire",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Resume persisted event dispatch and cursor work through the existing worker path",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/events/recovery.py",
+        "modules/L5-services/src/l5_services/workers/relay.py"
+      ],
+      "note": "SQL restart and synthetic callback tests pass; production authority remains unverified.",
+      "planStep": {
+        "id": "schedule",
+        "title": "Resume scheduled assessments without unauthorized runs or causal loops"
+      },
+      "commits": [
+        "6aaceef"
+      ],
+      "started_at": "2026-10-26T19:18:44.705Z",
+      "finished_at": "2026-10-26T19:24:13.499Z",
+      "run_id": "orch:44bb824f-2b93-541c-b3ea-de50a69d7f1a",
+      "attempt": 1,
+      "checkpoint_note": "SQL restart and synthetic callback tests pass; production authority remains unverified."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run scheduled-run integration test for deduplication and causal lineage",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_triggers.py"
+      ],
+      "note": "Unchanged: scheduled producer and current Product authority are not wired.",
+      "planStep": {
+        "id": "schedule",
+        "title": "Resume scheduled assessments without unauthorized runs or causal loops"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: scheduled producer and current Product authority are not wired."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Prove revoked delegation never creates an unauthorized native job",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_triggers.py"
+      ],
+      "note": "Synthetic denial tests pass; native-job evidence still requires SA02/SA05 authority.",
+      "planStep": {
+        "id": "schedule",
+        "title": "Resume scheduled assessments without unauthorized runs or causal loops"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Synthetic denial tests pass; native-job evidence still requires SA02/SA05 authority."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Prove restart recovers cursor and dispatch work without false completion",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c-wire"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_triggers.py"
+      ],
+      "note": "SQL restart tests pass; actual provider cursor consumption still requires verified source integration.",
+      "planStep": {
+        "id": "schedule",
+        "title": "Resume scheduled assessments without unauthorized runs or causal loops"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "SQL restart tests pass; actual provider cursor consumption still requires verified source integration."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Retain scheduled receipt and recovery lineage for independent scenario readback",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/events/readback.py"
+      ],
+      "note": "Prior implementation retained; local recovery readback tests pass.",
+      "planStep": {
+        "id": "schedule",
+        "title": "Resume scheduled assessments without unauthorized runs or causal loops"
+      },
+      "commits": [
+        "03fdef3"
+      ],
+      "started_at": "2026-10-26T19:24:13.499Z",
+      "finished_at": "2026-10-26T19:28:58.978Z",
+      "run_id": "orch:44bb824f-2b93-541c-b3ea-de50a69d7f1a",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation retained; local recovery readback tests pass."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run SCN-03 restart integration fixture with fixed time and transport failure",
+      "status": "blocked",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_triggers.py"
+      ],
+      "note": "Unchanged: SQL-level coverage does not establish the unavailable scheduled entry point and authority.",
+      "planStep": {
+        "id": "schedule",
+        "title": "Resume scheduled assessments without unauthorized runs or causal loops"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: SQL-level coverage does not establish the unavailable scheduled entry point and authority."
+    },
+    {
+      "id": "AC-01-t4",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Verify scoped PR receipt replay and migration with independent local database readback",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/test_event_receipts.py"
+      ],
+      "note": "Revalidated in the current passing focused suite.",
+      "planStep": {
+        "id": "pr",
+        "title": "Run each authenticated PR revision once against its selected assessment target"
+      },
+      "started_at": "2026-10-26T19:03:14.515Z",
+      "finished_at": "2026-10-26T19:03:14.515Z",
+      "run_id": "orch:44bb824f-2b93-541c-b3ea-de50a69d7f1a",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated in the current passing focused suite."
+    },
+    {
+      "id": "AC-01-t5",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Verify frozen event target reaches shared admission seam with synthetic authority",
+      "status": "done",
+      "covers": [
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/L5-services/tests/test_event_receipts.py"
+      ],
+      "note": "Synthetic seam tests pass; producer wiring remains unverified.",
+      "planStep": {
+        "id": "pr",
+        "title": "Run each authenticated PR revision once against its selected assessment target"
+      },
+      "started_at": "2026-10-26T19:06:34.980Z",
+      "finished_at": "2026-10-26T19:06:34.980Z",
+      "run_id": "orch:44bb824f-2b93-541c-b3ea-de50a69d7f1a",
+      "attempt": 1,
+      "checkpoint_note": "Synthetic seam tests pass; producer wiring remains unverified."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Verify disabled, enabled and excluded document receipts against persisted configuration",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/test_event_receipts.py"
+      ],
+      "note": "Revalidated in the current passing focused suite.",
+      "planStep": {
+        "id": "document",
+        "title": "Refresh source configuration safely and admit only enabled document changes"
+      },
+      "started_at": "2026-10-26T19:08:49.083Z",
+      "finished_at": "2026-10-26T19:08:49.083Z",
+      "run_id": "orch:44bb824f-2b93-541c-b3ea-de50a69d7f1a",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated in the current passing focused suite."
+    },
+    {
+      "id": "SCN-01-t2",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Verify scoped receipt, run, work and attempt lineage after a lost response",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/test_event_receipts.py"
+      ],
+      "note": "SQLite readback tests pass with synthetic admission authority.",
+      "planStep": {
+        "id": "pr",
+        "title": "Run each authenticated PR revision once against its selected assessment target"
+      },
+      "started_at": "2026-10-26T19:10:50.889Z",
+      "finished_at": "2026-10-26T19:10:50.889Z",
+      "run_id": "orch:44bb824f-2b93-541c-b3ea-de50a69d7f1a",
+      "attempt": 1,
+      "checkpoint_note": "SQLite readback tests pass with synthetic admission authority."
+    },
+    {
+      "id": "AC-02-t4",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Verify scoped document listings advertise unavailable revision events without changing source refs",
+      "status": "done",
+      "covers": [
+        "AC-02-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_l5_configuration_host.py"
+      ],
+      "note": "Prior verification retained: 12 Gateway tests passed with 27 warnings. Not rerun in this migration repair.",
+      "planStep": {
+        "id": "document",
+        "title": "Refresh source configuration safely and admit only enabled document changes"
+      },
+      "started_at": "2026-10-26T19:15:00.474Z",
+      "finished_at": "2026-10-26T19:15:00.474Z",
+      "run_id": "orch:44bb824f-2b93-541c-b3ea-de50a69d7f1a",
+      "attempt": 1,
+      "checkpoint_note": "Prior verification retained: 12 Gateway tests passed with 27 warnings. Not rerun in this migration repair."
+    },
+    {
+      "id": "SCN-02-t2",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Verify document cursor and first target survive policy changes across isolated tenants",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/test_event_receipts.py"
+      ],
+      "note": "SQLite replay tests pass in the current focused suite.",
+      "planStep": {
+        "id": "document",
+        "title": "Refresh source configuration safely and admit only enabled document changes"
+      },
+      "started_at": "2026-10-26T19:16:35.500Z",
+      "finished_at": "2026-10-26T19:16:35.500Z",
+      "run_id": "orch:44bb824f-2b93-541c-b3ea-de50a69d7f1a",
+      "attempt": 1,
+      "checkpoint_note": "SQLite replay tests pass in the current focused suite."
+    },
+    {
+      "id": "AC-03-t4",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Verify UTC schedule deduplication and self-caused Context rejection with local SQL readback",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/test_schedule_events.py"
+      ],
+      "note": "Revalidated locally; revocation authority remains synthetic.",
+      "planStep": {
+        "id": "schedule",
+        "title": "Resume scheduled assessments without unauthorized runs or causal loops"
+      },
+      "started_at": "2026-10-26T19:18:44.705Z",
+      "finished_at": "2026-10-26T19:18:44.705Z",
+      "run_id": "orch:44bb824f-2b93-541c-b3ea-de50a69d7f1a",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated locally; revocation authority remains synthetic."
+    },
+    {
+      "id": "AC-03-t5",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Verify SQL event reconciliation and retry of the same work after transport failure",
+      "status": "done",
+      "covers": [
+        "AC-03-c-wire"
+      ],
+      "files": [
+        "modules/L5-services/tests/test_event_recovery.py"
+      ],
+      "note": "Same-work restart tests pass; production authority callback remains unverified.",
+      "planStep": {
+        "id": "schedule",
+        "title": "Resume scheduled assessments without unauthorized runs or causal loops"
+      },
+      "started_at": "2026-10-26T19:24:13.499Z",
+      "finished_at": "2026-10-26T19:24:13.499Z",
+      "run_id": "orch:44bb824f-2b93-541c-b3ea-de50a69d7f1a",
+      "attempt": 1,
+      "checkpoint_note": "Same-work restart tests pass; production authority callback remains unverified."
+    },
+    {
+      "id": "SCN-03-t2",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Verify scoped scheduled receipt and retry readback after transport failure and restart",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/test_event_recovery.py"
+      ],
+      "note": "Fixed-clock SQLite tests pass; this does not complete the scheduled entry-point scenario.",
+      "planStep": {
+        "id": "schedule",
+        "title": "Resume scheduled assessments without unauthorized runs or causal loops"
+      },
+      "started_at": "2026-10-26T19:28:58.978Z",
+      "finished_at": "2026-10-26T19:28:58.978Z",
+      "run_id": "orch:44bb824f-2b93-541c-b3ea-de50a69d7f1a",
+      "attempt": 1,
+      "checkpoint_note": "Fixed-clock SQLite tests pass; this does not complete the scheduled entry-point scenario."
+    },
+    {
+      "id": "MERGE-c1",
+      "kind": "code",
+      "criterion": "Preserve PR and current-base behavior when resolving the prepared merge",
+      "title": "Retain both persistence models and join their migration histories",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/models/__init__.py",
+        "modules/L5-services/src/l5_services/migrations/versions/l5_events_devops_merge.py",
+        "modules/L5-services/src/l5_services/migrations/versions/l5_events_resource_merge.py"
+      ],
+      "note": "Preserved previous repairs and added a no-op revision joining the existing event merge with the new base's DevOps resource-observation migration. Single-head discovery now succeeds. New changes remain local for controller staging and publication.",
+      "planStep": {
+        "id": "merge-repair",
+        "title": "Preserve event assessments and DevOps persistence across the base merge"
+      },
+      "started_at": "2026-10-26T19:45:57.987Z",
+      "finished_at": "2026-10-26T19:45:57.987Z",
+      "run_id": "e895dd99-98be-5659-b89f-3e623bf522ee",
+      "attempt": 1,
+      "checkpoint_note": "Preserved previous repairs and added a no-op revision joining the existing event merge with the new base's DevOps resource-observation migration. Single-head discovery now succeeds. New changes remain local for controller staging and publication."
+    },
+    {
+      "id": "MERGE-t1",
+      "kind": "test",
+      "criterion": "Verify combined migration and affected runtime behavior",
+      "title": "Verify upgrades from either migration branch, rollback and affected integrations",
+      "status": "done",
+      "covers": [
+        "MERGE-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/test_execution_migrations.py"
+      ],
+      "note": "Resolved imports while retaining both branches' upgrade/downgrade checks. Extended graph tests to four starting revisions and schema-column readback. Current run: 43 passed across migration, event receipts, event recovery, schedules, DevOps access and DevOps recovery tests. Targeted syntax lint and whitespace checks pass; no live qualification performed.",
+      "planStep": {
+        "id": "merge-repair",
+        "title": "Preserve event assessments and DevOps persistence across the base merge"
+      },
+      "started_at": "2026-10-26T19:45:57.987Z",
+      "finished_at": "2026-10-26T19:45:57.987Z",
+      "run_id": "e895dd99-98be-5659-b89f-3e623bf522ee",
+      "attempt": 1,
+      "checkpoint_note": "Resolved imports while retaining both branches' upgrade/downgrade checks. Extended graph tests to four starting revisions and schema-column readback. Current run: 43 passed across migration, event receipts, event recovery, schedules, DevOps access and DevOps recovery tests. Targeted syntax lint and whitespace checks pass; no live qualification performed."
+    },
+    {
+      "id": "CI-c1",
+      "kind": "code",
+      "criterion": "Repair the failed required Ruff check without changing behavior",
+      "title": "Restore the required formatting check and verify affected source behavior",
+      "status": "done",
+      "covers": [
+        "AC-02-c-wire"
+      ],
+      "files": [
+        "modules/gateway/src/products/source_routes.py",
+        "modules/gateway/tests/products/test_v06_source_status.py"
+      ],
+      "note": "Previous repair is present in head b55eb904. The supplied controller snapshot reports Lint success for that head. Prior local formatting and 12-test evidence retained; no further formatting edits were needed.",
+      "planStep": {
+        "id": "ci-repair",
+        "title": "Pass the required Gateway checks without changing assessment behavior"
+      },
+      "started_at": "2026-10-26T19:53:09.206Z",
+      "finished_at": "2026-10-26T19:53:09.206Z",
+      "run_id": "e895dd99-98be-5659-b89f-3e623bf522ee",
+      "attempt": 1,
+      "checkpoint_note": "Previous repair is present in head b55eb904. The supplied controller snapshot reports Lint success for that head. Prior local formatting and 12-test evidence retained; no further formatting edits were needed."
+    }
+  ]
+}

@@ -1,12 +1,17 @@
 """Upgrade existing execution storage and keep recovery metadata aligned."""
 
+from pathlib import Path
+
+import pytest
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
+from alembic.script import ScriptDirectory
 from sqlalchemy import create_engine, inspect, text
 
+from l5_services import migrations
 from l5_services.migrations.versions import (
     l5_admission_recovery, l5_configurations, l5_devops_resource_observation,
-    l5_devops_space_intents, l5_runs_and_work,
+    l5_devops_space_intents, l5_events, l5_runs_and_work,
     l5_worker_attempts, l5_worker_evidence, l5_worker_fences, l5_worker_repair, l5_worker_runtime,
 )
 from l5_services.models.base import Base
@@ -33,6 +38,7 @@ def test_execution_recovery_upgrade_and_downgrade():
             l5_worker_attempts.upgrade()
             l5_worker_repair.upgrade()
             l5_worker_fences.upgrade()
+            l5_events.upgrade()
             l5_devops_space_intents.upgrade()
             l5_devops_resource_observation.upgrade()
             inspector = inspect(connection)
@@ -46,6 +52,7 @@ def test_execution_recovery_upgrade_and_downgrade():
             assert tuple(row) == ("run-a", None, None)
             l5_devops_resource_observation.downgrade()
             l5_devops_space_intents.downgrade()
+            l5_events.downgrade()
             l5_worker_fences.downgrade()
             l5_worker_repair.downgrade()
             l5_worker_attempts.downgrade()
@@ -58,3 +65,36 @@ def test_execution_recovery_upgrade_and_downgrade():
             l5_configurations.downgrade()
             assert inspect(connection).get_table_names() == []
     engine.dispose()
+
+
+@pytest.mark.parametrize("initial_revision", [
+    "l5_events", "l5_devops_space_intents", "l5_events_devops_merge", "l5_devops_resource_observation",
+])
+def test_migration_graph_upgrades_from_either_branch_and_downgrades(initial_revision):
+    scripts = ScriptDirectory(str(Path(migrations.__file__).parent))
+    assert scripts.get_current_head() == "l5_events_resource_merge"
+    engine = create_engine("sqlite:///:memory:")
+    try:
+        with engine.begin() as connection:
+            for target in (initial_revision, "head"):
+                context = MigrationContext.configure(connection, opts={
+                    "fn": lambda heads, context: scripts._upgrade_revs(target, heads),
+                })
+                with Operations.context(context):
+                    context.run_migrations()
+            assert context.get_current_heads() == ("l5_events_resource_merge",)
+            assert set(inspect(connection).get_table_names()) == {
+                *Base.metadata.tables, "alembic_version",
+            }
+            for table in Base.metadata.sorted_tables:
+                columns = {column["name"] for column in inspect(connection).get_columns(table.name)}
+                assert columns == set(table.columns.keys())
+            context = MigrationContext.configure(connection, opts={
+                "fn": lambda heads, context: scripts._downgrade_revs("base", heads),
+            })
+            with Operations.context(context):
+                context.run_migrations()
+            assert context.get_current_heads() == ()
+            assert inspect(connection).get_table_names() == ["alembic_version"]
+    finally:
+        engine.dispose()

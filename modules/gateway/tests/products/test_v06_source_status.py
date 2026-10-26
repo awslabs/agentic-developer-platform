@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from src.products.source_routes import binding_view
+from src.products.source_routes import binding_view, document_event_support
 from tests.products.source_status import assert_source_status
 
 
@@ -34,6 +34,14 @@ def fixture_source(observed_at):
         "verified_at": stamp,
         "resources": [{"kind": "environment", "native_id": "us-east-1", "observed_at": stamp}],
     }
+
+
+def test_document_feed_remains_unavailable_without_a_verified_revision_producer():
+    linked = [{"kind": "document", "record_ref": {"record_id": "document-a"}}, {"kind": "tracker", "record_ref": {"record_id": "tracker-a"}}]
+    assert document_event_support(linked) == {"event_support": {"document_revision": "unavailable"}}
+    assert document_event_support([linked[1]]) == {}
+    assert document_event_support([{"record_type": "document", "record_id": "document-a"}]) == {"event_support": {"document_revision": "unavailable"}}
+    assert linked[0] == {"kind": "document", "record_ref": {"record_id": "document-a"}}
 
 
 def test_partial_connection_preserves_observed_time_without_claiming_other_regions():

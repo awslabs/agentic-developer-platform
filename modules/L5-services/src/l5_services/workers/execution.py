@@ -38,7 +38,7 @@ class ExecutionService:
     """One provider action per claimed message, with SQL-owned follow-up work."""
 
     def __init__(self, sessions, source_client, adapter, publish, authorize,
-                 *, archive_store=None, clock=None):
+                 *, archive_store=None, clock=None, verify_event_target=None):
         self.sessions = sessions
         self.source_client = source_client
         self.adapter = adapter
@@ -46,6 +46,7 @@ class ExecutionService:
         self.authorize = authorize
         self.archive_store = archive_store
         self.clock = clock or (lambda: datetime.now(UTC))
+        self.verify_event_target = verify_event_target
 
     async def _authorize(self, run, claim, operation):
         import httpx

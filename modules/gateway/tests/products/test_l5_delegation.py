@@ -667,6 +667,7 @@ async def test_wired_service_read_routes(test_client, db_session, app, source_me
     sources = await test_client.get(path + "/sources", headers=headers)
     assert sources.status_code == 200, sources.text
     assert sources.json()["items"][0]["resources"] == [permitted]
+    assert sources.json()["items"][0]["event_support"] == {"document_revision": "unavailable"}
     assert "Foreign document" not in sources.text
     assert (await test_client.get(path, headers={"X-L5-Delegation-ID": "foreign"})).status_code == 404
 

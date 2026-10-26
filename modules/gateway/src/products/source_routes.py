@@ -157,6 +157,14 @@ _SOURCE_CHECKS = {
 }
 
 
+def document_event_support(resources):
+    if any(
+        isinstance(resource, dict) and (resource.get("kind") == "document" or resource.get("record_type") == "document") for resource in resources
+    ):
+        return {"event_support": {"document_revision": "unavailable"}}
+    return {}
+
+
 def _redact_refs(value, restricted: set[tuple[str, str]], allowed_sources=None, profile_scope=None):
     if isinstance(value, list):
         return [safe for item in value if (safe := _redact_refs(item, restricted, allowed_sources, profile_scope)) is not None]
@@ -326,6 +334,7 @@ async def list_sources(
                 raise HTTPException(400, detail={"code": "invalid_cursor"})
             start = int(offset)
             source.update(resources=linked[start : start + limit], coverage="partial")
+            source.update(document_event_support(source["resources"]))
             if start + limit < len(linked):
                 source["resource_cursor"] = f"linked:{start + limit}"
             db.expire(connection)
@@ -402,6 +411,7 @@ async def list_sources(
                 source["resource_cursor"] = f"linked:{available}"
             if source["coverage"] == "complete":
                 source["coverage"] = "partial"
+        source.update(document_event_support(source.get("resources") or []))
         headers(response, product.revision)
         return {"items": [source], "next_cursor": None, "coverage": "partial" if source["coverage"] != "complete" else "complete"}
     if cursor is not None and cursor not in [f"{source['connection_ref']['kind']}:{source['connection_ref']['id']}" for source, _ in connections]:
@@ -512,6 +522,7 @@ async def service_sources(db: AsyncSession, actor: TokenContext, product_id: str
                 "provider": binding.provider,
                 "resources": [allowed_source_ref(grant, binding)],
                 "coverage": "partial",
+                **document_event_support([{"kind": binding.kind}]),
             }
             for binding in bindings
         ],
