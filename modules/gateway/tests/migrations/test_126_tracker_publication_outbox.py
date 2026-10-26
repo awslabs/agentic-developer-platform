@@ -156,7 +156,7 @@ def test_postgres_head_refusal_and_reupgrade_preserve_plan_and_publication(pg_ur
         assert before["orchestration_tracker_publications"][0]["repository_id"] == 2**31 + 7
         refused = run_alembic(pg_url, "downgrade", "124_flow_product_repo")
         assert refused.returncode != 0
-        assert "Retain adapter activation and group generation during rollback" in refused.stderr
+        assert "Retain Product source receipts through rollback and admission drain" in refused.stderr
         assert snapshot() == before
         upgrade(pg_url, "head")
         assert snapshot() == before

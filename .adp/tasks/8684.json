@@ -1,0 +1,953 @@
+{
+  "version": 2,
+  "issue": 8684,
+  "updated_at": "2026-10-26T07:10:09.200Z",
+  "node_address": "l5-security-8682/epic-8682/w01-foundation/sa02-build",
+  "flow_id": "53b84f8a-1d18-4432-a195-dbd1f148bc1a",
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Let authorized services read only their delegated Product information",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c2",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-t2",
+        "AC-01-t3"
+      ],
+      "completed": 6,
+      "total": 6
+    },
+    {
+      "id": "P2",
+      "title": "Reject foreign, forged, stale, and revoked service access",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-c2",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3"
+      ],
+      "completed": 5,
+      "total": 5
+    },
+    {
+      "id": "P3",
+      "title": "Keep source revisions stable and human behavior compatible",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-c2",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3"
+      ],
+      "completed": 5,
+      "total": 5
+    },
+    {
+      "id": "P4",
+      "title": "Prove the service contract through independent route-level scenarios",
+      "status": "done",
+      "taskIds": [
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "SCN-03-c1",
+        "SCN-03-t1"
+      ],
+      "completed": 6,
+      "total": 6
+    },
+    {
+      "id": "P5",
+      "title": "Restore required lint checks without changing Product behavior",
+      "status": "done",
+      "taskIds": [
+        "CI-RUFF-c1",
+        "CI-RUFF-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "P6",
+      "title": "Keep database upgrades and rollback protection compatible",
+      "status": "done",
+      "taskIds": [
+        "CI-MIGRATION-c1",
+        "CI-MIGRATION-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "P8",
+      "title": "Keep both migration histories upgradeable without losing security state",
+      "status": "done",
+      "taskIds": [
+        "MERGE-c1",
+        "MERGE-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "P7",
+      "title": "Keep the internal security inventory aligned with scoped L5 routes",
+      "status": "done",
+      "taskIds": [
+        "CI-INVENTORY-c1",
+        "CI-INVENTORY-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "P9",
+      "title": "Keep background workers independent of web-session secrets",
+      "status": "done",
+      "taskIds": [
+        "CI-TICK-IMPORT-c1",
+        "CI-TICK-IMPORT-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Authorize scoped service reads through Product routes",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/products/routes.py"
+      ],
+      "note": "Prior implementation retained; Product authorization predicates are unchanged by this repair.",
+      "planStep": {
+        "id": "P1",
+        "title": "Let authorized services read only their delegated Product information"
+      },
+      "commits": [
+        "242b70b"
+      ],
+      "started_at": "2026-10-25T19:43:56.102Z",
+      "finished_at": "2026-10-25T19:50:36.333Z",
+      "run_id": "orch:2883d489-6372-53c6-8592-6c1ee83f7779",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation retained; Product authorization predicates are unchanged by this repair."
+    },
+    {
+      "id": "AC-01-c2",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Provide an L5 Product API client for pinned and current reads",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/product_client.py"
+      ],
+      "note": "Prior completion retained; client unchanged.",
+      "planStep": {
+        "id": "P1",
+        "title": "Let authorized services read only their delegated Product information"
+      },
+      "commits": [
+        "67fe838"
+      ],
+      "started_at": "2026-10-25T19:50:36.333Z",
+      "finished_at": "2026-10-25T19:53:05.363Z",
+      "run_id": "orch:2883d489-6372-53c6-8592-6c1ee83f7779",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; client unchanged."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Connect verified service identity to live Product API entry points",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/internal/l5_product_routes.py"
+      ],
+      "note": "Prior completion retained; mounted-route verification remains local, not deployed evidence.",
+      "planStep": {
+        "id": "P1",
+        "title": "Let authorized services read only their delegated Product information"
+      },
+      "commits": [
+        "9e92281"
+      ],
+      "started_at": "2026-10-25T19:53:05.363Z",
+      "finished_at": "2026-10-25T20:02:39.545Z",
+      "run_id": "orch:2883d489-6372-53c6-8592-6c1ee83f7779",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; mounted-route verification remains local, not deployed evidence."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run gateway integration tests for scoped service and human Product reads",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_l5_delegation.py"
+      ],
+      "note": "Delegation module passed within the current 389-test affected selection.",
+      "planStep": {
+        "id": "P1",
+        "title": "Let authorized services read only their delegated Product information"
+      },
+      "commits": [
+        "495050d"
+      ],
+      "started_at": "2026-10-25T19:50:36.333Z",
+      "finished_at": "2026-10-25T19:50:36.333Z",
+      "run_id": "orch:2883d489-6372-53c6-8592-6c1ee83f7779",
+      "attempt": 1,
+      "checkpoint_note": "Delegation module passed within the current 389-test affected selection."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Enforce current delegation for service and selected-role broker sessions",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/internal/l5_credential_routes.py"
+      ],
+      "note": "Prior completion retained; delegation checks unchanged. Live work-authorizer integration remains outside this repair.",
+      "planStep": {
+        "id": "P2",
+        "title": "Reject foreign, forged, stale, and revoked service access"
+      },
+      "commits": [
+        "cb4b1a9"
+      ],
+      "started_at": "2026-10-25T20:02:39.545Z",
+      "finished_at": "2026-10-25T20:12:34.181Z",
+      "run_id": "orch:2883d489-6372-53c6-8592-6c1ee83f7779",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; delegation checks unchanged. Live work-authorizer integration remains outside this repair."
+    },
+    {
+      "id": "AC-02-c2",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Recheck scope and revocation for historical and source reads",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/products/source_routes.py",
+        "modules/gateway/src/internal/l5_snapshot_routes.py"
+      ],
+      "note": "Prior completion retained; scope and revocation predicates unchanged.",
+      "planStep": {
+        "id": "P2",
+        "title": "Reject foreign, forged, stale, and revoked service access"
+      },
+      "commits": [
+        "4439239",
+        "9007fa5"
+      ],
+      "started_at": "2026-10-25T20:12:34.181Z",
+      "finished_at": "2026-10-25T20:19:14.723Z",
+      "run_id": "orch:2883d489-6372-53c6-8592-6c1ee83f7779",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; scope and revocation predicates unchanged."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run gateway integration tests for foreign and revoked reads",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c2"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_l5_delegation.py"
+      ],
+      "note": "Foreign and revoked-access tests passed within the current 389-test affected selection.",
+      "planStep": {
+        "id": "P2",
+        "title": "Reject foreign, forged, stale, and revoked service access"
+      },
+      "commits": [
+        "dac078b"
+      ],
+      "started_at": "2026-10-25T20:19:14.723Z",
+      "finished_at": "2026-10-25T20:19:14.723Z",
+      "run_id": "orch:2883d489-6372-53c6-8592-6c1ee83f7779",
+      "attempt": 1,
+      "checkpoint_note": "Foreign and revoked-access tests passed within the current 389-test affected selection."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run gateway negative-path tests for forged selectors and source permissions",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c2"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_l5_delegation.py"
+      ],
+      "note": "Delegation negative paths passed within the current 389-test affected selection.",
+      "planStep": {
+        "id": "P2",
+        "title": "Reject foreign, forged, stale, and revoked service access"
+      },
+      "commits": [
+        "0ba17c6"
+      ],
+      "started_at": "2026-10-25T20:19:14.723Z",
+      "finished_at": "2026-10-25T20:26:47.339Z",
+      "run_id": "orch:2883d489-6372-53c6-8592-6c1ee83f7779",
+      "attempt": 1,
+      "checkpoint_note": "Delegation negative paths passed within the current 389-test affected selection."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run broker negative-path tests for mismatched role and stale attempt",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_l5_credential_session.py"
+      ],
+      "note": "Credential-session module passed within the current 389-test affected selection.",
+      "planStep": {
+        "id": "P2",
+        "title": "Reject foreign, forged, stale, and revoked service access"
+      },
+      "commits": [
+        "4013033"
+      ],
+      "started_at": "2026-10-25T20:12:34.181Z",
+      "finished_at": "2026-10-25T20:12:34.181Z",
+      "run_id": "orch:2883d489-6372-53c6-8592-6c1ee83f7779",
+      "attempt": 1,
+      "checkpoint_note": "Credential-session module passed within the current 389-test affected selection."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Persist pinned source receipts with retention and expiry",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/products/source_snapshots.py"
+      ],
+      "note": "Prior completion retained; storage and migrations unchanged.",
+      "planStep": {
+        "id": "P3",
+        "title": "Keep source revisions stable and human behavior compatible"
+      },
+      "commits": [
+        "222c709"
+      ],
+      "started_at": "2026-10-25T20:26:47.339Z",
+      "finished_at": "2026-10-25T20:35:21.046Z",
+      "run_id": "orch:2883d489-6372-53c6-8592-6c1ee83f7779",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; storage and migrations unchanged."
+    },
+    {
+      "id": "AC-03-c2",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Capture and stream bounded source content through the connector boundary",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/products/source_capture.py",
+        "modules/gateway/src/products/source_snapshot_routes.py",
+        "modules/gateway/src/products/source_routes.py",
+        "modules/gateway/src/app.py"
+      ],
+      "note": "Prior implementation retained. No live connector qualification performed.",
+      "planStep": {
+        "id": "P3",
+        "title": "Keep source revisions stable and human behavior compatible"
+      },
+      "commits": [
+        "28ae3a7",
+        "b352502"
+      ],
+      "started_at": "2026-10-25T20:35:21.046Z",
+      "finished_at": "2026-10-25T20:43:14.760Z",
+      "run_id": "orch:2883d489-6372-53c6-8592-6c1ee83f7779",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation retained. No live connector qualification performed."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run gateway integration tests for pinned receipts and expiry",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_l5_snapshots.py"
+      ],
+      "note": "Snapshot module passed within the current 389-test affected selection.",
+      "planStep": {
+        "id": "P3",
+        "title": "Keep source revisions stable and human behavior compatible"
+      },
+      "commits": [
+        "af84493"
+      ],
+      "started_at": "2026-10-25T20:35:21.046Z",
+      "finished_at": "2026-10-25T20:35:21.046Z",
+      "run_id": "orch:2883d489-6372-53c6-8592-6c1ee83f7779",
+      "attempt": 1,
+      "checkpoint_note": "Snapshot module passed within the current 389-test affected selection."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run existing Profile human read, edit, and replay regression tests",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c2"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i02.py"
+      ],
+      "note": "Entire Profile module passed within the current 389-test affected selection.",
+      "planStep": {
+        "id": "P3",
+        "title": "Keep source revisions stable and human behavior compatible"
+      },
+      "commits": [
+        "f7f68bb"
+      ],
+      "started_at": "2026-10-25T20:43:14.760Z",
+      "finished_at": "2026-10-25T20:46:34.535Z",
+      "run_id": "orch:2883d489-6372-53c6-8592-6c1ee83f7779",
+      "attempt": 1,
+      "checkpoint_note": "Entire Profile module passed within the current 389-test affected selection."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Wire scoped profile scenario into the real Product route fixture",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/products/test_l5_delegation.py"
+      ],
+      "note": "Prior completion retained; fixture unchanged.",
+      "planStep": {
+        "id": "P4",
+        "title": "Prove the service contract through independent route-level scenarios"
+      },
+      "commits": [
+        "4969b2a"
+      ],
+      "started_at": "2026-10-25T20:46:34.535Z",
+      "finished_at": "2026-10-25T20:50:44.971Z",
+      "run_id": "orch:2883d489-6372-53c6-8592-6c1ee83f7779",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; fixture unchanged."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run test_scoped_profile_read with isolated two-Product integration fixtures",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_l5_delegation.py"
+      ],
+      "note": "Named scenario passed within the current 389-test affected selection.",
+      "planStep": {
+        "id": "P4",
+        "title": "Prove the service contract through independent route-level scenarios"
+      },
+      "commits": [
+        "8f2db39"
+      ],
+      "started_at": "2026-10-25T20:50:44.971Z",
+      "finished_at": "2026-10-25T20:50:44.971Z",
+      "run_id": "orch:2883d489-6372-53c6-8592-6c1ee83f7779",
+      "attempt": 1,
+      "checkpoint_note": "Named scenario passed within the current 389-test affected selection."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Wire revocation and forged-selector scenario into real routes",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/products/test_l5_delegation.py"
+      ],
+      "note": "Prior completion retained; fixture unchanged.",
+      "planStep": {
+        "id": "P4",
+        "title": "Prove the service contract through independent route-level scenarios"
+      },
+      "commits": [
+        "a9e13e5"
+      ],
+      "started_at": "2026-10-25T20:50:44.971Z",
+      "finished_at": "2026-10-25T20:54:41.906Z",
+      "run_id": "orch:2883d489-6372-53c6-8592-6c1ee83f7779",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; fixture unchanged."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run test_foreign_and_revoked_read with independent denial assertions",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_l5_delegation.py"
+      ],
+      "note": "Named scenario passed within the current 389-test affected selection.",
+      "planStep": {
+        "id": "P4",
+        "title": "Prove the service contract through independent route-level scenarios"
+      },
+      "commits": [
+        "83cbd01"
+      ],
+      "started_at": "2026-10-25T20:54:41.906Z",
+      "finished_at": "2026-10-25T20:54:41.906Z",
+      "run_id": "orch:2883d489-6372-53c6-8592-6c1ee83f7779",
+      "attempt": 1,
+      "checkpoint_note": "Named scenario passed within the current 389-test affected selection."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Wire human and expired-revision scenario into real routes",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/products/test_l5_delegation.py"
+      ],
+      "note": "Prior completion retained; fixture unchanged.",
+      "planStep": {
+        "id": "P4",
+        "title": "Prove the service contract through independent route-level scenarios"
+      },
+      "commits": [
+        "ef867ef"
+      ],
+      "started_at": "2026-10-25T20:54:41.906Z",
+      "finished_at": "2026-10-25T21:07:39.075Z",
+      "run_id": "orch:2883d489-6372-53c6-8592-6c1ee83f7779",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; fixture unchanged."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run test_human_and_revision_compatibility with revision readback",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_l5_delegation.py"
+      ],
+      "note": "Named scenario passed within the current 389-test affected selection.",
+      "planStep": {
+        "id": "P4",
+        "title": "Prove the service contract through independent route-level scenarios"
+      },
+      "commits": [
+        "d129c7e"
+      ],
+      "started_at": "2026-10-25T21:07:39.075Z",
+      "finished_at": "2026-10-25T21:07:39.075Z",
+      "run_id": "orch:2883d489-6372-53c6-8592-6c1ee83f7779",
+      "attempt": 1,
+      "checkpoint_note": "Named scenario passed within the current 389-test affected selection."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run L5 client transport tests for current, historical, and pinned requests",
+      "status": "done",
+      "covers": [
+        "AC-01-c2"
+      ],
+      "files": [
+        "modules/L5-services/tests/test_product_client.py"
+      ],
+      "note": "Prior completion retained; client tests not rerun for this Gateway import repair.",
+      "planStep": {
+        "id": "P1",
+        "title": "Let authorized services read only their delegated Product information"
+      },
+      "commits": [
+        "2ab5b0c"
+      ],
+      "started_at": "2026-10-25T19:53:05.363Z",
+      "finished_at": "2026-10-25T19:53:05.363Z",
+      "run_id": "orch:2883d489-6372-53c6-8592-6c1ee83f7779",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; client tests not rerun for this Gateway import repair."
+    },
+    {
+      "id": "AC-01-t3",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run gateway integration tests for wired service read routes",
+      "status": "done",
+      "covers": [
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_l5_delegation.py"
+      ],
+      "note": "Mounted-route tests passed within the current 389-test affected selection.",
+      "planStep": {
+        "id": "P1",
+        "title": "Let authorized services read only their delegated Product information"
+      },
+      "commits": [
+        "cf01c56"
+      ],
+      "started_at": "2026-10-25T20:02:39.545Z",
+      "finished_at": "2026-10-25T20:02:39.545Z",
+      "run_id": "orch:2883d489-6372-53c6-8592-6c1ee83f7779",
+      "attempt": 1,
+      "checkpoint_note": "Mounted-route tests passed within the current 389-test affected selection."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run gateway integration tests for bounded connector content and manifest streams",
+      "status": "done",
+      "covers": [
+        "AC-03-c2"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_l5_capture.py"
+      ],
+      "note": "Capture module passed within the current 389-test affected selection; provider and storage operations were mocked.",
+      "planStep": {
+        "id": "P3",
+        "title": "Keep source revisions stable and human behavior compatible"
+      },
+      "commits": [
+        "2db42da",
+        "f9cdaec"
+      ],
+      "started_at": "2026-10-25T20:43:14.760Z",
+      "finished_at": "2026-10-25T20:43:14.760Z",
+      "run_id": "orch:2883d489-6372-53c6-8592-6c1ee83f7779",
+      "attempt": 1,
+      "checkpoint_note": "Capture module passed within the current 389-test affected selection; provider and storage operations were mocked."
+    },
+    {
+      "id": "CI-RUFF-c1",
+      "kind": "code",
+      "criterion": "Required CI: Lint",
+      "title": "Apply pinned Ruff formatting without changing Product behavior",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/internal/l5_product_routes.py",
+        "modules/gateway/src/products/routes.py",
+        "modules/gateway/src/products/source_capture.py",
+        "modules/gateway/src/products/source_routes.py",
+        "modules/gateway/src/products/source_snapshot_routes.py",
+        "modules/gateway/src/shared/identity/product_scope.py",
+        "modules/gateway/src/shared/models/vault.py",
+        "modules/gateway/tests/migrations/test_138_product_source_snapshots.py",
+        "modules/gateway/tests/products/test_l5_capture.py",
+        "modules/gateway/tests/products/test_l5_delegation.py",
+        "modules/gateway/tests/products/test_l5_snapshots.py"
+      ],
+      "note": "Prior formatting repair retained; no additional formatting edits required.",
+      "planStep": {
+        "id": "P5",
+        "title": "Restore required lint checks without changing Product behavior"
+      },
+      "started_at": "2026-10-25T21:41:26.811Z",
+      "finished_at": "2026-10-25T21:41:26.811Z",
+      "run_id": "3fcf6b5a-a98a-564a-a7e8-15d77eccd9ed",
+      "attempt": 1,
+      "checkpoint_note": "Prior formatting repair retained; no additional formatting edits required."
+    },
+    {
+      "id": "CI-RUFF-t1",
+      "kind": "test",
+      "criterion": "Required CI: Lint",
+      "title": "Verify exact CI lint commands and affected Product regressions",
+      "status": "done",
+      "covers": [
+        "CI-RUFF-c1"
+      ],
+      "files": [
+        ".github/workflows/gateway-ci.yml"
+      ],
+      "note": "Ruff 0.9.6 check and format --check passed across src, tests, pricing_policy and deployment_evidence; 2,492 files already formatted. Current affected selection: 389 passed.",
+      "planStep": {
+        "id": "P5",
+        "title": "Restore required lint checks without changing Product behavior"
+      },
+      "started_at": "2026-10-25T21:41:26.811Z",
+      "finished_at": "2026-10-25T21:41:26.811Z",
+      "run_id": "3fcf6b5a-a98a-564a-a7e8-15d77eccd9ed",
+      "attempt": 1,
+      "checkpoint_note": "Ruff 0.9.6 check and format --check passed across src, tests, pricing_policy and deployment_evidence; 2,492 files already formatted. Current affected selection: 389 passed."
+    },
+    {
+      "id": "CI-MIGRATION-c1",
+      "kind": "code",
+      "criterion": "Required CI: PostgreSQL migration compatibility",
+      "title": "Keep the delegation migration within Alembic's revision-ID limit",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/alembic/versions/137_credential_service_delegations.py",
+        "modules/gateway/alembic/versions/138_product_source_snapshots.py"
+      ],
+      "note": "Prior identifier repair retained; migrations unchanged.",
+      "planStep": {
+        "id": "P6",
+        "title": "Keep database upgrades and rollback protection compatible"
+      },
+      "started_at": "2026-10-25T22:35:03.296Z",
+      "finished_at": "2026-10-25T22:35:03.296Z",
+      "run_id": "3fcf6b5a-a98a-564a-a7e8-15d77eccd9ed",
+      "attempt": 1,
+      "checkpoint_note": "Prior identifier repair retained; migrations unchanged."
+    },
+    {
+      "id": "CI-MIGRATION-t1",
+      "kind": "test",
+      "criterion": "Required CI: PostgreSQL migration compatibility",
+      "title": "Verify current-head upgrades and preserved data after refused rollback",
+      "status": "done",
+      "covers": [
+        "CI-MIGRATION-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/migrations/test_074_budget_settlement_receipts.py",
+        "modules/gateway/tests/migrations/test_113_metering_authority.py",
+        "modules/gateway/tests/migrations/test_114_catalog_portfolios.py",
+        "modules/gateway/tests/migrations/test_116_catalog_initiatives.py",
+        "modules/gateway/tests/migrations/test_116_metering_admin_result.py",
+        "modules/gateway/tests/migrations/test_120_merge_metering_initiatives.py",
+        "modules/gateway/tests/migrations/test_126_tracker_publication_outbox.py",
+        "modules/gateway/tests/migrations/test_129_merge_native_epic_atlassian.py",
+        "modules/gateway/tests/migrations/test_131_legacy_binding_migration.py",
+        "modules/gateway/tests/migrations/test_133_merge_dev_box_conversations.py",
+        "modules/gateway/tests/migrations/test_136_tool_adapter_activation.py",
+        "modules/gateway/tests/migrations/test_138_product_source_snapshots.py",
+        "modules/gateway/tests/migrations/test_i08_migration_chain.py",
+        "modules/gateway/tests/migrations/test_metering_rollback_preservation.py"
+      ],
+      "note": "Prior 1,176-passed migration evidence retained; not rerun for this import-only repair.",
+      "planStep": {
+        "id": "P6",
+        "title": "Keep database upgrades and rollback protection compatible"
+      },
+      "started_at": "2026-10-25T22:35:03.296Z",
+      "finished_at": "2026-10-25T22:35:03.296Z",
+      "run_id": "3fcf6b5a-a98a-564a-a7e8-15d77eccd9ed",
+      "attempt": 1,
+      "checkpoint_note": "Prior 1,176-passed migration evidence retained; not rerun for this import-only repair."
+    },
+    {
+      "id": "MERGE-c1",
+      "kind": "code",
+      "criterion": "Current-head/base merge compatibility",
+      "title": "Resolve migration conflicts while preserving both branch histories",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/alembic/versions/139_merge_admin_sources.py",
+        "modules/gateway/tests/migrations/test_113_metering_authority.py",
+        "modules/gateway/tests/migrations/test_116_catalog_initiatives.py",
+        "modules/gateway/tests/migrations/test_116_metering_admin_result.py",
+        "modules/gateway/tests/migrations/test_120_merge_metering_initiatives.py",
+        "modules/gateway/tests/migrations/test_129_merge_native_epic_atlassian.py",
+        "modules/gateway/tests/migrations/test_133_merge_dev_box_conversations.py",
+        "modules/gateway/tests/migrations/test_136_tool_adapter_activation.py",
+        "modules/gateway/tests/migrations/test_138_product_source_snapshots.py",
+        "modules/gateway/tests/migrations/test_i08_migration_chain.py"
+      ],
+      "note": "Prior repair retained. Prepared base 70e4dc8 has no file conflicts; migration files unchanged.",
+      "planStep": {
+        "id": "P8",
+        "title": "Keep both migration histories upgradeable without losing security state"
+      },
+      "started_at": "2026-10-26T06:27:41.779Z",
+      "finished_at": "2026-10-26T06:27:41.779Z",
+      "run_id": "5a08d975-2cf6-5d0f-a9fa-a87a16aef02a",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair retained. Prepared base 70e4dc8 has no file conflicts; migration files unchanged."
+    },
+    {
+      "id": "MERGE-t1",
+      "kind": "test",
+      "criterion": "Current-head/base merge compatibility",
+      "title": "Verify branch convergence and retained security state after refused rollback",
+      "status": "done",
+      "covers": [
+        "MERGE-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/migrations/test_139_merge_admin_sources.py",
+        "modules/gateway/tests/migrations/test_136_tool_adapter_activation.py"
+      ],
+      "note": "Prior migration verification retained; not rerun for this import-only repair.",
+      "planStep": {
+        "id": "P8",
+        "title": "Keep both migration histories upgradeable without losing security state"
+      },
+      "started_at": "2026-10-26T06:27:41.779Z",
+      "finished_at": "2026-10-26T06:27:41.779Z",
+      "run_id": "5a08d975-2cf6-5d0f-a9fa-a87a16aef02a",
+      "attempt": 1,
+      "checkpoint_note": "Prior migration verification retained; not rerun for this import-only repair."
+    },
+    {
+      "id": "CI-INVENTORY-c1",
+      "kind": "code",
+      "criterion": "R1: Internal security inventory completeness",
+      "title": "Register reviewed L5 endpoints in the internal security inventory",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/orchestration/test_internal_plane_guard.py"
+      ],
+      "note": "Prior inventory repair retained unchanged; all equality/security assertions preserved.",
+      "planStep": {
+        "id": "P7",
+        "title": "Keep the internal security inventory aligned with scoped L5 routes"
+      },
+      "started_at": "2026-10-26T06:32:22.958Z",
+      "finished_at": "2026-10-26T06:32:22.958Z",
+      "run_id": "5a08d975-2cf6-5d0f-a9fa-a87a16aef02a",
+      "attempt": 1,
+      "checkpoint_note": "Prior inventory repair retained unchanged; all equality/security assertions preserved."
+    },
+    {
+      "id": "CI-INVENTORY-t1",
+      "kind": "test",
+      "criterion": "R1: Internal security inventory completeness",
+      "title": "Verify the internal-plane guard and affected L5 regressions",
+      "status": "done",
+      "covers": [
+        "CI-INVENTORY-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_internal_plane_guard.py",
+        "modules/gateway/tests/products/test_l5_delegation.py",
+        "modules/gateway/tests/products/test_l5_credential_session.py",
+        "modules/gateway/tests/products/test_l5_capture.py",
+        "modules/gateway/tests/products/test_l5_snapshots.py"
+      ],
+      "note": "Complete guard and affected L5 modules passed within the current 389-test selection.",
+      "planStep": {
+        "id": "P7",
+        "title": "Keep the internal security inventory aligned with scoped L5 routes"
+      },
+      "started_at": "2026-10-26T06:32:22.958Z",
+      "finished_at": "2026-10-26T06:32:22.958Z",
+      "run_id": "5a08d975-2cf6-5d0f-a9fa-a87a16aef02a",
+      "attempt": 1,
+      "checkpoint_note": "Complete guard and affected L5 modules passed within the current 389-test selection."
+    },
+    {
+      "id": "CI-TICK-IMPORT-c1",
+      "kind": "code",
+      "criterion": "Required CI: shard-8 secret-free worker startup",
+      "title": "Keep service credential imports out of background-worker startup",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/shared/identity/product_scope.py"
+      ],
+      "note": "Mechanical repair: moved the credential-filter import into service_product_scope. Shared human helpers no longer initialize web authentication at import time; authorization predicates unchanged.",
+      "planStep": {
+        "id": "P9",
+        "title": "Keep background workers independent of web-session secrets"
+      },
+      "started_at": "2026-10-26T07:10:09.200Z",
+      "finished_at": "2026-10-26T07:10:09.200Z",
+      "run_id": "5a08d975-2cf6-5d0f-a9fa-a87a16aef02a",
+      "attempt": 1,
+      "checkpoint_note": "Mechanical repair: moved the credential-filter import into service_product_scope. Shared human helpers no longer initialize web authentication at import time; authorization predicates unchanged."
+    },
+    {
+      "id": "CI-TICK-IMPORT-t1",
+      "kind": "test",
+      "criterion": "Required CI: shard-8 secret-free worker startup",
+      "title": "Verify secret-free startup and affected Product authorization",
+      "status": "done",
+      "covers": [
+        "CI-TICK-IMPORT-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_tick_handler_import.py",
+        "modules/gateway/tests/orchestration/test_compile.py",
+        "modules/gateway/tests/orchestration/test_tick.py",
+        "modules/gateway/tests/orchestration/test_wave_metadata.py",
+        "modules/gateway/tests/orchestration/test_internal_plane_guard.py",
+        "modules/gateway/tests/products/test_l5_delegation.py",
+        "modules/gateway/tests/products/test_l5_credential_session.py",
+        "modules/gateway/tests/products/test_l5_capture.py",
+        "modules/gateway/tests/products/test_l5_snapshots.py",
+        "modules/gateway/tests/products/test_i02.py"
+      ],
+      "note": "Existing regressions reproduced both CI failures before repair. After repair: 9 startup/import tests and 389 affected tests passed. Ruff and whitespace checks passed. Full remote shard verification remains controller-owned.",
+      "planStep": {
+        "id": "P9",
+        "title": "Keep background workers independent of web-session secrets"
+      },
+      "started_at": "2026-10-26T07:10:09.200Z",
+      "finished_at": "2026-10-26T07:10:09.200Z",
+      "run_id": "5a08d975-2cf6-5d0f-a9fa-a87a16aef02a",
+      "attempt": 1,
+      "checkpoint_note": "Existing regressions reproduced both CI failures before repair. After repair: 9 startup/import tests and 389 affected tests passed. Ruff and whitespace checks passed. Full remote shard verification remains controller-owned."
+    }
+  ]
+}

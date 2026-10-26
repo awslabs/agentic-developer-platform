@@ -185,6 +185,16 @@ async def test_edit_receipt_from_new_app(test_client, db_session, test_engine, e
     await db_session.commit()
     expired = await test_client.patch(url, json={"purpose": "New purpose"}, headers=headers)
     assert expired.status_code == 410 and expired.json()["detail"]["code"] == "operation_expired"
+    original = await test_client.get(f"{url}/revisions/1")
+    current = await test_client.get(url)
+    updated = await test_client.get(f"{url}/revisions/2")
+    assert original.status_code == current.status_code == updated.status_code == 200
+    assert original.json()["product"]["purpose"] == "Coordinate releases"
+    assert updated.json() == current.json()
+    assert current.json()["product"]["purpose"] == "New purpose"
+    assert current.headers["Profile-Revision"] == updated.headers["Profile-Revision"] == "2"
+    history = (await db_session.scalars(select(ProductChange).order_by(ProductChange.revision))).all()
+    assert [change.snapshot["product"]["purpose"] for change in history] == ["Coordinate releases", "New purpose"]
 
 
 @pytest.mark.asyncio

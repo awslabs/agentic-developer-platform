@@ -94,7 +94,7 @@ def test_parent_upgrade_and_refused_rollback_preserve_both_histories(pg_url, sta
     assert snapshot(existing_tables) == before_upgrade
     with psycopg2.connect(pg_url) as connection, connection.cursor() as cursor:
         cursor.execute("SELECT version_num FROM alembic_version")
-        assert cursor.fetchall() == [("137_platform_admin_grants",)]
+        assert cursor.fetchall() == [("139_merge_admin_sources",)]
         cursor.execute("SELECT to_regclass('product_onboarding_sessions'), to_regclass('metering_reconciliation_events')")
         assert cursor.fetchone() == ("product_onboarding_sessions", "metering_reconciliation_events")
         cursor.execute("SELECT to_regclass('product_source_bindings')")
@@ -108,10 +108,10 @@ def test_parent_upgrade_and_refused_rollback_preserve_both_histories(pg_url, sta
     before_rollback = snapshot(METERING_TABLES + CATALOG_TABLES)
     refused = run_alembic(pg_url, "downgrade", "112_product_profile_foundation")
     assert refused.returncode != 0
-    assert "Retain adapter activation and group generation during rollback" in refused.stderr
+    assert "Retain Product source receipts through rollback and admission drain" in refused.stderr
     with psycopg2.connect(pg_url) as connection, connection.cursor() as cursor:
         cursor.execute("SELECT version_num FROM alembic_version")
-        assert cursor.fetchall() == [("137_platform_admin_grants",)]
+        assert cursor.fetchall() == [("139_merge_admin_sources",)]
     assert snapshot(METERING_TABLES + CATALOG_TABLES) == before_rollback
     upgrade(pg_url, "head")
     assert snapshot(METERING_TABLES + CATALOG_TABLES) == before_rollback

@@ -28,7 +28,7 @@ from src.products.configuration import Financials, ProjectConfiguration
 from src.products.models import Product, ProductChange, ProductOperation, ProductProjectBinding, Project
 from src.shared.config import get_settings
 from src.shared.database import get_db
-from src.shared.identity.product_scope import owner_scope, product_member
+from src.shared.identity.product_scope import owner_scope, product_member, service_product_scope
 from src.shared.models.base import new_uuid, utcnow
 from src.shared.models.organization import Team
 from src.shared.schemas.auth import TokenContext
@@ -200,13 +200,14 @@ async def projected_profile(
     project: Project,
     snapshot: dict | None = None,
     now: datetime | None = None,
+    service_grant=None,
 ) -> dict:
     from src.products.source_routes import source_overlay
 
     observed_now = now or utcnow()
     result = json.loads(json.dumps(snapshot if snapshot is not None else profile(product, project)))
     result["peer_availability"] = peer_availability()
-    projected, evidence = await source_overlay(db, actor, project, snapshot=result, now=observed_now)
+    projected, evidence = await source_overlay(db, actor, project, snapshot=result, now=observed_now, service_grant=service_grant)
     result["configuration"] = projected.configuration
     result["provenance"] = projected.provenance
     result["progress"] = profile_progress(product, projected, now=observed_now, source_evidence=evidence)
@@ -522,11 +523,19 @@ async def update_product(
     return await projected_profile(db, actor, product, project, result)
 
 
-async def scoped_product(db: AsyncSession, actor: TokenContext, product_id: str, project_id: str):
-    try:
-        member = await current_owner(db, actor)
-    except HTTPException:
-        raise HTTPException(404, detail={"code": "not_found"}) from None
+async def scoped_product(db: AsyncSession, actor: TokenContext, product_id: str, project_id: str, delegation_id: str | None = None):
+    if actor.account_type == "service":
+        grant = await service_product_scope(db, actor, delegation_id, product_id, project_id, "product:read")
+        if grant is None:
+            raise HTTPException(404, detail={"code": "not_found"})
+        member = grant
+        scope = Product.tenant_id == grant.tenant_id
+    else:
+        try:
+            member = await current_owner(db, actor)
+        except HTTPException:
+            raise HTTPException(404, detail={"code": "not_found"}) from None
+        scope = owner_scope(member, actor.org_id)
     result = await db.execute(
         select(Product, Project)
         .join(
@@ -536,7 +545,7 @@ async def scoped_product(db: AsyncSession, actor: TokenContext, product_id: str,
             & (ProductProjectBinding.valid_to.is_(None)),
         )
         .join(Project, (Project.tenant_id == ProductProjectBinding.tenant_id) & (Project.id == ProductProjectBinding.project_id))
-        .where(owner_scope(member, actor.org_id), Product.id == product_id, Project.id == project_id)
+        .where(scope, Product.id == product_id, Project.id == project_id)
     )
     pair = result.first()
     if pair is None:
@@ -835,13 +844,16 @@ async def list_changes(
     limit: int = Query(50, ge=1, le=100),
     db: AsyncSession = Depends(get_db),
     actor: TokenContext = Depends(get_current_user),
+    x_l5_delegation_id: str | None = Header(default=None),
 ):
     try:
-        member, product, _ = await scoped_product(db, actor, product_id, project_id)
+        member, product, _ = await scoped_product(db, actor, product_id, project_id, x_l5_delegation_id)
     except HTTPException as error:
-        if error.status_code != 404:
+        if actor.account_type == "service" or error.status_code != 404:
             raise
         member, product, _ = await binding_owner(db, actor, product_id, project_id)
+    if actor.account_type == "service":
+        actor = actor.model_copy(update={"org_id": product.tenant_id})
     secret = get_settings().token_secret_key
     if not secret:
         raise HTTPException(503, detail={"code": "dependency_unavailable"})
@@ -911,7 +923,9 @@ async def list_changes(
                 "source_revisions": [
                     reference
                     for reference in change.source_revisions
-                    if isinstance(reference, dict) and authorized_profile_ref(reference, actor.org_id, project_id)
+                    if isinstance(reference, dict)
+                    and authorized_profile_ref(reference, actor.org_id, project_id)
+                    and (actor.account_type != "service" or reference in member.sources)
                 ],
                 "relationship_versions": [
                     version
@@ -919,8 +933,14 @@ async def list_changes(
                     if isinstance(version, dict)
                     and authorized_profile_ref(version.get("from_ref", {}), actor.org_id, project_id)
                     and authorized_profile_ref(version.get("to_ref", {}), actor.org_id, project_id)
+                    and (
+                        actor.account_type != "service"
+                        or all(version[ref].get("record_type") in {"product", "project"} for ref in ("from_ref", "to_ref"))
+                    )
                     and all(
-                        isinstance(reference, dict) and authorized_profile_ref(reference, actor.org_id, project_id)
+                        isinstance(reference, dict)
+                        and authorized_profile_ref(reference, actor.org_id, project_id)
+                        and (actor.account_type != "service" or reference.get("record_type") in {"product", "project"})
                         for reference in version.get("source_refs", [])
                     )
                 ],
@@ -939,13 +959,16 @@ async def get_revision(
     response: Response,
     db: AsyncSession = Depends(get_db),
     actor: TokenContext = Depends(get_current_user),
+    x_l5_delegation_id: str | None = Header(default=None),
 ):
     try:
-        _, product, project = await scoped_product(db, actor, product_id, project_id)
+        member, product, project = await scoped_product(db, actor, product_id, project_id, x_l5_delegation_id)
     except HTTPException as error:
-        if error.status_code != 404:
+        if actor.account_type == "service" or error.status_code != 404:
             raise
         _, product, project = await binding_owner(db, actor, product_id, project_id)
+    if actor.account_type == "service":
+        actor = actor.model_copy(update={"org_id": product.tenant_id})
     change = await db.scalar(
         select(ProductChange).where(
             ProductChange.tenant_id == actor.org_id,
@@ -995,10 +1018,21 @@ async def get_revision(
             "configuration": {},
             "provenance": [],
         }
-    from src.products.source_routes import permitted_source_refs
+    from src.products.source_routes import permitted_source_refs, service_visible_bindings
 
-    snapshot = await projected_profile(db, actor, product, project, snapshot=snapshot)
-    if has_unverified_source(snapshot, actor.org_id, project_id, await permitted_source_refs(db, actor, project_id)):
+    snapshot = await projected_profile(
+        db,
+        actor,
+        product,
+        project,
+        snapshot=snapshot,
+        service_grant=member if actor.account_type == "service" else None,
+    )
+    if actor.account_type == "service":
+        permitted = {(binding.installation_id or binding.credential_id, binding.native_id) for binding in await service_visible_bindings(db, member)}
+    else:
+        permitted = await permitted_source_refs(db, actor, project_id)
+    if has_unverified_source(snapshot, actor.org_id, project_id, permitted):
         raise HTTPException(404, detail={"code": "not_found"})
     snapshot["context_status"] = "unavailable"
     response.headers["Profile-Revision"] = str(revision)
@@ -1023,28 +1057,23 @@ async def request_product_peer(
 
 @router.get("/{product_id}/projects/{project_id}", operation_id="getProfile")
 async def get_profile(
-    product_id: str, project_id: str, response: Response, db: AsyncSession = Depends(get_db), actor: TokenContext = Depends(get_current_user)
+    product_id: str,
+    project_id: str,
+    response: Response,
+    db: AsyncSession = Depends(get_db),
+    actor: TokenContext = Depends(get_current_user),
+    x_l5_delegation_id: str | None = Header(default=None),
 ):
-    try:
-        member = await current_owner(db, actor)
-    except HTTPException:
-        raise HTTPException(404, detail={"code": "not_found"}) from None
-    row = await db.execute(
-        select(Product, Project)
-        .join(
-            ProductProjectBinding,
-            (ProductProjectBinding.tenant_id == Product.tenant_id)
-            & (ProductProjectBinding.product_id == Product.id)
-            & (ProductProjectBinding.valid_to.is_(None)),
-        )
-        .join(Project, (Project.tenant_id == ProductProjectBinding.tenant_id) & (Project.id == ProductProjectBinding.project_id))
-        .where(owner_scope(member, actor.org_id), Product.id == product_id, Project.id == project_id)
+    member, product, project = await scoped_product(db, actor, product_id, project_id, x_l5_delegation_id)
+    effective_actor = actor.model_copy(update={"org_id": product.tenant_id}) if actor.account_type == "service" else actor
+    result = await projected_profile(
+        db,
+        effective_actor,
+        product,
+        project,
+        service_grant=member if actor.account_type == "service" else None,
     )
-    found = row.first()
-    if found is None:
-        raise HTTPException(404, detail={"code": "not_found"})
-    result = await projected_profile(db, actor, found[0], found[1])
-    response.headers["Profile-Revision"] = str(found[0].revision)
+    response.headers["Profile-Revision"] = str(product.revision)
     response.headers["Cache-Control"] = "no-store"
     return result
 
@@ -1399,11 +1428,17 @@ async def list_project_bindings(
     response: Response,
     db: AsyncSession = Depends(get_db),
     actor: TokenContext = Depends(get_current_user),
+    x_l5_delegation_id: str | None = Header(default=None),
 ):
     try:
-        await scoped_product(db, actor, product_id, project_id)
+        _, product, _ = await scoped_product(db, actor, product_id, project_id, x_l5_delegation_id)
     except HTTPException:
+        if actor.account_type == "service":
+            raise
         await binding_owner(db, actor, product_id, project_id)
+    else:
+        if actor.account_type == "service":
+            actor = actor.model_copy(update={"org_id": product.tenant_id})
     history = (
         await db.scalars(
             select(ProductChange)

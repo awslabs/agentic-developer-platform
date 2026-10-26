@@ -235,3 +235,26 @@ class ProductChange(Base):
     source_revisions: Mapped[list] = mapped_column(ProfileJSON, nullable=False, default=list)
     relationship_versions: Mapped[list] = mapped_column(ProfileJSON, nullable=False, default=list)
     recorded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+
+
+class ProductSourceSnapshot(Base):
+    __tablename__ = "product_source_snapshots"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "delegation_id", "idempotency_key"),
+        Index("ix_product_source_snapshots_expiry", "expires_at"),
+        Index("ix_product_source_snapshots_scope", "tenant_id", "product_id", "project_id"),
+    )
+
+    tenant_id: Mapped[str] = mapped_column(String(255), primary_key=True)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
+    product_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    project_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    delegation_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    delegation_revision: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    source_ref: Mapped[dict] = mapped_column(ProfileJSON, nullable=False)
+    receipt: Mapped[dict] = mapped_column(ProfileJSON, nullable=False)
+    idempotency_key: Mapped[str] = mapped_column(String(255), nullable=False)
+    request_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    retain_until: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)

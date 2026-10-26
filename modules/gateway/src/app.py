@@ -50,6 +50,10 @@ UNIT_MODULES = [
     "src.internal.vault_evidence_routes",
     "src.internal.controller_execution_routes",
     "src.internal.assume_role_routes",  # Issue #481: aws_role STS assume delivery path
+    "src.internal.l5_product_routes",
+    "src.internal.l5_snapshot_routes",
+    "src.products.source_snapshot_routes",
+    "src.internal.l5_credential_routes",
     "src.internal.task_credentials",  # Existing customer trust principal, restricted task session
     "src.internal.provenance_routes",  # Issue #785: action provenance write endpoint
     "src.internal.status_callback_routes",  # Issue #2049: ingestion worker status callback

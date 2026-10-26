@@ -61,6 +61,9 @@ INTERNAL_ROUTE_MODULES = (
     "src.internal.controller_execution_routes",
     "src.internal.domain_operation_routes",
     "src.internal.domain_operation_binding_proof_routes",
+    "src.internal.l5_credential_routes",
+    "src.internal.l5_product_routes",
+    "src.internal.l5_snapshot_routes",
 )
 
 # The full internal-plane surface as of this change, as (path, method) pairs.
@@ -85,6 +88,14 @@ EXPECTED_INTERNAL_ROUTES = {
     ("/internal/v1/credential-raw-read", "POST"),
     ("/internal/v1/credential-assume-role", "POST"),
     ("/internal/v1/github-installation-token", "POST"),
+    ("/internal/v1/l5/credential-session", "POST"),
+    ("/internal/v1/products/{product_id}/projects/{project_id}", "GET"),
+    ("/internal/v1/products/{product_id}/projects/{project_id}/revisions/{revision}", "GET"),
+    ("/internal/v1/products/{product_id}/projects/{project_id}/changes", "GET"),
+    ("/internal/v1/products/{product_id}/projects/{project_id}/project-bindings", "GET"),
+    ("/internal/v1/products/{product_id}/projects/{project_id}/bindings", "GET"),
+    ("/internal/v1/products/{product_id}/projects/{project_id}/sources", "GET"),
+    ("/internal/v1/products/{product_id}/projects/{project_id}/source-snapshots/{snapshot_id}/read", "POST"),
     ("/internal/v1/provenance", "POST"),
     ("/internal/v1/knowledge-assets/status-callback", "POST"),
     ("/internal/v1/admin/tenant-config/{tenant}", "GET"),

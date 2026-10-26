@@ -22,7 +22,7 @@ from src.products.verification import observe_binding
 from src.products.verification_operations import _aware, operation_view, tombstone_binding
 from src.shared.database import get_db
 from src.shared.models.base import utcnow
-from src.shared.models.vault import ChannelTenantMap, UserCredential
+from src.shared.models.vault import ChannelTenantMap, CredentialServiceDelegation, UserCredential
 from src.shared.schemas.auth import TokenContext
 from src.shared.services.secrets_manager import SecretsManagerHelper
 
@@ -67,6 +67,8 @@ class BindingInput(BaseModel):
 
 
 async def connection_access(db: AsyncSession, actor: TokenContext, binding: ProductSourceBinding, *, lock=False):
+    if actor.account_type != "human":
+        return None
     actor = await connection_actor(db, actor)
     if actor is None:
         return None
@@ -154,17 +156,35 @@ _SOURCE_CHECKS = {
 }
 
 
-def _redact_refs(value, restricted: set[tuple[str, str]]):
+def _redact_refs(value, restricted: set[tuple[str, str]], allowed_sources=None, profile_scope=None):
     if isinstance(value, list):
-        return [safe for item in value if (safe := _redact_refs(item, restricted)) is not None]
+        return [safe for item in value if (safe := _redact_refs(item, restricted, allowed_sources, profile_scope)) is not None]
     if isinstance(value, dict):
-        if (value.get("source_connection_id"), value.get("record_id")) in restricted:
+        source_fields = {"tenant_id", "project_id", "source_connection_id", "record_type", "record_id", "record_revision"}
+        if allowed_sources is not None and source_fields <= value.keys():
+            profile_ref = (
+                value["source_connection_id"] == "adp.profile"
+                and (value["tenant_id"], value["project_id"]) == profile_scope[:2]
+                and (value["record_type"] != "product" or value["record_id"] == profile_scope[2])
+                and (value["record_type"] != "project" or value["record_id"] == profile_scope[1])
+            )
+            if not profile_ref and value not in allowed_sources:
+                return None
+        if (value.get("source_connection_id"), value.get("record_id")) in restricted and (allowed_sources is None or value not in allowed_sources):
             return None
-        return {key: _redact_refs(item, restricted) for key, item in value.items()}
+        return {key: _redact_refs(item, restricted, allowed_sources, profile_scope) for key, item in value.items()}
     return value
 
 
-async def source_overlay(db: AsyncSession, actor: TokenContext, project: Project, *, snapshot: dict | None = None, now: datetime | None = None):
+async def source_overlay(
+    db: AsyncSession,
+    actor: TokenContext,
+    project: Project,
+    *,
+    snapshot: dict | None = None,
+    now: datetime | None = None,
+    service_grant: CredentialServiceDelegation | None = None,
+):
     """Apply live source authorization to current and frozen profile projections."""
     rows = (
         await db.scalars(
@@ -174,6 +194,12 @@ async def source_overlay(db: AsyncSession, actor: TokenContext, project: Project
             )
         )
     ).all()
+    service_bindings = await service_visible_bindings(db, service_grant) if actor.account_type == "service" and service_grant is not None else []
+    visible_service_bindings = {binding.id for binding in service_bindings}
+    allowed_sources = [allowed_source_ref(service_grant, binding) for binding in service_bindings] if actor.account_type == "service" else None
+    profile_scope = (
+        (actor.org_id, project.id, service_grant.product_id if service_grant is not None else None) if actor.account_type == "service" else None
+    )
     evidence = {}
     restricted = set()
     authorized = set()
@@ -182,9 +208,14 @@ async def source_overlay(db: AsyncSession, actor: TokenContext, project: Project
         if binding.unlinked_at is not None:
             restricted.add(source_ref)
             continue
-        view = binding_view(binding, await connection_access(db, actor, binding) is not None, now)
+        accessible = (
+            binding.id in visible_service_bindings if actor.account_type == "service" else await connection_access(db, actor, binding) is not None
+        )
+        view = binding_view(binding, accessible, now)
         if view["status"] == "restricted":
             restricted.add(source_ref)
+            if actor.account_type == "service":
+                continue
         else:
             authorized.add(source_ref)
         check = _SOURCE_CHECKS.get(binding.kind)
@@ -195,8 +226,8 @@ async def source_overlay(db: AsyncSession, actor: TokenContext, project: Project
             evidence[check] = status
     restricted.difference_update(authorized)
     source = snapshot or {"configuration": project.configuration, "provenance": project.provenance}
-    configuration = _redact_refs(source.get("configuration") or {}, restricted)
-    provenance = [item for item in source.get("provenance") or [] if _redact_refs(item, restricted) == item]
+    configuration = _redact_refs(source.get("configuration") or {}, restricted, allowed_sources, profile_scope)
+    provenance = [item for item in source.get("provenance") or [] if _redact_refs(item, restricted, allowed_sources, profile_scope) == item]
     projected = Project(
         tenant_id=project.tenant_id,
         id=project.id,
@@ -373,6 +404,106 @@ async def list_sources(
     }
 
 
+def allowed_source_ref(grant: CredentialServiceDelegation, binding: ProductSourceBinding) -> dict | None:
+    revision = (binding.observed or {}).get("source_revision") or (binding.desired or {}).get("source_revision")
+    required_fields = {"tenant_id", "project_id", "source_connection_id", "record_type", "record_id", "record_revision"}
+    for ref in grant.sources:
+        if (
+            isinstance(ref, dict)
+            and set(ref) == required_fields
+            and ref.get("tenant_id") == grant.tenant_id
+            and ref.get("project_id") == grant.project_id
+            and ref.get("source_connection_id") == (binding.installation_id or binding.credential_id)
+            and ref.get("record_type") == binding.kind
+            and ref.get("record_id") == binding.native_id
+            and revision is not None
+            and ref.get("record_revision") == revision
+        ):
+            return ref
+    return None
+
+
+async def service_visible_bindings(db: AsyncSession, grant: CredentialServiceDelegation) -> list[ProductSourceBinding]:
+    if "source:read" not in grant.operations or not grant.sources:
+        return []
+    rows = (
+        await db.scalars(
+            select(ProductSourceBinding).where(
+                ProductSourceBinding.tenant_id == grant.tenant_id,
+                ProductSourceBinding.project_id == grant.project_id,
+                ProductSourceBinding.unlinked_at.is_(None),
+                ProductSourceBinding.status != "revoked",
+            )
+        )
+    ).all()
+    allowed = []
+    for binding in rows:
+        binding = await db.scalar(
+            select(ProductSourceBinding)
+            .where(
+                ProductSourceBinding.tenant_id == grant.tenant_id,
+                ProductSourceBinding.id == binding.id,
+                ProductSourceBinding.unlinked_at.is_(None),
+                ProductSourceBinding.status != "revoked",
+            )
+            .execution_options(populate_existing=True)
+        )
+        if binding is None or allowed_source_ref(grant, binding) is None:
+            continue
+        if binding.credential_id is not None:
+            if binding.credential_id != grant.credential_id:
+                continue
+            credential = await db.scalar(
+                select(UserCredential).where(UserCredential.id == binding.credential_id).execution_options(populate_existing=True)
+            )
+            if credential is None or credential.org_id != grant.tenant_id or (credential.provider or credential.service) != binding.provider:
+                continue
+            if credential.expires_at is not None:
+                expiry = credential.expires_at.replace(tzinfo=UTC) if credential.expires_at.tzinfo is None else credential.expires_at
+                if expiry <= utcnow():
+                    continue
+        else:
+            mapping = await db.scalar(
+                select(ChannelTenantMap).where(ChannelTenantMap.id == binding.installation_id).execution_options(populate_existing=True)
+            )
+            if (
+                mapping is None
+                or mapping.org_id != grant.tenant_id
+                or mapping.provider != binding.provider
+                or mapping.ownership_disputed
+                or not mapping.installation_id
+            ):
+                continue
+            try:
+                await assert_installation_owned_by(grant.tenant_id, int(mapping.installation_id), db=db)
+            except (InstallationOwnershipError, ValueError):
+                continue
+        allowed.append(binding)
+    return allowed
+
+
+async def service_sources(db: AsyncSession, actor: TokenContext, product_id: str, project_id: str, delegation_id: str | None, response: Response):
+    grant, product, _ = await scoped_product(db, actor, product_id, project_id, delegation_id)
+    bindings = await service_visible_bindings(db, grant)
+    headers(response, product.revision)
+    return {
+        "items": [
+            {
+                "connection_ref": {
+                    "kind": "github_installation" if binding.installation_id else "credential",
+                    "id": binding.installation_id or binding.credential_id,
+                },
+                "provider": binding.provider,
+                "resources": [allowed_source_ref(grant, binding)],
+                "coverage": "partial",
+            }
+            for binding in bindings
+        ],
+        "next_cursor": None,
+        "coverage": "complete",
+    }
+
+
 @bindings_router.get("", operation_id="listBindings")
 async def list_bindings(
     product_id: str,
@@ -382,24 +513,29 @@ async def list_bindings(
     cursor: str | None = None,
     db: AsyncSession = Depends(get_db),
     actor: TokenContext = Depends(get_current_user),
+    x_l5_delegation_id: str | None = Header(default=None),
 ):
-    _, product, _ = await scoped_product(db, actor, product_id, project_id)
-    rows = (
-        await db.scalars(
-            select(ProductSourceBinding)
-            .where(
-                ProductSourceBinding.tenant_id == actor.org_id,
-                ProductSourceBinding.project_id == project_id,
-                ProductSourceBinding.id > (cursor or ""),
+    member, product, _ = await scoped_product(db, actor, product_id, project_id, x_l5_delegation_id)
+    if actor.account_type == "service":
+        rows = [binding for binding in await service_visible_bindings(db, member) if binding.id > (cursor or "")]
+        rows.sort(key=lambda binding: binding.id)
+    else:
+        rows = (
+            await db.scalars(
+                select(ProductSourceBinding)
+                .where(
+                    ProductSourceBinding.tenant_id == actor.org_id,
+                    ProductSourceBinding.project_id == project_id,
+                    ProductSourceBinding.id > (cursor or ""),
+                )
+                .order_by(ProductSourceBinding.id)
+                .limit(limit + 1)
             )
-            .order_by(ProductSourceBinding.id)
-            .limit(limit + 1)
-        )
-    ).all()
+        ).all()
     page = rows[:limit]
     headers(response, product.revision)
     return {
-        "items": [binding_view(row, await connection_access(db, actor, row) is not None) for row in page],
+        "items": [binding_view(row, actor.account_type == "service" or await connection_access(db, actor, row) is not None) for row in page],
         "next_cursor": page[-1].id if len(rows) > limit else None,
     }
 

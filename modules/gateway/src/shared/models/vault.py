@@ -401,6 +401,30 @@ class CredentialWorkspaceDelegation(Base, TenantMixin):
         return self.revoked_at is None
 
 
+class CredentialServiceDelegation(Base):
+    __tablename__ = "credential_service_delegations"
+    __table_args__ = (Index("ix_service_delegations_principal", "service_id", "tenant_id", "product_id", "project_id"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
+    tenant_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    credential_id: Mapped[str] = mapped_column(String(36), ForeignKey("user_credentials.id", ondelete="CASCADE"), nullable=False)
+    service_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    product_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    project_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    created_by: Mapped[str] = mapped_column(String(255), nullable=False)
+    operations: Mapped[list] = mapped_column(JSON, nullable=False)
+    sources: Mapped[list] = mapped_column(JSON, nullable=False)
+    capabilities: Mapped[list] = mapped_column(JSON, nullable=False)
+    visibility: Mapped[str] = mapped_column(String(32), nullable=False)
+    revision: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    operation_id: Mapped[str | None] = mapped_column(String(255))
+    attempt_id: Mapped[str | None] = mapped_column(String(255))
+    lease_fence: Mapped[int | None] = mapped_column(Integer)
+    binding_generation: Mapped[int | None] = mapped_column(Integer)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
 class CredentialValidationEvidence(Base, TenantMixin):
     """The provider-validation readings the Gateway itself holds for a credential.
 
