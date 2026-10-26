@@ -425,7 +425,13 @@ async def get_flow_cost(
     presence makes the aggregate `partial` (AC-21): the total is then a lower
     bound, because an unmeasured contribution is missing from it.
     """
-    measured = {cost.address: cost for cost in await get_cost_by_address(db, org_id=org_id, address_prefix=flow.slug)}
+    measured = await get_cost_by_address(db, org_id=org_id, address_prefix=flow.slug)
+    return roll_up_flow_cost(flow=flow, nodes=nodes, measured_costs=measured)
+
+
+def roll_up_flow_cost(*, flow: OrchestrationFlow, nodes: list[OrchestrationNode], measured_costs: list[NodeCost]) -> AggregateCost:
+    """Apply current node/unknown semantics to exact measured address totals."""
+    measured = {cost.address: cost for cost in measured_costs}
 
     node_costs: list[NodeCost] = []
     for node in nodes:

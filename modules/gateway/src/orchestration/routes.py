@@ -85,9 +85,9 @@ from src.orchestration.cost import (
     CostStatus,
     NodeCost,
     UnknownReason,
-    get_cost_by_address_prefixes,
     get_flow_cost,
 )
+from src.orchestration.cost_cache import SNAPSHOT_STARTED, get_display_costs, get_display_flow_cost
 from src.orchestration.dispatch_pass import (
     RoutingBlocker,
     issue_number_for_dispatch,
@@ -1183,7 +1183,7 @@ def _wave_summary(wave: WaveAggregate, metadata: dict | None = None) -> WaveSumm
 
 @asynccontextmanager
 async def _flow_read_snapshot(db: AsyncSession, *, separate_sqlite: bool = False):
-    """One PostgreSQL snapshot; SQLite fixtures retain their existing session."""
+    """Current structural snapshot; display-only measured costs may be cached."""
     if db.bind.dialect.name != "postgresql" and not separate_sqlite:
         yield db
         return
@@ -1192,6 +1192,10 @@ async def _flow_read_snapshot(db: AsyncSession, *, separate_sqlite: bool = False
             if connection.dialect.name == "postgresql":
                 await connection.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY"))
             async with AsyncSession(bind=connection, expire_on_commit=False) as read_db:
+                # Expiry includes the snapshot's age, not only the final ledger
+                # query duration. Publishing a slow read cannot extend freshness.
+                if connection.dialect.name == "postgresql":
+                    read_db.info[SNAPSHOT_STARTED] = time.monotonic()
                 yield read_db
 
 
@@ -1274,7 +1278,7 @@ async def _flow_summaries(db: AsyncSession, org_id: str, page) -> list[FlowSumma
     # a single statement over those prefixes. A per-flow cost call here would be the
     # N+1 the address-keyed cost model exists to avoid.
     slugs = [aggregate.flow.slug for aggregate in page.flows]
-    ledger = await get_cost_by_address_prefixes(db, org_id=org_id, address_prefixes=slugs)
+    ledger = await get_display_costs(db, org_id=org_id, address_prefixes=slugs)
 
     # Attribute each measured address back to its flow by its FIRST segment, which
     # is the flow slug. Summed per slug rather than per node: the card shows one
@@ -1789,7 +1793,7 @@ async def _flow_graph_core(*, db: AsyncSession, current_user: TokenContext, flow
 
     window_view = await execution_window_view(db, flow=flow, nodes=nodes, inputs=policy_inputs)
     display_metadata = await repo.display_metadata_for_flows(org_id=current_user.org_id, flow_ids=[flow.id])
-    aggregate = await get_flow_cost(db, org_id=current_user.org_id, flow=flow, nodes=nodes)
+    aggregate = await get_display_flow_cost(db, org_id=current_user.org_id, flow=flow, nodes=nodes)
     display_states = await repo.node_display_states(org_id=current_user.org_id, flow_id=flow.id)
     decisions = await repo.display_decisions(org_id=current_user.org_id, flow_id=flow.id, node_ids=[node.id for node in nodes])
     stalled_node_ids = _stalled_node_ids(decisions)

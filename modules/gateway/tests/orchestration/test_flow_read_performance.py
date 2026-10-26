@@ -363,7 +363,7 @@ async def test_postgres_snapshot_sets_read_only_isolation_before_projection(monk
     from src.orchestration import routes
 
     events = []
-    read_db = object()
+    read_db = SimpleNamespace(info={})
 
     @asynccontextmanager
     async def transaction():

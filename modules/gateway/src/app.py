@@ -475,6 +475,9 @@ async def lifespan(app: FastAPI):
             journal_client.close()
         if pool is not None:
             await pool.aclose()
+        from src.orchestration.cost_cache import close_display_cost_cache
+
+        await close_display_cost_cache()
         set_mantle_service(None)
 
     await app.state.ratelimit_service.close()
