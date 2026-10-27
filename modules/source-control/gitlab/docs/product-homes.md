@@ -34,6 +34,9 @@ plans, backups, and deployment receipts outside public source control.
    `reconciler_database_resource_arn`. The module creates secret containers and
    separate gateway/reconciler permissions. Its instance root volume is retained
    on termination. Review the saved plan before applying it.
+   If the VPC uses a private Secrets Manager endpoint, supply its security groups
+   through `secretsmanager_endpoint_security_group_ids`; bootstrap needs HTTPS
+   ingress from the GitLab instance to that endpoint.
 3. Run `scripts/provision-jwt-keys.py --environment ENV --region REGION` from an
    authorized operator environment with boto3 and cryptography installed. It
    preserves an existing signing key and publishes its public key to SSM.

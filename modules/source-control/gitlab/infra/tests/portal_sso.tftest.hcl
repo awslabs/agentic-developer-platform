@@ -51,6 +51,20 @@ variables {
 run "separate_reconciler_and_gateway_credentials" {
   command = apply
 
+  variables {
+    secretsmanager_endpoint_security_group_ids = ["sg-00000000000000001"]
+  }
+
+  assert {
+    condition = (
+      aws_security_group_rule.secretsmanager_endpoint_from_gitlab["sg-00000000000000001"].source_security_group_id == aws_security_group.instance.id &&
+      aws_security_group_rule.secretsmanager_endpoint_from_gitlab["sg-00000000000000001"].protocol == "tcp" &&
+      aws_security_group_rule.secretsmanager_endpoint_from_gitlab["sg-00000000000000001"].from_port == 443 &&
+      aws_security_group_rule.secretsmanager_endpoint_from_gitlab["sg-00000000000000001"].to_port == 443
+    )
+    error_message = "Private endpoint bootstrap access must admit only HTTPS from the GitLab instance security group."
+  }
+
   assert {
     condition = (
       jsondecode(aws_secretsmanager_secret_policy.gateway_signing_key[0].policy).Statement[0].Effect == "Deny" &&

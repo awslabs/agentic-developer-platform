@@ -167,3 +167,8 @@ variable "enable_cloudfront_vpc_origin_ingress" {
   description = "Allow HTTP:80 ingress on the GitLab ALB from the CloudFront-VPCOrigins-Service-SG. Enable only after a CloudFront VPC origin exists in the VPC (the service SG is created with the first VPC origin)."
   default     = false
 }
+variable "secretsmanager_endpoint_security_group_ids" {
+  description = "Security groups on private Secrets Manager endpoints that must admit HTTPS from GitLab for reconciler credential bootstrap."
+  type        = set(string)
+  default     = []
+}
