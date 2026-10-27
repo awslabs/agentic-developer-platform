@@ -95,6 +95,10 @@ _MARKERS: tuple[tuple[str, str], ...] = (
     # 85k of one owner's rows with no tool because only the Rust CLI spelling was known.
     ("codex-tui", CLIENT_TOOL_CODEX_CLI),
     ("codex_sdk_ts", CLIENT_TOOL_CODEX_CLI),
+    # `codex exec` reports its originator as the agent: `codex_exec/0.164.0 (Amazon Linux …)` (dev 2026-10-27,
+    # a Codex run on the Dev Box landed as kiro_crew).
+    ("codex_exec", CLIENT_TOOL_CODEX_CLI),
+    ("codex-exec", CLIENT_TOOL_CODEX_CLI),
     ("kirocrew", CLIENT_TOOL_KIRO_CREW),
     ("kiro-crew", CLIENT_TOOL_KIRO_CREW),
     ("kiro_crew", CLIENT_TOOL_KIRO_CREW),

@@ -12,6 +12,7 @@ usage writer persists: ``harness``, ``conversation_id``, ``origin`` and a short,
 from __future__ import annotations
 
 import contextvars
+import hashlib
 import json
 import re
 from dataclasses import dataclass
@@ -26,6 +27,10 @@ TITLE_CHARS = 120
 CONVERSATION_ID_CHARS = 128
 FORWARDED_USER_AGENT_HEADER = "x-adp-client-user-agent"
 CODEX_TURN_HEADER = "x-codex-turn-metadata"
+#: The Dev Box adapter forwards the Claude Code session it saw in `metadata.user_id` (it rebuilds the body for
+#: Bedrock, which has no `metadata`); honoured only on the host route, like the forwarded user agent.
+FORWARDED_SESSION_HEADER = "x-adp-client-session"
+DERIVED_PREFIX = "d:"
 
 _SESSION = re.compile(r"session_([0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})")
 _IDENTIFIER = re.compile(r"[A-Za-z0-9._:-]{8,128}")
@@ -139,6 +144,42 @@ def conversation_title(body: object) -> str | None:
     return title or None
 
 
+def forwarded_session_id(headers: object) -> str | None:
+    try:
+        value = headers.get(FORWARDED_SESSION_HEADER) if headers is not None else None  # type: ignore[union-attr]
+    except Exception:  # noqa: BLE001
+        return None
+    if isinstance(value, str):
+        match = _SESSION.search(value[:512]) or re.fullmatch(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", value.strip())
+        if match:
+            return (match.group(1) if match.lastindex else match.group(0)).lower()
+    return None
+
+
+def _system_head(body: dict) -> str:
+    system = body.get("system")
+    if isinstance(system, str):
+        return system[:200]
+    if isinstance(system, list):
+        return (_text_of(system) or "")[:200]
+    instructions = body.get("instructions")
+    return instructions[:200] if isinstance(instructions, str) else ""
+
+
+def derived_conversation_id(principal: str | None, harness: str | None, body: object, day: str | None) -> str | None:
+    """A stable id for harnesses that carry none on the wire (Claude Code in Bedrock mode sends no metadata).
+
+    One conversation re-sends its whole history on every turn, so its first user message and the head of
+    its system prompt are constant for its lifetime; the same prompt by the same person on another day is
+    another conversation. Marked with DERIVED_PREFIX so readers can tell it from a harness-issued id.
+    """
+    text = first_user_text(body)
+    if not text:
+        return None
+    seed = "|".join((principal or "", harness or "", day or "", _system_head(body) if isinstance(body, dict) else "", text[:4000]))
+    return DERIVED_PREFIX + hashlib.sha256(seed.encode("utf-8", "replace")).hexdigest()[:32]
+
+
 def identify(
     *,
     user_agent: str | None,
@@ -146,6 +187,8 @@ def identify(
     dev_box: bool,
     headers: object,
     body_bytes: bytes | None,
+    principal: str | None = None,
+    day: str | None = None,
 ) -> ConversationIdentity:
     """Derive the identity for one request. Total: any malformed input yields None fields."""
     try:
@@ -161,8 +204,12 @@ def identify(
             except ValueError:
                 body = None
         conversation_id = claude_code_session_id(body.get("metadata")) if isinstance(body, dict) else None
+        if conversation_id is None and dev_box:
+            conversation_id = forwarded_session_id(headers)
         if conversation_id is None:
             conversation_id = codex_thread_id(headers, body)
+        if conversation_id is None:
+            conversation_id = derived_conversation_id(principal, harness, body, day)
         if conversation_id is not None:
             conversation_id = conversation_id[:CONVERSATION_ID_CHARS]
         return ConversationIdentity(harness=harness, conversation_id=conversation_id, origin=origin, title=conversation_title(body))

@@ -255,8 +255,10 @@ export const MODEL_ID_PATTERN = /^[A-Za-z0-9_.:-]{1,256}$/;
  * inside this store with the client's User-Agent; every host call made while serving it carries that
  * value as `x-adp-client-user-agent`, which the gateway trusts only on the host route.
  */
-export const hostCallClient = new AsyncLocalStorage<{ userAgent?: string }>();
+export const hostCallClient = new AsyncLocalStorage<{ userAgent?: string; session?: string }>();
 export const CLIENT_USER_AGENT_HEADER = 'x-adp-client-user-agent';
+/** Claude Code's `metadata.user_id` (…`_session_<uuid>`): the adapter rebuilds the body for Bedrock, which has no `metadata`. */
+export const CLIENT_SESSION_HEADER = 'x-adp-client-session';
 
 /** Header-safe: printable ASCII only, bounded; undefined when nothing usable remains. */
 export function clientUserAgentHeader(userAgent: string | string[] | undefined): string | undefined {
@@ -331,6 +333,7 @@ async function beginHostModelCall(options: CrewHostRouteOptions, body: unknown, 
     headers: { host: url.hostname, 'content-type': 'application/json', 'x-agent-runid': options.runId,
       'x-adp-crew-model-token': modelToken,
       ...(hostCallClient.getStore()?.userAgent ? { [CLIENT_USER_AGENT_HEADER]: hostCallClient.getStore()!.userAgent! } : {}),
+      ...(hostCallClient.getStore()?.session ? { [CLIENT_SESSION_HEADER]: hostCallClient.getStore()!.session! } : {}),
       ...extraHeaders },
   });
   if (options.currentRun() !== options.runId) throw new Error('Crew host run was fenced');

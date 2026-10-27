@@ -40,15 +40,17 @@ describe('signed Crew host model forwarding', () => {
   });
 
   it('names the harness behind the call with x-adp-client-user-agent only while serving its request (#9024)', async () => {
-    await hostCallClient.run({ userAgent: 'claude-cli/2.1.296 (external, cli)' }, () => invokeCrewHostModel(options(), body));
+    await hostCallClient.run({ userAgent: 'claude-cli/2.1.296 (external, cli)', session: 'user_x_account_y_session_22222222-2222-4222-8222-222222222222' }, () => invokeCrewHostModel(options(), body));
     expect(await sentCalls(send, 4)).toBe(4);
     const headers = send.mock.calls[2][1]?.headers as Record<string, string>;
     expect(headers['x-adp-client-user-agent']).toBe('claude-cli/2.1.296 (external, cli)');
     expect(headers.authorization).toContain('x-adp-client-user-agent');
+    expect(headers['x-adp-client-session']).toBe('user_x_account_y_session_22222222-2222-4222-8222-222222222222');
     send.mockClear();
     await invokeCrewHostModel(options(), body);
     expect(await sentCalls(send, 4)).toBe(4);
     expect((send.mock.calls[2][1]?.headers as Record<string, string>)['x-adp-client-user-agent']).toBeUndefined();
+    expect((send.mock.calls[2][1]?.headers as Record<string, string>)['x-adp-client-session']).toBeUndefined();
   });
 
   it('renews a token-backed busy heartbeat during a long model call', async () => {

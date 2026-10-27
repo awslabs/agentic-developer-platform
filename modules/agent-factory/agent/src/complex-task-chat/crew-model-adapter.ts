@@ -539,6 +539,9 @@ export async function startCrewModelAdapter(client: ChatDataClient, modelId: str
       if (!/^[A-Za-z0-9_.:-]{1,256}$/.test(requestedModel)) throw new Error('Unsupported Messages model');
       const { model: _model, stream, temperature: _temperature, system, messages,
         metadata: _metadata, thinking: _thinking, context_management: _management, output_config: _output, ...data } = parsed.data;
+      // #9024: the Bedrock body carries no `metadata`; the gateway learns the Claude Code session from a header instead.
+      const store = hostCallClient.getStore();
+      if (store && typeof _metadata?.user_id === 'string') store.session = clientUserAgentHeader(_metadata.user_id);
       const reminders = messages.filter(message => message.role === 'system');
       // A host forwards the system prompt and Claude Code's `system`-role reminders exactly as sent: the
       // trailing reminder carries the cache breakpoint that caches the whole history, and the gateway

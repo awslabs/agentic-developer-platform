@@ -12,6 +12,7 @@ import pytest
 
 from src.proxy.client_tool import CLIENT_TOOL_CLAUDE_CODE, CLIENT_TOOL_CODEX_CLI, CLIENT_TOOL_KIRO_CREW, normalize_client_tool
 from src.proxy.conversation_identity import (
+    DERIVED_PREFIX,
     ORIGIN_DEV_BOX,
     ORIGIN_DIRECT,
     ConversationIdentity,
@@ -19,6 +20,8 @@ from src.proxy.conversation_identity import (
     claude_code_session_id,
     codex_thread_id,
     conversation_title,
+    derived_conversation_id,
+    forwarded_session_id,
     identify,
 )
 from src.proxy.routes import set_conversation_identity
@@ -74,8 +77,68 @@ class TestParsers:
 
     def test_new_user_agents_are_recognised(self):
         assert normalize_client_tool("codex-tui/0.164.0 (Ubuntu 24.4.0; x86_64) tmux-256color") == CLIENT_TOOL_CODEX_CLI
+        assert (
+            normalize_client_tool("codex_exec/0.164.0 (Amazon Linux 2023.9.20251014; x86_64) unknown (codex_exec; 0.164.0)") == CLIENT_TOOL_CODEX_CLI
+        )
         assert normalize_client_tool("codex_sdk_ts/0.155.1 (Debian 13.0.0; x86_64) unknown (codex_exec; 0.155.1)") == CLIENT_TOOL_CODEX_CLI
         assert normalize_client_tool("kirocrew/0.8.0") == CLIENT_TOOL_KIRO_CREW
+
+
+class TestFallbacks:
+    def test_forwarded_session_header(self):
+        assert forwarded_session_id({"x-adp-client-session": CLAUDE_METADATA["user_id"]}) == SESSION
+        assert forwarded_session_id({"x-adp-client-session": SESSION}) == SESSION
+        assert forwarded_session_id({"x-adp-client-session": "garbage"}) is None and forwarded_session_id(None) is None
+
+    def test_derived_id_is_stable_for_one_conversation_and_distinct_across_people_prompts_and_days(self):
+        body = {
+            "system": "You are Claude Code",
+            "messages": [{"role": "user", "content": "fix the bug"}, {"role": "assistant", "content": "ok"}, {"role": "user", "content": "thanks"}],
+        }
+        first = derived_conversation_id("u1", CLIENT_TOOL_CLAUDE_CODE, body, "2026-10-27")
+        assert first and first.startswith(DERIVED_PREFIX)
+        longer = {**body, "messages": body["messages"] + [{"role": "assistant", "content": "done"}]}
+        assert derived_conversation_id("u1", CLIENT_TOOL_CLAUDE_CODE, longer, "2026-10-27") == first, "later turns re-send the same first message"
+        assert derived_conversation_id("u2", CLIENT_TOOL_CLAUDE_CODE, body, "2026-10-27") != first
+        assert derived_conversation_id("u1", CLIENT_TOOL_CLAUDE_CODE, body, "2026-10-28") != first
+        assert (
+            derived_conversation_id("u1", CLIENT_TOOL_CLAUDE_CODE, {**body, "messages": [{"role": "user", "content": "other prompt"}]}, "2026-10-27")
+            != first
+        )
+        assert derived_conversation_id("u1", CLIENT_TOOL_CLAUDE_CODE, {"messages": []}, "2026-10-27") is None
+
+    def test_identify_prefers_metadata_then_forwarded_session_then_codex_then_derived(self):
+        body = b'{"system":"s","messages":[{"role":"user","content":"hello"}]}'
+        bedrock_mode = identify(
+            user_agent="claude-cli/2.1.296 (external, cli)",
+            forwarded_user_agent=None,
+            dev_box=False,
+            headers={},
+            body_bytes=body,
+            principal="u1",
+            day="2026-10-27",
+        )
+        assert bedrock_mode.conversation_id.startswith(DERIVED_PREFIX) and bedrock_mode.harness == CLIENT_TOOL_CLAUDE_CODE
+        on_box = identify(
+            user_agent="node",
+            forwarded_user_agent="claude-cli/2.1.296",
+            dev_box=True,
+            headers={"x-adp-client-session": CLAUDE_METADATA["user_id"]},
+            body_bytes=body,
+            principal="owner",
+            day="2026-10-27",
+        )
+        assert on_box.conversation_id == SESSION
+        spoofed = identify(
+            user_agent="claude-cli/2.1.296",
+            forwarded_user_agent=None,
+            dev_box=False,
+            headers={"x-adp-client-session": CLAUDE_METADATA["user_id"]},
+            body_bytes=body,
+            principal="u1",
+            day="2026-10-27",
+        )
+        assert spoofed.conversation_id.startswith(DERIVED_PREFIX), "the forwarded session is honoured only on the host route"
 
 
 class TestIdentify:
@@ -100,7 +163,10 @@ class TestIdentify:
             headers={},
             body_bytes=b'{"messages":[{"role":"user","content":"title please"}]}',
         )
-        assert result.harness == CLIENT_TOOL_KIRO_CREW and result.origin == ORIGIN_DEV_BOX and result.conversation_id is None
+        assert result.harness == CLIENT_TOOL_KIRO_CREW and result.origin == ORIGIN_DEV_BOX
+        assert result.conversation_id is not None and result.conversation_id.startswith(DERIVED_PREFIX), (
+            "Kiro's own calls carry no id; grouped by their first message"
+        )
 
     def test_malformed_and_oversize_bodies_never_raise(self):
         bad = identify(

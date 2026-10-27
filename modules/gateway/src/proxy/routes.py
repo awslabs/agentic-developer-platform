@@ -26,6 +26,8 @@ import logging
 import re
 import time
 from collections.abc import AsyncIterator
+from datetime import UTC as _UTC
+from datetime import datetime as _datetime
 from typing import Annotated
 
 from botocore.exceptions import ClientError
@@ -395,6 +397,8 @@ async def set_conversation_identity(
         dev_box=dev_box,
         headers=request.headers,
         body_bytes=body,
+        principal=getattr(context, "_crew_owner_user_id", None) or context.user_id,
+        day=_datetime.now(_UTC).date().isoformat(),
     )
     _current_conversation.set(conversation)
     return conversation
@@ -890,6 +894,8 @@ async def _authorized_host_target(context: TokenContext, agent_run_id: str | Non
     target = await get_target_resolver().resolve(owner, now=int(time.time()))
     if target.host_run_id != agent_run_id or target.host_instance_ref != context._dev_box_instance_id:
         raise HTTPException(403, "Host run is not authorized")
+    # #9024: the human behind this host call, for the cost record's conversation list.
+    context._crew_owner_user_id = owner.user_id
     return run_store, target
 
 
