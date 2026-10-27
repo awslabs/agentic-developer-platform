@@ -124,10 +124,6 @@ _use_admin_auth() {
 check_dependencies() {
     local missing_deps=()
 
-    if ! command -v aws &> /dev/null; then
-        missing_deps+=("aws-cli")
-    fi
-
     if ! command -v jq &> /dev/null; then
         missing_deps+=("jq")
     fi
@@ -139,13 +135,19 @@ check_dependencies() {
     fi
 }
 
+# Browser login and CLI-client refresh use the gateway. Only the legacy direct
+# Cognito and Identity Pool paths need a locally installed AWS CLI.
+require_aws_cli() {
+    if ! command -v aws &> /dev/null; then
+        print_error "AWS CLI is required for direct Cognito authentication and AWS credential exchange." >&2
+        return 1
+    fi
+}
+
 # Initialize configuration directory
 init_config() {
     mkdir -p "${CONFIG_DIR}"
     chmod 700 "${CONFIG_DIR}"
-
-    # Create AWS credentials directory if not exists
-    mkdir -p "$(dirname "${AWS_CREDENTIALS_FILE}")"
 }
 
 # Save configuration
@@ -527,6 +529,10 @@ refresh_tokens() {
         expires_in=$(echo "${body}" | jq -r '.expires_in // 3600')
         new_refresh_token=$(echo "${body}" | jq -r '.refresh_token // empty')
     else
+        if ! require_aws_cli; then
+            _release_refresh_lock
+            return 1
+        fi
         local auth_result rc=0
         if _use_admin_auth; then
             auth_result=$(aws cognito-idp admin-initiate-auth \
@@ -579,6 +585,7 @@ refresh_tokens() {
 
 # Exchange Cognito tokens for AWS credentials via Identity Pool
 exchange_for_aws_credentials() {
+    require_aws_cli || return 1
     load_config
 
     if ! load_tokens; then
@@ -707,6 +714,7 @@ cmd_login() {
         print_error "Gateway URL is required (--gateway-url)"
         exit 1
     fi
+    require_aws_cli || exit 1
 
     # Try to auto-discover Cognito settings from gateway if not provided
     if [ -z "${user_pool_id}" ] || [ -z "${client_id}" ] || [ -z "${identity_pool_id}" ]; then
@@ -821,6 +829,7 @@ cmd_import() {
         print_error "Gateway URL is required (--gateway-url)" >&2
         exit 1
     fi
+    require_aws_cli || exit 1
 
     # Read the refresh token from stdin when not passed as a flag.
     if [ -z "${refresh_token}" ]; then
@@ -1133,7 +1142,13 @@ cmd_status() {
 
     echo ""
 
-    # Check AWS credentials
+    # Gateway sessions do not use an Identity Pool or local AWS credentials.
+    if [ "${REFRESH_VIA:-}" = "gateway" ] || [ -z "${IDENTITY_POOL_ID:-}" ] || [ "${IDENTITY_POOL_ID:-}" = "null" ]; then
+        return 0
+    fi
+
+    # Check AWS credentials for a legacy Identity Pool session.
+    require_aws_cli || return 1
     if aws sts get-caller-identity --profile "${PROFILE_NAME}" &>/dev/null; then
         echo "AWS Credentials: Valid"
         local identity

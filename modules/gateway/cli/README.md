@@ -45,15 +45,18 @@ before starting a separate create with a different name.
 
 ### Prerequisites
 
-- `curl`, `jq`, `python3`
+- `curl`, `jq`, and Python 3.11 or newer available as `python3`. The installer
+  checks the Python version before downloading files or changing configuration.
 - `ps` (the `procps` package) — only for named deployments, and only on a slim
   Linux image that ships without it. It is already present on macOS and on any
   normal Linux install, and `/proc` is used in preference where available.
 - A Cognito user account (ask your platform admin) — GitHub sign-in counts
 - Claude Code (`npm install -g @anthropic-ai/claude-code`) or the Codex CLI
 
-The `aws` CLI is **not** required. Refresh is routed through the gateway, so
-ordinary users need no AWS credentials of their own.
+The `aws` CLI is not required for browser approval or native administrator login.
+The [refresh-token import fallback](#browser-approval-unavailable-advanced-import-fallback)
+used by native members requires AWS CLI. Ordinary users need no AWS credentials
+of their own.
 
 ### Start to finish
 
@@ -301,7 +304,8 @@ want the details, are debugging, or maintain a hand-installed setup.
 ### Step 1: Install the auth script
 
 ```bash
-cp cli/bg-cognito-auth.sh ~/bin/
+mkdir -p ~/bin
+cp cli/bg-cognito-auth.sh cli/adp_deployments.py ~/bin/
 chmod +x ~/bin/bg-cognito-auth.sh
 ```
 
@@ -330,8 +334,8 @@ your machine refreshes.
 Fallbacks:
 - **Cognito password account** (not created via GitHub sign-in): use `login`
   without `--web` — it prompts for username/password.
-- **Headless machine** (SSH, no browser): use `import` — see the next section.
-- `--no-browser` prints the approval URL instead of opening a browser.
+- **Headless machine** (SSH, no browser): add `--no-browser` to `login --web`
+  and approve the printed URL on your own computer using GitHub sign-in.
 
 ### Step 4: Launch Claude Code
 
@@ -341,17 +345,17 @@ claude
 
 That's it. Claude Code calls `bg-cognito-auth.sh token` automatically via `apiKeyHelper`, which returns a fresh Cognito JWT. The token auto-refreshes — you won't need to login again for 30 days.
 
-## Headless machine? Use `import` instead of `login --web`
+## Browser approval unavailable? Advanced `import` fallback
 
-`login --web` needs a browser on the same machine. On a box that has none (SSH
-target, container), seed the CLI from a browser session on another machine.
-This also remains the fallback while a deployment hasn't enabled web CLI login
-yet (`login --web` reports it). Note the pasted refresh token is the **SPA
-client's** (30-day, non-rotating) — prefer `login --web` wherever a browser
-exists:
+For SSH or containers, use `login --web --no-browser` and open the printed
+approval URL on your own computer. Token import is a compatibility fallback
+for native members and deployments without web CLI login. It requires AWS CLI and
+uses the browser session's refresh token; prefer browser approval when available:
 
-1. Sign in to the dashboard with GitHub.
-2. Open **Settings → Connect CLI**, click **Reveal token**, and copy the refresh token.
+1. Sign in to the dashboard with **Sign in with Email** for a native member, or
+   GitHub for a GitHub account.
+2. Open **CLI Setup**, expand **Browser approval unavailable? Advanced token
+   import fallback**, and use **Connect CLI → Reveal** to copy the refresh token.
 3. On your laptop:
 
 ```bash
@@ -404,22 +408,29 @@ works for about an hour, and then every request 401s until you restart Codex.
 freshly-refreshed token into every request, so you authenticate once and never
 touch tokens again — including across a session that runs for days.
 
-### Step 1: Install both files
+### Step 1: Install the helper files
 
 ```bash
-cp cli/bg-cognito-auth.sh cli/bg-gateway-proxy.py ~/bin/
+mkdir -p ~/bin
+cp cli/bg-cognito-auth.sh cli/bg-gateway-proxy.py cli/adp_deployments.py \
+  cli/adp_native_test.py cli/adp_common.py ~/bin/
 chmod +x ~/bin/bg-cognito-auth.sh
 ```
 
-`bg-gateway-proxy.py` must sit **next to** `bg-cognito-auth.sh` — `serve` looks
-for its sibling. It needs only stdlib `python3`, which macOS and Linux both ship.
+Keep all five files together: `serve` needs the proxy and deployment resolver,
+and the proxy imports the native transport and common Python helpers.
+The CLI uses the standard library of Python 3.11 or newer,
+available as `python3` on `PATH`.
 
 ### Step 2: Authenticate once
 
 ```bash
-~/bin/bg-cognito-auth.sh import --gateway-url https://<CLOUDFRONT_DOMAIN>/api
-# ...or `login` if you have a Cognito password
+~/bin/bg-cognito-auth.sh login --web --gateway-url https://<CLOUDFRONT_DOMAIN>/api
+# Over SSH, add --no-browser and approve the URL on your own computer.
 ```
+
+This approval flow is for GitHub accounts. Native platform administrators use
+the complete CLI package and `adp admin login`.
 
 ### Step 3: Configure Codex
 
@@ -550,7 +561,7 @@ material differs — Cognito JWTs here, SigV4 there.
 | Symptom | Cause | Fix |
 |---------|-------|-----|
 | `Not configured` | No `~/.bedrock-gateway/config.json` | Run `import` (GitHub login) or `login` first |
-| `Proxy script not found` | `bg-gateway-proxy.py` not beside `bg-cognito-auth.sh` | Copy both files to the same directory |
+| `Proxy script not found` or a Python helper import fails | The raw helper package is incomplete | Copy all five files from Step 1 to the same directory, or use the complete ADP installer |
 | `A gateway proxy is already running (pid N)` | A proxy from a previous session is live | `kill N`, then re-run `serve` |
 | `502 proxy_token_error` | Refresh token expired (30 days) or Cognito rejected it | `bg-cognito-auth.sh status`, then `import`/`login` again |
 | `403 proxy_unauthorized` | `ADP_GATEWAY_DUMMY` is unset, still the old `unused` placeholder, or from a previous proxy process | Use `adp codex`, or re-export it: `ADP_GATEWAY_DUMMY="$(jq -r .capability ~/.bedrock-gateway/proxy.json)"`. A stale `export ADP_GATEWAY_DUMMY=unused` in your `~/.zshrc` or `~/.bash_profile` is the usual cause |

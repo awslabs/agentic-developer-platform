@@ -46,8 +46,8 @@ export function ConnectCliPanel() {
       <CardTitle>Connect CLI</CardTitle>
       <div className="mt-4 space-y-4 text-sm text-gray-700 dark:text-gray-300">
         <p>
-          Run this on your machine. It prompts for the refresh token below with hidden input — paste
-          it at the prompt.
+          Install AWS CLI on your machine for this compatibility import, then run the command
+          below. It prompts for the refresh token with hidden input — paste it at the prompt.
         </p>
 
         <div>

@@ -60,11 +60,19 @@ export default function ClaudeSetup() {
             </h4>
             <p className="mt-1">
               Your stored refresh token is no longer valid, so the helper cannot mint a token.
-              Re-run{' '}
+              For GitHub accounts, re-run{' '}
               <code className="bg-gray-100 dark:bg-gray-700 px-1 rounded font-mono">
                 adp login
               </code>{' '}
-              and approve in the browser — one click, no token to copy. This applies to Claude
+              and approve in the browser (use{' '}
+              <code className="bg-gray-100 dark:bg-gray-700 px-1 rounded font-mono">
+                adp login --no-browser
+              </code>{' '}
+              over SSH). Native platform administrators use{' '}
+              <code className="bg-gray-100 dark:bg-gray-700 px-1 rounded font-mono">
+                adp admin login
+              </code>
+              . This applies to Claude
               Code, Codex, Hermes and Kimi Code — they share the same ADP login.
             </p>
           </div>
@@ -103,12 +111,34 @@ export default function ClaudeSetup() {
             </h4>
             <p className="mt-1">
               This deployment has not provisioned the CLI sign-in backend yet (an administrator
-              needs to apply the gateway infrastructure). Until then, use the headless fallback in
+              needs to apply the gateway infrastructure). Until then, use the advanced token fallback in
               the Sign in step:{' '}
               <code className="bg-gray-100 dark:bg-gray-700 px-1 rounded font-mono">
                 adp import
               </code>{' '}
               with a revealed refresh token.
+            </p>
+          </div>
+          <div>
+            <h4 className="font-semibold text-gray-900 dark:text-white">
+              Codex sandbox — Operation not permitted
+            </h4>
+            <p className="mt-1">
+              If Codex reports <code className="font-mono">bwrap: loopback</code> with
+              <code className="font-mono"> Operation not permitted</code>, follow the Linux
+              sandbox prerequisites in the Codex tab. Ubuntu 24.04 needs the distribution's
+              Bubblewrap package and supplied AppArmor profile. Then repeat a local coding task
+              with the sandbox enabled.
+            </p>
+          </div>
+          <div>
+            <h4 className="font-semibold text-gray-900 dark:text-white">
+              503 Service Unavailable — shared ADP tools
+            </h4>
+            <p className="mt-1">
+              If the registered adp-tools connection cannot list tools, ask a platform
+              administrator to check the Tools backend readiness for this deployment. Model
+              replies and local file or shell tools can work independently of shared ADP tools.
             </p>
           </div>
           <div>

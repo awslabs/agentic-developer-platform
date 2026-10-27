@@ -136,7 +136,7 @@ describe('SetupInstructions', () => {
     const parsed = JSON.parse(payload);
     expect(parsed).toEqual({
       env: { ANTHROPIC_BASE_URL: `${STUB_ORIGIN}/api` },
-      apiKeyHelper: '~/.adp/bin/adp token',
+      apiKeyHelper: SCRIPT_API_KEY_HELPER,
       apiKeyHelperTtlMs: 3300000,
       permissions: { allow: ['WebSearch', 'WebFetch'] },
       model: 'global.anthropic.claude-opus-4-6-v1',
@@ -228,10 +228,29 @@ describe('SetupInstructions', () => {
     expect(document.body.textContent ?? '').not.toContain(`base_url = "${STUB_ORIGIN}`);
   });
 
-  it('tells the user to verify via the Log Viewer', () => {
+  it('verifies local coding and bounded own request history without relying on the unfinished Log Viewer', () => {
     render(<SetupInstructions />);
+    const text = document.body.textContent ?? '';
 
-    expect(document.body.textContent ?? '').toContain('Log Viewer');
+    expect(text).toContain('read and edit a file and run the tests');
+    expect(text).toContain('timedelta(minutes=15)');
+    expect(text).toContain('adp usage requests --start "$usage_start" --end "$usage_end" --page-size 20 --max-pages 1 --json');
+    expect(text).toContain('A page can be incomplete');
+    expect(text).not.toContain('adp admin usage');
+    expect(text).not.toContain('Log Viewer');
+  });
+
+  it.each(['Claude Code', 'Codex'])('explains the shared tools prerequisite and separate verification for %s', async (tab) => {
+    render(<SetupInstructions />);
+    await userEvent.click(screen.getByRole('tab', { name: tab }));
+    const text = document.body.textContent ?? '';
+
+    expect(text).toContain('your administrator must enable the Tools backend');
+    expect(text).toContain('Setup registers the adp-tools connection automatically');
+    expect(text).toContain('model access and local file or shell tools work independently');
+    expect(text).toContain('Verify shared ADP tools separately:');
+    expect(text).toContain('without calling any of them');
+    expect(text).toContain('model reply does not confirm tool discovery');
   });
 
   // --- Structure: two self-contained tabs -------------------------------------
@@ -291,15 +310,60 @@ describe('SetupInstructions', () => {
     expect(document.body.textContent ?? '').toContain(loginCommand);
   });
 
-  it('keeps the paste-a-token panel only as the headless fallback', () => {
+  it.each(['Claude Code', 'Codex'])('uses browser approval over SSH on the %s tab', async (tab) => {
     render(<SetupInstructions />);
+    await userEvent.click(screen.getByRole('tab', { name: tab }));
+
+    const headlessCommand = screen.getByText('adp login --no-browser', { selector: 'pre' });
+    expect(headlessCommand.closest('details')).toBeNull();
+    expect(document.body.textContent ?? '').toContain('printed URL on your own computer');
+    expect(document.body.textContent ?? '').toContain('No inbound EC2 port or token paste is needed');
+
+    const fallback = screen.getByTestId('import-command').closest('details');
+    expect(fallback).not.toHaveAttribute('open');
+    expect(fallback?.querySelector('summary')?.textContent).toContain('Browser approval unavailable?');
+    expect(primarySnippets()).not.toContain('adp import');
+    expect(document.body.textContent ?? '').not.toContain('refresh-token-value');
+  });
+
+  it.each(['Claude Code', 'Codex'])('distinguishes GitHub, native admin and native member sign-in on %s', async (tab) => {
+    render(<SetupInstructions />);
+    await userEvent.click(screen.getByRole('tab', { name: tab }));
     const text = document.body.textContent ?? '';
 
-    // Present (inside the collapsed headless-machine details)…
-    expect(text).toContain('headless machine');
-    expect(text).toContain('import');
-    // …and never as an unconditional numbered step.
-    expect(screen.queryByRole('heading', { name: /^Connect the CLI$/ })).not.toBeInTheDocument();
+    expect(text).toContain('GitHub accounts:');
+    expect(text).toContain('Native platform administrators:');
+    expect(primarySnippets()).toContain('adp admin login');
+    expect(text).toContain('requires platform-administrator privileges');
+    expect(text).toContain('Native members:');
+    expect(text).toContain('Sign in with Email');
+    expect(text).toContain('expand the token import fallback below and use Connect CLI');
+    expect(text).toContain('This fallback requires AWS CLI on the machine running ADP');
+    expect(text).not.toContain('~/.adp/bin/bg-cognito-auth.sh login');
+  });
+
+  it.each([
+    ['Claude Code', '@anthropic-ai/claude-code'],
+    ['Codex', '@openai/codex'],
+  ])('prepares a fresh workstation before installing %s', async (tab, packageName) => {
+    render(<SetupInstructions />);
+    await userEvent.click(screen.getByRole('tab', { name: tab }));
+    const text = document.body.textContent ?? '';
+
+    expect(text).toContain('Python 3.11 or newer');
+    expect(text).toContain('Node.js 22 or newer with npm');
+    expect(screen.getByRole('link', { name: 'official Node.js download page' })).toHaveAttribute(
+      'href', 'https://nodejs.org/en/download'
+    );
+    expect(text).toContain('sudo apt-get install -y bash curl jq python3 ca-certificates xz-utils');
+    expect(text).toContain('https://nodejs.org/dist/latest-v22.x/SHASUMS256.txt');
+    expect(text).toContain('sha256sum -c -');
+    expect(text).not.toContain('apt-get install -y nodejs npm');
+    expect(text.indexOf('Node.js 22 or newer')).toBeLessThan(text.indexOf(`npm install -g ${packageName}`));
+    expect(primarySnippets()).toContain(
+      `npm config set prefix "$HOME/.local"\nexport PATH="$HOME/.local/bin:$PATH"\nnpm install -g ${packageName}`
+    );
+    expect(primarySnippets()).toContain('export PATH="$HOME/.adp/bin:$HOME/.local/bin:$PATH"\nadp version');
   });
 
   it('keeps each tab self-contained — no cross-tool prerequisites', async () => {
@@ -312,6 +376,24 @@ describe('SetupInstructions', () => {
     // Codex tab: no Claude Code install instruction.
     expect(document.body.textContent ?? '').not.toContain('@anthropic-ai/claude-code');
     expect(document.body.textContent ?? '').not.toContain('settings.json');
+  });
+
+  it('prepares the Linux sandbox only for Codex, before installing the client', async () => {
+    render(<SetupInstructions />);
+    expect(document.body.textContent ?? '').not.toContain('bubblewrap');
+    expect(document.body.textContent ?? '').not.toContain('apparmor_parser');
+
+    await openCodexTab();
+    const text = document.body.textContent ?? '';
+    expect(text).toContain('bubblewrap apparmor-profiles apparmor-utils');
+    expect(text).toContain('/usr/share/apparmor/extra-profiles/bwrap-userns-restrict');
+    expect(text).toContain('sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict');
+    expect(text.indexOf('bubblewrap apparmor-profiles')).toBeLessThan(text.indexOf('npm install -g @openai/codex'));
+    expect(text).toContain('model reply alone does not test the sandbox');
+    expect(text).not.toContain('apparmor_restrict_unprivileged_userns=0');
+    expect(screen.getByRole('link', { name: 'Codex sandboxing guide' })).toHaveAttribute(
+      'href', 'https://developers.openai.com/codex/concepts/sandboxing/'
+    );
   });
 
   it('never references content by page position (above/below)', async () => {
@@ -434,14 +516,16 @@ describe('SetupInstructions', () => {
     expect(text).toContain(`sh install.sh --gateway-url ${STUB_ORIGIN}/api`);
   });
 
-  it('does not require the aws CLI', async () => {
+  it('does not require the AWS CLI in the primary setup flow', async () => {
     // Gateway users hold no AWS credentials — gateway-routed refresh (#4846) is
     // what makes that true, and the old prerequisite list was simply wrong.
     render(<SetupInstructions />);
-    expect(document.body.textContent ?? '').not.toContain('aws');
-
-    await openCodexTab();
-    expect(document.body.textContent ?? '').not.toContain('aws');
+    for (const tab of ['Claude Code', 'Codex']) {
+      await userEvent.click(screen.getByRole('tab', { name: tab }));
+      const prerequisites = screen.getByRole('heading', { name: /Prerequisites/ }).parentElement;
+      expect(prerequisites?.querySelector('ul')?.textContent?.toLowerCase()).not.toContain('aws');
+      expect(primarySnippets()).not.toMatch(/\baws\b/i);
+    }
   });
 
   it('keeps the raw-script flow available per tab', async () => {
@@ -454,6 +538,11 @@ describe('SetupInstructions', () => {
     await openCodexTab();
     expect(document.body.textContent ?? '').toContain('Prefer to run the scripts yourself');
     expect(document.body.textContent ?? '').toContain('bg-gateway-proxy.py');
+    for (const file of ['adp_deployments.py', 'adp_native_test.py', 'adp_common.py']) {
+      expect(document.body.textContent ?? '').toContain(`curl -fsSL ${STUB_ORIGIN}/api/cli/${file} -o ~/bin/${file}`);
+      expect(screen.getByRole('heading', { name: file })).toBeInTheDocument();
+    }
+    expect(document.body.textContent ?? '').toContain('serve --port 9191');
   });
 
   it('uses adp for the token helper and the proxy in the primary flow', async () => {
@@ -637,13 +726,12 @@ describe('settings builders', () => {
 });
 
 describe('buildCodexConfigToml', () => {
-  it('matches the config documented in cli/README.md', () => {
+  it('shows the managed provider block without choosing a model', () => {
     expect(buildCodexConfigToml()).toBe(
-      `model = "openai.gpt-5.6-sol"
-model_provider = "adp-gateway"
+      `model_provider = "adp-gateway"
 
 [model_providers.adp-gateway]
-name = "ADP Gateway (local auth proxy)"
+name = "adp-gateway"
 base_url = "http://127.0.0.1:9191/openai/v1"
 wire_api = "responses"
 env_key = "ADP_GATEWAY_DUMMY"`

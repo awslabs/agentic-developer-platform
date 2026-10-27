@@ -20,6 +20,7 @@ These drive the real shell scripts against a sandboxed HOME, like the
 """
 
 import json
+import os
 import shlex
 from pathlib import Path
 
@@ -104,6 +105,21 @@ class TestStatus:
 
 
 class TestCodexSetup:
+    @pytest.mark.parametrize("system", ["Linux", "Darwin"])
+    def test_next_steps_recommend_daemon_only_on_macos(self, run_adp, adp_home: Path, tmp_path: Path, system: str) -> None:
+        _write_session(adp_home)
+        tools = tmp_path / "platform-tools"
+        tools.mkdir()
+        uname = tools / "uname"
+        uname.write_text(f"#!/bin/sh\nprintf '%s\\n' '{system}'\n")
+        uname.chmod(0o755)
+
+        result = run_adp(["codex", "setup"], extra_env={"PATH": f"{tools}:{os.environ.get('PATH', '')}"})
+
+        assert result.returncode == 0, result.stderr
+        assert "\n  adp codex\n" in result.stdout
+        assert ("adp daemon install" in result.stdout) is (system == "Darwin")
+
     def test_refuses_without_a_session_and_writes_nothing(self, run_adp, adp_home: Path) -> None:
         result = run_adp(["codex", "setup"])
 

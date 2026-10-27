@@ -19,10 +19,10 @@
  *    numbers its steps 1..N. Shared content is shared at the component level,
  *    so the tabs cannot drift apart.
  *
- * 3. **Sign-in is one browser approval — no credential ever passes through a
- *    human.** `adp login` opens the browser, the user clicks Approve, done. One
- *    login serves every tool, because they share one token store; the pasted-
- *    token panel remains only as a collapsed fallback for headless machines.
+ * 3. **Sign-in matches the account.** GitHub users approve `adp login` in a
+ *    browser (including on a separate computer for SSH). Native platform admins
+ *    use `adp admin login`. Native members use the browser's Email login and
+ *    import its refresh token. One login serves every tool.
  *
  * Invariants worth preserving on edit:
  * - The base URL is resolved at runtime from the real origin. Never a placeholder.
@@ -100,11 +100,10 @@ export const CODEX_PROXY_PORT = 9191;
  * hour (Issue #4156). `adp codex setup` writes this same block.
  */
 export function buildCodexConfigToml(port: number = CODEX_PROXY_PORT): string {
-  return `model = "openai.gpt-5.6-sol"
-model_provider = "adp-gateway"
+  return `model_provider = "adp-gateway"
 
 [model_providers.adp-gateway]
-name = "ADP Gateway (local auth proxy)"
+name = "adp-gateway"
 base_url = "http://127.0.0.1:${port}/openai/v1"
 wire_api = "responses"
 env_key = "ADP_GATEWAY_DUMMY"`;
@@ -179,6 +178,9 @@ function SectionHeading({ title, children }: { title: string; children: React.Re
 
 const CODE = 'bg-gray-100 dark:bg-gray-700 px-1 rounded font-mono';
 const SUMMARY = 'cursor-pointer text-primary-600 dark:text-primary-400';
+const USAGE_VERIFICATION_COMMAND = `usage_start=$(python3 -c 'from datetime import UTC, datetime, timedelta; print((datetime.now(UTC) - timedelta(minutes=15)).isoformat())')
+usage_end=$(python3 -c 'from datetime import UTC, datetime; print(datetime.now(UTC).isoformat())')
+adp usage requests --start "$usage_start" --end "$usage_end" --page-size 20 --max-pages 1 --json`;
 
 interface SetupStep {
   title: string;
@@ -187,17 +189,122 @@ interface SetupStep {
 
 /**
  * Shared prerequisites for the `adp` flow. Deliberately does NOT list the `aws`
- * CLI: gateway users hold no AWS credentials, and gateway-routed refresh (#4846)
- * is what makes that true.
+ * CLI: browser approval and admin login use the gateway. The compatibility
+ * token-import fallback lists its AWS CLI prerequisite separately.
  */
 function AdpPrereqItems() {
   return (
     <>
       <li>
-        <code className={CODE}>curl</code>, <code className={CODE}>jq</code> and{' '}
-        <code className={CODE}>python3</code> on your PATH
+        Bash, <code className={CODE}>curl</code>, <code className={CODE}>jq</code> and{' '}
+        Python 3.11 or newer (<code className={CODE}>python3</code>) on your PATH
       </li>
       <li>Signed in to this dashboard — you already are, or you could not see this page</li>
+    </>
+  );
+}
+
+/** Fresh Ubuntu 24.04 x86-64 install, verified against the official Node 22 archive. */
+const UBUNTU_NODE_INSTALL = `sudo apt-get update
+sudo apt-get install -y bash curl jq python3 ca-certificates xz-utils
+(
+  set -eu
+  test "$(uname -m)" = x86_64
+  node_install_tmp=$(mktemp -d)
+  trap 'rm -rf "$node_install_tmp"' EXIT
+  cd "$node_install_tmp"
+  curl -fsSLo SHASUMS256.txt https://nodejs.org/dist/latest-v22.x/SHASUMS256.txt
+  node_archive=$(awk '$2 ~ /^node-v22\\..*-linux-x64\\.tar\\.xz$/ {print $2}' SHASUMS256.txt)
+  test -n "$node_archive"
+  curl -fsSLO "https://nodejs.org/dist/latest-v22.x/$node_archive"
+  awk -v filename="$node_archive" '$2 == filename' SHASUMS256.txt | sha256sum -c -
+  mkdir -p "$HOME/.local/lib/node22" "$HOME/.local/bin"
+  tar -xJf "$node_archive" -C "$HOME/.local/lib/node22" --strip-components=1
+  ln -s ../lib/node22/bin/node "$HOME/.local/bin/node"
+  ln -s ../lib/node22/bin/npm "$HOME/.local/bin/npm"
+  ln -s ../lib/node22/bin/npx "$HOME/.local/bin/npx"
+)
+export PATH="$HOME/.local/bin:$PATH"
+node --version
+npm --version`;
+
+const UBUNTU_CODEX_SANDBOX_SETUP = `sudo apt-get update
+sudo apt-get install -y --no-install-recommends bubblewrap apparmor-profiles apparmor-utils
+if test ! -e /etc/apparmor.d/bwrap-userns-restrict; then
+  sudo install -m 0644 /usr/share/apparmor/extra-profiles/bwrap-userns-restrict /etc/apparmor.d/bwrap-userns-restrict
+fi
+sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict
+bwrap --version`;
+
+function NpmToolPrerequisites({ tool, packageName }: { tool: string; packageName: string }) {
+  return (
+    <>
+      <ul className="list-disc space-y-1">
+        <AdpPrereqItems />
+        <li>
+          Install Node.js 22 or newer with npm from the{' '}
+          <a
+            href="https://nodejs.org/en/download"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-primary-600 dark:text-primary-400 underline"
+          >
+            official Node.js download page
+          </a>
+          . Check with <code className={CODE}>node --version</code> and{' '}
+          <code className={CODE}>npm --version</code>.
+        </li>
+        <li>
+          <strong>Shared ADP tools:</strong> your administrator must enable the Tools backend for
+          this deployment. Setup registers the <code className={CODE}>adp-tools</code> connection
+          automatically; model access and local file or shell tools work independently.
+        </li>
+      </ul>
+      <details className="mt-1">
+        <summary className={SUMMARY}>Fresh Ubuntu 24.04 x86-64 machine (EC2 or SSH)</summary>
+        <div className="mt-2 space-y-2">
+          <p>
+            Install the system prerequisites and a verified Node.js 22 archive in your home
+            directory. Use this when Node.js is not installed.
+          </p>
+          <CodeSnippet>{UBUNTU_NODE_INSTALL}</CodeSnippet>
+        </div>
+      </details>
+      {tool === 'Codex' && (
+        <details className="mt-1">
+          <summary className={SUMMARY}>Codex on Linux: prepare the sandbox before running local tasks</summary>
+          <div className="mt-2 space-y-2">
+            <p>
+              Install your distribution's <code className={CODE}>bubblewrap</code> package. On
+              Ubuntu 24.04, also load its supplied AppArmor profile:
+            </p>
+            <CodeSnippet>{UBUNTU_CODEX_SANDBOX_SETUP}</CodeSnippet>
+            <p>
+              This enables sandboxed local commands with Ubuntu's user-namespace restriction
+              still enabled. After setup, verify with a task that reads a local file and runs a
+              command; a model reply alone does not test the sandbox. Other Linux distributions
+              should follow the{' '}
+              <a
+                href="https://developers.openai.com/codex/concepts/sandboxing/"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-primary-600 dark:text-primary-400 underline"
+              >
+                Codex sandboxing guide
+              </a>
+              .
+            </p>
+          </div>
+        </details>
+      )}
+      <p>Install {tool} using a directory owned by your user:</p>
+      <CodeSnippet>{`npm config set prefix "$HOME/.local"
+export PATH="$HOME/.local/bin:$PATH"
+npm install -g ${packageName}`}</CodeSnippet>
+      <p className="text-gray-500 dark:text-gray-400">
+        Keep <code className={CODE}>~/.local/bin</code> on your PATH in future sessions. If your
+        shell does not load it automatically, add the export line to its startup file.
+      </p>
     </>
   );
 }
@@ -209,12 +316,13 @@ function InstallAdpStep({ baseUrl }: { baseUrl: string }) {
       <p>
         One line. It installs <code className={CODE}>adp</code> into{' '}
         <code className={CODE}>~/.adp/bin</code>, remembers this gateway's URL so nothing later needs
-        a flag, and adds itself to your PATH:
+        a flag, and updates your Bash or Zsh configuration:
       </p>
       <CodeSnippet>{buildAdpInstallCommand(baseUrl)}</CodeSnippet>
+      <p>Make the commands available in this terminal, including SSH and SSM sessions:</p>
+      <CodeSnippet>{'export PATH="$HOME/.adp/bin:$HOME/.local/bin:$PATH"\nadp version'}</CodeSnippet>
       <p className="text-gray-500 dark:text-gray-400">
-        Open a new terminal afterwards (or <code className={CODE}>source</code> your shell config) so
-        the PATH change takes effect. Later, <code className={CODE}>adp update</code> pulls a newer
+        Later, <code className={CODE}>adp update</code> pulls a newer
         version from this same gateway, and <code className={CODE}>adp update --rollback</code>{' '}
         undoes it.
       </p>
@@ -233,18 +341,38 @@ sh install.sh --gateway-url ${baseUrl}`}</CodeSnippet>
 
 /**
  * Step 3, shared by all tabs (rendered from this one component so the tabs
- * cannot drift). One browser approval, shared by every tool.
+ * cannot drift). Account-specific sign-in, shared by every tool.
  */
 function SignInStep() {
   return (
     <>
-      <p>Run this, then click Approve in the browser tab it opens:</p>
+      <p>
+        <strong>GitHub accounts:</strong> run this, then sign in with GitHub and click Approve in
+        the browser tab it opens:
+      </p>
       <CodeSnippet>{'adp login'}</CodeSnippet>
+      <p>
+        On an EC2 instance, SSH session or other headless machine, use this instead and open the
+        printed URL on your own computer:
+      </p>
+      <CodeSnippet>{'adp login --no-browser'}</CodeSnippet>
       <p className="text-gray-500 dark:text-gray-400">
-        The approval page shows the same short code as your terminal — confirm they match and
-        approve. Your machine receives a short-lived credential that refreshes itself in the
-        background; you never see or copy a token. Re-approving takes one click whenever it fully
-        expires (about a day of inactivity).
+        Confirm that the approval page and terminal show the same short code, then approve.
+        No inbound EC2 port or token paste is needed. Your machine receives a credential that
+        refreshes automatically; sign in again when the session expires.
+      </p>
+      <p>
+        <strong>Native platform administrators:</strong> if you sign in with a Cognito username
+        and password, enter them at this command's prompts:
+      </p>
+      <CodeSnippet>{'adp admin login'}</CodeSnippet>
+      <p className="text-gray-500 dark:text-gray-400">
+        This command requires platform-administrator privileges.
+      </p>
+      <p>
+        <strong>Native members:</strong> use <strong>Sign in with Email</strong> in this dashboard,
+        then expand the token import fallback below and use <strong>Connect CLI</strong>.
+        This fallback requires AWS CLI on the machine running ADP.
       </p>
       <p>Confirm it worked:</p>
       <CodeSnippet>{'adp status'}</CodeSnippet>
@@ -255,26 +383,17 @@ function SignInStep() {
       </p>
       <details className="mt-1">
         <summary className={SUMMARY}>
-          On a headless machine (SSH, no browser)? Use a pasted token instead
+          Browser approval unavailable? Advanced token import fallback
         </summary>
         <div className="mt-2 space-y-2">
           <p>
-            Where no browser can open, seed the CLI from this browser session: run{' '}
+            For native members or deployments without browser approval, seed the CLI from this
+            browser session. This compatibility flow requires AWS CLI. Run{' '}
             <code className={CODE}>adp import</code> and paste the revealed refresh token when
             prompted.
           </p>
           <ConnectCliPanel />
         </div>
-      </details>
-      <details className="mt-1">
-        <summary className={SUMMARY}>
-          Have a Cognito password? (accounts not created via GitHub sign-in)
-        </summary>
-        <p className="mt-2">
-          <code className={CODE}>adp login</code> uses browser approval. For the interactive password
-          flow, call the underlying helper directly:{' '}
-          <code className={CODE}>~/.adp/bin/bg-cognito-auth.sh login</code>
-        </p>
       </details>
     </>
   );
@@ -320,7 +439,7 @@ function RawScriptFallback({
         </p>
         <p>Fetch the {files.length > 1 ? 'scripts' : 'script'} into ~/bin:</p>
         <CodeSnippet>{buildInstallCommand(baseUrl, files)}</CodeSnippet>
-        <p>Sign in the same way:</p>
+        <p>For a GitHub account, approve sign-in in the browser:</p>
         <CodeSnippet>{`~/bin/bg-cognito-auth.sh login --web --gateway-url ${baseUrl}`}</CodeSnippet>
         <p>
           Write <code className={CODE}>{configPath}</code>:
@@ -349,7 +468,9 @@ function RawScriptFallback({
 
 export function SetupInstructions() {
   const baseUrl = getGatewayBaseUrl();
-  const anthropicSettings = JSON.stringify(buildAnthropicSettings(baseUrl), null, 2);
+  const anthropicSettings = JSON.stringify(
+    { ...buildAnthropicSettings(baseUrl), apiKeyHelper: SCRIPT_API_KEY_HELPER }, null, 2
+  );
   const bedrockSettings = JSON.stringify(buildBedrockSettings(baseUrl), null, 2);
   const codexConfigToml = buildCodexConfigToml();
 
@@ -357,15 +478,7 @@ export function SetupInstructions() {
   const claudeCodeSteps: SetupStep[] = [
     {
       title: 'Prerequisites',
-      body: (
-        <ul className="list-disc space-y-1">
-          <li>
-            Claude Code installed (
-            <code className={CODE}>npm install -g @anthropic-ai/claude-code</code>)
-          </li>
-          <AdpPrereqItems />
-        </ul>
-      ),
+      body: <NpmToolPrerequisites tool="Claude Code" packageName="@anthropic-ai/claude-code" />,
     },
     {
       title: 'Install the adp CLI',
@@ -405,7 +518,7 @@ export function SetupInstructions() {
       title: 'Run Claude Code',
       body: (
         <>
-          <CodeSnippet>claude</CodeSnippet>
+          <CodeSnippet>adp claude</CodeSnippet>
           <p>
             Claude Code calls <code className={CODE}>adp token</code> automatically via{' '}
             <code className={CODE}>apiKeyHelper</code> and refreshes on its own — you should not need
@@ -413,13 +526,13 @@ export function SetupInstructions() {
           </p>
           <RawScriptFallback
             baseUrl={baseUrl}
-            files={['bg-cognito-auth.sh']}
+            files={['bg-cognito-auth.sh', 'adp_deployments.py']}
             configPath="~/.claude/settings.json"
             configBody={anthropicSettings}
             configNote={
               <p className="text-gray-500 dark:text-gray-400">
-                Installing by hand means no <code className={CODE}>~/.adp/bin</code>, so point{' '}
-                <code className={CODE}>apiKeyHelper</code> at the script you just fetched instead:{' '}
+                This hand-installed configuration points <code className={CODE}>apiKeyHelper</code>{' '}
+                at the script you fetched:{' '}
                 <code className={CODE}>{SCRIPT_API_KEY_HELPER}</code>
               </p>
             }
@@ -434,15 +547,7 @@ export function SetupInstructions() {
   const codexSteps: SetupStep[] = [
     {
       title: 'Prerequisites',
-      body: (
-        <ul className="list-disc space-y-1">
-          <li>Codex CLI installed</li>
-          <li>
-            <code className={CODE}>python3</code> (stdlib only — macOS and Linux ship it)
-          </li>
-          <AdpPrereqItems />
-        </ul>
-      ),
+      body: <NpmToolPrerequisites tool="Codex" packageName="@openai/codex" />,
     },
     {
       title: 'Install the adp CLI',
@@ -473,7 +578,8 @@ export function SetupInstructions() {
               <p>
                 A provider pointed at the local proxy, not at the gateway directly: Codex reads its
                 credential once at launch and never asks again, so a token written here would go
-                stale within the hour.
+                stale within the hour. Existing model settings are preserved. This shows the
+                default proxy port; the ADP launcher selects the active port for your session.
               </p>
               <CodeSnippet>{codexConfigToml}</CodeSnippet>
             </div>
@@ -512,10 +618,17 @@ export function SetupInstructions() {
           </p>
           <RawScriptFallback
             baseUrl={baseUrl}
-            files={['bg-cognito-auth.sh', 'bg-gateway-proxy.py']}
+            files={['bg-cognito-auth.sh', 'bg-gateway-proxy.py', 'adp_deployments.py', 'adp_native_test.py', 'adp_common.py']}
             configPath="~/.codex/config.toml"
             configBody={codexConfigToml}
-            runCommand={`~/bin/bg-cognito-auth.sh serve          # foreground; Ctrl-C to stop
+            configNote={
+              <p className="text-gray-500 dark:text-gray-400">
+                This raw-script recipe uses the default single-deployment configuration. For
+                named deployments or tenant selection, use the full installer and{' '}
+                <code className={CODE}>adp codex</code> so the active proxy is selected for you.
+              </p>
+            }
+            runCommand={`~/bin/bg-cognito-auth.sh serve --port ${CODEX_PROXY_PORT}  # foreground; Ctrl-C to stop
 # in a second terminal — each 'serve' publishes a new capability:
 ADP_GATEWAY_DUMMY="$(jq -r .capability ~/.bedrock-gateway/proxy.json)" codex`}
           />
@@ -708,10 +821,21 @@ ADP_GATEWAY_DUMMY="$(jq -r .capability ~/.bedrock-gateway/proxy.json)" codex`}
         <Card>
           <CardTitle>Verify it works</CardTitle>
           <p className="mt-2 text-sm text-gray-700 dark:text-gray-300">
-            Ask your CLI assistant anything, then open the <strong>Log Viewer</strong> in this
-            dashboard. Your request should appear there within a few seconds — that confirms traffic
-            is flowing through the gateway and being metered against your account. If it does not,
-            see Troubleshooting below.
+            Confirm that your assistant replies. For local coding, use a small test project:
+            ask it to read and edit a file and run the tests, then inspect the changes and test
+            results. Check your own gateway request history for the last 15 minutes:
+          </p>
+          <CodeSnippet>{USAGE_VERIFICATION_COMMAND}</CodeSnippet>
+          <p className="mt-2 text-sm text-gray-700 dark:text-gray-300">
+            Match the request time, model and status to your test. This reads at most 20 records
+            from your selected deployment. A page can be incomplete; narrow the time window or
+            follow the returned continuation cursor. Recorded costs are estimates.
+          </p>
+          <p className="mt-2 text-sm text-gray-700 dark:text-gray-300">
+            <strong>Verify shared ADP tools separately:</strong> ask your assistant to list the
+            tools available from <code className={CODE}>adp-tools</code> without calling any of
+            them. Confirm that it lists available tools. A registered connection or a successful
+            model reply does not confirm tool discovery.
           </p>
         </Card>
       </section>

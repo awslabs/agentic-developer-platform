@@ -12,6 +12,7 @@ from fastapi import HTTPException
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import delete, select
 
+from src.admin import team_memberships
 from src.admin.cognito_service import CognitoServiceError, UserAlreadyExistsError
 from src.admin.exceptions import MemberRemovalConflictError
 from src.admin.identity.cognito_sync import CognitoSyncService
@@ -142,6 +143,38 @@ async def test_two_created_native_users_have_distinct_subjects_and_select_their_
     assert error.value.status_code == 403
 
 
+@pytest.mark.parametrize("requested_team,org_role", [(None, "member"), ("native-home-team-other", "org_admin")])
+async def test_native_create_exposes_primary_team_in_admin_readback(db_session, native, platform_admin_context, requested_team, org_role):
+    """A new native user must not render as teamless before an admin assignment."""
+    from src.admin.access_control import AccessControl
+    from src.admin.routes import list_user_teams
+
+    service, pool, _ = native
+    if requested_team:
+        db_session.add(Team(id=requested_team, org_id="native-home", department_id="native-home-dept-default", name="Other"))
+        await db_session.commit()
+    created = await service.create_user(
+        "native-home",
+        UserCreateRequest(email="new-member@example.com", team_id=requested_team, role=org_role, send_invite=False),
+    )
+    expected_team = requested_team or "native-home-team-default"
+
+    # This is the same read used by the Members panel, with real database and
+    # authorization logic. No team mutation or login is needed to populate it.
+    observed = await list_user_teams("native-home", created.id, db_session, AccessControl(db_session), platform_admin_context)
+    assert observed.total == 1
+    membership = observed.items[0]
+    assert membership.user_id == created.id
+    assert membership.org_id == "native-home"
+    assert membership.team_id == expected_team
+    assert membership.is_primary is True
+    assert membership.role == "member"  # An org role is never a team role.
+    assert membership.source == "admin"
+    assert created.team_id == expected_team
+    assert pool.create_requests[0]["team_id"] == expected_team
+    assert pool.create_requests[0]["role"] == org_role
+
+
 async def test_failed_create_keeps_stable_row_and_retry_heals_it_without_duplicate(db_session, native):
     service, pool, _ = native
     pool.create_failure = True
@@ -152,6 +185,9 @@ async def test_failed_create_keeps_stable_row_and_retry_heals_it_without_duplica
     user_id = error.value.details["user_id"]
     assert error.value.details["retry_path"].endswith(f"/{user_id}/provision")
     assert (await db_session.get(User, user_id)).cognito_sub is None
+    primary_before = await team_memberships.list_memberships(db_session, user_id=user_id, org_id="native-home")
+    assert len(primary_before) == 1 and primary_before[0].is_primary
+    assert primary_before[0].team_id == "native-home-team-default"
     assert not pool.users
     with pytest.raises(BedrockGatewayError) as duplicate:
         await service.create_user("native-home", request)
@@ -160,6 +196,8 @@ async def test_failed_create_keeps_stable_row_and_retry_heals_it_without_duplica
     recovered = await service.provision_user("native-home", user_id)
     assert recovered.id == user_id and recovered.cognito_sub == subject(pool, request.email)
     assert len((await db_session.scalars(select(User))).all()) == 1
+    primary_after = await team_memberships.list_memberships(db_session, user_id=user_id, org_id="native-home")
+    assert [row.id for row in primary_after] == [primary_before[0].id]
 
 
 async def test_lost_cognito_response_requires_explicit_verified_link(db_session, native):

@@ -10,6 +10,9 @@ the poll progression (pending → approved), with a sandboxed HOME.
 """
 
 import json
+import os
+import shutil
+import subprocess
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -57,12 +60,20 @@ class CliLoginHandler(BaseHTTPRequestHandler):
     def log_message(self, format: str, *args: Any) -> None:
         pass
 
+    def do_GET(self) -> None:
+        if self.path == "/api/auth/cli/admin-session":
+            self._send(200, {"verified": True, "role": "platform_admin"})
+        else:
+            self._send(404, {"detail": "not_found"})
+
     def do_POST(self) -> None:
         length = int(self.headers.get("Content-Length", 0) or 0)
         body = self.rfile.read(length) if length else b""
         self.__class__.requests.append({"path": self.path, "body": body.decode("utf-8", "replace")})
 
-        if self.path == "/api/auth/cli/start":
+        if self.path == "/api/auth/cli/password":
+            self._send(200, TOKENS)
+        elif self.path == "/api/auth/cli/start":
             if self.start_status != 200:
                 self._send(self.start_status, {"detail": {"error": "cli_login_not_configured"}})
                 return
@@ -302,7 +313,7 @@ class TestRefreshViaGateway:
         assert result.returncode != 0
         assert "login --web" in (result.stderr + result.stdout)
 
-    def test_no_aws_cli_needed_for_gateway_refresh(self, run_web, run_bg_cognito_auth, cognito_home: Path) -> None:
+    def test_gateway_refresh_does_not_invoke_aws(self, run_web, run_bg_cognito_auth, cognito_home: Path) -> None:
         """The whole point: refresh must not shell out to `aws` (the user has no
         platform creds). Prove it by making `aws` on PATH fail hard and still
         getting a rotated token out of `token`."""
@@ -325,3 +336,124 @@ class TestRefreshViaGateway:
         )
         assert result.returncode == 0, result.stderr + result.stdout
         assert result.stdout == REFRESH_TOKENS["access_token"]
+
+
+@pytest.fixture
+def path_without_aws(tmp_path: Path) -> str:
+    """A workstation PATH containing real utilities, with no AWS CLI installed."""
+    directory = tmp_path / "no-aws-bin"
+    directory.mkdir()
+    for name in (
+        "bash",
+        "python3",
+        "curl",
+        "jq",
+        "dirname",
+        "readlink",
+        "mkdir",
+        "chmod",
+        "mktemp",
+        "mv",
+        "rm",
+        "rmdir",
+        "date",
+        "sleep",
+        "cat",
+        "cut",
+        "stat",
+        "grep",
+        "sed",
+        "head",
+        "tail",
+        "uname",
+        "tr",
+        "base64",
+        "ps",
+    ):
+        executable = shutil.which(name)
+        assert executable, f"Test requires {name}"
+        (directory / name).symlink_to(executable)
+    assert shutil.which("aws", path=str(directory)) is None
+    return str(directory)
+
+
+class TestWorkstationWithoutAwsCli:
+    @pytest.mark.parametrize("login_method", ["web", "native_admin"])
+    @pytest.mark.parametrize("refresh_command", ["token", "refresh"])
+    def test_login_and_rotating_session_work_without_aws(
+        self,
+        login_method,
+        refresh_command,
+        run_bg_cognito_auth,
+        cli_dir: Path,
+        cognito_home: Path,
+        mock_cli_gateway: str,
+        path_without_aws: str,
+    ) -> None:
+        environment = {"PATH": path_without_aws}
+        if login_method == "web":
+            CliLoginHandler.poll_statuses = [200]
+            result = run_bg_cognito_auth(
+                ["login", "--web", "--no-browser", "--gateway-url", mock_cli_gateway],
+                extra_env=environment,
+            )
+        else:
+            directory = cognito_home / ".bedrock-gateway"
+            directory.mkdir(mode=0o700)
+            (directory / "config.json").write_text(json.dumps({"gateway_url": mock_cli_gateway}))
+            result = subprocess.run(
+                [str(Path(path_without_aws) / "python3"), str(cli_dir / "adp-admin.py"), "login", "--credentials-stdin", "--json"],
+                input=json.dumps({"username": "test-admin", "password": "private-test-password"}),
+                capture_output=True,
+                text=True,
+                timeout=30,
+                env={**os.environ, "HOME": str(cognito_home), **environment},
+            )
+        assert result.returncode == 0, result.stderr + result.stdout
+        for secret in (TOKENS["access_token"], TOKENS["refresh_token"], "private-test-password"):
+            assert secret not in result.stdout + result.stderr
+        config = json.loads((cognito_home / ".bedrock-gateway/config.json").read_text())
+        assert config["refresh_via"] == "gateway"
+        assert config["client_id"] == TOKENS["client_id"]
+
+        TestRefreshViaGateway._expire_token_on_disk(cognito_home)
+        result = run_bg_cognito_auth([refresh_command], extra_env=environment)
+        assert result.returncode == 0, result.stderr + result.stdout
+        if refresh_command == "token":
+            assert result.stdout == REFRESH_TOKENS["access_token"]
+        tokens = json.loads((cognito_home / ".bedrock-gateway/tokens.json").read_text())
+        assert tokens["refresh_token"] == REFRESH_TOKENS["refresh_token"]
+        refreshes = [r for r in CliLoginHandler.requests if r["path"] == "/api/auth/cli/refresh"]
+        assert len(refreshes) == 1
+        assert json.loads(refreshes[0]["body"]) == {"refresh_token": TOKENS["refresh_token"]}
+        assert not (cognito_home / ".bedrock-gateway/refresh.lock").exists()
+        assert not (cognito_home / ".aws").exists()
+
+        status = run_bg_cognito_auth(["status"], extra_env=environment)
+        assert status.returncode == 0, status.stderr + status.stdout
+        assert "Token Status: Valid" in status.stdout
+        assert "Invalid or expired" not in status.stdout
+
+    @pytest.mark.parametrize("command", ["login", "import", "refresh"])
+    def test_legacy_auth_still_requires_aws_without_changing_session(
+        self,
+        command,
+        run_bg_cognito_auth,
+        cognito_home: Path,
+        path_without_aws: str,
+    ) -> None:
+        directory = cognito_home / ".bedrock-gateway"
+        directory.mkdir(mode=0o700)
+        config = {"gateway_url": "https://adp.example.com/api", "client_id": "browser-client", "region": "us-east-1", "user_pool_id": "pool"}
+        (directory / "config.json").write_text(json.dumps(config))
+        tokens = {"access_token": "existing-access", "id_token": "existing-id", "refresh_token": "existing-refresh", "expires_at": 0}
+        (directory / "tokens.json").write_text(json.dumps(tokens))
+        args = [command]
+        if command != "refresh":
+            args += ["--gateway-url", config["gateway_url"]]
+        result = run_bg_cognito_auth(args, extra_env={"PATH": path_without_aws}, stdin_data="")
+        assert result.returncode != 0
+        assert "AWS CLI" in result.stderr + result.stdout
+        assert json.loads((directory / "tokens.json").read_text()) == tokens
+        assert json.loads((directory / "config.json").read_text()) == config
+        assert not (directory / "refresh.lock").exists()

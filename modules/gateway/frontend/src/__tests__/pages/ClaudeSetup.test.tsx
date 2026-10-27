@@ -106,12 +106,12 @@ describe('ClaudeSetup', () => {
     expect(screen.getByRole('heading', { name: 'Verify' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Download Helper Scripts' })).toBeInTheDocument();
     // Each tab's download fallback lists only its own files: Claude Code needs
-    // one, Codex needs two (helper + `serve` proxy, Issue #4156).
-    expect(screen.getAllByRole('button', { name: 'Download' })).toHaveLength(1);
+    // the auth helper and resolver; Codex also needs the proxy and its imports.
+    expect(screen.getAllByRole('button', { name: 'Download' })).toHaveLength(2);
     expect(screen.getAllByText('bg-cognito-auth.sh').length).toBeGreaterThan(0);
 
     await userEvent.click(screen.getByRole('tab', { name: 'Codex' }));
-    expect(screen.getAllByRole('button', { name: 'Download' })).toHaveLength(2);
+    expect(screen.getAllByRole('button', { name: 'Download' })).toHaveLength(5);
     expect(screen.getAllByText('bg-gateway-proxy.py').length).toBeGreaterThan(0);
   });
 
@@ -133,6 +133,7 @@ describe('ClaudeSetup', () => {
     ['409', /409 Conflict/],
     ['429', /429 Too Many Requests/],
     ['402', /402 Payment Required/],
+    ['503', /503 Service Unavailable/],
   ])('documents the %s failure mode', (_code, pattern) => {
     render(<ClaudeSetup />);
 
@@ -149,7 +150,10 @@ describe('ClaudeSetup', () => {
     const troubleshooting = within(getTroubleshootingCard());
 
     expect(troubleshooting.getByText('adp login')).toBeInTheDocument();
+    expect(troubleshooting.getByText('adp login --no-browser')).toBeInTheDocument();
+    expect(troubleshooting.getByText('adp admin login')).toBeInTheDocument();
     expect(troubleshooting.getByText('adp import')).toBeInTheDocument();
+    expect(getTroubleshootingCard().textContent).not.toContain('headless fallback');
   });
 
   it.each([
@@ -179,6 +183,28 @@ describe('ClaudeSetup', () => {
 
     expect(troubleshooting.getByText('Kimi ADP adapter is not installed')).toBeInTheDocument();
     expect(troubleshooting.getByText('adp kimi --version')).toBeInTheDocument();
+  });
+
+  it('points shared-tool discovery failures to the administrator backend check', () => {
+    render(<ClaudeSetup />);
+    const troubleshooting = within(getTroubleshootingCard());
+    const heading = troubleshooting.getByText('503 Service Unavailable — shared ADP tools');
+    const guidance = heading.parentElement?.textContent ?? '';
+
+    expect(guidance).toContain('administrator to check the Tools backend readiness');
+    expect(guidance).not.toContain('adp login');
+    expect(guidance).not.toContain('adp import');
+  });
+
+  it('explains the Codex sandbox prerequisite for local command failures', () => {
+    render(<ClaudeSetup />);
+    const troubleshooting = within(getTroubleshootingCard());
+    const heading = troubleshooting.getByText('Codex sandbox — Operation not permitted');
+    const guidance = heading.parentElement?.textContent ?? '';
+
+    expect(guidance).toContain('bwrap: loopback');
+    expect(guidance).toContain('Bubblewrap package and supplied AppArmor profile');
+    expect(guidance).toContain('with the sandbox enabled');
   });
 
   it('no longer references the deprecated bg-auth script', async () => {

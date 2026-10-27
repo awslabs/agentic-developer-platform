@@ -15,7 +15,7 @@ def test_both_upgrade_paths_preserve_native_links_and_atlassian_recovery(pg_url,
     engine = sa.create_engine(pg_url)
     try:
         with engine.begin() as connection:
-            assert connection.scalar(sa.text("SELECT version_num FROM alembic_version")) == "143_flow_read_revisions"
+            assert connection.scalar(sa.text("SELECT version_num FROM alembic_version")) == "144_merge_flow_native"
             assert {"parent_repository_id", "parent_issue_id", "link_confirmed_at"} <= {
                 column["name"] for column in sa.inspect(connection).get_columns("orchestration_amendment_issue_bindings")
             }
@@ -35,7 +35,7 @@ def test_both_upgrade_paths_preserve_native_links_and_atlassian_recovery(pg_url,
         assert "Environment normalization retains source revisions and cannot safely be reversed" in rejected.stderr
         with engine.connect() as connection:
             assert connection.scalar(sa.text("SELECT count(*) FROM oauth_setup_states WHERE deployment_key='setup'")) == 1
-            assert connection.scalar(sa.text("SELECT version_num FROM alembic_version")) == "143_flow_read_revisions"
+            assert connection.scalar(sa.text("SELECT version_num FROM alembic_version")) == "144_merge_flow_native"
     finally:
         engine.dispose()
 
@@ -47,7 +47,7 @@ def test_both_branch_parents_converge_to_one_head():
     config = Config(str(root / "alembic.ini"))
     config.set_main_option("script_location", str(root / "alembic"))
     scripts = ScriptDirectory.from_config(config)
-    assert scripts.get_heads() == ["143_flow_read_revisions"]
+    assert scripts.get_heads() == ["144_merge_flow_native"]
     assert set(scripts.get_revision("129_merge_native_epic_atlassian").down_revision) == {
         "128_native_epic_issue_links",
         "128_atlassian_setup_recovery",

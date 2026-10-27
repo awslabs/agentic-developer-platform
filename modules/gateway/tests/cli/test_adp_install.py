@@ -24,8 +24,10 @@ test can write to a real ~/.adp, ~/.bedrock-gateway or shell rc.
 
 import json
 import os
+import shlex
 import shutil
 import subprocess
+import sys
 import threading
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -161,6 +163,107 @@ class TestUsage:
 
         assert result.returncode != 0
         assert "--gateway-url" in result.stdout + result.stderr
+
+
+@pytest.fixture
+def python_version_path(tmp_path: Path) -> Path:
+    """Exercise the real prerequisite predicate with a selected Python version."""
+    tools = tmp_path / "python-version"
+    tools.mkdir()
+    bootstrap = "import os,sys; sys.version_info=tuple(map(int,os.environ['TEST_PYTHON_VERSION'].split('.'))); exec(sys.argv[1])"
+    python = tools / "python3"
+    python.write_text(
+        "#!/bin/sh\n"
+        'if [ "${1:-}" = "-I" ] && [ "${2:-}" = "-c" ]; then\n'
+        f'  exec {shlex.quote(sys.executable)} -I -c {shlex.quote(bootstrap)} "$3"\n'
+        "fi\n"
+        f'exec {shlex.quote(sys.executable)} "$@"\n'
+    )
+    python.chmod(0o755)
+    curl = tools / "curl"
+    curl.write_text('#!/bin/sh\nprintf "called\\n" >> "$TEST_CURL_MARKER"\nexit 97\n')
+    curl.chmod(0o755)
+    return tools
+
+
+class TestPythonPrerequisite:
+    @pytest.mark.parametrize("version", ["3.9.25", "3.10.14"])
+    @pytest.mark.parametrize("piped", [False, True])
+    def test_older_python_refuses_before_download_or_existing_state_changes(
+        self, install_script, install_home, prefix, python_version_path, version, piped
+    ) -> None:
+        prefix.mkdir(parents=True)
+        old_cli = prefix / "adp"
+        old_cli.write_text("existing CLI\n")
+        config = install_home / ".bedrock-gateway"
+        config.mkdir()
+        (config / "config.json").write_text(json.dumps({"gateway_url": GATEWAY_URL}))
+        (config / "tokens.json").write_text('{"refresh_token":"existing-test-token"}\n')
+        rc = install_home / ".bashrc"
+        rc.write_text("# existing shell configuration\n")
+        before = {path: path.read_bytes() for path in (old_cli, config / "config.json", config / "tokens.json", rc)}
+        marker = install_home / "curl-called"
+        env = {
+            **os.environ,
+            "HOME": str(install_home),
+            "SHELL": "/bin/bash",
+            "PATH": f"{python_version_path}:{os.environ.get('PATH', '')}",
+            "TEST_PYTHON_VERSION": version,
+            "TEST_CURL_MARKER": str(marker),
+        }
+        invocation = ["sh", "-s", "--"] if piped else ["sh", str(install_script)]
+        result = subprocess.run(
+            [*invocation, "--prefix", str(prefix), "--gateway-url", GATEWAY_URL],
+            input=install_script.read_text() if piped else None,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+
+        assert result.returncode != 0
+        assert "Python 3.11 or newer" in result.stderr
+        assert version in result.stderr
+        assert "python3" in result.stderr
+        assert not marker.exists(), "the prerequisite must be checked before any download"
+        assert {path: path.read_bytes() for path in before} == before
+        assert sorted(path.name for path in prefix.iterdir()) == ["adp"]
+        assert "adp is installed" not in result.stdout
+
+    def test_older_python_does_not_create_a_fresh_install(self, run_install, install_home, prefix, python_version_path) -> None:
+        result = run_install(
+            ["--prefix", str(prefix), "--gateway-url", GATEWAY_URL],
+            extra_env={"PATH": f"{python_version_path}:{os.environ.get('PATH', '')}", "TEST_PYTHON_VERSION": "3.10.14"},
+        )
+
+        assert result.returncode != 0
+        assert "Python 3.11 or newer" in result.stderr
+        assert not prefix.exists()
+        assert not (install_home / ".bedrock-gateway").exists()
+
+    def test_older_python_can_still_uninstall_an_existing_cli(self, run_install, prefix, python_version_path) -> None:
+        prefix.mkdir(parents=True)
+        (prefix / "adp").write_text("existing CLI\n")
+        result = run_install(
+            ["--uninstall", "--prefix", str(prefix)],
+            extra_env={"PATH": f"{python_version_path}:{os.environ.get('PATH', '')}", "TEST_PYTHON_VERSION": "3.9.25"},
+        )
+
+        assert result.returncode == 0, result.stderr
+        assert not (prefix / "adp").exists()
+
+    @pytest.mark.parametrize("version", ["3.11.0", "3.12.3"])
+    def test_supported_python_installs_and_recommends_the_managed_launcher(self, run_install, prefix, python_version_path, version) -> None:
+        result = run_install(
+            ["--prefix", str(prefix), "--gateway-url", GATEWAY_URL],
+            extra_env={"PATH": f"{python_version_path}:{os.environ.get('PATH', '')}", "TEST_PYTHON_VERSION": version},
+        )
+
+        assert result.returncode == 0, result.stderr
+        assert (prefix / "adp").is_file()
+        commands = [line.split("#", 1)[0].strip() for line in result.stdout.splitlines()]
+        assert "adp codex" in commands
+        assert "codex" not in commands
 
 
 class TestGatewayUrlIsNeverGuessed:
