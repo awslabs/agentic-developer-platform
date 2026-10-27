@@ -65,7 +65,12 @@ async def admit_source_receipt(session, sessions, receipt, verify_target, publis
         raise HTTPException(404, detail={"code": "not_found"})
     verified = deepcopy(verified)
     if receipt.service_id == "security":
+        if (receipt.event_kind == "pull_request" and
+                receipt.source_ref not in receipt.run_input["sources"]):
+            raise HTTPException(404, detail={"code": "not_found"})
         verified["trigger"]["source_refs"] = receipt.run_input["sources"]
+        verified["event_kind"] = receipt.event_kind
+        verified["event_source_ref"] = deepcopy(receipt.source_ref)
     budget_kwargs = {"budget_guard": budget_guard} if receipt.service_id == "devops" else {}
     run = await submit_and_dispatch(session, sessions, source_client, publish, receipt.run_input,
                                     verified, key, now=now, **budget_kwargs)

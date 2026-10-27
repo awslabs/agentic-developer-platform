@@ -86,7 +86,7 @@ class ExecutionService:
             from botocore.exceptions import HTTPClientError
 
             from l5_services.models.run import Run
-            from l5_services.source_manifest import materialize_inputs
+            from l5_services.source_manifest import SourceIntegrityError, materialize_inputs
             from l5_services.work_store import prepare_submit_attempt, record_poll_attempt
 
             async with self.sessions() as session:
@@ -131,8 +131,17 @@ class ExecutionService:
                                     "telemetry_refs": run.input["devops_input"]["telemetry_refs"],
                                     "sources": [], "coverage_mode": "aws_only"}
                     else:
-                        manifest, _ = await materialize_inputs(run, claim, self.source_client,
-                                                               archive_store=self.archive_store, now=now)
+                        try:
+                            if run.input.get("capability") == "code_review":
+                                from l5_services.source_archive import verify_review_selection
+
+                                verify_review_selection(run)
+                            manifest, _ = await materialize_inputs(run, claim, self.source_client,
+                                                                   archive_store=self.archive_store, now=now)
+                        except SourceIntegrityError:
+                            if run.input.get("capability") != "code_review":
+                                raise
+                            return {"state": "blocked", "provider_state": "not_started"}
                     return {"state": "queued", "manifest": manifest,
                             "next_kind": "submit", "due_at": now}
                 if claim.kind in {"submit", "reconcile"}:
@@ -145,6 +154,11 @@ class ExecutionService:
                             outcome = await self.adapter.submit(run, run.manifest, attempt, provider_session)
                         else:
                             outcome = await self.adapter.reconcile_submit(run, attempt, provider_session)
+                    except SourceIntegrityError:
+                        if run.input.get("capability") != "code_review" or not created:
+                            raise
+                        return {"state": "blocked", "provider_state": "not_started",
+                                "attempt_id": attempt.attempt_id, "attempt_status": "definitive_failure"}
                     except (TimeoutError, ConnectionError, httpx.TransportError, HTTPClientError):
                         outcome = None
                     if outcome is not None and outcome.classification == "accepted":

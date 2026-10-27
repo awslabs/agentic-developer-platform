@@ -129,6 +129,25 @@ def _validate_target(run_input, verified):
         raise HTTPException(409, detail={"code": "binding_or_delegation_unavailable"})
     if verified.get("connection_ref") != verified.get("binding_connection_ref"):
         raise HTTPException(409, detail={"code": "binding_or_delegation_unavailable"})
+    if run_input.get("capability") == "code_review":
+        space = verified.get("native_space_ref") or {}
+        identity = verified.get("provider_identity") or {}
+        registration = verified.get("source_registration") or {}
+        if (kind not in {"manual", "pull_request", "schedule"}
+                or kind == "pull_request" and (verified.get("event_kind") != kind
+                or verified.get("event_source_ref") != run_input["sources"][-1])
+                or kind == "schedule" and (verified.get("event_kind") != kind
+                                           or verified.get("event_source_ref") is not None)
+                or kind == "manual" and verified.get("event_source_ref") is not None):
+            raise HTTPException(404, detail={"code": "not_found"})
+        if (space.get("tenant_id") != scope.get("tenant_id")
+                or space.get("project_id") != scope.get("project_id")
+                or space.get("source_connection_id") != verified["connection_ref"]["source_connection_id"]
+                or space.get("record_type") != "security_space" or not space.get("record_id")
+                or identity.get("region") != "us-east-1"
+                or not all(identity.get(field) for field in ("account_id", "role_arn"))
+                or not registration.get("service_role") or not registration.get("bucket")):
+            raise HTTPException(409, detail={"code": "source_readiness_unverified"})
 
 
 async def admit_run(
@@ -240,6 +259,12 @@ async def admit_run(
         admission["service_id"] = "devops"
         admission["native_space_ref"] = verified["native_space_ref"]
         admission["provider_identity"] = verified["provider_identity"]
+    elif run_input.get("capability") == "code_review":
+        admission["native_space_ref"] = verified["native_space_ref"]
+        admission["provider_identity"] = verified["provider_identity"]
+        admission["source_registration"] = verified["source_registration"]
+        admission["event_kind"] = verified["trigger"]["kind"]
+        admission["event_source_ref"] = verified.get("event_source_ref")
     admission.update(admitted_at=now.isoformat().replace("+00:00", "Z"),
                      expires_at=deadline.isoformat().replace("+00:00", "Z"), source_snapshots=snapshots)
     if verified.get("event_id") is not None:

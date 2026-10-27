@@ -348,16 +348,26 @@ async def test_f05_known_final_failure_contains_unknown_or_retains_bounded_armed
         await engine.dispose()
 
 
-async def test_f05_receipt_wins_unknown_containment_race(metering_db, journal, context, monkeypatch):
+@pytest.mark.parametrize("admission_delay_seconds", [0, 5.1])
+async def test_f05_receipt_wins_unknown_containment_race(metering_db, journal, context, monkeypatch, admission_delay_seconds):
+    """Allow 30 seconds for test admission; keep receipt-race and settlement checks real."""
     context._policy_quote = quote(BODY)
     service, admission, engine, route = service_for(metering_db, journal[1], context, lambda request: billed_reply())
     authenticate_route(route, {HEADERS["Authorization"]: context}, monkeypatch)
+    write_admission = journal[1].write_admission
+
+    async def delayed_write_admission(**kwargs):
+        await asyncio.sleep(admission_delay_seconds)
+        return await write_admission(**kwargs)
+
+    monkeypatch.setattr(journal[1], "write_admission", delayed_write_admission)
     scheduled = []
     service._schedule_receipted_settlement = lambda attempt, receipt, request_id: scheduled.append((attempt, receipt))
     prepared = []
     original_prepare = admission.prepare
 
     async def record_prepare(**kwargs):
+        kwargs["deadline"] = asyncio.get_running_loop().time() + 30
         attempt = await original_prepare(**kwargs)
         prepared.append(attempt)
         return attempt

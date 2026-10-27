@@ -20,6 +20,7 @@ def _digest(content):
 def _safe_path(value):
     if (not isinstance(value, str) or not value or len(value) > 1024 or "\\" in value
             or "\x00" in value or value.startswith("/") or "//" in value
+            or ":" in value.split("/", 1)[0]
             or any(part in {"", ".", ".."} for part in value.split("/"))):
         raise SourceIntegrityError("unsafe source path")
     return str(PurePosixPath(value))
@@ -87,12 +88,21 @@ async def materialize_inputs(run, attempt, source_client, *, archive_store=None,
             contents = {}
             try:
                 with zipfile.ZipFile(io.BytesIO(source_bytes)) as archive:
-                    for item in archive.infolist():
-                        path = _safe_path(item.filename)
+                    items = archive.infolist()
+                    if len(items) > max_files * 2 + 32:
+                        raise SourceIntegrityError("source archive has too many entries")
+                    for item in items:
+                        path = _safe_path(item.filename.removesuffix("/") if item.is_dir()
+                                          else item.filename)
+                        file_type = stat.S_IFMT(item.external_attr >> 16)
+                        if file_type not in {0, stat.S_IFDIR, stat.S_IFREG}:
+                            raise SourceIntegrityError("unsupported archive entry type")
                         if item.is_dir():
+                            if item.file_size or file_type == stat.S_IFREG:
+                                raise SourceIntegrityError("unsupported archive directory")
                             continue
-                        if (stat.S_IFMT(item.external_attr >> 16) == stat.S_IFLNK
-                                or path in contents or item.file_size > max_bytes - total_bytes):
+                        if (file_type == stat.S_IFDIR or path in contents
+                                or item.file_size > max_bytes - total_bytes):
                             raise SourceIntegrityError("unsupported or oversized archive entry")
                         with archive.open(item) as entry:
                             data = entry.read(max_bytes - total_bytes + 1)
@@ -135,6 +145,12 @@ async def materialize_inputs(run, attempt, source_client, *, archive_store=None,
         archived = output.getvalue()
         archive_ref = await archive_store.put_archive(run.run_id, archived)
         _verify_artifact(archived, archive_ref, max_bytes + 64 * 1024 * 1024)
+    elif run.input.get("capability") == "code_review":
+        if archive_store is None:
+            raise SourceIntegrityError("code review requires a qualified archive store")
+        archived = content_by_source[0]
+        archive_ref = await archive_store.put_archive(run.run_id, archived)
+        _verify_artifact(archived, archive_ref, max_bytes)
     manifest = {
         "schema_version": "1.0", "scope": admission["scope"], "run_id": run.run_id,
         "configuration_revision": run.configuration_revision,
