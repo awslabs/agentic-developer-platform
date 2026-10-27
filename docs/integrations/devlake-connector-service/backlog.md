@@ -1,13 +1,13 @@
 # Story designs and implementation backlog
 
-This is the complete design backlog for the existing 13 stories, not newly filed or dispatched work. The [canonical architecture](architecture.md) governs every design. All current EC/AC/SCN IDs and live completion boundaries remain; proposed selectors are not executed tests. The requesting owner authorized design merge on 2026-10-27 with the [review amendments](review-amendments.md); S01 unresolved prerequisites still block affected execution.
+This is the complete design backlog for the existing 13 stories, not newly filed or dispatched work. The [canonical architecture](architecture.md) governs every design. All existing EC/AC/SCN IDs and live completion boundaries remain; S02/S10/S11 add three criterion/scenario pairs for optional deployment (44 ACs/44 SCNs total); proposed selectors are not executed tests. The requesting owner authorized design merge on 2026-10-27 with the [review amendments](review-amendments.md); S01 unresolved prerequisites still block affected execution.
 
 ## Dependency and handoff index
 
 | Alias / existing issue | Owned outcome and exact supporting design | Epic criteria | Native prerequisites | Independent acceptance boundary |
 |---|---|---|---|---|
 | S01 [#8888](https://github.com/aws-e/adp/issues/8888) | [Scope, reuse and evaluation contract](stories/s01.md) | EC-01 | none | existing story completion boundary |
-| S02 [#8889](https://github.com/aws-e/adp/issues/8889) | [Cell runtime, PostgreSQL and renewable IAM](stories/s02.md) | EC-02, EC-10 | #8888, #8901, #8919 | cell/IAM harness before provider/history |
+| S02 [#8889](https://github.com/aws-e/adp/issues/8889) | [Optional connector infrastructure and IAM collection runtime](stories/s02.md) | EC-02, EC-10 | #8888, #8901, #8919 | cell/IAM harness before provider/history |
 | S03 [#8890](https://github.com/aws-e/adp/issues/8890) | [Profile-source collection and normalization](stories/s03.md) | EC-02 | #8888, #8889, #8903 | existing story completion boundary |
 | S04 [#8891](https://github.com/aws-e/adp/issues/8891) | [Scoped immutable observation admission](stories/s04.md) | EC-03 | #8374, #8375, #8888, #8890 | existing story completion boundary |
 | S05 [#8892](https://github.com/aws-e/adp/issues/8892) | [Exact requirement, test and delivery chain](stories/s05.md) | EC-04 | #8891 | existing story completion boundary |
@@ -23,7 +23,7 @@ This is the complete design backlog for the existing 13 stories, not newly filed
 ## Ordered implementation checkpoints
 
 1. S01 resolves owners/registered scope, provider/policy/field maps and reproducible evaluation bounds. S09 source build and S12 controlled authority implementation can then proceed independently.
-2. S09 first qualifies its artifact finalizer/ledger before publication. S02 extends the same finalizer for runtime resources before provisioning, applies the schema manifest and accepts cell routing/DB/TLS/IAM with a bounded real harness. This does not wait for S10 provider integration. S10 then reuses extracted provider code; S11 proves saved Profile UI/API/CLI without Insights.
+2. S09 first qualifies its artifact finalizer/ledger before explicitly selected publication. S02 adds separate optional infrastructure roots/state and the default-off/connector-only/full mode matrix; ordinary ADP installation does not invoke them. S02 extends the same finalizer for runtime resources before provisioning, applies the schema manifest and accepts cell routing/DB/TLS/IAM with a bounded real harness. This does not wait for S10 provider integration. S10 then reuses extracted provider code; S11 proves saved Profile UI/API/CLI without Insights.
 3. S03 uses explicit grants, DML-only workers, fenced generations and durable immutable seals; normalized source oracles verify the handoff. S04 integrates the shared #8374/#8375 sink; those owners retain their functional/flow gates. #8373 remains required for historical catalog provenance, not a replacement by today’s head.
 4. S05 exact chain and S13 controlled admitted-fixture reader run independently after S04. S06 real work/cost publication consumes S13. No edge from S13 acceptance back to S06 is introduced.
 5. S07 exercises the complete live chain and 48-hour soak; S08 reviews three separate reuse decisions and independently verifies owned cleanup. None is accepted by a design-only PR. Independently, terminal failure/abort/expiry at any resource-owning stage triggers finalization without waiting for S07/S08; original failed/not-run outcomes remain.
@@ -36,4 +36,4 @@ The architecture owner must reconcile #7295’s older store/gateway wording and 
 
 ## Completion evidence ledger
 
-Each story retains stable AC/SCN IDs and original obligations; seven tables now include the explicit review-amendment negatives. Historical baseline hashes remain in story-contracts.json. S01 owns the final matrix of `EC -> child AC -> scenario -> run/attempt -> requirement/source/code/image/policy revision -> independent evidence -> cleanup -> acceptance decision`. Required blocked/not-run rows remain incomplete. Public reports contain sanitized references only.
+Each story retains stable existing AC/SCN IDs and original obligations. The historical review amendments and subsequent [optional deployment amendment](optional-deployment.md) list changed and newly added criteria. Historical baseline hashes remain in story-contracts.json. S01 owns the final matrix of `EC -> child AC -> scenario -> run/attempt -> requirement/source/code/image/policy revision -> independent evidence -> cleanup -> acceptance decision`. Required blocked/not-run rows remain incomplete. Public reports contain sanitized references only.

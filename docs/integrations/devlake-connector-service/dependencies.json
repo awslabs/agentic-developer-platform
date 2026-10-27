@@ -66,7 +66,7 @@
   },
   "functional_boundaries": {
     "8919": "controlled registered fixtures; no 8889 acceptance dependency",
-    "8889": "real cell IAM harness; no 8902 or 8890 dependency",
+    "8889": "real cell IAM and optional-mode runtime harness; provider/Profile E2E belongs to S10/S11/S07, no 8902 or 8890 acceptance dependency",
     "8901": "baseline extracted-code build; later consumer patches reuse pipeline",
     "8920": "controlled S04 admitted fixtures; no 8893 dependency"
   },
@@ -169,5 +169,22 @@
     "admission": "S09 qualifies artifact handlers before publication; S02 qualifies runtime handlers before provisioning; protected authority/ledger required",
     "success_dependency": null,
     "preserves": "Native success graph and original failed/not-run outcomes; S08 adoption review still requires S07"
+  },
+  "optional_deployment_contract": {
+    "canonical": "architecture.md#21-optional-deployment-and-connector-reuse",
+    "master_flag": "FEATURE_DEVLAKE_CONNECTORS_ENABLED",
+    "collection_flag": "DEVLAKE_COLLECTION_ENABLED",
+    "defaults": false,
+    "modes": [
+      "off",
+      "connectors_only",
+      "connectors_and_collection"
+    ],
+    "infra_roots": [
+      "modules/connectors/devlake/infra/",
+      "modules/insights/poc/devlake/infra/"
+    ],
+    "preserves_native_dependencies": true,
+    "cleanup_requires_enabled_feature": false
   }
 }

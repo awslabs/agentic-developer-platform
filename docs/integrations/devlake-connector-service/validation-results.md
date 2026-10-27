@@ -37,3 +37,17 @@ The coordinating reviewer resolved R1-R3 as recorded in [review amendments](revi
 | Focused semantic re-review | B1/B2 crash/replay reads durable sealed bytes; runtime schema checks cannot require worker DDL; failed/aborted/expired pilots have a named independently reachable finalizer and evidence path. These are design resolutions, not implemented test results. |
 
 Immutable publication links identify the amended commit without a self-referencing hash in this file. Remote publication verification checks exact issue-body equality, open state, unchanged native parents/dependencies and resolvable design links before merge. Actual final-head CI and merge status are available in PR #9075. No cloud/provider operations, custom Go builds, migrations, flow activation or live acceptance were performed.
+
+## Optional deployment amendment validation
+
+The owner subsequently required connector reuse to be independently optional, with a deployment switch and separate infrastructure. The [amendment record](optional-deployment.md) identifies source evidence and all changed/new criteria; the earlier results above remain historical.
+
+| Check actually run | Result / evidence boundary |
+|---|---|
+| Design/source-reference and issue validator | Passed with the pinned upstream Git objects: 13 stories, 10 ECs, 44 ACs and 44 SCNs. All prepared bodies pass planning-format validation and remain below 8 KiB (7,099–8,176 bytes). |
+| Exact story/issue table comparison | All 13 tables match. Existing 41 AC/SCN pairs remain; three new pairs belong to S02, S10 and S11. Six other stories strengthen the rows recorded in the amendment. Existing selectors/states remain; new tests are planned. |
+| Epic/dependency review | All EC IDs and native parent/dependency sets remain. EC-01/02/08/09 now cover optional modes and new child criteria. Connector-only adopter deployment does not erase full POC acceptance requirements. |
+| Public documentation / whitespace | Final staged public-documentation scan and whitespace checks pass, including the new optional-deployment document. |
+| Semantic review | Default-off baseline, connector-only independence, separate root/state ownership, direct-call flag enforcement, disable fencing and removal while off are explicit. Existing IAM-only authentication, immutable seals and private-evidence restrictions remain. |
+
+No application tests, Terraform plan/apply, proposed Go builds or live mode-transition tests were run for this documentation change. Historical inventory TSVs are unchanged; the supplemental feature/deployment references are pinned separately. Publication verifies immutable files and exact issue-body/native-relationship readback; the follow-up PR records CI and merge state separately from the already merged PR #9075.

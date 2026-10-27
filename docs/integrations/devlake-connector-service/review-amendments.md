@@ -1,5 +1,7 @@
 # Independent review amendments
 
+Historical record for the corrections merged in PR #9075. Later owner requirements and criterion additions are recorded separately in [optional deployment](optional-deployment.md). Counts and verbatim-table statements below describe that earlier revision.
+
 The requesting owner instructed the coordinating assistant to merge PR [#9075](https://github.com/aws-e/adp/pull/9075) and update affected stories on 2026-10-27. The independent review of head `28a23f12664bc12e2e4a106ae080fb589b6bffcd` required the following three corrections before merge. This record describes their design resolution; the proposed runtime tests remain unexecuted.
 
 The [canonical architecture](architecture.md), subordinate story designs and published issue tables form one revised baseline. All 10 EC, 41 AC and 41 SCN IDs, native parent/dependency relationships and live completion boundaries remain. Seven story tables are strengthened before implementation; they are no longer described as verbatim copies of the historical baseline. Historical `original_body_sha256` values in [story contracts](story-contracts.json) remain historical, not hashes of the amended issues.

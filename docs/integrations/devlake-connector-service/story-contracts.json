@@ -39,13 +39,15 @@
         "AC-01",
         "AC-02",
         "AC-03",
-        "AC-04"
+        "AC-04",
+        "AC-05"
       ],
       "scenario_ids": [
         "SCN-01",
         "SCN-02",
         "SCN-03",
-        "SCN-04"
+        "SCN-04",
+        "SCN-05"
       ],
       "original_body_sha256": "3d92e675b3382bec4ac897f1faae33970118d648cd37fbf559b6acd45814c94d"
     },
@@ -232,12 +234,14 @@
       "acceptance_ids": [
         "AC-01",
         "AC-02",
-        "AC-03"
+        "AC-03",
+        "AC-04"
       ],
       "scenario_ids": [
         "SCN-01",
         "SCN-02",
-        "SCN-03"
+        "SCN-03",
+        "SCN-04"
       ],
       "original_body_sha256": "590286e458174374cbfe9d9402f3754e58110299638fa858feec4897ab05b94d"
     },
@@ -254,12 +258,14 @@
       "acceptance_ids": [
         "AC-01",
         "AC-02",
-        "AC-03"
+        "AC-03",
+        "AC-04"
       ],
       "scenario_ids": [
         "SCN-01",
         "SCN-02",
-        "SCN-03"
+        "SCN-03",
+        "SCN-04"
       ],
       "original_body_sha256": "255a8da62aa3dae229b3431875807db311e6dd5319fbac7f7abadf05bc2e14de"
     },
@@ -312,5 +318,6 @@
     }
   ],
   "amendment_record": "review-amendments.md",
-  "original_body_hash_scope": "Historical pre-architecture issue baseline; these hashes are not current amended issue-body hashes."
+  "original_body_hash_scope": "Historical pre-architecture issue baseline; these hashes are not current amended issue-body hashes.",
+  "optional_deployment_amendment": "optional-deployment.md"
 }
