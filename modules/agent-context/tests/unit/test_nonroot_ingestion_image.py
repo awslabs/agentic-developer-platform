@@ -53,6 +53,7 @@ def test_packaged_scripts_include_local_imports():
 # All five consumers that use the ingestion image, with their manifest filename,
 # resource kind, and the container path for extracting the security context.
 _CONSUMERS = [
+    ("knowledge-maintenance-cronjob.yaml", "CronJob", "refresh"),
     ("ingestion-scaledjob.yaml", "ScaledJob", "worker"),
     ("repo-refresh-cronjob.yaml", "CronJob", "refresh"),
     ("vuln-scan-cronjob.yaml", "CronJob", "vuln-scan"),
@@ -299,8 +300,7 @@ class TestPlatformDataPvcConsumers:
     """Consumers that mount platform-data must use fsGroup for group-write, not chmod."""
 
     _PVC_CONSUMERS: typing.ClassVar = [
-        ("ingestion-scaledjob.yaml", "ScaledJob", "worker"),
-        ("repo-refresh-cronjob.yaml", "CronJob", "refresh"),
+        ("knowledge-maintenance-cronjob.yaml", "CronJob", "refresh"),
     ]
 
     @pytest.fixture(params=_PVC_CONSUMERS, ids=[c[0] for c in _PVC_CONSUMERS])

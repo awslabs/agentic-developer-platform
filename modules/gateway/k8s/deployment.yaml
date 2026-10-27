@@ -179,6 +179,9 @@ spec:
             - configMapRef:
                 name: adp-worker-authority-config
                 optional: true
+            - configMapRef:
+                name: adp-ingestion-control
+                optional: true
           env:
             # Published through protected Knowledge deployment configuration.
             # The default configuration leaves the mediator disabled; its private

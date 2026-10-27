@@ -42,6 +42,7 @@ from scope import asset_storage_prefix, validate_ingestion_attempt, ScopeValidat
 from source_admission import SourceAdmissionError, validate_source
 from status_callback import emit_status_callback
 from ingestion_result import RESULT_ENV, read as read_ingestion_result
+import job_client
 
 AWS_REGION = settings.aws_region
 SQS_QUEUE_URL = settings.sqs_queue_url
@@ -56,8 +57,8 @@ TIMEOUTS = {
 }
 
 # AWS clients
-sqs = boto3.client("sqs", region_name=AWS_REGION)
-dynamodb = boto3.resource("dynamodb", region_name=AWS_REGION)
+sqs = None if job_client.enabled() else boto3.client("sqs", region_name=AWS_REGION)
+dynamodb = None if job_client.enabled() else boto3.resource("dynamodb", region_name=AWS_REGION)
 
 
 # ---------------------------------------------------------------------------
@@ -75,6 +76,9 @@ def update_dynamo_status(
     steps: dict[str, str] | None = None,
 ):
     """Update the STATE record in DynamoDB for a source."""
+    if job_client.enabled():
+        job_client.call("state", {"status": status, "error": error, "steps": steps or {}})
+        return
     table = dynamodb.Table(DYNAMO_TABLE)
     pk = f"{content_type}#{source}"
     now = datetime.now(timezone.utc).isoformat()
@@ -140,6 +144,10 @@ def write_dynamo_run_record(
     error: str | None = None,
 ):
     """Write an append-only RUN record to DynamoDB (TTL: 30 days)."""
+    if job_client.enabled():
+        job_client.call("history", {"status": status, "duration_sec": duration_sec,
+                                    "steps": steps or {}, "error": error})
+        return
     table = dynamodb.Table(DYNAMO_TABLE)
     pk = f"{content_type}#{source}"
     now = datetime.now(timezone.utc)
@@ -372,6 +380,15 @@ def _stream_subprocess(cmd: list[str], timeout: int, extra_env: dict[str, str] |
 
 def receive_sqs_message() -> tuple[dict[str, Any], str] | None:
     """Receive one message from SQS. Returns (message_body, receipt_handle) or None."""
+    if job_client.enabled():
+        from pathlib import Path
+        raw = json.loads(Path(os.environ["INGESTION_JOB_FILE"]).read_text())
+        if raw.get("empty") is True:
+            return None
+        admitted = job_client.job()
+        return admitted, admitted["receipt_ticket"]
+    if os.environ.get("INGESTION_ISOLATION_REQUIRED") == "true":
+        raise RuntimeError("Queue access belongs to the admission init container")
     try:
         resp = sqs.receive_message(
             QueueUrl=SQS_QUEUE_URL,
@@ -396,6 +413,9 @@ def receive_sqs_message() -> tuple[dict[str, Any], str] | None:
 
 def delete_sqs_message(receipt_handle: str) -> None:
     """Delete a message from SQS (acknowledge successful processing)."""
+    if job_client.enabled():
+        job_client.call("ack", {"receipt_ticket": receipt_handle})
+        return
     try:
         sqs.delete_message(QueueUrl=SQS_QUEUE_URL, ReceiptHandle=receipt_handle)
         log.info("SQS message deleted")
@@ -412,6 +432,8 @@ def _mint_github_token() -> bool:
     Returns True if token was successfully obtained, False otherwise.
     Failure is non-fatal — anonymous clones still work for public repos.
     """
+    if job_client.enabled():
+        return job_client.install_github_token()
     return mint_github_token()
 
 
@@ -427,11 +449,15 @@ def _mint_per_installation_token(installation_id: int) -> bool:
         InstallationRevokedError: installation no longer exists (fail-closed).
         RuntimeError: transient/config error.
     """
+    if job_client.enabled():
+        if installation_id != job_client.job().get("installation_id"):
+            raise RuntimeError("Ingestion installation differs from admission")
+        return job_client.install_github_token()
     return mint_installation_token(installation_id)
 
 
 def main():
-    if not SQS_QUEUE_URL:
+    if not SQS_QUEUE_URL and not job_client.enabled():
         log.error("SQS_QUEUE_URL not set")
         sys.exit(1)
 

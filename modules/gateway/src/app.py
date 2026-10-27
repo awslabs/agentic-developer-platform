@@ -58,6 +58,8 @@ UNIT_MODULES = [
     "src.internal.task_credentials",  # Existing customer trust principal, restricted task session
     "src.internal.provenance_routes",  # Issue #785: action provenance write endpoint
     "src.internal.status_callback_routes",  # Issue #2049: ingestion worker status callback
+    "src.internal.ingestion_control_routes",
+    "src.internal.ingestion_refresh_routes",
     "src.internal.admin_routes",  # Issue #3462: admin read endpoints for adversarial E2E
     "src.internal.persona_model_probe_routes",  # PMM-03: bounded harness probe worker API
     "src.internal.persona_model_selection",
