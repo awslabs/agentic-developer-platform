@@ -15,7 +15,9 @@ def compatible_repair_scope(before, after):
     """
     if before.principal_id != after.principal_id or not set(before.repair_paths) <= set(after.repair_paths):
         return False
-    excluded = {"policy_id", "policy_hash", "limits", "expires_at", "repair_paths"}
+    # Downstream evaluation ownership does not retroactively change a merged
+    # repair. Current evaluation admission still enforces its accepted policy.
+    excluded = {"policy_id", "policy_hash", "limits", "expires_at", "repair_paths", "evaluation_acceptance"}
     return before.model_dump(mode="json", exclude=excluded) == after.model_dump(mode="json", exclude=excluded)
 
 
