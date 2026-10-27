@@ -11,7 +11,7 @@ from sqlalchemy import create_engine, inspect, text
 from l5_services import migrations
 from l5_services.migrations.versions import (
     l5_admission_recovery, l5_bindings_and_setup, l5_configurations, l5_devops_integration_observation,
-    l5_devops_resource_observation, l5_devops_knowledge_publication,
+    l5_devops_resource_observation, l5_devops_knowledge_publication, l5_devops_native_runs,
     l5_devops_space_intents, l5_events, l5_results_and_triage, l5_runs_and_work,
     l5_worker_attempts, l5_worker_evidence, l5_worker_fences, l5_worker_repair, l5_worker_runtime,
 )
@@ -22,7 +22,7 @@ from tests.migrations.conftest_postgres import pg_url as pg_url
 
 def test_execution_migrations_have_one_head():
     scripts = ScriptDirectory(str(Path(migrations.__file__).parent))
-    assert scripts.get_current_head() == "l5_results_knowledge_merge"
+    assert scripts.get_current_head() == "l5_devops_native_runs"
     assert l5_results_and_triage.down_revision == l5_devops_resource_observation.revision
     revisions = [script.revision for script in scripts.walk_revisions()]
     assert revisions.index(l5_bindings_and_setup.revision) < revisions.index(l5_devops_resource_observation.revision)
@@ -67,6 +67,7 @@ def test_execution_recovery_upgrade_and_downgrade():
             )).one()) == ("operation-a", None)
             l5_bindings_and_setup.upgrade()
             l5_devops_knowledge_publication.upgrade()
+            l5_devops_native_runs.upgrade()
             inspector = inspect(connection)
             for table in Base.metadata.sorted_tables:
                 columns = {column["name"] for column in inspector.get_columns(table.name)}
@@ -76,6 +77,7 @@ def test_execution_recovery_upgrade_and_downgrade():
                 }
             row = connection.execute(text("SELECT run_id, no_effect_proof, retry_of FROM l5_service_runs")).one()
             assert tuple(row) == ("run-a", None, None)
+            l5_devops_native_runs.downgrade()
             l5_devops_knowledge_publication.downgrade()
             l5_bindings_and_setup.downgrade()
             l5_devops_integration_observation.downgrade()
@@ -133,7 +135,7 @@ def test_migration_revisions_fit_alembic_version_column():
 
 def _assert_migration_round_trip(engine, initial_revision):
     scripts = ScriptDirectory(str(Path(migrations.__file__).parent))
-    assert scripts.get_current_head() == "l5_results_knowledge_merge"
+    assert scripts.get_current_head() == "l5_devops_native_runs"
     try:
         with engine.begin() as connection:
             for target in (initial_revision, "head"):
@@ -142,7 +144,7 @@ def _assert_migration_round_trip(engine, initial_revision):
                 })
                 with Operations.context(context):
                     context.run_migrations()
-            assert context.get_current_heads() == ("l5_results_knowledge_merge",)
+            assert context.get_current_heads() == ("l5_devops_native_runs",)
             assert set(inspect(connection).get_table_names()) == {
                 *Base.metadata.tables, "alembic_version",
             }

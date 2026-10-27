@@ -272,7 +272,7 @@ def schemas():
     definitions["Run"]["required"].remove("input")
     definitions["Run"]["allOf"] = [
         {"if": {"required": ["origin"], "properties": {"origin": {"const": "native"}}},
-         "then": {"required": ["service_id", "native_event_ref", "attribution"],
+         "then": {"required": ["service_id", "attribution"],
                   "properties": {"service_id": {"const": "devops"},
                                  "state": {"enum": ["running", "collecting", "succeeded", "partial", "failed",
                                                      "outcome_unknown", "expired", "blocked", "cancel_requested", "cancelled"]}},
@@ -308,13 +308,13 @@ def schemas():
                                                     "origin": enum("adp_submitted", "native"),
                                                     "admission": ref("Admission"),
                                                     "native_event_ref": ref("RecordRef"),
-                                                    "provider_outcome": enum("completed", "failed", "outcome_unknown"),
+                                                    "provider_outcome": enum("completed", "failed", "stopped", "outcome_unknown"),
                                                     "evidence_ref": ref("ArtifactRef")})
     definitions["Result"]["required"] = [key for key in definitions["Result"]["required"]
                                           if key not in {"manifest_ref", "findings_artifact", "finding_count", "publication_id"}]
     definitions["Result"]["allOf"] = [
         {"if": {"required": ["origin"], "properties": {"origin": {"const": "native"}}},
-         "then": {"required": ["service_id", "native_event_ref", "provider_outcome"],
+         "then": {"required": ["service_id", "provider_outcome"],
                   "properties": {"service_id": {"const": "devops"}},
                   "not": {"anyOf": [{"required": ["manifest_ref"]}, {"required": ["admission"]}]}},
          "else": {"required": ["finding_count"],

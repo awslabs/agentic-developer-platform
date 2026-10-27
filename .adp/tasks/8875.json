@@ -1,0 +1,744 @@
+{
+  "version": 2,
+  "issue": 8875,
+  "updated_at": "2026-10-27T21:40:44.153Z",
+  "node_address": "l5-devops-8865/epic-8865/w03-operations-clients/da10-build",
+  "flow_id": "06fb767a-31dc-4546-abf0-e5b632930fe7",
+  "plan": [
+    {
+      "id": "discovery",
+      "title": "Discover native and admitted work without inventing admission",
+      "status": "blocked",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-t2",
+        "AC-01-t3"
+      ],
+      "completed": 4,
+      "total": 5
+    },
+    {
+      "id": "monitoring",
+      "title": "Recover missed work while reporting monitoring uncertainty honestly",
+      "status": "blocked",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-c-wire",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3"
+      ],
+      "completed": 4,
+      "total": 5
+    },
+    {
+      "id": "results",
+      "title": "Protect reusable results and distinguish unknown outcomes",
+      "status": "blocked",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-c-wire",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3"
+      ],
+      "completed": 4,
+      "total": 5
+    },
+    {
+      "id": "scenarios",
+      "title": "Prove the documented scenarios with independent offline checks",
+      "status": "done",
+      "taskIds": [
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "SCN-03-c1",
+        "SCN-03-t1"
+      ],
+      "completed": 6,
+      "total": 6
+    },
+    {
+      "id": "merge-compatibility",
+      "title": "Preserve native work across the current base merge",
+      "status": "done",
+      "taskIds": [
+        "MERGE-c1",
+        "MERGE-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "review-repairs",
+      "title": "Keep native and admitted work compatible",
+      "status": "in_progress",
+      "taskIds": [
+        "R1",
+        "R2",
+        "R3"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "ci-repair",
+      "title": "Restore required gateway checks without changing behavior",
+      "status": "done",
+      "taskIds": [
+        "CI-format"
+      ],
+      "completed": 1,
+      "total": 1
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Import scoped native work with provider identity, origin and optional attribution",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/adapters/devops/observations.py",
+        "modules/L5-services/src/l5_services/migrations/versions/l5_devops_native_runs.py"
+      ],
+      "note": "Prior implementation and verification retained unchanged.",
+      "planStep": {
+        "id": "discovery",
+        "title": "Discover native and admitted work without inventing admission"
+      },
+      "commits": [
+        "5b9de2f",
+        "6a72995"
+      ],
+      "started_at": "2026-10-27T20:02:31.406Z",
+      "finished_at": "2026-10-27T20:09:08.435Z",
+      "run_id": "orch:3079f0ad-b0e9-59a3-9d0d-6eaf4e8e06e4",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation and verification retained unchanged."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Connect native discovery to shared scoped run listing and detail",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/api/runs.py"
+      ],
+      "note": "Prior implementation and verification retained unchanged.",
+      "planStep": {
+        "id": "discovery",
+        "title": "Discover native and admitted work without inventing admission"
+      },
+      "commits": [
+        "efbce95"
+      ],
+      "started_at": "2026-10-27T20:09:08.435Z",
+      "finished_at": "2026-10-27T20:11:55.993Z",
+      "run_id": "orch:3079f0ad-b0e9-59a3-9d0d-6eaf4e8e06e4",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation and verification retained unchanged."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run isolated integration readback fixtures for both origins",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_results.py"
+      ],
+      "note": "Previous passing integration result retained; not rerun for this formatting-only repair.",
+      "planStep": {
+        "id": "discovery",
+        "title": "Discover native and admitted work without inventing admission"
+      },
+      "started_at": "2026-10-27T20:11:55.993Z",
+      "finished_at": "2026-10-27T20:11:55.993Z",
+      "run_id": "orch:3079f0ad-b0e9-59a3-9d0d-6eaf4e8e06e4",
+      "attempt": 1,
+      "checkpoint_note": "Previous passing integration result retained; not rerun for this formatting-only repair."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Reject wrong-space native imports and reads in integration fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_results.py"
+      ],
+      "note": "Previous passing integration result retained; not rerun for this formatting-only repair.",
+      "planStep": {
+        "id": "discovery",
+        "title": "Discover native and admitted work without inventing admission"
+      },
+      "started_at": "2026-10-27T20:09:08.435Z",
+      "finished_at": "2026-10-27T20:09:08.435Z",
+      "run_id": "orch:3079f0ad-b0e9-59a3-9d0d-6eaf4e8e06e4",
+      "attempt": 1,
+      "checkpoint_note": "Previous passing integration result retained; not rerun for this formatting-only repair."
+    },
+    {
+      "id": "AC-01-t3",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Verify imported work against the selected live native space",
+      "status": "blocked",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Preserved pending DA19-owned live readback and revision-mapped evidence; not performed here.",
+      "planStep": {
+        "id": "discovery",
+        "title": "Discover native and admitted work without inventing admission"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Preserved pending DA19-owned live readback and revision-mapped evidence; not performed here."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Reconcile documented native events and scheduled provider readback without regressing state",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/devops/monitoring.py"
+      ],
+      "note": "Prior implementation and timestamp-bearing readback verification retained.",
+      "planStep": {
+        "id": "monitoring",
+        "title": "Recover missed work while reporting monitoring uncertainty honestly"
+      },
+      "commits": [
+        "870091e"
+      ],
+      "started_at": "2026-10-27T20:11:55.993Z",
+      "finished_at": "2026-10-27T20:15:44.517Z",
+      "run_id": "orch:3079f0ad-b0e9-59a3-9d0d-6eaf4e8e06e4",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation and timestamp-bearing readback verification retained."
+    },
+    {
+      "id": "AC-02-c-wire",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Wire event receipt and due monitoring into persistent shared execution paths",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/workers/devops_events.py",
+        "modules/L5-services/src/l5_services/workers/devops_readback.py"
+      ],
+      "note": "Prior implementation and verification retained unchanged.",
+      "planStep": {
+        "id": "monitoring",
+        "title": "Recover missed work while reporting monitoring uncertainty honestly"
+      },
+      "commits": [
+        "207f42b"
+      ],
+      "started_at": "2026-10-27T20:15:44.517Z",
+      "finished_at": "2026-10-27T20:22:01.440Z",
+      "run_id": "orch:3079f0ad-b0e9-59a3-9d0d-6eaf4e8e06e4",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation and verification retained unchanged."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run fixed-clock integration recovery fixtures with duplicate and missing events",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_results.py"
+      ],
+      "note": "Previous passing recovery, completion and cancellation results retained.",
+      "planStep": {
+        "id": "monitoring",
+        "title": "Recover missed work while reporting monitoring uncertainty honestly"
+      },
+      "started_at": "2026-10-27T20:15:44.517Z",
+      "finished_at": "2026-10-27T20:15:44.517Z",
+      "run_id": "orch:3079f0ad-b0e9-59a3-9d0d-6eaf4e8e06e4",
+      "attempt": 1,
+      "checkpoint_note": "Previous passing recovery, completion and cancellation results retained."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Verify out-of-order events and timeout or outage keep monitoring distinct from native failure",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_results.py"
+      ],
+      "note": "Previous passing integration result retained; not rerun for this formatting-only repair.",
+      "planStep": {
+        "id": "monitoring",
+        "title": "Recover missed work while reporting monitoring uncertainty honestly"
+      },
+      "started_at": "2026-10-27T20:15:44.517Z",
+      "finished_at": "2026-10-27T20:15:44.517Z",
+      "run_id": "orch:3079f0ad-b0e9-59a3-9d0d-6eaf4e8e06e4",
+      "attempt": 1,
+      "checkpoint_note": "Previous passing integration result retained; not rerun for this formatting-only repair."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Verify missed-event convergence against a selected live provider",
+      "status": "blocked",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "Preserved pending DA19-owned live event/readback evidence and cleanup; not performed here.",
+      "planStep": {
+        "id": "monitoring",
+        "title": "Recover missed work while reporting monitoring uncertainty honestly"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Preserved pending DA19-owned live event/readback evidence and cleanup; not performed here."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Persist evidence-backed native results, unknown cost and confirmed cancellation",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/devops/results.py",
+        "docs/l5-services/contracts/v1/catalog.py",
+        "docs/l5-services/contracts/v1/mcp-tools.json"
+      ],
+      "note": "Prior timestamp repair and evidence, cost and cancellation verification retained unchanged.",
+      "planStep": {
+        "id": "results",
+        "title": "Protect reusable results and distinguish unknown outcomes"
+      },
+      "commits": [
+        "58d643a",
+        "ca4ee11"
+      ],
+      "started_at": "2026-10-27T20:22:01.440Z",
+      "finished_at": "2026-10-27T20:25:42.656Z",
+      "run_id": "orch:3079f0ad-b0e9-59a3-9d0d-6eaf4e8e06e4",
+      "attempt": 1,
+      "checkpoint_note": "Prior timestamp repair and evidence, cost and cancellation verification retained unchanged."
+    },
+    {
+      "id": "AC-03-c-wire",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Connect native results and cancellation to scoped shared APIs and artifact authorization",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/api/results.py",
+        "modules/gateway/src/l5_integration.py"
+      ],
+      "note": "Prior implementation and authorization verification retained unchanged.",
+      "planStep": {
+        "id": "results",
+        "title": "Protect reusable results and distinguish unknown outcomes"
+      },
+      "commits": [
+        "4ea6dbe"
+      ],
+      "started_at": "2026-10-27T20:25:42.656Z",
+      "finished_at": "2026-10-27T20:34:13.689Z",
+      "run_id": "orch:3079f0ad-b0e9-59a3-9d0d-6eaf4e8e06e4",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation and authorization verification retained unchanged."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run scoped integration fixtures for result reads, partial cost and cancellation evidence",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_results.py"
+      ],
+      "note": "Previous passing integration result retained; not rerun for this formatting-only repair.",
+      "planStep": {
+        "id": "results",
+        "title": "Protect reusable results and distinguish unknown outcomes"
+      },
+      "started_at": "2026-10-27T20:25:42.656Z",
+      "finished_at": "2026-10-27T20:25:42.656Z",
+      "run_id": "orch:3079f0ad-b0e9-59a3-9d0d-6eaf4e8e06e4",
+      "attempt": 1,
+      "checkpoint_note": "Previous passing integration result retained; not rerun for this formatting-only repair."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Deny foreign artifact IDs and expired authority without leaking result data",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_results.py"
+      ],
+      "note": "Previous passing authorization result retained; not rerun for this formatting-only repair.",
+      "planStep": {
+        "id": "results",
+        "title": "Protect reusable results and distinguish unknown outcomes"
+      },
+      "started_at": "2026-10-27T20:34:13.689Z",
+      "finished_at": "2026-10-27T20:34:13.689Z",
+      "run_id": "orch:3079f0ad-b0e9-59a3-9d0d-6eaf4e8e06e4",
+      "attempt": 1,
+      "checkpoint_note": "Previous passing authorization result retained; not rerun for this formatting-only repair."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Verify native cancellation, cost and artifact scope against live provider",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [],
+      "note": "Preserved pending DA19-owned live provider/artifact evidence; not performed here.",
+      "planStep": {
+        "id": "results",
+        "title": "Protect reusable results and distinguish unknown outcomes"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Preserved pending DA19-owned live provider/artifact evidence; not performed here."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Provide isolated native and admitted readback scenario fixtures",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_results.py"
+      ],
+      "note": "Prior fixture completion retained unchanged.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the documented scenarios with independent offline checks"
+      },
+      "commits": [
+        "9b1cf63"
+      ],
+      "started_at": "2026-10-27T20:34:13.689Z",
+      "finished_at": "2026-10-27T20:52:21.518Z",
+      "run_id": "orch:3079f0ad-b0e9-59a3-9d0d-6eaf4e8e06e4",
+      "attempt": 1,
+      "checkpoint_note": "Prior fixture completion retained unchanged."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run test_native_work_readback with independent scoped-origins assertions",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_results.py"
+      ],
+      "note": "Previous passing scenario result retained.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the documented scenarios with independent offline checks"
+      },
+      "started_at": "2026-10-27T20:52:21.518Z",
+      "finished_at": "2026-10-27T20:52:21.518Z",
+      "run_id": "orch:3079f0ad-b0e9-59a3-9d0d-6eaf4e8e06e4",
+      "attempt": 1,
+      "checkpoint_note": "Previous passing scenario result retained."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Provide fixed-clock duplicate, outage and dropped-event scenario fixtures",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_results.py"
+      ],
+      "note": "Prior fixture completion retained unchanged.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the documented scenarios with independent offline checks"
+      },
+      "started_at": "2026-10-27T20:15:44.517Z",
+      "finished_at": "2026-10-27T20:15:44.517Z",
+      "run_id": "orch:3079f0ad-b0e9-59a3-9d0d-6eaf4e8e06e4",
+      "attempt": 1,
+      "checkpoint_note": "Prior fixture completion retained unchanged."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run test_monitoring_recovery with independent convergence assertions",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_results.py"
+      ],
+      "note": "Previous passing scenario result retained.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the documented scenarios with independent offline checks"
+      },
+      "started_at": "2026-10-27T20:15:44.517Z",
+      "finished_at": "2026-10-27T20:15:44.517Z",
+      "run_id": "orch:3079f0ad-b0e9-59a3-9d0d-6eaf4e8e06e4",
+      "attempt": 1,
+      "checkpoint_note": "Previous passing scenario result retained."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Provide foreign-artifact and partial-cost authorization scenario fixtures",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_results.py"
+      ],
+      "note": "Prior fixture completion retained unchanged.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the documented scenarios with independent offline checks"
+      },
+      "started_at": "2026-10-27T20:34:13.689Z",
+      "finished_at": "2026-10-27T20:34:13.689Z",
+      "run_id": "orch:3079f0ad-b0e9-59a3-9d0d-6eaf4e8e06e4",
+      "attempt": 1,
+      "checkpoint_note": "Prior fixture completion retained unchanged."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run test_results_scope with independent denial and cost assertions",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_results.py"
+      ],
+      "note": "Previous passing scenario result retained.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the documented scenarios with independent offline checks"
+      },
+      "started_at": "2026-10-27T20:34:13.689Z",
+      "finished_at": "2026-10-27T20:34:13.689Z",
+      "run_id": "orch:3079f0ad-b0e9-59a3-9d0d-6eaf4e8e06e4",
+      "attempt": 1,
+      "checkpoint_note": "Previous passing scenario result retained."
+    },
+    {
+      "id": "MERGE-c1",
+      "kind": "code",
+      "criterion": "AC-01, AC-02",
+      "title": "Install native DevOps storage through the current gateway migration lineage",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [
+        "modules/gateway/alembic/versions/150_l5_devops_native_runs.py"
+      ],
+      "note": "Earlier migration repair retained unchanged.",
+      "planStep": {
+        "id": "merge-compatibility",
+        "title": "Preserve native work across the current base merge"
+      },
+      "started_at": "2026-10-27T21:20:33.666Z",
+      "finished_at": "2026-10-27T21:20:33.666Z",
+      "run_id": "8abee7a4-ac17-5fdb-95af-ca7ad773001d",
+      "attempt": 1,
+      "checkpoint_note": "Earlier migration repair retained unchanged."
+    },
+    {
+      "id": "MERGE-t1",
+      "kind": "test",
+      "criterion": "AC-01, AC-02",
+      "title": "Verify migration compatibility, retained admission and tenant isolation",
+      "status": "done",
+      "covers": [
+        "MERGE-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/migrations/test_150_l5_devops_native_runs.py",
+        "modules/gateway/tests/migrations/test_142_l5_security_release.py"
+      ],
+      "note": "Prior verification retained; both PostgreSQL cases in the newly formatted migration regression file passed again.",
+      "planStep": {
+        "id": "merge-compatibility",
+        "title": "Preserve native work across the current base merge"
+      },
+      "started_at": "2026-10-27T21:20:33.666Z",
+      "finished_at": "2026-10-27T21:20:33.666Z",
+      "run_id": "8abee7a4-ac17-5fdb-95af-ca7ad773001d",
+      "attempt": 1,
+      "checkpoint_note": "Prior verification retained; both PostgreSQL cases in the newly formatted migration regression file passed again."
+    },
+    {
+      "id": "R1",
+      "kind": "code",
+      "criterion": "AC-02, AC-03",
+      "title": "Normalize SDK timestamps consistently across native evidence storage and downloads",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/L5-services/src/l5_services/devops/results.py",
+        "modules/L5-services/tests/integration/test_devops_results.py"
+      ],
+      "note": "Earlier repair and passing SDK-shaped readback, replay and download-integrity regressions retained unchanged.",
+      "planStep": {
+        "id": "review-repairs",
+        "title": "Keep native and admitted work compatible"
+      },
+      "started_at": "2026-10-27T21:31:42.733Z",
+      "finished_at": "2026-10-27T21:31:42.733Z",
+      "run_id": "8abee7a4-ac17-5fdb-95af-ca7ad773001d",
+      "attempt": 1,
+      "checkpoint_note": "Earlier repair and passing SDK-shaped readback, replay and download-integrity regressions retained unchanged."
+    },
+    {
+      "id": "R2",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Exclude native work from ADP budget reservations without weakening admission validation",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/src/l5_integration.py",
+        "modules/gateway/tests/l5/test_devops_native_budget.py"
+      ],
+      "note": "Runtime repair unchanged; both native-import budget regressions passed after formatting, including reservation enforcement and malformed admission rejection.",
+      "planStep": {
+        "id": "review-repairs",
+        "title": "Keep native and admitted work compatible"
+      },
+      "started_at": "2026-10-27T21:31:42.733Z",
+      "finished_at": "2026-10-27T21:31:42.733Z",
+      "run_id": "8abee7a4-ac17-5fdb-95af-ca7ad773001d",
+      "attempt": 1,
+      "checkpoint_note": "Runtime repair unchanged; both native-import budget regressions passed after formatting, including reservation enforcement and malformed admission rejection."
+    },
+    {
+      "id": "R3",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Return incomparable results when native admission metadata is absent",
+      "status": "done",
+      "covers": [
+        "AC-03-c-wire"
+      ],
+      "files": [
+        "modules/L5-services/src/l5_services/findings.py",
+        "modules/L5-services/tests/integration/test_devops_results.py"
+      ],
+      "note": "Earlier repair and passing native/native and mixed-origin comparison regressions retained unchanged.",
+      "planStep": {
+        "id": "review-repairs",
+        "title": "Keep native and admitted work compatible"
+      },
+      "started_at": "2026-10-27T21:31:42.733Z",
+      "finished_at": "2026-10-27T21:31:42.733Z",
+      "run_id": "8abee7a4-ac17-5fdb-95af-ca7ad773001d",
+      "attempt": 1,
+      "checkpoint_note": "Earlier repair and passing native/native and mixed-origin comparison regressions retained unchanged."
+    },
+    {
+      "id": "CI-format",
+      "kind": "test",
+      "criterion": "Required gateway CI",
+      "title": "Make gateway regression tests pass the required formatting check",
+      "status": "done",
+      "covers": [
+        "R2",
+        "MERGE-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/l5/test_devops_native_budget.py",
+        "modules/gateway/tests/migrations/test_150_l5_devops_native_runs.py"
+      ],
+      "note": "Reproduced formatter failure, applied formatting-only changes, verified identical syntax trees, passed both exact CI Ruff commands across 2,600 files, and reran all 4 affected tests successfully. Required remote CI remains controller-owned.",
+      "planStep": {
+        "id": "ci-repair",
+        "title": "Restore required gateway checks without changing behavior"
+      },
+      "started_at": "2026-10-27T21:40:44.153Z",
+      "finished_at": "2026-10-27T21:40:44.153Z",
+      "run_id": "8abee7a4-ac17-5fdb-95af-ca7ad773001d",
+      "attempt": 1,
+      "checkpoint_note": "Reproduced formatter failure, applied formatting-only changes, verified identical syntax trees, passed both exact CI Ruff commands across 2,600 files, and reran all 4 affected tests successfully. Required remote CI remains controller-owned."
+    }
+  ]
+}

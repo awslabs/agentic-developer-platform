@@ -2877,7 +2877,6 @@
           "then": {
             "required": [
               "service_id",
-              "native_event_ref",
               "attribution"
             ],
             "properties": {
@@ -3546,6 +3545,7 @@
           "enum": [
             "completed",
             "failed",
+            "stopped",
             "outcome_unknown"
           ]
         },
@@ -3579,7 +3579,6 @@
           "then": {
             "required": [
               "service_id",
-              "native_event_ref",
               "provider_outcome"
             ],
             "properties": {

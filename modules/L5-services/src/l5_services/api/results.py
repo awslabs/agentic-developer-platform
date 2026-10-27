@@ -12,7 +12,7 @@ def create_results_router(backend_dependency):
     router = APIRouter(tags=["l5-security"])
 
     async def scoped(backend, product_id, project_id, service_id):
-        if service_id != "security":
+        if service_id not in {"security", "devops"}:
             raise HTTPException(404, detail={"code": "not_found"})
         return await backend.result_store(product_id, project_id, service_id)
 

@@ -2,7 +2,7 @@
 
 from datetime import UTC, datetime
 
-from sqlalchemy import DateTime, ForeignKeyConstraint, Integer, String
+from sqlalchemy import DateTime, ForeignKeyConstraint, Index, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column
 
 from .base import Base
@@ -17,6 +17,7 @@ class Run(Base):
             ["l5_service_config_versions.tenant_id", "l5_service_config_versions.configuration_id",
              "l5_service_config_versions.revision"],
         ),
+        Index("ix_l5_native_run_checks", "service_id", "next_check_at"),
     )
 
     tenant_id: Mapped[str] = mapped_column(String(255), primary_key=True)
@@ -31,7 +32,9 @@ class Run(Base):
     binding_generation: Mapped[int] = mapped_column(Integer, nullable=False)
     revision: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     input: Mapped[dict] = mapped_column(Payload, nullable=False)
-    admission: Mapped[dict] = mapped_column(Payload, nullable=False)
+    admission: Mapped[dict | None] = mapped_column(Payload)
+    origin: Mapped[str] = mapped_column(String(16), nullable=False, default="adp_submitted")
+    scope: Mapped[dict | None] = mapped_column(Payload)
     state: Mapped[str] = mapped_column(String(32), nullable=False, default="admitted")
     cancel_reason: Mapped[str | None] = mapped_column(String(1000))
     provider_state: Mapped[str] = mapped_column(String(32), nullable=False, default="not_started")
@@ -42,6 +45,8 @@ class Run(Base):
     manifest: Mapped[dict | None] = mapped_column(Payload)
     monitoring: Mapped[dict | None] = mapped_column(Payload)
     native_job_ref: Mapped[dict | None] = mapped_column(Payload)
+    next_check_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    provider_readback_ref: Mapped[dict | None] = mapped_column(Payload)
 
 
 def view_run(run):
@@ -49,14 +54,25 @@ def view_run(run):
         return run
     deadline = run.deadline_at.replace(tzinfo=run.deadline_at.tzinfo or UTC).astimezone(UTC)
     result = {
-        "run_id": run.run_id, "scope": run.admission["scope"], "revision": run.revision,
-        "input": run.input, "state": run.state, "provider_state": run.provider_state,
-        "deadline_at": deadline.isoformat().replace("+00:00", "Z"), "admission": run.admission,
+        "run_id": run.run_id, "scope": run.scope or run.admission["scope"], "revision": run.revision,
+        "state": run.state, "provider_state": run.provider_state,
+        "deadline_at": deadline.isoformat().replace("+00:00", "Z"), "origin": run.origin,
     }
+    if run.admission is not None:
+        result["input"] = run.input
+        result["admission"] = run.admission
+    else:
+        result["service_id"] = run.service_id
+        result["attribution"] = "observed" if (run.monitoring or {}).get("attribution") else "unverified"
+        if run.input.get("native_event_ref"):
+            result["native_event_ref"] = run.input["native_event_ref"]
     if run.native_job_ref is not None:
         result["native_job_ref"] = run.native_job_ref
+    if run.provider_readback_ref is not None:
+        result["provider_readback_ref"] = run.provider_readback_ref
     if run.monitoring is not None:
-        result["monitoring"] = run.monitoring
+        result["monitoring"] = {key: value for key, value in run.monitoring.items()
+                                if key not in {"attribution", "native_status"}}
     if run.retry_of is not None:
         result["retry_of"] = run.retry_of
     return result

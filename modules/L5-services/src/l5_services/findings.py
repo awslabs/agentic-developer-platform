@@ -142,6 +142,23 @@ class ResultStore:
         return [{"finding_id": finding.finding_id, **finding.payload} for finding in findings]
 
     async def artifact(self, artifact_id):
+        if artifact_id.startswith("readback-"):
+            from l5_services.models.evidence import AssessmentResult
+
+            result_id = artifact_id.removeprefix("readback-")
+            result = await self.get(result_id)
+            reference = result.get("evidence_ref") if result.get("origin") == "native" else None
+            if reference is None or reference["artifact_id"] != artifact_id:
+                raise HTTPException(404, detail={"code": "not_found"})
+            raw = await self.session.get(AssessmentResult, (result["scope"]["tenant_id"], result_id))
+            if raw is None:
+                raise HTTPException(404, detail={"code": "not_found"})
+            from l5_services.devops.results import evidence_bytes
+
+            contents = evidence_bytes(raw.payload)
+            if len(contents) != reference["bytes"] or sha256(contents).hexdigest() != reference["sha256"]:
+                raise HTTPException(503, detail={"code": "artifact_unavailable"})
+            return reference, contents
         if not artifact_id.startswith("findings-"):
             raise HTTPException(404, detail={"code": "not_found"})
         result_id = artifact_id.removeprefix("findings-")
@@ -180,8 +197,9 @@ class ResultStore:
 
         if not selected_sources(base_run) or selected_sources(base_run) != selected_sources(next_run):
             outcome["reasons"].append("source_selection_changed")
-        if base_run.admission.get("adapter_revision") is None or (
-                base_run.admission.get("adapter_revision") != next_run.admission.get("adapter_revision")):
+        base_adapter = (base_run.admission or {}).get("adapter_revision")
+        next_adapter = (next_run.admission or {}).get("adapter_revision")
+        if base_adapter is None or base_adapter != next_adapter:
             outcome["reasons"].append("adapter_version_changed_or_unknown")
         for version in ("provider_version", "rule_version"):
             if not base_raw.get(version) or not next_raw.get(version):

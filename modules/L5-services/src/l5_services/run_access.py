@@ -27,7 +27,7 @@ class RunStore:
         self.relationship_revision = relationship_revision
 
     def _visible(self, run):
-        scope = run.admission.get("scope") or {}
+        scope = run.scope or (run.admission or {}).get("scope") or {}
         return ((self.relationship_revision is None or scope.get("relationship_revision") == self.relationship_revision)
                 and (scope.get("owner_id") == self.actor_id or scope.get("visibility") == "product_team"))
 
@@ -134,6 +134,29 @@ class RunStore:
         ).values(completed_at=now, fence=Work.fence + 1, dispatch_owner=None, dispatch_until=None,
                  lease_owner=None, lease_until=None), execution_options={"synchronize_session": False})
         await self.session.refresh(run)
+        return await self._commit_mutation("cancel", idempotency_key, request, request_hash, run)
+
+    async def cancel_native(self, run_id, reason, idempotency_key, *, now=None):
+        run = await self.get(run_id, for_update=True)
+        scope = run.scope or {}
+        if run.origin != "native" or scope.get("owner_id") != self.actor_id:
+            raise HTTPException(404, detail={"code": "not_found"})
+        request = {"run_id": run_id, "reason": reason}
+        request_hash = sha256(json.dumps(request, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        previous = await self.replay("cancel", idempotency_key, request_hash)
+        if previous is not None:
+            return previous
+        if run.state in {"succeeded", "failed", "cancelled", "partial"}:
+            raise HTTPException(409, detail={"code": "not_cancellable"})
+        if run.state != "cancel_requested":
+            now = now or datetime.now(UTC)
+            monitoring = dict(run.monitoring or {})
+            monitoring["next_poll_at"] = now.astimezone(UTC).isoformat().replace("+00:00", "Z")
+            run.state = "cancel_requested"
+            run.cancel_reason = reason
+            run.next_check_at = now
+            run.monitoring = monitoring
+            run.revision += 1
         return await self._commit_mutation("cancel", idempotency_key, request, request_hash, run)
 
     async def reconcile(self, run_id, reason, idempotency_key, *, now=None):

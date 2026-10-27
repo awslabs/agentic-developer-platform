@@ -8,8 +8,8 @@ from l5_services.models.run import view_run
 from l5_services.run_input import validate_run_input
 
 
-def validate_mutation(service_id, body, idempotency_key):
-    if service_id != "security":
+def validate_mutation(service_id, body, idempotency_key, *, allow_devops=False):
+    if service_id != "security" and not (allow_devops and service_id == "devops"):
         raise HTTPException(404, detail={"code": "not_found"})
     if idempotency_key is None:
         raise HTTPException(428, detail={"code": "precondition_required"})
@@ -57,7 +57,7 @@ def create_runs_router(backend_dependency):
         limit: int = Query(25, ge=1, le=100), cursor: str | None = Query(None, min_length=1, max_length=2048),
         backend=Depends(backend_dependency),
     ):
-        if service_id != "security":
+        if service_id not in {"security", "devops"}:
             raise HTTPException(404, detail={"code": "not_found"})
         runs = await backend.list_runs(product_id, project_id, service_id, cursor)
         page = runs[:limit]
@@ -70,7 +70,7 @@ def create_runs_router(backend_dependency):
     @router.get("/runs/{run_id}", operation_id="getRun")
     async def get_run(product_id: str, project_id: str, service_id: str, run_id: str,
                       response: Response, backend=Depends(backend_dependency)):
-        if service_id != "security":
+        if service_id not in {"security", "devops"}:
             raise HTTPException(404, detail={"code": "not_found"})
         run = await backend.get_run(product_id, project_id, service_id, run_id)
         response.headers["ETag"] = f'"{run.revision}"'
@@ -83,7 +83,7 @@ def create_runs_router(backend_dependency):
         idempotency_key: str | None = Header(None, alias="Idempotency-Key"),
         backend=Depends(backend_dependency),
     ):
-        reason = validate_mutation(service_id, body, idempotency_key)
+        reason = validate_mutation(service_id, body, idempotency_key, allow_devops=True)
         run = await backend.cancel_run(product_id, project_id, service_id, run_id, reason, idempotency_key)
         return mutation_response(run, response)
 

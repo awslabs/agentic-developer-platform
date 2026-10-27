@@ -4,6 +4,8 @@ from .attempt import WorkerAttempt
 from .binding import Binding
 from .configuration import Configuration, ConfigurationReceipt, ConfigurationVersion
 from .devops_knowledge import DevopsKnowledgePublication
+from .devops_event import NativeEventReceipt
+from .devops_observation import NativeRunIdentity
 from .devops_space import DevopsSpaceIntent
 from .event import EventReceipt
 from .evidence import AssessmentResult, ProviderObservation

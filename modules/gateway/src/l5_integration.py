@@ -504,6 +504,7 @@ class GatewayConfigurationBackend:
                 select(Run).where(
                     Run.tenant_id == scope["tenant_id"],
                     Run.service_id == "devops",
+                    Run.origin == "adp_submitted",
                 )
             )
         ).all()
@@ -603,8 +604,12 @@ class GatewayConfigurationBackend:
         )
 
     async def cancel_run(self, product_id, project_id, service_id, run_id, reason, idempotency_key):
-        await self.get_run(product_id, project_id, service_id, run_id)
+        run = await self.get_run(product_id, project_id, service_id, run_id)
         store = await self.run_store(product_id, project_id, service_id)
+        if service_id == "devops" and run.origin == "native":
+            if self.actor.account_type != "human":
+                raise HTTPException(404, detail={"code": "not_found"})
+            return await store.cancel_native(run_id, reason, idempotency_key)
         return await store.cancel_queued(run_id, reason, idempotency_key)
 
     async def reconcile_run(self, product_id, project_id, service_id, run_id, reason, idempotency_key):
