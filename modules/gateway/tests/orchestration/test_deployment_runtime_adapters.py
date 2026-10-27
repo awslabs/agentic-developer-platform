@@ -5,6 +5,7 @@ import copy
 import hashlib
 import io
 import json
+import subprocess
 import sys
 import zipfile
 from datetime import UTC, datetime
@@ -52,13 +53,26 @@ def certificate():
     )
 
 
-@pytest.fixture(params=["legacy", "nullable-observation"])
+@pytest.fixture(params=["legacy", "nullable-observation", "observation"])
 def runtime(monkeypatch, certificate, request):
     manifest = json.loads((Path(__file__).parent / "fixtures/adapter-foundation-manifest.json").read_text())
-    if request.param == "nullable-observation":
-        resources = {item["kind"]: item for item in manifest["items"]}
-        configuration = json.loads(resources["ConfigMap"]["data"]["config.json"])
+    resources = {item["kind"]: item for item in manifest["items"]}
+    configuration = json.loads(resources["ConfigMap"]["data"]["config.json"])
+    if request.param != "legacy":
         configuration["observation"] = None
+        if request.param == "observation":
+            configuration["mode"] = "observation"
+            configuration["observation"] = {
+                "core_authorize_url": "https://core.example.test/internal/v1/tool-adapters/authorize",
+                "core_role_arn": f"arn:aws:iam::{ACCOUNT}:role/gateway",
+                "assertion_key_arn": f"arn:aws:kms:us-east-1:{ACCOUNT}:key/12345678-1234-1234-1234-123456789abc",
+                "edge_provenance_sha256": "c" * 64,
+                "identity_workload": "dev-atlassian-mcp-oauth-user",
+                "identity_provider": "dev-atlassian-mcp-user",
+                "config_revision": "d" * 64,
+                "subject_schema_sha256": "e" * 64,
+                "sites_schema_sha256": "f" * 64,
+            }
         raw = json.dumps(configuration, separators=(",", ":"))
         resources["ConfigMap"]["data"]["config.json"] = raw
         annotations = resources["Deployment"]["spec"]["template"]["metadata"]["annotations"]
@@ -155,6 +169,7 @@ def runtime(monkeypatch, certificate, request):
         slices=slices,
         calls=[],
         probe_status=200,
+        readiness_mode=configuration["mode"],
         changed=None,
         contract=copy.deepcopy(CONTRACT),
     )
@@ -167,7 +182,7 @@ def runtime(monkeypatch, certificate, request):
         if "/proxy/" in path:
             value = {"service": "adp-tool-adapters", **state.contract}
             if path.endswith("/readyz"):
-                value.update(status="ready", mode="foundation", execution_enabled=False)
+                value.update(status="ready", mode=state.readiness_mode, execution_enabled=False)
             return httpx.Response(state.probe_status, json=value)
         if path in lists:
             # Exercise the real KubernetesRuntime.get -> httpx transport. A
@@ -209,6 +224,7 @@ def rehash(runtime):
 
 
 def test_actual_observer_and_gateway_transport_produce_bounded_observation(runtime):
+    loaded = set(sys.modules)
     observed = verify(runtime)
     assert observed == {
         "component": "tool-adapters",
@@ -223,7 +239,7 @@ def test_actual_observer_and_gateway_transport_produce_bounded_observation(runti
     }
     assert observed["observed_at"].tzinfo is not None
     assert all("secrets" not in request.url.path and "/exec" not in request.url.path for request in runtime.calls)
-    assert "tool_adapters.server" not in sys.modules
+    assert "tool_adapters.server" not in set(sys.modules) - loaded
 
 
 @pytest.mark.parametrize(
@@ -265,6 +281,8 @@ def test_reviewed_expectation_binding_precedes_cluster_reads(runtime, difference
         rehash(runtime)
     elif difference in {"foundation_observation", "unknown_configuration"}:
         configuration = json.loads(resources["ConfigMap"]["data"]["config.json"])
+        if difference == "foundation_observation":
+            configuration["mode"] = "foundation"
         configuration["observation" if difference == "foundation_observation" else "unknown"] = {}
         resources["ConfigMap"]["data"]["config.json"] = json.dumps(configuration)
         rehash(runtime)
@@ -276,7 +294,7 @@ def test_reviewed_expectation_binding_precedes_cluster_reads(runtime, difference
     assert not runtime.calls
 
 
-@pytest.mark.parametrize("difference", ["image", "contract", "route", "changed"])
+@pytest.mark.parametrize("difference", ["image", "contract", "route", "changed", "mode"])
 def test_actual_readback_mismatch_cannot_become_healthy(runtime, difference):
     if difference == "image":
         runtime.pods[0]["status"]["containerStatuses"][0]["imageID"] = "sha256:" + "f" * 64
@@ -286,6 +304,8 @@ def test_actual_readback_mismatch_cannot_become_healthy(runtime, difference):
         runtime.slices[0]["endpoints"][0]["targetRef"]["uid"] = "foreign-pod"
     elif difference == "changed":
         runtime.changed = "/services/tool-adapters"
+    elif difference == "mode":
+        runtime.readiness_mode = "foundation" if runtime.readiness_mode == "observation" else "observation"
     with pytest.raises(CycleBlockedError, match="deployment_adapter_runtime_mismatch"):
         verify(runtime)
 
@@ -304,7 +324,13 @@ def test_staged_observer_is_the_exact_dependency_free_owner_source(monkeypatch, 
     monkeypatch.setattr(adapters, "_observer_path", lambda: path)
     try:
         module = adapters._observer()
-        assert callable(module.observe) and "tool_adapters.server" not in sys.modules
+        assert callable(module.observe)
+        subprocess.run(
+            [sys.executable, "-I", "-S", "-c", "import runpy,sys; assert callable(runpy.run_path(sys.argv[1])['observe'])", str(path)],
+            check=True,
+            capture_output=True,
+            timeout=10,
+        )
         assert hashlib.sha256(path.read_bytes()).digest() == hashlib.sha256(source).digest()
     finally:
         adapters._observer.cache_clear()
@@ -340,6 +366,8 @@ def compatibility_release(runtime, request):
     document = release_document(runtime)
     configmap = next(item for item in document["adapter_manifest"]["items"] if item["kind"] == "ConfigMap")
     configuration = json.loads(configmap["data"]["config.json"])
+    configuration["mode"] = request.param
+    configuration["observation"] = None
     identity = {
         "provider": "fixture-atlassian-mcp-user",
         "workload": "fixture-atlassian-mcp-oauth-user",
@@ -360,7 +388,7 @@ def compatibility_release(runtime, request):
             "subject_schema_sha256": identity["subject_schema_sha256"],
             "sites_schema_sha256": identity["sites_schema_sha256"],
         }
-        configmap["data"]["config.json"] = json.dumps(configuration, separators=(",", ":"))
+    configmap["data"]["config.json"] = json.dumps(configuration, separators=(",", ":"))
     document["assets"]["adapter-manifest.json"] = hashlib.sha256(adapters.canonical_bytes(document["adapter_manifest"])).hexdigest()
     document["compatibility"] = {
         "adapter": {

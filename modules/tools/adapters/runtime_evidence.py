@@ -32,6 +32,26 @@ def require(condition, reason):
         raise ObservationError("adapter_" + reason)
 
 
+def validate_configuration(configuration):
+    """Keep adapter mode semantics in the component-owned verifier."""
+    require(
+        isinstance(configuration, dict)
+        and {"schema_version", "mode", "release"}
+        <= set(configuration)
+        <= {"schema_version", "mode", "release", "observation"}
+        and configuration["schema_version"] == "1.0",
+        "configuration_invalid",
+    )
+    mode = configuration["mode"]
+    require(isinstance(mode, str) and mode in {"foundation", "observation"}, "configuration_mode_invalid")
+    require(
+        configuration.get("observation") is None
+        if mode == "foundation"
+        else isinstance(configuration.get("observation"), dict),
+        "configuration_invalid",
+    )
+
+
 def subset(expected, actual):
     """Allow Kubernetes defaults, while comparing every release-owned field."""
     if isinstance(expected, dict):
@@ -237,7 +257,7 @@ def observe(get, expected, metadata):
     )
     raw = config["data"]["config.json"]
     configuration = json.loads(raw)
-    require(configuration.get("mode") in {"foundation", "observation"}, "configuration_mode_invalid")
+    validate_configuration(configuration)
     release = configuration["release"]
     expected_spec = wanted["Deployment"]["spec"]
     spec, status = deployment.get("spec", {}), deployment.get("status", {})

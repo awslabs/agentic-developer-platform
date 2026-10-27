@@ -63,7 +63,12 @@ def _observer():
         require(spec is not None and spec.loader is not None, "observer_unavailable")
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
-        require(callable(getattr(module, "observe", None)) and isinstance(getattr(module, "ObservationError", None), type), "observer_unavailable")
+        require(
+            callable(getattr(module, "observe", None))
+            and callable(getattr(module, "validate_configuration", None))
+            and isinstance(getattr(module, "ObservationError", None), type),
+            "observer_unavailable",
+        )
         return module
     except (OSError, ImportError, AttributeError, SyntaxError):
         raise CycleBlockedError("deployment_adapter_observer_unavailable") from None
@@ -127,15 +132,13 @@ def _expectations(kube, artifact, manifest, contract):
     raw = resources["ConfigMap"].get("data", {}).get("config.json")
     require(isinstance(raw, str) and len(raw.encode()) <= 65536, "configuration_invalid")
     configuration = json.loads(raw, object_pairs_hook=_unique_object)
-    require(
-        isinstance(configuration, dict)
-        and {"schema_version", "mode", "release"} <= set(configuration) <= {"schema_version", "mode", "release", "observation"}
-        and configuration["schema_version"] == "1.0"
-        and configuration["mode"] == "foundation"
-        # The renderer serializes the optional observation configuration as null.
-        and configuration.get("observation") is None,
-        "configuration_invalid",
-    )
+    # The signed manifest binds the complete configuration. Its component-owned
+    # verifier defines valid modes; the delivery engine must not duplicate them.
+    module = _observer()
+    try:
+        module.validate_configuration(configuration)
+    except module.ObservationError:
+        raise CycleBlockedError("deployment_adapter_configuration_invalid") from None
     release = configuration["release"]
     require(
         isinstance(release, dict)
