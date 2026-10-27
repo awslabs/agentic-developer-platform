@@ -30,7 +30,8 @@ if user && (!user.admin? || user.email != 'adp-home-reconciler@adp.invalid')
 end
 unless user
   user = User.new(username: 'adp-home-reconciler', name: 'ADP home reconciler',
-    email: 'adp-home-reconciler@adp.invalid', password: SecureRandom.hex(32), admin: true)
+    email: 'adp-home-reconciler@adp.invalid', password: SecureRandom.hex(32), admin: true,
+    external: false, can_create_group: true)
   user.assign_personal_namespace(Organizations::Organization.default_organization)
   user.skip_confirmation!
   user.save!
