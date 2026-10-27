@@ -1367,7 +1367,8 @@ async def detect_stalls(
     while report.nodes_examined < _ITEM_BACKSTOP:
         remaining = _ITEM_BACKSTOP - report.nodes_examined
         try:
-            page = await _fetch_candidate_page(session, after_id=after_id, limit=min(_PAGE_SIZE, remaining))
+            async with session.begin_nested():
+                page = await _fetch_candidate_page(session, after_id=after_id, limit=min(_PAGE_SIZE, remaining))
         except Exception:
             # A page we cannot read is a real failure, not an empty page. Reporting
             # success here would be the silent stall this module exists to end.
@@ -1382,8 +1383,13 @@ async def detect_stalls(
 
         for candidate in page:
             report.record(candidate.org_id, "nodes_examined")
+            node_report = StallReport()
             try:
-                await _examine(session, candidate, report, now=now, config=config, notify_config=notify_config)
+                # Catching a PostgreSQL error does not restore its transaction.
+                # Isolate each check so a deadlock cannot discard prior delivery
+                # observations or poison every later node in this engine pass.
+                async with session.begin_nested():
+                    await _examine(session, candidate, node_report, now=now, config=config, notify_config=notify_config)
             except Exception:
                 # Per-node containment: log, count, force non-success, keep going.
                 logger.exception(
@@ -1392,6 +1398,10 @@ async def detect_stalls(
                     candidate.org_id,
                 )
                 report.record(candidate.org_id, "errors")
+            else:
+                for org_id, counts in node_report.per_org.items():
+                    for key, amount in counts.items():
+                        report.record(org_id, key, amount)
 
         after_id = page[-1].node_id
 
