@@ -50,6 +50,8 @@ def _instant(value):
 
 
 def _exact_sources(run_input, scope):
+    if run_input.get("service_id") == "devops":
+        return []
     sources = run_input.get("sources")
     capability = run_input.get("capability")
     source_type = {"threat_model": "document", "code_review": "repository_commit"}.get(capability)
@@ -93,16 +95,33 @@ def _verify_snapshot(snapshot, source, exclusions, deadline):
 
 def _validate_target(run_input, verified):
     trigger = verified.get("trigger")
+    scope = verified.get("scope") or {}
+    if verified.get("service_id") == "devops":
+        options = run_input.get("devops_input") or {}
+        resources = options.get("resource_refs") or []
+        telemetry = options.get("telemetry_refs") or []
+        if (run_input.get("service_id") != "devops"
+                or any((reference["tenant_id"], reference["project_id"])
+                       != (scope.get("tenant_id"), scope.get("project_id"))
+                       for reference in resources + telemetry)
+                or not isinstance(trigger, dict)
+                or trigger.get("resource_refs") != resources
+                or trigger.get("telemetry_refs") != telemetry):
+            raise HTTPException(404, detail={"code": "not_found"})
+    elif verified.get("service_id") != "security" or run_input.get("service_id", "security") != "security":
+        raise HTTPException(404, detail={"code": "not_found"})
     if verified.get("configuration_enabled") is not True:
         raise HTTPException(409, detail={"code": "configuration_disabled"})
     if not isinstance(trigger, dict) or trigger.get("enabled") is not True:
         raise HTTPException(409, detail={"code": "trigger_disabled"})
     if (trigger.get("capability") != run_input.get("capability")
             or trigger.get("binding_id") != run_input.get("binding_id")
-            or trigger.get("source_refs") != run_input.get("sources")):
+            or (verified.get("service_id") == "security"
+                and trigger.get("source_refs") != run_input.get("sources"))):
         raise HTTPException(404, detail={"code": "not_found"})
     kind = trigger.get("kind")
-    if (kind not in {"manual", "pull_request", "document_revision", "schedule"}
+    if (kind not in ({"manual", "pull_request", "document_revision", "schedule"}
+                    | ({"native_event"} if verified.get("service_id") == "devops" else set()))
             or (kind == "manual") != (verified.get("event_id") is None)
             or verified.get("actor_type") != ("human" if kind == "manual" else "service")):
         raise HTTPException(409, detail={"code": "trigger_mismatch"})
@@ -115,6 +134,7 @@ def _validate_target(run_input, verified):
 async def admit_run(
     session: AsyncSession, source_client, run_input: dict, verified: dict, idempotency_key: str,
     *, now: datetime | None = None, retry_of: str | None = None, reason: str | None = None,
+    budget_guard=None,
 ) -> Run:
     """Admit a request after the caller has verified scope, binding and delegation."""
     now = now or datetime.now(UTC)
@@ -183,6 +203,13 @@ async def admit_run(
         raise HTTPException(409, detail={"code": "idempotency_conflict"})
     if preparation.verified != verified:
         raise HTTPException(409, detail={"code": "stale_revision"})
+    if service_id == "devops":
+        if budget_guard is None:
+            raise HTTPException(503, detail={"code": "budget_authority_unavailable"})
+        previous = await budget_guard(session, verified["limits"], scope, now, replay)
+        if previous is not None:
+            await session.commit()
+            return previous
     deadline = preparation.deadline_at.replace(tzinfo=preparation.deadline_at.tzinfo or UTC)
     if deadline <= now:
         raise HTTPException(410, detail={"code": "source_expired"})
@@ -209,6 +236,10 @@ async def admit_run(
         "visibility", "classification", "causal_origin", "exclusions", "monitoring_policy",
     )
     admission = {field: verified[field] for field in fields}
+    if service_id == "devops":
+        admission["service_id"] = "devops"
+        admission["native_space_ref"] = verified["native_space_ref"]
+        admission["provider_identity"] = verified["provider_identity"]
     admission.update(admitted_at=now.isoformat().replace("+00:00", "Z"),
                      expires_at=deadline.isoformat().replace("+00:00", "Z"), source_snapshots=snapshots)
     if verified.get("event_id") is not None:
@@ -245,13 +276,15 @@ async def admit_run(
 
 async def retry_and_dispatch(
     session, sessions, source_client, publish, verified, run_id, reason, idempotency_key, *, now=None,
+    budget_guard=None,
 ):
     scope = verified["scope"]
     store = RunStore(session, scope["tenant_id"], scope["product_id"], scope["project_id"],
                      verified["service_id"], verified["actor_id"], scope["relationship_revision"])
     original = await store.owned(run_id)
     await submit_and_dispatch(session, sessions, source_client, publish, original.input, verified,
-                              idempotency_key, now=now, retry_of=run_id, reason=reason)
+                              idempotency_key, now=now, retry_of=run_id, reason=reason,
+                              budget_guard=budget_guard)
     receipt = await session.get(RunReceipt, store.receipt_key("retry", idempotency_key))
     return receipt.response
 
@@ -291,11 +324,11 @@ async def reconcile_and_dispatch(store, sessions, publish, run_id, reason, idemp
 async def submit_and_dispatch(
     session: AsyncSession, sessions, source_client, publish, run_input: dict, verified: dict,
     idempotency_key: str, *, now: datetime | None = None,
-    retry_of: str | None = None, reason: str | None = None,
+    retry_of: str | None = None, reason: str | None = None, budget_guard=None,
 ) -> Run:
     """Attempt immediate publication only after a durable admission or replay."""
     run = await admit_run(session, source_client, run_input, verified, idempotency_key, now=now,
-                          retry_of=retry_of, reason=reason)
+                          retry_of=retry_of, reason=reason, budget_guard=budget_guard)
     try:
         async with sessions() as independent:
             work_id = await independent.scalar(select(Work.work_id).where(

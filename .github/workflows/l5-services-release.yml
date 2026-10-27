@@ -1,0 +1,62 @@
+name: L5 Security Artifact Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      reviewed_source_sha:
+        description: Reviewed main commit whose wheel and worker archive will be published
+        required: true
+        type: string
+      environment:
+        description: Protected target for the explicit artifact publication
+        required: true
+        type: choice
+        options: [dev, test, prod]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: l5-security-release-${{ inputs.environment }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: arc-runner-org
+    environment: adp-deploy-${{ inputs.environment }}
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.reviewed_source_sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Verify reviewed source and private target
+        env:
+          SOURCE_SHA: ${{ inputs.reviewed_source_sha }}
+          RELEASE_BUCKET: ${{ vars.ADP_L5_RELEASE_BUCKET }}
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          git fetch --no-tags origin main
+          git merge-base --is-ancestor HEAD FETCH_HEAD
+          test -n "$RELEASE_BUCKET"
+      - uses: ./.github/actions/trusted-deployment
+        with:
+          role_arn: ${{ vars.ADP_DEPLOY_ROLE_ARN }}
+          region: ${{ vars.ADP_DEPLOY_REGION || 'us-east-1' }}
+      - name: Build and publish one pinned release
+        env:
+          SOURCE_SHA: ${{ inputs.reviewed_source_sha }}
+          RELEASE_BUCKET: ${{ vars.ADP_L5_RELEASE_BUCKET }}
+        run: |
+          set -euo pipefail
+          python3 -m pip install uv==0.13.5
+          mkdir -p "$RUNNER_TEMP/l5-security-release"
+          wheel="$(modules/L5-services/scripts/build-package.sh "$RUNNER_TEMP/l5-security-release" | tail -1)"
+          modules/L5-services/scripts/build-workers.sh "$wheel" "$RUNNER_TEMP/l5-security-release"
+          modules/L5-services/scripts/publish-workers.sh "$wheel" "$RUNNER_TEMP/l5-security-release/l5-security-workers.zip" "$RELEASE_BUCKET" "$SOURCE_SHA"

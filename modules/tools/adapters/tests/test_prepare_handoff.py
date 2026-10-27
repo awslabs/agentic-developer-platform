@@ -94,6 +94,7 @@ class Cloud:
             }
             for name in ("legacy", "adapter")
         ]
+        self.ingress_endpoints = [{"hostname": self.balancers[1]["DNSName"]}]
         self.method = {
             "security": [{"sigv4": []}],
             "x-amazon-apigateway-auth": {"type": "AWS_IAM"},
@@ -161,6 +162,14 @@ class Cloud:
         # deployment-owned connector configuration.
         self.runtime_release = {**copy.deepcopy(self.config["release"]), "group": "atlassian-foundation"}
         self.runtime_settings = runtime_configuration(self.runtime_release)
+        self.catalogue_maps = {name: {} for name in ("gateway", "facade")}
+        self.catalogue_deployments = {
+            name: {
+                "metadata": {"resourceVersion": "1"},
+                "spec": {"template": {"metadata": {}, "spec": {"containers": [{"name": name, "env": []}]}}},
+            }
+            for name in ("gateway", "facade")
+        }
 
     def clients(self, _):
         return self
@@ -332,10 +341,12 @@ class Cloud:
         self.stages[stageName]["deploymentId"] = patchOperations[0]["value"]
         self.record("select-baseline")
 
-    def kubectl(self, *args):
+    def kubectl(self, *args, mutation=False):
+        if args[1] in self.catalogue_maps:
+            return self.catalogue_kubectl(*args, mutation=mutation)
         kind = args[3]
         if kind == "ingress":
-            return json.dumps({"status": {"loadBalancer": {"ingress": [{"hostname": self.balancers[1]["DNSName"]}]}}})
+            return json.dumps({"status": {"loadBalancer": {"ingress": self.ingress_endpoints}}})
         if kind.startswith("configmap"):
             return json.dumps(
                 {
@@ -369,6 +380,32 @@ class Cloud:
                 },
             }
         )
+
+    def catalogue_kubectl(self, *args, mutation=False):
+        namespace, action, resource = args[1:4]
+        is_map = resource == "configmap/adp-tool-adapter-runtime"
+        document = (
+            {"metadata": {"resourceVersion": "1"}, "data": self.catalogue_maps[namespace]}
+            if is_map
+            else self.catalogue_deployments[namespace]
+        )
+        if action == "get":
+            return json.dumps(document)
+        assert action == "patch" and mutation
+        changes = json.loads(next(value.removeprefix("--patch=") for value in args if value.startswith("--patch=")))
+        for change in changes:
+            keys = change["path"].strip("/").split("/")
+            target = document
+            for key in keys[:-1]:
+                target = target[int(key)] if isinstance(target, list) else target[key]
+            if change["op"] == "test":
+                assert target[keys[-1]] == change["value"]
+            else:
+                assert change["op"] == "add"
+                target[keys[-1]] = change["value"]
+        if is_map:
+            self.catalogue_maps[namespace] = document["data"]
+        return ""
 
 
 @pytest.fixture
@@ -408,6 +445,31 @@ def test_prepares_against_configured_foundation_image_before_the_fenced_group_ch
     # connector release group itself; only the fenced transition may do that.
     assert cloud.runtime_release["group"] == "atlassian-foundation"
     assert cloud.stages["dev"]["deploymentId"] == result["plan"]["before"]["deployment_id"]
+
+
+def test_prepares_with_kubernetes_ingress_port_metadata(cloud):
+    cloud.ingress_endpoints[0]["ports"] = [{"port": 80, "protocol": ""}]
+    result = cloud.preparer().prepare()
+    assert result["selectors"]["adapter_host"] == cloud.balancers[1]["DNSName"]
+    assert set(cloud.targets) == cloud.module.CONNECTORS | {"knowledge"}
+
+
+@pytest.mark.parametrize(
+    "endpoints",
+    [
+        [],
+        [{"hostname": "foreign.example"}],
+        [{"ip": "10.0.0.1"}],
+        [{"hostname": "internal-adapter.elb.amazonaws.com", "ip": "10.0.0.1"}],
+        [{"hostname": "internal-adapter.elb.amazonaws.com"}, {"hostname": "foreign.example"}],
+    ],
+)
+def test_refuses_changed_or_ambiguous_ingress_before_preparation_mutations(cloud, endpoints):
+    cloud.ingress_endpoints = endpoints
+    with pytest.raises(ValueError, match="adapter_handoff_refused"):
+        cloud.preparer().prepare()
+    assert not set(cloud.calls) - {"journal"}
+    assert set(cloud.targets) == {"knowledge"}
 
 
 @pytest.mark.parametrize(
@@ -459,6 +521,8 @@ def outage_runtime(cloud, monkeypatch):
     core_settings = {}
 
     def kubectl(*args, mutation=False):
+        if args[1] in cloud.catalogue_maps and (args[3] == "configmap/adp-tool-adapter-runtime" or args[2] == "patch"):
+            return cloud.catalogue_kubectl(*args, mutation=mutation)
         if args[1] == "adapters":
             if args[2] == "get" and args[3].startswith("configmap"):
                 return json.dumps(
@@ -486,29 +550,16 @@ def outage_runtime(cloud, monkeypatch):
         if args[2:4] == ("set", "env"):
             assert mutation and core.state["status"] == "fenced"
             core_settings[args[1]] = dict(item.split("=", 1) for item in args if item.startswith("ADP_TOOL_ADAPTER_"))
+            current = cloud.catalogue_deployments[args[1]]["spec"]["template"]["spec"]["containers"][0]
+            current["env"] = [value for value in current["env"] if value["name"] not in core_settings[args[1]]]
+            current["env"].extend({"name": name, "value": value} for name, value in core_settings[args[1]].items())
             cloud.calls.append("configure-" + args[1] + ":" + core_settings[args[1]]["ADP_TOOL_ADAPTER_LEGACY_ENABLED"])
             return ""
         if args[2:4] == ("rollout", "status"):
             return ""
         assert args[2] == "get"
-        return json.dumps(
-            {
-                "spec": {
-                    "template": {
-                        "spec": {
-                            "containers": [
-                                {
-                                    "name": selected["container"],
-                                    "env": [
-                                        {"name": name, "value": value} for name, value in core_settings[args[1]].items()
-                                    ],
-                                }
-                            ]
-                        }
-                    }
-                }
-            }
-        )
+        assert selected["container"] == args[1]
+        return cloud.catalogue_kubectl(*args)
 
     def authorize(environment, **arguments):
         if "transition" in arguments:
@@ -725,14 +776,38 @@ def test_rollback_loader_refuses_unbound_or_changed_original_plan_without_mutati
 @pytest.mark.parametrize(
     "operation", ["journal", "target-atlassian", "ingress", "endpoint-policy", "deployment", "stage", "select-baseline"]
 )
-def test_response_loss_reconciles_original_resources_without_duplicates(cloud, operation):
+@pytest.mark.parametrize("new_attempt", [False, True])
+def test_response_loss_reconciles_original_resources_without_duplicates(cloud, operation, new_attempt):
     cloud.fail_once = operation
     with pytest.raises(OSError):
         cloud.preparer().prepare()
+    original_owner = copy.deepcopy(cloud.preparer().owner)
+    if new_attempt:
+        cloud.env["ADP_CORRELATION"] = "orch:66666666-2222-3333-4444-555555555555"
     result = cloud.preparer().prepare()
+    assert json.loads(cloud.objects[cloud.preparer().key]["Body"])["owner"] == original_owner
     assert set(cloud.targets) == cloud.module.CONNECTORS | {"knowledge"}
     assert len(cloud.deployments) == 3 and len(cloud.stages) == 3
     assert cloud.stages["dev"]["deploymentId"] == result["plan"]["before"]["deployment_id"]
+
+
+@pytest.mark.parametrize("fault", ["authority", "configuration"])
+def test_new_attempt_cannot_resume_without_current_authority_and_same_configuration(cloud, monkeypatch, fault):
+    cloud.fail_once = "journal"
+    with pytest.raises(OSError):
+        cloud.preparer().prepare()
+    cloud.env["ADP_CORRELATION"] = "orch:66666666-2222-3333-4444-555555555555"
+    if fault == "authority":
+        monkeypatch.setattr(
+            cloud.module.guard_release, "authorize", lambda *_: (_ for _ in ()).throw(ValueError("lease denied"))
+        )
+    else:
+        cloud.config["workloads"]["gateway"]["container"] = "foreign"
+    before = copy.deepcopy(cloud.objects)
+    cloud.calls.clear()
+    with pytest.raises(ValueError):
+        cloud.preparer().prepare()
+    assert not cloud.calls and cloud.objects == before
 
 
 @pytest.mark.parametrize(

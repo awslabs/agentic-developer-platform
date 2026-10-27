@@ -19,6 +19,7 @@ phases:
       # before building, exactly as bs-gateway-build.yml does. A smoke build that
       # skipped this would pass while the deploy build's selfcheck failed — the PR
       # gate would then be green on an image that cannot ship.
+      - python3 -m pip install uv==0.13.5
       - modules/gateway/scripts/stage-contracts.sh
       - bash modules/L5-services/scripts/stage-gateway.sh
       - cd modules/gateway

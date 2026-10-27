@@ -1,0 +1,91 @@
+name: L5 Security Worker Lifecycle
+
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        required: true
+        type: choice
+        options: [status, rollout, rollback, resume, teardown]
+      environment:
+        required: true
+        type: choice
+        options: [dev, test, prod]
+      release_source_sha:
+        description: Reviewed main ancestor of the worker artifact; required for rollout, rollback and resume
+        required: false
+        type: string
+      gateway_wheel_sha256:
+        description: Expected installed gateway wheel digest; required for rollout, rollback and resume
+        required: false
+        type: string
+      manifest_version:
+        description: Private version ID of the selected release manifest
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: l5-security-release-${{ inputs.environment }}
+  cancel-in-progress: false
+
+jobs:
+  lifecycle:
+    if: github.ref == 'refs/heads/main'
+    runs-on: arc-runner-org
+    environment: adp-deploy-${{ inputs.environment }}
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Check selected reviewed source
+        env:
+          SOURCE_SHA: ${{ inputs.release_source_sha }}
+          OPERATION: ${{ inputs.operation }}
+        run: |
+          set -euo pipefail
+          if [[ "$OPERATION" == rollout || "$OPERATION" == rollback || "$OPERATION" == resume ]]; then
+            [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
+            git merge-base --is-ancestor "$SOURCE_SHA" HEAD
+          fi
+      - id: identity
+        uses: ./.github/actions/trusted-deployment
+        with:
+          role_arn: ${{ vars.ADP_DEPLOY_ROLE_ARN }}
+          region: ${{ vars.ADP_DEPLOY_REGION || 'us-east-1' }}
+      - name: Apply bounded worker operation
+        env:
+          OPERATION: ${{ inputs.operation }}
+          ENVIRONMENT: ${{ inputs.environment }}
+          SOURCE_SHA: ${{ inputs.release_source_sha }}
+          GATEWAY_WHEEL: ${{ inputs.gateway_wheel_sha256 }}
+          MANIFEST_VERSION: ${{ inputs.manifest_version }}
+          RELEASE_BUCKET: ${{ vars.ADP_L5_RELEASE_BUCKET }}
+          TARGET_ACCOUNT: ${{ vars.ADP_TARGET_ACCOUNT_ID }}
+          DEPLOY_ROLE: ${{ vars.ADP_DEPLOY_ROLE_ARN }}
+        run: |
+          set -euo pipefail
+          test -n "$RELEASE_BUCKET" && test -n "$TARGET_ACCOUNT"
+          python3 modules/L5-services/scripts/worker-lifecycle.py "$OPERATION" \
+            --environment "$ENVIRONMENT" --account "$TARGET_ACCOUNT" --role-arn "$DEPLOY_ROLE" \
+            --bucket "$RELEASE_BUCKET" --source-sha "$SOURCE_SHA" \
+            --gateway-wheel-sha256 "$GATEWAY_WHEEL" --manifest-version "$MANIFEST_VERSION" \
+            --receipt "$RUNNER_TEMP/l5-worker-lifecycle-receipt.json"
+      - name: Save private lifecycle and retained-resource evidence
+        if: always() && steps.identity.outcome == 'success'
+        env:
+          RELEASE_BUCKET: ${{ vars.ADP_L5_RELEASE_BUCKET }}
+        run: |
+          set -euo pipefail
+          if [[ -f "$RUNNER_TEMP/l5-worker-lifecycle-receipt.json" ]]; then
+            version=$(aws s3api put-object --bucket "$RELEASE_BUCKET" \
+              --key "l5/security/operations/${GITHUB_RUN_ID}/${GITHUB_RUN_ATTEMPT}.json" \
+              --body "$RUNNER_TEMP/l5-worker-lifecycle-receipt.json" --if-none-match '*' --query VersionId --output text)
+            [[ -n "$version" && "$version" != None && "$version" != null ]]
+          fi

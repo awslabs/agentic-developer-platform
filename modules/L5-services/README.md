@@ -29,6 +29,15 @@ publication happens after the SQL transition commits. Deployment of the factory,
 queue mapping and IAM transport is owned by SA15; this package does not infer
 provider credentials or a public caller from the queue payload.
 
+The gateway admits DevOps investigations only when a linked, ready Product
+configuration selects the exact ready binding, pinned source references and
+current execution delegation. The deployment must supply `L5_DEVOPS_WORK_QUEUE_URL`
+for the shared SQS queue; without it, new submissions fail before admission.
+The unauthenticated incident ingress verifies the configured HMAC secret reference
+and stores a pending receipt. Provider work additionally requires the gateway
+work-authority and recovery callbacks and a configured investigation adapter;
+an acknowledged receipt alone does not mean an investigation has started.
+
 Provider submission has a separate SQL `WorkerAttempt` committed before the native
 call. Its idempotency token and input hash remain stable if the worker dies or
 loses the response; redelivery calls the adapter's scoped reconciliation method,

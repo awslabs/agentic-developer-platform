@@ -75,6 +75,8 @@ case "$SHARED_REPO" in
     bash modules/gateway/scripts/stage-contracts.sh
     if grep -Fq 'COPY l5-wheel/' modules/gateway/Dockerfile; then
       bash modules/L5-services/scripts/stage-gateway.sh
+    elif grep -Fq 'COPY .l5-release/' modules/gateway/Dockerfile; then
+      bash modules/gateway/scripts/stage-l5-wheel.sh
     fi
     cd modules/gateway
     docker build ${SHARED_BUILD_OPTIONS[@]+"${SHARED_BUILD_OPTIONS[@]}"} --build-arg "GATEWAY_RELEASE=$ADP_SOURCE_SHA" -t "$SHARED_IMAGE" .

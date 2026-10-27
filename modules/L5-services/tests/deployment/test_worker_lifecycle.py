@@ -1,0 +1,414 @@
+"""Offline lifecycle proof with a local AWS boundary; no cloud calls or infrastructure."""
+
+import base64
+import hashlib
+import importlib.util
+import json
+import subprocess
+from pathlib import Path
+
+import pytest
+import yaml
+
+
+ROOT = Path(__file__).resolve().parents[4]
+MODULE = ROOT / "modules/L5-services"
+SPEC = importlib.util.spec_from_file_location(
+    "worker_lifecycle", MODULE / "scripts/worker-lifecycle.py"
+)
+lifecycle = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(lifecycle)
+ACCOUNT = "000000000000"
+ROLE = f"arn:aws:iam::{ACCOUNT}:role/adp-dev-trusted-deployment"
+WHEEL = "a" * 64
+SOURCE = "b" * 40
+
+
+class FakeAWS:
+    def __init__(self):
+        self.calls = []
+        self.code = {"adp-dev-l5-worker": "old-code", "adp-dev-l5-repair": "old-code"}
+        self.rule = "ENABLED"
+        self.mapping = "Enabled"
+        self.archive = b"selected-worker-archive"
+        self.source = SOURCE
+        self.fail_repair = False
+        self.fail_resume = False
+        self.fail_disable = False
+        self.foreign_mapping = False
+        self.tamper = False
+        self.expand_policy = False
+        self.bad_redrive = False
+        self.extra_policy = False
+        self.missing_queue = False
+
+    def __call__(self, *args):
+        self.calls.append(args)
+        service, action = args[:2]
+        if (service, action) == ("sts", "get-caller-identity"):
+            return {
+                "Account": ACCOUNT,
+                "Arn": f"arn:aws:sts::{ACCOUNT}:assumed-role/adp-dev-trusted-deployment/session",
+            }
+        if service == "s3api" and action == "get-object":
+            key = args[args.index("--key") + 1]
+            content = self.archive
+            if key.endswith("manifest.json"):
+                content = json.dumps(
+                    {
+                        "source_sha": self.source,
+                        "wheel_sha256": WHEEL,
+                        "archive_sha256": hashlib.sha256(self.archive).hexdigest(),
+                        "archive_version": "archive-v1",
+                    }
+                ).encode()
+            elif self.tamper:
+                content = b"wrong-archive"
+            Path(args[-1]).write_bytes(content)
+            return {"VersionId": args[args.index("--version-id") + 1]}
+        if service == "lambda" and action == "list-event-source-mappings":
+            account = "111111111111" if self.foreign_mapping else ACCOUNT
+            name = "adp-dev-l5-work"
+            return {
+                "EventSourceMappings": [
+                    {
+                        "UUID": "uuid",
+                        "EventSourceArn": f"arn:aws:sqs:us-east-1:{account}:{name}",
+                    }
+                ]
+            }
+        if service == "lambda" and action == "get-event-source-mapping":
+            return {"State": self.mapping}
+        if service == "lambda" and action == "update-event-source-mapping":
+            self.mapping = "Disabled" if "--no-enabled" in args else "Enabled"
+            return {}
+        if service == "lambda" and action == "get-function-configuration":
+            name = args[args.index("--function-name") + 1]
+            return {
+                "FunctionArn": f"arn:aws:lambda:us-east-1:{ACCOUNT}:function:{name}",
+                "Role": f"arn:aws:iam::{ACCOUNT}:role/{name}",
+                "CodeSha256": self.code[name],
+                "RevisionId": "revision",
+                "LastUpdateStatus": "Successful",
+                "State": "Active",
+                "Environment": {
+                    "Variables": {"L5_WORKER_FACTORY": "installed:factory"}
+                },
+            }
+        if service == "lambda" and action == "update-function-code":
+            name = args[args.index("--function-name") + 1]
+            if self.fail_repair and name.endswith("-repair"):
+                raise subprocess.CalledProcessError(1, args)
+            self.code[name] = base64.b64encode(
+                hashlib.sha256(self.archive).digest()
+            ).decode()
+            return {}
+        if service == "lambda" and action == "wait":
+            return {}
+        if service == "events" and action == "describe-rule":
+            return {"State": self.rule}
+        if service == "events" and action in {"disable-rule", "enable-rule"}:
+            if self.fail_disable and action == "disable-rule":
+                raise subprocess.CalledProcessError(1, args)
+            if self.fail_resume and action == "enable-rule":
+                raise subprocess.CalledProcessError(1, args)
+            self.rule = "DISABLED" if action == "disable-rule" else "ENABLED"
+            return {}
+        if service == "iam":
+            name = args[args.index("--role-name") + 1]
+            if action == "get-role":
+                return {"Role": {"Arn": f"arn:aws:iam::{ACCOUNT}:role/{name}",
+                                 "PermissionsBoundary": {"PermissionsBoundaryArn": f"arn:aws:iam::{ACCOUNT}:policy/approved-boundary"}}}
+            if action == "list-role-policies":
+                return {"PolicyNames": [name]}
+            if action == "list-attached-role-policies":
+                return {"AttachedPolicies": [{"PolicyArn": "extra"}] if self.extra_policy else []}
+            if action == "get-role-policy":
+                region = "us-east-1"
+                network = ["ec2:CreateNetworkInterface", "ec2:DescribeNetworkInterfaces",
+                           "ec2:DeleteNetworkInterface", "ec2:AssignPrivateIpAddresses",
+                           "ec2:UnassignPrivateIpAddresses"]
+                queue_actions = (["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:GetQueueAttributes",
+                                  "sqs:ChangeMessageVisibility", "sqs:SendMessage"] if name.endswith("worker") else ["sqs:SendMessage"])
+                if self.expand_policy:
+                    queue_actions = ["sqs:*"]
+                return {"PolicyDocument": {"Version": "2012-10-17", "Statement": [
+                    {"Effect": "Allow", "Action": ["logs:CreateLogStream", "logs:PutLogEvents"],
+                     "Resource": f"arn:aws:logs:{region}:{ACCOUNT}:log-group:/aws/lambda/{name}:*"},
+                    {"Effect": "Allow", "Action": queue_actions,
+                     "Resource": f"arn:aws:sqs:{region}:{ACCOUNT}:adp-dev-l5-work"},
+                    {"Effect": "Allow", "Action": network, "Resource": "*"},
+                    {"Effect": "Deny", "Action": network, "Resource": "*",
+                     "Condition": {"ArnEquals": {"lambda:SourceFunctionArn": f"arn:aws:lambda:{region}:{ACCOUNT}:function:{name}"}}},
+                ]}}
+        if service == "sqs" and action == "get-queue-url":
+            return {"QueueUrl": f"https://sqs.us-east-1.amazonaws.com/{ACCOUNT}/{args[args.index('--queue-name') + 1]}"}
+        if service == "sqs" and action == "get-queue-attributes":
+            queue_name = args[args.index("--queue-url") + 1].rsplit("/", 1)[-1]
+            dead_letter = queue_name.endswith("-dlq")
+            return {"Attributes": {
+                "QueueArn": f"arn:aws:sqs:us-east-1:{ACCOUNT}:{queue_name}",
+                "MessageRetentionPeriod": "1209600" if dead_letter else ("0" if self.missing_queue else "345600"),
+                "ApproximateNumberOfMessages": "2",
+                "ApproximateNumberOfMessagesDelayed": "0",
+                "ApproximateNumberOfMessagesNotVisible": "1",
+                "RedrivePolicy": json.dumps({
+                    "deadLetterTargetArn": f"arn:aws:sqs:us-east-1:{ACCOUNT}:adp-dev-l5-work-dlq",
+                    "maxReceiveCount": 10 if self.bad_redrive else 5,
+                }),
+            }}
+        raise AssertionError(f"Unexpected mocked operation: {service} {action}")
+
+
+def invoke(
+    fake, monkeypatch, tmp_path, action, *, source=SOURCE, wheel=WHEEL, role=ROLE
+):
+    monkeypatch.setattr(lifecycle, "aws", fake)
+    receipt = tmp_path / f"{action}.json"
+    result = lifecycle.main(
+        [
+            action,
+            "--environment",
+            "dev",
+            "--account",
+            ACCOUNT,
+            "--role-arn",
+            role,
+            "--bucket",
+            "private-artifacts",
+            "--source-sha",
+            source,
+            "--gateway-wheel-sha256",
+            wheel,
+            "--manifest-version",
+            "manifest-v1",
+            "--receipt",
+            str(receipt),
+        ]
+    )
+    return result, json.loads(receipt.read_text())
+
+
+def test_status_records_owned_roles_boundary_queue_depth_and_retention(monkeypatch, tmp_path):
+    fake = FakeAWS()
+    result, receipt = invoke(fake, monkeypatch, tmp_path, "status")
+    assert result == 0
+    assert receipt["scope"]["roles"]["repair"]["boundary_arn"] == f"arn:aws:iam::{ACCOUNT}:policy/approved-boundary"
+    assert receipt["scope"]["queues"]["dead_letter"]["retention_seconds"] == 1209600
+    assert receipt["scope"]["queues"]["work"]["approximate_messages"]["ApproximateNumberOfMessages"] == "2"
+    assert receipt["observed"]["mapping_state"] == "Enabled"
+
+
+@pytest.mark.parametrize("fault", ["expand_policy", "missing_queue", "bad_redrive", "extra_policy"])
+def test_unbounded_policy_or_missing_retention_prevents_resume(monkeypatch, tmp_path, fault):
+    fake = FakeAWS()
+    setattr(fake, fault, True)
+    result, receipt = invoke(fake, monkeypatch, tmp_path, "resume")
+    assert result == 1
+    assert receipt["failure"] == "ValueError"
+    assert "scope" not in receipt
+    assert fake.mapping == "Enabled"
+    assert not any(args[:2] == ("events", "enable-rule") for args in fake.calls)
+
+
+def test_teardown_readback_failure_keeps_private_retention_record(monkeypatch, tmp_path):
+    fake = FakeAWS()
+    fake.missing_queue = True
+    result, receipt = invoke(fake, monkeypatch, tmp_path, "teardown")
+    assert result == 1
+    assert receipt["result"] == "failed"
+    assert receipt["failure"] == "ValueError"
+    assert "SQL history" in receipt["retained"]
+    assert receipt["observed"]["mapping_state"] == "Enabled"
+    assert not any(args[:2] == ("lambda", "update-function-code") for args in fake.calls)
+
+
+def test_explicit_release_pauses_both_consumers_before_code_update_then_resumes(
+    monkeypatch, tmp_path
+):
+    fake = FakeAWS()
+    result, receipt = invoke(fake, monkeypatch, tmp_path, "rollout")
+    assert result == 0 and receipt["result"] == "passed"
+    assert receipt["observed"]["mapping_state"] == "Disabled"
+    assert receipt["observed"]["repair_state"] == "DISABLED"
+    assert fake.code["adp-dev-l5-worker"] == fake.code["adp-dev-l5-repair"]
+    operations = [(service, action) for service, action, *_ in fake.calls]
+    assert operations.index(("events", "disable-rule")) < operations.index(
+        ("lambda", "update-function-code")
+    )
+    assert all(
+        "--revision-id" in args and "--publish" in args
+        for args in fake.calls
+        if args[:2] == ("lambda", "update-function-code")
+    )
+    result, receipt = invoke(fake, monkeypatch, tmp_path, "resume")
+    assert result == 0 and receipt["observed"]["mapping_state"] == "Enabled"
+    assert receipt["observed"]["repair_state"] == "ENABLED"
+    result, receipt = invoke(fake, monkeypatch, tmp_path, "teardown")
+    assert (
+        result == 0 and receipt["result"] == "retained" and fake.mapping == "Disabled"
+    )
+    assert not any(action.startswith("delete-") for _, action, *_ in fake.calls)
+
+
+def test_partial_publication_failure_stays_paused_and_compatible_rollback_repairs_pair(
+    monkeypatch, tmp_path
+):
+    fake = FakeAWS()
+    fake.fail_repair = True
+    result, receipt = invoke(fake, monkeypatch, tmp_path, "rollout")
+    assert result == 1 and receipt["failure"] == "CalledProcessError"
+    assert receipt["observed"]["mapping_state"] == "Disabled"
+    assert fake.mapping == "Disabled" and fake.rule == "DISABLED"
+    assert fake.code["adp-dev-l5-worker"] != fake.code["adp-dev-l5-repair"]
+    fake.fail_repair = False
+    fake.archive = b"previous-compatible-worker"
+    fake.source = "c" * 40
+    result, receipt = invoke(
+        fake, monkeypatch, tmp_path, "rollback", source=fake.source
+    )
+    assert result == 0 and receipt["observed"]["mapping_state"] == "Disabled"
+    assert fake.code["adp-dev-l5-worker"] == fake.code["adp-dev-l5-repair"]
+    assert invoke(fake, monkeypatch, tmp_path, "resume", source=fake.source)[0] == 0
+
+
+@pytest.mark.parametrize("case", ["bad-role", "wrong-wheel", "tampered-archive"])
+def test_wrong_identity_incompatible_gateway_or_changed_archive_never_updates_code(
+    monkeypatch, tmp_path, case
+):
+    fake = FakeAWS()
+    if case == "tampered-archive":
+        fake.tamper = True
+    role = ROLE if case != "bad-role" else f"arn:aws:iam::{ACCOUNT}:role/other"
+    wheel = WHEEL if case != "wrong-wheel" else "0" * 64
+    result, receipt = invoke(
+        fake, monkeypatch, tmp_path, "rollout", wheel=wheel, role=role
+    )
+    assert result == 1 and receipt["result"] == "failed"
+    assert (
+        fake.code["adp-dev-l5-worker"] == fake.code["adp-dev-l5-repair"] == "old-code"
+    )
+    assert not any(
+        args[:2] == ("lambda", "update-function-code") for args in fake.calls
+    )
+
+
+def test_workflow_and_terraform_keep_publication_explicit_and_durable():
+    lifecycle_workflow = yaml.load(
+        (ROOT / ".github/workflows/l5-services-worker-lifecycle.yml").read_text(),
+        Loader=yaml.BaseLoader,
+    )
+    artifact_workflow = yaml.load(
+        (ROOT / ".github/workflows/l5-services-release.yml").read_text(),
+        Loader=yaml.BaseLoader,
+    )
+    assert list(lifecycle_workflow["on"]) == ["workflow_dispatch"]
+    assert (
+        lifecycle_workflow["concurrency"]["group"]
+        == artifact_workflow["concurrency"]["group"]
+    )
+    steps = lifecycle_workflow["jobs"]["lifecycle"]["steps"]
+    assert any(
+        step.get("uses") == "./.github/actions/trusted-deployment" for step in steps
+    )
+    assert any("--receipt" in step.get("run", "") for step in steps)
+    assert any(
+        "s3api put-object" in step.get("run", "")
+        and "if-none-match" in step.get("run", "")
+        for step in steps
+    )
+    worker = (MODULE / "infra/security/main.tf").read_text()
+    repair = (MODULE / "infra/security/repair.tf").read_text()
+    queue = (MODULE / "infra/security/queues.tf").read_text()
+    assert (
+        "ignore_changes = [s3_bucket, s3_key, s3_object_version, source_code_hash]"
+        in worker
+    )
+    assert (
+        "ignore_changes = [s3_bucket, s3_key, s3_object_version, source_code_hash]"
+        in repair
+    )
+    assert (
+        'state               = "DISABLED"' in repair
+        and "ignore_changes = [state]" in repair
+    )
+    assert (
+        "enabled                 = false" in queue
+        and "ignore_changes = [enabled]" in queue
+    )
+    assert queue.count("prevent_destroy = true") == 2
+
+
+def test_failed_resume_pauses_both_consumers_and_retains_readback(
+    monkeypatch, tmp_path
+):
+    fake = FakeAWS()
+    assert invoke(fake, monkeypatch, tmp_path, "rollout")[0] == 0
+    fake.fail_resume = True
+    result, receipt = invoke(fake, monkeypatch, tmp_path, "resume")
+    assert result == 1 and receipt["failure"] == "CalledProcessError"
+    assert receipt["observed"]["mapping_state"] == "Disabled"
+    assert fake.mapping == "Disabled" and fake.rule == "DISABLED"
+    fake.fail_resume = False
+    assert invoke(fake, monkeypatch, tmp_path, "resume")[0] == 0
+
+
+def test_failed_teardown_records_partial_cleanup_and_keeps_queues(
+    monkeypatch, tmp_path
+):
+    fake = FakeAWS()
+    fake.fail_disable = True
+    result, receipt = invoke(fake, monkeypatch, tmp_path, "teardown")
+    assert result == 1 and receipt["failure"] == "CalledProcessError"
+    assert receipt["observed"]["mapping_state"] == "Disabled"
+    assert receipt["observed"]["repair_state"] == "ENABLED"
+    assert "retained" in receipt
+    assert not any(
+        args[:2] == ("lambda", "update-function-code") for args in fake.calls
+    )
+
+
+def test_foreign_mapping_and_unverified_worker_factory_fail_closed(
+    monkeypatch, tmp_path
+):
+    fake = FakeAWS()
+    fake.foreign_mapping = True
+    assert invoke(fake, monkeypatch, tmp_path, "rollout")[0] == 1
+    assert not any(
+        args[:2] == ("lambda", "update-event-source-mapping") for args in fake.calls
+    )
+    fake.foreign_mapping = False
+    assert invoke(fake, monkeypatch, tmp_path, "rollout")[0] == 0
+    original = fake.__call__
+
+    def no_factory(*args):
+        result = original(*args)
+        if args[:2] == ("lambda", "get-function-configuration"):
+            result["Environment"]["Variables"].clear()
+        return result
+
+    monkeypatch.setattr(lifecycle, "aws", no_factory)
+    receipt = tmp_path / "no-factory.json"
+    result = lifecycle.main(
+        [
+            "resume",
+            "--environment",
+            "dev",
+            "--account",
+            ACCOUNT,
+            "--role-arn",
+            ROLE,
+            "--bucket",
+            "private-artifacts",
+            "--source-sha",
+            SOURCE,
+            "--gateway-wheel-sha256",
+            WHEEL,
+            "--manifest-version",
+            "manifest-v1",
+            "--receipt",
+            str(receipt),
+        ]
+    )
+    assert result == 1 and json.loads(receipt.read_text())["result"] == "failed"
+    assert fake.mapping == "Disabled" and fake.rule == "DISABLED"

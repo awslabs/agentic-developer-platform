@@ -409,6 +409,14 @@ locals {
         Resource = var.agent_context_ingestion_queue_arn != "" ? var.agent_context_ingestion_queue_arn : "arn:${data.aws_partition.current.partition}:sqs:${var.aws_region}:${local.gateway_role_policy_account}:${local.cluster_name}-context-ingestion"
       }
     ] : [],
+    var.enable_l5_security ? [
+      {
+        Sid      = "L5SecuritySQSPublish"
+        Effect   = "Allow"
+        Action   = ["sqs:SendMessage"]
+        Resource = module.l5_security[0].work_queue_arn
+      }
+    ] : [],
     local.gateway_oauth_app_replacement_statements,
     local.gateway_atlassian_mcp_secret_statements,
   )

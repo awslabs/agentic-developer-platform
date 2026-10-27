@@ -84,8 +84,28 @@ def schemas():
          "then": {"not": {"required": ["resource_refs"]}},
          "else": {"not": {"required": ["repository_refs"]}}},
     ]
-    definitions["DevopsTriggerPolicy"] = obj({"capability": ref("DevopsCapability"), "kind": enum("manual", "native_event", "schedule"),
-                                                "enabled": {"type": "boolean"}, "source_refs": array(ref("RecordRef"))})
+    definitions["DevopsMaintenanceWindow"] = obj({"starts_at": ref("Instant"), "ends_at": ref("Instant"),
+                                                    "environment_refs": {**array(ref("RecordRef")), "minItems": 1}})
+    definitions["DevopsIncidentSource"] = obj({"source_id": ref("Id"), "secret_ref": text(2048),
+                                               "source_ref": ref("RecordRef"), "environment_ref": ref("RecordRef"),
+                                               "trigger_id": ref("Id")})
+    definitions["DevopsTriggerPolicy"] = obj({"trigger_id": ref("Id"), "binding_id": ref("Id"),
+                                               "capability": ref("DevopsCapability"),
+                                               "kind": enum("manual", "native_event", "schedule"),
+                                               "enabled": {"type": "boolean"}, "paused": {"type": "boolean"},
+                                               "source_refs": array(ref("RecordRef")),
+                                               "resource_refs": array(ref("RecordRef")),
+                                               "telemetry_refs": array(ref("RecordRef")),
+                                               "severities": {**array(text(32), 20), "minItems": 1},
+                                               "environment_refs": {**array(ref("RecordRef")), "minItems": 1},
+                                               "maintenance_windows": array(ref("DevopsMaintenanceWindow"))},
+                                              optional=("trigger_id", "binding_id", "paused", "source_refs",
+                                                        "resource_refs", "telemetry_refs", "severities",
+                                                        "environment_refs", "maintenance_windows"))
+    definitions["DevopsTriggerPolicy"]["allOf"] = [
+        {"if": {"properties": {"kind": {"const": "native_event"}}},
+         "then": {"required": ["trigger_id", "binding_id", "resource_refs", "telemetry_refs", "severities", "environment_refs"]}},
+    ]
     definitions["DevopsKnowledgePolicy"] = obj({"source_refs": array(ref("RecordRef")), "visibility": ref("Visibility"),
                                                   "publish_results": {"type": "boolean"}, "refresh": enum("manual", "on_change")})
     definitions["DevopsSettings"] = obj({"hosting_connection_ref": ref("RecordRef"), "region": text(64),
@@ -94,8 +114,10 @@ def schemas():
                                            "access_policy_ref": ref("RecordRef"), "authentication_mode": enum("scoped_iam_federation"),
                                            "permitted_native_actions": array(text(128)), "knowledge_policy": ref("DevopsKnowledgePolicy"),
                                            "trigger_policies": array(ref("DevopsTriggerPolicy"), 20),
+                                           "incident_sources": array(ref("DevopsIncidentSource")),
+                                           "paused": {"type": "boolean"},
                                            "prevention_enabled": {"type": "boolean"}, "retention_days": {"type": "integer", "minimum": 1, "maximum": 3650},
-                                           "browser_launch_policy": enum("disabled", "scoped_session")}, optional=("existing_space_id",))
+                                           "browser_launch_policy": enum("disabled", "scoped_session")}, optional=("existing_space_id", "incident_sources", "paused"))
     definitions["DevopsSettings"]["allOf"] = [
         {"if": {"properties": {"space_mode": {"const": "adopt"}}},
          "then": {"required": ["existing_space_id"]}, "else": {"not": {"required": ["existing_space_id"]}}},
@@ -215,6 +237,8 @@ def schemas():
                                          ("release_verification", "DevopsVerificationInput"))),
     ]
     definitions["Admission"] = obj({"scope": ref("Scope"), "profile_ref": ref("RecordRef"), "connection_ref": ref("RecordRef"), "delegation_id": ref("Id"), "delegation_version": ref("Version"), "binding_generation": ref("Version"), "actor_id": ref("Id"), "configuration_hash": ref("Hash"), "adapter_revision": ref("Revision"), "limits": ref("Limits"), "visibility": ref("Visibility"), "classification": enum("public", "internal", "confidential", "restricted"), "event_id": ref("Id"), "causal_origin": ref("Id"), "admitted_at": ref("Instant"), "expires_at": ref("Instant"), "exclusions": array(text(1024))}, optional=("event_id",))
+    definitions["Admission"]["properties"].update({"native_space_ref": ref("RecordRef"),
+                                                     "provider_identity": ref("ProviderIdentity")})
     definitions["Admission"]["properties"]["monitoring_policy"] = ref("EffectiveMonitoringPolicy")
     definitions["Admission"]["required"].append("monitoring_policy")
     definitions["FileEntry"] = obj({"source_ref": ref("RecordRef"), "path": text(1024), "sha256": ref("Hash"), "bytes": {"type": "integer", "minimum": 0}})

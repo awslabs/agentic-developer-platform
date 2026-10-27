@@ -208,7 +208,8 @@ def test_all_scope_inventory_uses_production_contexts_and_preparation():
             assert all((ROOT / context / source).exists() for source in copy_inputs)
 
     assert targets["modules/gateway/Dockerfile"]["prepare"] == [
-        ["run", "bash", "modules/gateway/scripts/stage-contracts.sh"]
+        ["run", "bash", "modules/gateway/scripts/stage-contracts.sh"],
+        ["run", "bash", "modules/gateway/scripts/stage-l5-wheel.sh"],
     ]
 
 

@@ -63,13 +63,15 @@ resource "aws_iam_role_policy" "tools_handoff" {
     { Effect = "Allow", Action = "eks:DescribeCluster", Resource = local.tools_cluster },
     { Effect = "Allow", Action = "apigateway:GET", Resource = local.tools_handoff_reads },
     { Effect = "Allow", Action = "apigateway:PATCH", Resource = local.tools_handoff_patches },
-    { Effect = "Allow", Action = "bedrock-agentcore:GetGatewayTarget", Resource = local.tools_handoff_targets },
+    # AWS authorizes GetGatewayTarget against its parent gateway, not a target ARN.
+    # https://docs.aws.amazon.com/service-authorization/latest/reference/list_bedrock-agentcore.html
+    { Effect = "Allow", Action = "bedrock-agentcore:GetGatewayTarget", Resource = var.tools_gateway_arn },
     { Effect = "Allow", Action = "s3:PutObject", Resource = concat([local.tools_evidence_objects], var.enable_tools_handoff_preparation ? [local.tools_handoff_journals] : []) },
     { Effect = "Deny", NotAction = local.tools_handoff_actions, Resource = "*" },
     { Effect = "Deny", Action = "eks:DescribeCluster", NotResource = local.tools_cluster },
     { Effect = "Deny", Action = "apigateway:GET", NotResource = local.tools_handoff_reads },
     { Effect = "Deny", Action = "apigateway:PATCH", NotResource = local.tools_handoff_patches },
-    { Effect = "Deny", Action = "bedrock-agentcore:GetGatewayTarget", NotResource = local.tools_handoff_targets },
+    { Effect = "Deny", Action = "bedrock-agentcore:GetGatewayTarget", NotResource = var.tools_gateway_arn },
     { Effect = "Deny", Action = "s3:PutObject", NotResource = concat([local.tools_evidence_objects], var.enable_tools_handoff_preparation ? [local.tools_handoff_journals] : []) },
   ] })
   lifecycle {

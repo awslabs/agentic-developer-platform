@@ -37,13 +37,15 @@ def create_runs_router(backend_dependency):
         idempotency_key: str | None = Header(None, alias="Idempotency-Key"),
         backend=Depends(backend_dependency),
     ):
-        if service_id != "security":
+        if service_id not in {"security", "devops"}:
             raise HTTPException(404, detail={"code": "not_found"})
         if idempotency_key is None:
             raise HTTPException(428, detail={"code": "precondition_required"})
         if re.fullmatch(r"[A-Za-z0-9_-]{16,128}", idempotency_key) is None:
             raise HTTPException(422, detail={"code": "validation_error"})
         validate_run_input(run_input)
+        if run_input.get("service_id", "security") != service_id:
+            raise HTTPException(422, detail={"code": "validation_error"})
         run = await backend.submit(product_id, project_id, service_id, run_input, idempotency_key)
         response.headers["ETag"] = f'"{run.revision}"'
         response.headers["Cache-Control"] = "no-store"

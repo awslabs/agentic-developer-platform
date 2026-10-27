@@ -29,6 +29,10 @@ spec:
             readOnlyRootFilesystem: true
             capabilities:
               drop: [ALL]
+          envFrom:
+            - configMapRef:
+                name: adp-tool-adapter-runtime
+                optional: true
           env:
             - name: AWS_REGION
               value: __AWS_REGION__

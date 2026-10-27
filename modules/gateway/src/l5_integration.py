@@ -1,40 +1,57 @@
-"""Host Security configuration using the current Product user's authority."""
+"""Host L5 configuration and signed incident ingress using scoped authority."""
 
 import hashlib
+import json
+import os
 import re
 from datetime import UTC, datetime
+from decimal import Decimal, InvalidOperation
+from types import SimpleNamespace
 
+import boto3
 import httpx
-from fastapi import Depends, Header, HTTPException, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from l5_services.admission import reconcile_and_dispatch, retry_and_dispatch, submit_and_dispatch
 from l5_services.api.bindings import BindingStore
 from l5_services.api.configuration import ConfigurationStore, view
 from l5_services.api.router import create_router
 from l5_services.configuration_population import authorized_connection_refs, configuration_options
+from l5_services.configuration_readiness import effective_monitoring
 from l5_services.devops.access import authorize_browser_launch
+from l5_services.devops.incident_events import receive_incident_event
+from l5_services.devops.trigger_policy import require_new_work
 from l5_services.devops_configuration import integration_readiness
 from l5_services.dispatcher import dispatch_work
+from l5_services.events.sources import admit_source_receipt
 from l5_services.findings import ResultStore
-from l5_services.models.configuration import ConfigurationVersion
+from l5_services.models.configuration import Configuration, ConfigurationVersion
 from l5_services.models.devops_space import DevopsSpaceIntent
 from l5_services.models.receipt import RunReceipt
+from l5_services.models.run import Run
 from l5_services.models.setup import SetupWork
 from l5_services.profile_handoff import link_configuration
+from l5_services.queue_transport import sqs_publisher
 from l5_services.run_access import RunStore
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from starlette.concurrency import run_in_threadpool
 
 from src.auth.aws_connection_authority import verified_connection_evidence
 from src.auth.dependencies import get_current_user
 from src.auth.native_launch_revocation import require_native_launch_session
+from src.budget.utils import get_period_start_end
 from src.product_onboarding.handoffs import link_l5_configuration
 from src.product_onboarding.source_discovery import authorized_connections
 from src.products import routes as product_routes
 from src.products.models import ProductProjectBinding
 from src.products.source_routes import permitted_source_refs, service_visible_bindings
+from src.shared.config import get_settings
 from src.shared.database import get_db
+from src.shared.models.budget import BudgetConfig, BudgetUsage
 from src.shared.models.vault import CredentialServiceDelegation, UserCredential
 from src.shared.schemas.auth import TokenContext
+from src.shared.schemas.budget import PeriodType
+from src.shared.services.secrets_manager import SecretsManagerHelper
 
 
 def _record_refs(value):
@@ -241,13 +258,311 @@ class GatewayConfigurationBackend:
         )
         raise HTTPException(503, detail={"code": "launch_policy_unavailable"})
 
-    async def admission_authority(self, product_id, project_id, service_id):
-        await self.current(product_id, project_id, service_id)
-        raise HTTPException(503, detail={"code": "work_authority_unavailable"})
+    async def admission_authority(self, product_id, project_id, service_id, run_input=None):
+        configuration, version = await self.current(product_id, project_id, service_id)
+        if service_id != "devops":
+            raise HTTPException(503, detail={"code": "work_authority_unavailable"})
+        if self.actor.account_type != "human" or configuration.owner_id != self.actor.user_id or configuration.handoff_state != "linked":
+            raise HTTPException(404, detail={"code": "not_found"})
+        if version.state != "ready" or version.gaps or version.settings.get("enabled") is not True:
+            raise HTTPException(409, detail={"code": "configuration_disabled"})
+        if not callable(self.publish):
+            raise HTTPException(503, detail={"code": "work_queue_unavailable"})
+        devops = version.settings.get("devops") or {}
+        triggers = [
+            trigger
+            for trigger in devops.get("trigger_policies", [])
+            if (
+                trigger.get("kind") == "manual"
+                and trigger.get("enabled") is True
+                and trigger.get("capability") == "investigation"
+                and trigger.get("binding_id") == (run_input or {}).get("binding_id")
+                and trigger.get("resource_refs") == (run_input or {}).get("devops_input", {}).get("resource_refs")
+                and trigger.get("telemetry_refs") == (run_input or {}).get("devops_input", {}).get("telemetry_refs")
+            )
+        ]
+        if len(triggers) != 1:
+            raise HTTPException(404, detail={"code": "not_found"})
+        return await self._devops_work_target(configuration, version, triggers[0], actor_id=self.actor.user_id, actor_type="human")
+
+    async def incident_authority(self, receipt):
+        configuration = await self.db.get(Configuration, (receipt.tenant_id, receipt.configuration_id))
+        version = await self.db.get(ConfigurationVersion, (receipt.tenant_id, receipt.configuration_id, receipt.configuration_revision))
+        if (
+            configuration is None
+            or version is None
+            or configuration.product_id != receipt.product_id
+            or configuration.project_id != receipt.project_id
+            or configuration.service_id != "devops"
+            or configuration.current_revision != version.revision
+            or configuration.handoff_state != "linked"
+            or self.actor.org_id != receipt.tenant_id
+        ):
+            raise HTTPException(404, detail={"code": "not_found"})
+        if version.state != "ready" or version.gaps or version.settings.get("enabled") is not True:
+            raise HTTPException(409, detail={"code": "configuration_disabled"})
+        if not callable(self.publish):
+            raise HTTPException(503, detail={"code": "work_queue_unavailable"})
+        devops = version.settings.get("devops") or {}
+        sources = [
+            source
+            for source in devops.get("incident_sources", [])
+            if (source.get("source_ref") == receipt.source_ref and source.get("trigger_id") == receipt.trigger_id)
+        ]
+        triggers = [
+            trigger
+            for trigger in devops.get("trigger_policies", [])
+            if (
+                trigger.get("trigger_id") == receipt.trigger_id
+                and trigger == receipt.target
+                and trigger.get("kind") == "native_event"
+                and trigger.get("enabled") is True
+                and trigger.get("capability") == "investigation"
+            )
+        ]
+        if len(sources) != 1 or len(triggers) != 1 or sources[0].get("environment_ref") != (receipt.causal_origin or {}).get("environment_ref"):
+            raise HTTPException(404, detail={"code": "not_found"})
+        require_new_work(version.settings, triggers[0], event=receipt.causal_origin)
+        return await self._devops_work_target(
+            configuration, version, triggers[0], actor_id=receipt.source_ref["record_id"], actor_type="service", event_id=receipt.event_id
+        )
+
+    async def _devops_work_target(self, configuration, version, trigger, *, actor_id, actor_type, event_id=None):
+        product_id, project_id = configuration.product_id, configuration.project_id
+        require_new_work(version.settings, trigger)
+        devops = version.settings.get("devops") or {}
+        binding = await BindingStore(self.db, self.store.tenant_id, product_id, project_id, "devops").binding(trigger["binding_id"])
+        scope = view(configuration, version)["scope"]
+        connection = devops.get("hosting_connection_ref")
+        if (
+            binding.configuration_id != configuration.configuration_id
+            or binding.scope != scope
+            or binding.state != "ready"
+            or binding.gaps
+            or binding.native_resource_ref is None
+            or binding.connection_ref != connection
+            or not isinstance(connection, dict)
+            or not isinstance(binding.native_resource_ref, dict)
+            or any(
+                binding.native_resource_ref.get(field) != value
+                for field, value in (
+                    ("tenant_id", self.store.tenant_id),
+                    ("project_id", project_id),
+                    ("source_connection_id", connection.get("source_connection_id")),
+                    ("record_type", "agent_space"),
+                )
+            )
+            or not binding.native_resource_ref.get("record_id")
+        ):
+            raise HTTPException(409, detail={"code": "binding_or_delegation_unavailable"})
+        credential = await self.db.get(UserCredential, connection.get("record_id"))
+        if (
+            credential is None
+            or credential.id != connection.get("source_connection_id")
+            or credential.org_id != self.store.tenant_id
+            or credential.user_id != configuration.owner_id
+            or credential.service != "aws"
+            or credential.credential_type != "aws_role"
+            or credential.aws_verified_version_id != connection.get("record_revision")
+        ):
+            raise HTTPException(404, detail={"code": "not_found"})
+        try:
+            verified_connection_evidence(credential)
+        except HTTPException:
+            raise HTTPException(503, detail={"code": "selected_connection_unavailable"}) from None
+        identity = credential.scopes or {}
+        selected_account, selected_role = identity.get("account_id"), identity.get("role_arn")
+        if (
+            not isinstance(selected_account, str)
+            or re.fullmatch(r"[0-9]{12}", selected_account) is None
+            or not isinstance(selected_role, str)
+            or re.fullmatch(rf"arn:aws:iam::{selected_account}:role/.+", selected_role) is None
+            or not isinstance(binding.provider_identity, dict)
+            or any(
+                binding.provider_identity.get(field) != selected
+                for field, selected in (
+                    ("account_id", selected_account),
+                    ("role_arn", selected_role),
+                    ("region", devops.get("region")),
+                )
+            )
+        ):
+            raise HTTPException(409, detail={"code": "binding_or_delegation_unavailable"})
+        session_ref = {**connection, "record_type": "credential"}
+        grant = await self.db.scalar(
+            select(CredentialServiceDelegation).where(
+                CredentialServiceDelegation.tenant_id == self.store.tenant_id,
+                CredentialServiceDelegation.product_id == product_id,
+                CredentialServiceDelegation.project_id == project_id,
+                CredentialServiceDelegation.credential_id == credential.id,
+                CredentialServiceDelegation.created_by == configuration.owner_id,
+                CredentialServiceDelegation.service_id == "l5-worker",
+                CredentialServiceDelegation.revoked_at.is_(None),
+                CredentialServiceDelegation.expires_at > datetime.now(UTC),
+            )
+        )
+        if (
+            grant is None
+            or "credential:session" not in grant.operations
+            or "investigation" not in grant.capabilities
+            or session_ref not in grant.sources
+            or grant.binding_generation != binding.generation
+        ):
+            raise HTTPException(403, detail={"code": "delegation_denied"})
+        limits = version.settings.get("limits") or {}
+        try:
+            cost = Decimal(limits["max_cost"])
+        except (KeyError, InvalidOperation, TypeError):
+            raise HTTPException(409, detail={"code": "execution_policy_unavailable"}) from None
+        if (
+            cost <= 0
+            or limits.get("currency") != "USD"
+            or not limits.get("policy_ref")
+            or not isinstance(limits.get("deadline_seconds"), int)
+            or not 60 <= limits["deadline_seconds"] <= 86400
+        ):
+            raise HTTPException(409, detail={"code": "execution_policy_unavailable"})
+        return (
+            {
+                "scope": scope,
+                "service_id": "devops",
+                "actor_id": actor_id,
+                "actor_type": actor_type,
+                "configuration_id": configuration.configuration_id,
+                "configuration_revision": version.revision,
+                "configuration_hash": version.hash,
+                "configuration_enabled": True,
+                "profile_ref": version.settings["profile_ref"],
+                "connection_ref": connection,
+                "binding_connection_ref": binding.connection_ref,
+                "binding_id": binding.binding_id,
+                "binding_generation": binding.generation,
+                "binding_state": binding.state,
+                "delegation_id": grant.id,
+                "delegation_version": grant.revision,
+                "delegation_active": True,
+                "trigger": trigger,
+                "adapter_revision": "devops-investigation-v1",
+                "limits": limits,
+                "visibility": version.settings["visibility"],
+                "classification": version.settings["classification"],
+                "native_space_ref": binding.native_resource_ref,
+                "provider_identity": binding.provider_identity,
+                "causal_origin": "incident" if event_id is not None else "manual",
+                "exclusions": version.settings.get("exclusions", []),
+                "monitoring_policy": effective_monitoring(version.settings),
+                "max_bytes": 0,
+                "max_files": 0,
+                **({"event_id": event_id} if event_id is not None else {}),
+            },
+            None,
+        )
+
+    async def _require_devops_budget(self, session, limits, scope, now, replay):
+        policy_ref = limits["policy_ref"]
+        if (
+            not isinstance(policy_ref, dict)
+            or policy_ref.get("record_type") != "policy"
+            or policy_ref.get("tenant_id") != scope["tenant_id"]
+            or policy_ref.get("project_id") != scope["project_id"]
+        ):
+            raise HTTPException(409, detail={"code": "execution_policy_unavailable"})
+        locked = await session.execute(
+            text("UPDATE budget_configs SET budget_amount_usd = budget_amount_usd WHERE id = :policy_id AND org_id = :tenant_id"),
+            {"policy_id": policy_ref.get("record_id"), "tenant_id": scope["tenant_id"]},
+        )
+        if locked.rowcount != 1:
+            raise HTTPException(409, detail={"code": "execution_policy_unavailable"})
+        previous = await replay()
+        if previous is not None:
+            return previous
+        budget = await session.scalar(
+            select(BudgetConfig)
+            .where(
+                BudgetConfig.id == policy_ref.get("record_id"),
+                BudgetConfig.org_id == scope["tenant_id"],
+                BudgetConfig.entity_type == "org",
+                BudgetConfig.entity_id == scope["tenant_id"],
+                BudgetConfig.enforcement_mode == "hard",
+            )
+            .with_for_update()
+        )
+        if budget is None or budget.period_type not in {"daily", "weekly", "monthly"}:
+            raise HTTPException(409, detail={"code": "execution_policy_unavailable"})
+        start, _ = get_period_start_end(PeriodType(budget.period_type), now.date())
+        spent = await session.scalar(
+            select(BudgetUsage.total_cost_usd).where(
+                BudgetUsage.org_id == scope["tenant_id"],
+                BudgetUsage.entity_type == "org",
+                BudgetUsage.entity_id == scope["tenant_id"],
+                BudgetUsage.period_type == budget.period_type,
+                BudgetUsage.period_start == start,
+            )
+        ) or Decimal(0)
+        existing = (
+            await session.scalars(
+                select(Run).where(
+                    Run.tenant_id == scope["tenant_id"],
+                    Run.service_id == "devops",
+                )
+            )
+        ).all()
+        reserved = Decimal(0)
+        for run in existing:
+            admission = run.admission
+            try:
+                admitted_at = datetime.fromisoformat(admission["admitted_at"].replace("Z", "+00:00"))
+                if admission["limits"]["policy_ref"]["record_id"] == budget.id and admitted_at.date() >= start:
+                    reserved += Decimal(admission["limits"]["max_cost"])
+            except (KeyError, ValueError, TypeError, InvalidOperation):
+                raise HTTPException(409, detail={"code": "execution_policy_unavailable"}) from None
+        if Decimal(limits["max_cost"]) + reserved + spent > budget.budget_amount_usd:
+            raise HTTPException(409, detail={"code": "budget_exhausted"})
+        return None
 
     async def submit(self, product_id, project_id, service_id, run_input, idempotency_key):
-        verified, source_client = await self.admission_authority(product_id, project_id, service_id)
-        return await submit_and_dispatch(self.db, self.sessions, source_client, self.publish, run_input, verified, idempotency_key)
+        if service_id == "devops" and self.actor.account_type == "human":
+            receipt = await self.db.get(
+                RunReceipt,
+                (
+                    self.actor.org_id,
+                    product_id,
+                    project_id,
+                    service_id,
+                    self.actor.user_id,
+                    "submit",
+                    idempotency_key,
+                ),
+            )
+            if receipt is not None:
+                configuration, _ = await self.current(product_id, project_id, service_id)
+                run = await self.db.get(Run, (self.actor.org_id, receipt.run_id))
+                if (
+                    configuration.owner_id != self.actor.user_id
+                    or run is None
+                    or run.configuration_id != configuration.configuration_id
+                    or run.product_id != product_id
+                    or run.project_id != project_id
+                ):
+                    raise HTTPException(404, detail={"code": "not_found"})
+                digest = hashlib.sha256(
+                    json.dumps(
+                        {
+                            "input": run_input,
+                            "event_id": None,
+                            "exclusions": run.admission["exclusions"],
+                        },
+                        sort_keys=True,
+                        separators=(",", ":"),
+                    ).encode()
+                ).hexdigest()
+                if digest != receipt.request_hash or run.input != run_input:
+                    raise HTTPException(409, detail={"code": "idempotency_conflict"})
+                return run
+        verified, source_client = await self.admission_authority(product_id, project_id, service_id, run_input)
+        return await submit_and_dispatch(
+            self.db, self.sessions, source_client, self.publish, run_input, verified, idempotency_key, budget_guard=self._require_devops_budget
+        )
 
     async def run_store(self, product_id, project_id, service_id):
         await self.profile(product_id, project_id)
@@ -300,12 +615,14 @@ class GatewayConfigurationBackend:
     async def retry_run(self, product_id, project_id, service_id, run_id, reason, idempotency_key):
         await self.get_run(product_id, project_id, service_id, run_id)
         store = await self.run_store(product_id, project_id, service_id)
-        await store.owned(run_id)
+        original = await store.owned(run_id)
         receipt = await self.db.get(RunReceipt, store.receipt_key("retry", idempotency_key))
         if receipt is None:
             await store.retryable(run_id)
-        verified, source_client = await self.admission_authority(product_id, project_id, service_id)
-        return await retry_and_dispatch(self.db, self.sessions, source_client, self.publish, verified, run_id, reason, idempotency_key)
+        verified, source_client = await self.admission_authority(product_id, project_id, service_id, original.input)
+        return await retry_and_dispatch(
+            self.db, self.sessions, source_client, self.publish, verified, run_id, reason, idempotency_key, budget_guard=self._require_devops_budget
+        )
 
     async def profile(self, product_id: str, project_id: str) -> dict:
         if self.actor.account_type == "service":
@@ -621,12 +938,85 @@ class GatewayConfigurationBackend:
         return await self.handoff(configuration, version, product_id, project_id, idempotency_key)
 
 
+async def publish_l5_work(envelope, delay):
+    queue_url = os.environ.get("L5_DEVOPS_WORK_QUEUE_URL")
+    if not queue_url:
+        raise RuntimeError("L5 work queue is not configured")
+    client = boto3.client("sqs")
+    await run_in_threadpool(client.send_message, QueueUrl=queue_url, MessageBody=json.dumps(envelope, separators=(",", ":")), DelaySeconds=delay)
+
+
 def backend(
+    service_id: str,
     db: AsyncSession = Depends(get_db),
     actor: TokenContext = Depends(get_current_user),
     x_l5_delegation_id: str | None = Header(None, alias="X-L5-Delegation-ID"),
 ):
-    return GatewayConfigurationBackend(db, actor, delegation_id=x_l5_delegation_id)
+    publish = None
+    if service_id == "security":
+        queue_url = os.environ.get("L5_WORK_QUEUE_URL")
+        publish = sqs_publisher(queue_url) if queue_url else None
+    elif service_id == "devops" and os.environ.get("L5_DEVOPS_WORK_QUEUE_URL"):
+        publish = publish_l5_work
+    return GatewayConfigurationBackend(db, actor, publish=publish, delegation_id=x_l5_delegation_id)
 
 
-router = create_router(backend)
+def load_incident_secret():
+    async def load(secret_ref):
+        if (
+            not isinstance(secret_ref, str)
+            or re.fullmatch(r"arn:aws:secretsmanager:[a-z0-9-]+:[0-9]{12}:secret:[A-Za-z0-9/_+=.@-]+", secret_ref) is None
+        ):
+            raise HTTPException(503, detail={"code": "source_secret_unavailable"})
+        try:
+            helper = SecretsManagerHelper(region_name=get_settings().aws_region)
+            return await run_in_threadpool(helper.get_secret, secret_ref)
+        except Exception:
+            raise HTTPException(503, detail={"code": "source_secret_unavailable"}) from None
+
+    return load
+
+
+def incident_work_backend():
+    publish = publish_l5_work if os.environ.get("L5_DEVOPS_WORK_QUEUE_URL") else None
+
+    def selected(db, receipt):
+        actor = SimpleNamespace(org_id=receipt.tenant_id, user_id=None)
+        return GatewayConfigurationBackend(db, actor, publish=publish)
+
+    return selected
+
+
+router = APIRouter()
+router.include_router(create_router(backend))
+
+
+@router.post("/v1/devops/incident-sources/{source_id}/events", status_code=202, operation_id="receiveDevopsIncident")
+async def receive_devops_incident(
+    source_id: str,
+    request: Request,
+    response: Response,
+    db: AsyncSession = Depends(get_db),
+    secret_loader=Depends(load_incident_secret),
+    work_backend=Depends(incident_work_backend),
+):
+    response.headers["Cache-Control"] = "no-store"
+    payload = bytearray()
+    async for chunk in request.stream():
+        payload.extend(chunk)
+        if len(payload) > 16384:
+            raise HTTPException(413, detail={"code": "request_too_large"})
+    receipt = await receive_incident_event(
+        db,
+        source_id=source_id,
+        payload=bytes(payload),
+        signature=request.headers.get("X-DevOps-Signature", ""),
+        load_secret=secret_loader,
+    )
+    selected = work_backend(db, receipt)
+
+    async def verify_target(current):
+        return await selected.incident_authority(current)
+
+    run = await admit_source_receipt(db, selected.sessions, receipt, verify_target, selected.publish, budget_guard=selected._require_devops_budget)
+    return {"event_id": receipt.event_id, "state": "admitted", "run_id": run.run_id}

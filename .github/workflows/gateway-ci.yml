@@ -24,10 +24,11 @@ on:
       - 'platform/scripts/adversarial-e2e-config.json'
       - 'modules/gateway/src/**'
       - 'modules/L5-services/src/**'
+      - 'modules/L5-services/tests/**'
+      - 'modules/L5-services/infra/**'
+      - 'modules/L5-services/scripts/**'
       - 'modules/L5-services/pyproject.toml'
-      - 'modules/L5-services/scripts/build-package.sh'
-      - 'modules/L5-services/scripts/stage-gateway.sh'
-      - 'docs/l5-services/contracts/v1/*.json'
+      - 'modules/L5-services/requirements-security.lock'
       - 'modules/gateway/deployment_evidence/**'
       - 'modules/gateway/scripts/publish-deployment-evidence.py'
       # Gateway stages the canonical harness decoder into its image.
@@ -40,6 +41,7 @@ on:
       - 'tests/e2e/new_ui/product_*'
       - '.github/workflows/product-profile-*.yml'
       - 'modules/gateway/scripts/stage-contracts.sh'
+      - 'modules/gateway/scripts/stage-l5-wheel.sh'
       - 'modules/gateway/scripts/pricing-rollout.py'
       - 'modules/gateway/scripts/migrate-before-rollout.py'
       # Persona-catalogue lockstep (#5420, PMM-03). The gateway serves personas
@@ -150,8 +152,9 @@ on:
       - '!**/CHANGELOG*'
       - '!**/CONTRIBUTING*'
       - '!**/*.rst'
-      - '!modules/tools/facade/**'
       - 'docs/l5-services/contracts/v1/*.json'
+      - 'docs/l5-services/contracts/v1/*.tsv'
+      - '!modules/tools/facade/**'
     branches:
       - main
   push:
@@ -163,10 +166,11 @@ on:
       - 'platform/scripts/adversarial-e2e-config.json'
       - 'modules/gateway/src/**'
       - 'modules/L5-services/src/**'
+      - 'modules/L5-services/tests/**'
+      - 'modules/L5-services/infra/**'
+      - 'modules/L5-services/scripts/**'
       - 'modules/L5-services/pyproject.toml'
-      - 'modules/L5-services/scripts/build-package.sh'
-      - 'modules/L5-services/scripts/stage-gateway.sh'
-      - 'docs/l5-services/contracts/v1/*.json'
+      - 'modules/L5-services/requirements-security.lock'
       - 'modules/gateway/deployment_evidence/**'
       - 'modules/gateway/scripts/publish-deployment-evidence.py'
       # Gateway stages the canonical harness decoder into its image.
@@ -179,6 +183,7 @@ on:
       - 'tests/e2e/new_ui/product_*'
       - '.github/workflows/product-profile-*.yml'
       - 'modules/gateway/scripts/stage-contracts.sh'
+      - 'modules/gateway/scripts/stage-l5-wheel.sh'
       - 'modules/gateway/scripts/pricing-rollout.py'
       - 'modules/gateway/scripts/migrate-before-rollout.py'
       # Persona-catalogue lockstep (#5420, PMM-03). The gateway serves personas
@@ -219,6 +224,7 @@ on:
       - '!**/CONTRIBUTING*'
       - '!**/*.rst'
       - 'docs/l5-services/contracts/v1/*.json'
+      - 'docs/l5-services/contracts/v1/*.tsv'
     branches:
       - main
 
@@ -256,7 +262,7 @@ jobs:
       - name: Install dependencies
         working-directory: modules/gateway
         run: |
-          pip install -e ".[dev]"
+          pip install -e ".[dev]" -e "../L5-services[dev]"
 
       - name: Run Ruff
         working-directory: modules/gateway
@@ -500,7 +506,7 @@ jobs:
           cache-dependency-path: modules/gateway/pyproject.toml
       - name: Install gateway test dependencies
         working-directory: modules/gateway
-        run: pip install -e '.[dev]'
+        run: pip install -e '.[dev]' -e '../L5-services[dev]'
       - name: Install chat-worker test dependencies
         working-directory: modules/agent-factory/agent
         run: npm ci --include=dev --ignore-scripts

@@ -130,7 +130,7 @@ BUILD_CONFIG = {
         "prepare": [["run", "bash", "modules/domain-apps/superplane/src/superplane-api/scripts/stage-domain-auth.sh"]],
     },
     "modules/gateway/Dockerfile": {
-        "prepare": [["run", "bash", "modules/gateway/scripts/stage-contracts.sh"]],
+        "prepare": [["run", "bash", "modules/gateway/scripts/stage-contracts.sh"], ["run", "bash", "modules/gateway/scripts/stage-l5-wheel.sh"]],
     },
     "modules/research/gbrain/docker/Dockerfile": {"context": "modules/research/gbrain"},
 }

@@ -145,10 +145,12 @@ run "prepare_private_observation_without_activating_release" {
       jsondecode(aws_iam_role_policy.observation_adapter["runtime"].policy).Statement[0].Action == "kms:Verify" &&
       toset(jsondecode(aws_iam_role_policy.observation_adapter["runtime"].policy).Statement[1].Resource) == toset([
         "arn:aws:execute-api:us-east-1:123456789012:core123/dev/POST/internal/v1/tool-adapters/authorize",
-        "arn:aws:execute-api:us-east-1:123456789012:core123/dev/POST/internal/v1/tool-adapters/dispatch"
+        "arn:aws:execute-api:us-east-1:123456789012:core123/dev/POST/internal/v1/tool-adapters/dispatch",
+        "arn:aws:execute-api:us-east-1:123456789012:core123/dev/POST/internal/v1/tool-adapters/catalogue",
+        "arn:aws:execute-api:us-east-1:123456789012:core123/dev/POST/internal/v1/tool-adapters/catalogue/legacy"
       ])
     )
-    error_message = "Only the selected core role may invoke observation; the adapter only verifies signatures and invokes the two exact core routes."
+    error_message = "Only the selected core role may invoke observation; the adapter only verifies signatures and invokes the four exact core routes."
   }
   assert {
     condition = (

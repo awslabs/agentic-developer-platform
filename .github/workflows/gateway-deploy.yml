@@ -7,6 +7,9 @@ on:
     paths:
       - 'contracts/**'
       - 'modules/gateway/src/**'
+      - 'modules/L5-services/src/**'
+      - 'modules/L5-services/pyproject.toml'
+      - 'modules/L5-services/requirements-security.lock'
       - 'modules/gateway/deployment_evidence/**'
       - 'modules/gateway/cli/**'
       - 'modules/gateway/Dockerfile'
@@ -15,6 +18,7 @@ on:
       - 'modules/insights/projection.py'
       - 'modules/insights/results.py'
       - 'modules/gateway/scripts/stage-contracts.sh'
+      - 'modules/gateway/scripts/stage-l5-wheel.sh'
       - 'modules/gateway/k8s/**'
       - 'modules/gateway/alembic/versions/**'
       - 'modules/gateway/lambda/budget-usage-tracker/**'
@@ -37,8 +41,6 @@ on:
       - '.github/workflows/pricing-finalize.yml'
       - 'codebuild/bs-gateway-build.yml'
       - 'modules/gateway/pyproject.toml'
-      - 'modules/L5-services/src/**'
-      - 'modules/L5-services/pyproject.toml'
       - 'modules/L5-services/scripts/build-package.sh'
       - 'modules/L5-services/scripts/stage-gateway.sh'
       - 'platform/scripts/publish-shared-image.sh'
@@ -50,6 +52,7 @@ on:
       - '!**/CONTRIBUTING*'
       - '!**/*.rst'
       - 'docs/l5-services/contracts/v1/*.json'
+      - 'docs/l5-services/contracts/v1/*.tsv'
     branches:
       - main
   workflow_dispatch:
@@ -200,13 +203,13 @@ jobs:
           FRONTEND=false
           MIGRATIONS=false
           BUDGET_LAMBDAS=false
-          if echo "$CHANGED" | grep -qE '^(contracts/|modules/gateway/src/|modules/gateway/deployment_evidence/|modules/gateway/cli/|modules/gateway/Dockerfile|modules/gateway/k8s/|modules/gateway/scripts/(migrate-before-rollout|sync-gateway-engine|sync-gateway-writers|apply-gateway-deployment)\.py|modules/gateway/scripts/stage-contracts\.sh$|modules/L5-services/(src/|pyproject\.toml$|scripts/(build-package|stage-gateway)\.sh$)|docs/l5-services/contracts/v1/[^/]+\.json$|platform/scripts/publish-shared-image\.sh$|modules/insights/(projection|results)\.py$|modules/harness/jobs/harness_jobs/identity\.py$)'; then
+          if echo "$CHANGED" | grep -qE '^(contracts/|modules/L5-services/(src/|pyproject\.toml$|requirements-security\.lock$|scripts/(build-package|stage-gateway)\.sh$)|docs/l5-services/contracts/v1/[^/]+\.(json|tsv)$|modules/gateway/src/|modules/gateway/deployment_evidence/|modules/gateway/cli/|modules/gateway/Dockerfile|modules/gateway/k8s/|modules/gateway/scripts/(migrate-before-rollout|sync-gateway-engine|sync-gateway-writers|apply-gateway-deployment)\.py|modules/gateway/scripts/stage-(contracts|l5-wheel)\.sh$|platform/scripts/publish-shared-image\.sh$|modules/insights/(projection|results)\.py$|modules/harness/jobs/harness_jobs/identity\.py$)'; then
             BACKEND=true
           fi
           if echo "$CHANGED" | grep -qE '^modules/gateway/frontend/'; then
             FRONTEND=true
           fi
-          if echo "$CHANGED" | grep -qE '^modules/gateway/alembic/versions/'; then
+          if echo "$CHANGED" | grep -qE '^(modules/gateway/alembic/versions/|modules/L5-services/src/l5_services/migrations/versions/)'; then
             MIGRATIONS=true
             echo "::warning::New Alembic migration detected in this push"
             # Migration files are baked into the release image. Build it before
@@ -1111,6 +1114,8 @@ jobs:
           if [[ -n "$BG_INSIGHTS_RESULTS_BUCKET" && ! "$BG_INSIGHTS_RESULTS_BUCKET" =~ ^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$ ]]; then
             echo "::error::Invalid Insights results bucket setting"; exit 1
           fi
+          L5_WORK_QUEUE_URL=$(get_ssm "/adp/${ENVIRONMENT}/gateway/l5-work-queue-url" "")
+          [[ "$L5_WORK_QUEUE_URL" =~ ^https://sqs\.[a-z0-9-]+\.amazonaws\.com/[0-9]{12}/adp-${ENVIRONMENT}-l5-work$ ]] || L5_WORK_QUEUE_URL=""
           BG_PRODUCT_PROFILE_ENABLED=$(get_ssm "/adp/${ENVIRONMENT}/gateway/product-profile-enabled" "false")
           BG_PRODUCT_ONBOARDING_ENABLED=$(get_ssm "/adp/${ENVIRONMENT}/gateway/product-onboarding-enabled" "false")
           [[ "$BG_PRODUCT_PROFILE_ENABLED" == "true" ]] || BG_PRODUCT_PROFILE_ENABLED="false"
@@ -1164,6 +1169,7 @@ jobs:
               -e "s|__FEATURE_AGENT_EXPLANATIONS_ENABLED__|${FEATURE_AGENT_EXPLANATIONS_ENABLED}|g" \
               -e "s|__FEATURE_AGENT_CONTROL_ENABLED__|${FEATURE_AGENT_CONTROL_ENABLED}|g" \
               -e "s|__FEATURE_NEW_UI_ENABLED__|${FEATURE_NEW_UI_ENABLED}|g" \
+              -e "s|__L5_WORK_QUEUE_URL__|${L5_WORK_QUEUE_URL}|g" \
               -e "s|__BG_PRODUCT_PROFILE_ENABLED__|${BG_PRODUCT_PROFILE_ENABLED}|g" \
               -e "s|__BG_INSIGHTS_RESULTS_BUCKET__|${BG_INSIGHTS_RESULTS_BUCKET}|g" \
               -e "s|__BG_PRODUCT_ONBOARDING_ENABLED__|${BG_PRODUCT_ONBOARDING_ENABLED}|g" \

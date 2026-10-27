@@ -67,8 +67,38 @@ class NoEffectProof(BaseModel):
     evidence_ref: RecordRef
 
 
+class InvestigationOptions(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+    kind: Literal["investigation"]
+    resource_refs: Annotated[list[RecordRef], Field(min_length=1, max_length=100)]
+    telemetry_refs: Annotated[list[RecordRef], Field(max_length=100)]
+    question: Annotated[str, Field(min_length=1, max_length=4000)]
+
+
+class DevOpsInvestigationInput(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+    service_id: Literal["devops"]
+    configuration_revision: Annotated[int, Field(ge=1)]
+    binding_id: Identifier
+    capability: Literal["investigation"]
+    devops_input: InvestigationOptions
+
+    @model_validator(mode="after")
+    def scoped_sources(self):
+        references = self.devops_input.resource_refs + self.devops_input.telemetry_refs
+        if any((reference.tenant_id, reference.project_id) != (
+            references[0].tenant_id, references[0].project_id,
+        ) for reference in references):
+            raise ValueError("investigation references must share scope")
+        return self
+
+
 def validate_run_input(value):
     try:
-        RunInput.model_validate(value)
-    except ValidationError:
+        if not isinstance(value, dict):
+            raise ValueError("run input must be an object")
+        (DevOpsInvestigationInput if value.get("service_id") == "devops" else RunInput).model_validate(value)
+    except (ValidationError, ValueError):
         raise HTTPException(422, detail={"code": "validation_error"}) from None

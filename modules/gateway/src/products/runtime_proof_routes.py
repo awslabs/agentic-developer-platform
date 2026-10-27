@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Request
+from l5_services.release_identity import release_identity
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import text
 
@@ -38,6 +39,7 @@ async def process_proof():
     return {
         "database_heads": sorted(heads),
         "image_heads": sorted(ScriptDirectory.from_config(Config("/app/alembic.ini")).get_heads()),
+        **release_identity(),
         "cli_manifest_sha256": hashlib.sha256(Path("/app/cli/command-manifest.json").read_bytes()).hexdigest(),
         "product_profile_enabled": os.getenv("BG_PRODUCT_PROFILE_ENABLED"),
         "product_onboarding_enabled": os.getenv("BG_PRODUCT_ONBOARDING_ENABLED"),
