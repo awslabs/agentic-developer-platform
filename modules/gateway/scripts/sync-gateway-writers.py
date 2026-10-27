@@ -6,7 +6,7 @@ environment: [{"deployment": "operator-app", "uid": "observed-kubernetes-uid",
 "container": "gateway", "entrypoint": "gateway"}]. Entrypoint is gateway or
 chat-tls. Bindings are exact, durable identities, not image/name selectors.
 
---preview is read-only. Updates use image-only JSON Patch with UID, resourceVersion
+--preview is read-only. Updates use image-only JSON Patch with UID, generation
 and complete spec tests. No Secrets, TLS resources, authority flags or schedules
 are read or changed. Unknown application processes fail closed, even if their
 current flags are disabled: a later configuration rollout can enable cleanup.
@@ -366,7 +366,10 @@ class Writers:
             return expected
         patch = [
             {"op": "test", "path": "/metadata/uid", "value": meta["uid"]},
-            {"op": "test", "path": "/metadata/resourceVersion", "value": meta["resourceVersion"]},
+            # Status updates advance resourceVersion without changing the desired
+            # configuration. Generation and the complete spec still fence a
+            # competing configuration update, including a change reverted later.
+            {"op": "test", "path": "/metadata/generation", "value": meta["generation"]},
             {"op": "test", "path": "/spec", "value": deployment["spec"]},
             {"op": "replace", "path": f"/spec/template/spec/containers/{index}/image", "value": self.image},
         ]

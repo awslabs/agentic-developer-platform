@@ -179,7 +179,7 @@ def test_updates_chat_and_explicit_auxiliary_images_preserving_every_other_spec_
         assert actual["spec"] == expected
     assert not any("dev-box-controller" in arg for call in cluster.calls if call[0] in {"exec", "patch"} for arg in call)
     for patch in cluster.patches:
-        assert [(op["op"], op["path"]) for op in patch[:3]] == [("test", "/metadata/uid"), ("test", "/metadata/resourceVersion"), ("test", "/spec")]
+        assert [(op["op"], op["path"]) for op in patch[:3]] == [("test", "/metadata/uid"), ("test", "/metadata/generation"), ("test", "/spec")]
 
 
 def test_preview_observes_all_writers_without_changes_or_secret_reads():
@@ -332,15 +332,31 @@ def test_unknown_active_pod_or_sidecar_is_not_hidden_by_deployment_inventory(fie
 
 @pytest.mark.parametrize(
     "change",
-    [lambda d: d["metadata"].update(uid="new-uid"), lambda d: d["metadata"].update(resourceVersion="new-rv"), lambda d: d["spec"].update(replicas=3)],
+    [lambda d: d["metadata"].update(uid="new-uid"), lambda d: d["metadata"].update(generation=2), lambda d: d["spec"].update(replicas=3)],
 )
-def test_compare_and_swap_rejects_concurrent_identity_revision_or_spec_change(change):
+def test_compare_and_swap_rejects_concurrent_identity_generation_or_spec_change(change):
     cluster = Cluster()
     cluster.before_patch = change
     with pytest.raises(RuntimeError, match="JSON Patch test failed"):
         cluster.run()
     assert not cluster.patches
     assert cluster.get(CHAT)["spec"]["template"]["spec"]["containers"][0]["image"] == OLD
+
+
+def test_status_update_between_snapshot_and_patch_does_not_abort_image_rollout():
+    cluster = Cluster()
+
+    def update_health(dep):
+        dep["metadata"]["resourceVersion"] = "new-status-version"
+        dep["status"]["conditions"] = [{"type": "Available", "status": "True"}]
+
+    cluster.before_patch = update_health
+    report = cluster.run()
+    assert report["status"] == "verified"
+    assert len(cluster.patches) == 2
+    for name in (CHAT, AUX):
+        assert cluster.get(name)["spec"]["template"]["spec"]["containers"][0]["image"] == NEW
+        assert cluster.get(name)["status"]["conditions"] == [{"type": "Available", "status": "True"}]
 
 
 def test_readback_rejects_admission_or_concurrent_changes_to_tls_spec():
