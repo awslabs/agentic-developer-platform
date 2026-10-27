@@ -11,6 +11,7 @@ import logging
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.admin import team_memberships
 from src.admin.cognito_service import UserAlreadyExistsError
 from src.admin.config import membership_role_to_admin_role
 from src.admin.memberships import project_member_org_ids, upsert_tenant_membership
@@ -112,6 +113,10 @@ class UsersService:
 
         # Every native user needs a real membership, including ordinary members.
         await upsert_tenant_membership(self._db, user_id=user.id, tenant_id=org_id, role=req.role, joined_via="admin_create")
+
+        # users.team_id is only the primary-team cache. Persist its membership
+        # before the first admin read, in the same transaction as the new user.
+        await team_memberships.add_membership(self._db, user_id=user.id, team_id=team_id, org_id=org_id, is_primary=True)
 
         # Step 3: Commit transaction
         await self._db.commit()
