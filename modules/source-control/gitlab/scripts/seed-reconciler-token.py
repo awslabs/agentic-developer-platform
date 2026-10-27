@@ -31,6 +31,7 @@ end
 unless user
   user = User.new(username: 'adp-home-reconciler', name: 'ADP home reconciler',
     email: 'adp-home-reconciler@adp.invalid', password: SecureRandom.hex(32), admin: true)
+  user.assign_personal_namespace(Organizations::Organization.default_organization)
   user.skip_confirmation!
   user.save!
 end
