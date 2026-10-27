@@ -63,6 +63,11 @@ class UsageService(IUsageService):
         destination_region: str | None = None,
         commit: bool = True,
         settlement_already_claimed: bool = False,
+        harness: str | None = None,
+        conversation_id: str | None = None,
+        origin: str | None = None,
+        conversation_title: str | None = None,
+        owner_user_id: str | None = None,
     ) -> None:
         """
         Log a Bedrock API request.
@@ -123,6 +128,12 @@ class UsageService(IUsageService):
             cache_read_input_tokens=cache_read_input_tokens,
             cache_creation_input_tokens=cache_creation_input_tokens,
             client_tool=client_tool,
+            # #9024: conversation identity (NULL = not captured)
+            harness=harness,
+            conversation_id=conversation_id,
+            origin=origin,
+            conversation_title=conversation_title,
+            owner_user_id=owner_user_id,
             # Issue #4898: the graph node this call is attributable to. Resolved
             # from the request's own verified context — see `_graph_address_for`.
             graph_address=self._graph_address_for(context, agent_run_id),

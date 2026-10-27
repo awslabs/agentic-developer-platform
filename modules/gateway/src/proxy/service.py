@@ -24,6 +24,7 @@ from src.proxy.bedrock_routing_errors import (
     REASON_MODEL_NOT_ENABLED,
     BedrockAccountUnavailableError,
 )
+from src.proxy.conversation_identity import _current_conversation
 from src.proxy.exceptions import (
     BedrockInvocationError,
 )
@@ -571,6 +572,9 @@ class ProxyService(IProxyService):
         # so nothing here can raise and no raw User-Agent can reach the column.
         # None means "not captured" and is written as NULL — never a placeholder.
         client_tool = _current_client_tool.get()
+        # #9024: conversation identity from the route dependency; the Dev Box owner from the host proof.
+        conversation = _current_conversation.get()
+        owner_user_id = getattr(context, "_crew_owner_user_id", None)
 
         actual_cost = None
         pricing_failed = False
@@ -679,6 +683,11 @@ class ProxyService(IProxyService):
                         cache_read_input_tokens=cache_read_input_tokens,
                         cache_creation_input_tokens=cache_creation_input_tokens,
                         client_tool=client_tool,
+                        harness=conversation.harness,
+                        conversation_id=conversation.conversation_id,
+                        origin=conversation.origin,
+                        conversation_title=conversation.title,
+                        owner_user_id=owner_user_id,
                         # Issue #4743 (shadow) / #4744 (enforced): see the resolution above.
                         bedrock_account_id=bedrock_account_id,
                         pricing_decision=pricing_decision,

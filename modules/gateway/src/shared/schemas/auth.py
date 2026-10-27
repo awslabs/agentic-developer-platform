@@ -161,6 +161,9 @@ class TokenContext(BaseModel):
     # Raw subject from signature-verified Cognito claims, before service-client
     # aliasing. Native designation checks must not lose it when user_id differs.
     _authenticated_subject_id: str = PrivateAttr(default="")
+    # #9024: the Dev Box owner behind a host-route call (set by crew.host_tools.current_host_target),
+    # so their conversations list includes what ran on the box under the guest identity.
+    _crew_owner_user_id: str | None = PrivateAttr(default=None)
     # Set only by validated legacy token authentication; never from caller claims.
     _authenticated_token_record_id: str = PrivateAttr(default="")
     _budget_admission_targets: "list[ReservationTarget] | None" = PrivateAttr(default=None)

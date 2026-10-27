@@ -102,6 +102,8 @@ async def current_host_target(context: TokenContext, run_id: str | None, *, now:
         raise HTTPException(409, detail={"error": "lease_fenced"}) from None
     if target.host_run_id != run_id or target.host_instance_ref != context._dev_box_instance_id:
         raise _denied()
+    # #9024: the human behind this host call, for the cost record's conversation list.
+    context._crew_owner_user_id = owner.user_id
     return owner, target
 
 

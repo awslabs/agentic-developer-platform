@@ -84,8 +84,30 @@ class UsageLog(Base, TenantMixin):
     pricing_pointer_revision: Mapped[int | None] = mapped_column(BigInteger)
     pricing_snapshot_version: Mapped[str | None] = mapped_column(String(255))
     pricing_policy_version: Mapped[int | None] = mapped_column(Integer)
+    # #9024: conversation identity. NULL means "not captured" (rows before the capture, or a request
+    # whose harness sends no id). ``owner_user_id`` is the human behind a Dev Box host call.
+    harness: Mapped[str | None] = mapped_column(String(32))
+    conversation_id: Mapped[str | None] = mapped_column(String(128))
+    origin: Mapped[str | None] = mapped_column(String(16))
+    conversation_title: Mapped[str | None] = mapped_column(String(160))
+    owner_user_id: Mapped[str | None] = mapped_column(String(255))
 
     __table_args__ = (
+        Index(
+            "ix_usage_conversation",
+            "org_id",
+            "conversation_id",
+            "timestamp",
+            postgresql_where=text("conversation_id IS NOT NULL"),
+            sqlite_where=text("conversation_id IS NOT NULL"),
+        ),
+        Index(
+            "ix_usage_owner_time",
+            "owner_user_id",
+            "timestamp",
+            postgresql_where=text("owner_user_id IS NOT NULL"),
+            sqlite_where=text("owner_user_id IS NOT NULL"),
+        ),
         Index(
             "ix_usage_org_request",
             "org_id",

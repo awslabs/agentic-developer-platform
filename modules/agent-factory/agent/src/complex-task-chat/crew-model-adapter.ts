@@ -5,6 +5,7 @@ import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { z } from 'zod';
 import { ChatDataClient, ChatDataError } from './gateway/chat-data-client';
+import { clientUserAgentHeader, hostCallClient } from './crew-host-model-route';
 import { ChatModelRequest, DEFAULT_MODEL_REQUEST_LIMITS, ModelRequestLimits, SystemBlock, buildModelRequestSchema, cacheHint, modelOutputBlock, modelRequestSchema } from './gateway/chat-model-contract';
 
 function stripCacheHint(block: unknown): unknown {
@@ -374,7 +375,7 @@ export async function startCrewModelAdapter(client: ChatDataClient, modelId: str
     listingInFlight = { owner: current, promise };
     return promise;
   };
-  const server = createServer(async (request, response) => {
+  const handleRequest = async (request: IncomingMessage, response: ServerResponse) => {
     if (request.headers['x-api-key'] !== secret && request.headers.authorization !== `Bearer ${secret}`) {
       respond(response, 401, 'Unauthorized');
       return;
@@ -618,7 +619,10 @@ export async function startCrewModelAdapter(client: ChatDataClient, modelId: str
       if (response.headersSent) response.destroy(error as Error);
       else respond(response, failure.status, failure.message, failure.type, failure.headers);
     }
-  });
+  };
+  // #9024: every host call made while serving this request names the harness that made it.
+  const server = createServer((request, response) => hostCallClient.run({ userAgent: clientUserAgentHeader(request.headers['user-agent']) },
+    () => handleRequest(request, response)));
   // No connection cap: Claude Code's keep-alive chat socket, Kiro Crew's own title/model calls and the
   // adp-mcp.py tools shim legitimately run concurrently; a cap of 2 reset the third connection, which
   // Claude Code reported as "Network error. Please check your internet connection." (#8223 cause 41).

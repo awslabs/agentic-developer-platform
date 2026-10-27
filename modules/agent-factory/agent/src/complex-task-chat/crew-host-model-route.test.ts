@@ -1,4 +1,4 @@
-import { CrewHostModelRouteError, TOOLS_REQUEST_MAX_BYTES, TOOLS_TOKEN_REFRESH_MARGIN_SECONDS, invokeCrewHostModel, invokeCrewHostModelStream, invokeCrewHostResponses, invokeCrewHostTools, parseServerSentEvents } from './crew-host-model-route';
+import { CrewHostModelRouteError, TOOLS_REQUEST_MAX_BYTES, TOOLS_TOKEN_REFRESH_MARGIN_SECONDS, invokeCrewHostModel, invokeCrewHostModelStream, invokeCrewHostResponses, invokeCrewHostTools, parseServerSentEvents, hostCallClient, clientUserAgentHeader } from './crew-host-model-route';
 
 const runId = '11111111-2222-3333-4444-555555555555';
 const gatewayUrl = 'https://exampleapi.execute-api.us-east-1.amazonaws.com/dev';
@@ -37,6 +37,18 @@ describe('signed Crew host model forwarding', () => {
     expect(headers.authorization).toContain('Credential=TESTACCESSKEY/');
     expect(headers.authorization).toContain('x-agent-runid');
     expect(headers['x-amz-security-token']).toBe('synthetic-session');
+  });
+
+  it('names the harness behind the call with x-adp-client-user-agent only while serving its request (#9024)', async () => {
+    await hostCallClient.run({ userAgent: 'claude-cli/2.1.296 (external, cli)' }, () => invokeCrewHostModel(options(), body));
+    expect(await sentCalls(send, 4)).toBe(4);
+    const headers = send.mock.calls[2][1]?.headers as Record<string, string>;
+    expect(headers['x-adp-client-user-agent']).toBe('claude-cli/2.1.296 (external, cli)');
+    expect(headers.authorization).toContain('x-adp-client-user-agent');
+    send.mockClear();
+    await invokeCrewHostModel(options(), body);
+    expect(await sentCalls(send, 4)).toBe(4);
+    expect((send.mock.calls[2][1]?.headers as Record<string, string>)['x-adp-client-user-agent']).toBeUndefined();
   });
 
   it('renews a token-backed busy heartbeat during a long model call', async () => {
@@ -448,5 +460,18 @@ describe('Codex Responses passthrough for GPT models (dev 2026-10-26)', () => {
     await invalid.finish(false);
     send.mockImplementation(async url => String(url).includes('/model-token/refresh') ? new Response(null, { status: 204 }) : new Response(null, { status: 403 }));
     await expect(invokeCrewHostResponses(options(), { model: 'openai.gpt-6-astra', input: 'x' })).rejects.toThrow('refused (403)');
+  });
+});
+
+
+describe('client user agent on host calls (#9024)', () => {
+  it('sends the harness user agent only while serving a request that carries one, header-safe', () => {
+    expect(clientUserAgentHeader('claude-cli/2.1.296 (external, cli)')).toBe('claude-cli/2.1.296 (external, cli)');
+    expect(clientUserAgentHeader(['codex-tui/0.164.0 (Ubuntu)\r\nX-Injected: 1'])).toBe('codex-tui/0.164.0 (Ubuntu) X-Injected: 1');
+    expect(clientUserAgentHeader('x'.repeat(300))).toHaveLength(256);
+    expect(clientUserAgentHeader(undefined)).toBeUndefined();
+    expect(clientUserAgentHeader('\u00e9\u00e9')).toBeUndefined();
+    expect(hostCallClient.getStore()).toBeUndefined();
+    hostCallClient.run({ userAgent: 'codex-tui/0.164.0' }, () => expect(hostCallClient.getStore()?.userAgent).toBe('codex-tui/0.164.0'));
   });
 });

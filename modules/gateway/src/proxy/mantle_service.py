@@ -61,6 +61,7 @@ from src.budget.metering_admission import (
 from src.budget.pricing_decisions import price_completed_usage
 from src.chat_logging.service import ChatLoggingService
 from src.proxy.bedrock_enforcement import RoutingDecision, resolve_routing_decision
+from src.proxy.conversation_identity import _current_conversation
 from src.proxy.mantle_auth import MantleAuth, SigV4MantleAuth
 from src.proxy.service import _current_client_tool
 from src.proxy.stream_handler import SSEBoundary
@@ -1479,6 +1480,11 @@ class MantlePassthroughService:
                     # Issue #4398: already normalised (or None) by the route
                     # dependency; None persists as NULL = "not captured".
                     client_tool=_current_client_tool.get(),
+                    harness=_current_conversation.get().harness,
+                    conversation_id=_current_conversation.get().conversation_id,
+                    origin=_current_conversation.get().origin,
+                    conversation_title=_current_conversation.get().title,
+                    owner_user_id=getattr(context, "_crew_owner_user_id", None),
                     bedrock_account_id=routing_decision.target.account_id if routing_decision and routing_decision.target else None,
                     pricing_decision=decision,
                     reservation_usage_known=decision is not None and trusted.known,

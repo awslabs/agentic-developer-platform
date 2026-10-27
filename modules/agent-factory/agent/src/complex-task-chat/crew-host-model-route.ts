@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { Hash } from '@smithy/hash-node';
 import { SignatureV4 } from '@smithy/signature-v4';
 import { z } from 'zod';
@@ -246,6 +247,23 @@ type HostModelCall = {
 /** A model id the owner may name per call (Claude Code `/model`, Codex `-c model=`); the gateway decides entitlement. */
 export const MODEL_ID_PATTERN = /^[A-Za-z0-9_.:-]{1,256}$/;
 
+/**
+ * The harness behind the current loopback request (#9024).
+ *
+ * The adapter's own fetch reaches the gateway as `node`, so the gateway could not tell a Claude Code
+ * session on the box from Codex or from Kiro Crew's own calls. The adapter runs each incoming request
+ * inside this store with the client's User-Agent; every host call made while serving it carries that
+ * value as `x-adp-client-user-agent`, which the gateway trusts only on the host route.
+ */
+export const hostCallClient = new AsyncLocalStorage<{ userAgent?: string }>();
+export const CLIENT_USER_AGENT_HEADER = 'x-adp-client-user-agent';
+
+/** Header-safe: printable ASCII only, bounded; undefined when nothing usable remains. */
+export function clientUserAgentHeader(userAgent: string | string[] | undefined): string | undefined {
+  const value = (Array.isArray(userAgent) ? userAgent[0] : userAgent ?? '').replace(/[^\x20-\x7e]+/g, ' ').trim().slice(0, 256);
+  return value || undefined;
+}
+
 async function beginHostModelCall(options: CrewHostRouteOptions, body: unknown, route: 'invoke' | 'invoke-with-response-stream' | 'openai-responses',
   extraHeaders: Record<string, string> = {}, model?: string): Promise<HostModelCall> {
   const url = approvedHostRoute(options);
@@ -311,7 +329,9 @@ async function beginHostModelCall(options: CrewHostRouteOptions, body: unknown, 
   const signed = await signer.sign({
     method: 'POST', protocol: 'https:', hostname: url.hostname, path, body: payload,
     headers: { host: url.hostname, 'content-type': 'application/json', 'x-agent-runid': options.runId,
-      'x-adp-crew-model-token': modelToken, ...extraHeaders },
+      'x-adp-crew-model-token': modelToken,
+      ...(hostCallClient.getStore()?.userAgent ? { [CLIENT_USER_AGENT_HEADER]: hostCallClient.getStore()!.userAgent! } : {}),
+      ...extraHeaders },
   });
   if (options.currentRun() !== options.runId) throw new Error('Crew host run was fenced');
   const stopped = new AbortController();

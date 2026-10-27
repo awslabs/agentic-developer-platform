@@ -39,6 +39,7 @@ from src.chat_logging.service import ChatLoggingService, create_streaming_loggin
 from src.crew.host_routes import HOST_RUN_ROUTE_PATHS, host_run_route
 from src.proxy.bedrock_streaming_response import BedrockStreamingResponse
 from src.proxy.client_tool import normalize_client_tool
+from src.proxy.conversation_identity import FORWARDED_USER_AGENT_HEADER, ConversationIdentity, _current_conversation, identify
 from src.proxy.eventstream_codec import EVENTSTREAM_CONTENT_TYPE, EVENTSTREAM_KEEPALIVE, sse_to_eventstream
 from src.proxy.format_translator import FormatTranslator
 from src.proxy.mantle_service import MantlePassthroughService, MantleUpstreamError
@@ -370,6 +371,35 @@ async def get_token_context(
 # ============================================================================
 
 
+async def set_conversation_identity(
+    request: Request,
+    context: Annotated[TokenContext, Depends(get_token_context)],
+    _agent_run_id: Annotated[str | None, Depends(set_agent_run_id_from_header)],
+) -> ConversationIdentity:
+    """Record which conversation this request belongs to, for the cost record (#9024).
+
+    ``async def`` for the same load-bearing reason as ``set_client_tool_from_header``: a contextvar set
+    in a sync dependency lands on a throwaway copy. Declared after the run-id dependency so a Dev Box
+    host call already carries its instance id, which is what makes the forwarded client user agent
+    trustworthy and the origin ``dev_box``. Reads the (cached) body; never raises; always sets the
+    contextvar so no request inherits another's conversation.
+    """
+    dev_box = bool(getattr(context, "_dev_box_instance_id", None))
+    try:
+        body = await request.body()
+    except Exception:  # noqa: BLE001 - reporting must not fail the request
+        body = None
+    conversation = identify(
+        user_agent=request.headers.get("user-agent"),
+        forwarded_user_agent=request.headers.get(FORWARDED_USER_AGENT_HEADER),
+        dev_box=dev_box,
+        headers=request.headers,
+        body_bytes=body,
+    )
+    _current_conversation.set(conversation)
+    return conversation
+
+
 def handle_proxy_error(error: Exception) -> HTTPException:
     """Convert proxy errors to HTTP exceptions."""
     if isinstance(error, ModelNotAllowedError):
@@ -468,6 +498,8 @@ async def create_chat_completion(
     # exactly the routes that already carry the agent_run_id dependency — i.e. the
     # routes that write a usage_logs row.
     _client_tool: Annotated[str | None, Depends(set_client_tool_from_header)],
+    # Default None so tests and internal callers that invoke the handler directly keep working (#9024).
+    _conversation: Annotated[ConversationIdentity | None, Depends(set_conversation_identity)] = None,
     authorization: Annotated[str | None, Header()] = None,
 ) -> Response:
     """Create a chat completion (OpenAI-compatible).
@@ -552,6 +584,8 @@ async def create_message(
     # exactly the routes that already carry the agent_run_id dependency — i.e. the
     # routes that write a usage_logs row.
     _client_tool: Annotated[str | None, Depends(set_client_tool_from_header)],
+    # Default None so tests and internal callers that invoke the handler directly keep working (#9024).
+    _conversation: Annotated[ConversationIdentity | None, Depends(set_conversation_identity)] = None,
     authorization: Annotated[str | None, Header()] = None,
     x_api_key: Annotated[str | None, Header(alias="X-Api-Key")] = None,
     anthropic_version: Annotated[str | None, Header(alias="anthropic-version")] = None,
@@ -730,6 +764,8 @@ async def invoke_model(
     # exactly the routes that already carry the agent_run_id dependency — i.e. the
     # routes that write a usage_logs row.
     _client_tool: Annotated[str | None, Depends(set_client_tool_from_header)],
+    # Default None so tests and internal callers that invoke the handler directly keep working (#9024).
+    _conversation: Annotated[ConversationIdentity | None, Depends(set_conversation_identity)] = None,
     authorization: Annotated[str | None, Header()] = None,
 ) -> Response:
     """Invoke Bedrock model (pass-through).
@@ -784,6 +820,8 @@ async def invoke_model_with_response_stream(
     # exactly the routes that already carry the agent_run_id dependency — i.e. the
     # routes that write a usage_logs row.
     _client_tool: Annotated[str | None, Depends(set_client_tool_from_header)],
+    # Default None so tests and internal callers that invoke the handler directly keep working (#9024).
+    _conversation: Annotated[ConversationIdentity | None, Depends(set_conversation_identity)] = None,
     authorization: Annotated[str | None, Header()] = None,
 ) -> StreamingResponse:
     """Invoke Bedrock model with streaming response (pass-through).
@@ -871,6 +909,8 @@ async def invoke_model_by_path(
     # exactly the routes that already carry the agent_run_id dependency — i.e. the
     # routes that write a usage_logs row.
     _client_tool: Annotated[str | None, Depends(set_client_tool_from_header)],
+    # Default None so tests and internal callers that invoke the handler directly keep working (#9024).
+    _conversation: Annotated[ConversationIdentity | None, Depends(set_conversation_identity)] = None,
     authorization: Annotated[str | None, Header()] = None,
     x_api_key: Annotated[str | None, Header(alias="X-Api-Key")] = None,
 ) -> Response:
@@ -1002,6 +1042,8 @@ async def invoke_model_stream_by_path(
     # exactly the routes that already carry the agent_run_id dependency — i.e. the
     # routes that write a usage_logs row.
     _client_tool: Annotated[str | None, Depends(set_client_tool_from_header)],
+    # Default None so tests and internal callers that invoke the handler directly keep working (#9024).
+    _conversation: Annotated[ConversationIdentity | None, Depends(set_conversation_identity)] = None,
     authorization: Annotated[str | None, Header()] = None,
     x_api_key: Annotated[str | None, Header(alias="X-Api-Key")] = None,
 ) -> StreamingResponse:
@@ -1155,6 +1197,8 @@ async def create_openai_response(
     # exactly the routes that already carry the agent_run_id dependency — i.e. the
     # routes that write a usage_logs row.
     _client_tool: Annotated[str | None, Depends(set_client_tool_from_header)],
+    # Default None so tests and internal callers that invoke the handler directly keep working (#9024).
+    _conversation: Annotated[ConversationIdentity | None, Depends(set_conversation_identity)] = None,
     authorization: Annotated[str | None, Header()] = None,
     x_api_key: Annotated[str | None, Header(alias="X-Api-Key")] = None,
 ) -> Response:
