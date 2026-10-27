@@ -1,7 +1,7 @@
 {
   "version": 2,
   "issue": 8453,
-  "updated_at": "2026-10-27T18:24:47.365Z",
+  "updated_at": "2026-10-27T18:26:05.748Z",
   "node_address": "atlassian-adapters-8445-parallel/epic-8445/w09-release/catalogue-bindings-repair-9120",
   "flow_id": "902b4409-f0a6-4b16-82ce-bd878cc45ad3",
   "plan": [
@@ -355,7 +355,7 @@
       "status": "blocked",
       "covers": [],
       "files": [],
-      "note": "Protected route writer/readback exist. Durable gateway binding installation is open in separately owned PR #9120; integration with connector execution remains to check.",
+      "note": "Protected route writer/readback exist. Durable gateway-binding PR #9120 is open and connector execution issue #8449 remains open; release owner must confirm integrated handoff after those dependencies land.",
       "planStep": {
         "id": "isolation",
         "title": "Hand off four connectors together while leaving core and unrelated tools available"
@@ -367,7 +367,7 @@
       "finished_at": null,
       "run_id": "orch:b6fb489d-1bf2-5c58-98cd-471f1c641b37",
       "attempt": 2,
-      "checkpoint_note": "Protected route writer/readback exist. Durable gateway binding installation is open in separately owned PR #9120; integration with connector execution remains to check."
+      "checkpoint_note": "Protected route writer/readback exist. Durable gateway-binding PR #9120 is open and connector execution issue #8449 remains open; release owner must confirm integrated handoff after those dependencies land."
     },
     {
       "id": "AC-04-t1",
@@ -380,7 +380,7 @@
         "AC-04-c-wire"
       ],
       "files": [],
-      "note": "Covering gateway redeploy and binding rollback tests remain to verify after integration; Docker qualification previously skipped.",
+      "note": "Release owner must test the combined protected handoff, gateway redeploy persistence and rollback after #9120 and #8449 integrate; Docker qualification previously skipped.",
       "planStep": {
         "id": "isolation",
         "title": "Hand off four connectors together while leaving core and unrelated tools available"
@@ -389,7 +389,7 @@
       "finished_at": null,
       "run_id": null,
       "attempt": 0,
-      "checkpoint_note": "Covering gateway redeploy and binding rollback tests remain to verify after integration; Docker qualification previously skipped."
+      "checkpoint_note": "Release owner must test the combined protected handoff, gateway redeploy persistence and rollback after #9120 and #8449 integrate; Docker qualification previously skipped."
     },
     {
       "id": "AC-04-t2",
