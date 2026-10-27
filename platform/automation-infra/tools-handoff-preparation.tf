@@ -57,7 +57,6 @@ locals {
   tools_handoff_link           = "arn:aws:apigateway:${var.aws_region}::/vpclinks/${var.tools_handoff_vpc_link_id}"
   tools_handoff_reads          = concat([local.tools_handoff_api, "${local.tools_handoff_api}/*"], var.enable_tools_handoff_preparation ? [local.tools_handoff_link] : [])
   tools_handoff_patches        = concat(["${local.tools_handoff_api}/stages/${var.tools_handoff_stage}"], var.enable_tools_handoff_preparation ? [local.tools_handoff_api] : [])
-  tools_handoff_targets        = var.enable_tools_handoff_preparation ? ["${var.tools_gateway_arn}/target/*"] : var.tools_handoff_connector_target_arns
   tools_handoff_preparation_actions = var.enable_tools_handoff_preparation ? [
     "apigateway:PUT", "apigateway:POST", "bedrock-agentcore:GetGateway", "bedrock-agentcore:ListGatewayTargets", "bedrock-agentcore:CreateGatewayTarget",
     "elasticloadbalancing:DescribeLoadBalancers", "ec2:DescribeSecurityGroups", "ec2:DescribeVpcEndpoints",
