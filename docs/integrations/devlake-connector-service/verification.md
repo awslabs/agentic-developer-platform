@@ -1,5 +1,7 @@
 # Verification and acceptance procedure
 
+**Delivery amendment:** [The POC flow](../../delivery-flow/plans/devlake-poc-8887/README.md) uses code-only handoffs and one coordinated release campaign. Its [file plans](../../delivery-flow/plans/devlake-poc-8887/planned-files.md) and [44-pair acceptance map](../../delivery-flow/plans/devlake-poc-8887/acceptance-mapping.json) preserve all original criteria. Implementation checkpoints are not per-story deployment barriers.
+
 This procedure supports the [canonical architecture](architecture.md), not an independent design. **Document validation is not live POC acceptance.** All future selectors in the 13 story designs remain planned; no cloud deployment, provider collection or production implementation is performed by this package.
 
 ## Reproduce the documentation checks

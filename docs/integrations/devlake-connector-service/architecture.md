@@ -1,6 +1,6 @@
 # DevLake connector POC: canonical architecture
 
-Status: **baseline merged in PR #9075; this revision incorporates the owner-requested optional deployment amendment dated 2026-10-27.** Earlier independent review corrections are recorded in [review amendments](review-amendments.md). S01 must still resolve named prerequisites before affected execution. This package completes architecture/design planning for [#8887](https://github.com/aws-e/adp/issues/8887), not the epic's live pilot. No system is implemented, deployed or activated by it. All new interfaces, paths and resources below are proposed unless explicitly labelled existing. This authorization does not approve #7295's requirements gate or rescind the V13 live deferral.
+Status: **baseline merged in PR #9075; this revision incorporates the owner-requested optional deployment and batched delivery amendments dated 2026-10-27.** Earlier independent review corrections are recorded in [review amendments](review-amendments.md). S01 must still resolve named prerequisites before affected execution. This package completes architecture/design planning for [#8887](https://github.com/aws-e/adp/issues/8887), not the epic's live pilot. No system is implemented, deployed or activated by it. All new interfaces, paths and resources below are proposed unless explicitly labelled existing. This authorization does not approve #7295's requirements gate or rescind the V13 live deferral.
 
 ## 1. Purpose, evidence and authority
 
@@ -274,6 +274,36 @@ Use existing `.github/workflows/gateway-deploy.yml`, `gateway-frontend-deploy.ym
 Reuse existing gateway/frontend release paths for inert integration and flag propagation. Add proposed manual module wrappers `.github/workflows/devlake-connectors-deploy.yml` and `.github/workflows/insights-devlake-deploy.yml` invoking their respective module-local scripts. Existing `insights-deploy.yml` has a push-to-main trigger, so placing POC files under `modules/insights` must not implicitly activate or provision the extension. S02/S09 require explicit module selection, enabled configuration and operator-admitted target for apply/publication; CI may build/test offline without installing or publishing target resources. No new add-on is appended unconditionally to deploy-all, ordinary updates, shared Insights apply or shared teardown. Collection-extension, connector-only and no-add-on receipts remain distinguishable.
 
 Migration compatibility: additive gateway metadata first; old Profile clients continue using existing sources. Fail closed for unknown authority/descriptor/cursor versions. Mixed-version rollout must not let old readers consume restricted v2 pointers. Retain old schemas/payloads and required dual readers until cutover evidence passes. Quiesce writers, record checkpoint/schema versions and verify backup/restore before destructive migrations; reverting an image alone cannot undo DB changes. Failed provider extraction or dialect tests block that artifact rather than selecting MySQL/password fallback. S07 tests a second pinned upstream revision and restores compatible prior images with retained data; adoption remains S08's evidence-based decision.
+
+### 8.1 Batched POC delivery
+
+The [POC delivery flow](../../delivery-flow/plans/devlake-poc-8887/README.md)
+separates source delivery from final story acceptance. Complete compatible code,
+focused tests, CI, independent review and verified merges without per-story
+deployment gates. Build each changed component once from the final integrated
+revision, then run one coordinated release and cumulative acceptance campaign.
+Native dependencies remain; predecessor code/interfaces unblock source work,
+while every original live AC/SCN remains a later acceptance obligation. Earlier
+references to after-deploy checks specify evidence timing, not a demand for a
+separate story deployment. Feature issues remain open until their full criteria pass.
+
+The campaign observes default-off absence, proves connector-only Profile use,
+then explicitly opts into collection using the already built artifacts. Preserve
+the S12 controlled-context, S02 bounded runtime and S13 controlled-admission
+boundaries and their functional order. Required flag transitions, aged IAM,
+upstream upgrade/rollback and necessary component repairs remain real measured
+mutations. Existing shared deployment workflows continue normally; do not freeze
+main or overwrite unrelated changes. Source/workflow/image/schema/configuration
+receipts must identify a coherent candidate.
+
+S07 owns the shared campaign wrapper, scenario integration, private fixture ledger
+and independent reader; each story contributes its own acceptance scenarios.
+The flow's file groups name planned ownership and serialize shared writers.
+Three run-only evaluations close code readiness, pilot acceptance and final
+decisions/cleanup respectively. They implement no missing harnesses and confer
+no deployment authority. Independent failure/abort/expiry finalization remains
+available before first publication/provisioning, outside the success DAG. S08's
+normal decision/cleanup follows S07; failure cleanup does not wait for it.
 
 ## 9. Failure, retention and cleanup
 

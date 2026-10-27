@@ -1,5 +1,7 @@
 # Story designs and implementation backlog
 
+**Delivery amendment:** [The POC flow](../../delivery-flow/plans/devlake-poc-8887/README.md) uses code-only handoffs and one coordinated release campaign. Its [file plans](../../delivery-flow/plans/devlake-poc-8887/planned-files.md) and [44-pair acceptance map](../../delivery-flow/plans/devlake-poc-8887/acceptance-mapping.json) preserve all original criteria. Implementation checkpoints are not per-story deployment barriers.
+
 This is the complete design backlog for the existing 13 stories, not newly filed or dispatched work. The [canonical architecture](architecture.md) governs every design. All existing EC/AC/SCN IDs and live completion boundaries remain; S02/S10/S11 add three criterion/scenario pairs for optional deployment (44 ACs/44 SCNs total); proposed selectors are not executed tests. The requesting owner authorized design merge on 2026-10-27 with the [review amendments](review-amendments.md); S01 unresolved prerequisites still block affected execution.
 
 ## Dependency and handoff index

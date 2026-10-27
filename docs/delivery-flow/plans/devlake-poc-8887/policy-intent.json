@@ -1,0 +1,44 @@
+{
+  "status": "proposed-not-accepted",
+  "policy": {
+    "schema_version": 1,
+    "org_id": "org-resolved-at-registration",
+    "team_ids": [],
+    "repository_ids": [
+      "aws-e/adp"
+    ],
+    "environment_connection_ids": [],
+    "allowed_actions": [
+      "develop",
+      "review",
+      "repair",
+      "merge",
+      "operate",
+      "deploy",
+      "evaluate"
+    ],
+    "human_gates": [],
+    "evaluation_acceptance": {
+      "devlake-poc-8887/epic-8887/w01-build/code-evidence": "human",
+      "devlake-poc-8887/epic-8887/w02-pilot/pilot-evidence": "human",
+      "devlake-poc-8887/epic-8887/w03-closure/closure-evidence": "human"
+    },
+    "expires_at": "2026-11-10T23:59:59Z",
+    "limits": {
+      "max_spend_usd": "1500",
+      "max_wall_clock_seconds": 1209600,
+      "max_attempts_per_node": 3,
+      "max_concurrent_actions": 3
+    }
+  },
+  "unresolved": [
+    "tenant and Product/Project/catalog identities",
+    "registered environment/component/connection",
+    "AWS account confirmation and existing deployment approval",
+    "generic v2 delivery contracts and qualified operations executor",
+    "S01 named owners, provider permissions and private fixtures",
+    "S11 implemented response field list",
+    "independent finalizer authority/ledger/schedule"
+  ],
+  "budget_basis": "Review ceiling only, not an estimate or approved spend. Includes descendants; S01 also bounds cloud/provider costs and 14-day resource expiry. Refresh explicit expiry through reviewed plan revision if execution starts later."
+}

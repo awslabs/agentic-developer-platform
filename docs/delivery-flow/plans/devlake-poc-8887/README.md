@@ -1,0 +1,122 @@
+# DevLake POC delivery flow — epic #8887
+
+**Prepare and merge the compatible code, then qualify one coordinated release.**
+There are no per-story deployment gates. This is an authored, inactive proposal;
+no flow has been registered, no agent dispatched and no deployment performed.
+The 13 existing feature stories keep their acceptance criteria and native links.
+Three run-only evaluation issues conclude the three waves.
+
+Evaluations: [code readiness #9110](https://github.com/aws-e/adp/issues/9110),
+[pilot acceptance #9111](https://github.com/aws-e/adp/issues/9111), and
+[decisions/cleanup #9112](https://github.com/aws-e/adp/issues/9112).
+
+The primary outcome is optional reuse of DevLake connector code in ADP Product
+Profile onboarding. Historical collection is a separate opt-in. The
+[canonical architecture](../../../integrations/devlake-connector-service/architecture.md)
+and [optional deployment contract](../../../integrations/devlake-connector-service/optional-deployment.md)
+remain authoritative. Dashboard and added SSO work remain outside this POC.
+
+| Stage | Work | Release effect | Completion |
+|---|---|---|---|
+| 1. Implement and integrate | S01 scopes contracts; S09 builds extraction/packaging and S12 authority in parallel; S02 runtime; S10 connectors; S11 Profile; S03 normalization; S04 export; S05 lineage and S13 authorization in parallel; S06 publication; S07 integrates the harness. | No story-specific deployment. Focused tests, CI, independent review and verified merges. | Code evaluation checks all 12 merges and release prerequisites. Passing it does not close live acceptance criteria. |
+| 2. Release and qualify | One final integrated revision; build each changed component once; run the accumulated checks against coherent artifacts. | One coordinated campaign using existing component workflows and the optional module entrypoints. | All 41 non-S08 ACs, including controlled authority checks, real provider/Profile use, IAM renewal, isolation, lineage, publication, the 48-hour soak and upgrade/rollback. |
+| 3. Decide and finalize | S08 publishes separate connector-code, normalized-model and full-runtime decisions; operator finalizes the pilot. | Disable/removal and independent absence/retention verification; no new application release. | S08's three ACs and all ten epic criteria; gaps remain explicit. |
+
+```mermaid
+flowchart LR
+  S01["S01 Scope and contracts"] --> S09["S09 Pinned builds"]
+  S01 --> S12["S12 Cell authority"]
+  S09 --> S02["S02 Runtime and optional modules"]
+  S12 --> S02
+  S02 --> S10["S10 Reused connectors"] --> S11["S11 Profile enrichment"]
+  S11 --> S03["S03 Collection and sealing"] --> S04["S04 Evidence admission"]
+  S04 --> S05["S05 Lineage"]
+  S04 --> S13["S13 Current read authority"] --> S06["S06 Work and cost"]
+  S05 --> S07["S07 Shared acceptance harness"]
+  S06 --> S07
+  S07 --> E1["Code evaluation"] --> R["One release and acceptance campaign"]
+  R --> E2["Pilot evaluation"] --> S08["S08 Decisions and cleanup"] --> E3["Final evaluation"]
+```
+
+The diagram abbreviates transitive and shared-capability edges; the
+[proposal JSON](proposal.authored.json) is the exact graph. Nodes in the build
+wave start when their own predecessors are ready; the wave is not a global
+barrier between developers. S07 may prepare its harness interfaces early, but its
+integrated implementation completes after its named inputs. S02 accepts its
+bounded runtime harness without depending on S10/S11; S12 uses controlled
+registered fixtures; S13 uses controlled admitted fixtures before S06 publication.
+
+## Minimize release work
+
+One campaign is not one shell command. The campaign first observes the default-off
+state, enables connector-only mode and proves onboarding with no Insights/cell DB,
+then separately enables collection using the already built artifacts. It serializes
+schema migrations and physical target writes, observes compatible automatic
+deployments before dispatching duplicates, and reuses installed artifacts for
+verification. The required upgrade/rollback and disable/re-enable scenarios remain
+real, measured changes. Repair deploys only components affected by a concrete defect.
+
+Do not freeze shared main-branch deployment workflows or restore an older shared
+gateway image over unrelated changes. Bind every observed result to the source,
+workflow, image, schema, configuration and source-fixture revisions actually used.
+An intervening incompatible deployment invalidates affected observations.
+
+The pattern follows these recent repository precedents:
+
+- [Atlassian #8445 batch completion](../atlassian-adapters-8445/batch-completion.md): code first, one coordinated release, cumulative acceptance. Its newer strategy supersedes its earlier per-story deployment graph.
+- [Superplane factories](../superplane-factories-20261026/parallelism-review.md): grouped releases, verification reusing installed artifacts, shared-file and target serialization.
+- [Product epic delivery #8394](../product-epic-delivery-8394/parallelism-review.md): explicit code/deployment/acceptance boundaries and capability handoffs.
+- [Product onboarding #8141](../product-onboarding-8141/automatic-deployment.md): release lineage and source ownership. Its repeated operations are not copied into this POC.
+
+## Reviewable artifacts
+
+| Artifact | Purpose |
+|---|---|
+| [Proposal](proposal.authored.json) | Engine-schema graph, three evaluations, bounded proposed policy, story `file_groups` for the UI's Planned files panel. |
+| [Planned files](planned-files.md) | Readable file ownership, create/modify/modify-after distinctions. These are future implementation changes, not files changed by this documentation PR. |
+| [Story mapping](story-mapping.json) | All 13 issues, canonical designs, native dependencies and separate code/acceptance nodes. |
+| [Acceptance mapping](acceptance-mapping.json) | All 44 AC/SCN pairs and ten epic criteria; every result starts `not-run`. |
+| [Delivery stages](delivery-stages.json) | Campaign sections and independent compensation contract. |
+| [Parallelism review](parallelism-review.md) | Shared writers, source ownership and phase-qualified dependency handling. |
+| [Verification](verification.md) | Evidence, evaluation commands, shared harness ownership and operating/cleanup handoff. |
+| [Policy intent](policy-intent.json) | Proposed limits and unresolved authority bindings. |
+| [Validation](validation-results.md) | Executed authoring checks and their limits. |
+
+## Before registration and execution
+
+S01 resolves the actual tenant, Product/Project/catalog identities, named component,
+integration, operator and acceptance owners, source consents and private fixtures.
+Do not derive access from an issue comment or substitute another flow's targets.
+The public proposal intentionally has blank `org_id`, omits unresolved `product_id`
+and has no authorized environment connection. `org-resolved-at-registration` in
+the proposed policy is only an authoring sentinel; replace it and root `org_id`
+with the same verified tenant before submission. No `submission.json` or flow ID
+is invented.
+
+The two operations bindings name `unresolved-poc-target`. Before acceptance,
+replace it with registered targets and supply qualified generic version-2 delivery
+contracts for the new campaign/finalizer workflows, including actual connection,
+baseline/definition revisions, required checks, resource boundary and evidence
+artifact. Their current legacy-shaped bindings describe source dependencies only;
+they cannot execute these new components. Qualify the operations executor across
+gateway, worker and scheduler. S07 must deliver the workflows/checker first.
+
+S01 checks existing RDS IAM support/headroom, current #8373/#8374/#8375 capability
+readiness, #7295 requirements decisions and V13 live deferral. This flow does not
+waive those gates or require completing their whole epics. Unresolved capability
+proof blocks the affected runtime action; reviewed interfaces can still unblock
+code work. The deployment operator confirms the AWS account and existing approval
+under the canonical deployment guide before any cloud mutation.
+
+Proposed bounds are $1,500 aggregate agent spend, 14 days, three concurrent actions,
+three attempts per node stage and explicit expiry on 2026-11-10. These are review
+ceilings, not approved spend or delivery estimates. S01 separately sets cloud,
+provider and DB load budgets and resource expiry. Refresh expired bounds through
+a reviewed plan revision. Registration supplies the initial acceptance gate;
+the authored graph does not duplicate it. Evaluations use human acceptance until
+an installed independent verifier is actually qualified.
+
+Failure/abort/expiry cleanup is available through the S09/S02 protected finalizer
+before any owned resource is created. It sits outside this success graph; it does
+not wait for S07/S08 or pretend the engine has a `finally` edge. Normal S08 cleanup
+reuses that finalizer. No failed or unrun check is marked successful to reach cleanup.
