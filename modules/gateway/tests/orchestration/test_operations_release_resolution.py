@@ -802,6 +802,13 @@ async def test_ancestry_reads_are_bounded_and_drained(cancel):
     assert not active and peak == 4
 
 
+@pytest.mark.parametrize("invalid", [None, "live_execution", "wrong_recovery_actor", "uncertain_effect", "later_halt"])
+async def test_resume_after_awaiting_merge_settles_without_losing_release(session, monkeypatch, governed_work_ownership, invalid):  # noqa: F811
+    await test_settled_release_retries_with_identical_pins(
+        session, monkeypatch, governed_work_ownership, invalid, "resume", "complete", initial_state="awaiting_merge"
+    )
+
+
 async def test_refused_ancestry_drains_sibling_reads():
     from src.orchestration.operations_release_resolution import _contains_all
 
@@ -861,7 +868,7 @@ async def test_refused_ancestry_drains_sibling_reads():
     ],
 )
 async def test_settled_release_retries_with_identical_pins(  # noqa: F811
-    session, monkeypatch, governed_work_ownership, invalid, recovery_mode, terminal_outcome
+    session, monkeypatch, governed_work_ownership, invalid, recovery_mode, terminal_outcome, initial_state="running"
 ):
     from src.orchestration.developer_recovery import recover_developer, recovery_id
     from src.orchestration.results import observe_results
@@ -874,6 +881,7 @@ async def test_settled_release_retries_with_identical_pins(  # noqa: F811
         repair_authority=bool(invalid and invalid.startswith("workflow_drift_") and invalid != "workflow_drift_no_repair"),
     )
     node = fixture.node
+    node.state = initial_state
     first = fixture.first_pass.pending[0].envelope
     run_id = first["message_id"]
     report = await session.get(OrchestrationRunReport, run_id)

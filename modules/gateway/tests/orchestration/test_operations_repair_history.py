@@ -11,7 +11,7 @@ from sqlalchemy import select
 
 from src.orchestration import operations_agent_recovery as recovery
 from src.orchestration.continuation import digest
-from src.orchestration.execution_policy import stamp_policy
+from src.orchestration.execution_policy import AcceptanceMode, stamp_policy
 from src.orchestration.models import OrchestrationAcceptedPlan, OrchestrationAction, OrchestrationDecision, OrchestrationExecution
 from src.orchestration.operations_repair import repair_revisions
 from src.orchestration.policy_admission import AdmissionInputs
@@ -181,6 +181,9 @@ async def test_amended_scope_preserves_verified_repair_and_maintenance(session, 
     original.superseded_at = datetime.now(UTC)
     draft = ctx.policy.model_copy(deep=True)
     draft.repair_paths = [*draft.repair_paths, "tests/e2e/runtime.py"]
+    # Replacing a downstream evaluation changes its acceptance address, not
+    # the authority under which this completed repair was merged.
+    draft.evaluation_acceptance = {f"{pending.flow.slug}/epic/wave/replacement-eval": AcceptanceMode.MACHINE}
     draft.limits = draft.limits.model_copy(update={"max_attempts_per_node": 5})
     if invalid == "removed_path":
         draft.repair_paths = ["tests/e2e/runtime.py"]

@@ -41,7 +41,8 @@ async def retry_context(session, node, previous_attempt):
         or not resumed.actor_id
         or failed.kind != "result_observed"
         or failed.actor_id != "system:orchestration-results"
-        or (failed.from_state, failed.to_state, failed.actor_kind) != ("running", "failed", "service")
+        or failed.from_state not in {"running", "awaiting_merge"}
+        or (failed.to_state, failed.actor_kind) != ("failed", "service")
     ):
         return None
     try:
