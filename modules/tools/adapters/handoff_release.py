@@ -30,6 +30,20 @@ def require(condition):
         raise ValueError("adapter_handoff_refused")
 
 
+def stage_configuration(value):
+    """Return the actual stage configuration without boto3 transport metadata.
+
+    Two unchanged consecutive reads of the same real stage differ only by
+    ResponseMetadata, which carries a fresh RequestId (and HTTP headers) per
+    call, so comparing whole responses can never confirm a stable stage against
+    live API Gateway. Every actual stage field - deploymentId, canarySettings,
+    variables and the rest - is retained, so a genuine deployment, canary or
+    configuration change between the two reads is still rejected.
+    """
+    require(type(value) is dict)
+    return {key: item for key, item in value.items() if key != "ResponseMetadata"}
+
+
 def connector_configuration(value):
     """Return the validated deployed contract, refusing a foundation-only runtime.
 
@@ -206,7 +220,7 @@ class Backend:
         document = json.loads(raw)
         require(type(document) is dict and type(document.get("paths")) is dict)
         confirmed = self.api.get_stage(restApiId=self.plan["api_id"], stageName=stage)
-        require(confirmed == selected)
+        require(stage_configuration(confirmed) == stage_configuration(selected))
         return selected["deploymentId"], document
 
     def observe(self, stage, expected):

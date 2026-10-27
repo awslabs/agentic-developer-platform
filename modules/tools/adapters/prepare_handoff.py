@@ -21,6 +21,7 @@ from handoff_release import (
     Backend,
     connector_configuration,
     require,
+    stage_configuration,
 )
 
 CREDENTIALS = [
@@ -134,7 +135,8 @@ class Preparer:
                 parameters={"extensions": "integrations,authorizers"},
             )["body"]
         )
-        require(selected == self.api.get_stage(restApiId=self.config["api_id"], stageName=stage))
+        confirmed = self.api.get_stage(restApiId=self.config["api_id"], stageName=stage)
+        require(stage_configuration(confirmed) == stage_configuration(selected))
         return selected, document
 
     def targets(self):
