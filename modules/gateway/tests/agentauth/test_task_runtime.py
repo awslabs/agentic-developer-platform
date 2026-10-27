@@ -16,7 +16,14 @@ from tests.tasks.test_store import NOW, _request, client, store  # noqa: F401
 
 @pytest.fixture
 def runtime(store, request):
-    request = _request(persona=getattr(request, "param", "agent-task-investigator"))
+    options = getattr(request, "param", "agent-task-investigator")
+    persona = options.get("persona", "agent-task-investigator") if isinstance(options, dict) else options
+    scope = options.get("work_scope") if isinstance(options, dict) else None
+    request = _request(
+        persona=persona, request_payload={"instructions": "investigate", "inputs": {"a": 1}, **({"product_id": scope["product_id"]} if scope else {})}
+    )
+    if scope:
+        request.immutable_input["work_scope"] = scope
     if request.persona != "agent-task-investigator":
         from src.tasks.records import task_authority_partition, task_policy_sort_key
         from src.tasks.store import _serialize

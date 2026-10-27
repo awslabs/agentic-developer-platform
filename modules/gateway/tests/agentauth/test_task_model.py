@@ -122,6 +122,61 @@ async def test_budget_denial_prevents_send(model):
     model.provider.assert_not_awaited()
 
 
+@pytest.mark.parametrize(
+    "runtime",
+    [
+        {
+            "work_scope": {
+                "tenant_id": "tenant-a",
+                "product_id": "test-product",
+                "project_id": "test-project",
+                "relationship_revision": 1,
+                "run_id": None,
+                "flow_id": None,
+            }
+        }
+    ],
+    indirect=True,
+)
+@pytest.mark.parametrize("allowed", [True, False])
+async def test_project_scope_from_protected_grant_controls_model_and_usage(model, monkeypatch, allowed):
+    from src.products import work_scope
+
+    scope = work_scope.ProjectAttribution("tenant-a", "test-product", "test-project", 1)
+    authorize = AsyncMock(return_value=scope)
+    bind = AsyncMock(return_value=scope)
+    monkeypatch.setattr(work_scope, "authorize_project_selection", authorize)
+    monkeypatch.setattr(work_scope, "bind_run", bind)
+    model.service.db = SimpleNamespace(commit=AsyncMock())
+
+    async def enforce(context, *args, **kwargs):
+        assert context._project_attribution == scope
+        return SimpleNamespace(allowed=allowed)
+
+    model.enforcement.check_budget_hierarchy.side_effect = enforce
+    result = await execute(model)
+    authorize.assert_awaited_once_with(
+        model.service.db,
+        user_id=model.identity.canonical_principal.removeprefix("human:"),
+        tenant_id="tenant-a",
+        product_id="test-product",
+        project_id="test-project",
+    )
+    bind.assert_awaited_once()
+    assert bind.call_args.kwargs["scope"] == scope
+    assert bind.call_args.kwargs["run_id"] == model.identity.invocation_id
+    model.enforcement.check_budget_hierarchy.assert_awaited_once()
+    if allowed:
+        assert result["operation_status"] == "confirmed"
+        model.provider.assert_awaited_once()
+        assert model.service.usage_writer.call_args.kwargs["context"]._project_attribution == scope
+    else:
+        assert result["operation_status"] == "rejected"
+        assert result["error_code"] == "budget_exceeded"
+        model.provider.assert_not_awaited()
+        model.service.usage_writer.assert_not_awaited()
+
+
 @pytest.mark.asyncio
 async def test_refreshed_pricing_requotes_with_original_task_budget(model):
     binding, policy, target = model.service.readiness.return_value
