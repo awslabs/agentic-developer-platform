@@ -4,6 +4,14 @@ Date: 2026-10-15
 
 Status: Proposed architecture from the workspace and training discussion.
 
+An [interactive architecture diagram](superplane-architecture.html) accompanies
+this design, with an [editable Archify source](superplane-architecture.archify.json).
+Download the HTML and open it in a browser for source links, zoom, themes and
+exports; GitHub displays the HTML source. The diagram shows the target design,
+including recovery and cutover notes, rather than current deployment status.
+It was generated with [Archify 3.2.0](https://github.com/tt-a1i/archify);
+its embedded runtime, font licenses and attribution notices are retained.
+
 Users describe work through GitHub issues, ADP UI or ADP CLI. ADP agents turn
 those requests into workspace and training plans. Superplane has four abstraction
 layers: Account Factory, Networking Factory, Cluster Factory and Workload
