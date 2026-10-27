@@ -111,7 +111,8 @@ def client(app, mock_admin_service, mock_access_control, platform_admin_user):
     return TestClient(app)
 
 
-def test_export_health_is_aggregated_and_requires_platform_admin(client, mock_access_control, platform_admin_user):
+def test_export_health_is_aggregated_and_requires_platform_admin(client, mock_access_control, platform_admin_user, monkeypatch):
+    monkeypatch.setattr("src.admin.routes.get_flow_read_health", lambda: {"flow_read_cache_hit": 7.0, "request_log_queue_enqueued": 12.0})
     response = client.get("/admin/diagnostics/export-health")
 
     assert response.status_code == 200
@@ -124,6 +125,8 @@ def test_export_health_is_aggregated_and_requires_platform_admin(client, mock_ac
         "metering_write_failures",
         "metering_unconfirmed_observations",
         "audit_write_failures",
+        "flow_read_cache_hit",
+        "request_log_queue_enqueued",
     }
     assert all(isinstance(value, int | float) for value in response.json().values())
     mock_access_control.require_platform_admin.assert_called_once_with(platform_admin_user)
