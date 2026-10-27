@@ -90,6 +90,7 @@ async def test_confirmed_operation_replay_never_calls_provider_twice(model):
     assert await execute(model) == first
     model.provider.assert_awaited_once()
     model.service.usage_writer.assert_awaited_once()
+    assert model.service.usage_writer.call_args.kwargs["reservation_usage_known"] is True
     stored = model.service._read(model.identity.task_id, model.turn_id)
     assert stored["provider_request_id"] == "provider-actual" and stored["usage_logged"]
     assert stored["pricing_decision"]["ledger_cost_usd"] == "0.001"
@@ -170,6 +171,7 @@ async def test_project_scope_from_protected_grant_controls_model_and_usage(model
         assert result["operation_status"] == "confirmed"
         model.provider.assert_awaited_once()
         assert model.service.usage_writer.call_args.kwargs["context"]._project_attribution == scope
+        assert model.service.usage_writer.call_args.kwargs["reservation_usage_known"] is True
     else:
         assert result["operation_status"] == "rejected"
         assert result["error_code"] == "budget_exceeded"

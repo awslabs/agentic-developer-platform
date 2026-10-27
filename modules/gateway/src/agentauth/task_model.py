@@ -573,6 +573,7 @@ class TaskModel:
                 request_id=turn_id,
                 agent_run_id=identity.invocation_id,
                 pricing_decision=decision,
+                reservation_usage_known=True,
                 provider_request_id=result["provider_request_id"],
                 bedrock_account_id=target.account_id,
                 destination_region=target.region or get_settings().aws_region,
