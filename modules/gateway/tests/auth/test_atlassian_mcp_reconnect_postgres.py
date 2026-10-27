@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -22,7 +23,7 @@ from tests.migrations.conftest_postgres import pg_server, pg_url, to_async_url, 
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("retry_completed_attempt", [False, True])
+@pytest.mark.parametrize("retry_completed_attempt", [False, True, "resume_expired"])
 async def test_older_observation_cannot_publish_after_new_attempt_starts(pg_url, monkeypatch, retry_completed_attempt, record_property):  # noqa: F811
     upgrade(pg_url)
     engine = create_async_engine(to_async_url(pg_url))
@@ -123,7 +124,14 @@ async def test_older_observation_cannot_publish_after_new_attempt_starts(pg_url,
                 unavailable = await client.post("/auth/connections/atlassian-mcp/complete", json=callback)
                 assert unavailable.status_code == 503, unavailable.text
                 assert identity.complete_resource_token_auth.call_count == 1
-            pending = asyncio.create_task(client.post("/auth/connections/atlassian-mcp/complete", json=callback))
+            if retry_completed_attempt == "resume_expired":
+                async with sessions() as db:
+                    older = await db.get(OAuthConnectionAttempt, first.json()["attempt_id"])
+                    older.expires_at = datetime.now(UTC) - timedelta(hours=1)
+                    await db.commit()
+                pending = asyncio.create_task(client.post("/auth/connections/atlassian-mcp/resume", json={"attempt_id": first.json()["attempt_id"]}))
+            else:
+                pending = asyncio.create_task(client.post("/auth/connections/atlassian-mcp/complete", json=callback))
             observing = asyncio.create_task(entered.wait())
             try:
                 await asyncio.wait({pending, observing}, timeout=5, return_when=asyncio.FIRST_COMPLETED)

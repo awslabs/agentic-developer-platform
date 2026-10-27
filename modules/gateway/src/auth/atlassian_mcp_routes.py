@@ -76,6 +76,12 @@ class BrowserConsent(BaseModel):
     session_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
 
 
+class ResumeObservation(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    attempt_id: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
 class SelectSite(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
@@ -280,11 +286,57 @@ async def consent_attempt_status(attempt_id: str, caller=Depends(get_current_use
         if not binding or completed != {"id": credential.id, "revision": binding.revision}:
             return {"status": "changed"}
         return {"status": "completed", **completed}
-    if attempt.expires_at.replace(tzinfo=UTC) <= datetime.now(UTC):
-        return {"status": "expired"}
     if attempt.identity_completed_at is not None:
         return {"status": "observing"}
+    if attempt.expires_at.replace(tzinfo=UTC) <= datetime.now(UTC):
+        return {"status": "expired"}
     return {"status": "pending"}
+
+
+@router.post("/resume", status_code=201)
+async def resume_observation(
+    body: ResumeObservation,
+    caller=Depends(get_current_user_context),
+    db: AsyncSession = Depends(get_db),
+    setup=Depends(get_oauth_setup),
+):
+    """Retry provider verification only after Identity already completed consent."""
+    caller = await _human_caller(caller, db)
+    plan = await _consent_plan(db, caller, setup)
+    await _lock_owner(db, caller)
+    attempt = await db.scalar(
+        select(OAuthConnectionAttempt)
+        .where(
+            OAuthConnectionAttempt.state_digest == body.attempt_id,
+            OAuthConnectionAttempt.org_id == caller.org_id,
+            OAuthConnectionAttempt.user_id == caller.user_id,
+            OAuthConnectionAttempt.provider == SERVICE,
+        )
+        .with_for_update()
+    )
+    if (
+        attempt is None
+        or attempt.identity_completed_at is None
+        or attempt.consumed_at is not None
+        or attempt.superseded_at is not None
+        or attempt.requested_scopes not in (list(SCOPES), list(WRITE_SCOPES))
+        or attempt.requested_scopes == list(WRITE_SCOPES)
+        and not writes_available()
+    ):
+        raise HTTPException(403, detail={"error": "invalid_consent"})
+    await _assert_snapshot(db, caller, attempt, plan)
+    # Only the observation window is renewed. No callback is accepted here,
+    # Identity completion is never repeated, and fresh grant readback is required.
+    attempt.expires_at = datetime.now(UTC) + timedelta(minutes=10)
+    db.add(
+        AuditLog(
+            org_id=caller.org_id,
+            actor_id=caller.user_id,
+            event_type="oauth_connection_observation_resumed",
+            details={"service": SERVICE, "attempt_id": attempt.state_digest},
+        )
+    )
+    return await _finish_observation(attempt, caller, db, setup, plan)
 
 
 @router.post("/complete", status_code=201)
@@ -354,6 +406,11 @@ async def complete_connection(
         except Exception:
             raise HTTPException(502, detail={"error": "identity_unavailable"}) from None
         attempt.identity_completed_at = datetime.now(UTC)
+    return await _finish_observation(attempt, caller, db, setup, plan)
+
+
+async def _finish_observation(attempt, caller, db, setup, plan):
+    attempt_id = attempt.state_digest
     # Release locks for adapter admission on both initial completion and retries.
     await db.commit()
     observation = await observe_connection(attempt=attempt, user_id=caller.user_id, tenant_id=caller.org_id)
@@ -362,7 +419,7 @@ async def complete_connection(
     attempt = await db.scalar(
         select(OAuthConnectionAttempt)
         .where(
-            OAuthConnectionAttempt.state_digest == hashlib.sha256(body.state.encode()).hexdigest(),
+            OAuthConnectionAttempt.state_digest == attempt_id,
             OAuthConnectionAttempt.org_id == caller.org_id,
             OAuthConnectionAttempt.user_id == caller.user_id,
             OAuthConnectionAttempt.provider == SERVICE,
@@ -616,6 +673,32 @@ async def atlassian_mcp_status(
                 "selected_site_id": binding.selected_site_id,
                 "sites": [site["site_id"] for site in binding.observed_resources or []],
             }
+        if status.get("status") == "consent_required":
+            attempt = await db.scalar(
+                select(OAuthConnectionAttempt)
+                .where(
+                    OAuthConnectionAttempt.org_id == caller.org_id,
+                    OAuthConnectionAttempt.user_id == caller.user_id,
+                    OAuthConnectionAttempt.provider == SERVICE,
+                    OAuthConnectionAttempt.identity_completed_at.is_not(None),
+                    OAuthConnectionAttempt.consumed_at.is_(None),
+                    OAuthConnectionAttempt.superseded_at.is_(None),
+                )
+                .order_by(OAuthConnectionAttempt.identity_completed_at.desc())
+                .limit(1)
+            )
+            if (
+                attempt is not None
+                and attempt.requested_scopes == list(SCOPES)
+                and attempt.connection_snapshot
+                == {
+                    "credential_sha256": credential_digest(credential) if credential else None,
+                    "binding_revision": binding.revision if binding else None,
+                    "config_revision": getattr(setup.settings, "atlassian_metadata_sha256", None),
+                }
+            ):
+                status["pending_observation"] = {"attempt_id": attempt.state_digest}
+                status["action"] = "Your Atlassian consent is saved. Finish account verification."
         return status
     except Exception:
         return {"status": "unavailable", "owner": "platform_admin", "action": "Ask a platform administrator to check deployment setup."}

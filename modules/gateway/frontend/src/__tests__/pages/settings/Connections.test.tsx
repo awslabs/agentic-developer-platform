@@ -30,11 +30,11 @@ vi.mock('@/services/connections', () => ({
 vi.mock('@/services/workspaces', () => ({ switchWorkspace: vi.fn() }));
 vi.mock('@/components/aws/BedrockAccountSelector', () => ({ BedrockAccountSelector: () => null }));
 vi.mock('@/services/credentials', async (importOriginal) => ({ ...await importOriginal<typeof import('@/services/credentials')>(), listCredentials: vi.fn(), deleteCredential: vi.fn(), setCredentialAgentConsent: vi.fn() }));
-vi.mock('@/services/oauthConnections', () => ({ startOAuthConnection: vi.fn(), completeOAuthConnection: vi.fn(), disconnectOAuthConnection: vi.fn(), getOAuthProviders: vi.fn(), getOAuthApp: vi.fn(), registerOAuthApp: vi.fn(), automateSlackApp: vi.fn(), getAtlassianConnectionStatus: vi.fn(), prepareAtlassianConnection: vi.fn(), startAtlassianConnection: vi.fn(), completeAtlassianConnection: vi.fn(), selectAtlassianSite: vi.fn(), disconnectAtlassianConnection: vi.fn() }));
+vi.mock('@/services/oauthConnections', () => ({ startOAuthConnection: vi.fn(), completeOAuthConnection: vi.fn(), disconnectOAuthConnection: vi.fn(), getOAuthProviders: vi.fn(), getOAuthApp: vi.fn(), registerOAuthApp: vi.fn(), automateSlackApp: vi.fn(), getAtlassianConnectionStatus: vi.fn(), prepareAtlassianConnection: vi.fn(), startAtlassianConnection: vi.fn(), completeAtlassianConnection: vi.fn(), resumeAtlassianConnection: vi.fn(), selectAtlassianSite: vi.fn(), disconnectAtlassianConnection: vi.fn() }));
 import { switchWorkspace } from '@/services/workspaces';
 import { deleteCredential, listCredentials, setCredentialAgentConsent } from '@/services/credentials';
 import { startOAuthConnection, completeOAuthConnection, disconnectOAuthConnection, getOAuthProviders, getOAuthApp, registerOAuthApp, automateSlackApp } from '@/services/oauthConnections';
-import { getAtlassianConnectionStatus, prepareAtlassianConnection, startAtlassianConnection, completeAtlassianConnection, selectAtlassianSite, disconnectAtlassianConnection } from '@/services/oauthConnections';
+import { getAtlassianConnectionStatus, prepareAtlassianConnection, startAtlassianConnection, completeAtlassianConnection, resumeAtlassianConnection, selectAtlassianSite, disconnectAtlassianConnection } from '@/services/oauthConnections';
 
 // Connections calls useAuth() to read the current user (free-tier banner gating)
 // and hasRole for platform_admin check. Mock both.
@@ -548,6 +548,28 @@ describe('Connections Page', () => {
       renderConnections();
       expect(await screen.findByRole('button', { name: 'Connect Atlassian' })).toBeEnabled();
       expect(screen.queryByRole('button', { name: 'Request Jira write access' })).not.toBeInTheDocument();
+    });
+
+    it('resumes saved consent without starting another sign-in', async () => {
+      const attemptId = 'a'.repeat(64);
+      vi.mocked(getAtlassianConnectionStatus).mockResolvedValueOnce({ status: 'consent_required', pending_observation: { attempt_id: attemptId } })
+        .mockResolvedValue({ status: 'ready', connection: { id: 'new', revision: 'rev-1', sites: ['site-1'], selected_site_id: 'site-1' } });
+      vi.mocked(resumeAtlassianConnection).mockResolvedValue();
+      renderConnections();
+      await userEvent.click(await screen.findByRole('button', { name: 'Finish connecting Atlassian' }));
+      expect(resumeAtlassianConnection).toHaveBeenCalledExactlyOnceWith(attemptId);
+      expect(startAtlassianConnection).not.toHaveBeenCalled();
+      expect(await screen.findByText('Atlassian account verified.')).toBeInTheDocument();
+    });
+
+    it('retains the resume option when provider verification is temporarily unavailable', async () => {
+      vi.mocked(getAtlassianConnectionStatus).mockResolvedValue({ status: 'consent_required', pending_observation: { attempt_id: 'a'.repeat(64) } });
+      vi.mocked(resumeAtlassianConnection).mockRejectedValue(new Error('Adapter unavailable'));
+      renderConnections();
+      await userEvent.click(await screen.findByRole('button', { name: 'Finish connecting Atlassian' }));
+      expect(await screen.findByText('Adapter unavailable')).toBeInTheDocument();
+      expect(startAtlassianConnection).not.toHaveBeenCalled();
+      expect(screen.getByRole('button', { name: 'Finish connecting Atlassian' })).toBeEnabled();
     });
 
     it('completes a runner-started consent after the owner returns in another browser', async () => {

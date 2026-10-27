@@ -40,7 +40,7 @@ import { GitHubTile } from "./components/GitHubTile";
 import { OAuthAppSetup } from "./components/OAuthAppSetup";
 import { listCredentials, setCredentialAgentConsent, type CredentialItem } from "@/services/credentials";
 import { extractCredentialError } from "@/services/credentials";
-import { startOAuthConnection, completeOAuthConnection, disconnectOAuthConnection, getOAuthProviders, getAtlassianConnectionStatus, prepareAtlassianConnection, startAtlassianConnection, completeAtlassianConnection, selectAtlassianSite, disconnectAtlassianConnection, type AtlassianConnectionStatus, type OAuthProviderStatus } from "@/services/oauthConnections";
+import { startOAuthConnection, completeOAuthConnection, disconnectOAuthConnection, getOAuthProviders, getAtlassianConnectionStatus, prepareAtlassianConnection, startAtlassianConnection, completeAtlassianConnection, resumeAtlassianConnection, selectAtlassianSite, disconnectAtlassianConnection, type AtlassianConnectionStatus, type OAuthProviderStatus } from "@/services/oauthConnections";
 
 /** Well-known org ID for the adp-default free-tier workspace. */
 const ADP_DEFAULT_ORG_ID = "00000000-0000-4000-a000-000000000001";
@@ -251,6 +251,15 @@ export default function Connections() {
   const handleAtlassianConnect = async (capabilitySet: 'reads' | 'jira-writes' = 'reads') => {
     setOauthBusy('atlassian-mcp');
     try {
+      if (capabilitySet === 'reads' && atlassianStatus?.pending_observation) {
+        await resumeAtlassianConnection(atlassianStatus.pending_observation.attempt_id);
+        const status = await loadAtlassianStatus();
+        if (!status?.connection) throw new Error('Connection not found after verification. Please refresh and try again.');
+        await loadOauthCredentials().catch(() => {});
+        toast.success('Atlassian account verified.');
+        setOauthBusy(null);
+        return;
+      }
       const started = await startAtlassianConnection(capabilitySet, atlassianStatus?.connection?.revision);
       if (!started.authorization_url.startsWith('https://') || !started.state || !started.session_uri) {
         throw new Error('Consent could not be started. Please try again.');
@@ -857,9 +866,9 @@ export default function Connections() {
             {isPlatformAdmin && atlassianStatus?.status === 'setup_required' && atlassianStatus.owner === 'platform_admin' && <button type="button" disabled={oauthBusy !== null} onClick={handleAtlassianPrepare} className="mt-2 rounded border px-3 py-1 text-sm disabled:opacity-50">Prepare Atlassian connection</button>}
             {!atlassianLoading && <button type="button" disabled={oauthBusy !== null} onClick={loadAtlassianStatus} className="mt-2 ml-2 underline disabled:opacity-50">Refresh Atlassian status</button>}
             {!atlassianLoading && (atlassianStatus?.status === 'ready' || atlassianStatus?.status === 'consent_required') && <>
-              {!atlassianStatus.connection && <p className="mt-2 text-sm">Connect using your Atlassian login and consent. No app credentials or MCP setup are needed.</p>}
+              {!atlassianStatus.connection && <p className="mt-2 text-sm">{atlassianStatus.pending_observation ? 'Your Atlassian consent is saved. Finish connecting to verify your account.' : 'Connect using your Atlassian login and consent. No app credentials or MCP setup are needed.'}</p>}
               <button type="button" disabled={oauthBusy !== null} onClick={() => handleAtlassianConnect()} className="mt-2 ml-2 rounded border px-3 py-1 text-sm disabled:opacity-50">
-                {atlassianStatus.connection ? 'Reconnect Atlassian' : 'Connect Atlassian'}
+                {atlassianStatus.pending_observation ? 'Finish connecting Atlassian' : atlassianStatus.connection ? 'Reconnect Atlassian' : 'Connect Atlassian'}
               </button>
               {atlassianStatus.connection && <>
                 {atlassianStatus.connection.sites.length > 0 && <label className="mt-3 block text-sm">Atlassian site

@@ -83,6 +83,7 @@ export interface AtlassianConnectionStatus {
     sites: string[];
   };
   capabilities?: { jira_writes?: boolean };
+  pending_observation?: { attempt_id: string };
 }
 
 const atlassianPath = '/auth/connections/atlassian-mcp';
@@ -106,6 +107,10 @@ export function completeAtlassianConnection(state: string, sessionUri?: string, 
   return sessionUri
     ? apiClient.post(`${atlassianPath}/complete`, { state, session_uri: sessionUri })
     : apiClient.post(`${atlassianPath}/complete-return`, { state, session_sha256: sessionSha256 });
+}
+
+export function resumeAtlassianConnection(attemptId: string): Promise<void> {
+  return apiClient.post(`${atlassianPath}/resume`, { attempt_id: attemptId });
 }
 
 export function selectAtlassianSite(connectionRevision: string, siteId: string): Promise<void> {
