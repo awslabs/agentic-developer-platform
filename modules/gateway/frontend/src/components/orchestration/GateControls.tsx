@@ -89,9 +89,9 @@ export function GateControls({ node, flowId }: GateControlsProps) {
     item.address.split('/').slice(1).join('/') === `${node.epic_ref}/${node.wave_ref}/${node.node_ref}`);
 
   const productBinding = useMutation({
-    mutationFn: (productId: string) => {
+    mutationFn: ({ productId, projectId }: { productId: string; projectId?: string }) => {
       if (!reviewed || preview.isError) throw new Error('Reload the plan before saving its Product.');
-      return bindDraftProduct(flowId, productId, reviewed);
+      return bindDraftProduct(flowId, productId, reviewed, projectId);
     },
     onSuccess: async () => {
       setDirtyProductRevision(null);
@@ -155,9 +155,9 @@ export function GateControls({ node, flowId }: GateControlsProps) {
         {reviewed && <>
           <p className="font-medium">Review plan version {reviewed.version}: {reviewed.plan_document.title}</p>
           {reviewed.execution?.product?.can_bind_draft && <DraftProductSelector
-            key={reviewedRevision} flowId={flowId} productId={reviewed.execution.product.product_id}
+            key={reviewedRevision} flowId={flowId} productId={reviewed.execution.product.product_id} projectId={reviewed.execution.product.project_id}
             disabled={busy || preview.isFetching || preview.isError} onChange={dirty => setDirtyProductRevision(dirty ? reviewedRevision : null)}
-            onSave={productId => productBinding.mutate(productId)} />}
+            onSave={(productId, projectId) => productBinding.mutate({ productId, projectId })} />}
           {productBinding.isError && <Alert variant="error" title="Product was not saved">{refusalMessage(productBinding.error)}</Alert>}
           <p>{reviewed.plan_document.nodes.length} planned steps. This decision applies to the reviewed plan version.</p>
           <p>{reviewed.plan_document.proposed_execution_policy ? 'Proposed execution authority — not yet granted'

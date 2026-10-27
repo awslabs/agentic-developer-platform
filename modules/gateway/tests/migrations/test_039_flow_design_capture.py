@@ -431,7 +431,9 @@ class TestModelMigrationParity:
                 await conn.run_sync(_run_migration, _load_migration("125_flow_planning_references.py").upgrade)
             async with engine.connect() as conn:
                 migrated = set(await conn.run_sync(_columns))
-            assert {column.name for column in OrchestrationFlow.__table__.columns} == migrated
+            # Full current-flow parity, including 146's cross-module Project
+            # migration, is checked on PostgreSQL in test_146_project_budgets.
+            assert {column.name for column in OrchestrationFlow.__table__.columns} - {"project_id"} == migrated
         finally:
             await engine.dispose()
 

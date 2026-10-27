@@ -68,7 +68,7 @@ def event():
     }, decision
 
 
-@pytest.mark.parametrize("invalid", ["foreign_scope", "invalid_usage", "repriced", "invalid_run"])
+@pytest.mark.parametrize("invalid", ["foreign_scope", "invalid_usage", "repriced", "invalid_run", "project_tenant", "project_run"])
 def test_tracker_rejects_invalid_recovery_evidence_before_writing(invalid):
     tracker = importlib.import_module("tests.lambda._handler_loader").load_handler("budget-usage-tracker")
     log, decision = event()
@@ -79,14 +79,21 @@ def test_tracker_rejects_invalid_recovery_evidence_before_writing(invalid):
         evidence["usage"]["valid"] = False
     if invalid == "invalid_run":
         log["usage_recovery"]["agent_run_id"] = {"unexpected": "shape"}
+    if invalid.startswith("project_"):
+        log["usage_recovery"]["project_attribution"] = {
+            "tenant_id": "other" if invalid == "project_tenant" else "tenant",
+            "product_id": "product",
+            "project_id": "base",
+            "run_id": "other" if invalid == "project_run" else "reviewer",
+        }
     conn = MagicMock()
     with pytest.raises(ValueError):
         tracker.recover_gateway_usage(conn, log, SimpleNamespace(reused=invalid != "repriced", decision=evidence), "usage.json")
     conn.cursor.assert_not_called()
 
 
-@pytest.mark.parametrize("already_settled", [False, True])
-async def test_tracker_recovers_missing_usage_and_scope_links_without_duplicate_debits(ledger, pg_url, already_settled):
+@pytest.mark.parametrize("already_settled,project_scoped", [(False, False), (True, False), (False, True)])
+async def test_tracker_recovers_missing_usage_and_scope_links_without_duplicate_debits(ledger, pg_url, already_settled, project_scoped):
     import psycopg2
 
     from pricing_policy.storage import V2RateCache
@@ -94,6 +101,15 @@ async def test_tracker_recovers_missing_usage_and_scope_links_without_duplicate_
     tracker = importlib.import_module("tests.lambda._handler_loader").load_handler("budget-usage-tracker")
     source = V2RateCache().state(monotonic=0.0, now_iso="2026-09-12T00:00:00+00:00")
     log, decision = event()
+    if project_scoped:
+        log["usage_recovery"]["project_attribution"] = {
+            "tenant_id": "tenant",
+            "product_id": "product",
+            "project_id": "base",
+            "flow_id": "flow",
+            "run_id": "reviewer",
+        }
+        log["usage_recovery"]["reservation_scope_keys"].append("budget:resv:{tenant}:project:base:run:1970-01-01")
     async with ledger() as db:
         await db.run_sync(lambda sync: UsageLog.__table__.create(sync.connection()))
         await db.commit()
@@ -118,6 +134,10 @@ async def test_tracker_recovers_missing_usage_and_scope_links_without_duplicate_
         assert set(receipt.reservation_scope_keys) == set(log["usage_recovery"]["reservation_scope_keys"])
         budgets = (await db.scalars(select(BudgetUsage))).all()
         assert budgets and all(row.request_count == 1 and row.total_cost_usd == decision.ledger_cost for row in budgets)
+        if project_scoped:
+            assert (usage.product_id, usage.project_id, usage.flow_id) == ("product", "base", "flow")
+            lifetime = [row for row in budgets if row.entity_type == "project" and row.period_type == "run"]
+            assert len(lifetime) == 1 and str(lifetime[0].period_start) == "1970-01-01"
 
 
 async def test_retry_after_lost_commit_acknowledgement_records_one_charge(ledger):

@@ -134,6 +134,17 @@ async def settle_metering_receipt(
         attribution = row.attribution_snapshot
         bindings = attribution["scope_bindings"]
         entities = sorted({(kind, identity) for kind, identity in bindings.values() if kind != "person"})
+        project_scope = None
+        project_keys = []
+        if attribution.get("project_attribution"):
+            from src.budget.project_budget import project_target
+            from src.products.work_scope import ProjectAttribution
+
+            project_scope = ProjectAttribution(**attribution["project_attribution"])
+            if project_scope.tenant_id != row.tenant_id:
+                raise MeteringAdmissionError("Project attribution tenant mismatch")
+            entities.append(("project", project_scope.project_id))
+            project_keys = [project_target(row.tenant_id, project_scope.project_id).key()]
         tokens = sum(
             payload["usage"][key] for key in ("uncached_input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
         )
@@ -177,6 +188,7 @@ async def settle_metering_receipt(
             entities=entities,
             timestamp=completed,
             verified_provider_usage=True,
+            reservation_scope_keys=project_keys,
         )
         existing_usage = await session.scalar(
             select(UsageLog).where(UsageLog.org_id == row.tenant_id, UsageLog.request_id == row.request_id).limit(1)
@@ -195,6 +207,7 @@ async def settle_metering_receipt(
                 department_id=attribution["department_id"],
                 expires_at=completed + timedelta(hours=1),
             )
+            context._project_attribution = project_scope
             context._budget_request_timestamp = completed
             await UsageService(session).log_request(
                 context=context,
@@ -205,6 +218,7 @@ async def settle_metering_receipt(
                 latency_ms=final["latency_ms"],
                 status_code=200,
                 request_id=row.request_id,
+                agent_run_id=project_scope.run_id if project_scope else None,
                 cache_read_input_tokens=final["usage"].get("cache_read_input_tokens"),
                 cache_creation_input_tokens=final["usage"].get("cache_creation_input_tokens"),
                 provider_request_id=final.get("provider_request_id"),

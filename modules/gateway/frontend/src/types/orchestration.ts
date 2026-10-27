@@ -478,6 +478,7 @@ export interface FlowGraph {
   title: string;
   intent_ref: string | null;
   product_id?: string | null;
+  project_id?: string | null;
   product_name?: string | null;
   product_status?: 'accessible' | 'unavailable' | null;
   planning_epics?: PlanningEpicReference[];
@@ -669,6 +670,7 @@ export interface DesignHistory {
 /** One flow as the list page reads it: identity plus everything derived. */
 export interface FlowSummary {
   product_id?: string | null;
+  project_id?: string | null;
   archived_at?: string | null;
   execution_paused?: boolean;
   id: string;

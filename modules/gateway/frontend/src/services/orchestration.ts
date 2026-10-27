@@ -45,6 +45,7 @@ export interface IntakeSession {
   repository: string;
   requested_issue: string;
   product_id: string;
+  project_id?: string | null;
 }
 
 export interface DerivedIntakePlan {
@@ -56,6 +57,7 @@ export interface DerivedIntakePlan {
 
 export interface IntakeStartRequest {
   product_id: string;
+  project_id?: string | null;
   repository: string;
   issue: string;
   message: string;
@@ -158,7 +160,7 @@ export async function rejectGate(gateId: string, reason?: string, expectedPlanHa
 }
 
 export interface GateExecutionPreview {
-  product?: { required: boolean; product_id: string | null; can_bind_draft: boolean; ready: boolean; problem: string | null };
+  product?: { required: boolean; product_id: string | null; project_id?: string | null; can_bind_draft: boolean; ready: boolean; problem: string | null };
   required: boolean;
   ready: boolean;
   snapshot?: string;
@@ -183,9 +185,10 @@ export interface GatePlanPreview {
   };
 }
 
-export async function bindDraftProduct(flowId: string, productId: string, plan: GatePlanPreview): Promise<void> {
+export async function bindDraftProduct(flowId: string, productId: string, plan: GatePlanPreview, projectId?: string): Promise<void> {
   await apiClient.post(`/orchestration/flows/${encodeURIComponent(flowId)}/draft/product`, {
     product_id: productId,
+    ...(projectId ? { project_id: projectId } : {}),
     expected_plan_version: plan.version,
     expected_plan_hash: plan.plan_hash,
   });

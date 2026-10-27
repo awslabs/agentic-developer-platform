@@ -88,7 +88,8 @@ export interface ProductSummary {
   name: string;
   revision: number;
   project_ids: string[];
-  projects?: { id: string; name: string }[];
+  projects?: { id: string; name: string; is_base?: boolean }[];
+  base_project_id?: string | null;
   lifecycle_status?: string;
   team?: { id: string; name: string };
 }
@@ -121,12 +122,13 @@ export const productPath = (productId: string, projectId: string) =>
 export const listProducts = (cursor?: string) =>
   apiClient.get<ProductPage>(`/v1/products${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`);
 
-export async function listProductScopes(productId: string, onNames?: (names: Record<string, string>) => void): Promise<string[]> {
+export async function listProductScopes(productId: string, onNames?: (names: Record<string, string>) => void, onBase?: (id: string | null) => void): Promise<string[]> {
   let cursor: string | undefined;
   do {
     const page = await listProducts(cursor);
     const product = page.items.find((item) => item.id === productId);
     if (product) {
+      onBase?.(product.base_project_id ?? null);
       onNames?.(Object.fromEntries((product.projects ?? []).map(scope => [scope.id, scope.name])));
       return product.project_ids;
     }
@@ -135,7 +137,7 @@ export async function listProductScopes(productId: string, onNames?: (names: Rec
   return [];
 }
 
-export interface GovernedProject { id: string; name: string; product_id: string | null }
+export interface GovernedProject { id: string; name: string; product_id: string | null; is_base?: boolean }
 export interface ProjectPage { items: GovernedProject[]; next_cursor: string | null }
 
 export type ProjectBindingVersion = { valid_to?: string } & (
@@ -330,3 +332,17 @@ export const bindProductSource = (productId: string, projectId: string, revision
 }, receipt = productReceipt()) => apiClient.request<SourceBinding>(`/v1${productPath(productId, projectId)}/bindings`, {
   method: 'POST', headers: { 'Idempotency-Key': receipt, 'If-Profile-Revision': String(revision) }, body: selection,
 });
+
+export interface ProjectBudget {
+  product_id: string; project_id: string; project_name: string; is_base: boolean;
+  budget_usd: string | number | null; spent_usd: string | number | null;
+  reserved_usd: string | number | null; available_usd: string | number | null;
+  accounting_status: 'current' | 'pending' | 'unavailable'; can_manage: boolean;
+  flows: { flow_id: string | null; flow_name?: string | null; spent_usd: string | number; run_count: number }[];
+}
+export const getProjectBudget = (projectId: string) => apiClient.get<ProjectBudget>(`/v1/projects/${encodeURIComponent(projectId)}/budget`);
+export const setProjectBudget = (projectId: string, budget: string) => apiClient.request<ProjectBudget>(`/v1/projects/${encodeURIComponent(projectId)}/budget`, {
+  method: 'PUT', body: { budget_usd: budget },
+});
+export const assignChatProject = (sessionId: string, productId: string, projectId?: string) =>
+  apiClient.request(`/chat/sessions/${encodeURIComponent(sessionId)}/project`, { method: 'PUT', body: { product_id: productId, ...(projectId ? { project_id: projectId } : {}) } });

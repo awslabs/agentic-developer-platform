@@ -592,6 +592,14 @@ def test_product_selection_is_sent_to_intake_and_plan(server):
     assert started[0]["product_id"] == "product-1"
 
 
+def test_explicit_project_selection_is_sent_to_intake(server):
+    _intake_started(server)
+    route(server, "GET", f"/api/orchestration/intake/sessions/{SESSION_ID}", _session(updated_at=200, last_response="Got it."))
+    run_cli(["start", "Improve checkout", "--product", "product-1", "--project", "project-2", "--json"])
+    started = [body for method, path, body in server.received if method == "POST" and path.endswith("/intake/sessions")]
+    assert (started[0]["product_id"], started[0]["project_id"]) == ("product-1", "project-2")
+
+
 def test_an_open_question_is_reported_not_answered_without_a_terminal(server):
     """The story's non-interactive requirement, and the failure it rules out.
 
@@ -2233,7 +2241,11 @@ def test_product_selection_is_restored_on_resume_and_cannot_be_changed(server):
 
 @pytest.mark.parametrize(
     ("selector", "value", "expected"),
-    [("--product", "product-2", "product_changed"), ("--repo", "acme/web", "repository_changed")],
+    [
+        ("--product", "product-2", "product_changed"),
+        ("--project", "different-project", "project_changed"),
+        ("--repo", "acme/web", "repository_changed"),
+    ],
 )
 def test_product_epic_resume_refuses_conflicting_selectors_before_planning(server, selector, value, expected):
     engine_on(server)
@@ -2331,6 +2343,7 @@ def test_lost_start_ack_renamed_child_and_conflicting_resume_keep_cli_exit_contr
 
     for selector, value, expected in (
         ("--product", "product-2", "product_changed"),
+        ("--project", "different-project", "project_changed"),
         ("--repo", "acme/other", "repository_changed"),
         ("--issue", "43", "issue_changed"),
     ):

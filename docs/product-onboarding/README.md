@@ -23,6 +23,10 @@ The [interactive HTML mockup](mockups/product-onboarding.html) and
 [placement and usage notes](mockups/product-onboarding.md) demonstrate the proposed
 experience. Download the HTML and open it in a browser; no build or server is needed.
 
+[Project budgets and base Projects](project-budgets.md) describe the execution
+scope shared by delivery flows and agents, and the Product workspace's budget
+and spend view.
+
 ## Product experience
 
 Start with name, purpose/intended users, an owner defaulted from authorized tenant

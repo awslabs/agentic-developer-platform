@@ -5,6 +5,7 @@ import logging
 import random
 import re
 from collections.abc import Awaitable, Callable
+from dataclasses import asdict
 
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.exc import TimeoutError as PoolTimeoutError
@@ -18,11 +19,16 @@ def usage_recovery_record(context, agent_run_id: str | None, status_code: int) -
     """Capture only verified attribution; callers must first validate provider usage."""
     from src.usage.service import UsageService
 
+    scope = context._project_attribution
+    if scope and (scope.tenant_id != context.attributed_org_id or (agent_run_id and scope.run_id != agent_run_id)):
+        raise ValueError("Project usage attribution does not match the request")
+
     return {
         "version": 1,
-        "agent_run_id": agent_run_id,
+        "agent_run_id": agent_run_id or (context._project_attribution.run_id if context._project_attribution else None),
         "graph_address": UsageService._graph_address_for(context, agent_run_id),
         "status_code": status_code,
+        **({"project_attribution": asdict(context._project_attribution)} if context._project_attribution else {}),
         "reservation_scope_keys": [
             target.key()
             for target in (context._budget_admission_targets or context._run_scope_reservations)

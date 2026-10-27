@@ -14,6 +14,7 @@ from starlette.responses import Response
 
 from src.knowledge import routes, search
 from src.knowledge import search_billing as billing
+from src.products.models import ProductProjectBinding, Project
 from src.shared.models.organization import TeamMembership
 from src.shared.models.vault import UserIdentity
 from tests.knowledge.test_product_postgres import A, B, create, pg_server, pg_url, registry  # noqa: F401
@@ -92,7 +93,13 @@ async def test_search_respects_existing_login_subject_budgets_before_door(conten
     monkeypatch.setattr(billing, "ActivityService", lambda **kwargs: activity)
     monkeypatch.setenv("WEBHOOK_EVENTS_TABLE", "search-test")
     async with storage.sessions() as db:
-        service = BudgetEnforcementService(db_session=db)
+        import fakeredis.aioredis
+
+        from src.budget.reservations import ReservationStore
+
+        service = BudgetEnforcementService(
+            db_session=db, reservations=ReservationStore(None, 120, client=fakeredis.aioredis.FakeRedis(decode_responses=True))
+        )
         monkeypatch.setattr(billing, "BudgetEnforcementService", lambda: service)
         with pytest.raises(HTTPException) as error:
             await call(content)
@@ -118,6 +125,16 @@ async def content(registry, monkeypatch):  # noqa: F811
     await registry.upgrade()
     async with registry.engine.begin() as conn:
         await conn.execute(text("UPDATE team_memberships SET is_primary=true"))
+    async with registry.engine.begin() as conn:
+        for model in (Project, ProductProjectBinding):
+            await conn.run_sync(lambda sync, model=model: model.__table__.create(sync))
+    async with registry.sessions() as db:
+        for product_id in (A, B):
+            db.add(Project(tenant_id="org-a", id="base-" + product_id, name="Base", owner_user_id="owner"))
+        await db.flush()
+        for product_id in (A, B):
+            db.add(ProductProjectBinding(tenant_id="org-a", product_id=product_id, project_id="base-" + product_id, is_base=True, provenance={}))
+        await db.commit()
     monkeypatch.setattr(search, "admit_search", AsyncMock(side_effect=lambda *args, **kwargs: SimpleNamespace(dispatched=False, result=None)))
     monkeypatch.setattr(search, "finalize_search", AsyncMock(return_value=True))
     async with registry.engine.begin() as conn:
@@ -173,12 +190,15 @@ async def test_product_and_personal_results_cannot_mix_even_if_reader_returns_ot
     _, assets, _, forward, signed = content
     result = await call(content)
     assert [hit.asset.id for hit in result.items] == [assets[0].id]
+    scope = search.admit_search.await_args.args[1]._project_attribution
+    assert (scope.product_id, scope.project_id) == (A, "base-" + A)
     assert result.items[0].excerpt == "The release uses a staged deployment."
     assert result.items[0].heading == "Deployment"
     assert signed[-1]["identity"]["x-product-id"] == A
     assert json.loads(signed[-1]["body"])["arguments"] == {"query": "How is the service deployed?", "scope": "docs", "product_id": A, "limit": 20}
     assert forward.await_args.args[:2] == ("POST", "http://context-mcp:5100/call")
     personal = await call(content, scope="personal", product_id=None)
+    assert search.admit_search.await_args.args[1]._project_attribution is None
     assert [hit.asset.id for hit in personal.items] == [assets[1].id]
     assert "x-product-id" not in signed[-1]["identity"]
     assert json.loads(signed[-1]["body"])["arguments"]["scope"] == "personal"

@@ -12,6 +12,7 @@ if TYPE_CHECKING:
     from src.budget.run_binding import RunBinding
     from src.orchestration.dispatch import GraphAttribution
     from src.orchestration.provider_quotes import ProviderQuote
+    from src.products.work_scope import ProjectAttribution
     from src.usage.persona_attribution import PersonaUsageAttribution
 
 
@@ -167,6 +168,8 @@ class TokenContext(BaseModel):
     # Set only by validated legacy token authentication; never from caller claims.
     _authenticated_token_record_id: str = PrivateAttr(default="")
     _budget_admission_targets: "list[ReservationTarget] | None" = PrivateAttr(default=None)
+    # Set only by the registered execution scope resolver, never caller headers.
+    _project_attribution: "ProjectAttribution | None" = PrivateAttr(default=None)
     # Server-composed #8078 middleware supplies this in-process single-use handoff.
     # Capability/header data cannot populate it through TokenContext parsing.
     _native_test_handoff: object | None = PrivateAttr(default=None)

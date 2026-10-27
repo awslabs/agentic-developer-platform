@@ -760,12 +760,17 @@ class BudgetEnforcementService:
             )
         try:
             async with self._get_session() as session:
+                if binding is not None and context._project_attribution is None:
+                    from src.products.work_scope import resolve_run_project
+
+                    context._project_attribution = await resolve_run_project(session, binding=binding)
+                    await session.commit()
                 posture = await read_enforcement(session, org_id=binding.tenant_id if binding else None, flow_id=binding.flow_id if binding else None)
                 context._budget_observation_scope = flow_key(binding.tenant_id, binding.flow_id) if binding and binding.flow_id else "global"
                 context._budget_enforcement_enabled = posture.enabled
                 context._budget_accounting_incomplete = posture.accounting_incomplete
         except Exception:
-            return self._policy_budget_unavailable()
+            return self._project_budget_unavailable() if context._project_attribution is not None else self._policy_budget_unavailable()
         return None
 
     async def check_budget_hierarchy(
@@ -829,6 +834,11 @@ class BudgetEnforcementService:
                 if not reserve:
                     return EnforcementResult(allowed=True)
                 async with self._get_session() as session:
+                    if binding is not None and context._project_attribution is None:
+                        from src.products.work_scope import resolve_run_project
+
+                        context._project_attribution = await resolve_run_project(session, binding=binding)
+                        await session.commit()
                     return await self._observe_without_enforcement(session, context, binding, request_id)
             except RunBindingError as exc:
                 return EnforcementResult(
@@ -855,6 +865,8 @@ class BudgetEnforcementService:
             # A header-size heuristic with a different default must not replace it.
             estimated_cost = context._policy_estimated_cost
         if not budget_config.budget_check_enabled:
+            if context._project_attribution is not None:
+                return self._project_budget_unavailable()
             if policy_target is not None:
                 return self._policy_budget_unavailable()
             return EnforcementResult(allowed=True)
@@ -1022,6 +1034,29 @@ class BudgetEnforcementService:
                             _qualify_root_principal_id(binding.root_human_id, is_human_rooted=binding.is_human_rooted),
                         )
 
+                if binding is not None and context._project_attribution is None:
+                    from src.products.work_scope import resolve_run_project
+
+                    try:
+                        context._project_attribution = await resolve_run_project(session, binding=binding)
+                        await session.commit()
+                    except Exception:
+                        return self._project_budget_unavailable()
+                if context._project_attribution is not None:
+                    from src.budget.project_budget import prepare_project_budget
+
+                    if context._project_attribution.tenant_id != context.attributed_org_id:
+                        return self._policy_budget_unavailable()
+                    project_target = await prepare_project_budget(session, self._get_reservations(), context._project_attribution)
+                    await session.commit()
+                    if context._policy_quote is not None:
+                        estimated_cost = max(estimated_cost, context._policy_quote.maximum_cost_usd)
+                        project_target = replace(project_target, pending_marker_seconds=1000000000000)
+                    reservation_targets.append(project_target)
+                    context._run_scope_reservations = [target for target in context._run_scope_reservations if target.entity_type != "project"] + [
+                        project_target
+                    ]
+
                 # ORDERING CONTRACT (Issue #4300): the hierarchy is built HERE,
                 # strictly after the run binding has been resolved and
                 # `attributed_user_id` published above. Building it earlier — where
@@ -1098,6 +1133,8 @@ class BudgetEnforcementService:
                     await self._note_check_succeeded()
 
         except Exception as e:
+            if context._project_attribution is not None:
+                return self._project_budget_unavailable()
             if policy_target is not None or not reserve or tool_estimate:
                 return self._policy_budget_unavailable()
             return await self._handle_check_failure(e, "Budget check")
@@ -1153,7 +1190,11 @@ class BudgetEnforcementService:
             request_id,
             estimated_cost,
             reservation_targets,
-            **({"strict": True} if policy_target is not None or (tool_estimate and reservation_targets) else {}),
+            **(
+                {"strict": True}
+                if policy_target is not None or context._project_attribution is not None or (tool_estimate and reservation_targets)
+                else {}
+            ),
         )
         if reservation_denial is not None:
             return reservation_denial
@@ -1192,6 +1233,11 @@ class BudgetEnforcementService:
         scopes = self._scope_targets(binding, Decimal(0), Decimal(0)) if binding else []
         if context._policy_flow_target is not None:
             scopes.append(context._policy_flow_target)
+        if context._project_attribution is not None:
+            from src.budget.project_budget import prepare_project_budget
+
+            scopes.append(await prepare_project_budget(session, self._get_reservations(), context._project_attribution, enforce=False))
+            await session.commit()
         context._run_scope_reservations = scopes
         context._budget_admission_targets = [*targets, *scopes]
         store = self._get_reservations()
@@ -1306,6 +1352,15 @@ class BudgetEnforcementService:
         )
 
     @staticmethod
+    def _project_budget_unavailable() -> EnforcementResult:
+        return EnforcementResult(
+            allowed=False,
+            deny_reason=DenyReason.CHECK_UNAVAILABLE,
+            blocked_reason="Project spend could not be confirmed. Retry after accounting recovers.",
+            scope="project",
+        )
+
+    @staticmethod
     def _policy_budget_unavailable() -> EnforcementResult:
         return EnforcementResult(
             allowed=False,
@@ -1407,7 +1462,11 @@ class BudgetEnforcementService:
             for target in unresolved:
                 # A provider failure can retry against the full server-admitted
                 # quote. No actual usage is invented and no headroom released.
-                if retain_failed_bound and context._policy_quote is not None and await store.retain_failed_bound(request_id, target):
+                if (
+                    (retain_failed_bound or target.entity_type == "project")
+                    and context._policy_quote is not None
+                    and await store.retain_failed_bound(request_id, target)
+                ):
                     logger.warning(
                         "Provider failure retained at full admitted bound; no usage settled",
                         extra={"request_id": request_id, "budget_scope": target.entity_type},
@@ -1421,6 +1480,18 @@ class BudgetEnforcementService:
             targets = [target for target in targets if not target.require_initialization]
 
         await store.reconcile(request_id, actual_cost, targets)
+        project_targets = [target for target in targets if target.entity_type == "project"]
+        if project_targets and usage_known:
+            from src.budget.project_budget import reconcile_project_budget
+
+            async with self._get_session(accounting=True) as session:
+                for target in project_targets:
+                    if actual_cost == 0:
+                        # usage_known=True and an explicit zero are the existing
+                        # transport contract for a proven unsubmitted request.
+                        await store.release_project_receipt(request_id, Decimal(0), target)
+                    else:
+                        await reconcile_project_budget(session, store, target)
 
     async def _check_entity_budget(
         self,

@@ -25,7 +25,7 @@ async def list_projects(
     member = await current_owner(db, actor)
     rows = (
         await db.execute(
-            select(Project, Product)
+            select(Project, Product, ProductProjectBinding.is_base)
             .outerjoin(
                 ProductProjectBinding,
                 (Project.tenant_id == ProductProjectBinding.tenant_id)
@@ -53,8 +53,14 @@ async def list_projects(
     response.headers["Cache-Control"] = "no-store"
     return {
         "items": [
-            {"id": project.id, "name": project.name, "state": project.state, "product_id": product.id if product is not None else None}
-            for project, product in page
+            {
+                "id": project.id,
+                "name": project.name,
+                "state": project.state,
+                "product_id": product.id if product is not None else None,
+                "is_base": bool(is_base),
+            }
+            for project, product, is_base in page
         ],
         "next_cursor": page[-1][0].id if len(rows) > limit else None,
     }

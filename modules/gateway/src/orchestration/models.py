@@ -325,6 +325,7 @@ class OrchestrationFlow(Base, TenantMixin):
     # before its intent issue exists, and hand-run flows have none.
     intent_ref: Mapped[str | None] = mapped_column(String(64), nullable=True)
     product_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
+    project_id: Mapped[str | None] = mapped_column(String(255), nullable=True, index=True)
     origin_ref: Mapped[dict | None] = mapped_column(JSON_DOC, nullable=True)
     tracker_refs: Mapped[list | None] = mapped_column(JSON_DOC, nullable=True)
 

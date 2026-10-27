@@ -34,6 +34,8 @@ vi.mock('@/services/chatSession', async () => {
   return { ...actual, requestServerSessionId: vi.fn() };
 });
 
+vi.mock('@/services/products', () => ({ assignChatProject: vi.fn() }));
+
 vi.mock('@/services/chatMode', () => ({ readChatMode: vi.fn(), selectChatMode: vi.fn(), endChatSession: vi.fn() }));
 
 const mockSetRuntimeChoice = vi.fn();
@@ -90,6 +92,7 @@ vi.mock('@/hooks/useAgUiEvents', () => ({
   })),
 }));
 
+import { assignChatProject } from '@/services/products';
 import { requestServerSessionId, ChatSessionError } from '@/services/chatSession';
 import { readChatMode, selectChatMode, endChatSession } from '@/services/chatMode';
 
@@ -171,6 +174,18 @@ describe('AgentChat — server-issued session ids', () => {
   afterEach(() => {
     HTMLElement.prototype.scrollIntoView = originalScrollIntoView;
     vi.clearAllMocks();
+  });
+
+  it('binds a Product session before making it available for messages', async () => {
+    mockRequestId.mockResolvedValue(ISSUED_ID);
+    const binding = deferred<{ product_id: string; project_id: string }>();
+    vi.mocked(assignChatProject).mockReturnValue(binding.promise);
+    render(<MemoryRouter initialEntries={['/chat?product=product-1&project=project-2']}><AgentChat /></MemoryRouter>);
+    await waitFor(() => expect(assignChatProject).toHaveBeenCalledWith(ISSUED_ID, 'product-1', 'project-2'));
+    expect(storedConversations()).toEqual([]);
+    await act(async () => binding.resolve({ product_id: 'product-1', project_id: 'project-2' }));
+    await waitFor(() => expect(storedConversations()[0]?.id).toBe(ISSUED_ID));
+    expect(mockSendMessage).not.toHaveBeenCalled();
   });
 
   it('selects server-owned mode and restores it on reload without a local mode flag', async () => {

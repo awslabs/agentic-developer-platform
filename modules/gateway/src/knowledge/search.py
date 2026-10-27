@@ -135,8 +135,10 @@ async def search_knowledge(body: KnowledgeSearchRequest, db, gateway_db, current
             if body.product_id:
                 arguments["product_id"] = body.product_id
             payload = json.dumps({"name": "search", "arguments": arguments}).encode()
-            # Product budget attribution composes here, after current access
-            # resolution and before any paid admission or provider dispatch.
+            if body.product_id:
+                from src.products.work_scope import resolve_project
+
+                budget_context._project_attribution = await resolve_project(gateway_db, tenant_id=current_user.org_id, product_id=body.product_id)
             admission = await admit_search(
                 request,
                 budget_context,

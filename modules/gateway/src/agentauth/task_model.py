@@ -499,6 +499,24 @@ class TaskModel:
         error_code = "model_access_denied"
         context = policy.context
         try:
+            work_scope = task.get("input", {}).get("work_scope")
+            if work_scope is not None:
+                from src.products.work_scope import ProjectAttribution, authorize_project_selection, bind_run
+
+                await authorize_project_selection(
+                    self.db,
+                    user_id=identity.canonical_principal.removeprefix("human:"),
+                    tenant_id=identity.tenant,
+                    product_id=work_scope["product_id"],
+                    project_id=work_scope["project_id"],
+                )
+                context._project_attribution = await bind_run(
+                    self.db,
+                    scope=ProjectAttribution(**work_scope),
+                    run_id=identity.invocation_id,
+                    owner_user_id=identity.canonical_principal.removeprefix("human:"),
+                )
+                await self.db.commit()
             quote_body = json.dumps({"model": binding["model_id"], **request}, separators=(",", ":")).encode()
             quote = await quote_request(quote_body, "/openai/v1/responses" if responses_request else "/v1/messages")
             budget_target = replace(self.budget._target(scope="task:" + identity.task_id, cap=grant["limits"]["max_usd"]), entity_type="run")

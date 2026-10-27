@@ -499,6 +499,10 @@ class TestModelMigrationParity:
     )
     async def test_model_columns_match_migration(self, migrated_columns, model):
         model_cols = {c.name for c in model.__table__.columns}
+        if model is OrchestrationFlow:
+            # 146 spans Product and spend tables; its real PostgreSQL test checks
+            # full current-flow parity. This fixture runs orchestration-only DDL.
+            model_cols -= {"project_id"}
         assert model_cols == migrated_columns[model.__tablename__], (
             f"{model.__tablename__}: model/migration column drift — "
             f"only in model: {model_cols - migrated_columns[model.__tablename__]}, "

@@ -82,6 +82,7 @@ class EntityType(str, Enum):
     # delivery is not a month, and rolling the allowance over on the 1st would hand a
     # long-running flow a second full allowance it was never granted.
     FLOW = "flow"
+    PROJECT = "project"
 
 
 class EnforcementMode(str, Enum):

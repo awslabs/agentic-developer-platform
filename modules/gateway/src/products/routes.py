@@ -313,6 +313,7 @@ async def create_product(
         tenant_id=actor.org_id,
         product_id=product.id,
         project_id=project.id,
+        is_base=True,
         relationship_revision=1,
         mapping_version="profile-registry-1",
         source_connection_id="adp.profile",
@@ -1142,22 +1143,22 @@ async def list_products(
     scope_rows = (
         (
             await db.execute(
-                select(ProductProjectBinding.product_id, Project.id, Project.name)
+                select(ProductProjectBinding.product_id, Project.id, Project.name, ProductProjectBinding.is_base)
                 .join(Project, (Project.tenant_id == ProductProjectBinding.tenant_id) & (Project.id == ProductProjectBinding.project_id))
                 .where(
                     ProductProjectBinding.tenant_id == actor.org_id,
                     ProductProjectBinding.product_id.in_([product.id for product in visible]),
                     ProductProjectBinding.valid_to.is_(None),
                 )
-                .order_by(Project.name, Project.id)
+                .order_by(ProductProjectBinding.is_base.desc(), Project.name, Project.id)
             )
         ).all()
         if visible
         else []
     )
     by_product: dict[str, list[dict]] = {product.id: [] for product in visible}
-    for product_id, project_id, name in scope_rows:
-        by_product[product_id].append({"id": project_id, "name": name})
+    for product_id, project_id, name, is_base in scope_rows:
+        by_product[product_id].append({"id": project_id, "name": name, "is_base": is_base})
     teams = (
         (
             await db.scalars(
@@ -1183,6 +1184,7 @@ async def list_products(
                 "lifecycle_status": product.lifecycle_status,
                 "project_ids": [scope["id"] for scope in by_product[product.id]],
                 "projects": by_product[product.id],
+                "base_project_id": next((scope["id"] for scope in by_product[product.id] if scope["is_base"]), None),
                 "team": team_names.get(product.team_id),
             }
             for product in visible
@@ -1350,6 +1352,8 @@ async def binding_mutation(
         )
         if remaining is None:
             raise HTTPException(409, detail={"code": "last_project"})
+        if current.is_base:
+            raise HTTPException(409, detail={"code": "base_project_required", "message": "The base Project stays with its Product."})
     if changed:
         applied = await db.execute(
             update(Product)

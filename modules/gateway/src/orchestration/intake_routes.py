@@ -167,6 +167,7 @@ class IntakeSessionResponse(BaseModel):
     repository: str = ""
     requested_issue: str = ""
     product_id: str = ""
+    project_id: str | None = None
 
 
 class StartSessionRequest(BaseModel):
@@ -180,6 +181,7 @@ class StartSessionRequest(BaseModel):
     repository: str | None = None
     issue: str | None = None
     product_id: str | None = Field(default=None, min_length=1, max_length=36)
+    project_id: str | None = Field(default=None, min_length=1, max_length=255)
     retry_token: str | None = Field(default=None, min_length=1, max_length=128, pattern=r"\S")
 
 
@@ -331,6 +333,19 @@ async def start_intake_session(
         import uuid
 
         session_id = "sess-" + uuid.uuid5(uuid.NAMESPACE_URL, json.dumps([current_user.org_id, current_user.user_id, body.retry_token])).hex
+    if body.project_id and not body.product_id:
+        raise HTTPException(422, detail={"error": "product_required", "message": "Select a Product for this Project."})
+    if body.product_id:
+        from src.products.routes import current_owner
+        from src.products.work_scope import ProjectScopeError, bind_run, resolve_project
+
+        try:
+            member = await current_owner(db, current_user)
+            project_scope = await resolve_project(db, tenant_id=current_user.org_id, product_id=body.product_id, project_id=body.project_id)
+            await bind_run(db, scope=project_scope, run_id=session_id, owner_user_id=member.id)
+            await db.commit()
+        except ProjectScopeError as exc:
+            raise HTTPException(409, detail={"error": "project_unavailable", "message": str(exc)}) from exc
     message = body.message
     if repository and issue:
         from src.orchestration.tracker_provider import GitHubTrackerProvider, TrackerProviderError
@@ -395,6 +410,7 @@ async def send_intake_turn(
     access: Annotated[AccessControl, Depends(get_access_control)],
     reader: Annotated[IntakeSessionReader, Depends(_session_reader)],
     dispatcher: Annotated[IntakeDispatcher, Depends(_dispatcher)],
+    db: Annotated[AsyncSession, Depends(get_db)],
 ) -> TurnAcceptedResponse:
     """Say something in an existing conversation.
 
@@ -415,6 +431,9 @@ async def send_intake_turn(
         raise _unavailable(exc) from exc
     except SessionNotFoundError as exc:
         raise _not_found() from exc
+
+    if session.product_id:
+        await _check_product(db, current_user, session.product_id)
 
     if session.is_working:
         # A fast refusal on state we have already read. The ingest Lambda checks this
@@ -461,6 +480,7 @@ async def latest_intake_session(
     current_user: Annotated[TokenContext, Depends(get_current_user)],
     access: Annotated[AccessControl, Depends(get_access_control)],
     reader: Annotated[IntakeSessionReader, Depends(_session_reader)],
+    db: Annotated[AsyncSession, Depends(get_db)],
 ) -> IntakeSessionResponse:
     """The caller's most recently updated conversation.
 
@@ -485,7 +505,13 @@ async def latest_intake_session(
         raise _unavailable(exc) from exc
     if session is None:
         raise _not_found()
-    return _to_response(session)
+    response = _to_response(session)
+    if session.product_id:
+        from src.products.models import ProjectRun
+
+        scope = await db.get(ProjectRun, (current_user.org_id, session.session_id))
+        response.project_id = scope.project_id if scope else None
+    return response
 
 
 @router.get("/intake/sessions/{session_id}", response_model=IntakeSessionResponse)
@@ -494,6 +520,7 @@ async def get_intake_session(
     current_user: Annotated[TokenContext, Depends(get_current_user)],
     access: Annotated[AccessControl, Depends(get_access_control)],
     reader: Annotated[IntakeSessionReader, Depends(_session_reader)],
+    db: Annotated[AsyncSession, Depends(get_db)],
 ) -> IntakeSessionResponse:
     """Read a conversation's state back — the readback `--resume` is built on.
 
@@ -515,7 +542,13 @@ async def get_intake_session(
         raise _unavailable(exc) from exc
     except SessionNotFoundError as exc:
         raise _not_found() from exc
-    return _to_response(session)
+    response = _to_response(session)
+    if session.product_id:
+        from src.products.models import ProjectRun
+
+        scope = await db.get(ProjectRun, (current_user.org_id, session.session_id))
+        response.project_id = scope.project_id if scope else None
+    return response
 
 
 # ---------------------------------------------------------------------------
@@ -551,6 +584,7 @@ class PlanFromSessionRequest(BaseModel):
     # its own blast radius and only find out at dispatch, after a human approved it.
     repository: str | None = None
     product_id: str | None = Field(default=None, min_length=1, max_length=36)
+    project_id: str | None = Field(default=None, min_length=1, max_length=255)
     epic: bool = False
     installation_id: int | None = Field(default=None, gt=0)
     # An existing issue to bind the work to. Validated with the same parse dispatch
@@ -762,9 +796,14 @@ async def plan_from_session(
     try:
         if request.product_id and request.product_id != session.product_id:
             raise PlanningError("product_changed", "Product selection is fixed when the session opens. Start a new session to change --product.")
+        from src.products.models import ProjectRun
+
         product_id = session.product_id or None
         if product_id:
             await _check_product(db, current_user, product_id)
+        session_scope = await db.get(ProjectRun, (current_user.org_id, session_id)) if session.product_id else None
+        if request.project_id and (session_scope is None or request.project_id != session_scope.project_id):
+            raise PlanningError("project_changed", "Project selection is fixed when the session opens. Start a new session to change it.")
         if session.repository and request.repository and session.repository.casefold() != request.repository.strip().casefold():
             raise PlanningError("repository_changed", "This session belongs to another repository. Resume it without changing --repo.")
         if session.requested_issue and request.issue and resolve_issue_ref(request.issue) != session.requested_issue:
@@ -896,6 +935,7 @@ async def plan_from_session(
                 # the caller's identity means the two cannot disagree.
                 org_id=current_user.org_id,
                 product_id=product_id,
+                project_id=session_scope.project_id if session_scope else None,
                 planning_issue=planning_issue,
                 children=children,
             )

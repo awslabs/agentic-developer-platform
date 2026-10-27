@@ -465,6 +465,7 @@ def recover_gateway_usage(conn, chat_log, settlement, chat_log_s3_key):
     ):
         raise ValueError("invalid gateway usage attribution")
     usage = decision["usage"]
+    project_scope = project_scope_from_log(chat_log) or {}
     with conn.cursor() as cur:
         # The caller has inserted or locked this receipt. Gateway replays acquire
         # the same lock, so this INSERT cannot race another diagnostic row.
@@ -488,9 +489,9 @@ def recover_gateway_usage(conn, chat_log, settlement, chat_log_s3_key):
              cost_usd, latency_ms, status_code, request_id, agent_run_id, graph_address,
              chat_log_s3_key, pricing_decision, pricing_confidence, pricing_estimate_reasons,
              pricing_source_kind, pricing_generation_id, pricing_pointer_revision,
-             pricing_snapshot_version, pricing_policy_version)
+             pricing_snapshot_version, pricing_policy_version, product_id, project_id, flow_id)
             SELECT %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-                   %s, %s, %s, %s, %s, %s::json, %s, %s, %s, %s, %s, %s, %s
+                   %s, %s, %s, %s, %s, %s::json, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s
             WHERE NOT EXISTS (SELECT 1 FROM usage_logs WHERE org_id=%s AND request_id=%s AND user_id=%s)""",
             (
                 str(uuid.uuid4()),
@@ -520,11 +521,31 @@ def recover_gateway_usage(conn, chat_log, settlement, chat_log_s3_key):
                 decision.get("pointer_revision"),
                 decision["snapshot_version"],
                 decision["policy_version"],
+                project_scope.get("product_id"),
+                project_scope.get("project_id"),
+                project_scope.get("flow_id"),
                 org_id,
                 request_id,
                 user_id,
             ),
         )
+
+
+def project_scope_from_log(chat_log):
+    value = (chat_log.get("usage_recovery") or {}).get("project_attribution")
+    if value is None:
+        return None
+    if (
+        not isinstance(value, dict)
+        or value.get("tenant_id") != chat_log.get("org_id")
+        or any(
+            not isinstance(value.get(field), str) or not 0 < len(value[field]) <= limit for field, limit in (("product_id", 36), ("project_id", 255))
+        )
+        or (value.get("flow_id") is not None and (not isinstance(value["flow_id"], str) or len(value["flow_id"]) > 36))
+        or value.get("run_id") != (chat_log.get("usage_recovery") or {}).get("agent_run_id")
+    ):
+        raise ValueError("invalid Project attribution recovery evidence")
+    return value
 
 
 def process_chat_log(conn, chat_log: dict[str, Any], rate_source, chat_log_s3_key: str | None = None):
@@ -689,6 +710,9 @@ def process_chat_log(conn, chat_log: dict[str, Any], rate_source, chat_log_s3_ke
         entities.append((_ROOT_USER_ENTITY_TYPE, root_human_id))
         logger.info(f"Including root-human entity: {root_human_id}")
 
+    project_scope = project_scope_from_log(chat_log)
+    if project_scope is not None:
+        entities.append(("project", project_scope["project_id"]))
     entities = sorted(set(entities))
     day = timestamp.astimezone(UTC).date()
     allocation_key = hashlib.sha256(json.dumps([day.isoformat(), entities], separators=(",", ":")).encode()).hexdigest()
@@ -725,7 +749,8 @@ def process_chat_log(conn, chat_log: dict[str, Any], rate_source, chat_log_s3_ke
         bridge_cost_to_usage_logs(conn, request_id, cost, chat_log_s3_key=chat_log_s3_key, org_id=org_id, user_id=user_id, atomic=True)
 
     for entity_type, entity_id in entities:
-        for period_type, period_start in periods.items():
+        entity_periods = {**periods, "run": datetime(1970, 1, 1, tzinfo=UTC)} if entity_type == "project" else periods
+        for period_type, period_start in entity_periods.items():
             upsert_budget_usage(
                 conn,
                 org_id,

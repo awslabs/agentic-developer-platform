@@ -14,6 +14,8 @@ import {
   useState,
   type KeyboardEvent,
 } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import { assignChatProject } from '@/services/products';
 import { useLocalStorage } from '@/hooks/useLocalStorage';
 import { useFeatures } from '@/hooks/useFeatures';
 import CrewRuntimeAction from '@/components/chat/CrewRuntimeAction';
@@ -91,6 +93,12 @@ function createConversation(sessionId: string, title?: string): Conversation {
 // ---------------------------------------------------------------------------
 
 export default function AgentChat({ activityId, installationId }: { activityId?: string; installationId?: string }) {
+  const [searchParams] = useSearchParams();
+  const productId = !activityId && !installationId ? searchParams.get('product') : null;
+  const projectId = productId ? searchParams.get('project') : null;
+  const selectedProjectScope = productId ? `${productId}:${projectId ?? ''}` : null;
+  const currentProjectScope = useRef(selectedProjectScope);
+  currentProjectScope.current = selectedProjectScope;
   const features = useFeatures();
   const contextPrefix = activityId ? `Regarding my activity ${activityId}: ` : installationId ? `Regarding installation ${installationId}: ` : '';
   // Persisted conversations
@@ -180,6 +188,8 @@ export default function AgentChat({ activityId, installationId }: { activityId?:
     setStartError(null);
     try {
       const sessionId = await requestServerSessionId();
+      if (productId) await assignChatProject(sessionId, productId, projectId ?? undefined);
+      if (currentProjectScope.current !== (productId ? `${productId}:${projectId ?? ''}` : null)) return null;
       const conv = createConversation(sessionId);
       setConversations((prev) => [conv, ...prev]);
       setActiveConvId(conv.id);
@@ -193,7 +203,17 @@ export default function AgentChat({ activityId, installationId }: { activityId?:
       startInFlightRef.current = false;
       setIsStartingConversation(false);
     }
-  }, [setConversations]);
+  }, [productId, projectId, setConversations]);
+
+  const productEntry = useRef<string | null>(null);
+  useEffect(() => {
+    const selected = productId ? `${productId}:${projectId ?? ''}` : null;
+    if (!selected || productEntry.current === selected || isStartingConversation) return;
+    productEntry.current = selected;
+    pendingInitialSendRef.current = false;
+    setActiveConvId(null);
+    void startConversation();
+  }, [productId, projectId, startConversation, isStartingConversation]);
 
   const handleCreateConversation = useCallback(() => {
     pendingInitialSendRef.current = false;

@@ -453,6 +453,27 @@ is deployed.
 | `call_id`; commit/PR IDs | Gateway usage ledger; source-control provider, respectively | **Current:** each owner records its native ID. **Target (EI-S04):** join the call and accepted commit/PR to the task with qualified source and project context |
 | `release_id`, `deployment_id` | Designated release registry; deployment receipt producer | **Current:** engine-dispatched deployments have receipts. **Target (#5411, EI-S04):** bind release and deployment evidence to the project and shipped stories |
 
+### 5.1.1 Product execution Projects and budget attribution
+
+Each Product has one base Project in the canonical Project registry. A Product
+flow, planning session or human-submitted Task uses that Project unless an
+explicit active Project from the same Product is selected. A Project is execution
+and budget scope; an Initiative remains an optional cross-product business link.
+
+The Gateway captures `tenant_id`, `product_id`, `project_id`, the Product–Project
+`relationship_revision`, and (when applicable) `run_id` and `flow_id` in trusted
+execution attribution. Retries retain the captured Project. A started flow cannot
+move to another Project. Usage rows retain these IDs, so a later Product–Project
+relationship change does not relabel financial history. Pre-existing usage with
+no captured attribution remains unallocated.
+
+Project AI budgets cover flows and standalone agents together. Product spend is
+an aggregate of captured usage, with no second debit at Product level. This is
+separate from financial planning allocations, infrastructure costs and source
+system budgets. These Gateway attachments implement the local execution side;
+Insights producers must still export qualified records using the source identity
+and revision rules above. See [Project budgets](../product-onboarding/project-budgets.md).
+
 ### 5.2 Profile and Context integration contract
 
 **Target design, not an admitted producer or deployed adapter.** The

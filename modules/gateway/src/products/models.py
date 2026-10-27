@@ -2,7 +2,7 @@
 
 from datetime import datetime
 
-from sqlalchemy import JSON, BigInteger, CheckConstraint, DateTime, ForeignKeyConstraint, Index, String, Text, UniqueConstraint, text
+from sqlalchemy import JSON, BigInteger, Boolean, CheckConstraint, DateTime, ForeignKeyConstraint, Index, String, Text, UniqueConstraint, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -53,6 +53,7 @@ class Project(Base):
     provenance: Mapped[list] = mapped_column(ProfileJSON, nullable=False, default=list)
     execution_policy_ref: Mapped[dict | None] = mapped_column(ProfileJSON)
     budget_policy_ref: Mapped[dict | None] = mapped_column(ProfileJSON)
+    budget_meter_initialized: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("false"))
     archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
@@ -65,6 +66,14 @@ class ProductProjectBinding(Base):
         ForeignKeyConstraint(["tenant_id", "project_id"], ["projects.tenant_id", "projects.id"]),
         CheckConstraint("valid_to IS NULL OR valid_to > valid_from"),
         Index("ix_bindings_product", "tenant_id", "product_id", "valid_to", "project_id"),
+        Index(
+            "uq_product_base_project",
+            "tenant_id",
+            "product_id",
+            unique=True,
+            postgresql_where=text("valid_to IS NULL AND is_base"),
+            sqlite_where=text("valid_to IS NULL AND is_base = 1"),
+        ),
         Index(
             "uq_bindings_current_project",
             "tenant_id",
@@ -79,6 +88,7 @@ class ProductProjectBinding(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
     product_id: Mapped[str] = mapped_column(String(36), nullable=False)
     project_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    is_base: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("false"))
     valid_from: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
     valid_to: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     relationship_revision: Mapped[int] = mapped_column(BigInteger, nullable=False, default=1)
@@ -87,6 +97,28 @@ class ProductProjectBinding(Base):
     source_connection_id: Mapped[str] = mapped_column(String(255), nullable=False, default="adp.profile")
     recorded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
     provenance: Mapped[dict] = mapped_column(ProfileJSON, nullable=False)
+
+
+class ProjectRun(Base):
+    """Immutable execution attribution, shared by metering and lineage readers."""
+
+    __tablename__ = "project_runs"
+    __table_args__ = (
+        ForeignKeyConstraint(["tenant_id", "project_id"], ["projects.tenant_id", "projects.id"]),
+        ForeignKeyConstraint(["tenant_id", "product_id"], ["products.tenant_id", "products.id"]),
+        Index("ix_project_runs_project", "tenant_id", "project_id", "created_at"),
+        Index("ix_project_runs_flow", "tenant_id", "flow_id"),
+    )
+
+    tenant_id: Mapped[str] = mapped_column(String(255), primary_key=True)
+    run_id: Mapped[str] = mapped_column(String(255), primary_key=True)
+    product_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    project_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    flow_id: Mapped[str | None] = mapped_column(String(36))
+    parent_run_id: Mapped[str | None] = mapped_column(String(255))
+    owner_user_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    relationship_revision: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
 
 
 class ProductSourceBinding(Base):

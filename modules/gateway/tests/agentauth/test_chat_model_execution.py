@@ -64,6 +64,7 @@ class Price:
 
 @pytest.fixture
 async def model(client, runtime, monkeypatch):
+    monkeypatch.setattr("src.products.work_scope.attach_session_run", AsyncMock(return_value=None))
     run_hash = hashlib.sha256(b"run-user").hexdigest()
     pod = VerifiedPod(
         "chat-pod",

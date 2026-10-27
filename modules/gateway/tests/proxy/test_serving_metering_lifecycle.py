@@ -16,7 +16,7 @@ from src.app import lifespan
 from src.budget.enforcement_middleware import BudgetEnforcementMiddleware
 from src.budget.enforcement_service import BudgetEnforcementService
 from src.budget.enforcement_settings import EnforcementPosture
-from src.budget.run_binding import RunBindingError
+from src.budget.run_binding import RunBinding, RunBindingError
 from src.proxy.bedrock_enforcement import RoutingDecision
 from src.proxy.mantle_service import MantleUpstreamError
 from src.proxy.metered_transport import MeteredHTTPTransport
@@ -318,11 +318,17 @@ async def test_metered_responses_preserve_server_control_denials(monkeypatch, fa
     if failure == "unbound_run":
         budget._resolve_run_scope = AsyncMock(side_effect=RunBindingError("unknown_run", "unbound run"))
     else:
-        budget._resolve_run_scope = AsyncMock(return_value=SimpleNamespace(tenant_id="local-tenant", flow_id="local-flow"))
+        budget._resolve_run_scope = AsyncMock(
+            return_value=RunBinding("fictional-run", "local-flow", "local-tenant", "local-owner", "local-owner", False, "local-flow")
+        )
 
     @asynccontextmanager
     async def session():
-        yield object()
+        yield SimpleNamespace(
+            get=AsyncMock(return_value=None),
+            scalar=AsyncMock(return_value=SimpleNamespace(product_id=None, project_id=None)),
+            commit=AsyncMock(),
+        )
 
     budget._get_session = session
     posture = AsyncMock(return_value=EnforcementPosture(True, None, 1, 0, accounting_incomplete=failure == "accounting_incomplete"))

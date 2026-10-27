@@ -255,7 +255,7 @@ async def test_two_wave_flow_via_ui_controls(session, registrar, api):
         "ready": True,
         "runs": [],
         "problems": [],
-        "product": {"required": False, "product_id": None, "can_bind_draft": False, "ready": True, "problem": None},
+        "product": {"required": False, "product_id": None, "project_id": None, "can_bind_draft": False, "ready": True, "problem": None},
     }
     await approve(api, nodes["eval-w1"])
     assert await tick_dispatch(session, store) == []

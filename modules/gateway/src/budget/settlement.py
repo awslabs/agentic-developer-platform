@@ -94,7 +94,8 @@ async def settle_usage(
     for entity_type, entity_id in sorted(set(entities)):
         if not entity_id:
             continue
-        for period_type, period_start in periods.items():
+        entity_periods = {**periods, "run": datetime(1970, 1, 1).date()} if entity_type == "project" else periods
+        for period_type, period_start in entity_periods.items():
             stmt = insert(BudgetUsage).values(
                 id=str(uuid4()),
                 org_id=org_id,
@@ -145,6 +146,11 @@ async def settle_priced_usage(db, *, context, request_id, decision, reservation_
         entities.append(("agent", context.user_id))
     if root and _unqualify_root_principal_id(root) != context.user_id:
         entities.append(("root_user", root))
+    project = context._project_attribution
+    if project is not None:
+        if project.tenant_id != context.attributed_org_id:
+            raise ValueError("Project settlement tenant mismatch")
+        entities.append(("project", project.project_id))
     total_tokens = sum(
         decision.usage[key] for key in ("uncached_input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
     )

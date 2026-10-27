@@ -3,7 +3,7 @@
 import asyncio
 import math
 from collections.abc import Callable
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from decimal import ROUND_UP, Decimal
 from threading import Lock
@@ -324,7 +324,7 @@ class MeteringAdmission:
             raise MeteringAdmissionError("delegated attribution requires active scope resolution")
         if context._policy_flow_target is not None or (binding is not None and binding.flow_id):
             raise MeteringAdmissionError("strict policy scope is unavailable for durable metering")
-        if any(target.require_initialization for target in context._run_scope_reservations):
+        if any(target.require_initialization and target.entity_type != "project" for target in context._run_scope_reservations):
             raise MeteringAdmissionError("delegated attribution requires active scope resolution")
         quote = context._policy_quote or await quote_request(original, "/openai/v1/responses")
         if (
@@ -471,6 +471,7 @@ class MeteringAdmission:
                         "scope_revisions": scope_revisions,
                         "scope_bindings": {key: list(value) for key, value in bindings.items()},
                         "enforce_caps": context._budget_enforcement_enabled,
+                        **({"project_attribution": asdict(context._project_attribution)} if context._project_attribution is not None else {}),
                     },
                     bound_usd=bound,
                     state="prepared",
@@ -624,6 +625,24 @@ class MeteringAdmission:
                     bound=row.bound_usd,
                     now=now,
                 )
+            if row.attribution_snapshot.get("project_attribution"):
+                from src.budget.enforcement_service import budget_enforcement_service
+                from src.budget.project_budget import prepare_project_budget
+                from src.products.work_scope import ProjectAttribution
+
+                scope = ProjectAttribution(**row.attribution_snapshot["project_attribution"])
+                if scope.tenant_id != row.tenant_id:
+                    raise MeteringAdmissionError("Project tenant changed before dispatch")
+                store = budget_enforcement_service._get_reservations()
+                target = await prepare_project_budget(session, store, scope, enforce=row.attribution_snapshot.get("enforce_caps", True))
+                # The prepared SQL attempt already exists, so an interrupted arm
+                # has durable unsent recovery evidence for its retained hold.
+                target = replace(target, pending_marker_seconds=1000000000000)
+                outcome = await store.reserve(row.request_id, attempt.quote.maximum_cost_usd, [target])
+                if outcome is None or outcome.usage_unavailable:
+                    raise MeteringAccountingUnresolvedError("Project accounting unavailable")
+                if not outcome.admitted:
+                    raise MeteringBudgetExceededError("Project budget exhausted")
             row.state = "dispatch_armed"
             row.revision = 3
             row.dispatch_deadline = min(

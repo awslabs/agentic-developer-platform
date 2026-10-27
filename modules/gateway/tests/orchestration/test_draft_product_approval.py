@@ -6,6 +6,7 @@ from sqlalchemy import delete, select
 
 from src.orchestration.adapters.github_commands import CommandVerb, EngineCommand
 from src.orchestration.adapters.github_comments import GateAnswerStatus, InputPath, apply_gate_answer_for_context
+from src.orchestration.compile import ProposalRejectedError
 from src.orchestration.engine_commands import _apply_command
 from src.orchestration.models import DecisionKind, OrchestrationDecision, OrchestrationNode
 from src.orchestration.registration import ACCEPTANCE_GATE_REF, register_draft_proposal
@@ -42,6 +43,8 @@ async def draft(session, registrar, product_case):
             (await session.get(Product, (registration.ORG_A, product_id))).owner_user_id = "another-owner"
     result, _ = await register_draft_proposal(session, registration.gateless_proposal(product_id=product_id), registrar)
     gate = await session.scalar(select(OrchestrationNode).where(OrchestrationNode.node_ref == ACCEPTANCE_GATE_REF))
+    if product_case == "archived_after_draft":
+        (await session.get(Product, (registration.ORG_A, product_id))).archived_at = utcnow()
     if product_case == "lost_team_access":
         product = await session.get(Product, (registration.ORG_A, product_id))
         # Revocation must take effect even for the owner with a stale team pointer.
@@ -70,7 +73,15 @@ async def github_answer(session, access, gate_id, expected_hash, *, approve=True
     )
 
 
-@pytest.mark.parametrize("product_case", ["missing", "unknown", "other_tenant", "lost_team_access", "archived"])
+@pytest.mark.parametrize("product_case", ["unknown", "other_tenant", "archived"])
+async def test_invalid_product_is_rejected_before_draft_registration(session, registrar, product_case):
+    before = await snapshot(session)
+    with pytest.raises(ProposalRejectedError, match="active Project belonging to this Product"):
+        await draft(session, registrar, product_case)
+    assert await snapshot(session) == before
+
+
+@pytest.mark.parametrize("product_case", ["missing", "lost_team_access", "archived_after_draft"])
 @pytest.mark.parametrize("ingress", ["dashboard", "github"])
 @pytest.mark.parametrize("bound", [False, True])
 async def test_invalid_product_cannot_approve_fresh_draft(session, registrar, access, controls_app, product_case, ingress, bound):

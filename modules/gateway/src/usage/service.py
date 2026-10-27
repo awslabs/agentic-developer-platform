@@ -99,6 +99,9 @@ class UsageService(IUsageService):
                 for this request's settlement. It is persisted, never re-read;
                 None means the pricing revision was not captured.
         """
+        scope = context._project_attribution
+        if scope and (scope.tenant_id != context.attributed_org_id or (agent_run_id and scope.run_id != agent_run_id)):
+            raise ValueError("Project usage attribution does not match the request")
         log_entry = UsageLog(
             timestamp=context._budget_request_timestamp,
             # Issue #4132: usage_logs is an ATTRIBUTION surface — a hosted run
@@ -124,7 +127,10 @@ class UsageService(IUsageService):
             provider_request_id=provider_request_id,
             destination_region=destination_region,
             bedrock_account_id=bedrock_account_id,
-            agent_run_id=agent_run_id,
+            agent_run_id=agent_run_id or (context._project_attribution.run_id if context._project_attribution else None),
+            product_id=context._project_attribution.product_id if context._project_attribution else None,
+            project_id=context._project_attribution.project_id if context._project_attribution else None,
+            flow_id=context._project_attribution.flow_id if context._project_attribution else None,
             cache_read_input_tokens=cache_read_input_tokens,
             cache_creation_input_tokens=cache_creation_input_tokens,
             client_tool=client_tool,

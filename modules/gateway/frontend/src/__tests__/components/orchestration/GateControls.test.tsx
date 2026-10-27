@@ -440,7 +440,7 @@ describe('Product assignment before initial approval', () => {
     mockPreview.mockResolvedValue(nextPlan);
     await user.click(screen.getByRole('button', { name: 'Save Product' }));
     await screen.findByText(/Review plan version 2/);
-    expect(bindDraftProduct).toHaveBeenCalledWith('flow-1', 'adp', missingProductPlan);
+    expect(bindDraftProduct).toHaveBeenCalledWith('flow-1', 'adp', missingProductPlan, undefined);
     expect(mockApprove).not.toHaveBeenCalled();
     await waitFor(() => expect(screen.getByTestId('gate-approve')).toBeEnabled());
     await user.click(screen.getByTestId('gate-approve'));

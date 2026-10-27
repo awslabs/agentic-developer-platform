@@ -261,6 +261,7 @@ class FlowCreatedResponse(BaseModel):
 
     flow_id: str
     product_id: str | None = None
+    project_id: str | None = None
     plan_version: int
     decision_id: str
     plan_hash: str
@@ -541,6 +542,7 @@ async def create_flow(
     return FlowCreatedResponse(
         flow_id=result.flow_id,
         product_id=flow.product_id,
+        project_id=flow.project_id,
         plan_version=result.plan_version,
         decision_id=result.decision_id,
         plan_hash=result.plan_hash,
@@ -1104,6 +1106,7 @@ class FlowSummaryResponse(BaseModel):
     title: str
     intent_ref: str | None
     product_id: str | None = None
+    project_id: str | None = None
     # --- The design loop's story (#4885) -----------------------------------
     # Both ride the flow row already fetched by the page query: no new query, no
     # change to the join, no change to the statement-count bound #4869 pins.
@@ -1345,6 +1348,7 @@ async def _flow_summaries(db: AsyncSession, org_id: str, page, *, include_costs:
                 title=aggregate.flow.title,
                 intent_ref=aggregate.flow.intent_ref,
                 product_id=aggregate.flow.product_id,
+                project_id=aggregate.flow.project_id,
                 description=aggregate.flow.description,
                 design_history=aggregate.flow.design_history,
                 status="archived" if aggregate.flow.archived_at else aggregate.status.value,
@@ -1526,6 +1530,7 @@ class FlowGraphResponse(BaseModel):
     created_at: str
     updated_at: str | None
     product_id: str | None = None
+    project_id: str | None = None
     product_name: str | None = None
     product_status: Literal["accessible", "unavailable"] | None = None
     planning_epics: list[dict[str, Any]] = Field(default_factory=list)
@@ -2171,6 +2176,7 @@ async def _flow_graph_core(*, db: AsyncSession, current_user: TokenContext, flow
     return FlowGraphResponse(
         flow_id=flow.id,
         product_id=flow.product_id,
+        project_id=flow.project_id,
         product_name=product_name,
         product_status=product_status,
         planning_epics=planning_epics,

@@ -145,7 +145,7 @@ def test_reads_exact_owned_object_and_retains_version(signed):
 
 
 @pytest.mark.parametrize("kind,name", [("release", "tool-adapters"), ("context", "tools-platform-deploy.yml")])
-def test_adapter_producer_signed_store_and_core_schema_roundtrip(tmp_path, monkeypatch, signed, kind, name):
+def test_adapter_producer_signed_store_and_core_schema_roundtrip(tmp_path, monkeypatch, signed, kind, name, request):
     """Real renderer/observer, producer, publisher, signature and core contracts compose."""
     adapter_root = ROOT / "modules/tools/adapters"
     for directory in (adapter_root.parent, adapter_root, adapter_root / "tests"):
@@ -178,7 +178,7 @@ def test_adapter_producer_signed_store_and_core_schema_roundtrip(tmp_path, monke
             },
         }
     )
-    cluster = fixtures.cluster.__wrapped__(configuration)
+    cluster = fixtures.cluster.__wrapped__(configuration, request)
     state = fixtures.document_inputs.__wrapped__(configuration, cluster)
     release, context = fixtures.produce(producer, state)
     document = release if kind == "release" else context

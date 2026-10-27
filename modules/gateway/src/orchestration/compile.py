@@ -232,7 +232,7 @@ HASH_EXCLUDED_FIELDS = frozenset({"description", "design_history", "wave_metadat
 # reconstruct "what the older code hashed" from this list instead of hardcoding one
 # key — a hardcoded key is how such a test starts failing the moment a second
 # omitted field is added, reporting a regression where the property still holds.
-HASH_OMITTED_WHEN_ABSENT = frozenset({"execution_policy", "proposed_execution_policy", "product_id", "origin_ref", "tracker_refs"})
+HASH_OMITTED_WHEN_ABSENT = frozenset({"execution_policy", "proposed_execution_policy", "product_id", "project_id", "origin_ref", "tracker_refs"})
 
 
 def plan_hash(proposal: LoopProposal) -> str:
@@ -728,6 +728,9 @@ async def compile_proposal(
                     raise ProposalRejectedError(refusal)
         if flow.product_id is not None and proposal.product_id != flow.product_id:
             raise ProposalRejectedError("Product binding cannot be changed through flow creation")
+        from src.products.work_scope import assign_flow_project
+
+        await assign_flow_project(session, flow=flow, product_id=proposal.product_id, project_id=proposal.project_id)
         flow.product_id = proposal.product_id
         flow.origin_ref = proposal.origin_ref.model_dump(mode="json") if proposal.origin_ref else None
         flow.tracker_refs = [ref.model_dump(mode="json") for ref in proposal.tracker_refs] if proposal.tracker_refs is not None else None

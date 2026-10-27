@@ -40,6 +40,22 @@ describe('Product-bound flow intake', () => {
     expect(await screen.findByRole('status')).toHaveTextContent('no plan has been approved or dispatched');
   });
 
+  it.each(['base', 'launch'])('carries the selected %s Project from the Product workspace into planning', async projectId => {
+    const user = userEvent.setup();
+    vi.mocked(listProducts).mockResolvedValue({ items: [{ id: 'product-a', name: 'Checkout', revision: 1,
+      project_ids: ['base', 'launch'], base_project_id: 'base', projects: [
+        { id: 'base', name: 'Checkout', is_base: true }, { id: 'launch', name: 'Launch', is_base: false },
+      ] }], next_cursor: null });
+    vi.mocked(startFlowIntake).mockResolvedValue({ session_id: 'sess-a', task_id: 'task-a', retry_token: 'retry-a', enqueued_at: 1, thread_id: 'thread-a' });
+    show(`/flows/new?product=product-a&project=${projectId}`);
+    expect(await screen.findByRole('combobox', { name: /^Project/ })).toHaveValue(projectId);
+    await user.type(screen.getByRole('textbox', { name: /^Planning epic repository/ }), 'planning/epics');
+    await user.type(screen.getByRole('textbox', { name: /^Planning epic issue number/ }), '21');
+    await user.type(screen.getByRole('textbox', { name: /^What should this flow achieve/ }), 'Build API');
+    await user.click(screen.getByRole('button', { name: 'Start planning' }));
+    expect(startFlowIntake).toHaveBeenCalledWith(expect.objectContaining({ product_id: 'product-a', project_id: projectId }));
+  });
+
   it('surfaces missing Products and does not offer planning without selection', async () => {
     vi.mocked(listProducts).mockResolvedValue({ items: [], next_cursor: null });
     show();

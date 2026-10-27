@@ -27,10 +27,13 @@ export default function StartFlow() {
   const { user } = useAuth();
   const storageKey = user?.id && user.orgId ? `flow-intake:${user.orgId}:${user.id}` : null;
   const [searchParams, setSearchParams] = useSearchParams();
+  const urlProduct = searchParams.get('product') ?? '';
+  const urlProject = searchParams.get('project') ?? '';
   const [products, setProducts] = useState<ProductSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [productId, setProductId] = useState('');
+  const [projectId, setProjectId] = useState('');
   const [repository, setRepository] = useState('');
   const [issue, setIssue] = useState('');
   const [message, setMessage] = useState('');
@@ -58,12 +61,13 @@ export default function StartFlow() {
     setReply('');
     const saved = readSavedIntake(storageKey);
     setPending(saved);
-    setProductId(saved?.input.product_id ?? '');
+    setProductId(saved?.input.product_id ?? urlProduct);
+    setProjectId(saved?.input.project_id ?? urlProject);
     setRepository(saved?.input.repository ?? '');
     setIssue(saved?.input.issue ?? '');
     setMessage(saved?.input.message ?? '');
     setScopeKey(storageKey);
-  }, [storageKey]);
+  }, [storageKey, urlProduct, urlProject]);
 
   useEffect(() => {
     setPendingReply(null);
@@ -125,7 +129,7 @@ export default function StartFlow() {
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!storageKey || submitting || (!pending && (!productId || !repository || !issue || !message))) return;
-    const saved = pending ?? { input: { product_id: productId, repository, issue, message, retry_token: crypto.randomUUID() } };
+    const saved = pending ?? { input: { product_id: productId, ...(projectId ? { project_id: projectId } : {}), repository, issue, message, retry_token: crypto.randomUUID() } };
     sessionStorage.setItem(storageKey, JSON.stringify(saved));
     setPending(saved);
     setSubmitting(true);
@@ -236,8 +240,11 @@ export default function StartFlow() {
         <p>No accessible Products are available. <Link to="/products" className="underline">View Products</Link></p>
       ) : (
         <form className="space-y-3" onSubmit={(event) => void submit(event)}>
-          <Select id="flow-product" label="Product" value={productId} required disabled={Boolean(pending)} onChange={(event) => setProductId(event.target.value)}
+          <Select id="flow-product" label="Product" value={productId} required disabled={Boolean(pending)} onChange={(event) => { setProductId(event.target.value); setProjectId(''); }}
             options={[{ value: '', label: 'Select a Product' }, ...products.map((item) => ({ value: item.id, label: item.name }))]} />
+          {productId && <Select id="flow-project" label="Project" value={projectId} disabled={Boolean(pending)} onChange={event => setProjectId(event.target.value)}
+            options={[{ value: products.find(item => item.id === productId)?.base_project_id === projectId ? projectId : '', label: 'Base Project (default)' }, ...(products.find(item => item.id === productId)?.projects ?? []).filter(item => !item.is_base).map(item => ({ value: item.id, label: item.name }))]} />}
+          {productId && <p className="text-sm text-gray-500">Planning and agent runs share this Project’s budget.</p>}
           <Input name="epic-repository" label="Planning epic repository (owner/name)" value={repository} required disabled={Boolean(pending)} onChange={(event) => setRepository(event.target.value)} />
           <Input name="epic-issue" label="Planning epic issue number" value={issue} required disabled={Boolean(pending)} onChange={(event) => setIssue(event.target.value)} />
           <Textarea name="flow-goal" label="What should this flow achieve?" value={message} required disabled={Boolean(pending)} onChange={(event) => setMessage(event.target.value)} />

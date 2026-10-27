@@ -97,6 +97,8 @@ def _no_budget_session() -> MagicMock:
     tests therefore comes from the run/chain cap and nowhere else.
     """
     session = MagicMock()
+    session.get = AsyncMock(return_value=None)
+    session.commit = AsyncMock()
 
     async def execute(statement):
         result = MagicMock()
@@ -126,6 +128,8 @@ def _tenant_override_session(amount_usd: str) -> MagicMock:
         return result
 
     session = MagicMock()
+    session.get = AsyncMock(return_value=None)
+    session.commit = AsyncMock()
     session.execute = AsyncMock(side_effect=execute)
     return session
 
@@ -311,6 +315,14 @@ async def _drive(
 # Roughly $0.75 of opus input, plus the pricing module's output estimate. Sized so
 # a handful of these crosses a small cap while one does not.
 _BIG_BODY = b"x" * 200_000
+
+
+async def test_unavailable_project_attribution_never_uses_legacy_fail_open(redis_client, clock):
+    service = _service(redis_client, clock, _registry(**{RUN_ID: "chain"}))
+    session = _no_budget_session()
+    session.get.side_effect = RuntimeError("Project attribution unavailable")
+    result = await _drive(service, session, _config(), body=_BIG_BODY, request_id="project-read-failure")
+    assert result.status == 503 and not result.app_invoked
 
 
 # =============================================================================
@@ -1343,6 +1355,8 @@ class TestDenialShape:
             return result
 
         session = MagicMock()
+        session.get = AsyncMock(return_value=None)
+        session.commit = AsyncMock()
         session.execute = AsyncMock(side_effect=execute)
 
         harness = await _drive(service, session, config, body=_BIG_BODY, request_id="req-0")

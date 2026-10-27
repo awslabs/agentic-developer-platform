@@ -253,9 +253,8 @@ def build_app(
         return JSONResponse(status_code=exc.status_code, content={"error": exc.error, "message": exc.message})
 
     async def override_db():
-        # Never touched: the intake routes take `get_db` only through
-        # `get_access_control`, which is itself overridden below.
-        yield None
+        # Legacy sessions have no immutable Project association.
+        yield AsyncMock(get=AsyncMock(return_value=None))
 
     access = MagicMock(spec=AccessControl)
     if permitted:
@@ -1010,6 +1009,14 @@ class TestDerivingAPlanFromARefinedIntent:
 
         monkeypatch.setattr(intake_routes, "_check_product", check)
         http, ingest = self._client(monkeypatch, rows=[a_live_row(intake_product_id="product-1")], drafts=self._draft())
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock
+
+        from src.products.work_scope import ProjectAttribution
+
+        monkeypatch.setattr("src.products.routes.current_owner", AsyncMock(return_value=SimpleNamespace(id=OWNER)))
+        monkeypatch.setattr("src.products.work_scope.resolve_project", AsyncMock(return_value=ProjectAttribution(ORG, "product-1", "base-1", 1)))
+        monkeypatch.setattr("src.products.work_scope.bind_run", AsyncMock())
         started = http.post(SESSIONS, json={"message": "Improve checkout", "product_id": "product-1"})
         assert started.status_code == 202, started.text
         assert ingest.payloads[0]["product_id"] == "product-1"

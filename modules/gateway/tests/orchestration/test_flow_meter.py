@@ -140,7 +140,10 @@ async def test_budget_service_enforces_flow_when_legacy_run_caps_are_disabled(me
 
     @asynccontextmanager
     async def session():
-        yield _no_budget_session()
+        db = _no_budget_session()
+        # The verified run belongs to an existing legacy flow without Product scope.
+        db.scalar = AsyncMock(return_value=SimpleNamespace(product_id=None, project_id=None))
+        yield db
 
     monkeypatch.setattr(service, "_get_session", session)
     monkeypatch.setattr(service, "_note_check_succeeded", AsyncMock())

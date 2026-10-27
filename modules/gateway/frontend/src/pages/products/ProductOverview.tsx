@@ -7,6 +7,7 @@ import ProductOnboarding from './ProductOnboarding';
 import ProductSources from './ProductSources';
 import ProductOrganization from './ProductOrganization';
 import ProductPeople from './ProductPeople';
+import ProductBudget from './ProductBudget';
 import Knowledge from '@/pages/Knowledge';
 import type { ProductPeople as People } from '@/services/products';
 import './productWorkspace.css';
@@ -38,6 +39,7 @@ export default function ProductOverview() {
   const projectRevisionRef = useRef(0);
   const currentKey = useRef(key);
   currentKey.current = key;
+  const [baseProjectId, setBaseProjectId] = useState<string | null>(null);
   const [scopeNames, setScopeNames] = useState<Record<string, string>>({});
   const [scopes, setScopes] = useState<string[]>([]);
   const [scopeRefresh, setScopeRefresh] = useState(0);
@@ -45,7 +47,7 @@ export default function ProductOverview() {
   const [organizationOpen, setOrganizationOpen] = useState(false);
   const workspaceKey = `product-workspace:${user?.orgId}:${user?.id}:${productId}`;
   const savedWorkspace = (() => { try { return JSON.parse(sessionStorage.getItem(workspaceKey) || '{}'); } catch { return {}; } })();
-  const [tab, setTab] = useState<'overview' | 'setup' | 'services' | 'knowledge'>(['overview', 'setup', 'services', 'knowledge'].includes(savedWorkspace.tab) ? savedWorkspace.tab : 'overview');
+  const [tab, setTab] = useState<'overview' | 'setup' | 'services' | 'knowledge' | 'budget'>(['overview', 'setup', 'services', 'knowledge', 'budget'].includes(savedWorkspace.tab) ? savedWorkspace.tab : 'overview');
   const [section, setSection] = useState<'information' | 'basic' | 'advanced' | 'financials'>(['information', 'basic', 'advanced', 'financials'].includes(savedWorkspace.section) ? savedWorkspace.section : 'information');
   useEffect(() => {
     try { sessionStorage.setItem(workspaceKey, JSON.stringify({ tab, section })); } catch { /* Navigation still works without storage. */ }
@@ -153,7 +155,7 @@ export default function ProductOverview() {
     let active = true;
     const load = async () => {
       try {
-        const visible = await listProductScopes(productId, names => { if (active) setScopeNames(names); });
+        const visible = await listProductScopes(productId, names => { if (active) setScopeNames(names); }, id => { if (active) setBaseProjectId(id); });
         if (active) setScopes(visible);
       } catch {
         if (active) setScopes([]);
@@ -374,17 +376,18 @@ export default function ProductOverview() {
         <select className="mt-1 block w-full rounded border p-2" value={projectId} disabled={projectSaving || saving || !!pending} onChange={(event) => {
           if (productId && scopes.includes(event.target.value)) navigate(productPath(productId, event.target.value));
         }}>
-          {scopes.map((scope, index) => <option key={scope} value={scope}>{scope === projectId ? server.project?.name ?? 'Current scope' : scopeNames[scope] ?? `Delivery scope ${index + 1}`}</option>)}
+          {scopes.map((scope, index) => <option key={scope} value={scope}>{scope === projectId ? server.project?.name ?? 'Current scope' : scopeNames[scope] ?? `Delivery scope ${index + 1}`}{scope === baseProjectId ? ' (Base)' : ''}</option>)}
         </select>
       </label>}
 
       </header>
       <nav aria-label="Product workspace" className="product-tabs">
-        {([['overview', 'Overview'], ['setup', 'Profile setup'], ['services', 'Context & services'], ['knowledge', 'Knowledge']] as const).map(([value, label]) =>
+        {([['overview', 'Overview'], ['setup', 'Profile setup'], ['services', 'Context & services'], ['knowledge', 'Knowledge'], ['budget', 'Budget & spend']] as const).map(([value, label]) =>
           <button type="button" key={value} aria-current={tab === value ? 'page' : undefined} onClick={() => setTab(value)}>{label}</button>)}
       </nav>
       {tab === 'knowledge' && productId && <Knowledge productId={productId} />}
-      <div hidden={tab === 'knowledge'} className={tab === 'knowledge' ? undefined : 'product-content-grid'}>
+      {tab === 'budget' && productId && projectId && <ProductBudget key={key} productId={productId} projectId={projectId} />}
+      <div hidden={tab === 'knowledge' || tab === 'budget'} className={tab === 'knowledge' || tab === 'budget' ? undefined : 'product-content-grid'}>
         <div className="min-w-0 space-y-5">
           <div hidden={tab !== 'overview'} className="space-y-5">
             <section className="blueprint-card product-card product-hero"><p className="product-eyebrow">One home for your product</p>
@@ -500,7 +503,7 @@ export default function ProductOverview() {
               <button className="underline" disabled={bindingSaving || !!bindingWrite || !selectedCandidate}>Link Project</button>
             </form>
             {candidateCursor && <button type="button" className="underline" onClick={() => void loadCandidates(candidateCursor)}>Load more Projects</button>}
-            {scopes.length > 1 && <button type="button" className="underline" disabled={bindingSaving || !!bindingWrite}
+            {scopes.length > 1 && projectId !== baseProjectId && <button type="button" className="underline" disabled={bindingSaving || !!bindingWrite}
               onClick={() => {
                 if (!projectId || !window.confirm('Unlink this Project? Saved configuration and assets will be kept.')) return;
                 const write = { kind: 'unlink' as const, value: projectId, revision: server.revision, receipt: productReceipt() };

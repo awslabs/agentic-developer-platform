@@ -168,6 +168,7 @@ class PlanningInputs:
     # the refusal is unreachable rather than merely handled.
     org_id: str
     product_id: str | None = None
+    project_id: str | None = None
     planning_issue: PlanningIssueReference | None = None
     children: tuple[ResolvedChild, ...] = ()
     wave_display: WaveDisplay | None = None
@@ -430,6 +431,7 @@ def plan_from_draft(inputs: PlanningInputs) -> LoopProposal:
         title=inputs.title,
         org_id=inputs.org_id,
         product_id=inputs.product_id,
+        project_id=inputs.project_id,
         origin_ref=inputs.planning_issue,
         tracker_refs=[TrackerReference(scope="epic", address=f"{flow}/{DEFAULT_EPIC}", issue=inputs.planning_issue)]
         if inputs.planning_issue

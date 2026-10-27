@@ -289,13 +289,16 @@ def list_flows(args, api):
         return unavailable
     payload = api.request(
         "GET",
-        query(FLOWS, {
-            "status": args.status,
-            "limit": args.limit,
-            "offset": args.offset,
-            "needs_me": "true" if args.needs_me else None,
-            "include_archived": "true" if args.include_archived else None,
-        }),
+        query(
+            FLOWS,
+            {
+                "status": args.status,
+                "limit": args.limit,
+                "offset": args.offset,
+                "needs_me": "true" if args.needs_me else None,
+                "include_archived": "true" if args.include_archived else None,
+            },
+        ),
     )
     detail = {
         "flows": flow_rows(payload),
@@ -1107,8 +1110,8 @@ def expiry_text(expires_at):
     if moment.tzinfo is None:
         # Every expiry ADP writes is UTC; reading a naive one as local time would
         # shift the comparison by the offset and could call a dead grant live.
-        moment = moment.replace(tzinfo=timezone.utc)
-    if moment <= datetime.now(tz=timezone.utc):
+        moment = moment.replace(tzinfo=timezone.utc)  # noqa: UP017 - installed CLI supports Python 3.9
+    if moment <= datetime.now(tz=timezone.utc):  # noqa: UP017 - installed CLI supports Python 3.9
         return f"{expires_at} — ALREADY EXPIRED: accepting this plan is refused. Request a new plan and accept that one."
     return expires_at
 
@@ -1805,6 +1808,9 @@ def start_flow(args, api):
             args.issue = int(state["requested_issue"])
         if args.product and args.product != (state.get("product_id") or None):
             raise CliError("Product selection is fixed when the session opens. Start a new session to change --product.", "product_changed", 1)
+        if args.project and args.project != state.get("project_id"):
+            raise CliError("Project selection is fixed when the session opens.", "project_changed", 1)
+        args.project = state.get("project_id") or None
         args.product = state.get("product_id") or None
         detail.update(session_id=session_id, repo=args.repo, issue=args.issue, product_id=args.product)
         progress(f"Resumed planning session {session_id}.")
@@ -1839,7 +1845,8 @@ def start_flow(args, api):
         if args.repo:
             opening += (
                 f"\n\nUse the issue in repository {args.repo} as planning context; verify each story's target separately."
-                if args.product and args.issue else f"\n\nThis should land in the repository {args.repo}."
+                if args.product and args.issue
+                else f"\n\nThis should land in the repository {args.repo}."
             )
         if args.issue:
             opening += f"\n\nStart from issue #{args.issue} in that repository."
@@ -1853,8 +1860,12 @@ def start_flow(args, api):
             "POST",
             INTAKE,
             {
-                "message": opening, "repository": args.repo, "issue": str(args.issue) if args.issue else None,
-                "product_id": args.product, "retry_token": request_id,
+                "message": opening,
+                "repository": args.repo,
+                "issue": str(args.issue) if args.issue else None,
+                "product_id": args.product,
+                **({"project_id": args.project} if args.project else {}),
+                "retry_token": request_id,
             },
         )
         session_id = started["session_id"]
@@ -2122,10 +2133,7 @@ def receipt_disposition_text(dropped, *, preview=False):
     timing = "WILL BE DROPPED ON ACCEPT" if preview else "DROPPED"
     lines = [f"WARNING: ACCEPTED RECEIPTS {timing} — re-apply these increases if needed:"]
     for receipt in dropped:
-        lines.append(
-            f"  {receipt['kind']} (decision {receipt['decision_id']}): "
-            f"{receipt['before']} -> {receipt['after']} — {receipt['reason']}"
-        )
+        lines.append(f"  {receipt['kind']} (decision {receipt['decision_id']}): {receipt['before']} -> {receipt['after']} — {receipt['reason']}")
     return "\n".join(lines)
 
 
@@ -2960,6 +2968,7 @@ def parser():
     )
     start.add_argument("--repo", metavar="OWNER/NAME", help="Repository containing --issue; story targets are verified separately for an epic")
     start.add_argument("--issue", type=int, metavar="NUMBER", help="Use an existing issue in that repository as context")
+    start.add_argument("--project", metavar="PROJECT_ID", help="Use this Project instead of the Product base")
     start.add_argument("--product", metavar="PRODUCT_ID", help="Select an accessible Product for this planning session")
     start.add_argument("--answer", help="Send an answer to a resumed planning session, including from a script")
     start.add_argument("--request-id", help="Stable idempotency token for retrying the same opening message or --answer")

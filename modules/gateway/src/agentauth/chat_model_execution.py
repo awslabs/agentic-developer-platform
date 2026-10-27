@@ -262,11 +262,21 @@ class ChatModelExecution:
         started = time.monotonic()
         try:
             context, target = await self.readiness(self.db, launch, model_id)
+            from src.products.work_scope import attach_session_run
+
+            context._project_attribution = await attach_session_run(
+                self.db,
+                tenant_id=launch.tenant_id,
+                user_id=launch.user_id,
+                session_id=launch.session_id,
+                run_id=crew_identity.run_id if crew_identity is not None else launch.run_id,
+            )
             if crew_identity is not None:
                 context._crew_root_human_id = crew_identity.root_human_id
                 context._crew_root_run_id = crew_identity.run_id
             binding = {"model_id": model_id, "transport": "anthropic_messages"}
             quote = await quote_request(json.dumps({"model": model_id, **provider_request}, separators=(",", ":")).encode(), "/v1/messages")
+            context._policy_quote = quote
             posture = await self.enforcement.prepare_enforcement_context(context, launch.run_id)
             if posture is not None and not posture.allowed:
                 raise ChatAuthorizationRefusedError("chat model budget unavailable")
@@ -288,7 +298,7 @@ class ChatModelExecution:
                 refusal = await self.enforcement._reserve_or_degrade(
                     accounting_id,
                     quote.total_usd,
-                    context._budget_admission_targets,
+                    [target for target in context._budget_admission_targets if target.entity_type != "project"],
                     strict=True,
                 )
                 if refusal is not None:

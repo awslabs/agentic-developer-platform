@@ -502,6 +502,7 @@ class LoopProposal(BaseModel):
     # The tenant the author believes this plan belongs to. Checked, not trusted.
     org_id: str = Field(min_length=1)
     product_id: str | None = Field(default=None, min_length=1, max_length=36)
+    project_id: str | None = Field(default=None, min_length=1, max_length=255)
     origin_ref: PlanningIssueReference | None = None
     tracker_refs: list[TrackerReference] | None = Field(default=None, max_length=32)
     # The spec revision this proposal was authored against (rule 5). Without it,
@@ -597,6 +598,8 @@ class LoopProposal(BaseModel):
         document = handler(self)
         if self.product_id is None:
             document.pop("product_id", None)
+        if self.project_id is None:
+            document.pop("project_id", None)
         if self.origin_ref is None:
             document.pop("origin_ref", None)
         if self.tracker_refs is None:
@@ -605,6 +608,8 @@ class LoopProposal(BaseModel):
 
     @model_validator(mode="after")
     def _tracker_addresses(self):
+        if self.project_id is not None and self.product_id is None:
+            raise ValueError("A Project selection requires its Product ID.")
         addresses = set()
         epic_addresses = {"/".join(node.address.split("/")[:2]) for node in self.nodes}
         for tracker in self.tracker_refs or []:

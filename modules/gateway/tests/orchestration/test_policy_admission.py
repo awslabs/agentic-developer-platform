@@ -121,12 +121,14 @@ async def healthy_policy_reservations(monkeypatch):
 
 
 @pytest.fixture
-async def engine():
+async def engine(request, tmp_path):
+    # Concurrent request tests need separate connections and transactions.
+    file_database = getattr(request, "param", "memory") == "file"
     eng = create_async_engine(
-        "sqlite+aiosqlite:///:memory:",
+        f"sqlite+aiosqlite:///{tmp_path / 'policy.db'}" if file_database else "sqlite+aiosqlite:///:memory:",
         echo=False,
-        poolclass=StaticPool,
         connect_args={"check_same_thread": False},
+        **({} if file_database else {"poolclass": StaticPool}),
     )
 
     @event.listens_for(eng.sync_engine, "connect")

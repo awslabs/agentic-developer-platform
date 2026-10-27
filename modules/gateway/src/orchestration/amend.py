@@ -624,6 +624,9 @@ async def amend_plan(
                 await session.delete(edge)
         await session.flush()
         flow.title = proposal.title
+        from src.products.work_scope import assign_flow_project
+
+        await assign_flow_project(session, flow=flow, product_id=proposal.product_id, project_id=proposal.project_id)
         flow.product_id = proposal.product_id
         flow.origin_ref = proposal.origin_ref.model_dump(mode="json") if proposal.origin_ref else None
         flow.tracker_refs = [ref.model_dump(mode="json") for ref in proposal.tracker_refs] if proposal.tracker_refs is not None else None

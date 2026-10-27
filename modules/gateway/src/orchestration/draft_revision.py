@@ -56,6 +56,7 @@ class BindDraftProductRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     product_id: str = Field(min_length=1, max_length=36)
+    project_id: str | None = Field(default=None, min_length=1, max_length=255)
     expected_plan_version: int = Field(ge=1)
     expected_plan_hash: str = Field(pattern=r"^[0-9a-f]{64}$")
     reason: str | None = Field(default=None, max_length=2000)
@@ -237,6 +238,9 @@ async def save_draft_revision(session: AsyncSession, flow_id: str, request: Save
         if effective.product_id is not None:
             await require_accessible_product(session, product_id=effective.product_id, decision=actor)
         summary = _summary(context, effective)
+        from src.products.work_scope import assign_flow_project
+
+        await assign_flow_project(session, flow=context.flow, product_id=effective.product_id, project_id=effective.project_id)
         context.flow.product_id = effective.product_id
         if replay or draft_hash(context.proposal) == digest:
             return {**summary, "plan_version": context.plan.version, "plan_hash": context.plan.plan_hash, "already_revised": True}
@@ -289,8 +293,8 @@ async def bind_draft_product(session: AsyncSession, flow_id: str, request: BindD
     """Change only the Product of a locked, unapproved draft; never accept it."""
     async with session.begin_nested():
         context = await _context(session, flow_id, actor, lock=True)
-        proposal = context.proposal.model_copy(update={"product_id": request.product_id})
-        revision = DraftRevisionRequest(proposal=proposal, **request.model_dump(exclude={"product_id"}))
+        proposal = context.proposal.model_copy(update={"product_id": request.product_id, "project_id": request.project_id})
+        revision = DraftRevisionRequest(proposal=proposal, **request.model_dump(exclude={"product_id", "project_id"}))
         effective = _replacement(context, revision, actor)
         return await save_draft_revision(
             session,
@@ -318,4 +322,11 @@ async def preview_product_binding(session: AsyncSession, flow_id: str, actor: Ap
         can_bind = True
     except DraftRevisionConflictError:
         can_bind = False
-    return {"required": required, "product_id": product_id, "can_bind_draft": can_bind, "ready": problem is None, "problem": problem}
+    return {
+        "required": required,
+        "product_id": product_id,
+        "project_id": (plan.plan_document or {}).get("project_id") if plan else None,
+        "can_bind_draft": can_bind,
+        "ready": problem is None,
+        "problem": problem,
+    }

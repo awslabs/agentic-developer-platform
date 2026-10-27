@@ -27,6 +27,11 @@ class UsageLog(Base, TenantMixin):
     bedrock_account_id: Mapped[str | None] = mapped_column(String(12))
     # Issue #1616: Per-run cost traceability
     agent_run_id: Mapped[str | None] = mapped_column(String(255), index=True)
+    # Captured from trusted execution scope before provider dispatch. Historical
+    # rows remain NULL; changing a registry relationship cannot relabel charges.
+    product_id: Mapped[str | None] = mapped_column(String(36), index=True)
+    project_id: Mapped[str | None] = mapped_column(String(255), index=True)
+    flow_id: Mapped[str | None] = mapped_column(String(36), index=True)
     chat_log_s3_key: Mapped[str | None] = mapped_column(String(1024))
     # Issue #4180: prompt-cache token accounting. Nullable on purpose —
     # NULL means "provider did not report this counter", 0 means "provider

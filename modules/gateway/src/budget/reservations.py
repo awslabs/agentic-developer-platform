@@ -119,6 +119,8 @@ local now = tonumber(ARGV[3])
 local pending_requests = {}
 local retained_targets = {}
 for i = 1, #KEYS do
+    -- A finalized Project request cannot acquire a second spending allowance.
+    if redis.call('EXISTS', KEYS[i] .. ':settled:' .. request_id) == 1 then return {-2, i} end
     -- An off-mode request has no upper bound. ON cannot count it as zero,
     -- even for a legacy run or organization budget without a strict anchor.
     local fields = redis.call('HKEYS', KEYS[i])
@@ -133,7 +135,7 @@ for i = 1, #KEYS do
         end
     end
     retained_targets[i] = retained
-    if ARGV[2 + (i * 4)] == '1' then
+    if ARGV[1 + (i * 5)] == '1' then
         -- The anchor marks an initialized meter; its deadline is bookkeeping,
         -- not an expiry (the hash TTL governs the meter's lifetime).
         local anchor = redis.call('HGET', KEYS[i], '__initialized__')
@@ -172,7 +174,7 @@ end
 local waiting_index = 0
 local waiting_total = 0
 for i = 1, #KEYS do
-    local headroom = tonumber(ARGV[i * 4])
+    local headroom = tonumber(ARGV[(i * 5) - 1])
     local in_flight, awaiting_usage, settled = 0, 0, 0
     local entries = redis.call('HGETALL', KEYS[i])
     for j = 1, #entries, 2 do
@@ -203,9 +205,9 @@ if waiting_index > 0 then return {0, waiting_index, 1, tostring(waiting_total)} 
 
 -- Pass 2: every budget had room, so commit to all of them.
 for i = 1, #KEYS do
-    local ttl = tonumber(ARGV[1 + (i * 4)])
-    local strict = ARGV[2 + (i * 4)] == '1'
-    local retain = ARGV[3 + (i * 4)] == '1'
+    local ttl = tonumber(ARGV[i * 5])
+    local strict = ARGV[1 + (i * 5)] == '1'
+    local retain = ARGV[2 + (i * 5)] == '1'
     local deadline = now + ttl
     -- Prune expired fields opportunistically so the hash cannot grow without
     -- bound under sustained traffic on a long period (e.g. monthly).
@@ -224,7 +226,7 @@ for i = 1, #KEYS do
     end
     redis.call('HSET', KEYS[i], request_id, amount .. ':' .. deadline)
     if strict then
-        redis.call('HSET', KEYS[i], 'pending:' .. request_id, '0:' .. (now + 3660))  -- PENDING_MARKER_SECONDS
+        redis.call('HSET', KEYS[i], 'pending:' .. request_id, '0:' .. (now + tonumber(ARGV[3 + (i * 5)])))
     end
     if retain then
         redis.call('HSET', KEYS[i], 'retained:' .. request_id, '0:' .. deadline)
@@ -329,6 +331,7 @@ class ReservationTarget:
     # ordinary partial-usage finalizer. A trusted complete settlement must own
     # their eventual reduction. The immutable marker is written by reserve Lua.
     retain_until_settlement: bool = False
+    pending_marker_seconds: int = PENDING_MARKER_SECONDS
 
     def key(self) -> str:
         """Redis key for this budget's in-flight reservations.
@@ -463,6 +466,7 @@ class ReservationStore:
             per_target_args.append(self._ttl_for(target))
             per_target_args.append("1" if target.require_initialization else "0")
             per_target_args.append("1" if target.retain_until_settlement else "0")
+            per_target_args.append(target.pending_marker_seconds)
 
         try:
             client = await self._get_client()
@@ -545,13 +549,18 @@ class ReservationStore:
         script = """
         local now = tonumber(ARGV[2])
         for i = 1, #KEYS do
-            local ttl = tonumber(ARGV[2 + i])
-            if redis.call('HEXISTS', KEYS[i], 'retained:' .. ARGV[1]) == 1 then return 0 end
+            local ttl = tonumber(ARGV[1 + 2 * i])
+            if redis.call('HEXISTS', KEYS[i], 'retained:' .. ARGV[1]) == 1
+                or redis.call('EXISTS', KEYS[i] .. ':settled:' .. ARGV[1]) == 1 then return 0 end
         end
         for i = 1, #KEYS do
-            local ttl = tonumber(ARGV[2 + i])
+            local ttl = tonumber(ARGV[1 + 2 * i])
             redis.call('HSET', KEYS[i], ARGV[1], '0:' .. (now + ttl))
             redis.call('HSET', KEYS[i], 'unbounded:' .. ARGV[1], '0:' .. now)
+            if ARGV[2 + 2 * i] == '1' then
+                redis.call('HSET', KEYS[i], 'retained:' .. ARGV[1], '0:' .. now)
+                redis.call('PERSIST', KEYS[i])
+            end
             local retained = false
             for _, field in ipairs(redis.call('HKEYS', KEYS[i])) do
                 if string.sub(field, 1, 9) == 'retained:' then retained = true end
@@ -563,7 +572,14 @@ class ReservationStore:
         try:
             client = await self._get_client()
             return bool(
-                await client.eval(script, len(targets), *[t.key() for t in targets], request_id, self._clock(), *[self._ttl_for(t) for t in targets])
+                await client.eval(
+                    script,
+                    len(targets),
+                    *[t.key() for t in targets],
+                    request_id,
+                    self._clock(),
+                    *[value for t in targets for value in (self._ttl_for(t), int(t.retain_until_settlement))],
+                )
             )
         except Exception:
             logger.warning("Budget observation unavailable while enforcement is off")
@@ -803,6 +819,57 @@ class ReservationStore:
             )
         except Exception as exc:
             logger.warning(f"Budget reservation reconcile failed (TTL will reap): {exc}")
+
+    async def initialize_project_meter(self, target: ReservationTarget, balance: Decimal) -> None:
+        if target.entity_type != "project" or not balance.is_finite() or balance < 0:
+            raise ValueError("Invalid Project opening balance")
+        await (await self._get_client()).eval(
+            """
+            if redis.call('HEXISTS', KEYS[1], '__initialized__') == 0 then
+                if redis.call('HLEN', KEYS[1]) > 0 then return redis.error_reply('Project meter lacks an anchor') end
+                redis.call('HSET', KEYS[1], '__initialized__', '0:1000000000000000',
+                           '__settled__', ARGV[1] .. ':1000000000000000')
+            end
+            redis.call('PERSIST', KEYS[1])
+            return 1
+        """,
+            1,
+            target.key(),
+            str(balance),
+        )
+
+    async def release_project_receipt(self, request_id: str, actual: Decimal, target: ReservationTarget) -> None:
+        """Called only after durable Project debit is verified by its owner."""
+        if (
+            target.entity_type != "project"
+            or not target.require_initialization
+            or not target.retain_until_settlement
+            or not actual.is_finite()
+            or actual < 0
+        ):
+            raise ValueError("A Project settlement target is required")
+        await (await self._get_client()).eval(
+            """
+            if redis.call('HEXISTS', KEYS[1], '__initialized__') == 0 then return 0 end
+            local proof = KEYS[1] .. ':settled:' .. ARGV[1]
+            local prior = redis.call('GET', proof)
+            if not prior and redis.call('HEXISTS', KEYS[1], 'retained:' .. ARGV[1]) == 0 then return 0 end
+            local delta = tonumber(ARGV[2]) - tonumber(prior or '0')
+            if delta < 0 then return redis.error_reply('Project settlement cannot decrease') end
+            local value = redis.call('HGET', KEYS[1], '__settled__') or '0:0'
+            local amount = tonumber(string.match(value, '^([^:]+):'))
+            redis.call('HSET', KEYS[1], '__settled__', tostring(amount + delta) .. ':1000000000000000')
+            redis.call('SET', proof, ARGV[2])
+            redis.call('HDEL', KEYS[1], ARGV[1], 'pending:' .. ARGV[1],
+                       'retained:' .. ARGV[1], 'bounded:' .. ARGV[1], 'unbounded:' .. ARGV[1])
+            redis.call('PERSIST', KEYS[1])
+            return 1
+        """,
+            1,
+            target.key(),
+            request_id,
+            str(actual),
+        )
 
     async def close(self) -> None:
         """Close the Redis client."""
