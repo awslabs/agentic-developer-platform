@@ -26,6 +26,7 @@ VARIABLES = {
     "runtime_role_name",
     "atlassian_mcp_identity_enabled",
     "private_edge_enabled",
+    "observation_runtime",
     "runtime_verifier_role_arn",
     "runtime_verifier_group",
     "source_kms_key_arn",
@@ -65,7 +66,8 @@ def configuration(value):
     variables = value["variables"]
     require(
         isinstance(variables, dict)
-        and VARIABLES - {"source_kms_key_arn", "atlassian_mcp_identity_enabled", "private_edge_enabled"}
+        and VARIABLES
+        - {"source_kms_key_arn", "atlassian_mcp_identity_enabled", "private_edge_enabled", "observation_runtime"}
         <= variables.keys()
         <= VARIABLES,
         "variables_invalid",
@@ -74,7 +76,7 @@ def configuration(value):
         all(
             isinstance(value, str)
             for name, value in variables.items()
-            if name not in {"atlassian_mcp_identity_enabled", "private_edge_enabled"}
+            if name not in {"atlassian_mcp_identity_enabled", "private_edge_enabled", "observation_runtime"}
         ),
         "variables_must_be_strings",
     )
@@ -82,10 +84,15 @@ def configuration(value):
         "source_kms_key_arn": "",
         "atlassian_mcp_identity_enabled": False,
         "private_edge_enabled": False,
+        "observation_runtime": None,
         **variables,
     }
     require(type(variables["atlassian_mcp_identity_enabled"]) is bool, "identity_activation_must_be_boolean")
     require(type(variables["private_edge_enabled"]) is bool, "private_edge_activation_must_be_boolean")
+    require(
+        variables["observation_runtime"] is None or isinstance(variables["observation_runtime"], dict),
+        "observation_runtime_invalid",
+    )
     account, region, environment = (variables[k] for k in ("aws_account_id", "aws_region", "environment"))
     require(
         re.fullmatch(r"[0-9]{12}", account)

@@ -1767,7 +1767,8 @@ print(json.dumps(v, separators=(",", ":")))')
       -e "s|__ADP_AGENTCORE_MEMORY_ID__|${ADP_AGENTCORE_MEMORY_ID}|g" \
       -e "s|__ADP_AGENTCORE_MEMORY_STRATEGY_ID__|${ADP_AGENTCORE_MEMORY_STRATEGY_ID}|g" \
       -e "s|__ADP_AGENTCORE_MEMORY_REGION__|${ADP_AGENTCORE_MEMORY_REGION}|g" \
-      k8s/configmap.yaml | kubectl apply -f -)
+      k8s/configmap.yaml |
+      python3 "${ROOT_DIR}/modules/gateway/scripts/tool-adapter-config.py" "$ENVIRONMENT" "$AWS_REGION" "$ACCOUNT_ID" | kubectl apply -f -)
   echo "$CONFIGMAP_APPLY_RESULT"
   # Render serviceaccount with the correct IRSA role ARN (Issue #1008)
   sed -e "s|__GATEWAY_IRSA_ROLE_ARN__|${GATEWAY_ROLE_ARN}|g" \

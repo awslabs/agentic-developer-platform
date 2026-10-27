@@ -21,3 +21,7 @@ output "private_edge" {
   description = "Private adapter ingress observation for the subsequent prepared-route release."
   value       = module.foundation.private_edge
 }
+
+output "observation_runtime" {
+  value = module.foundation.observation_runtime
+}

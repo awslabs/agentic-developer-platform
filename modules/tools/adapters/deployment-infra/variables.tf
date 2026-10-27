@@ -60,3 +60,29 @@ variable "runtime_verifier_group" {
   type        = string
   description = "Existing environment connection's EKS verifier group."
 }
+
+variable "observation_runtime" {
+  type = object({
+    vpc_id                  = string
+    subnet_ids              = set(string)
+    core_security_group_ids = set(string)
+    vpc_link_id             = string
+    adapter_alb_arn         = string
+    core_api_id             = string
+    core_api_stage          = string
+    core_role_arn           = string
+    assertion_key_arn       = string
+    registry_table          = string
+    tenant_id               = string
+    release = optional(object({
+      contract_version   = string
+      source_revision    = string
+      image_digest       = string
+      group              = string
+      group_generation   = number
+      backend_generation = number
+    }))
+  })
+  default     = null
+  description = "Confirmed runtime bindings; release stays null until a matching observation configuration and image have been independently verified."
+}

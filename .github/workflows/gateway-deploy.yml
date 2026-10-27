@@ -968,7 +968,8 @@ jobs:
               -e "s|__ADP_AGENTCORE_MEMORY_ID__|${ADP_AGENTCORE_MEMORY_ID}|g" \
               -e "s|__ADP_AGENTCORE_MEMORY_STRATEGY_ID__|${ADP_AGENTCORE_MEMORY_STRATEGY_ID}|g" \
               -e "s|__ADP_AGENTCORE_MEMORY_REGION__|${ADP_AGENTCORE_MEMORY_REGION}|g" \
-              modules/gateway/k8s/configmap.yaml | kubectl apply -f -
+              modules/gateway/k8s/configmap.yaml |
+            python3 modules/gateway/scripts/tool-adapter-config.py "$ENVIRONMENT" "$AWS_REGION" "$ACCOUNT_ID" | kubectl apply -f -
 
           # --- Create K8s Secret from Secrets Manager (Section 2) ---
           # Stable signing material is provisioned by the operator. A release

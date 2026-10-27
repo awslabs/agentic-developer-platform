@@ -62,7 +62,7 @@ def observation_settings():
         or parsed.password
         or parsed.query
         or parsed.fragment
-        or parsed.path != "/internal/v1/tool-adapters/observe"
+        or re.fullmatch(r"(?:/[A-Za-z0-9_-]+)?/internal/v1/tool-adapters/observe", parsed.path) is None
         or not re.fullmatch(r"arn:aws:kms:[a-z0-9-]+:[0-9]{12}:key/[0-9a-f-]+", key)
         or not re.fullmatch(r"arn:aws:iam::[0-9]{12}:role/[a-zA-Z0-9/_+=,.@-]+", role)
     ):

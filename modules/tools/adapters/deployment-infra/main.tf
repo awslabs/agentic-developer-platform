@@ -80,6 +80,7 @@ module "foundation" {
   runtime_role_name              = var.runtime_role_name
   atlassian_mcp_identity_enabled = var.atlassian_mcp_identity_enabled
   private_edge_enabled           = var.private_edge_enabled
+  observation_runtime            = var.observation_runtime
   runtime_verifier_group         = var.runtime_verifier_group
 
   depends_on = [data.aws_eks_cluster.target, data.aws_eks_access_entry.runtime_verifier]

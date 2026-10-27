@@ -74,6 +74,10 @@ case "$1 $2" in
   "ssm get-parameters") echo '{"Parameters":[],"InvalidParameters":[]}' ;;
   "ssm get-parameter")
     case "$*" in
+      *gateway/tool-adapter-config*)
+        echo "An error occurred (ParameterNotFound) when calling GetParameter" >&2
+        exit 254
+        ;;
       *gateway/native-credentials-config*)
         echo "An error occurred (${TEST_NATIVE_CONFIG_ERROR:-ParameterNotFound}) when calling GetParameter" >&2
         exit 254
@@ -267,6 +271,8 @@ def harness(tmp_path):
 
     native_config_helper = Path("modules/gateway/scripts/native-credential-config.py")
     _write_exec(root / native_config_helper, (_REPO_ROOT / native_config_helper).read_text())
+    adapter_config_helper = Path("modules/gateway/scripts/tool-adapter-config.py")
+    _write_exec(root / adapter_config_helper, (_REPO_ROOT / adapter_config_helper).read_text())
 
     # deploy-all invokes this validator with python3 before continuing the
     # gateway phase.  Keep the offline scope harness self-contained: the
@@ -405,6 +411,9 @@ print("STUB-REPLICA-SAFE-APPLY")
         stub_dir = root / real_dir.relative_to(_REPO_ROOT)
         stub_dir.mkdir(parents=True, exist_ok=True)
         for manifest in sorted(real_dir.glob("*.yaml")):
+            if manifest == _REPO_ROOT / "modules/gateway/k8s/configmap.yaml":
+                (stub_dir / manifest.name).write_text(manifest.read_text())
+                continue
             (stub_dir / manifest.name).write_text("apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: stub\n")
 
     assert_no_real_tooling(bin_dir)
