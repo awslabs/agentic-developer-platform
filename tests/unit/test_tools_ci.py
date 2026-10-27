@@ -31,6 +31,56 @@ def _selected(paths: list[str], changed_file: str) -> bool:
     return selected
 
 
+def test_adapter_handoff_publishers_receive_the_deployment_environment():
+    workflow = yaml.load(
+        (WORKFLOWS / "tools-platform-deploy.yml").read_text(),
+        Loader=yaml.BaseLoader,
+    )
+    job = workflow["jobs"]["adapter-handoff"]
+    publishers = [
+        step for step in job["steps"]
+        if "publish-deployment-evidence.py\" context " in step.get("run", "")
+    ]
+    # The signed context has a create-only object key for this workflow run.
+    assert len(publishers) == 1
+    for step in publishers:
+        environment = {
+            **workflow.get("env", {}),
+            **job.get("env", {}),
+            **step.get("env", {}),
+        }
+        assert environment["ENVIRONMENT"] == environment["ADP_TOOLS_ENVIRONMENT"]
+        assert environment["ACCOUNT_ID"] == environment["ADP_TOOLS_ACCOUNT_ID"]
+
+
+@pytest.mark.parametrize("changed", [False, True])
+def test_completed_handoff_checks_the_original_signed_context(tmp_path, changed):
+    workflow = yaml.load(
+        (WORKFLOWS / "tools-platform-deploy.yml").read_text(),
+        Loader=yaml.BaseLoader,
+    )
+    steps = workflow["jobs"]["adapter-handoff"]["steps"]
+    step = next(s for s in steps if s.get("name") ==
+                "Verify completed handoff context matches signed dispatch")
+    original = {"run_id": 42, "source_revision": "a" * 40}
+    before = tmp_path / "dispatch-context.json"
+    before.write_text(json.dumps(original))
+    after = tmp_path / "deployment-context.json"
+    after.write_text(json.dumps({**original, "run_id": 43} if changed else original, indent=2))
+    result = subprocess.run(
+        ["bash", "-euc", step["run"]], capture_output=True, text=True,
+        env={**os.environ, "ADP_TOOLS_ADAPTER_HANDOFF_CONTEXT": str(before),
+             "ADP_TOOLS_ADAPTER_RELEASE_DIR": str(tmp_path)},
+    )
+    assert result.returncode == (1 if changed else 0), result.stderr
+    if changed:
+        assert "differs from signed dispatch" in result.stderr
+    assert steps.index(step) < next(
+        i for i, item in enumerate(steps)
+        if item.get("name") == "Publish correlated generic handoff delivery evidence"
+    )
+
+
 @pytest.mark.parametrize(
     "changed_file",
     [
