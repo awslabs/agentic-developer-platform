@@ -27,6 +27,17 @@ TARGET = "kubernetes_config_map.worker_gateway[0]"
 KEY = "ADP_DOMAIN_OPERATION_BINDINGS"
 NAME = "adp-worker-authority-config"
 OVERRIDE_NAME = "zz_superplane_binding_maintenance_override.tf.json"
+MAINTENANCE_SOURCE_CHANGES = frozenset(
+    "modules/domain-apps/superplane/" + name
+    for name in (
+        "installation/runtime_maintenance.py",
+        "installation/shared_binding_maintenance.py",
+        "tests/installer_checks/test_runtime_maintenance.py",
+        "tests/installer_checks/test_shared_binding_maintenance.py",
+        "installation/RUNTIME-MAINTENANCE.md",
+        "infra/shared-operation-authority/BINDING-MAINTENANCE.md",
+    )
+)
 PRESERVATION = {
     "resource": {
         "aws_iam_policy": {
@@ -81,7 +92,10 @@ def check_plan(document, before, worker_digest):
     require(
         document.get("format_version")
         and document.get("errored") is not True
-        and document.get("complete") is not False
+        and (
+            document.get("complete") is not False
+            or (document.get("applyable") is True and document.get("errored") is False)
+        )
         and not document.get("deferred_changes"),
         "The native shared-owner plan is incomplete",
     )
@@ -152,6 +166,27 @@ def check_plan(document, before, worker_digest):
             "Plan exceeds the exact worker digest change",
         )
     require(target is not None, "Native plan omitted the existing binding")
+
+    # Targeting makes Terraform's whole-configuration complete flag false even
+    # for an applyable plan. In-graph resource checks must still have passed;
+    # checks outside the selected graph may remain unevaluated.
+    def configuration_address(address):
+        return re.sub(r'\[(?:\d+|"(?:[^"\\]|\\.)*")\]', "", address)
+
+    selected_resources = {configuration_address(address) for address in seen}
+    for check in document.get("checks", []):
+        address = check.get("address", {})
+        selected = (
+            address.get("kind") == "resource"
+            and configuration_address(address.get("to_display", ""))
+            in selected_resources
+        )
+        for result in (check, *check.get("instances", [])):
+            require(
+                result.get("status") == "pass"
+                or (not selected and result.get("status") == "unknown"),
+                "Native plan has a failed or unresolved selected check",
+            )
     require(
         all(
             "delete" not in r["change"]["actions"]
@@ -183,8 +218,11 @@ def preservation_sources():
 
 
 class Maintenance:
-    def __init__(self, env, lock, inputs, directory):
+    def __init__(
+        self, env, lock, inputs, directory, *, maintenance_source_revision=None
+    ):
         self.env, self.lock, self.inputs = env, lock, inputs
+        self.maintenance_source_revision = maintenance_source_revision
         self.directory, self.owner = directory, identity(env)
         self.namespace = inputs.get("gateway_namespace", "adp-gateway")
         require(
@@ -240,8 +278,11 @@ class Maintenance:
 
     def source(self):
         revision = self.run(["git", "rev-parse", "HEAD"]).strip()
+        runtime_revision = self.lock["source_revision"]
+        selected_revision = self.maintenance_source_revision or runtime_revision
         require(
-            revision == self.lock["source_revision"]
+            re.fullmatch(r"[a-f0-9]{40}", selected_revision)
+            and revision == selected_revision
             and not self.run(
                 ["git", "status", "--porcelain", "--untracked-files=normal"]
             ).strip(),
@@ -256,15 +297,48 @@ class Maintenance:
             ),
             "Untracked Terraform configuration could change maintenance behavior",
         )
-        merged = json.loads(
-            self.run(["gh", "api", f"repos/aws-e/adp/compare/{revision}...main"])
-        )
-        require(
-            merged.get("status") in {"ahead", "identical"}
-            and merged.get("merge_base_commit", {}).get("sha") == revision,
-            "Binding maintenance source must already belong to main",
-        )
-        return {"revision": revision, "preservation_sources": preservation_sources()}
+        changes = []
+        if self.maintenance_source_revision is not None:
+            require(
+                self.run(["git", "merge-base", runtime_revision, revision]).strip()
+                == runtime_revision,
+                "Maintenance source must descend from the original runtime source",
+            )
+            changes = self.run(
+                [
+                    "git",
+                    "diff",
+                    "--no-renames",
+                    "--name-only",
+                    runtime_revision,
+                    revision,
+                    "--",
+                ]
+            ).splitlines()
+            require(
+                set(changes) <= MAINTENANCE_SOURCE_CHANGES,
+                "Maintenance source changes runtime, Terraform or unrelated files",
+            )
+        for candidate in sorted({revision, runtime_revision}):
+            merged = json.loads(
+                self.run(["gh", "api", f"repos/aws-e/adp/compare/{candidate}...main"])
+            )
+            require(
+                merged.get("status") in {"ahead", "identical"}
+                and merged.get("merge_base_commit", {}).get("sha") == candidate,
+                "Binding maintenance source must already belong to main",
+            )
+        evidence = {
+            "revision": revision,
+            "preservation_sources": preservation_sources(),
+        }
+        if self.maintenance_source_revision is not None:
+            evidence.update(
+                runtime_revision=runtime_revision,
+                maintenance_source_revision=self.maintenance_source_revision,
+                maintenance_source_changes=changes,
+            )
+        return evidence
 
     def state(self):
         response = self.session.client("s3").get_object(
@@ -673,6 +747,10 @@ def main(argv=None):
     for name in ("plan", "apply", "observe"):
         mode.add_argument("--" + name, action="store_true")
     parser.add_argument("--approved-plan-sha256")
+    parser.add_argument(
+        "--maintenance-source-revision",
+        help="Exact merged tooling-only descendant; preserves original runtime release lock",
+    )
     args = parser.parse_args(argv)
     try:
         env, lock, inputs = (
@@ -684,7 +762,13 @@ def main(argv=None):
         os.umask(0o077)
         args.output.mkdir(parents=True, exist_ok=True, mode=0o700)
         with local_lock(args.output):
-            operation = Maintenance(env, lock, inputs, args.output.resolve())
+            operation = Maintenance(
+                env,
+                lock,
+                inputs,
+                args.output.resolve(),
+                maintenance_source_revision=args.maintenance_source_revision,
+            )
             receipt = (
                 operation.plan()
                 if args.plan
