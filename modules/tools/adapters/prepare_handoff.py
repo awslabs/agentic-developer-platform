@@ -470,6 +470,14 @@ class Preparer:
         )
         require(ingress["status"]["loadBalancer"]["ingress"] == [{"hostname": selectors["adapter_host"]}])
         self.verify_runtime(backend)
+        # Retain the first snapshot across retries and interrupted preparation.
+        # It is stored with the protected plan before any route/network change.
+        if "runtime_before" not in self.journal:
+            from catalogue_binding import snapshot
+
+            self.journal["runtime_before"] = snapshot(backend)
+            self.save()
+        selectors["runtime_before"] = self.journal["runtime_before"]
         self.network(inputs)
         self.permissions(inputs)
         targets = self.ensure_targets(inputs)

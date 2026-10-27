@@ -215,7 +215,7 @@ resource "aws_iam_role_policy" "observation_adapter" {
   role     = aws_iam_role.runtime.id
   policy = jsonencode({ Version = "2012-10-17", Statement = [
     { Effect = "Allow", Action = "kms:Verify", Resource = local.observation_assertion_keys[each.key] },
-    { Effect = "Allow", Action = "execute-api:Invoke", Resource = [for operation in ["authorize", "dispatch"] :
+    { Effect = "Allow", Action = "execute-api:Invoke", Resource = [for operation in ["authorize", "dispatch", "catalogue", "catalogue/legacy"] :
     "arn:aws:execute-api:${var.aws_region}:${var.aws_account_id}:${each.value.core_api_id}/${each.value.core_api_stage}/POST/internal/v1/tool-adapters/${operation}"] }
   ] })
 }

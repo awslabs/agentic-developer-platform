@@ -161,6 +161,14 @@ class Cloud:
         # deployment-owned connector configuration.
         self.runtime_release = {**copy.deepcopy(self.config["release"]), "group": "atlassian-foundation"}
         self.runtime_settings = runtime_configuration(self.runtime_release)
+        self.catalogue_maps = {name: {} for name in ("gateway", "facade")}
+        self.catalogue_deployments = {
+            name: {
+                "metadata": {"resourceVersion": "1"},
+                "spec": {"template": {"metadata": {}, "spec": {"containers": [{"name": name, "env": []}]}}},
+            }
+            for name in ("gateway", "facade")
+        }
 
     def clients(self, _):
         return self
@@ -332,7 +340,9 @@ class Cloud:
         self.stages[stageName]["deploymentId"] = patchOperations[0]["value"]
         self.record("select-baseline")
 
-    def kubectl(self, *args):
+    def kubectl(self, *args, mutation=False):
+        if args[1] in self.catalogue_maps:
+            return self.catalogue_kubectl(*args, mutation=mutation)
         kind = args[3]
         if kind == "ingress":
             return json.dumps({"status": {"loadBalancer": {"ingress": [{"hostname": self.balancers[1]["DNSName"]}]}}})
@@ -369,6 +379,32 @@ class Cloud:
                 },
             }
         )
+
+    def catalogue_kubectl(self, *args, mutation=False):
+        namespace, action, resource = args[1:4]
+        is_map = resource == "configmap/adp-tool-adapter-runtime"
+        document = (
+            {"metadata": {"resourceVersion": "1"}, "data": self.catalogue_maps[namespace]}
+            if is_map
+            else self.catalogue_deployments[namespace]
+        )
+        if action == "get":
+            return json.dumps(document)
+        assert action == "patch" and mutation
+        changes = json.loads(next(value.removeprefix("--patch=") for value in args if value.startswith("--patch=")))
+        for change in changes:
+            keys = change["path"].strip("/").split("/")
+            target = document
+            for key in keys[:-1]:
+                target = target[int(key)] if isinstance(target, list) else target[key]
+            if change["op"] == "test":
+                assert target[keys[-1]] == change["value"]
+            else:
+                assert change["op"] == "add"
+                target[keys[-1]] = change["value"]
+        if is_map:
+            self.catalogue_maps[namespace] = document["data"]
+        return ""
 
 
 @pytest.fixture
@@ -459,6 +495,8 @@ def outage_runtime(cloud, monkeypatch):
     core_settings = {}
 
     def kubectl(*args, mutation=False):
+        if args[1] in cloud.catalogue_maps and (args[3] == "configmap/adp-tool-adapter-runtime" or args[2] == "patch"):
+            return cloud.catalogue_kubectl(*args, mutation=mutation)
         if args[1] == "adapters":
             if args[2] == "get" and args[3].startswith("configmap"):
                 return json.dumps(
@@ -486,29 +524,16 @@ def outage_runtime(cloud, monkeypatch):
         if args[2:4] == ("set", "env"):
             assert mutation and core.state["status"] == "fenced"
             core_settings[args[1]] = dict(item.split("=", 1) for item in args if item.startswith("ADP_TOOL_ADAPTER_"))
+            current = cloud.catalogue_deployments[args[1]]["spec"]["template"]["spec"]["containers"][0]
+            current["env"] = [value for value in current["env"] if value["name"] not in core_settings[args[1]]]
+            current["env"].extend({"name": name, "value": value} for name, value in core_settings[args[1]].items())
             cloud.calls.append("configure-" + args[1] + ":" + core_settings[args[1]]["ADP_TOOL_ADAPTER_LEGACY_ENABLED"])
             return ""
         if args[2:4] == ("rollout", "status"):
             return ""
         assert args[2] == "get"
-        return json.dumps(
-            {
-                "spec": {
-                    "template": {
-                        "spec": {
-                            "containers": [
-                                {
-                                    "name": selected["container"],
-                                    "env": [
-                                        {"name": name, "value": value} for name, value in core_settings[args[1]].items()
-                                    ],
-                                }
-                            ]
-                        }
-                    }
-                }
-            }
-        )
+        assert selected["container"] == args[1]
+        return cloud.catalogue_kubectl(*args)
 
     def authorize(environment, **arguments):
         if "transition" in arguments:

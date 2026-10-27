@@ -61,6 +61,10 @@ def configuration():
             "adapter_host": "internal-adapter.elb.amazonaws.com",
             "legacy_host": "internal-gateway.elb.amazonaws.com",
             "adapter_namespace": "adapters",
+            "runtime_before": {
+                "maps": {name: {} for name in ("gateway", "facade")},
+                "workloads": {name: {"env": [], "envFrom": []} for name in ("gateway", "facade")},
+            },
             "workloads": {
                 name: {"namespace": name, "deployment": name, "container": name} for name in ("gateway", "facade")
             },
@@ -107,6 +111,9 @@ class Backend:
         return copy.deepcopy(expected)
 
     def verify_prepared(self, plan):
+        pass
+
+    def verify_configuration(self, release, *, active):
         pass
 
     def configure_release(self, release, *, configure_adapter=True):
