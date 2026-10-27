@@ -149,7 +149,10 @@ describe('ClaudeSetup', () => {
     const troubleshooting = within(getTroubleshootingCard());
 
     expect(troubleshooting.getByText('adp login')).toBeInTheDocument();
+    expect(troubleshooting.getByText('adp login --no-browser')).toBeInTheDocument();
+    expect(troubleshooting.getByText('adp admin login')).toBeInTheDocument();
     expect(troubleshooting.getByText('adp import')).toBeInTheDocument();
+    expect(getTroubleshootingCard().textContent).not.toContain('headless fallback');
   });
 
   it.each([

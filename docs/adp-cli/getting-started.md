@@ -4,22 +4,69 @@
 
 ## Prerequisites
 
-- macOS or Linux with Bash, `curl`, `jq` and Python 3.9 or newer.
+- macOS or Linux with Bash, `curl`, `jq` and Python 3.11 or newer (`python3`).
 - The URL of an existing ADP deployment and an account on it.
 - Codex or Claude Code installed and available on `PATH` to use that launcher.
 - AWS CLI v2 and an authorized AWS role session only when creating AWS roles
   directly. Ordinary ADP browser login and tool use do not require local AWS
   credentials.
 
-For example, if you manage the tools with npm:
+For npm installations, install **Node.js 22 or newer with npm** from the
+[official Node.js download page](https://nodejs.org/en/download). Current Claude
+Code requires Node.js 22 or newer; this runtime also supports Codex. Check your
+installation with `node --version` and `npm --version`.
+
+<details>
+<summary>Fresh Ubuntu 24.04 x86-64 workstation (EC2 or SSH)</summary>
+
+Install the system prerequisites and Node.js 22 from an official archive,
+checking its SHA-256 checksum before extraction. This recipe installs Node in
+your home directory and assumes Node is not already installed:
 
 ```bash
+sudo apt-get update
+sudo apt-get install -y bash curl jq python3 ca-certificates xz-utils
+(
+  set -eu
+  test "$(uname -m)" = x86_64
+  node_install_tmp=$(mktemp -d)
+  trap 'rm -rf "$node_install_tmp"' EXIT
+  cd "$node_install_tmp"
+  curl -fsSLo SHASUMS256.txt https://nodejs.org/dist/latest-v22.x/SHASUMS256.txt
+  node_archive=$(awk '$2 ~ /^node-v22\..*-linux-x64\.tar\.xz$/ {print $2}' SHASUMS256.txt)
+  test -n "$node_archive"
+  curl -fsSLO "https://nodejs.org/dist/latest-v22.x/$node_archive"
+  awk -v filename="$node_archive" '$2 == filename' SHASUMS256.txt | sha256sum -c -
+  mkdir -p "$HOME/.local/lib/node22" "$HOME/.local/bin"
+  tar -xJf "$node_archive" -C "$HOME/.local/lib/node22" --strip-components=1
+  ln -s ../lib/node22/bin/node "$HOME/.local/bin/node"
+  ln -s ../lib/node22/bin/npm "$HOME/.local/bin/npm"
+  ln -s ../lib/node22/bin/npx "$HOME/.local/bin/npx"
+)
+export PATH="$HOME/.local/bin:$PATH"
+node --version
+npm --version
+```
+
+Ubuntu's default `nodejs` package is too old for current Claude Code. Use the
+official download page for other operating systems or architectures.
+
+</details>
+
+Choose an npm installation directory owned by your user, then install the tool
+you intend to run:
+
+```bash
+npm config set prefix "$HOME/.local"
+export PATH="$HOME/.local/bin:$PATH"
 npm install -g @openai/codex
+# Or, for Claude Code:
 npm install -g @anthropic-ai/claude-code
 ```
 
-Use the Node.js version supported by your chosen tool. You only need the tool
-you intend to run.
+Keep `~/.local/bin` on your `PATH` in future sessions. If your shell does not
+load it automatically, add the export line to its startup file. You can install
+both tools; they share one ADP login.
 
 ## Install from your ADP deployment
 
@@ -30,11 +77,13 @@ deployment's sign-in page or administrator.
 curl -fsSL https://adp.example.com/api/cli/install.sh -o /tmp/adp-install.sh
 less /tmp/adp-install.sh
 sh /tmp/adp-install.sh --gateway-url https://adp.example.com/api
+export PATH="$HOME/.adp/bin:$HOME/.local/bin:$PATH"
+adp version
 ```
 
 The default installation directory is `~/.adp/bin`. The installer adds it to
-your shell configuration. Open a new terminal, or apply the printed `PATH`
-instruction, then run `adp version` and `adp help`.
+your Bash or Zsh configuration. The explicit `PATH` command makes it available
+immediately, including in SSH and SSM shells. Run `adp help` to see the commands.
 
 For a custom directory without editing your shell configuration:
 
@@ -48,16 +97,19 @@ Installation remembers the gateway URL. It does not authenticate you or install
 the ADP platform. Platform deployment has its own
 [deployment guide](../adp-platform-deployment/deploy-with-agent.md).
 
-## Sign in through the browser
+## Sign in with a GitHub account
+
+Use browser approval for accounts that sign in to the ADP dashboard through
+GitHub. Native platform administrators use [`adp admin login`](#sign-in-as-an-administrator).
 
 ```bash
 adp login
 adp status
 ```
 
-The CLI opens an approval page and displays a short code. Sign in to ADP in the
-browser and approve the matching request. GitHub sign-in can be used when the
-deployment's administrator has configured it.
+The CLI opens an approval page and displays a short code. Sign in with GitHub
+in the browser and approve the matching request. The deployment's administrator
+must have configured GitHub sign-in.
 
 On an EC2 instance, SSH session or machine without a browser:
 
@@ -65,8 +117,8 @@ On an EC2 instance, SSH session or machine without a browser:
 adp login --no-browser
 ```
 
-Open the printed approval URL on your own computer. You do not need to copy a
-password or token into the EC2 terminal for this flow.
+Open the printed approval URL on your own computer, sign in with GitHub and
+approve the matching code. No inbound EC2 port or token paste is needed.
 
 To explicitly configure a gateway on a single-deployment installation:
 
@@ -84,12 +136,18 @@ and password directly:
 
 ```bash
 adp admin login
+adp status
 adp admin setup --org example-org
 ```
 
-`admin login` checks that the account has platform-administrator privileges. It
+`admin login` authenticates through the ADP gateway without local AWS CLI or AWS
+credentials and checks that the account has platform-administrator privileges. It
 supports password-change and SMS/authenticator MFA challenges. If further
 enrollment is required, follow the browser action it reports and rerun login.
+
+Other native password-based accounts cannot use the GitHub browser-approval
+flow or `adp admin login`. Ask your administrator for a supported CLI sign-in
+method.
 
 `admin setup` checks Bedrock and GitHub configuration and offers to resume
 pending setup. ADP administrator privileges do not grant AWS role-creation or

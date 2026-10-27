@@ -19,10 +19,10 @@
  *    numbers its steps 1..N. Shared content is shared at the component level,
  *    so the tabs cannot drift apart.
  *
- * 3. **Sign-in is one browser approval — no credential ever passes through a
- *    human.** `adp login` opens the browser, the user clicks Approve, done. One
- *    login serves every tool, because they share one token store; the pasted-
- *    token panel remains only as a collapsed fallback for headless machines.
+ * 3. **Sign-in matches the account.** GitHub users approve `adp login` in a
+ *    browser (including on a separate computer for SSH). Native platform admins
+ *    use `adp admin login`. One login serves every tool; token import remains a
+ *    collapsed compatibility fallback when browser approval is unavailable.
  *
  * Invariants worth preserving on edit:
  * - The base URL is resolved at runtime from the real origin. Never a placeholder.
@@ -194,10 +194,75 @@ function AdpPrereqItems() {
   return (
     <>
       <li>
-        <code className={CODE}>curl</code>, <code className={CODE}>jq</code> and{' '}
-        <code className={CODE}>python3</code> on your PATH
+        Bash, <code className={CODE}>curl</code>, <code className={CODE}>jq</code> and{' '}
+        Python 3.11 or newer (<code className={CODE}>python3</code>) on your PATH
       </li>
       <li>Signed in to this dashboard — you already are, or you could not see this page</li>
+    </>
+  );
+}
+
+/** Fresh Ubuntu 24.04 x86-64 install, verified against the official Node 22 archive. */
+const UBUNTU_NODE_INSTALL = `sudo apt-get update
+sudo apt-get install -y bash curl jq python3 ca-certificates xz-utils
+(
+  set -eu
+  test "$(uname -m)" = x86_64
+  node_install_tmp=$(mktemp -d)
+  trap 'rm -rf "$node_install_tmp"' EXIT
+  cd "$node_install_tmp"
+  curl -fsSLo SHASUMS256.txt https://nodejs.org/dist/latest-v22.x/SHASUMS256.txt
+  node_archive=$(awk '$2 ~ /^node-v22\\..*-linux-x64\\.tar\\.xz$/ {print $2}' SHASUMS256.txt)
+  test -n "$node_archive"
+  curl -fsSLO "https://nodejs.org/dist/latest-v22.x/$node_archive"
+  awk -v filename="$node_archive" '$2 == filename' SHASUMS256.txt | sha256sum -c -
+  mkdir -p "$HOME/.local/lib/node22" "$HOME/.local/bin"
+  tar -xJf "$node_archive" -C "$HOME/.local/lib/node22" --strip-components=1
+  ln -s ../lib/node22/bin/node "$HOME/.local/bin/node"
+  ln -s ../lib/node22/bin/npm "$HOME/.local/bin/npm"
+  ln -s ../lib/node22/bin/npx "$HOME/.local/bin/npx"
+)
+export PATH="$HOME/.local/bin:$PATH"
+node --version
+npm --version`;
+
+function NpmToolPrerequisites({ tool, packageName }: { tool: string; packageName: string }) {
+  return (
+    <>
+      <ul className="list-disc space-y-1">
+        <AdpPrereqItems />
+        <li>
+          Install Node.js 22 or newer with npm from the{' '}
+          <a
+            href="https://nodejs.org/en/download"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-primary-600 dark:text-primary-400 underline"
+          >
+            official Node.js download page
+          </a>
+          . Check with <code className={CODE}>node --version</code> and{' '}
+          <code className={CODE}>npm --version</code>.
+        </li>
+      </ul>
+      <details className="mt-1">
+        <summary className={SUMMARY}>Fresh Ubuntu 24.04 x86-64 machine (EC2 or SSH)</summary>
+        <div className="mt-2 space-y-2">
+          <p>
+            Install the system prerequisites and a verified Node.js 22 archive in your home
+            directory. Use this when Node.js is not installed.
+          </p>
+          <CodeSnippet>{UBUNTU_NODE_INSTALL}</CodeSnippet>
+        </div>
+      </details>
+      <p>Install {tool} using a directory owned by your user:</p>
+      <CodeSnippet>{`npm config set prefix "$HOME/.local"
+export PATH="$HOME/.local/bin:$PATH"
+npm install -g ${packageName}`}</CodeSnippet>
+      <p className="text-gray-500 dark:text-gray-400">
+        Keep <code className={CODE}>~/.local/bin</code> on your PATH in future sessions. If your
+        shell does not load it automatically, add the export line to its startup file.
+      </p>
     </>
   );
 }
@@ -209,12 +274,13 @@ function InstallAdpStep({ baseUrl }: { baseUrl: string }) {
       <p>
         One line. It installs <code className={CODE}>adp</code> into{' '}
         <code className={CODE}>~/.adp/bin</code>, remembers this gateway's URL so nothing later needs
-        a flag, and adds itself to your PATH:
+        a flag, and updates your Bash or Zsh configuration:
       </p>
       <CodeSnippet>{buildAdpInstallCommand(baseUrl)}</CodeSnippet>
+      <p>Make the commands available in this terminal, including SSH and SSM sessions:</p>
+      <CodeSnippet>{'export PATH="$HOME/.adp/bin:$HOME/.local/bin:$PATH"\nadp version'}</CodeSnippet>
       <p className="text-gray-500 dark:text-gray-400">
-        Open a new terminal afterwards (or <code className={CODE}>source</code> your shell config) so
-        the PATH change takes effect. Later, <code className={CODE}>adp update</code> pulls a newer
+        Later, <code className={CODE}>adp update</code> pulls a newer
         version from this same gateway, and <code className={CODE}>adp update --rollback</code>{' '}
         undoes it.
       </p>
@@ -233,18 +299,34 @@ sh install.sh --gateway-url ${baseUrl}`}</CodeSnippet>
 
 /**
  * Step 3, shared by all tabs (rendered from this one component so the tabs
- * cannot drift). One browser approval, shared by every tool.
+ * cannot drift). Account-specific sign-in, shared by every tool.
  */
 function SignInStep() {
   return (
     <>
-      <p>Run this, then click Approve in the browser tab it opens:</p>
+      <p>
+        <strong>GitHub accounts:</strong> run this, then sign in with GitHub and click Approve in
+        the browser tab it opens:
+      </p>
       <CodeSnippet>{'adp login'}</CodeSnippet>
+      <p>
+        On an EC2 instance, SSH session or other headless machine, use this instead and open the
+        printed URL on your own computer:
+      </p>
+      <CodeSnippet>{'adp login --no-browser'}</CodeSnippet>
       <p className="text-gray-500 dark:text-gray-400">
-        The approval page shows the same short code as your terminal — confirm they match and
-        approve. Your machine receives a short-lived credential that refreshes itself in the
-        background; you never see or copy a token. Re-approving takes one click whenever it fully
-        expires (about a day of inactivity).
+        Confirm that the approval page and terminal show the same short code, then approve.
+        No inbound EC2 port or token paste is needed. Your machine receives a credential that
+        refreshes automatically; sign in again when the session expires.
+      </p>
+      <p>
+        <strong>Native platform administrators:</strong> if you sign in with a Cognito username
+        and password, enter them at this command's prompts:
+      </p>
+      <CodeSnippet>{'adp admin login'}</CodeSnippet>
+      <p className="text-gray-500 dark:text-gray-400">
+        This command requires platform-administrator privileges. Other password-based accounts
+        cannot use browser approval; ask your administrator for a supported CLI sign-in method.
       </p>
       <p>Confirm it worked:</p>
       <CodeSnippet>{'adp status'}</CodeSnippet>
@@ -255,26 +337,17 @@ function SignInStep() {
       </p>
       <details className="mt-1">
         <summary className={SUMMARY}>
-          On a headless machine (SSH, no browser)? Use a pasted token instead
+          Browser approval unavailable? Advanced token import fallback
         </summary>
         <div className="mt-2 space-y-2">
           <p>
-            Where no browser can open, seed the CLI from this browser session: run{' '}
+            For deployments without browser approval, seed the CLI from this browser session. This
+            compatibility flow requires AWS CLI. Run{' '}
             <code className={CODE}>adp import</code> and paste the revealed refresh token when
             prompted.
           </p>
           <ConnectCliPanel />
         </div>
-      </details>
-      <details className="mt-1">
-        <summary className={SUMMARY}>
-          Have a Cognito password? (accounts not created via GitHub sign-in)
-        </summary>
-        <p className="mt-2">
-          <code className={CODE}>adp login</code> uses browser approval. For the interactive password
-          flow, call the underlying helper directly:{' '}
-          <code className={CODE}>~/.adp/bin/bg-cognito-auth.sh login</code>
-        </p>
       </details>
     </>
   );
@@ -357,15 +430,7 @@ export function SetupInstructions() {
   const claudeCodeSteps: SetupStep[] = [
     {
       title: 'Prerequisites',
-      body: (
-        <ul className="list-disc space-y-1">
-          <li>
-            Claude Code installed (
-            <code className={CODE}>npm install -g @anthropic-ai/claude-code</code>)
-          </li>
-          <AdpPrereqItems />
-        </ul>
-      ),
+      body: <NpmToolPrerequisites tool="Claude Code" packageName="@anthropic-ai/claude-code" />,
     },
     {
       title: 'Install the adp CLI',
@@ -405,7 +470,7 @@ export function SetupInstructions() {
       title: 'Run Claude Code',
       body: (
         <>
-          <CodeSnippet>claude</CodeSnippet>
+          <CodeSnippet>adp claude</CodeSnippet>
           <p>
             Claude Code calls <code className={CODE}>adp token</code> automatically via{' '}
             <code className={CODE}>apiKeyHelper</code> and refreshes on its own — you should not need
@@ -434,15 +499,7 @@ export function SetupInstructions() {
   const codexSteps: SetupStep[] = [
     {
       title: 'Prerequisites',
-      body: (
-        <ul className="list-disc space-y-1">
-          <li>Codex CLI installed</li>
-          <li>
-            <code className={CODE}>python3</code> (stdlib only — macOS and Linux ship it)
-          </li>
-          <AdpPrereqItems />
-        </ul>
-      ),
+      body: <NpmToolPrerequisites tool="Codex" packageName="@openai/codex" />,
     },
     {
       title: 'Install the adp CLI',

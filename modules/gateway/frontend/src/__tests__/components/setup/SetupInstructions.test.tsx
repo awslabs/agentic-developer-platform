@@ -291,15 +291,57 @@ describe('SetupInstructions', () => {
     expect(document.body.textContent ?? '').toContain(loginCommand);
   });
 
-  it('keeps the paste-a-token panel only as the headless fallback', () => {
+  it.each(['Claude Code', 'Codex'])('uses browser approval over SSH on the %s tab', async (tab) => {
     render(<SetupInstructions />);
+    await userEvent.click(screen.getByRole('tab', { name: tab }));
+
+    const headlessCommand = screen.getByText('adp login --no-browser', { selector: 'pre' });
+    expect(headlessCommand.closest('details')).toBeNull();
+    expect(document.body.textContent ?? '').toContain('printed URL on your own computer');
+    expect(document.body.textContent ?? '').toContain('No inbound EC2 port or token paste is needed');
+
+    const fallback = screen.getByTestId('import-command').closest('details');
+    expect(fallback).not.toHaveAttribute('open');
+    expect(fallback?.querySelector('summary')?.textContent).toContain('Browser approval unavailable?');
+    expect(primarySnippets()).not.toContain('adp import');
+    expect(document.body.textContent ?? '').not.toContain('refresh-token-value');
+  });
+
+  it.each(['Claude Code', 'Codex'])('distinguishes GitHub and native admin sign-in on %s', async (tab) => {
+    render(<SetupInstructions />);
+    await userEvent.click(screen.getByRole('tab', { name: tab }));
     const text = document.body.textContent ?? '';
 
-    // Present (inside the collapsed headless-machine details)…
-    expect(text).toContain('headless machine');
-    expect(text).toContain('import');
-    // …and never as an unconditional numbered step.
-    expect(screen.queryByRole('heading', { name: /^Connect the CLI$/ })).not.toBeInTheDocument();
+    expect(text).toContain('GitHub accounts:');
+    expect(text).toContain('Native platform administrators:');
+    expect(primarySnippets()).toContain('adp admin login');
+    expect(text).toContain('requires platform-administrator privileges');
+    expect(text).toContain('Other password-based accounts cannot use browser approval');
+    expect(text).not.toContain('~/.adp/bin/bg-cognito-auth.sh login');
+  });
+
+  it.each([
+    ['Claude Code', '@anthropic-ai/claude-code'],
+    ['Codex', '@openai/codex'],
+  ])('prepares a fresh workstation before installing %s', async (tab, packageName) => {
+    render(<SetupInstructions />);
+    await userEvent.click(screen.getByRole('tab', { name: tab }));
+    const text = document.body.textContent ?? '';
+
+    expect(text).toContain('Python 3.11 or newer');
+    expect(text).toContain('Node.js 22 or newer with npm');
+    expect(screen.getByRole('link', { name: 'official Node.js download page' })).toHaveAttribute(
+      'href', 'https://nodejs.org/en/download'
+    );
+    expect(text).toContain('sudo apt-get install -y bash curl jq python3 ca-certificates xz-utils');
+    expect(text).toContain('https://nodejs.org/dist/latest-v22.x/SHASUMS256.txt');
+    expect(text).toContain('sha256sum -c -');
+    expect(text).not.toContain('apt-get install -y nodejs npm');
+    expect(text.indexOf('Node.js 22 or newer')).toBeLessThan(text.indexOf(`npm install -g ${packageName}`));
+    expect(primarySnippets()).toContain(
+      `npm config set prefix "$HOME/.local"\nexport PATH="$HOME/.local/bin:$PATH"\nnpm install -g ${packageName}`
+    );
+    expect(primarySnippets()).toContain('export PATH="$HOME/.adp/bin:$HOME/.local/bin:$PATH"\nadp version');
   });
 
   it('keeps each tab self-contained — no cross-tool prerequisites', async () => {
@@ -434,14 +476,16 @@ describe('SetupInstructions', () => {
     expect(text).toContain(`sh install.sh --gateway-url ${STUB_ORIGIN}/api`);
   });
 
-  it('does not require the aws CLI', async () => {
+  it('does not require the AWS CLI in the primary setup flow', async () => {
     // Gateway users hold no AWS credentials — gateway-routed refresh (#4846) is
     // what makes that true, and the old prerequisite list was simply wrong.
     render(<SetupInstructions />);
-    expect(document.body.textContent ?? '').not.toContain('aws');
-
-    await openCodexTab();
-    expect(document.body.textContent ?? '').not.toContain('aws');
+    for (const tab of ['Claude Code', 'Codex']) {
+      await userEvent.click(screen.getByRole('tab', { name: tab }));
+      const prerequisites = screen.getByRole('heading', { name: /Prerequisites/ }).parentElement;
+      expect(prerequisites?.querySelector('ul')?.textContent?.toLowerCase()).not.toContain('aws');
+      expect(primarySnippets()).not.toMatch(/\baws\b/i);
+    }
   });
 
   it('keeps the raw-script flow available per tab', async () => {
