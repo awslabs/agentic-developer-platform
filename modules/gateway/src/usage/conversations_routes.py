@@ -17,7 +17,7 @@ import boto3
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
-from sqlalchemy import String, func, literal, or_, select, tuple_
+from sqlalchemy import String, func, literal_column, or_, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.auth.dependencies import get_current_user
@@ -36,8 +36,13 @@ TURN_TEXT_CHARS = 20_000
 
 
 def conversation_key():
-    """The grouping key: the recorded id, else one bucket per day of untracked turns."""
-    return func.coalesce(UsageLog.conversation_id, literal(UNTRACKED_PREFIX) + func.cast(func.date(UsageLog.timestamp), String))
+    """The grouping key: the recorded id, else one bucket per day of untracked turns.
+
+    The prefix is an inline literal, not a bind parameter: Postgres compares a GROUP BY expression with the
+    SELECT expression textually, and two bound copies of the same string ($1 vs $4) do not match
+    ("must appear in the GROUP BY clause", dev 2026-10-27). Callers also reuse one instance per query.
+    """
+    return func.coalesce(UsageLog.conversation_id, literal_column(f"'{UNTRACKED_PREFIX}'") + func.cast(func.date(UsageLog.timestamp), String))
 
 
 async def owner_identities(db: AsyncSession, context: TokenContext) -> set[str]:
@@ -74,7 +79,8 @@ async def list_conversations(
     if not _valid_harness(harness) or origin not in (None, ORIGIN_DEV_BOX, ORIGIN_DIRECT):
         raise HTTPException(400, detail={"error": "invalid_filter"})
     identities = await owner_identities(db, context)
-    key = conversation_key().label("key")
+    key_expr = conversation_key()
+    key = key_expr.label("key")
     last = func.max(UsageLog.timestamp).label("last_activity_at")
     grouped = (
         select(
@@ -87,7 +93,7 @@ async def list_conversations(
             func.max(UsageLog.origin).label("origin"),
         )
         .where(*_owned(identities, context))
-        .group_by(UsageLog.harness, key)
+        .group_by(UsageLog.harness, key_expr)
         .order_by(last.desc())
         .limit(limit)
     )
@@ -103,17 +109,18 @@ async def list_conversations(
     if not rows:
         return JSONResponse({"conversations": [], "next_before": None}, headers=NO_CACHE)
     keys = [(row["harness"], row["key"]) for row in rows]
-    in_page = tuple_(UsageLog.harness, conversation_key()).in_(keys)
+    page_key = conversation_key()
+    in_page = tuple_(UsageLog.harness, page_key).in_(keys)
     models = (
         await db.execute(
-            select(UsageLog.harness, conversation_key().label("key"), UsageLog.model, func.count().label("n"))
+            select(UsageLog.harness, page_key.label("key"), UsageLog.model, func.count().label("n"))
             .where(*_owned(identities, context), in_page)
-            .group_by(UsageLog.harness, conversation_key(), UsageLog.model)
+            .group_by(UsageLog.harness, page_key, UsageLog.model)
         )
     ).all()
     titles = (
         await db.execute(
-            select(UsageLog.harness, conversation_key().label("key"), UsageLog.conversation_title, UsageLog.timestamp)
+            select(UsageLog.harness, page_key.label("key"), UsageLog.conversation_title, UsageLog.timestamp)
             .where(*_owned(identities, context), in_page, UsageLog.conversation_title.is_not(None))
             .order_by(UsageLog.timestamp.asc())
         )
