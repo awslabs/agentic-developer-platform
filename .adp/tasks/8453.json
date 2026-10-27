@@ -1,7 +1,7 @@
 {
   "version": 2,
   "issue": 8453,
-  "updated_at": "2026-10-27T18:01:10.544Z",
+  "updated_at": "2026-10-27T18:04:05.579Z",
   "node_address": "atlassian-adapters-8445-parallel/epic-8445/w09-release/handoff-publisher-repair-9118",
   "flow_id": "902b4409-f0a6-4b16-82ce-bd878cc45ad3",
   "plan": [
@@ -181,7 +181,7 @@
         "AC-01-c-wire"
       ],
       "files": [],
-      "note": "deployed-target: release owner in final combined campaign; independent deployed and provider observations outstanding.",
+      "note": "deployed-target: release owner in the final combined campaign; independent deployed and provider observations outstanding.",
       "planStep": {
         "id": "compatible",
         "title": "Deliver and verify one compatible release across all served components"
@@ -190,7 +190,7 @@
       "finished_at": null,
       "run_id": null,
       "attempt": 0,
-      "checkpoint_note": "deployed-target: release owner in final combined campaign; independent deployed and provider observations outstanding."
+      "checkpoint_note": "deployed-target: release owner in the final combined campaign; independent deployed and provider observations outstanding."
     },
     {
       "id": "AC-02-c1",
@@ -271,7 +271,7 @@
         "AC-02-c1"
       ],
       "files": [],
-      "note": "deployed-target: release owner in final combined campaign; protected execution and disposable fixtures required.",
+      "note": "deployed-target: release owner in the final combined campaign; protected execution and disposable fixtures required.",
       "planStep": {
         "id": "recovery",
         "title": "Recover or reverse interrupted releases without losing existing authority"
@@ -280,7 +280,7 @@
       "finished_at": null,
       "run_id": null,
       "attempt": 0,
-      "checkpoint_note": "deployed-target: release owner in final combined campaign; protected execution and disposable fixtures required."
+      "checkpoint_note": "deployed-target: release owner in the final combined campaign; protected execution and disposable fixtures required."
     },
     {
       "id": "AC-03-c1",
@@ -290,7 +290,7 @@
       "status": "done",
       "covers": [],
       "files": [],
-      "note": "Prior guidance retained; unchanged this turn.",
+      "note": "Prior guidance retained; unchanged in this run.",
       "planStep": {
         "id": "guidance",
         "title": "Give users and operators accurate, safe release instructions"
@@ -302,7 +302,7 @@
       "finished_at": "2026-10-25T12:41:04.281Z",
       "run_id": "orch:eb3cf7c8-e7be-5b9e-b979-a701d84c69bb",
       "attempt": 1,
-      "checkpoint_note": "Prior guidance retained; unchanged this turn."
+      "checkpoint_note": "Prior guidance retained; unchanged in this run."
     },
     {
       "id": "AC-03-t1",
@@ -355,7 +355,7 @@
       "status": "blocked",
       "covers": [],
       "files": [],
-      "note": "Protected writer/readback exist; PR #9118 repairs publication at c5f9b52 and is registered but not merged. Connector-execution integration and final acceptance remain unverified; #8449 is open.",
+      "note": "Protected writer/readback exist; publication repair is open in registered PR #9118. Connector-execution integration remains unverified; #8449 is open.",
       "planStep": {
         "id": "isolation",
         "title": "Hand off four connectors together while leaving core and unrelated tools available"
@@ -367,7 +367,7 @@
       "finished_at": null,
       "run_id": "orch:b6fb489d-1bf2-5c58-98cd-471f1c641b37",
       "attempt": 2,
-      "checkpoint_note": "Protected writer/readback exist; PR #9118 repairs publication at c5f9b52 and is registered but not merged. Connector-execution integration and final acceptance remain unverified; #8449 is open."
+      "checkpoint_note": "Protected writer/readback exist; publication repair is open in registered PR #9118. Connector-execution integration remains unverified; #8449 is open."
     },
     {
       "id": "AC-04-t1",
@@ -380,7 +380,7 @@
         "AC-04-c-wire"
       ],
       "files": [],
-      "note": "At PR #9118 head c5f9b52, 56 workflow-contract and 96 focused handoff/deployment fixture tests passed locally. Await PR checks and complete protected-handoff coverage; Docker image qualification remains skipped.",
+      "note": "At PR #9118 head e29cffb, 56 workflow-contract and 96 handoff/deployment fixtures passed locally. Fresh CI, complete integration and Docker image qualification remain outstanding.",
       "planStep": {
         "id": "isolation",
         "title": "Hand off four connectors together while leaving core and unrelated tools available"
@@ -389,7 +389,7 @@
       "finished_at": null,
       "run_id": null,
       "attempt": 0,
-      "checkpoint_note": "At PR #9118 head c5f9b52, 56 workflow-contract and 96 focused handoff/deployment fixture tests passed locally. Await PR checks and complete protected-handoff coverage; Docker image qualification remains skipped."
+      "checkpoint_note": "At PR #9118 head e29cffb, 56 workflow-contract and 96 handoff/deployment fixtures passed locally. Fresh CI, complete integration and Docker image qualification remain outstanding."
     },
     {
       "id": "AC-04-t2",
@@ -402,7 +402,7 @@
         "AC-04-c-wire"
       ],
       "files": [],
-      "note": "deployed-target: release owner in final combined campaign; target measurements unverified.",
+      "note": "deployed-target: release owner in the final combined campaign; target measurements unverified.",
       "planStep": {
         "id": "isolation",
         "title": "Hand off four connectors together while leaving core and unrelated tools available"
@@ -411,7 +411,7 @@
       "finished_at": null,
       "run_id": null,
       "attempt": 0,
-      "checkpoint_note": "deployed-target: release owner in final combined campaign; target measurements unverified."
+      "checkpoint_note": "deployed-target: release owner in the final combined campaign; target measurements unverified."
     },
     {
       "id": "SCN-02-c1",
@@ -488,7 +488,7 @@
         "SCN-03-c1"
       ],
       "files": [],
-      "note": "deployed-target: release owner and independent operator in final combined campaign; final pinned target required.",
+      "note": "deployed-target: release owner and independent operator in the final combined campaign; final pinned target required.",
       "planStep": {
         "id": "guidance",
         "title": "Give users and operators accurate, safe release instructions"
@@ -497,7 +497,7 @@
       "finished_at": null,
       "run_id": null,
       "attempt": 0,
-      "checkpoint_note": "deployed-target: release owner and independent operator in final combined campaign; final pinned target required."
+      "checkpoint_note": "deployed-target: release owner and independent operator in the final combined campaign; final pinned target required."
     },
     {
       "id": "SCN-04-c1",
@@ -552,7 +552,7 @@
         "SCN-04-c1"
       ],
       "files": [],
-      "note": "deployed-target: release owner in final combined campaign; protected target, manifests and cleanup required.",
+      "note": "deployed-target: release owner in the final combined campaign; protected target, manifests and cleanup required.",
       "planStep": {
         "id": "scenarios",
         "title": "Make release, recovery and rollback independently testable in the shared campaign"
@@ -561,7 +561,7 @@
       "finished_at": null,
       "run_id": null,
       "attempt": 0,
-      "checkpoint_note": "deployed-target: release owner in final combined campaign; protected target, manifests and cleanup required."
+      "checkpoint_note": "deployed-target: release owner in the final combined campaign; protected target, manifests and cleanup required."
     },
     {
       "id": "AC-01-t4",
@@ -573,7 +573,7 @@
         "AC-01-c1"
       ],
       "files": [],
-      "note": "Prior passing adapter-suite evidence retained; not rerun in this checkpoint.",
+      "note": "Prior passing adapter-suite evidence retained.",
       "planStep": {
         "id": "compatible",
         "title": "Deliver and verify one compatible release across all served components"
@@ -582,7 +582,7 @@
       "finished_at": "2026-10-25T12:10:34.185Z",
       "run_id": "orch:eb3cf7c8-e7be-5b9e-b979-a701d84c69bb",
       "attempt": 1,
-      "checkpoint_note": "Prior passing adapter-suite evidence retained; not rerun in this checkpoint."
+      "checkpoint_note": "Prior passing adapter-suite evidence retained."
     },
     {
       "id": "SCN-03-t2",
@@ -636,7 +636,7 @@
         "AC-04-c-wire"
       ],
       "files": [],
-      "note": "Prior fail-closed fixture evidence retained; production transition unverified.",
+      "note": "Prior fail-closed fixtures passed; production transition unverified.",
       "planStep": {
         "id": "isolation",
         "title": "Hand off four connectors together while leaving core and unrelated tools available"
@@ -645,7 +645,7 @@
       "finished_at": "2026-10-25T12:56:50.857Z",
       "run_id": "orch:eb3cf7c8-e7be-5b9e-b979-a701d84c69bb",
       "attempt": 1,
-      "checkpoint_note": "Prior fail-closed fixture evidence retained; production transition unverified."
+      "checkpoint_note": "Prior fail-closed fixtures passed; production transition unverified."
     }
   ]
 }
