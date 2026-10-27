@@ -3,8 +3,7 @@
  *
  * Verifies: GitLab link is feature-gated behind FEATURE_GITLAB_ENABLED
  * (fail-closed). When enabled, renders as a plain <a> tag (not NavLink),
- * with href="/gitlab/" (trailing slash — the CloudFront /gitlab/* behavior
- * does not match the bare /gitlab path).
+ * with href="/gitlab-launch" so the fallback resumes ADP authentication.
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -154,7 +153,7 @@ describe('Navigation', () => {
       expect(gitlabLink!.getAttribute('data-discover')).toBeNull();
     });
 
-    it('has href="/gitlab/" (trailing slash required by CloudFront /gitlab/* behavior)', () => {
+    it('uses the ADP login handoff path', () => {
       mockUseFeatures.mockReturnValue({
         chat: true,
         knowledge: true,
@@ -169,7 +168,7 @@ describe('Navigation', () => {
       renderNavigation();
 
       const gitlabLink = screen.getByText('GitLab').closest('a');
-      expect(gitlabLink).toHaveAttribute('href', '/gitlab/');
+      expect(gitlabLink).toHaveAttribute('href', '/gitlab-launch');
     });
 
     it('displays the fox emoji icon when enabled', () => {

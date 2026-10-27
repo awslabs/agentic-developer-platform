@@ -102,12 +102,13 @@ async def test_raw_dependency_proxy_and_lease_refuse_removed_member(db_session, 
 
 @pytest.mark.parametrize("credential_path", ["cognito", "legacy"])
 async def test_vault_and_sso_refuse_existing_and_refreshed_tokens_after_removal(db_session, seeded, monkeypatch, credential_path):
+    from types import SimpleNamespace
     from unittest.mock import Mock
 
     from fastapi import FastAPI
     from httpx import ASGITransport, AsyncClient
 
-    from src.auth import gitlab_sso, middleware, vault_routes
+    from src.auth import dependencies, gitlab_sso, middleware, vault_routes
     from src.shared.database import get_db
 
     context = TokenContext(
@@ -119,6 +120,12 @@ async def test_vault_and_sso_refuse_existing_and_refreshed_tokens_after_removal(
     legacy = validate if credential_path == "legacy" else AsyncMock(side_effect=AssertionError("Revoked Cognito identity must not fall back"))
     monkeypatch.setattr(service, "_validate_cognito_token", validate)
     monkeypatch.setattr(service.token_manager, "validate_token", legacy)
+    # Product and GitLab routes share Cognito auth. Exercise its real revocation
+    # guard alongside the vault's legacy/Cognito service paths.
+    monkeypatch.setattr(dependencies, "_get_cognito_validator", lambda: SimpleNamespace(validate_token=lambda _: object()))
+    monkeypatch.setattr(dependencies, "_cognito_claims_to_context", lambda _: context.model_copy())
+    original_guard = removal.require_not_revoked_context
+    monkeypatch.setattr(removal, "require_not_revoked_context", lambda ctx, db=None: original_guard(ctx, db or db_session))
     listings = AsyncMock(return_value=[])
     discovery = Mock(return_value=None)
     monkeypatch.setattr(vault_routes, "list_credentials", listings)
