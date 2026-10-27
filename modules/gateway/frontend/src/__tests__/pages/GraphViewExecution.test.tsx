@@ -1,4 +1,5 @@
 vi.mock('@/components/budget/BudgetEnforcementControl', () => ({ BudgetEnforcementControl: () => <div data-testid="budget-enforcement-control" /> }));
+vi.mock('@/services/flowBudget', () => ({ getFlowBudget: vi.fn(() => new Promise(() => {})), getNodeBudget: vi.fn() }));
 /**
  * Integration: the delivery ledger reaching the existing graph page — issue #5145.
  *

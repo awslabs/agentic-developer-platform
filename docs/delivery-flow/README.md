@@ -293,6 +293,32 @@ adp flow gate approve|reject GATE_ID --expect-plan-hash HASH
   guarded by `scripts/check-assistant-deploy-boundary.sh`; deployment-boundary
   approval and live-acceptance gates remain human decisions.
 
+### Budget visibility in the Delivery Flow UI
+
+Open a flow's **Overview** to see its effective flow budget, recorded model spend,
+outstanding reservations, remaining balance, per-run limit, concurrency and
+enforcement status. Approved budget amendments and tighter tenant run limits are
+included. Each story's expandable **Run budgets** table links to its recent agent
+runs and shows their individual spend, reservations and remaining balances.
+
+Recorded spend comes from the usage ledger. Reserved amounts are the live model
+request amounts that are not yet covered by recorded cost. Remaining subtracts
+the larger of the live meter and recorded spend plus reservations from the limit,
+with a minimum of zero. These figures cover model usage, excluding build and
+infrastructure costs. They do not include the next request's estimate or replace
+the engine's admission decision; other budget scopes can still limit a request.
+
+Missing or expired counters leave balances **Unavailable**, retaining any recorded
+spend. An unavailable budget read does not prevent the graph from loading. The
+Overview refreshes once a minute while visible; story balances load only when
+expanded, show up to 20 recently active runs, and use the current limits. A run
+appears after its first recorded model call.
+
+The read-only API endpoints are `GET /orchestration/flows/{flow_id}/budget` and
+`GET /orchestration/flows/{flow_id}/nodes/{node_id}/budget`. Both require the
+flow graph's tenant-scoped `USAGE_READ` permission. Reading them never resets,
+reconciles or changes budgets or execution.
+
 ## 7a. Thinking about evaluations
 
 An evaluation is how a wave *concludes*; without one the loop delivers work and never

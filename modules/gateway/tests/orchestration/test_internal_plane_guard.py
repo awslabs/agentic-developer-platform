@@ -547,6 +547,9 @@ class TestOrchestrationRouterIsOperatorPlane:
             # Read-only acknowledgment projection; no worker capability,
             # acceptance identity, ownership nonce or raw envelope is exposed.
             ("/orchestration/flows/{flow_id}/run-reports", "GET"): "Permission.USAGE_READ",
+            # Budget balances expose only effective limits and accounting totals.
+            ("/orchestration/flows/{flow_id}/budget", "GET"): "Permission.USAGE_READ",
+            ("/orchestration/flows/{flow_id}/nodes/{node_id}/budget", "GET"): "Permission.USAGE_READ",
             ("/orchestration/flows/{flow_id}/continuation/preview", "POST"): "Permission.PLAN_APPROVE",
             ("/orchestration/flows/{flow_id}/continuation/accept", "POST"): "Permission.PLAN_APPROVE",
             ("/orchestration/flows/{flow_id}/evaluation/preview", "POST"): "Permission.PLAN_APPROVE",

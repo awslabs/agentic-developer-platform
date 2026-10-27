@@ -1,5 +1,6 @@
 import { ExecutionWindowControl } from '@/components/orchestration/ExecutionWindowControl';
 import { BudgetEnforcementControl } from '@/components/budget/BudgetEnforcementControl';
+import { FlowBudgetSummary, StoryRunBudgets } from '@/components/orchestration/FlowBudgetSummary';
 import { FlowExecutionControl } from '@/components/orchestration/FlowExecutionControl';
 import { FlowArchiveControl } from '@/components/orchestration/FlowArchiveControl';
 import { openGates, shortTime } from '@/utils/openGates';
@@ -159,7 +160,7 @@ export function GraphView() {
   // exactly what it shows today: an absence panel here would claim "no execution
   // record" — which means the flow predates the ledger — about a flow whose record
   // simply has not arrived yet.
-  const renderExecution = executionView?.flow_id === flowId
+  const renderExecutionProgress = executionView?.flow_id === flowId
     ? (node: typeof activeNodes[number]) => {
         if (node.kind !== 'story') return null;
         const { execution, earlierCycles } = executionForNode(executionView, node.id);
@@ -181,6 +182,10 @@ export function GraphView() {
         );
       }
     : undefined;
+  const renderExecution = (node: typeof activeNodes[number]) => node.kind === 'story' ? <>
+    {renderExecutionProgress?.(node)}
+    <StoryRunBudgets key={`${flowId}:${node.id}`} flowId={flowId!} nodeId={node.id} active={activeTab === 'Overview' || activeTab === 'Evidence'} />
+  </> : null;
   const nodesWithEvidence = new Set(executionView?.flow_id === flowId ? executionView.executions.filter(execution => execution.actions.length > 0).map(execution => execution.node_id) : []);
   const evidenceNodes = activeNodes.filter(node => node.kind === 'eval' || node.kind === 'gate' || node.issue_url || node.bound_pull_request || nodesWithEvidence.has(node.id));
   const setAllExpanded = (expanded: boolean) => setExpandedWaves(Object.fromEntries(
@@ -266,6 +271,7 @@ export function GraphView() {
       </div>
       <section id="flow-panel-0" role="tabpanel" aria-labelledby="flow-tab-0" hidden={activeTab !== 'Overview'} className="space-y-4">
       {(activeTab === 'Overview' || visitedTabs[tabKey('Overview')]) && <>
+      <FlowBudgetSummary key={flowId} flowId={flowId!} active={activeTab === 'Overview'} />
       <details className="rounded border border-gray-200 p-3 dark:border-gray-700">
         <summary className="cursor-pointer text-sm">Plan structure, targets and permissions</summary>
         <div className="mt-3 space-y-3">

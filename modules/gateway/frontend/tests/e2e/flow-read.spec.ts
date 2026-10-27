@@ -66,6 +66,35 @@ async function meaningfulGraph(page: Page, coreResponse: Promise<unknown>, timeo
   }
 }
 
+for (const width of [1440, 390]) {
+  test(`flow budget and lazy run balances fit a ${width}px viewport`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await installAuthAndRoutes(page);
+    await page.route(`**/api/orchestration/flows/${flowId}/budget`, route => route.fulfill({ json: {
+      flow_id: flowId, observed_at: '2026-10-27T12:00:00Z', run_limit_usd: '100', concurrency: 5,
+      enforcement_enabled: true, accounting_incomplete: false,
+      balance: { limit_usd: '2000', spent_usd: '450.25', reserved_usd: '30.25', remaining_usd: '1519.50' },
+    } }));
+    let runReads = 0;
+    await page.route(`**/api/orchestration/flows/${flowId}/nodes/story-a/budget`, route => {
+      runReads++;
+      return route.fulfill({ json: { flow_id: flowId, node_id: 'story-a', observed_at: '2026-10-27T12:00:00Z',
+        enforcement_enabled: true, truncated: false, runs: [{ run_id: 'reviewer-one', persona: 'agent-codex-reviewer', last_call_at: '2026-10-27T12:00:00Z',
+          balance: { limit_usd: '100', spent_usd: '41.22', reserved_usd: '8.33', remaining_usd: '50.45' } }],
+      } });
+    });
+    await page.goto(`/flows/${flowId}`);
+    const summary = page.getByRole('region', { name: 'Delivery flow budget' });
+    for (const value of ['$2000.00', '$450.25', '$30.25', '$1519.50', '$100.00']) await expect(summary.getByText(value, { exact: true })).toBeVisible();
+    expect(runReads).toBe(0);
+    const story = page.getByTestId('node-story-a');
+    await story.getByText('Run budgets', { exact: true }).click();
+    await expect(story.getByRole('table', { name: 'Budget by agent run' }).getByText('$50.45')).toBeVisible();
+    expect(runReads).toBe(1);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
+  });
+}
+
 test('meaningful core graph renders before delayed execution enrichment', async ({ page }) => {
   await installAuthAndRoutes(page);
   const coreResponse = page.waitForResponse(response => new URL(response.url()).pathname.endsWith(`/orchestration/flows/${flowId}`)).then(response => response.json());

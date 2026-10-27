@@ -370,6 +370,7 @@ class ReservationOutcome:
 class ReservationSnapshot:
     total_usd: Decimal
     has_pending: bool
+    request_amounts: dict[str, Decimal] | None = None
 
 
 class ReservationStore:
@@ -568,7 +569,9 @@ class ReservationStore:
             logger.warning("Budget observation unavailable while enforcement is off")
             return False
 
-    async def snapshot(self, target: ReservationTarget, *, existing_scope: bool = False) -> ReservationSnapshot | None:
+    async def snapshot(
+        self, target: ReservationTarget, *, existing_scope: bool = False, include_requests: bool = False
+    ) -> ReservationSnapshot | None:
         """Read an accumulator without changing it; absence is never zero spend.
 
         Legacy run/chain scopes predate initialization anchors. An explicit
@@ -603,6 +606,7 @@ class ReservationStore:
             unsettled = {field.split(":", 1)[1] for field in entries if field.startswith(("pending:", "retained:"))}
             total = Decimal(0)
             pending = False
+            requests = {} if include_requests else None
             for field, value in entries.items():
                 if field == "__initialized__":
                     continue
@@ -619,7 +623,9 @@ class ReservationStore:
                     continue
                 total += cost
                 pending |= field.startswith("pending:")
-            return ReservationSnapshot(total, pending)
+                if requests is not None and not field.startswith(("pending:", "bounded:", "unbounded:", "retained:")):
+                    requests[field] = cost
+            return ReservationSnapshot(total, pending, requests)
         except Exception:
             logger.warning("Policy budget snapshot unavailable")
             return None
