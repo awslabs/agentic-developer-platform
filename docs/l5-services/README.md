@@ -20,12 +20,12 @@ in [modules/L5-services](../../modules/L5-services/README.md).
 - [DevOps Agent configuration manual](devopsagnent/configuration/README.md): AWS setup steps, existing CLI operations and the Product Profile configuration mapping.
 - [DevOps Agent implementation backlog](devopsagnent/backlog.md): common architecture, 19 stories, shared Security dependencies, delivery waves and advisory file groups.
 - [Transform, Well-Architected and FinOps expansion](capability-expansion.md): proposed service epics, shared architecture, Profile ownership and grouped delivery.
+- [Transform architecture and backlog](transform/README.md): bounded modernization, shared execution and seven native stories.
 - [Extracted POC evidence](poc-evidence.md): eight historical stories, run records, immutable report/helper sources and observed capability limits.
 
-Status: proposed for the repository's normal PR review. An issue reference to
-this document is not approval. The accepted revision must be recorded only after
-actual review evidence exists; Security acceptance does not complete other L5
-services in [the parent epic](https://github.com/aws-e/adp/issues/8150).
+Approval and delivery status are recorded per service. Design approval does not
+establish deployment or live acceptance; Security acceptance does not complete
+other L5 services in [the parent epic](https://github.com/aws-e/adp/issues/8150).
 
 Offline checks from the repository root (Python 3.12+, PyYAML and jsonschema):
 
