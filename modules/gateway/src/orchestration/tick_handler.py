@@ -595,9 +595,12 @@ async def _run_locked(factory) -> TickReport:
             # covers what surrounds it (the flow query, an unforeseen bug) so the
             # engine's durability never depends on a display feature being correct.
             try:
-                projection_report = await run_tracker_projection_pass(session)
                 async with session.begin_nested():
+                    projection_report = await run_tracker_projection_pass(session)
                     await stage_tracker_publications(session, projection_report)
+                    # A per-flow handler may have caught a SQL error. Detect it
+                    # before RELEASE so only projection work rolls back.
+                    await session.execute(select(1))
             except Exception:
                 logger.exception("orchestration tracker projection: pass failed; engine state and dispatch are unaffected")
                 projection_report = TrackerProjectionReport()

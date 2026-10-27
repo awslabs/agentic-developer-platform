@@ -175,7 +175,9 @@ async def start_connection(
             resourceOauth2ReturnUrl=plan["return_url"],
             customState=state,
         )
-        if response.get("sessionStatus") != "IN_PROGRESS" or not response.get("authorizationUrl") or not response.get("sessionUri"):
+        # AgentCore can omit the optional status when returning a new consent
+        # URL. The authorization URL and session URI are still both required.
+        if response.get("sessionStatus") not in {None, "IN_PROGRESS"} or not response.get("authorizationUrl") or not response.get("sessionUri"):
             raise ValueError("Identity session unavailable")
     except Exception:
         raise HTTPException(502, detail={"error": "identity_unavailable"}) from None

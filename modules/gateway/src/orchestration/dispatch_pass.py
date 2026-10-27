@@ -2134,6 +2134,7 @@ async def run_dispatch_pass(
             break
         node_id, org_id = node.id, node.org_id
         report.record(org_id, "nodes_examined")
+        pending_count = len(report.pending)
         try:
             async with session.begin_nested():
                 await _dispatch_one(session, node, config=cfg, report=report)
@@ -2142,22 +2143,34 @@ async def run_dispatch_pass(
             # non-success, keep going.
             logger.exception("orchestration dispatch: failed to dispatch node %s (org %s)", node_id, org_id)
             report.record(org_id, "errors")
-            await recover_session(session, node_id=node_id)
+            del report.pending[pending_count:]
+            if await recover_session(session, node_id=node_id):
+                # A full rollback also discarded earlier dispatch records. Their
+                # in-memory envelopes cannot survive it or reach the queue.
+                report.pending.clear()
+                return report
 
     from .protected_dispatch_recovery import recover_pending_protected
     from .report_dispatch import recover_pending_reports
 
-    try:
-        await recover_pending_protected(session, config=cfg, report=report)
-    except Exception:
-        logger.exception("orchestration dispatch: protected outbox could not be recovered")
-        report.errors += 1
-
-    try:
-        await recover_pending_reports(session, config=cfg, report=report)
-    except Exception:
-        logger.exception("orchestration dispatch: durable report outbox could not be recovered")
-        report.errors += 1
+    for recover, name in ((recover_pending_protected, "protected"), (recover_pending_reports, "durable report")):
+        pending_count = len(report.pending)
+        try:
+            # PostgreSQL marks the transaction aborted after a SQL error, even
+            # if a recovery helper catches it. Keep that failure inside a
+            # savepoint so COMMIT cannot silently roll back fresh dispatches.
+            async with session.begin_nested():
+                await recover(session, config=cfg, report=report)
+                # Raise inside the savepoint when a helper swallowed a SQL
+                # error; a failed RELEASE can no longer roll that savepoint back.
+                await session.execute(select(1))
+        except Exception:
+            del report.pending[pending_count:]
+            logger.exception("orchestration dispatch: %s outbox could not be recovered", name)
+            report.errors += 1
+            if await recover_session(session, node_id=f"{name} outbox"):
+                report.pending.clear()
+                return report
 
     return report
 

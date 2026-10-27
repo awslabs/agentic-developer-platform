@@ -124,8 +124,46 @@ async def test_atlassian_mcp_status_requires_current_human_and_never_changes_set
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "reply",
+    [
+        {},
+        {"authorizationUrl": "https://example.test/authorize"},
+        {"sessionUri": "opaque-session"},
+        {"sessionStatus": "FAILED", "authorizationUrl": "https://example.test/authorize", "sessionUri": "opaque-session"},
+        {"sessionStatus": "COMPLETED", "authorizationUrl": "https://example.test/authorize", "sessionUri": "opaque-session"},
+    ],
+)
+async def test_atlassian_mcp_start_refuses_incomplete_or_terminal_identity_session(api, session, monkeypatch, reply):
+    from src.shared.identity.oauth_setup import get_oauth_setup
+
+    client, app, identity = api
+    setup = MagicMock()
+    setup.settings.oauth_workload_name = "adp-tools-dev-oauth-user"
+    app.dependency_overrides[get_oauth_setup] = lambda: setup
+    monkeypatch.setattr(
+        atlassian_mcp_routes,
+        "_consent_plan",
+        AsyncMock(
+            return_value={
+                "return_url": "https://example.test/api/auth/connections/atlassian-mcp/return",
+                "metadata_sha256": "a" * 64,
+            }
+        ),
+    )
+    identity.get_resource_oauth2_token.return_value = reply
+    response = client.post("/auth/connections/atlassian-mcp/start", json={"capability_set": "reads"})
+    assert response.status_code == 502
+    assert response.json() == {"detail": {"error": "identity_unavailable"}}
+    assert (await session.scalars(select(OAuthConnectionAttempt))).all() == []
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("bootstrap", [False, True])
-async def test_atlassian_mcp_consent_is_isolated_from_legacy_and_requires_observation(api, session, monkeypatch, record_property, bootstrap):
+@pytest.mark.parametrize("identity_status", [None, "IN_PROGRESS"])
+async def test_atlassian_mcp_consent_is_isolated_from_legacy_and_requires_observation(
+    api, session, monkeypatch, record_property, bootstrap, identity_status
+):
     client, app, identity = api
     from src.shared.identity.oauth_setup import get_oauth_setup
 
@@ -147,7 +185,7 @@ async def test_atlassian_mcp_consent_is_isolated_from_legacy_and_requires_observ
     assert client.post("/auth/connections/oauth/return", json={"state": legacy["state"], "session_uri": legacy["session_uri"]}).status_code == 201
     identity.complete_resource_token_auth.reset_mock()
     identity.get_resource_oauth2_token.return_value = {
-        "sessionStatus": "IN_PROGRESS",
+        **({"sessionStatus": identity_status} if identity_status is not None else {}),
         "authorizationUrl": "https://example.test/authorize",
         "sessionUri": "opaque-session",
     }
