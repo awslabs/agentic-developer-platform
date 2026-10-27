@@ -13,7 +13,8 @@ from l5_services.models.receipt import RunReceipt
 from l5_services.models.run import Run
 
 
-async def admit_source_receipt(session, sessions, receipt, verify_target, publish, *, now=None):
+async def admit_source_receipt(session, sessions, receipt, verify_target, publish, *, now=None,
+                               budget_guard=None):
     receipt = await session.get(EventReceipt, (
         receipt.tenant_id, receipt.product_id, receipt.project_id, receipt.service_id,
         receipt.trigger_id, receipt.event_id,
@@ -53,18 +54,21 @@ async def admit_source_receipt(session, sessions, receipt, verify_target, publis
     selected = receipt.target or {}
     if (tuple(scope.get(field) for field in ("tenant_id", "product_id", "project_id"))
             != (receipt.tenant_id, receipt.product_id, receipt.project_id)
-            or verified.get("service_id") != "security" or verified.get("actor_type") != "service"
+            or verified.get("service_id") != receipt.service_id or verified.get("actor_type") != "service"
             or verified.get("configuration_id") != receipt.configuration_id
             or verified.get("configuration_revision") != receipt.configuration_revision
             or verified.get("event_id") != receipt.event_id
             or any(trigger.get(field) != selected.get(field) for field in (
-                "trigger_id", "kind", "enabled", "capability", "binding_id", "source_refs"
+                "trigger_id", "kind", "enabled", "capability", "binding_id",
+                *(("source_refs",) if receipt.service_id == "security" else ("resource_refs", "telemetry_refs")),
             ))):
         raise HTTPException(404, detail={"code": "not_found"})
     verified = deepcopy(verified)
-    verified["trigger"]["source_refs"] = receipt.run_input["sources"]
+    if receipt.service_id == "security":
+        verified["trigger"]["source_refs"] = receipt.run_input["sources"]
+    budget_kwargs = {"budget_guard": budget_guard} if receipt.service_id == "devops" else {}
     run = await submit_and_dispatch(session, sessions, source_client, publish, receipt.run_input,
-                                    verified, key, now=now)
+                                    verified, key, now=now, **budget_kwargs)
     receipt.run_id, receipt.state, receipt.reason = run.run_id, "admitted", None
     await session.commit()
     return run

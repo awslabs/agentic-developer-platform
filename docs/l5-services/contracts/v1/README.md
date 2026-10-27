@@ -19,6 +19,16 @@ binding mutations additionally need its ETag. Schema validation does not enforce
 conditional HTTP headers, row-level authorization, native ownership or semantic
 source immutability: host tests must exercise those checks independently.
 
+DevOps incident policy selects allowed severities and environment references and may
+exclude explicit maintenance windows. A verified event retains its source, severity
+and environment for a second authority check before admission. `paused` denies
+new work without changing previously accepted runs. An investigation's
+`limits.policy_ref` identifies the tenant's hard organization budget configuration
+by `record_id`; admission denies when that budget or its headroom is unavailable.
+The DevOps configuration authoring API still saves disabled drafts only until
+reviewed readiness is integrated by DA03; these fields alone do not activate
+native actions.
+
 Enabled triggers select `capability` and `binding_id` explicitly. Product-owned
 [pinned source content](peer-contracts.md#pinned-source-content) captures exact
 repository/document bytes and supplies hashed snapshot receipts. Setup workers

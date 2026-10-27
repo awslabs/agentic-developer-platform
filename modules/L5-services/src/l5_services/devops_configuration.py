@@ -96,7 +96,7 @@ def integration_readiness(settings: dict, observations: list[dict] | None = None
 DEVOPS_FIELDS = frozenset({
     "hosting_connection_ref", "region", "space_mode", "existing_space_id", "accounts", "integrations",
     "access_policy_ref", "authentication_mode", "permitted_native_actions", "knowledge_policy",
-    "trigger_policies", "prevention_enabled", "retention_days", "browser_launch_policy",
+    "trigger_policies", "incident_sources", "paused", "prevention_enabled", "retention_days", "browser_launch_policy",
 })
 REFERENCE_FIELDS = frozenset({
     "tenant_id", "project_id", "source_connection_id", "record_type", "record_id", "record_revision",

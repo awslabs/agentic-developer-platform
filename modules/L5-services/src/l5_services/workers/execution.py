@@ -83,6 +83,7 @@ class ExecutionService:
             from datetime import timedelta
 
             import httpx
+            from botocore.exceptions import HTTPClientError
 
             from l5_services.models.run import Run
             from l5_services.source_manifest import materialize_inputs
@@ -122,8 +123,16 @@ class ExecutionService:
                     return {"state": "outcome_unknown", "provider_state": run.provider_state}
                 if claim.kind == "execute":
                     await self._authorize(run, claim, "materialize")
-                    manifest, _ = await materialize_inputs(run, claim, self.source_client,
-                                                           archive_store=self.archive_store, now=now)
+                    if run.service_id == "devops":
+                        manifest = {"schema_version": "1.0", "scope": run.admission["scope"],
+                                    "run_id": run.run_id, "configuration_revision": run.configuration_revision,
+                                    "binding_generation": run.binding_generation,
+                                    "resource_refs": run.input["devops_input"]["resource_refs"],
+                                    "telemetry_refs": run.input["devops_input"]["telemetry_refs"],
+                                    "sources": [], "coverage_mode": "aws_only"}
+                    else:
+                        manifest, _ = await materialize_inputs(run, claim, self.source_client,
+                                                               archive_store=self.archive_store, now=now)
                     return {"state": "queued", "manifest": manifest,
                             "next_kind": "submit", "due_at": now}
                 if claim.kind in {"submit", "reconcile"}:
@@ -136,7 +145,7 @@ class ExecutionService:
                             outcome = await self.adapter.submit(run, run.manifest, attempt, provider_session)
                         else:
                             outcome = await self.adapter.reconcile_submit(run, attempt, provider_session)
-                    except (TimeoutError, ConnectionError, httpx.TransportError):
+                    except (TimeoutError, ConnectionError, httpx.TransportError, HTTPClientError):
                         outcome = None
                     if outcome is not None and outcome.classification == "accepted":
                         native = outcome.native_job_ref

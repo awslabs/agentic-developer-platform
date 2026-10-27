@@ -705,10 +705,71 @@
         }
       ]
     },
+    "DevopsMaintenanceWindow": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "starts_at": {
+          "$ref": "#/$defs/Instant"
+        },
+        "ends_at": {
+          "$ref": "#/$defs/Instant"
+        },
+        "environment_refs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RecordRef"
+          },
+          "maxItems": 100,
+          "minItems": 1
+        }
+      },
+      "required": [
+        "starts_at",
+        "ends_at",
+        "environment_refs"
+      ]
+    },
+    "DevopsIncidentSource": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "source_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "secret_ref": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048
+        },
+        "source_ref": {
+          "$ref": "#/$defs/RecordRef"
+        },
+        "environment_ref": {
+          "$ref": "#/$defs/RecordRef"
+        },
+        "trigger_id": {
+          "$ref": "#/$defs/Id"
+        }
+      },
+      "required": [
+        "source_id",
+        "secret_ref",
+        "source_ref",
+        "environment_ref",
+        "trigger_id"
+      ]
+    },
     "DevopsTriggerPolicy": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "trigger_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "binding_id": {
+          "$ref": "#/$defs/Id"
+        },
         "capability": {
           "$ref": "#/$defs/DevopsCapability"
         },
@@ -723,10 +784,52 @@
         "enabled": {
           "type": "boolean"
         },
+        "paused": {
+          "type": "boolean"
+        },
         "source_refs": {
           "type": "array",
           "items": {
             "$ref": "#/$defs/RecordRef"
+          },
+          "maxItems": 100
+        },
+        "resource_refs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RecordRef"
+          },
+          "maxItems": 100
+        },
+        "telemetry_refs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RecordRef"
+          },
+          "maxItems": 100
+        },
+        "severities": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 32
+          },
+          "maxItems": 20,
+          "minItems": 1
+        },
+        "environment_refs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RecordRef"
+          },
+          "maxItems": 100,
+          "minItems": 1
+        },
+        "maintenance_windows": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DevopsMaintenanceWindow"
           },
           "maxItems": 100
         }
@@ -734,8 +837,28 @@
       "required": [
         "capability",
         "kind",
-        "enabled",
-        "source_refs"
+        "enabled"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "native_event"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "trigger_id",
+              "binding_id",
+              "resource_refs",
+              "telemetry_refs",
+              "severities",
+              "environment_refs"
+            ]
+          }
+        }
       ]
     },
     "DevopsKnowledgePolicy": {
@@ -833,6 +956,16 @@
             "$ref": "#/$defs/DevopsTriggerPolicy"
           },
           "maxItems": 20
+        },
+        "incident_sources": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DevopsIncidentSource"
+          },
+          "maxItems": 100
+        },
+        "paused": {
+          "type": "boolean"
         },
         "prevention_enabled": {
           "type": "boolean"
@@ -2290,6 +2423,12 @@
             "maxLength": 1024
           },
           "maxItems": 100
+        },
+        "native_space_ref": {
+          "$ref": "#/$defs/RecordRef"
+        },
+        "provider_identity": {
+          "$ref": "#/$defs/ProviderIdentity"
         },
         "monitoring_policy": {
           "$ref": "#/$defs/EffectiveMonitoringPolicy"
