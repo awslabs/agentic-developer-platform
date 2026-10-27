@@ -255,7 +255,8 @@ async def test_retired_fixture_is_absent_by_id_list_and_original_create_replay(
     manifest = await fixture(db_session)
     db_session.add(User(id=ACTOR, org_id=TENANT, team_id=valid_token_context.team_id, email="owner@example.test", user_kind="human"))
     await db_session.commit()
-    app.dependency_overrides[get_current_user] = lambda: valid_token_context.model_copy(update={"org_id": TENANT, "user_id": ACTOR})
+    # Legacy teamless fixtures are readable through the verified-admin dependency context.
+    app.dependency_overrides[get_current_user] = lambda: valid_token_context.model_copy(update={"org_id": TENANT, "user_id": ACTOR, "is_admin": True})
     assert (await test_client.get(f"/v1/products/{PRODUCT}/projects/{PROJECT}")).status_code == 200
     await retire_run_product(db_session, manifest)
     await db_session.commit()
@@ -274,7 +275,8 @@ async def test_real_api_archive_restore_then_retirement_keeps_audit(test_client,
     manifest = await fixture(db_session)
     db_session.add(User(id=ACTOR, org_id=TENANT, team_id=valid_token_context.team_id, email="owner@example.test", user_kind="human"))
     await db_session.commit()
-    app.dependency_overrides[get_current_user] = lambda: valid_token_context.model_copy(update={"org_id": TENANT, "user_id": ACTOR})
+    # Legacy teamless fixtures are readable through the verified-admin dependency context.
+    app.dependency_overrides[get_current_user] = lambda: valid_token_context.model_copy(update={"org_id": TENANT, "user_id": ACTOR, "is_admin": True})
     path = f"/v1/products/{PRODUCT}/projects/{PROJECT}"
     edit = await test_client.patch(
         path,
@@ -314,7 +316,8 @@ async def test_interrupted_after_real_archive_retires_only_the_owned_fixture(tes
     manifest = await fixture(db_session)
     db_session.add(User(id=ACTOR, org_id=TENANT, team_id=valid_token_context.team_id, email="owner@example.test", user_kind="human"))
     await db_session.commit()
-    app.dependency_overrides[get_current_user] = lambda: valid_token_context.model_copy(update={"org_id": TENANT, "user_id": ACTOR})
+    # Legacy teamless fixtures are readable through the verified-admin dependency context.
+    app.dependency_overrides[get_current_user] = lambda: valid_token_context.model_copy(update={"org_id": TENANT, "user_id": ACTOR, "is_admin": True})
     path = f"/v1/products/{PRODUCT}/projects/{PROJECT}"
     archived = await test_client.post(
         f"{path}/lifecycle",

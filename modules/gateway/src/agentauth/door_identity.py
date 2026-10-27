@@ -35,6 +35,8 @@ def sign_door_identity(*, principal: str, tenant_id: str, identity: dict[str, st
     }
     if "x-asset-owner-id" in identity:
         payload["asset_owner_id"] = identity["x-asset-owner-id"]
+    if identity.get("x-product-id"):
+        payload["product_id"] = identity["x-product-id"]
     encoded = base64.urlsafe_b64encode(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()).rstrip(b"=")
     signed = b"adpd1." + encoded
     signature = base64.urlsafe_b64encode(_signing_key(source).sign(signed)).rstrip(b"=")

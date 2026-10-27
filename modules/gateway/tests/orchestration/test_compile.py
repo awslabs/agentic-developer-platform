@@ -53,7 +53,7 @@ from src.products.models import Product
 from src.shared.models.base import Base
 from src.shared.models.organization import User
 from tests.orchestration.legacy_plan import persist_legacy_plan
-from tests.orchestration.product_fixture import seed_product
+from tests.orchestration.product_fixture import seed_product, seed_product_membership
 
 ORG_A = "org-alpha"
 ORG_B = "org-beta"
@@ -157,8 +157,10 @@ async def test_product_and_same_number_in_distinct_repositories_persist(session,
 
     monkeypatch.setattr(repository_binding, "resolve_story_repository", verified)
     await session.merge(User(id=approval.actor_id, org_id=ORG_A, team_id="team", email="owner@example.test"))
+    await seed_product_membership(session, org_id=ORG_A, user_id=approval.actor_id)
     session.add(
         Product(
+            team_id=f"product-team-{ORG_A}",
             id="product-1",
             tenant_id=ORG_A,
             name="Demo",

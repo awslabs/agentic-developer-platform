@@ -67,7 +67,7 @@ from src.shared.models.base import Base
 from src.shared.models.organization import User
 from src.shared.models.usage import UsageLog
 from tests.orchestration.legacy_plan import persist_legacy_plan
-from tests.orchestration.product_fixture import seed_product
+from tests.orchestration.product_fixture import seed_product, seed_product_membership
 
 ORG_A = "org-alpha"
 ORG_B = "org-beta"
@@ -164,8 +164,10 @@ async def compile_product_flow(session, approval, amender):
     owner = amender.actor_id
     session.add(User(id=owner, org_id=ORG_A, team_id="team", email="owner@example.test"))
     for product_id in ("product-a", "product-b"):
+        await seed_product_membership(session, org_id=ORG_A, user_id=owner)
         session.add(
             Product(
+                team_id=f"product-team-{ORG_A}",
                 id=product_id,
                 tenant_id=ORG_A,
                 name=product_id,

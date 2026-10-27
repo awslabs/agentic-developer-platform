@@ -654,6 +654,8 @@ export interface KnowledgeAsset {
   tenantId: string | null;
   ownerSub: string | null;
   projectId: string | null;
+  productId: string | null;
+  canManage: boolean;
   status: AssetStatus;
   lastError: string | null;
   retryCount: number;
@@ -692,7 +694,8 @@ export interface AssetCreateRequest {
   display_name?: string;
   tags?: Record<string, unknown>;
   metadata?: Record<string, unknown>;
-  scope: 'personal' | 'tenant';
+  scope: 'personal' | 'tenant' | 'product';
+  product_id?: string;
 }
 
 /** A GitHub repo from the picker API. */
@@ -760,7 +763,8 @@ export interface BulkCommitItem {
 /** Request body for POST /api/agent-context/assets/bulk/commit. */
 export interface BulkCommitRequest {
   items: BulkCommitItem[];
-  scope: 'personal' | 'tenant';
+  scope: 'personal' | 'tenant' | 'product';
+  product_id?: string;
 }
 
 /** Response from POST /api/agent-context/assets/bulk/commit. */

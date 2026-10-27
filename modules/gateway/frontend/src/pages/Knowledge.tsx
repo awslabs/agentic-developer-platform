@@ -6,14 +6,14 @@ import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
-import { Tabs, TabsList, Tab, TabPanel } from '@/components/ui/Tabs';
+import { Input } from '@/components/ui/Input';
+import { useAuth } from '@/hooks/useAuth';
 import { AddAssetDialog } from '@/components/knowledge/AddAssetDialog';
-import { BulkUploadDialog } from '@/components/knowledge/BulkUploadDialog';
 import { AssetStatusChips } from '@/components/knowledge/AssetStatusChips';
 import { AssetTypeIcon } from '@/components/knowledge/AssetTypeIcon';
 import { listAssets, getAssetDetail, deleteAsset, reindexAsset } from '@/services/knowledge';
 import { useToast } from '@/contexts/ToastContext';
-import type { KnowledgeAsset, AssetQuotaInfo } from '@/types';
+import type { KnowledgeAsset } from '@/types';
 
 // ---------------------------------------------------------------------------
 // Status chip variant mapping
@@ -47,7 +47,13 @@ function formatDate(dateStr: string | null): string {
 // Main page component
 // ---------------------------------------------------------------------------
 
-export default function Knowledge() {
+export default function Knowledge({ productId }: { productId?: string }) {
+  const { user } = useAuth();
+  return <KnowledgeContent key={`${user?.orgId}:${user?.id}:${productId ?? 'personal'}`} productId={productId} />;
+}
+
+function KnowledgeContent({ productId }: { productId?: string }) {
+  const scope = productId ? 'product' : 'personal';
   const toast = useToast();
   const toastRef = useRef(toast);
   toastRef.current = toast;
@@ -58,46 +64,63 @@ export default function Knowledge() {
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [hasMore, setHasMore] = useState(false);
-  const [quota, setQuota] = useState<AssetQuotaInfo | null>(null);
-
-  // Scope filter (tab)
-  const [scopeFilter, setScopeFilter] = useState<string | undefined>(undefined);
+  const [search, setSearch] = useState('');
+  const [query, setQuery] = useState('');
+  const [listError, setListError] = useState('');
+  const request = useRef(0);
+  const active = useRef(true);
+  useEffect(() => {
+    active.current = true;
+    return () => { active.current = false; request.current += 1; };
+  }, []);
+  useEffect(() => {
+    const timer = setTimeout(() => setQuery(search.trim()), 250);
+    return () => clearTimeout(timer);
+  }, [search]);
 
   // Selected asset for detail
   const [selectedAssetId, setSelectedAssetId] = useState<string | null>(null);
+  const selectedId = useRef(selectedAssetId);
+  selectedId.current = selectedAssetId;
   const [selectedAsset, setSelectedAsset] = useState<KnowledgeAsset | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailAttempt, setDetailAttempt] = useState(0);
   const detailHeadingRef = useRef<HTMLHeadingElement>(null);
   const selectedButtonRef = useRef<HTMLButtonElement | null>(null);
+  const restoreListFocus = useRef(false);
 
   // Add dialog
   const [showAddDialog, setShowAddDialog] = useState(false);
-  const [showBulkUpload, setShowBulkUpload] = useState(false);
 
-  // Load assets
-  const loadAssets = useCallback(async () => {
+  // Ignore responses for a previous search or a collection that was left.
+  const loadAssets = useCallback(async (nextPage = 1) => {
+    const attempt = ++request.current;
     setIsLoading(true);
+    setListError('');
     try {
-      const response = await listAssets({
-        scope: scopeFilter,
-        page,
-        pageSize: 20,
-      });
-      setAssets(response.items);
+      const response = await listAssets({ scope, productId, search: query || undefined, page: nextPage, pageSize: 20 });
+      if (!active.current || attempt !== request.current) return;
+      setAssets((previous) => nextPage === 1 ? response.items : [...previous, ...response.items.filter(item => !previous.some(existing => existing.id === item.id))]);
+      setPage(nextPage);
       setTotal(response.total);
       setHasMore(response.hasMore);
-      setQuota(response.quota);
     } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : 'Failed to load assets';
+      if (!active.current || attempt !== request.current) return;
+      const message = err instanceof Error ? err.message : 'Could not load information.';
+      setListError(message);
+      setAssets([]);
+      setTotal(0);
+      setHasMore(false);
+      setSelectedAssetId(null);
       toastRef.current.error(message);
     } finally {
-      setIsLoading(false);
+      if (active.current && attempt === request.current) setIsLoading(false);
     }
-  }, [scopeFilter, page]);
+  }, [scope, productId, query]);
 
   useEffect(() => {
-    loadAssets();
+    void loadAssets();
+    return () => { request.current += 1; };
   }, [loadAssets]);
 
   // Load asset detail
@@ -106,7 +129,8 @@ export default function Knowledge() {
     setSelectedAsset(null);
     if (!selectedAssetId) {
       setDetailLoading(false);
-      selectedButtonRef.current?.focus();
+      if (restoreListFocus.current) selectedButtonRef.current?.focus();
+      restoreListFocus.current = false;
       return;
     }
     setDetailLoading(true);
@@ -117,7 +141,7 @@ export default function Knowledge() {
       .catch(() => {
         if (cancelled) return;
         setSelectedAsset(null);
-        toastRef.current.error('Failed to load asset detail');
+        toastRef.current.error('Could not load information details');
       })
       .finally(() => {
         if (!cancelled) setDetailLoading(false);
@@ -131,40 +155,38 @@ export default function Knowledge() {
   }, [selectedAsset?.id, selectedAssetId]);
 
   // Handlers
-  const handleScopeChange = (value: string) => {
-    setScopeFilter(value === 'all' ? undefined : value);
-    setPage(1);
-    setSelectedAssetId(null);
-  };
-
   const handleAssetAdded = () => {
     loadAssets();
-    toastRef.current.success('Asset added successfully');
+    toastRef.current.success('Information added');
   };
 
   const handleDelete = async (assetId: string) => {
     try {
       await deleteAsset(assetId);
-      toastRef.current.success('Asset removed');
-      if (selectedAssetId === assetId) {
+      if (!active.current) return;
+      toastRef.current.success('Information removed');
+      if (selectedId.current === assetId) {
         setSelectedAssetId(null);
       }
       loadAssets();
     } catch {
-      toastRef.current.error('Failed to remove asset');
+      if (!active.current) return;
+      toastRef.current.error('Could not remove information');
     }
   };
 
   const handleReindex = async (assetId: string) => {
     try {
       const updated = await reindexAsset(assetId);
-      toastRef.current.success('Asset re-queued for indexing');
-      if (selectedAssetId === assetId) {
+      if (!active.current) return;
+      toastRef.current.success('Information queued for indexing');
+      if (selectedId.current === assetId) {
         setSelectedAsset(updated);
       }
       loadAssets();
     } catch {
-      toastRef.current.error('Failed to reindex asset');
+      if (!active.current) return;
+      toastRef.current.error('Could not reindex information');
     }
   };
 
@@ -183,7 +205,7 @@ export default function Knowledge() {
   // Determine if the selected asset is in a non-terminal state (should poll)
   const shouldPollDetail = useMemo(() => {
     if (!selectedAsset) return false;
-    const terminalStatuses = new Set(['indexed', 'complete', 'partial', 'failed', 'removed']);
+    const terminalStatuses = new Set(['indexed', 'complete', 'completed', 'partial', 'failed', 'removed']);
     return !terminalStatuses.has(selectedAsset.status);
   }, [selectedAsset]);
 
@@ -192,58 +214,27 @@ export default function Knowledge() {
       {/* Page header */}
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div className="min-w-0">
-          <h1 className="text-2xl font-bold text-gray-900 dark:text-white">Knowledge</h1>
+          {productId ? <h2 className="text-xl font-semibold text-gray-900 dark:text-white">Knowledge</h2>
+            : <h1 className="text-2xl font-bold text-gray-900 dark:text-white">Knowledge</h1>}
           <p className="text-gray-600 dark:text-gray-400">
-            Manage knowledge assets — repos, URLs, and documents.
+            {productId ? 'Shared with the Product team and platform admins.' : 'Your personal information, available only to you.'}
           </p>
         </div>
         <div className="flex shrink-0 flex-wrap gap-2">
-          <Button variant="secondary" onClick={() => setShowBulkUpload(true)}>
-            Bulk Upload
-          </Button>
-          <Button onClick={() => setShowAddDialog(true)}>Add Asset</Button>
+          <Button onClick={() => setShowAddDialog(true)}>Add information</Button>
         </div>
       </div>
 
       <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
-        <section aria-label="Assets" className={`min-w-0 ${selectedAssetId ? 'hidden xl:block' : ''}`}>
+        <section aria-label="Information" className={`min-w-0 ${selectedAssetId ? 'hidden xl:block' : ''}`}>
           <Card padding="none" className="overflow-hidden">
             <div className="px-6 pt-6 pb-4">
-              <h2 className="text-lg font-semibold text-gray-900 dark:text-white">Assets</h2>
+              <Input id="knowledge-search" type="search" label="Search by name or source" value={search}
+                onChange={(event) => {
+                  setSearch(event.target.value);
+                  setSelectedAssetId(null);
+                }} />
             </div>
-            {/* Scope tabs */}
-            <Tabs defaultValue="all" onChange={handleScopeChange}>
-              <TabsList className="px-2 overflow-x-auto">
-                <Tab value="all">All</Tab>
-                <Tab value="personal">Personal</Tab>
-                <Tab value="tenant">Tenant</Tab>
-              </TabsList>
-
-              <TabPanel value="all" className="!py-0"><span /></TabPanel>
-              <TabPanel value="personal" className="!py-0"><span /></TabPanel>
-              <TabPanel value="tenant" className="!py-0"><span /></TabPanel>
-            </Tabs>
-
-            {/* Quota bar */}
-            {quota && (
-              <div className="px-6 py-3 text-xs text-gray-500 dark:text-gray-400 border-b border-gray-200 dark:border-gray-700 flex flex-wrap gap-x-3 gap-y-1">
-                {quota.repos && (
-                  <span>
-                    Repos: {quota.repos.used}/{quota.repos.limit}
-                  </span>
-                )}
-                {quota.urls && (
-                  <span>
-                    URLs: {quota.urls.used}/{quota.urls.limit}
-                  </span>
-                )}
-                {quota.docs && (
-                  <span>
-                    Docs: {quota.docs.used}/{quota.docs.limit}
-                  </span>
-                )}
-              </div>
-            )}
 
             {/* Asset list */}
             <div className="max-h-[36rem] overflow-y-auto">
@@ -253,10 +244,14 @@ export default function Knowledge() {
                 </div>
               )}
 
-              {!isLoading && assets.length === 0 && (
+              {listError && <div className="space-y-3 px-6 py-6">
+                <p role="alert" className="text-sm text-red-700 dark:text-red-300">{listError}</p>
+                <Button variant="secondary" onClick={() => void loadAssets()}>Try again</Button>
+              </div>}
+              {!isLoading && !listError && assets.length === 0 && (
                 <div className="text-center py-8 px-4">
                   <p className="text-sm text-gray-500 dark:text-gray-400">
-                    No assets yet. Click "Add Asset" to get started.
+                    {query ? 'No information matches your search.' : 'No information yet. Add a link to get started.'}
                   </p>
                 </div>
               )}
@@ -271,7 +266,7 @@ export default function Knowledge() {
                     }}
                     aria-pressed={selectedAssetId === asset.id}
                     aria-controls="knowledge-asset-detail"
-                    className={`w-full text-left px-6 py-4 border-b border-gray-100 dark:border-gray-700 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary-500 ${
+                    className={`w-full text-left px-6 py-4 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary-500 ${
                       selectedAssetId === asset.id
                         ? 'bg-primary-50 dark:bg-primary-900/20'
                         : 'hover:bg-gray-50 dark:hover:bg-gray-700'
@@ -299,7 +294,7 @@ export default function Knowledge() {
               {/* Pagination */}
               {hasMore && !isLoading && (
                 <div className="p-3 text-center">
-                  <Button variant="secondary" size="sm" onClick={() => setPage(page + 1)}>
+                  <Button variant="secondary" size="sm" onClick={() => void loadAssets(page + 1)}>
                     Load More
                   </Button>
                 </div>
@@ -309,22 +304,22 @@ export default function Knowledge() {
             {/* List footer */}
             {!isLoading && total > 0 && (
               <div className="px-6 py-3 text-sm text-gray-500 dark:text-gray-400 border-t border-gray-200 dark:border-gray-700">
-                {total} asset{total !== 1 ? 's' : ''}
+                {total} item{total !== 1 ? 's' : ''}
               </div>
             )}
           </Card>
         </section>
 
-        <section id="knowledge-asset-detail" aria-label="Asset details" className={`min-w-0 ${selectedAssetId ? '' : 'hidden xl:block'}`}>
+        <section id="knowledge-asset-detail" aria-label="Information details" className={`min-w-0 ${selectedAssetId ? '' : 'hidden xl:block'}`}>
           <Card>
             {selectedAssetId && (
-              <Button variant="ghost" size="sm" className="mb-4 xl:hidden" onClick={() => setSelectedAssetId(null)}>
-                Back to assets
+              <Button variant="ghost" size="sm" className="mb-4 xl:hidden" onClick={() => { restoreListFocus.current = true; setSelectedAssetId(null); }}>
+                Back to information
               </Button>
             )}
             {!selectedAssetId && (
               <div className="flex min-h-48 items-center justify-center text-gray-500 dark:text-gray-400">
-                <p className="text-sm">Select an asset to view details</p>
+                <p className="text-sm">Select information to view details</p>
               </div>
             )}
 
@@ -337,7 +332,7 @@ export default function Knowledge() {
             {selectedAssetId && !detailLoading && !selectedAsset && (
               <div className="space-y-4 py-8">
                 <p role="alert" className="text-sm text-red-700 dark:text-red-300">
-                  Unable to load this asset.
+                  Unable to load this information.
                 </p>
                 <Button variant="secondary" onClick={() => setDetailAttempt((attempt) => attempt + 1)}>
                   Try again
@@ -365,18 +360,6 @@ export default function Knowledge() {
                 {/* Metadata grid */}
                 <div className="grid grid-cols-2 gap-4 text-sm [overflow-wrap:anywhere]">
                   <div>
-                    <span className="text-gray-500 dark:text-gray-400">Type</span>
-                    <p className="font-medium text-gray-900 dark:text-white capitalize">
-                      {selectedAsset.assetType}
-                    </p>
-                  </div>
-                  <div>
-                    <span className="text-gray-500 dark:text-gray-400">Scope</span>
-                    <p className="font-medium text-gray-900 dark:text-white">
-                      {selectedAsset.ownerSub ? 'Personal' : 'Tenant'}
-                    </p>
-                  </div>
-                  <div>
                     <span className="text-gray-500 dark:text-gray-400">Created</span>
                     <p className="font-medium text-gray-900 dark:text-white">
                       {formatDate(selectedAsset.createdAt)}
@@ -395,7 +378,7 @@ export default function Knowledge() {
                     </p>
                   </div>
                   <div>
-                    <span className="text-gray-500 dark:text-gray-400">Registered By</span>
+                    <span className="text-gray-500 dark:text-gray-400">Added by</span>
                     <p className="font-medium text-gray-900 dark:text-white">
                       {selectedAsset.registeredBy || '-'}
                     </p>
@@ -408,6 +391,7 @@ export default function Knowledge() {
                     Indexing Status
                   </p>
                   <AssetStatusChips
+                    reportedStagesOnly
                     assetId={selectedAsset.id}
                     assetType={selectedAsset.assetType}
                     enablePolling={shouldPollDetail}
@@ -428,7 +412,7 @@ export default function Knowledge() {
                 )}
 
                 {/* Actions */}
-                <div className="flex flex-wrap gap-2 pt-4 border-t border-gray-200 dark:border-gray-700">
+                {selectedAsset.canManage && <div className="flex flex-wrap gap-2 pt-4 border-t border-gray-200 dark:border-gray-700">
                   <Button
                     variant="secondary"
                     size="sm"
@@ -443,7 +427,7 @@ export default function Knowledge() {
                   >
                     Remove
                   </Button>
-                </div>
+                </div>}
               </div>
             )}
           </Card>
@@ -455,16 +439,10 @@ export default function Knowledge() {
         isOpen={showAddDialog}
         onClose={() => setShowAddDialog(false)}
         onAssetAdded={handleAssetAdded}
-        scope={scopeFilter === 'tenant' ? 'tenant' : 'personal'}
+        scope={scope}
+        productId={productId}
       />
 
-      {/* Bulk upload dialog */}
-      <BulkUploadDialog
-        isOpen={showBulkUpload}
-        onClose={() => setShowBulkUpload(false)}
-        onAssetsAdded={handleAssetAdded}
-        scope={scopeFilter === 'tenant' ? 'tenant' : 'personal'}
-      />
     </div>
   );
 }

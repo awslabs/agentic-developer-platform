@@ -41,7 +41,7 @@ from config import settings
 from lang_go import extract_go_func_name as _extract_go_func_name
 from lang_go import extract_go_type as _extract_go_type
 from repo_acl import resolve_allowed_principals
-from scope import IngestionScope, ScopeValidationError, compute_s3_prefix, parse_scope_from_env
+from scope import IngestionScope, ScopeValidationError, compute_s3_prefix, parse_scope_from_env, asset_storage_prefix, validate_ingestion_attempt
 from scip_indexer import index_repo as scip_index_repo, detect_languages, cleanup_indexing_artifacts
 from scip_ingester import ingest_scip, merge_graphs
 from scip_neptune_csv import (
@@ -171,7 +171,8 @@ def update_dynamo_state(org_repo: str, result: dict[str, Any], tags: dict[str, s
     if not table:
         return
 
-    pk = f"repo#{org_repo}"
+    identity = result.get("registry_asset_id") or org_repo
+    pk = f"repo#{identity}"
     now = datetime.now(timezone.utc).isoformat()
 
     item = {
@@ -1405,6 +1406,7 @@ def _run_embed_vectors(
     clone_path: str,
     org_repo: str,
     scope,
+    registry_asset_id: str | None = None,
 ) -> dict[str, Any]:
     """Embed a repo's source files into S3 Vectors for semantic code search.
 
@@ -1426,6 +1428,9 @@ def _run_embed_vectors(
         visibility=scope.visibility,
         tenant_id=scope.tenant_id,
         owner_sub=scope.owner_sub,
+        product_id=scope.product_id,
+        registry_asset_id=registry_asset_id,
+        ingestion_attempt_id=os.environ.get("INGESTION_ATTEMPT_ID"),
         shard_count=S3_VECTORS_SHARD_COUNT,
     )
 
@@ -1655,6 +1660,51 @@ def ingest_repo(
         )
 
 
+def _ingest_registered_repo(org_repo: str, clone_path: str, scope: IngestionScope) -> dict[str, Any]:
+    """Personal/Product registrations use isolated embeddings and registry stage keys.
+
+    No global repository ACL/catalog row, graph, Zoekt shard, or SBOM is created.
+    """
+    from ingestion_result import summarize
+    import db as stage_db
+
+    asset_id = os.environ.get("INGESTION_REGISTRY_ASSET_ID")
+    asset_storage_prefix(scope, S3_CONTENT_PREFIX, asset_id)  # Validate provenance before I/O.
+    validate_ingestion_attempt(os.environ.get("INGESTION_ATTEMPT_ID"))
+    conn = stage_db.get_connection()
+    result: dict[str, Any] = {"repo": org_repo, "registry_asset_id": asset_id, "product_id": scope.product_id}
+    stages: dict[str, str] = {}
+    try:
+        tracker = StageTracker(conn, asset_id, repo_id=None, commit_sha=None)
+        with tracker.stage("clone") as ctx:
+            if not git_clone(f"https://github.com/{org_repo}", clone_path):
+                ctx.fail("Repository clone failed")
+                stages["clone"] = "failed"
+            else:
+                ctx.set_artifact(clone_path)
+                verified = ctx.verify(lambda: os.path.exists(os.path.join(clone_path, ".git")))
+                stages["clone"] = "verified" if verified else "failed"
+        if stages["clone"] == "verified":
+            result["source_commit_sha"] = _get_commit_sha(clone_path)
+            with tracker.stage("embed_vectors") as ctx:
+                embedded = _run_embed_vectors(clone_path, org_repo, scope, registry_asset_id=asset_id)
+                result["embed_vectors"] = embedded.get("status", "failed")
+                if embedded.get("status") == "complete":
+                    ctx.set_artifact(f"s3vectors://{embedded['index']}/{asset_id}")
+                    ctx.set_metrics({"vectors": embedded.get("vectors", 0)})
+                    ctx.verify(lambda: embedded.get("vectors", 0) > 0)
+                    stages["embed_vectors"] = "verified"
+                else:
+                    ctx.fail(embedded.get("error") or f"Embedding unavailable: {embedded.get('status')}")
+                    stages["embed_vectors"] = "failed"
+        tracker.finalize()
+        result["run_id"] = tracker.run_id
+        result["worker_result"] = summarize({row.stage: row.status for row in tracker.results}, run_id=tracker.run_id)
+        return result
+    finally:
+        conn.close()
+
+
 def _ingest_repo_in_snapshot(
     org_repo: str,
     skip_cgc: bool = False,
@@ -1690,6 +1740,8 @@ def _ingest_repo_in_snapshot(
     except ScopeValidationError as e:
         log.error("Refusing ingestion with unsatisfiable scope: %s", e)
         sys.exit(1)
+    if scope.is_product or (scope.is_personal and os.environ.get("INGESTION_REGISTRY_ASSET_ID")):
+        return _ingest_registered_repo(org_repo, clone_path, scope)
     scoped_content_prefix = compute_s3_prefix(scope, S3_CONTENT_PREFIX)
     scoped_wiki_prefix = compute_s3_prefix(scope, WIKI_S3_PREFIX)
     scoped_code_index_prefix = compute_s3_prefix(scope, CODE_INDEX_S3_PREFIX)

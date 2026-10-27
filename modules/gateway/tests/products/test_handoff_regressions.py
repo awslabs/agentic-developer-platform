@@ -24,7 +24,7 @@ async def test_callback_deadline_preserves_persisted_data(
     deadline_offset,
     prior_receipt,
 ):
-    operation_id, path, callback = await callback_fixture(test_client, db_session, source_member)
+    operation_id, path, callback = await callback_fixture(test_client, db_session, source_member, monkeypatch)
     producer = service_account_token_context.model_copy(
         update={"user_id": PRODUCER, "org_id": source_member.org_id, "token_scopes": f"product-callback/{operation_id}", "token_use": "access"}
     )

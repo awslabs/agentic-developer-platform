@@ -37,7 +37,7 @@ async def assets(pg_url, monkeypatch):  # noqa: F811
     async with factory() as db:
         await db.execute(
             text("""CREATE TABLE knowledge_assets (
-            id UUID PRIMARY KEY, tenant_id TEXT, status TEXT NOT NULL, source_ref TEXT,
+            id UUID PRIMARY KEY, tenant_id TEXT, owner_sub VARCHAR(256), status TEXT NOT NULL, source_ref TEXT,
             status_detail JSONB, last_error TEXT, retry_count INT NOT NULL DEFAULT 0,
             updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW())""")
         )

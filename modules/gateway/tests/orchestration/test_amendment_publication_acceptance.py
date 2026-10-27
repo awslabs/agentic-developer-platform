@@ -28,6 +28,7 @@ from src.orchestration.state import ActorKind
 from src.products.models import Product
 from src.shared.models.organization import User
 from tests.migrations import conftest_postgres as postgres
+from tests.orchestration.product_fixture import seed_product_membership
 
 from . import test_amendment_issue_publisher as publication
 from . import test_pending_amendments_postgres as pending_postgres
@@ -48,8 +49,10 @@ async def product_epic_draft(session, *, adopted_issue=False):
     policy = permitted_policy(repositories=("acme/api", "acme/web"))
     actor_id = amender().actor_id
     session.add(User(id=actor_id, org_id=ORG_A, team_id="team", email="epic-owner@example.test"))
+    await seed_product_membership(session, org_id=ORG_A, user_id=actor_id)
     session.add(
         Product(
+            team_id=f"product-team-{ORG_A}",
             id="product-1",
             tenant_id=ORG_A,
             name="Example Product",

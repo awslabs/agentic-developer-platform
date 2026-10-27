@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from src.products.configuration import ProjectConfiguration, normalize_environments
 from src.products.models import Product, ProductSourceBinding, Project
+from tests.products.membership import add_team_member
 
 ENVIRONMENT = {
     "tenant_id": "fixture-tenant",
@@ -585,7 +586,9 @@ async def test_handoff_recovery(test_client, test_engine, db_session, source_mem
     assert (await db_session.get(Product, (source_member.org_id, product_id))).revision == 2
     assert (await db_session.scalar(sa.select(sa.func.count()).select_from(Configuration))) == 1
 
-    foreign_actor = source_member.model_copy(update={"org_id": "fixture-other-tenant", "user_id": "fixture-other-user"})
+    foreign_actor = source_member.model_copy(
+        update={"org_id": "fixture-other-tenant", "user_id": "fixture-other-user", "team_id": "fixture-other-team"}
+    )
     db_session.add(Organization(id=foreign_actor.org_id, name="Independent fixture workspace"))
     db_session.add(
         User(
@@ -596,6 +599,7 @@ async def test_handoff_recovery(test_client, test_engine, db_session, source_mem
             user_kind="human",
         )
     )
+    await add_team_member(db_session, foreign_actor)
     await db_session.commit()
 
     restarted = create_app()

@@ -166,6 +166,42 @@ async def test_real_edge_proof_and_signature_forward_only_current_owned_identity
     assert set(bridge.forwards[0][2]) == {"x-adp-door-identity", "content-type", "accept"}
 
 
+@pytest.mark.parametrize("refusal", [None, "before", "after"])
+async def test_product_authority_checked_before_forward_and_before_release(bridge, monkeypatch, refusal):
+    from src.agentauth import product_knowledge
+
+    product_id = "00000000-0000-0000-0000-000000000001"
+    calls = []
+
+    async def authorize(db, **kwargs):
+        calls.append(kwargs)
+        if (refusal == "before" and len(calls) == 1) or (refusal == "after" and len(calls) == 2):
+            raise HTTPException(404, "Product not found")
+
+    monkeypatch.setattr(product_knowledge, "authorize_product", authorize)
+    response = await bridge.client.post(
+        mediator.PATH, headers={**HEADERS, "x-product-id": "forged"}, json=packet(arguments={"query": "info", "product_id": product_id})
+    )
+    assert response.status_code == (200 if refusal is None else 404)
+    assert len(calls) == (1 if refusal == "before" else 2)
+    assert all(call == {"user_id": PRINCIPAL["user_id"], "tenant_id": PRINCIPAL["tenant_id"], "product_id": product_id} for call in calls)
+    assert len(bridge.forwards) == (0 if refusal == "before" else 1)
+    if refusal:
+        assert "own-sentinel" not in response.text
+    else:
+        from tests.agentauth.test_knowledge_service import verify_identity
+
+        method, _, headers, body = bridge.forwards[0]
+        claims = verify_identity(headers["x-adp-door-identity"], PUBLIC_KEYS, method=method, path="/mcp/", body=body)
+        assert claims["product_id"] == product_id
+
+
+async def test_personal_search_uses_existing_signed_human_identity(bridge):
+    response = await bridge.client.post(mediator.PATH, headers=HEADERS, json=packet(arguments={"query": "notes", "scope": "personal"}))
+    assert response.status_code == 200
+    assert json.loads(bridge.forwards[0][3])["params"]["arguments"]["scope"] == "personal"
+
+
 @pytest.fixture
 def host_run(monkeypatch):
     run_id, instance, expires_at = "fixture-host-run", "fixture-instance", 1200

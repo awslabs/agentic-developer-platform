@@ -10,6 +10,7 @@ from src.auth.dependencies import get_current_user
 from src.products.models import Product, ProductChange, ProductOperation, ProductProjectBinding, Project
 from src.shared.models.onboarding import TenantMembership
 from src.shared.models.organization import Organization, User
+from tests.products.membership import add_team_member
 
 REQUEST = {
     "name": "Example Planner",
@@ -33,6 +34,7 @@ async def member(db_session, app, valid_token_context):
             user_kind="human",
         )
     )
+    await add_team_member(db_session, valid_token_context)
     await db_session.commit()
     app.dependency_overrides[get_current_user] = lambda: valid_token_context
     yield valid_token_context
@@ -153,6 +155,7 @@ async def read_scope_denial(test_client, db_session, app, member, valid_token_co
     foreign = valid_token_context.model_copy(update={"org_id": "other-workspace", "user_id": "foreign-user"})
     db_session.add(Organization(id=foreign.org_id, name="Other workspace"))
     db_session.add(User(id=foreign.user_id, org_id=foreign.org_id, team_id="other-team", email="other@example.test", user_kind="human"))
+    await add_team_member(db_session, foreign, team_id="other-team")
     await db_session.commit()
     app.dependency_overrides[get_current_user] = lambda: foreign
     assert (await test_client.get(path)).status_code == 404

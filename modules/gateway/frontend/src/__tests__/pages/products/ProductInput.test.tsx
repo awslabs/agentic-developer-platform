@@ -61,6 +61,25 @@ describe('Product input recovery', () => {
     expect(screen.getByRole('textbox', { name: 'Intended users' })).toHaveValue('Maintainers');
   });
 
+  it('explains missing team membership and keeps a rejected creation editable', async () => {
+    const user = userEvent.setup();
+    vi.mocked(createProduct).mockRejectedValue({ status: 409, detail: { code: 'team_assignment_required' } });
+    await renderPage('/products/new');
+    await user.type(screen.getByRole('textbox', { name: 'Name' }), 'Planner');
+    await user.type(screen.getByRole('textbox', { name: 'Purpose' }), 'A purpose');
+    await user.type(screen.getByRole('textbox', { name: 'Intended users' }), 'Maintainers');
+    await user.click(screen.getByRole('button', { name: 'Save product' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Choose a primary ADP team');
+    expect(screen.getByRole('button', { name: 'Save product' })).toBeEnabled();
+    expect(screen.getByRole('textbox', { name: 'Name' })).toBeEnabled();
+    expect(screen.getByRole('textbox', { name: 'Name' })).toHaveValue('Planner');
+    expect(screen.queryByRole('button', { name: 'Check save status' })).not.toBeInTheDocument();
+    expect(readProductDraft(productDraftKey('actor-a', 'tenant-a', 'new'))).toEqual({
+      fields: { name: 'Planner', purpose: 'A purpose', users: 'Maintainers' },
+    });
+    expect(getProduct).not.toHaveBeenCalled();
+  });
+
   it('keeps offline creation input across a remount in the same signed-in session', async () => {
     const user = userEvent.setup();
     vi.mocked(createProduct).mockRejectedValue(new TypeError('Network offline'));

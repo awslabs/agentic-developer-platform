@@ -13,6 +13,7 @@ from sqlalchemy import select
 from src.auth.dependencies import get_current_user
 from src.products.models import ProductChange, Project
 from src.shared.models.organization import Organization, User
+from tests.products.membership import add_team_member, select_creation_team
 
 
 @pytest.mark.asyncio
@@ -24,8 +25,10 @@ async def changefeed_current_access(test_client, db_session, app, valid_token_co
     owner = valid_token_context
     db_session.add(Organization(id=owner.org_id, name="Access fixture"))
     db_session.add(User(id=owner.user_id, org_id=owner.org_id, team_id=owner.team_id, email="access-owner@example.test", user_kind="human"))
+    await add_team_member(db_session, owner)
     await db_session.commit()
     app.dependency_overrides[get_current_user] = lambda: owner
+    await select_creation_team(db_session, owner, "initial-owner-team")
     created = await test_client.post(
         "/v1/products",
         json={"name": "Shared", "purpose": "Access", "intended_users": ["Maintainers"], "starting_point": "idea", "project": {"mode": "create"}},
@@ -39,7 +42,6 @@ async def changefeed_current_access(test_client, db_session, app, valid_token_co
         [
             Project(id=second_project, tenant_id=owner.org_id, name="Second", owner_user_id=owner.user_id),
             User(id=editor.user_id, org_id=owner.org_id, team_id=editor.team_id, email="access-editor@example.test", user_kind="human"),
-            Team(id=owner.team_id, org_id=owner.org_id, department_id="test", name="Access owner team"),
             Team(id=editor.team_id, org_id=owner.org_id, department_id="test", name="Access editor team"),
             TenantMembership(id="access-owner-admin", tenant_id=owner.org_id, user_id=owner.user_id, role="org_admin"),
             TenantMembership(id="access-editor-member", tenant_id=owner.org_id, user_id=editor.user_id, role="member"),
@@ -103,6 +105,7 @@ async def changefeed_immutable_refs(test_client, db_session, app, valid_token_co
     actor = valid_token_context
     db_session.add(Organization(id=actor.org_id, name="CLI readback fixture"))
     db_session.add(User(id=actor.user_id, org_id=actor.org_id, team_id=actor.team_id, email="cli-readback@example.test", user_kind="human"))
+    await add_team_member(db_session, actor)
     await db_session.commit()
     app.dependency_overrides[get_current_user] = lambda: actor
     created = await test_client.post(
@@ -189,6 +192,7 @@ async def test_binding_versions_are_immutable(test_client, db_session, app, vali
     actor = valid_token_context
     db_session.add(Organization(id=actor.org_id, name="History fixture"))
     db_session.add(User(id=actor.user_id, org_id=actor.org_id, team_id=actor.team_id, email="history@example.test", user_kind="human"))
+    await add_team_member(db_session, actor)
     await db_session.commit()
     app.dependency_overrides[get_current_user] = lambda: actor
     created = await test_client.post(
@@ -247,6 +251,7 @@ async def test_scoped_history_readback_survives_rebind(test_client, db_session, 
     actor = valid_token_context
     db_session.add(Organization(id=actor.org_id, name="Readback fixture"))
     db_session.add(User(id=actor.user_id, org_id=actor.org_id, team_id=actor.team_id, email="readback@example.test", user_kind="human"))
+    await add_team_member(db_session, actor)
     await db_session.commit()
     app.dependency_overrides[get_current_user] = lambda: actor
     created = await test_client.post(
@@ -348,6 +353,7 @@ async def changefeed_replay_retention(test_client, db_session, app, valid_token_
     actor = valid_token_context
     db_session.add(Organization(id=actor.org_id, name="Replay fixture"))
     db_session.add(User(id=actor.user_id, org_id=actor.org_id, team_id=actor.team_id, email="replay@example.test", user_kind="human"))
+    await add_team_member(db_session, actor)
     await db_session.commit()
     app.dependency_overrides[get_current_user] = lambda: actor
     created = await test_client.post(

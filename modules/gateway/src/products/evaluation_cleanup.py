@@ -356,8 +356,13 @@ async def retire_run_product(db: AsyncSession, manifest: dict) -> dict:
         "Product fixture has external or configured history",
     )
 
+    # Creation now assigns the member's primary team. Retirement may retain
+    # exactly that original assignment, never a later configured/reassigned team.
+    original_changes = [change for change in changes if change.operation_id == create.id and change.revision == 1]
+    original_product = original_changes[0].snapshot.get("product", {}) if len(original_changes) == 1 else {}
+    original_team_id = original_product.get("team_id") if isinstance(original_product, dict) else None
     require(
-        product.team_id is None
+        product.team_id == original_team_id
         and product.domain is None
         and not product.goals
         and (not project.configuration or (resume_fixture and resume_configuration(project.configuration)))

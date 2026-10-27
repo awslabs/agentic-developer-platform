@@ -14,6 +14,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from starlette.responses import Response
 
 from src.agentauth.grants import AUTHORITY_SERVICE_POLICY
+from src.agentauth.product_knowledge import authorize_product, product_from_body
 from src.agentauth.routes import AgentRuntime, get_agent_runtime, require_agent_transport
 from src.agentauth.run_services import live_context
 from src.shared.database import get_session_factory
@@ -31,7 +32,7 @@ router = APIRouter(prefix="/internal/v1/agent/self", tags=["agent-authority"], d
 
 
 @asynccontextmanager
-async def locked_door_identity(record, grant):
+async def locked_door_identity(record, grant, *, product_id: str | None = None):
     """Read current tenant membership and linked identity, locking through use.
 
     These shared locks prevent membership removal or identity reassignment while
@@ -90,8 +91,13 @@ async def locked_door_identity(record, grant):
             raise HTTPException(404, "not found")
         headers["x-owner-sub"] = subject.lower()
         headers["x-asset-owner-id"] = await resolve_asset_owner_id(db, subject)
+        if product_id:
+            await authorize_product(db, user_id=user.id, tenant_id=record.tenant_id, product_id=product_id)
+            headers["x-product-id"] = product_id
         # Platform teams are not GitHub teams. Do not fabricate GitHub ACL grants.
         yield headers
+        if product_id:
+            await authorize_product(db, user_id=grant.authority.human_id, tenant_id=record.tenant_id, product_id=product_id)
 
 
 async def bounded_body(request: Request) -> bytes:
@@ -159,7 +165,9 @@ async def own_knowledge(path: str, request: Request, runtime: AgentRuntime = Dep
     try:
         async with asyncio.timeout(SERVICE_TIMEOUT_SECONDS):
             body = await bounded_body(request)
-            async with locked_door_identity(initial[2], initial[3]) as identity:
+            product_id = product_from_body(body, target_path)
+            product_options = {"product_id": product_id} if product_id else {}
+            async with locked_door_identity(initial[2], initial[3], **product_options) as identity:
                 current = await live_context(request, runtime)
                 if initial[1:] != current[1:]:
                     raise HTTPException(404, "not found")

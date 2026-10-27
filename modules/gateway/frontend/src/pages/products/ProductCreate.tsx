@@ -67,6 +67,13 @@ export default function ProductCreate() {
       setPending(null);
       navigate(productPath(productId, projectId));
     } catch (failure) {
+      const error = failure as { status?: number; detail?: { code?: string } } | null;
+      if (error?.status === 409 && error.detail?.code === 'team_assignment_required') {
+        setPending(null);
+        writeProductDraft(key, fields);
+        setMessage('Choose a primary ADP team before creating a product. Your details are kept here.');
+        return;
+      }
       const invalid = serverFieldErrors(failure);
       if (Object.keys(invalid).length) {
         setPending(null);

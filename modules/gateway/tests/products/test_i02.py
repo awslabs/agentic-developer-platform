@@ -6,6 +6,7 @@ from sqlalchemy import func, select
 from src.auth.dependencies import get_current_user
 from src.products.models import Product, ProductChange, ProductOperation
 from src.shared.models.organization import Organization, User
+from tests.products.membership import add_team_member
 
 
 @pytest.fixture
@@ -19,6 +20,8 @@ async def editors(app, db_session, valid_token_context):
             User(id=colleague.user_id, org_id=owner.org_id, team_id=owner.team_id, email="colleague@example.test", user_kind="human"),
         ]
     )
+    await add_team_member(db_session, owner)
+    await add_team_member(db_session, colleague)
     await db_session.commit()
     app.dependency_overrides[get_current_user] = lambda: owner
     return owner, colleague
@@ -342,6 +345,7 @@ async def lost_response_replay(tmp_path, valid_token_context):
                 user_kind="human",
             )
         )
+        await add_team_member(session, valid_token_context)
         await session.commit()
 
     def application(engine):
@@ -420,6 +424,9 @@ async def test_product_reassignment_requires_current_admin(test_client, db_sessi
     assert foreign_owner.status_code == 404
     foreign_team = await test_client.patch(url, json={"team_id": "other-tenant-team"}, headers=headers)
     assert foreign_team.status_code == 404
+    await add_team_member(db_session, owner, team_id="new-team-test", primary=False)
+    await add_team_member(db_session, colleague, team_id="new-team-test", primary=False)
+    await db_session.commit()
     changed_team = await test_client.patch(url, json={"team_id": "new-team-test"}, headers=headers)
     assert changed_team.status_code == 200, changed_team.text
     assert changed_team.json()["product"]["team_id"] == "new-team-test"
@@ -434,6 +441,9 @@ async def test_product_reassignment_requires_current_admin(test_client, db_sessi
     )
     assert cleared.status_code == 200, cleared.text
     assert cleared.json()["revision"] == 3
+    assert (await test_client.get(url)).status_code == 404
+    # Once teamless, only a verified platform administrator can assign it again.
+    app.dependency_overrides[get_current_user] = lambda: owner.model_copy(update={"is_admin": True})
     assert (
         await test_client.patch(
             url,
@@ -444,6 +454,7 @@ async def test_product_reassignment_requires_current_admin(test_client, db_sessi
             },
         )
     ).status_code == 200
+    app.dependency_overrides[get_current_user] = lambda: owner
     changed_owner = await test_client.patch(
         url,
         json={"owner_user_id": colleague.user_id},
@@ -458,7 +469,7 @@ async def test_product_reassignment_requires_current_admin(test_client, db_sessi
     product = await db_session.scalar(select(Product))
     await db_session.refresh(product)
     assert product.owner_user_id == colleague.user_id and product.team_id == "new-team-test"
-    assert (await test_client.get(url)).status_code == 404
+    assert (await test_client.get(url)).status_code == 200
     app.dependency_overrides[get_current_user] = lambda: colleague
     assert (await test_client.get(url)).json()["product"]["owner_ref"]["id"] == colleague.user_id
     journal = (await db_session.scalars(select(ProductChange).order_by(ProductChange.revision))).all()

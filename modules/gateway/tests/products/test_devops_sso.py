@@ -16,6 +16,7 @@ from src.auth import native_launch_revocation as revocation
 from src.auth.dependencies import get_current_user
 from src.auth.middleware import get_current_user_context
 from src.shared.models.organization import Organization, User
+from tests.products.membership import add_team_member
 from tests.products.test_i05 import REQUEST
 
 
@@ -69,6 +70,7 @@ async def lifecycle_fixture(app, test_client, test_engine, db_session, valid_tok
             user_kind="human",
         )
     )
+    await add_team_member(db_session, valid_token_context)
     await db_session.commit()
     async with test_engine.begin() as connection:
         await connection.run_sync(L5Base.metadata.create_all)

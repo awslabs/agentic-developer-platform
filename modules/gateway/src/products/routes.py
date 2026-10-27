@@ -28,9 +28,9 @@ from src.products.configuration import Financials, ProjectConfiguration, normali
 from src.products.models import Product, ProductChange, ProductOperation, ProductProjectBinding, ProductSourceBinding, Project
 from src.shared.config import get_settings
 from src.shared.database import get_db
-from src.shared.identity.product_scope import owner_scope, product_member, service_product_scope
+from src.shared.identity.product_scope import product_member, product_visibility_scope, service_product_scope
 from src.shared.models.base import new_uuid, utcnow
-from src.shared.models.organization import Team
+from src.shared.models.organization import Team, TeamMembership
 from src.shared.schemas.auth import TokenContext
 
 
@@ -153,6 +153,7 @@ async def current_owner(db: AsyncSession, actor: TokenContext):
         org_id=actor.org_id,
         username=actor.cognito_username,
         account_type=actor.account_type,
+        is_platform_admin=actor.is_admin,
     )
     if member is None:
         raise HTTPException(403, detail={"code": "access_denied"})
@@ -262,7 +263,7 @@ async def create_product(
             raise HTTPException(410, detail={"code": "fixture_removed"})
         pair = await db.execute(
             select(Product, Project).where(
-                owner_scope(member, actor.org_id),
+                product_visibility_scope(member, actor.org_id, is_platform_admin=actor.is_admin),
                 Product.id == existing.product_id,
                 Project.tenant_id == actor.org_id,
                 Project.id == existing.project_id,
@@ -280,6 +281,20 @@ async def create_product(
     if existing is not None:
         return await replay(existing)
 
+    # Membership rows are the authority. Prefer the user's declared primary;
+    # a sole membership is unambiguous even when older data has no primary bit.
+    memberships = (
+        await db.execute(
+            select(TeamMembership.team_id, TeamMembership.is_primary)
+            .join(Team, and_(Team.id == TeamMembership.team_id, Team.org_id == TeamMembership.org_id))
+            .where(TeamMembership.user_id == member.id, TeamMembership.org_id == actor.org_id)
+        )
+    ).all()
+    primary = [team_id for team_id, is_primary in memberships if is_primary]
+    team_id = primary[0] if len(primary) == 1 else memberships[0][0] if len(memberships) == 1 else None
+    if team_id is None:
+        raise HTTPException(409, detail={"code": "team_assignment_required", "message": "Choose a primary ADP team before creating a Product."})
+
     now = utcnow()
     product = Product(
         id=new_uuid(),
@@ -288,6 +303,7 @@ async def create_product(
         purpose=request.purpose,
         intended_users=request.intended_users,
         owner_user_id=member.id,
+        team_id=team_id,
         created_by=member.id,
         starting_point=request.starting_point,
     )
@@ -375,7 +391,7 @@ async def update_product(
             & (ProductProjectBinding.valid_to.is_(None)),
         )
         .join(Project, (Project.tenant_id == ProductProjectBinding.tenant_id) & (Project.id == ProductProjectBinding.project_id))
-        .where(owner_scope(member, actor.org_id), Product.id == product_id, Project.id == project_id)
+        .where(product_visibility_scope(member, actor.org_id, is_platform_admin=actor.is_admin), Product.id == product_id, Project.id == project_id)
     )
     found = pair.first()
     if found is None:
@@ -537,7 +553,7 @@ async def scoped_product(db: AsyncSession, actor: TokenContext, product_id: str,
             member = await current_owner(db, actor)
         except HTTPException:
             raise HTTPException(404, detail={"code": "not_found"}) from None
-        scope = owner_scope(member, actor.org_id)
+        scope = product_visibility_scope(member, actor.org_id, is_platform_admin=actor.is_admin)
     result = await db.execute(
         select(Product, Project)
         .join(
@@ -1111,7 +1127,7 @@ async def list_products(
         ProductProjectBinding.product_id == Product.id,
         ProductProjectBinding.valid_to.is_(None),
     )
-    query = select(Product).where(owner_scope(member, actor.org_id), binding)
+    query = select(Product).where(product_visibility_scope(member, actor.org_id, is_platform_admin=actor.is_admin), binding)
     if cursor is not None:
         try:
             timestamp, product_id = json.loads(base64.urlsafe_b64decode(cursor.encode()).decode())
@@ -1216,7 +1232,11 @@ async def binding_owner(db: AsyncSession, actor: TokenContext, product_id: str, 
         ProductOperation.operation == "createProduct",
         ProductOperation.receipt["fixture_removed"].as_boolean().is_(True),
     )
-    product = await db.scalar(select(Product).where(Product.tenant_id == actor.org_id, Product.id == product_id, ~retired_fixture))
+    product = await db.scalar(
+        select(Product).where(
+            product_visibility_scope(member, actor.org_id, is_platform_admin=actor.is_admin), Product.id == product_id, ~retired_fixture
+        )
+    )
     project = await db.scalar(select(Project).where(Project.tenant_id == actor.org_id, Project.id == project_id))
     if product is None or project is None or product.owner_user_id != member.id or project.owner_user_id != member.id:
         raise HTTPException(404, detail={"code": "not_found"})
@@ -1250,7 +1270,9 @@ async def binding_mutation(
         member, product, project = await binding_owner(db, actor, product_id, project_id)
     else:
         member = await current_owner(db, actor)
-        product = await db.scalar(select(Product).where(Product.tenant_id == actor.org_id, Product.id == product_id))
+        product = await db.scalar(
+            select(Product).where(product_visibility_scope(member, actor.org_id, is_platform_admin=actor.is_admin), Product.id == product_id)
+        )
         if product is None or product.owner_user_id != member.id:
             raise HTTPException(404, detail={"code": "not_found"})
         project = None

@@ -8,6 +8,7 @@ from sqlalchemy import select
 from src.auth.dependencies import get_current_user
 from src.products.models import Product, ProductOperation
 from src.shared.models.organization import Organization, User
+from tests.products.membership import add_team_member
 
 
 @pytest.fixture
@@ -22,6 +23,7 @@ async def owner(db_session, app, valid_token_context):
             user_kind="human",
         )
     )
+    await add_team_member(db_session, valid_token_context)
     await db_session.commit()
     app.dependency_overrides[get_current_user] = lambda: valid_token_context
     return valid_token_context
@@ -84,6 +86,7 @@ async def ui_shared_edit(test_client, db_session, test_engine, owner, app, monke
     product.team_id = owner.team_id
     teammate = owner.model_copy(update={"user_id": "teammate-test-123"})
     db_session.add(User(id=teammate.user_id, org_id=owner.org_id, team_id=owner.team_id, email="teammate@example.test", user_kind="human"))
+    await add_team_member(db_session, teammate)
     await db_session.commit()
     teammate_app = create_app()
     session_factory = async_sessionmaker(test_engine, expire_on_commit=False)

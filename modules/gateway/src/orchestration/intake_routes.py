@@ -95,7 +95,7 @@ from src.orchestration.planning import (
 from src.orchestration.proposal import EpicDisplay, LoopProposal, PlanningIssueReference, WaveDisplay
 from src.products.models import Product
 from src.shared.database import get_db
-from src.shared.identity.product_scope import owner_scope, product_member
+from src.shared.identity.product_scope import product_member, product_visibility_scope
 from src.shared.schemas.auth import TokenContext
 
 logger = logging.getLogger("bedrockgateway.orchestration.intake")
@@ -245,9 +245,16 @@ async def _check_product(db: AsyncSession, current_user: TokenContext, product_i
         user_id=current_user.user_id,
         org_id=current_user.org_id,
         account_type=current_user.account_type or "human",
+        is_platform_admin=current_user.is_admin,
     )
     product = (
-        await db.scalar(select(Product).where(owner_scope(member, current_user.org_id), Product.id == product_id, Product.archived_at.is_(None)))
+        await db.scalar(
+            select(Product).where(
+                product_visibility_scope(member, current_user.org_id, is_platform_admin=current_user.is_admin),
+                Product.id == product_id,
+                Product.archived_at.is_(None),
+            )
+        )
         if member is not None
         else None
     )

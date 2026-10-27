@@ -25,6 +25,7 @@ IDENTITY_HEADERS = frozenset(
         "x-tenant-id",
         "x-owner-sub",
         "x-asset-owner-id",
+        "x-product-id",
         "x-adp-run-service",
         "x-internal-api-key",
         "x-adp-door-identity",
@@ -103,6 +104,11 @@ def verify_identity(
         or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._@:-]{0,255}", payload["asset_owner_id"])
     ):
         raise ValueError("invalid asset owner")
+    if "product_id" in payload and (
+        not isinstance(payload["product_id"], str)
+        or not re.fullmatch(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", payload["product_id"])
+    ):
+        raise ValueError("invalid product")
     return payload
 
 
@@ -218,6 +224,7 @@ async def check_request_auth(request: Request):
             "x-tenant-id": claims["tenant_id"],
             "x-owner-sub": claims["owner_sub"],
             "x-asset-owner-id": claims.get("asset_owner_id", claims["owner_sub"]),
+            "x-product-id": claims.get("product_id", ""),
             "x-adp-run-service": "true",
         }.items()
     )

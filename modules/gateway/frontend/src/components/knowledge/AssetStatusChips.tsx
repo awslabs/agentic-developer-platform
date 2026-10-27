@@ -67,6 +67,8 @@ export interface AssetStatusChipsProps {
   assetType?: string;
   /** Compact mode shows only chip icons inline in the asset list. */
   compact?: boolean;
+  /** Show only this import's stages, without unrelated repository capabilities. */
+  reportedStagesOnly?: boolean;
   /** Enable live polling (stops on terminal state). Defaults to true. */
   enablePolling?: boolean;
   /** Called when the run status changes (e.g. queued→indexing→indexed). */
@@ -87,6 +89,7 @@ export function AssetStatusChips({
   assetId,
   assetType,
   compact = false,
+  reportedStagesOnly = false,
   enablePolling = true,
   onStatusChange,
 }: AssetStatusChipsProps) {
@@ -140,8 +143,8 @@ export function AssetStatusChips({
 
   // Build a map for quick lookup
   const stageMap = new Map(status.stages.map((s) => [s.stage, s]));
-  const stageNames: readonly string[] = assetType === 'doc'
-    ? DOCUMENT_STAGES : assetType === 'url' ? URL_STAGES : STAGES;
+  const stageNames: readonly string[] = reportedStagesOnly ? [...stageMap.keys()]
+    : assetType === 'doc' ? DOCUMENT_STAGES : assetType === 'url' ? URL_STAGES : STAGES;
 
   if (compact) {
     return (

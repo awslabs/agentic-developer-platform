@@ -42,7 +42,7 @@ from src.catalog.routes import (
 )
 from src.products.models import Product, ProductProjectBinding, Project
 from src.shared.database import get_db
-from src.shared.identity.product_scope import owner_scope
+from src.shared.identity.product_scope import product_visibility_scope
 from src.shared.models.base import new_uuid, utcnow
 from src.shared.schemas.auth import TokenContext
 
@@ -163,7 +163,7 @@ async def scoped_project(db: AsyncSession, actor: TokenContext, member, project_
             Project.id == project_id,
             Project.archived_at.is_(None),
             Product.archived_at.is_(None),
-            owner_scope(member, actor.org_id),
+            product_visibility_scope(member, actor.org_id, is_platform_admin=actor.is_admin),
         )
     )
     if project is None:
@@ -262,7 +262,9 @@ async def initiative(db: AsyncSession, actor: TokenContext, initiative_id: str, 
                 select(ContributionHead).where(ContributionHead.tenant_id == actor.org_id, ContributionHead.initiative_id == initiative_id)
             )
         ).all()
-        if not any([await visible_product(db, member, actor.org_id, head.product_id, head.project_id) for head in heads]):
+        if not any(
+            [await visible_product(db, member, actor.org_id, head.product_id, head.project_id, is_platform_admin=actor.is_admin) for head in heads]
+        ):
             fail(404, "not_found")
     return row
 
@@ -286,7 +288,7 @@ async def contribution(db: AsyncSession, actor: TokenContext, project_id: str, c
             ContributionHead.project_id == project_id,
         )
     )
-    if head is None or not await visible_product(db, member, actor.org_id, head.product_id, project_id, lock=lock):
+    if head is None or not await visible_product(db, member, actor.org_id, head.product_id, project_id, lock=lock, is_platform_admin=actor.is_admin):
         fail(404, "not_found")
     return head, await db.get(ContributionVersion, (actor.org_id, CATALOG_SOURCE, contribution_id, head.revision))
 
@@ -302,7 +304,7 @@ async def validate_endpoints(db: AsyncSession, actor: TokenContext, member, proj
         or product_ref.record_type != "product"
     ):
         fail(422, "invalid_request")
-    product = await visible_product(db, member, actor.org_id, product_ref.record_id, project_id, lock=lock)
+    product = await visible_product(db, member, actor.org_id, product_ref.record_id, project_id, lock=lock, is_platform_admin=actor.is_admin)
     if product is None:
         fail(404, "not_found")
     initiative_row = await initiative(db, actor, initiative_ref.record_id, member, lock=lock)
@@ -415,7 +417,12 @@ async def list_initiatives(
             heads = (
                 await db.scalars(select(ContributionHead).where(ContributionHead.tenant_id == actor.org_id, ContributionHead.initiative_id == row.id))
             ).all()
-            if any([await visible_product(db, member, actor.org_id, head.product_id, head.project_id) for head in heads]):
+            if any(
+                [
+                    await visible_product(db, member, actor.org_id, head.product_id, head.project_id, is_platform_admin=actor.is_admin)
+                    for head in heads
+                ]
+            ):
                 visible.append(row)
     page = visible[:limit]
     result = {"items": [initiative_view(row) for row in page]}
@@ -589,7 +596,7 @@ async def list_contributions(
     visible = []
     effective_time = instant(effective_at or utcnow())
     for row in snapshot.values():
-        if await visible_product(db, member, actor.org_id, row.product_id, project_id):
+        if await visible_product(db, member, actor.org_id, row.product_id, project_id, is_platform_admin=actor.is_admin):
             if instant(row.valid_from) <= effective_time and (row.valid_to is None or effective_time < instant(row.valid_to)):
                 visible.append(row)
     response.headers["X-Catalog-View"] = "historical" if effective_at or decision_at else "current"

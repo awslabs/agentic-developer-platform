@@ -154,12 +154,14 @@ assertions, not assumed from component-library choice.
 
 ### Idea
 
-Save the minimal form → receive stable Product/Project and shared team scope (owner access until a team is mapped) →
+Save the minimal form → receive stable Product/Project with the caller's current primary or sole team assigned →
 see confirmed information and two core checks complete → optionally choose an
 existing repository, or explicitly preview a greenfield repo creation. Creation
 requires entitled owner/template revision/visibility/protections and an approved
 effect plan; no billable/model call from Save. A new pipeline is a proposed PR,
-not silently installed. Add a team through existing membership flows when wanted.
+not silently installed. If no primary or sole team is available, choose a primary
+ADP team through existing membership flows before saving. Team members and platform
+admins can access the saved Product; ownership alone does not grant access.
 Connect a repository to meet Getting Started; leave Financials/Advanced for later.
 UI and CLI both finish in a usable saved workspace, not a compulsory wizard gate.
 

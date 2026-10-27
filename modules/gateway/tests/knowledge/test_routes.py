@@ -310,7 +310,7 @@ class TestDeleteAsset:
         async with make_client(db, other_user) as client:
             resp = await client.delete(f"/api/agent-context/assets/{asset_row.id}")
 
-        assert resp.status_code == 403
+        assert resp.status_code == 404
 
 
 # ---------------------------------------------------------------------------
@@ -523,8 +523,8 @@ class TestGetAssetStatus:
         assert resp.status_code == 404
 
     @pytest.mark.anyio
-    async def test_status_admin_can_see_others_asset(self, make_client, admin_user):
-        """Admin can view status of any asset in their tenant."""
+    async def test_status_admin_cannot_see_others_personal_asset(self, make_client, admin_user):
+        """Personal imports remain private even from tenant administrators."""
         asset_id = uuid.uuid4()
         asset_row = FakeRow(
             id=asset_id,
@@ -538,8 +538,7 @@ class TestGetAssetStatus:
         async with make_client(db, admin_user) as client:
             resp = await client.get(f"/api/agent-context/assets/{asset_id}/status")
 
-        assert resp.status_code == 200
-        assert resp.json()["status"] == "complete"
+        assert resp.status_code == 404
 
     @pytest.mark.anyio
     async def test_status_handles_none_status_cleanly(self, make_client, fake_user):

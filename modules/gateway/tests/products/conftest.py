@@ -4,6 +4,7 @@ import pytest
 
 from src.auth.dependencies import get_current_user
 from src.shared.models.organization import Organization, User
+from tests.products.membership import add_team_member
 
 
 @pytest.fixture(autouse=True)
@@ -78,6 +79,7 @@ async def source_member(db_session, app, valid_token_context):
             user_kind="human",
         )
     )
+    await add_team_member(db_session, valid_token_context)
     await db_session.commit()
     app.dependency_overrides[get_current_user] = lambda: valid_token_context
     return valid_token_context

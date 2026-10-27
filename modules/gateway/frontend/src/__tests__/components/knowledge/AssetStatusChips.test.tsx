@@ -119,6 +119,18 @@ describe('AssetStatusChips', () => {
     vi.clearAllMocks();
   });
 
+  it.each(['repo', 'url', 'doc'])('shows only performed %s import stages, including indexing failure', async (assetType) => {
+    mockGetAssetStatus.mockResolvedValue({ ...fullStatusResponse, stages: [
+      { ...fullStatusResponse.stages[2], status: 'failed', error: 'Search indexing unavailable' },
+    ] });
+    render(<AssetStatusChips assetId="asset-001" assetType={assetType} reportedStagesOnly />);
+    expect(await screen.findByTestId('stage-chip-embed_vectors')).toHaveTextContent('Embeddings');
+    expect(screen.getByTestId('stage-chip-embed_vectors').className).toContain('bg-red-100');
+    expect(screen.queryByTestId('stage-chip-cgc_structural')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('stage-chip-graphrag')).not.toBeInTheDocument();
+    expect(screen.queryByText('not available')).not.toBeInTheDocument();
+  });
+
   it('shows loading state while fetching', () => {
     // Never resolve the promise
     mockGetAssetStatus.mockReturnValue(new Promise(() => {}));

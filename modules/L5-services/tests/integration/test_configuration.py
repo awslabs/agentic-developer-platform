@@ -11,6 +11,7 @@ from l5_services.models.configuration import Configuration, ConfigurationReceipt
 from src.auth.dependencies import get_current_user
 from src.products.models import ProductChange, Project
 from src.shared.models.organization import Organization, User
+from tests.products.membership import add_team_member
 from tests.products.test_i05 import REQUEST
 
 @pytest.fixture
@@ -44,6 +45,8 @@ async def configuration_scenario(app, test_client, test_engine, db_session, db_s
         User(id=other_actor.user_id, org_id=other_actor.org_id, team_id=other_actor.team_id,
              email="scenario-second@example.test", user_kind="human"),
     ])
+    await add_team_member(db_session, valid_token_context)
+    await add_team_member(db_session, other_actor)
     await db_session.commit()
     current_actor = {"value": valid_token_context}
     app.dependency_overrides[get_current_user] = lambda: current_actor["value"]

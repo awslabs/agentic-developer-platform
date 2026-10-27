@@ -406,7 +406,11 @@ def require_read_admission(operation, arguments, claims=None):
             raise HTTPException(503, "knowledge_admission_unavailable")
         memory.validate_arguments(operation, arguments)
         return
-    if operation == "search" and arguments.get("scope", "code") != "code":
+    if (
+        operation == "search"
+        and arguments.get("scope", "code") not in ("code", "personal")
+        and not (arguments.get("product_id") and arguments.get("scope") == "docs")
+    ):
         raise HTTPException(503, "knowledge_admission_unavailable")
     if operation not in {"search", "understand", "impact", "browse", "secure"}:
         raise HTTPException(404, "knowledge tool unavailable")
@@ -488,6 +492,9 @@ async def _serve(request: Request, packet: dict, runtime):
         raise HTTPException(400, "invalid knowledge request")
     arguments = dict(arguments)
     claims = await verify_facade(arguments.pop("adp_assertion", None), operation, arguments, request_id)
+    from src.agentauth.product_knowledge import authorize_product, requested_product
+
+    product_id = requested_product(operation, arguments)
     try:
         require_read_admission(operation, arguments, claims)
     except HTTPException as exc:
@@ -516,6 +523,9 @@ async def _serve(request: Request, packet: dict, runtime):
             headers={"Cache-Control": "no-store"},
         )
     async with locked_human_identity(claims["principal"]) as (identity, db):
+        if product_id:
+            await authorize_product(db, user_id=claims["principal"]["user_id"], tenant_id=claims["principal"]["tenant_id"], product_id=product_id)
+            identity["x-product-id"] = product_id
         await check_policy(claims, operation, db, runtime)
         check_fresh(claims)
         native = None
@@ -578,6 +588,8 @@ async def _serve(request: Request, packet: dict, runtime):
                     answer = {**answer, "result": {**result, "isError": True}}
                     break
         await check_policy(claims, operation, db, runtime)
+        if product_id:
+            await authorize_product(db, user_id=claims["principal"]["user_id"], tenant_id=claims["principal"]["tenant_id"], product_id=product_id)
         if await asyncio.to_thread(current_binding) != binding:
             raise ValueError("knowledge deployment changed")
         check_fresh(claims)

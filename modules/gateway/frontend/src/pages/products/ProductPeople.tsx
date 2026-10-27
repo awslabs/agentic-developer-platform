@@ -128,7 +128,7 @@ export default function ProductPeople({ productId, projectId, orgId, userId, rev
     {people ? <>
       <dl className="grid gap-4 sm:grid-cols-2"><div><dt className="product-muted">Product owner</dt><dd className="mt-1 font-semibold">{label(people.owner)}</dd></div>
         <div><dt className="product-muted">ADP team</dt><dd className="mt-1 font-semibold">{people.team?.name ?? 'No team assigned'}</dd></div></dl>
-      <p className="product-muted">The owner and team can access this product across all its delivery scopes.</p>
+      <p className="product-muted">Product team members and platform admins can access this product across all its delivery scopes.</p>
       {people.team && <div><h3 className="mb-2 font-semibold">Team members</h3>
         {people.members.length ? <ul className="flex flex-wrap gap-2">{people.members.map(person => <li className="product-person" key={person.id}>{label(person)}</li>)}</ul> : <p className="product-muted">No members in this team yet.</p>}
         {people.next_offset !== null && <button type="button" onClick={() => void refresh(people.next_offset!).catch(() => setError('Could not load more members.'))}>Load more members</button>}
@@ -144,7 +144,7 @@ export default function ProductPeople({ productId, projectId, orgId, userId, rev
           if (!pending && Object.keys(patch).length) void save({ revision: people.revision, receipt: productReceipt(), patch });
         }}>
           {people.permissions.manage_team && <label>Product team<select value={teamId} disabled={busy || !!pending || !choicesReady} onChange={event => setTeamId(event.target.value)}>
-            <option value="">No team</option>{teams.map(team => <option key={team.id} value={team.id}>{team.name}</option>)}
+            <option value="">No team (platform admins only)</option>{teams.map(team => <option key={team.id} value={team.id}>{team.name}</option>)}
           </select></label>}
           {people.permissions.manage_people && <label>Product owner<select value={ownerId} disabled={busy || !!pending || !choicesReady} onChange={event => setOwnerId(event.target.value)}>
             {!users.some(person => person.id === people.owner.id) && <option value={people.owner.id}>{label(people.owner)}</option>}

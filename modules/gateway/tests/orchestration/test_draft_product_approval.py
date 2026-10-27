@@ -2,7 +2,7 @@
 
 import pytest
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import select
+from sqlalchemy import delete, select
 
 from src.orchestration.adapters.github_commands import CommandVerb, EngineCommand
 from src.orchestration.adapters.github_comments import GateAnswerStatus, InputPath, apply_gate_answer_for_context
@@ -11,6 +11,7 @@ from src.orchestration.models import DecisionKind, OrchestrationDecision, Orches
 from src.orchestration.registration import ACCEPTANCE_GATE_REF, register_draft_proposal
 from src.products.models import Product
 from src.shared.models.base import utcnow
+from src.shared.models.organization import TeamMembership, User
 
 from . import test_proposed_policy_activation as policy_fixtures
 from . import test_registration as registration
@@ -41,6 +42,17 @@ async def draft(session, registrar, product_case):
             (await session.get(Product, (registration.ORG_A, product_id))).owner_user_id = "another-owner"
     result, _ = await register_draft_proposal(session, registration.gateless_proposal(product_id=product_id), registrar)
     gate = await session.scalar(select(OrchestrationNode).where(OrchestrationNode.node_ref == ACCEPTANCE_GATE_REF))
+    if product_case == "lost_team_access":
+        product = await session.get(Product, (registration.ORG_A, product_id))
+        # Revocation must take effect even for the owner with a stale team pointer.
+        (await session.get(User, user_id)).team_id = product.team_id
+        await session.execute(
+            delete(TeamMembership).where(
+                TeamMembership.user_id == user_id,
+                TeamMembership.org_id == registration.ORG_A,
+                TeamMembership.team_id == product.team_id,
+            )
+        )
     await session.commit()
     return result, gate.id
 
@@ -58,7 +70,7 @@ async def github_answer(session, access, gate_id, expected_hash, *, approve=True
     )
 
 
-@pytest.mark.parametrize("product_case", ["missing", "unknown", "other_tenant", "other_owner", "archived"])
+@pytest.mark.parametrize("product_case", ["missing", "unknown", "other_tenant", "lost_team_access", "archived"])
 @pytest.mark.parametrize("ingress", ["dashboard", "github"])
 @pytest.mark.parametrize("bound", [False, True])
 async def test_invalid_product_cannot_approve_fresh_draft(session, registrar, access, controls_app, product_case, ingress, bound):
@@ -77,8 +89,9 @@ async def test_invalid_product_cannot_approve_fresh_draft(session, registrar, ac
     assert await snapshot(session) == before
 
 
-async def test_accessible_product_approval_and_bound_retry(session, registrar, access):
-    result, gate_id = await draft(session, registrar, "accessible")
+@pytest.mark.parametrize("product_case", ["accessible", "other_owner"])
+async def test_accessible_product_approval_and_bound_retry(session, registrar, access, product_case):
+    result, gate_id = await draft(session, registrar, product_case)
     outcome = await github_answer(session, access, gate_id, result.plan_hash)
     assert outcome.status is GateAnswerStatus.APPLIED
     await session.commit()

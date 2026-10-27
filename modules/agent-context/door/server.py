@@ -27,6 +27,7 @@ import boto3
 from fastapi import FastAPI, Request, Response
 
 from .acl import (
+    KnowledgeScopeLimitError,
     CallerPrincipal,
     PostgresACLStore,
     SearchHit,
@@ -66,6 +67,7 @@ TOOLS: list[dict[str, Any]] = [
             "scope": {"type": "string", "required": False},
             "limit": {"type": "integer", "required": False},
             "project": {"type": "string", "required": False},
+            "product_id": {"type": "string", "required": False},
         },
     },
     {
@@ -662,6 +664,14 @@ async def _dispatch_tool(
     if name not in DISPATCH_VERBS:
         return {"error": f"Unknown tool: {name}"}
 
+    requested_product = arguments.get("product_id")
+    authorized_product = caller.product_id if caller else ""
+    if requested_product or authorized_product:
+        if not authorized_product or requested_product != authorized_product or not caller.run_bound:
+            return {"error": "Product knowledge authority required", "code": "product_access_denied"}
+        if name != "search" or arguments.get("scope", "code") not in {"code", "docs"} or arguments.get("project"):
+            return {"error": "Product knowledge supports search without a legacy project scope", "code": "unsupported_product_operation"}
+
     # Gate 1: the ACL store must be live for any verb that authorises against
     # it. No store → no reads (#5658), checked before any backend call.
     if name in ACL_ENFORCED_VERBS and state.acl_store is None:
@@ -811,6 +821,11 @@ async def _handle_search(
     if not query:
         return {"results": [], "total": 0, "query": ""}
 
+    if caller is not None and caller.product_id:
+        return await _handle_semantic_search(query, limit, caller)
+    if scope == "personal":
+        return await _handle_semantic_search(query, limit, caller, project_scope, personal_only=True)
+
     # Route by scope
     if scope == "memory":
         # Memory search routes through recall_memory (personal context isolation).
@@ -916,10 +931,13 @@ async def _handle_semantic_search(
     limit: int,
     caller: CallerPrincipal | None,
     project_scope: ProjectScope | None = None,
+    *,
+    personal_only: bool = False,
 ) -> dict[str, Any]:
     """Scoped semantic search via S3 Vectors (Story 5, #1774).
 
-    Unions results from shared + caller's tenant + caller's personal indexes.
+    Product calls search only their scoped registrations in the tenant index.
+    Other calls union shared + tenant + personal indexes, excluding Product data.
     Requires semantic_enabled=True, s3_vectors_bucket configured, and a resolved caller.
     Uses singleton code_store and async HTTP client initialized at startup.
     """
@@ -930,6 +948,13 @@ async def _handle_semantic_search(
         return {"results": [], "total": 0, "query": query}
 
     try:
+        # Resolve live generations before nearest-neighbor selection. Filtering
+        # stale hits only afterwards lets old duplicate chunks consume top-K.
+        active_attempt_ids = set()
+        if caller.run_bound:
+            if state.acl_store is None:
+                return {"results": [], "total": 0, "query": query}
+            active_attempt_ids = state.acl_store.get_active_ingestion_attempts(caller)
         # Generate query embedding via LiteLLM (async — does not block event loop)
         embed_response = await state.semantic_http_client.post(
             f"{config.litellm_url}/embeddings",
@@ -948,6 +973,9 @@ async def _handle_semantic_search(
             tenant_id=caller.tenant_id or None,
             owner_sub=caller.owner_sub or None,
             top_k=limit,
+            active_attempt_ids=active_attempt_ids,
+            **({"product_id": caller.product_id} if caller.product_id else {}),
+            **({"personal_only": True} if personal_only else {}),
         )
 
         # Index selection bounds the tenant but does not authorize every private
@@ -964,11 +992,21 @@ async def _handle_semantic_search(
                     "source_type": metadata.get("source_type", ""),
                     "section_heading": metadata.get("section_heading", ""),
                     "chunk_text": metadata.get("chunk_text", ""),
+                    "product_id": metadata.get("product_id", ""),
+                    "tenant_id": metadata.get("tenant_id", ""),
+                    "owner_sub": metadata.get("owner_sub", ""),
+                    "asset_id": metadata.get("asset_id", ""),
+                    "ingestion_attempt_id": metadata.get("ingestion_attempt_id", ""),
+                    "visibility": metadata.get("visibility", ""),
+                    "source_ref": metadata.get("source_ref", ""),
+                    "content_s3_key": metadata.get("content_s3_key", ""),
                 })
             )
         filtered = apply_project_filter(_apply_acl(hits, caller), project_scope)
         formatted = [hit.data for hit in filtered]
         return {"results": formatted[:limit], "total": len(formatted), "query": query}
+    except KnowledgeScopeLimitError as exc:
+        return {"error": str(exc), "code": "knowledge_scope_limit", "results": [], "total": 0}
     except Exception:
         log.warning("Semantic search failed", exc_info=True)
         return {"results": [], "total": 0, "query": query}
@@ -976,7 +1014,7 @@ async def _handle_semantic_search(
 
 def _authorized_structural_request(target: str, caller: CallerPrincipal | None) -> tuple[str, str] | None:
     """Resolve a fully qualified permitted repo before any graph or object read."""
-    if caller is None or not caller.is_resolved or state.acl_store is None:
+    if caller is None or not caller.is_resolved or caller.product_id or state.acl_store is None:
         return None
     try:
         allowed = state.acl_store.get_allowed_repos(caller)
@@ -1374,13 +1412,20 @@ def _apply_acl(hits: list[SearchHit], caller: CallerPrincipal | None) -> list[Se
         )
         return []
 
+    if caller.product_id:
+        return filter_results(hits, caller, state.acl_store)
+
     # Split on provenance. Unattributed hits are only served when their storage
     # key is positively identified as shared platform content.
     shared_hits: list[SearchHit] = []
     unattributed: list[SearchHit] = []
     repo_hits: list[SearchHit] = []
     for hit in hits:
-        if hit.repo_name:
+        if hit.data.get("product_id") or hit.data.get("visibility") == "product":
+            unattributed.append(hit)
+        elif hit.data.get("visibility") == "personal":
+            repo_hits.append(hit)  # Registration provenance authorizes URL/doc hits too.
+        elif hit.repo_name:
             repo_hits.append(hit)
         elif is_shared_content_path(str(hit.data.get("path", ""))):
             shared_hits.append(hit)

@@ -13,6 +13,7 @@ from src.product_onboarding.handoffs import observed_handoff_effect
 from src.products.models import ProductOnboardingSession, ProductOperation
 from src.products.routes import require_profile_admission, scoped_product
 from src.shared.database import get_db
+from src.shared.identity.product_authority import stored_product_actor
 from src.shared.models.base import utcnow
 from src.shared.schemas.auth import TokenContext
 
@@ -72,8 +73,16 @@ async def apply_callback(
         or request.binding_generation != operation.request["generation"]
     ):
         raise HTTPException(409, detail={"code": "callback_scope_mismatch"})
-    member_actor = actor.model_copy(update={"account_type": "human", "user_id": operation.actor_id, "is_admin": False})
-    member, product, _ = await scoped_product(db, member_actor, operation.product_id, operation.project_id)
+    member_actor = actor.model_copy(update={"account_type": "human", "user_id": operation.actor_id, "cognito_username": "", "is_admin": False})
+    try:
+        member, product, _ = await scoped_product(db, member_actor, operation.product_id, operation.project_id)
+    except HTTPException as exc:
+        if exc.status_code != 404:
+            raise
+        # A stored initiator can be an administrator awaiting team assignment.
+        # Revalidate its current global authority; the callback carries no grant.
+        member_actor = await stored_product_actor(db, user_id=operation.actor_id, tenant_id=operation.tenant_id)
+        member, product, _ = await scoped_product(db, member_actor, operation.product_id, operation.project_id)
     member_actor = member_actor.model_copy(update={"team_id": member.team_id or ""})
     session = await db.get(ProductOnboardingSession, (actor.org_id, operation.session_id))
     if session is None or session.state not in ("open", "waiting_external") or product.archived_at is not None:

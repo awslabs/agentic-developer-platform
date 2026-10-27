@@ -7,6 +7,7 @@ import ProductOnboarding from './ProductOnboarding';
 import ProductSources from './ProductSources';
 import ProductOrganization from './ProductOrganization';
 import ProductPeople from './ProductPeople';
+import Knowledge from '@/pages/Knowledge';
 import type { ProductPeople as People } from '@/services/products';
 import './productWorkspace.css';
 import { productDraftKey, readProductDraft, readProjectDraft, writeProjectDraft, readBindingWrite, writeBindingWrite, serverFieldErrors, validateProductFields, writeProductDraft, type FieldErrors, type PendingProductWrite, type PendingProjectWrite, type PendingBindingWrite } from './productDraft';
@@ -44,7 +45,7 @@ export default function ProductOverview() {
   const [organizationOpen, setOrganizationOpen] = useState(false);
   const workspaceKey = `product-workspace:${user?.orgId}:${user?.id}:${productId}`;
   const savedWorkspace = (() => { try { return JSON.parse(sessionStorage.getItem(workspaceKey) || '{}'); } catch { return {}; } })();
-  const [tab, setTab] = useState<'overview' | 'setup' | 'services'>(['overview', 'setup', 'services'].includes(savedWorkspace.tab) ? savedWorkspace.tab : 'overview');
+  const [tab, setTab] = useState<'overview' | 'setup' | 'services' | 'knowledge'>(['overview', 'setup', 'services', 'knowledge'].includes(savedWorkspace.tab) ? savedWorkspace.tab : 'overview');
   const [section, setSection] = useState<'information' | 'basic' | 'advanced' | 'financials'>(['information', 'basic', 'advanced', 'financials'].includes(savedWorkspace.section) ? savedWorkspace.section : 'information');
   useEffect(() => {
     try { sessionStorage.setItem(workspaceKey, JSON.stringify({ tab, section })); } catch { /* Navigation still works without storage. */ }
@@ -379,10 +380,11 @@ export default function ProductOverview() {
 
       </header>
       <nav aria-label="Product workspace" className="product-tabs">
-        {([['overview', 'Overview'], ['setup', 'Profile setup'], ['services', 'Context & services']] as const).map(([value, label]) =>
+        {([['overview', 'Overview'], ['setup', 'Profile setup'], ['services', 'Context & services'], ['knowledge', 'Knowledge']] as const).map(([value, label]) =>
           <button type="button" key={value} aria-current={tab === value ? 'page' : undefined} onClick={() => setTab(value)}>{label}</button>)}
       </nav>
-      <div className="product-content-grid">
+      {tab === 'knowledge' && productId && <Knowledge productId={productId} />}
+      <div hidden={tab === 'knowledge'} className={tab === 'knowledge' ? undefined : 'product-content-grid'}>
         <div className="min-w-0 space-y-5">
           <div hidden={tab !== 'overview'} className="space-y-5">
             <section className="blueprint-card product-card product-hero"><p className="product-eyebrow">One home for your product</p>

@@ -8,6 +8,7 @@ from sqlalchemy import func, select
 from src.auth.dependencies import get_current_user
 from src.products.models import Product, ProductChange, ProductOperation, ProductProjectBinding, Project
 from src.shared.models.organization import Organization, User
+from tests.products.membership import add_team_member, select_creation_team
 
 REQUEST = {
     "name": "Planner",
@@ -30,6 +31,7 @@ async def owner(app, db_session, valid_token_context):
             user_kind="human",
         )
     )
+    await add_team_member(db_session, valid_token_context)
     await db_session.commit()
     app.dependency_overrides[get_current_user] = lambda: valid_token_context
     return valid_token_context
@@ -211,6 +213,7 @@ async def shared_team_permissions(test_client, db_session, app, owner, monkeypat
 
     fixed_at = datetime(2026, 3, 1, tzinfo=UTC)
     monkeypatch.setattr("src.products.routes.utcnow", lambda: fixed_at)
+    await select_creation_team(db_session, owner, "initial-owner-team")
     created = await test_client.post("/v1/products", json=REQUEST, headers={"Idempotency-Key": "create_shared_team_01"})
     assert created.status_code == 201, created.text
     product_id, first_id = created.json()["product_id"], created.json()["project_id"]
@@ -220,7 +223,6 @@ async def shared_team_permissions(test_client, db_session, app, owner, monkeypat
         [
             Project(id=second_id, tenant_id=owner.org_id, name="Second", owner_user_id=owner.user_id),
             User(id=editor.user_id, org_id=owner.org_id, team_id=editor.team_id, email="editor@example.test", user_kind="human"),
-            Team(id=owner.team_id, org_id=owner.org_id, department_id="test", name="Shared team"),
             Team(id=editor.team_id, org_id=owner.org_id, department_id="test", name="Editor's primary"),
             Team(id="owner-only-team", org_id=owner.org_id, department_id="test", name="Owner-only team"),
             TenantMembership(id="owner-admin-8248", tenant_id=owner.org_id, user_id=owner.user_id, role="org_admin"),
@@ -234,6 +236,8 @@ async def shared_team_permissions(test_client, db_session, app, owner, monkeypat
             TeamMembership(user_id=editor.user_id, org_id=owner.org_id, team_id=owner.team_id, is_primary=False),
         ]
     )
+    await db_session.commit()
+    await add_team_member(db_session, owner, team_id="owner-only-team", primary=False)
     await db_session.commit()
     bound = await test_client.post(f"/v1/products/{product_id}/projects", json={"project_id": second_id}, headers=headers(1, "bind_shared_scope_01"))
     assert bound.status_code == 200, bound.text
@@ -319,7 +323,7 @@ async def shared_team_permissions(test_client, db_session, app, owner, monkeypat
 
 
 @pytest.mark.asyncio
-async def test_discovery_uses_current_product_owner_for_both_scopes(test_client, db_session, app, owner):
+async def test_discovery_uses_current_product_team_for_both_scopes(test_client, db_session, app, owner):
     from src.shared.models.onboarding import TenantMembership
     from src.shared.models.organization import Team
 
@@ -337,6 +341,8 @@ async def test_discovery_uses_current_product_owner_for_both_scopes(test_client,
             TenantMembership(tenant_id=owner.org_id, user_id=new_owner.user_id, role="member"),
         ]
     )
+    await db_session.commit()
+    await add_team_member(db_session, new_owner)
     await db_session.commit()
     path = f"/v1/products/{product_id}/projects"
     bound = await test_client.post(path, json={"project_id": "second-owned-scope"}, headers=headers(1, "discovery_bind_second_01"))

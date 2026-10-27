@@ -2,7 +2,7 @@
 
 from datetime import UTC
 
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, false, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.products.models import Product
@@ -13,28 +13,48 @@ from src.shared.models.vault import CredentialServiceDelegation, UserCredential
 from src.shared.schemas.auth import TokenContext
 
 
-async def product_member(db: AsyncSession, *, user_id: str, org_id: str, username: str = "", account_type: str = "human") -> User | None:
+async def product_member(
+    db: AsyncSession, *, user_id: str, org_id: str, username: str = "", account_type: str = "human", is_platform_admin: bool = False
+) -> User | None:
     if not user_id or not org_id or account_type != "human":
         return None
     member = await workspaces.workspace_user(db, user_id, org_id, username=username, refresh=True)
+    # This flag must come from get_current_user/apply_platform_admin_authority,
+    # never a stored display role or caller-supplied identity field. Admins can
+    # inspect the selected tenant even without local workspace membership.
+    if member is None and is_platform_admin:
+        member = await workspaces.login_user(db, user_id, refresh=True)
     if member is None or member.user_kind != "human" or member.is_shadow:
         return None
     return member
 
 
+def product_visibility_scope(member: User | None, tenant_id: str, *, is_platform_admin: bool = False):
+    """Current assigned-team visibility, with a trusted platform-admin exception.
+
+    An owner label or stale users.team_id pointer is not membership evidence.
+    Teamless legacy Products remain administrator-only. Every branch retains
+    the selected tenant boundary, including the platform administrator branch.
+    """
+    if is_platform_admin:
+        return Product.tenant_id == tenant_id
+    if member is None:
+        return false()
+    membership = (
+        select(TeamMembership.id)
+        .where(
+            TeamMembership.user_id == member.id,
+            TeamMembership.org_id == tenant_id,
+            TeamMembership.team_id == Product.team_id,
+        )
+        .exists()
+    )
+    return and_(Product.tenant_id == tenant_id, Product.team_id.is_not(None), membership)
+
+
 def owner_scope(member: User, tenant_id: str):
-    memberships = select(TeamMembership.id).where(
-        TeamMembership.user_id == member.id,
-        TeamMembership.org_id == tenant_id,
-    )
-    team_access = and_(
-        Product.team_id.is_not(None),
-        or_(
-            memberships.where(TeamMembership.team_id == Product.team_id).exists(),
-            and_(~memberships.exists(), Product.team_id == member.team_id),
-        ),
-    )
-    return and_(Product.tenant_id == tenant_id, or_(Product.owner_user_id == member.id, team_access))
+    """Compatibility for delegated callers: no owner shortcut or admin override."""
+    return product_visibility_scope(member, tenant_id)
 
 
 async def service_product_scope(

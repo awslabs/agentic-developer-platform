@@ -80,6 +80,30 @@ describe('knowledge service', () => {
       expect(result.quota?.repos?.used).toBe(1);
     });
 
+    it('sends Product identity and metadata search, not a delivery Project', async () => {
+      mockGet.mockResolvedValue({ items: [{ ...mockApiAsset, product_id: 'product-one', can_manage: true }], total: 1 });
+      const result = await listAssets({ scope: 'product', productId: 'product-one', search: 'manual' });
+      expect(mockGet).toHaveBeenCalledWith('/api/agent-context/assets?scope=product&product_id=product-one&search=manual&page=1&page_size=20');
+      expect(result.items[0]).toMatchObject({ productId: 'product-one', canManage: true });
+    });
+
+    it('does not grant management when the server omits permission', async () => {
+      mockGet.mockResolvedValue({ items: [mockApiAsset], total: 1 });
+      expect((await listAssets()).items[0].canManage).toBe(false);
+    });
+
+    it.each([
+      { product_id: undefined, owner_sub: null, project_id: null },
+      { product_id: 'another-product', owner_sub: null, project_id: null },
+      { product_id: 'product-one', owner_sub: 'personal-owner', project_id: null },
+      { product_id: 'product-one', owner_sub: null, project_id: 'delivery-project' },
+    ])('does not present unconfirmed ownership as shared Product information: %j', async (ownership) => {
+      mockGet.mockResolvedValue({ items: [{ ...mockApiAsset, ...ownership }], total: 1 });
+      await expect(listAssets({ scope: 'product', productId: 'product-one' })).rejects.toThrow(
+        "Could not confirm this Product's knowledge",
+      );
+    });
+
     it('handles empty response', async () => {
       mockGet.mockResolvedValue({
         items: [],

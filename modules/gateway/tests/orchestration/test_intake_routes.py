@@ -942,7 +942,7 @@ class TestDerivingAPlanFromARefinedIntent:
 
         assert [result.status_code for result in (started, planned)] == [422, 422]
         assert [result.json()["detail"]["error"] for result in (started, planned)] == ["product_unavailable"] * 2
-        assert checked == [{"user_id": OWNER, "org_id": ORG, "account_type": "human"}] * 2
+        assert checked == [{"user_id": OWNER, "org_id": ORG, "account_type": "human", "is_platform_admin": False}] * 2
         assert ingest.calls == []
 
     def test_unreadable_issue_refuses_start_and_plan_without_dispatch(self, monkeypatch):

@@ -38,7 +38,7 @@ _tracer = get_tracer("knowledge-layer.sqs-worker")
 
 from config import settings
 from github_auth import InstallationRevokedError, mint_github_token, mint_installation_token
-from scope import ScopeValidationError, parse_scope
+from scope import asset_storage_prefix, validate_ingestion_attempt, ScopeValidationError, parse_scope
 from source_admission import SourceAdmissionError, validate_source
 from status_callback import emit_status_callback
 from ingestion_result import RESULT_ENV, read as read_ingestion_result
@@ -472,7 +472,14 @@ def main():
         sys.exit(1)
 
     # Export scope as env vars for child processes (S3 prefix routing in #1773)
+    if scope.is_product or registry_asset_id:
+        asset_storage_prefix(scope, "content", registry_asset_id)
     scope_env = scope.to_env()
+    scope_env["INGESTION_REGISTRY_ASSET_ID"] = registry_asset_id or ""
+    scope_env["INGESTION_ATTEMPT_ID"] = message.get("ingestion_attempt_id") or ""
+    if scope.is_product or (scope.is_personal and registry_asset_id):
+        validate_ingestion_attempt(message.get("ingestion_attempt_id"))
+    state_source = registry_asset_id if scope.is_product or (scope.is_personal and registry_asset_id) else source
 
     # Set correlation context from SQS envelope (fail-open)
     safe_emit(
@@ -500,9 +507,9 @@ def main():
                 installation_id,
                 e,
             )
-            update_dynamo_status(source, content_type, "failed", error=error_msg, tags=tags)
+            update_dynamo_status(state_source, content_type, "failed", error=error_msg, tags=tags)
             write_dynamo_run_record(
-                source,
+                state_source,
                 content_type,
                 "failed",
                 0.0,
@@ -539,7 +546,7 @@ def main():
     log.info("Processing: %s (%s) triggered_by=%s", source, content_type, triggered_by)
 
     # Update DynamoDB status to "processing"
-    update_dynamo_status(source, content_type, "processing", tags=tags)
+    update_dynamo_status(state_source, content_type, "processing", tags=tags)
 
     # Emit status callback: worker "processing" → gateway "indexing" (#2049)
     safe_emit(emit_status_callback, registry_asset_id, "indexing", tenant_id=scope.tenant_id, callback_grant=callback_grant)
@@ -553,6 +560,7 @@ def main():
         "owner_sub": scope.owner_sub or "",
         "tenant_id": scope.tenant_id or "",
         "project_id": scope.project_id or "",
+        "product_id": scope.product_id or "",
         "visibility": scope.visibility,
     }
     root_span_cm = _tracer.start_as_current_span("ingestion_run", attributes=root_span_attrs)
@@ -588,9 +596,9 @@ def main():
             pass
 
         # Persist the producer result without inventing stage outcomes.
-        update_dynamo_status(source, content_type, outcome["status"], tags=tags, steps=outcome["steps"])
+        update_dynamo_status(state_source, content_type, outcome["status"], tags=tags, steps=outcome["steps"])
         write_dynamo_run_record(
-            source,
+            state_source,
             content_type,
             "success" if outcome["status"] == "complete" else "partial",
             duration,
@@ -641,9 +649,9 @@ def main():
             pass
 
         # Failure — update state but don't delete message (goes back to queue for retry, then DLQ)
-        update_dynamo_status(source, content_type, "failed", error=error_msg, tags=tags, steps=failed_steps)
+        update_dynamo_status(state_source, content_type, "failed", error=error_msg, tags=tags, steps=failed_steps)
         write_dynamo_run_record(
-            source,
+            state_source,
             content_type,
             "failed",
             duration,

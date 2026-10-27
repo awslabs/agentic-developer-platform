@@ -27,6 +27,7 @@ async def product_people_fixture(test_client, db_session, source_member):
     await db_session.flush()
     db_session.add_all(
         [
+            TeamMembership(org_id=org, user_id=source_member.user_id, team_id="product-team"),
             TeamMembership(org_id=org, user_id="member", team_id="product-team"),
             TeamMembership(org_id=org, user_id="revoked", team_id="other-team"),
             UserIdentity(
@@ -89,8 +90,8 @@ async def test_people_exposes_only_current_humans_and_proven_same_org_identities
     assert people["is_owner"] is True
     assert people["permissions"] == {"manage_team": False, "manage_people": False, "enroll_github": False}
     assert people["members"] == [
-        {"id": "legacy", "name": "Legacy", "github_username": None},
         {"id": "member", "name": "Member", "github_username": "member-github"},
+        {"id": "user-test-123", "name": "Organization member", "github_username": None},
     ]
     first = (await test_client.get(path + "/people?limit=1")).json()
     second = (await test_client.get(path + f"/people?limit=1&offset={first['next_offset']}")).json()
@@ -99,7 +100,8 @@ async def test_people_exposes_only_current_humans_and_proven_same_org_identities
 
 
 @pytest.mark.parametrize(
-    "user_id,org_id,expected", [("member", "org-test-123", 200), ("revoked", "org-test-123", 404), ("foreign", "foreign-org", 404)]
+    "user_id,org_id,expected",
+    [("member", "org-test-123", 200), ("legacy", "org-test-123", 404), ("revoked", "org-test-123", 404), ("foreign", "foreign-org", 404)],
 )
 async def test_people_rechecks_scope(test_client, app, source_member, product_people_fixture, user_id, org_id, expected):
     path, _ = product_people_fixture

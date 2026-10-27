@@ -20,8 +20,11 @@ model-invocation scopes do not authorize these callbacks.
 
 The path shorthand **P** below is `/products/{product_id}/projects/{project_id}`,
 **S** is `P/onboarding-sessions/{session_id}`. IDs in paths are untrusted selectors.
-Server resolves live tenant + current relationship + inherited Product-team access
-(or owner access before team mapping) + existing operation rights + source permissions. Personal/team credentials retain original scope.
+Server resolves the selected tenant + current relationship + current Product-team
+membership or verified platform-admin authority + existing operation rights + source
+permissions. Ownership and organization-admin roles alone grant no visibility;
+legacy teamless Products are administrator-only until assigned. Personal/team
+credentials retain original scope.
 Product/Project configuration has no `visibility` input. `Only me` / `Product team`
 remains a run/activity choice in #8148; private results cannot feed shared context
 implicitly. Product `team_id` is the single mapping for all bound Projects. A
@@ -51,8 +54,8 @@ operations. Guided model calls retain existing budget and consent enforcement.
 
 | operationId | Route relative to `/v1` | Authorization / effect |
 |---|---|---|
-| `listProducts` | GET `/products` | Member; shared metadata, lifecycle, optional authorized team label and only accessible Project IDs. No Product-wide completeness or hidden totals. |
-| `createProduct` | POST `/products` | Member creating a Product with optional existing-team mapping, or permitted owner assignment; missing team permits an owner-accessible draft. Name, purpose and intended users are required; optional domain is saved atomically. Atomic Product/Project/binding; 201 Profile, Location and Profile-Revision. |
+| `listProducts` | GET `/products` | Current Product team members or verified platform administrators in the selected tenant; shared metadata, lifecycle, optional authorized team label and only accessible Project IDs. No Product-wide completeness or hidden totals. |
+| `createProduct` | POST `/products` | Assigns the caller's current primary team or sole membership; missing or ambiguous membership returns `409 team_assignment_required`. Name, purpose and intended users are required; optional domain is saved atomically. Atomic Product/Project/binding; 201 Profile, Location and Profile-Revision. |
 | `listProjects` | GET `/projects` | Only authorized governed Projects, including unbound ones eligible for selection. |
 | `bindProject` | POST `/products/{product_id}/projects` | Product owner and Project owner; new or unbound selected Project. Already-current same pair is no-op replay; foreign current Product is 409. |
 | `getProfile` | GET P | Returns common Product + only this Project's typed configuration/provenance/progress; Profile-Revision. |
@@ -66,7 +69,7 @@ operations. Guided model calls retain existing budget and consent enforcement.
 | `unlinkBinding` | DELETE `P/bindings/{binding_id}` | Authorized editor; tombstone and increment generation, retain provider/shared connection. |
 | `verifyBinding` | POST `P/bindings/{binding_id}/verify` | Authorized readback; 202 operation; updates observed evidence, never grants execution. |
 | `startOnboarding` | POST `P/onboarding-sessions` | Authorized actor; reuse open actor session. 201 for new, 200 for existing (same Session shape). |
-| `getOnboarding` | GET S | Authorized Product-team reader (owner when no team); durable state plus authorized, unexpired pending proposals and remaining paths; no conversation transcript required. |
+| `getOnboarding` | GET S | Current Product team member or verified platform administrator, subject to existing session/operation permissions; durable state plus authorized, unexpired pending proposals and remaining paths; no conversation transcript required. |
 | `updateStep` | PUT `S/steps/{step_id}` | Information/basic/advanced/financials; save/confirm/N/A/later. Authorized editors save changes or confirm source/model suggestions directly, without owner acceptance. Completion derived, never trusted from client. |
 | `discoverSources` | POST `S/discoveries` | Authorized read-only selected sources, bounded operation. Returns optional per-attempt `resources` (each with `binding_id`) and `cursor`; explicit continuation with the same selected bindings and a new idempotency key resumes a checkpointed attempt. Partial/denied/unavailable coverage explicit; no auto source creation. |
 | `guideOnboarding` | POST `S/guidance` | Optional bounded model-assisted turn through existing metered model API; returns typed proposals, never performs suggested effects. Deterministic guidance is available without a model. |
@@ -135,6 +138,7 @@ or foreign identifiers in errors.
 | 403 `permission_denied` | Known resource, wrong action/approval | Explain needed owner/admin action, no automatic escalation. |
 | 404 `not_found` | Missing or hidden scope/source | Identical public response for foreign and nonexistent IDs. |
 | 409 `idempotency_conflict` / `binding_conflict` / `last_project` / `callback_generation_conflict` | Semantic conflict | Resolve authoritative state; no blind retry. |
+| 409 `team_assignment_required` | Product creation has no current primary or sole team membership | Choose a primary existing ADP team before creating the Product. |
 | 410 `operation_expired` / `revision_expired` | Tombstone or expired snapshot | Read current state or explicit recovery; do not rerun old request. |
 | 412 `stale_revision` | Aggregate revision mismatch | Refetch, show diff, explicit merge; no lost confirmed values. |
 | 422 `validation_error` / `required_check` | Invalid typed/semantic data or selected mandatory N/A | Field errors; accepted state unchanged. |
@@ -251,7 +255,9 @@ a generic arbitrary URL, shell command or automatic provider-run facility.
 `createProduct` requires name, purpose, intended users and the Project selection.
 Clients default the authorized owner and `project.mode=create`; optional details
 may reveal existing-Project selection and domain. Incomplete local input is a
-draft, not a persisted Product. Neither a team, source nor budget is required.
+draft, not a persisted Product. The server assigns the caller's current primary
+team or sole membership without an extra creation field; missing or ambiguous
+membership requires choosing a primary ADP team first. Sources and budgets are optional.
 
 Product identity/team is shared. Configuration and onboarding are selected by the
 exact Product/Project pair; changing the UI Project selector performs scoped reads,
@@ -344,15 +350,17 @@ explanation are not new Profile endpoints. See the [consistency review](consiste
 ## Current people and access
 
 `getProductPeople`: `GET P/people?offset=0&limit=50` returns `ProductPeople`.
-It uses the same current tenant, owner/team membership and active Project binding
-as a Product read. A foreign or revoked scope returns 404. Responses are
+It uses the same selected tenant, current Product-team membership or verified
+platform-admin authority, and active Project binding as a Product read. A foreign
+or revoked scope returns 404. Responses are
 `Cache-Control: no-store`; pagination is bounded to 100 members per read.
 
 The projection contains the named owner, selected ADP team, current human members,
 verified GitHub usernames, `is_owner`, and management permissions. It excludes
 shadow/service users and unproven or foreign-organization identity claims. GitHub
-labels follow the canonical primary identity ordering. Explicit membership rows
-supersede the legacy primary-team pointer, matching Product authorization.
+labels follow the canonical primary identity ordering. Only current membership
+rows establish team membership; the legacy primary-team pointer is not an access
+grant, matching Product authorization.
 
 Team and owner changes reuse `updateProduct` with `team_id` / `owner_user_id`,
 `If-Profile-Revision` and `Idempotency-Key`. Team assignment requires `ORG_UPDATE`;

@@ -8,6 +8,7 @@ from src.catalog.models import CatalogChange, CatalogReceipt, ContributionHead, 
 from src.products.models import Project
 from src.shared.models.onboarding import TenantMembership
 from src.shared.models.organization import Organization, User
+from tests.products.membership import add_team_member
 
 
 @pytest.fixture
@@ -17,6 +18,7 @@ async def initiative_actor(db_session, app, valid_token_context, monkeypatch):
     db_session.add(User(id=actor.user_id, org_id=actor.org_id, team_id=actor.team_id, email="initiative@example.test", user_kind="human"))
     await db_session.flush()
     db_session.add(TenantMembership(user_id=actor.user_id, tenant_id=actor.org_id, role="org_admin", is_active=True))
+    await add_team_member(db_session, actor)
     await db_session.commit()
     app.dependency_overrides[get_current_user] = lambda: actor
     monkeypatch.setenv("BG_CATALOG_ENABLED", "true")

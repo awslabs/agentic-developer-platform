@@ -220,6 +220,7 @@ async def mcp_search(
     limit: int = 20,
     project: str = "",
     ctx: Context = None,  # type: ignore[assignment]
+    product_id: str = "",
 ) -> str:
     """Find relevant code, documentation, and past learnings."""
     headers = _get_headers_from_context(ctx)
@@ -227,6 +228,8 @@ async def mcp_search(
     arguments: dict[str, Any] = {"query": query, "scope": scope, "limit": limit}
     if project:
         arguments["project"] = project
+    if product_id:
+        arguments["product_id"] = product_id
     dispatch = _get_dispatch_tool()
     result = await dispatch("search", arguments, headers, caller)
     return json.dumps(result, default=str)

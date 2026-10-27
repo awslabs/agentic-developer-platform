@@ -16,6 +16,7 @@ from src.products.models import Product, ProductChange, ProductSourceBinding, Pr
 from src.products.source_snapshots import store_snapshot
 from src.shared.models.organization import Organization, User
 from src.shared.models.vault import CredentialServiceDelegation, UserCredential
+from tests.products.membership import add_team_member
 from tests.products.test_i01 import HEADERS, REQUEST
 from tests.products.test_l5_snapshots import snapshot_fixture
 
@@ -43,6 +44,7 @@ async def test_scoped_profile_read(test_client, db_session, test_engine, app, so
             user_kind="human",
         )
     )
+    await add_team_member(db_session, foreign_member)
     await db_session.commit()
     app.dependency_overrides[get_current_user] = lambda: foreign_member
     foreign = await test_client.post(
@@ -238,6 +240,7 @@ async def test_foreign_and_revoked_read(test_client, db_session, test_engine, ap
     db_session.add(
         User(id=foreign_member.user_id, org_id=foreign_member.org_id, team_id=foreign_member.team_id, email="human-b@example.test", user_kind="human")
     )
+    await add_team_member(db_session, foreign_member)
     await db_session.commit()
     app.dependency_overrides[get_current_user] = lambda: foreign_member
     foreign = await test_client.post(
@@ -455,6 +458,7 @@ async def test_human_and_revision_compatibility(test_client, db_session, test_en
             id=foreign_member.user_id, org_id=foreign_member.org_id, team_id=foreign_member.team_id, email="reader-b@example.test", user_kind="human"
         )
     )
+    await add_team_member(db_session, foreign_member)
     await db_session.commit()
     app.dependency_overrides[get_current_user] = lambda: foreign_member
     foreign = await test_client.post(

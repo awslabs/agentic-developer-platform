@@ -11,6 +11,7 @@ from src.auth.dependencies import get_current_user
 from src.products.models import Product, ProductChange, ProductProjectBinding, Project
 from src.shared.models.onboarding import TenantMembership
 from src.shared.models.organization import Organization, Team, TeamMembership, User
+from tests.products.membership import add_team_member, select_creation_team
 from tests.products.test_i04 import GatewayClient, cli
 
 
@@ -23,6 +24,7 @@ async def scope_owner(app, db_session, valid_token_context):
             User(id=owner.user_id, org_id=owner.org_id, team_id=owner.team_id, email="scope-owner@example.test", user_kind="human"),
         ]
     )
+    await add_team_member(db_session, owner)
     await db_session.commit()
     app.dependency_overrides[get_current_user] = lambda: owner
     return owner
@@ -31,6 +33,7 @@ async def scope_owner(app, db_session, valid_token_context):
 @pytest.mark.asyncio
 async def scope_admin_states(test_client, db_session, app, scope_owner):
     owner = scope_owner
+    await select_creation_team(db_session, owner, "initial-owner-team")
     created = await test_client.post(
         "/v1/products",
         json={
@@ -48,7 +51,6 @@ async def scope_admin_states(test_client, db_session, app, scope_owner):
     db_session.add_all(
         [
             User(id=editor.user_id, org_id=owner.org_id, team_id=editor.team_id, email="scope-editor@example.test", user_kind="human"),
-            Team(id=owner.team_id, org_id=owner.org_id, department_id="test", name="Shared team"),
             Team(id=editor.team_id, org_id=owner.org_id, department_id="test", name="Editor's team"),
             TenantMembership(id="scope-owner-admin", tenant_id=owner.org_id, user_id=owner.user_id, role="org_admin"),
             TenantMembership(id="scope-editor-member", tenant_id=owner.org_id, user_id=editor.user_id, role="member"),
@@ -216,7 +218,6 @@ async def scope_switch(test_client, db_session, scope_owner, monkeypatch):
     assert {change.revision for change in changes} == {1, 2, 3}
     db_session.add_all(
         [
-            Team(id=owner.team_id, org_id=owner.org_id, department_id="test", name="Shared team"),
             TenantMembership(id="scope-switch-owner-admin", tenant_id=owner.org_id, user_id=owner.user_id, role="org_admin"),
         ]
     )
@@ -373,6 +374,7 @@ async def scope_drafts_and_links(test_client, db_session, scope_owner, tmp_path,
 @pytest.mark.asyncio
 async def scope_denials(test_client, db_session, app, scope_owner):
     owner = scope_owner
+    await select_creation_team(db_session, owner, "initial-owner-team")
     created = await test_client.post(
         "/v1/products",
         json={
@@ -397,7 +399,6 @@ async def scope_denials(test_client, db_session, app, scope_owner):
     db_session.add_all(
         [
             User(id=editor.user_id, org_id=owner.org_id, team_id=editor.team_id, email="scope-denials-editor@example.test", user_kind="human"),
-            Team(id=owner.team_id, org_id=owner.org_id, department_id="test", name="Shared team"),
             Team(id=editor.team_id, org_id=owner.org_id, department_id="test", name="Editor's team"),
             TenantMembership(id="scope-denials-owner-role", tenant_id=owner.org_id, user_id=owner.user_id, role="org_admin"),
             TenantMembership(id="scope-denials-editor-role", tenant_id=owner.org_id, user_id=editor.user_id, role="member"),

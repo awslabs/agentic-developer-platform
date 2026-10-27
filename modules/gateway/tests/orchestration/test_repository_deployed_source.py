@@ -322,11 +322,13 @@ async def second_qualification_story(context):
         flow.product_id = document["product_id"]
         from src.products.models import Product
         from src.shared.models.base import Base
-        from src.shared.models.organization import User
+        from src.shared.models.organization import Team, TeamMembership, User
         from tests.orchestration.product_fixture import seed_product
 
         connection = await session.connection()
-        await connection.run_sync(lambda sync: Base.metadata.create_all(sync, tables=[User.__table__, Product.__table__]))
+        await connection.run_sync(
+            lambda sync: Base.metadata.create_all(sync, tables=[User.__table__, Team.__table__, TeamMembership.__table__, Product.__table__])
+        )
         await seed_product(session, org_id=source.org_id, actor_id="human", product_id=flow.product_id)
         genesis = await resolve_engine_genesis(session, org_id=parent.org_id, decision_id=context.approval.id)
         await session.commit()

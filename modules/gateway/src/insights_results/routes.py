@@ -16,7 +16,7 @@ from src.auth.dependencies import get_current_user
 from src.products.models import Product, ProductProjectBinding, Project
 from src.shared.config import get_settings
 from src.shared.database import get_db
-from src.shared.identity.product_scope import owner_scope, product_member
+from src.shared.identity.product_scope import product_member, product_visibility_scope
 from src.shared.schemas.auth import TokenContext
 
 router = APIRouter(tags=["insights"])
@@ -55,7 +55,14 @@ async def read_business_context_results(
     db: AsyncSession = Depends(get_db),
     actor: TokenContext = Depends(get_current_user),
 ):
-    member = await product_member(db, user_id=actor.user_id, org_id=actor.org_id, username=actor.cognito_username, account_type=actor.account_type)
+    member = await product_member(
+        db,
+        user_id=actor.user_id,
+        org_id=actor.org_id,
+        username=actor.cognito_username,
+        account_type=actor.account_type,
+        is_platform_admin=actor.is_admin,
+    )
     allowed = set()
     if member is not None:
         rows = await db.scalars(
@@ -74,7 +81,7 @@ async def read_business_context_results(
                 Project.archived_at.is_(None),
                 or_(
                     and_(ProductProjectBinding.id.is_(None), Project.owner_user_id == member.id),
-                    and_(Product.archived_at.is_(None), owner_scope(member, actor.org_id)),
+                    and_(Product.archived_at.is_(None), product_visibility_scope(member, actor.org_id, is_platform_admin=actor.is_admin)),
                 ),
             )
             .limit(1001)

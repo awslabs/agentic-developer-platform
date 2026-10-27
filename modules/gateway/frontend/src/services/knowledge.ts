@@ -27,6 +27,8 @@ import type {
 /** List/filter knowledge assets for the current user's scope. */
 export async function listAssets(params?: {
   scope?: string;
+  productId?: string;
+  search?: string;
   assetType?: string;
   status?: string;
   page?: number;
@@ -34,6 +36,8 @@ export async function listAssets(params?: {
 }): Promise<AssetListResponse> {
   const query = buildQueryString({
     scope: params?.scope,
+    product_id: params?.productId,
+    search: params?.search,
     asset_type: params?.assetType,
     status: params?.status,
     page: params?.page || 1,
@@ -41,23 +45,7 @@ export async function listAssets(params?: {
   });
 
   const response = await apiClient.get<{
-    items: Array<{
-      id: string;
-      asset_type: string;
-      source_ref: string;
-      display_name: string | null;
-      tags: Record<string, unknown>;
-      metadata: Record<string, unknown>;
-      tenant_id: string | null;
-      owner_sub: string | null;
-      project_id: string | null;
-      status: string;
-      last_error: string | null;
-      retry_count: number;
-      registered_by: string | null;
-      created_at: string;
-      updated_at: string | null;
-    }>;
+    items: Array<RawAsset>;
     total: number;
     page: number;
     page_size: number;
@@ -70,6 +58,13 @@ export async function listAssets(params?: {
   }>(`/api/agent-context/assets${query}`);
 
   const items = Array.isArray(response?.items) ? response.items : [];
+  // An older Gateway ignores an unknown Product filter. Do not label its
+  // personal/tenant results as information shared with the selected Product.
+  if (params?.scope === 'product' && (!params.productId || items.some(
+    (item) => item.product_id !== params.productId || item.owner_sub || item.project_id,
+  ))) {
+    throw new Error("Could not confirm this Product's knowledge. Please refresh and try again.");
+  }
   return {
     items: items.map(transformAsset),
     total: response?.total ?? 0,
@@ -88,45 +83,13 @@ export async function listAssets(params?: {
 
 /** Get asset detail by ID. */
 export async function getAssetDetail(assetId: string): Promise<KnowledgeAsset> {
-  const response = await apiClient.get<{
-    id: string;
-    asset_type: string;
-    source_ref: string;
-    display_name: string | null;
-    tags: Record<string, unknown>;
-    metadata: Record<string, unknown>;
-    tenant_id: string | null;
-    owner_sub: string | null;
-    project_id: string | null;
-    status: string;
-    last_error: string | null;
-    retry_count: number;
-    registered_by: string | null;
-    created_at: string;
-    updated_at: string | null;
-  }>(`/api/agent-context/assets/${assetId}`);
+  const response = await apiClient.get<RawAsset>(`/api/agent-context/assets/${assetId}`);
   return transformAsset(response);
 }
 
 /** Register a new asset. */
 export async function createAsset(body: AssetCreateRequest): Promise<KnowledgeAsset> {
-  const response = await apiClient.post<{
-    id: string;
-    asset_type: string;
-    source_ref: string;
-    display_name: string | null;
-    tags: Record<string, unknown>;
-    metadata: Record<string, unknown>;
-    tenant_id: string | null;
-    owner_sub: string | null;
-    project_id: string | null;
-    status: string;
-    last_error: string | null;
-    retry_count: number;
-    registered_by: string | null;
-    created_at: string;
-    updated_at: string | null;
-  }>('/api/agent-context/assets', body);
+  const response = await apiClient.post<RawAsset>('/api/agent-context/assets', body);
   return transformAsset(response);
 }
 
@@ -137,23 +100,7 @@ export async function deleteAsset(assetId: string): Promise<void> {
 
 /** Re-queue an asset for indexing. */
 export async function reindexAsset(assetId: string): Promise<KnowledgeAsset> {
-  const response = await apiClient.post<{
-    id: string;
-    asset_type: string;
-    source_ref: string;
-    display_name: string | null;
-    tags: Record<string, unknown>;
-    metadata: Record<string, unknown>;
-    tenant_id: string | null;
-    owner_sub: string | null;
-    project_id: string | null;
-    status: string;
-    last_error: string | null;
-    retry_count: number;
-    registered_by: string | null;
-    created_at: string;
-    updated_at: string | null;
-  }>(`/api/agent-context/assets/${assetId}/reindex`);
+  const response = await apiClient.post<RawAsset>(`/api/agent-context/assets/${assetId}/reindex`);
   return transformAsset(response);
 }
 
@@ -231,11 +178,13 @@ export async function getAccessibleRepos(params?: {
  */
 export async function bulkPreview(
   file: File,
-  scope: 'personal' | 'tenant' = 'tenant',
+  scope: 'personal' | 'tenant' | 'product' = 'personal',
+  productId?: string,
 ): Promise<BulkPreviewResponse> {
   const formData = new FormData();
   formData.append('file', file);
   formData.append('scope', scope);
+  if (productId) formData.append('product_id', productId);
 
   const token = getAccessToken();
   const headers: Record<string, string> = {};
@@ -262,23 +211,7 @@ export async function bulkCommit(body: BulkCommitRequest): Promise<BulkCommitRes
   const raw = await apiClient.post<{
     created: number;
     skipped_duplicates: number;
-    assets: Array<{
-      id: string;
-      asset_type: string;
-      source_ref: string;
-      display_name: string | null;
-      tags: Record<string, unknown>;
-      metadata: Record<string, unknown>;
-      tenant_id: string | null;
-      owner_sub: string | null;
-      project_id: string | null;
-      status: string;
-      last_error: string | null;
-      retry_count: number;
-      registered_by: string | null;
-      created_at: string;
-      updated_at: string | null;
-    }>;
+    assets: Array<RawAsset>;
   }>('/api/agent-context/assets/bulk/commit', body);
 
   return {
@@ -292,7 +225,7 @@ export async function bulkCommit(body: BulkCommitRequest): Promise<BulkCommitRes
 // Transform helpers (snake_case API → camelCase frontend)
 // ---------------------------------------------------------------------------
 
-function transformAsset(raw: {
+interface RawAsset {
   id: string;
   asset_type: string;
   source_ref: string;
@@ -302,13 +235,17 @@ function transformAsset(raw: {
   tenant_id: string | null;
   owner_sub: string | null;
   project_id: string | null;
+  product_id?: string | null;
+  can_manage?: boolean;
   status: string;
   last_error: string | null;
   retry_count: number;
   registered_by: string | null;
   created_at: string;
   updated_at: string | null;
-}): KnowledgeAsset {
+}
+
+function transformAsset(raw: RawAsset): KnowledgeAsset {
   return {
     id: raw.id,
     assetType: raw.asset_type,
@@ -319,6 +256,8 @@ function transformAsset(raw: {
     tenantId: raw.tenant_id,
     ownerSub: raw.owner_sub,
     projectId: raw.project_id,
+    productId: raw.product_id ?? null,
+    canManage: raw.can_manage === true,
     status: raw.status as KnowledgeAsset['status'],
     lastError: raw.last_error,
     retryCount: raw.retry_count ?? 0,

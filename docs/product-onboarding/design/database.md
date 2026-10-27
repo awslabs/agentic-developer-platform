@@ -84,8 +84,12 @@ user-facing revisions invisibly.
 
 Indexes `(tenant_id,created_at,id)`, `(tenant_id,owner_user_id,id)` and
 `(tenant_id,team_id,id)`. Product and bound Project configuration share the current
-Product team. With no team, owner access allows a greenfield draft to be saved.
-The resolver still applies existing operation and source permissions. Private run
+Product team. Creation assigns the caller's current primary team or sole membership;
+missing or ambiguous membership returns `409 team_assignment_required`. Legacy
+teamless Products are visible only to verified platform administrators. Current
+team members and platform admins can read Products within the selected tenant;
+ownership and stale primary-team pointers alone grant no access. The resolver
+still applies existing operation and source permissions. Private run
 results and restricted source content do not enter common Product metadata.
 `team_id` is omitted on the wire when not mapped; PATCH null removes the mapping
 under existing administration rights. Product revision records team changes as

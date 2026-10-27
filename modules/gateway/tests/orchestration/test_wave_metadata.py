@@ -16,6 +16,7 @@ from src.orchestration.registration import transform_for_registration
 from src.orchestration.repository import OrchestrationRepository
 from src.products.models import Product
 from tests.orchestration import test_list_flows as listing
+from tests.orchestration.product_fixture import seed_product_membership
 from tests.orchestration.test_planning import _inputs
 from tests.orchestration.test_registration import gateless_proposal
 
@@ -227,8 +228,10 @@ async def test_graph_projects_product_epic_and_distinct_accepted_story_targets(s
             "issue": {"provider": "github", "repository_id": 30, "repository": "planning/epics", "installation_id": 3, "issue_number": 21},
         }
     ]
+    await seed_product_membership(session, org_id=listing.ORG_A, user_id=listing.USER_ID)
     session.add(
         Product(
+            team_id=f"product-team-{listing.ORG_A}",
             tenant_id=listing.ORG_A,
             id=flow.product_id,
             name="Checkout",

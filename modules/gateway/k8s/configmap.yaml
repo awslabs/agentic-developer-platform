@@ -213,6 +213,8 @@ data:
   #                          503 (app.py logs a startup warning, does not crash).
   # =============================================================================
   AGENT_CONTEXT_ENABLED: "true"
+  # Enable after Product migration, scoped ingestion workers, and all Door readers.
+  SCOPED_KNOWLEDGE_IMPORTS_ENABLED: "__SCOPED_KNOWLEDGE_IMPORTS_ENABLED__"
   INGESTION_QUEUE_URL: "__INGESTION_QUEUE_URL__"
   # Same existing bucket as agent-context/terraform; no new storage.
   AGENT_CONTEXT_S3_BUCKET: "agent-context-platform-data-__PLATFORM_BEDROCK_ACCOUNT_ID__"

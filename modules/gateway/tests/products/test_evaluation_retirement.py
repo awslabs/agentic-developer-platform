@@ -13,6 +13,7 @@ from src.auth.dependencies import get_current_user
 from src.products.evaluation_cleanup_routes import BROWSER_REGISTRY_ID, CAPABILITY, EVALUATOR_REGISTRY_ID, RECOVERY_REGISTRY_ID
 from src.products.models import Product, ProductChange, ProductOnboardingSession, ProductOperation, ProductProjectBinding, Project
 from src.shared.models.organization import Organization, Team, User
+from tests.products.membership import add_team_member
 
 PATH = "/internal/v1/product-evaluation/retire"
 RUN = "product-42-1"
@@ -45,6 +46,7 @@ async def owned(test_client, app, db_session, valid_token_context, evaluator, re
     owner = valid_token_context
     db_session.add(Organization(id=owner.org_id, name="eval-regression-product-browser"))
     db_session.add(User(id=owner.user_id, org_id=owner.org_id, team_id=owner.team_id, email="owner@example.test", user_kind="human"))
+    await add_team_member(db_session, owner)
     await db_session.commit()
     app.dependency_overrides[get_current_user] = lambda: owner
     body = {
@@ -392,12 +394,19 @@ async def test_wrong_owner_or_original_intent_cannot_retire(test_client, db_sess
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("kind", ["configured", "rebound", "foreign-history"])
+@pytest.mark.parametrize("kind", ["configured", "reassigned-team", "cleared-team", "rebound", "foreign-history"])
 async def test_shared_or_configured_fixture_is_not_retired(test_client, db_session, owned, kind):
     manifest, _, other = owned
     if kind == "configured":
         project = await db_session.scalar(select(Project).where(Project.id == manifest["project_id"]))
         project.configuration = {"provider": "shared"}
+    elif kind in {"reassigned-team", "cleared-team"}:
+        product = await db_session.get(Product, (manifest["tenant_id"], manifest["product_id"]))
+        original = await db_session.scalar(select(ProductChange).where(ProductChange.product_id == product.id, ProductChange.revision == 1))
+        assert product.team_id == original.snapshot["product"]["team_id"]
+        if kind == "reassigned-team":
+            db_session.add(Team(id="different-team", org_id=manifest["tenant_id"], department_id="fixture-department", name="Another team"))
+        product.team_id = "different-team" if kind == "reassigned-team" else None
     elif kind == "rebound":
         binding = await db_session.scalar(select(ProductProjectBinding).where(ProductProjectBinding.product_id == manifest["product_id"]))
         binding.valid_to = binding.valid_from + timedelta(seconds=1)

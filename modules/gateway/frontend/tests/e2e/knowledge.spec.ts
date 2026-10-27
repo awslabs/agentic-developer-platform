@@ -54,8 +54,10 @@ const sampleAssets = [
     tags: {},
     metadata: {},
     tenant_id: 'org-001',
-    owner_sub: null,
+    owner_sub: 'test-user-id',
     project_id: null,
+    product_id: null,
+    can_manage: true,
     status: 'indexed',
     last_error: null,
     retry_count: 0,
@@ -73,6 +75,8 @@ const sampleAssets = [
     tenant_id: 'org-001',
     owner_sub: 'test-user-id',
     project_id: null,
+    product_id: null,
+    can_manage: true,
     status: 'failed',
     last_error: 'Crawl timeout',
     retry_count: 2,
@@ -157,8 +161,10 @@ async function mockAssetsApi(page: Page) {
           tags: {},
           metadata: {},
           tenant_id: 'org-001',
-          owner_sub: null,
+          owner_sub: 'test-user-id',
           project_id: null,
+          product_id: null,
+          can_manage: true,
           status: 'registered',
           last_error: null,
           retry_count: 0,
@@ -249,7 +255,7 @@ test.describe('Knowledge page', () => {
     await page.getByRole('button', { name: /acme\/service-a/ }).click();
 
     // Detail should show metadata
-    await expect(page.getByText('repo', { exact: true })).toBeVisible();
+    await expect(page.getByText('Added by', { exact: true })).toBeVisible();
     await expect(page.getByText('Reindex')).toBeVisible();
     await expect(page.getByText('Remove')).toBeVisible();
     await expect(page.getByTestId('stage-chip-clone')).toContainText('verified:');
@@ -257,95 +263,84 @@ test.describe('Knowledge page', () => {
     await expect(page.getByText('Not yet indexed')).toHaveCount(0);
   });
 
-  test('add asset dialog opens and shows repo picker', async ({ page }) => {
+  test('Add information opens with an optional connected repository picker', async ({ page }) => {
     await injectAuth(page);
     await mockAssetsApi(page);
 
     await page.goto(`${BASE_URL}/knowledge`);
 
-    // Click Add Asset button
-    await page.getByText('Add Asset').click();
+    // Click Add information button
+    await page.getByText('Add information').click();
 
     // Dialog should be visible
     await expect(page.getByRole('dialog')).toBeVisible();
-    await expect(page.getByRole('dialog').getByRole('heading', { name: 'Add Asset' })).toBeVisible();
+    await expect(page.getByRole('dialog').getByRole('heading', { name: 'Add information' })).toBeVisible();
 
-    // Repo tab active by default — should show repos
+    await expect(page.getByRole('dialog').getByRole('tab')).toHaveCount(0);
+    await page.getByRole('button', { name: 'Choose a connected repository' }).click();
+    // The picker uses the existing connection.
     await expect(page.getByRole('dialog').getByText('acme/service-a')).toBeVisible();
     await expect(page.getByRole('dialog').getByText('acme/docs')).toBeVisible();
   });
 
-  test('add asset via URL tab', async ({ page }) => {
+  test('adds a web link to personal Knowledge', async ({ page }) => {
     await injectAuth(page);
     await mockAssetsApi(page);
 
     await page.goto(`${BASE_URL}/knowledge`);
 
     // Open dialog
-    await page.getByText('Add Asset').click();
+    await page.getByText('Add information').click();
     await expect(page.getByRole('dialog')).toBeVisible();
 
-    // Switch to URL tab
-    await page.getByRole('tab', { name: 'URL' }).click();
-
     // Fill URL input
-    await page.getByPlaceholder('https://example.com/docs/page').fill('https://example.com/new');
+    await page.getByLabel('Link', { exact: true }).fill('https://example.com/new');
 
     // Submit
-    const addButtons = page.getByRole('button', { name: /Add Asset/ });
+    const addButtons = page.getByRole('button', { name: /Add information/ });
     await addButtons.last().click();
 
     // Dialog should close (submit successful)
     await expect(page.getByRole('dialog')).not.toBeVisible();
   });
 
-  test('registers an S3 document from the Document tab', async ({ page }) => {
+  test('registers an authorized S3 document from its link', async ({ page }) => {
     await injectAuth(page);
     await mockAssetsApi(page);
     await page.goto(`${BASE_URL}/knowledge`);
-    await page.getByRole('button', { name: 'Add Asset', exact: true }).click();
-    await page.getByRole('tab', { name: 'Document', exact: true }).click();
-    await page.getByLabel('S3 document URI').fill('s3://example-documents/manual.pdf');
-    await page.getByLabel('Display Name').fill('Technical manual');
+    await page.getByRole('button', { name: 'Add information', exact: true }).click();
+    await page.getByLabel('Link', { exact: true }).fill('s3://example-documents/manual.pdf');
+    await page.getByLabel('Name (optional)').fill('Technical manual');
     const submission = page.waitForRequest((request) =>
       request.method() === 'POST' && request.url().endsWith('/agent-context/assets'));
-    await page.getByRole('dialog').getByRole('button', { name: 'Add Asset', exact: true }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Add information', exact: true }).click();
     expect((await submission).postDataJSON()).toMatchObject({
-      asset_type: 'doc', source_ref: 's3://example-documents/manual.pdf', display_name: 'Technical manual',
+      asset_type: 'doc', source_ref: 's3://example-documents/manual.pdf', display_name: 'Technical manual', scope: 'personal',
     });
     await expect(page.getByRole('dialog')).toBeHidden();
   });
 
-  test('shows quota info in left rail', async ({ page }) => {
+  test('searches by name or source', async ({ page }) => {
     await injectAuth(page);
     await mockAssetsApi(page);
-
     await page.goto(`${BASE_URL}/knowledge`);
-
-    await expect(page.getByText('Repos: 1/20')).toBeVisible();
-    await expect(page.getByText('URLs: 1/50')).toBeVisible();
+    await expect(page.getByText('2 items')).toBeVisible();
+    const search = page.waitForRequest(request => {
+      const url = new URL(request.url());
+      return url.pathname.endsWith('/agent-context/assets') && url.searchParams.get('search') === 'API';
+    });
+    await page.getByRole('searchbox', { name: 'Search by name or source' }).fill('API');
+    expect(new URL((await search).url()).searchParams.get('page')).toBe('1');
   });
 
-  test('scope tabs filter the list', async ({ page }) => {
+  test('opens personal knowledge without sharing or category tabs', async ({ page }) => {
     await injectAuth(page);
     await mockAssetsApi(page);
-
+    const list = page.waitForRequest(request => request.url().includes('/agent-context/assets?'));
     await page.goto(`${BASE_URL}/knowledge`);
-
-    // "All" tab is active by default
-    await expect(page.getByRole('tab', { name: 'All' })).toHaveAttribute(
-      'aria-selected',
-      'true',
-    );
-
-    // Click "Personal" tab
-    await page.getByRole('tab', { name: 'Personal' }).click();
-
-    // Verify the tab became active
-    await expect(page.getByRole('tab', { name: 'Personal' })).toHaveAttribute(
-      'aria-selected',
-      'true',
-    );
+    expect(new URL((await list).url()).searchParams.get('scope')).toBe('personal');
+    await expect(page.getByText('Your personal information, available only to you.')).toBeVisible();
+    await expect(page.getByRole('tab')).toHaveCount(0);
   });
 
   test('desktop cards stay compact instead of stretching to the sidebar height', async ({ page }) => {
@@ -353,10 +348,10 @@ test.describe('Knowledge page', () => {
     await injectAuth(page);
     await mockAssetsApi(page);
     await page.goto(`${BASE_URL}/knowledge`);
-    await expect(page.getByText('2 assets')).toBeVisible();
+    await expect(page.getByText('2 items')).toBeVisible();
 
-    const assets = page.getByRole('region', { name: 'Assets', exact: true });
-    const details = page.getByRole('region', { name: 'Asset details' });
+    const assets = page.getByRole('region', { name: 'Information', exact: true });
+    const details = page.getByRole('region', { name: 'Information details' });
     const listBox = (await assets.boundingBox())!;
     const detailBox = (await details.boundingBox())!;
     expect(listBox.height).toBeLessThan(500);
@@ -377,8 +372,8 @@ test.describe('Knowledge page', () => {
       json: { items, total: 20, page: 1, page_size: 20, has_more: false, quota: null },
     }));
     await page.goto(`${BASE_URL}/knowledge`);
-    await expect(page.getByText('20 assets')).toBeVisible();
-    const assets = page.getByRole('region', { name: 'Assets', exact: true });
+    await expect(page.getByText('20 items')).toBeVisible();
+    const assets = page.getByRole('region', { name: 'Information', exact: true });
     expect((await assets.boundingBox())!.height).toBeLessThan(800);
     const scrollsInsideCard = await assets.getByRole('button').first().evaluate((button) => {
       const list = button.parentElement!;
@@ -398,16 +393,13 @@ test.describe('Knowledge page', () => {
         ...sampleAssets[0], source_ref: `https://example.com/${'long-path-segment-'.repeat(20)}`,
       } }));
       await page.goto(`${BASE_URL}/knowledge`);
-      const assets = page.getByRole('region', { name: 'Assets', exact: true });
-      const details = page.getByRole('region', { name: 'Asset details' });
+      const assets = page.getByRole('region', { name: 'Information', exact: true });
+      const details = page.getByRole('region', { name: 'Information details' });
       await expect(assets).toBeVisible();
       await expect(details).toBeHidden();
       const listBox = (await assets.boundingBox())!;
-      for (const tab of await assets.getByRole('tab').all()) {
-        const box = (await tab.boundingBox())!;
-        expect(box.x).toBeGreaterThanOrEqual(listBox.x);
-        expect(box.x + box.width).toBeLessThanOrEqual(listBox.x + listBox.width);
-      }
+      expect(listBox.x).toBeGreaterThanOrEqual(0);
+      expect(listBox.x + listBox.width).toBeLessThanOrEqual(width);
 
       await assets.getByRole('button', { name: /acme\/service-a/ }).click();
       await expect(details.getByRole('heading', { name: 'acme/service-a' })).toBeFocused();
@@ -420,9 +412,121 @@ test.describe('Knowledge page', () => {
       await expect(details.getByRole('button', { name: 'Reindex' })).toBeVisible();
       await expect(details.getByRole('button', { name: 'Remove' })).toBeVisible();
 
-      await page.getByRole('button', { name: 'Back to assets' }).click();
+      await page.getByRole('button', { name: 'Back to information' }).click();
       await expect(details).toBeHidden();
       await expect(assets.getByRole('button', { name: /acme\/service-a/ })).toBeFocused();
     });
   }
+});
+
+// Product Knowledge shares the existing screen, but the collection belongs to
+// the Product across all its delivery Projects.
+async function mockProductWorkspace(page: Page) {
+  await mockAssetsApi(page);
+  await page.route('**/api/features', (route) => route.fulfill({
+    json: { features: { knowledge: true, product_profile: true } },
+  }));
+  await page.route('**/v1/products', (route) => route.fulfill({ json: {
+    items: [{ id: 'product-one', name: 'Planner', revision: 1,
+      project_ids: ['project-a', 'project-b'],
+      projects: [{ id: 'project-a', name: 'Web' }, { id: 'project-b', name: 'Mobile' }],
+    }], next_cursor: null,
+  } }));
+  await page.route('**/v1/products/product-one/projects/*', (route) => {
+    const projectId = new URL(route.request().url()).pathname.split('/').pop();
+    return route.fulfill({ json: {
+      product_id: 'product-one', project_id: projectId, tenant_id: 'org-001', revision: 1,
+      configuration: {},
+      project: { id: projectId, name: projectId === 'project-a' ? 'Web' : 'Mobile', owner_user_id: 'owner-one' },
+      product: { name: 'Planner', purpose: 'Plan delivery', intended_users: ['Teams'],
+        owner_ref: { kind: 'user', id: 'owner-one' } },
+    } });
+  });
+  await page.route('**/v1/products/product-one/projects/*/people?*', (route) => route.fulfill({ json: {
+    product_id: 'product-one', revision: 1,
+    owner: { id: 'owner-one', name: 'Product owner', github_username: null },
+    team: null, members: [], next_offset: null, is_owner: false,
+    permissions: { manage_team: false, manage_people: false, enroll_github: false },
+  } }));
+  const productAsset = { ...sampleAssets[0], id: 'product-information', display_name: 'Shared architecture',
+    product_id: 'product-one', owner_sub: null, registered_by: 'another-member', can_manage: false };
+  await page.route('**/api/agent-context/assets?*', (route) => {
+    const query = new URL(route.request().url()).searchParams;
+    const items = query.get('scope') === 'product' ? [productAsset] : sampleAssets;
+    return route.fulfill({ json: { items, total: items.length, page: 1, page_size: 20, has_more: false, quota: null } });
+  });
+  await page.route('**/api/agent-context/assets/product-information', (route) => route.fulfill({ json: productAsset }));
+}
+
+test.describe('Product Knowledge', () => {
+  test('shares one collection across delivery Projects and keeps personal Knowledge separate', async ({ page }) => {
+    await injectAuth(page);
+    await mockProductWorkspace(page);
+    const queries: URLSearchParams[] = [];
+    page.on('request', (request) => {
+      const url = new URL(request.url());
+      if (url.pathname.endsWith('/api/agent-context/assets') && request.method() === 'GET') queries.push(url.searchParams);
+    });
+    await page.goto(`${BASE_URL}/products/product-one/projects/project-a`);
+    await page.getByRole('button', { name: 'Knowledge', exact: true }).click();
+    await expect(page.getByText('Shared architecture', { exact: true })).toBeVisible();
+    await expect(page.getByText('Shared with the Product team and platform admins.')).toBeVisible();
+    await expect(page.getByRole('complementary', { name: 'Product summary' })).toBeHidden();
+    await expect(page.getByRole('tab')).toHaveCount(0);
+
+    await page.getByRole('combobox', { name: 'Delivery scope' }).selectOption('project-b');
+    await expect(page).toHaveURL(/\/projects\/project-b$/);
+    await expect(page.getByRole('button', { name: 'Knowledge', exact: true })).toHaveAttribute('aria-current', 'page');
+    await expect(page.getByText('Shared architecture', { exact: true })).toBeVisible();
+    expect(queries.length).toBeGreaterThan(0);
+    expect(queries.every((query) => query.get('scope') === 'product' && query.get('product_id') === 'product-one' && !query.has('project_id'))).toBe(true);
+
+    await page.goto(`${BASE_URL}/knowledge`);
+    await expect(page.getByText('Your personal information, available only to you.')).toBeVisible();
+    await expect(page.getByText('Shared architecture', { exact: true })).toHaveCount(0);
+    expect(queries.at(-1)?.get('scope')).toBe('personal');
+    expect(queries.at(-1)?.has('product_id')).toBe(false);
+  });
+
+  test('adds information in Product scope and shows management actions only when permitted', async ({ page }) => {
+    await injectAuth(page);
+    await mockProductWorkspace(page);
+    await page.goto(`${BASE_URL}/products/product-one/projects/project-a`);
+    await page.getByRole('button', { name: 'Knowledge', exact: true }).click();
+    await page.getByRole('button', { name: /Shared architecture/ }).click();
+    const details = page.getByRole('region', { name: 'Information details' });
+    await expect(details.getByRole('heading', { name: 'Shared architecture' })).toBeVisible();
+    await expect(details.getByRole('button', { name: 'Reindex' })).toHaveCount(0);
+    await expect(details.getByRole('button', { name: 'Remove' })).toHaveCount(0);
+
+    await page.getByRole('button', { name: 'Add information', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'Add information' });
+    await expect(dialog.getByText('Your Product team and platform admins can access information added here.')).toBeVisible();
+    await dialog.getByLabel('Link', { exact: true }).fill('https://docs.example.com/architecture');
+    const created = page.waitForRequest((request) => request.method() === 'POST' && new URL(request.url()).pathname.endsWith('/api/agent-context/assets'));
+    await dialog.getByRole('button', { name: 'Add information', exact: true }).click();
+    expect((await created).postDataJSON()).toEqual({ asset_type: 'url', source_ref: 'https://docs.example.com/architecture', scope: 'product', product_id: 'product-one' });
+    await expect(dialog).toBeHidden();
+  });
+
+  test('fits mobile and reuses link-list import in the Add information dialog', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 900 });
+    await injectAuth(page);
+    await mockProductWorkspace(page);
+    await page.goto(`${BASE_URL}/products/product-one/projects/project-a`);
+    await page.getByRole('button', { name: 'Knowledge', exact: true }).click();
+    const information = page.getByRole('region', { name: 'Information', exact: true });
+    await expect(information.getByText('Shared architecture', { exact: true })).toBeVisible();
+    const bounds = (await information.boundingBox())!;
+    expect(bounds.x).toBeGreaterThanOrEqual(0);
+    expect(bounds.x + bounds.width).toBeLessThanOrEqual(390);
+    await expect(information.locator(':scope > div')).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+
+    await page.getByRole('button', { name: 'Add information', exact: true }).click();
+    await page.getByRole('button', { name: 'Import a list of links' }).click();
+    await expect(page.getByRole('dialog')).toHaveCount(1);
+    const dialog = page.getByRole('dialog', { name: 'Import a list of links' });
+    await expect(dialog.getByText('Your Product team and platform admins can access information added here.')).toBeVisible();
+    await expect(dialog.locator('input[type=file]')).toHaveCount(1);
+  });
 });

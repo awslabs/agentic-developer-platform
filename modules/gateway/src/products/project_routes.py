@@ -8,7 +8,7 @@ from src.auth.dependencies import get_current_user
 from src.products.models import Product, ProductProjectBinding, Project
 from src.products.routes import current_owner
 from src.shared.database import get_db
-from src.shared.identity.product_scope import owner_scope
+from src.shared.identity.product_scope import product_visibility_scope
 from src.shared.schemas.auth import TokenContext
 
 router = APIRouter(prefix="/v1/projects", tags=["products"])
@@ -42,7 +42,7 @@ async def list_projects(
                 Project.id > (cursor or ""),
                 or_(
                     and_(ProductProjectBinding.id.is_(None), Project.owner_user_id == member.id),
-                    owner_scope(member, actor.org_id),
+                    product_visibility_scope(member, actor.org_id, is_platform_admin=actor.is_admin),
                 ),
             )
             .order_by(Project.id)

@@ -1727,7 +1727,7 @@ async def _flow_graph_core(*, db: AsyncSession, current_user: TokenContext, flow
     product_status = None
     if flow.product_id:
         from src.products.models import Product
-        from src.shared.identity.product_scope import owner_scope, product_member
+        from src.shared.identity.product_scope import product_member, product_visibility_scope
 
         member = await product_member(
             db,
@@ -1735,10 +1735,15 @@ async def _flow_graph_core(*, db: AsyncSession, current_user: TokenContext, flow
             org_id=current_user.org_id,
             username=current_user.cognito_username,
             account_type=current_user.account_type or "human",
+            is_platform_admin=current_user.is_admin,
         )
         product = (
             await db.scalar(
-                select(Product).where(owner_scope(member, current_user.org_id), Product.id == flow.product_id, Product.archived_at.is_(None))
+                select(Product).where(
+                    product_visibility_scope(member, current_user.org_id, is_platform_admin=current_user.is_admin),
+                    Product.id == flow.product_id,
+                    Product.archived_at.is_(None),
+                )
             )
             if member is not None
             else None

@@ -17,7 +17,7 @@ from src.product_onboarding.routes import headers, preconditions
 from src.products.models import ProductOnboardingSession, ProductOperation
 from src.products.routes import require_profile_admission, scoped_product
 from src.shared.database import get_db
-from src.shared.identity.product_scope import product_member
+from src.shared.identity.product_authority import stored_product_actor
 from src.shared.models.base import utcnow
 from src.shared.models.vault import ChannelTenantMap
 from src.shared.schemas.auth import TokenContext
@@ -41,11 +41,15 @@ async def scoped_handoff(db: AsyncSession, actor: TokenContext, product_id: str,
     session = await db.get(ProductOnboardingSession, (actor.org_id, operation.session_id))
     if session is None or session.product_id != product_id or session.project_id != project_id:
         raise HTTPException(404, detail={"code": "not_found"})
-    initiator = await product_member(db, user_id=operation.actor_id, org_id=actor.org_id)
-    if initiator is None:
-        raise HTTPException(404, detail={"code": "not_found"})
-    requester = actor.model_copy(update={"user_id": initiator.id, "team_id": initiator.team_id or "", "is_admin": False})
-    await scoped_product(db, requester, product_id, project_id)
+    requester = actor.model_copy(update={"user_id": operation.actor_id, "cognito_username": "", "team_id": "", "is_admin": False})
+    try:
+        initiator, _, _ = await scoped_product(db, requester, product_id, project_id)
+    except HTTPException as exc:
+        if exc.status_code != 404:
+            raise
+        requester = await stored_product_actor(db, user_id=operation.actor_id, tenant_id=operation.tenant_id)
+        initiator, _, _ = await scoped_product(db, requester, product_id, project_id)
+    requester = requester.model_copy(update={"team_id": initiator.team_id or ""})
     return product, operation, session, requester
 
 

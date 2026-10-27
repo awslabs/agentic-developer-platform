@@ -32,8 +32,8 @@ def selected_checks(product: Product, project: Project, steps: dict | None = Non
     }.items():
         if any(basic.get(field) for field in fields):
             selected.add(check_id)
-    if product.team_id:
-        selected.add("team_mapping")
+    # The native ADP team grants workspace access. External user mappings are
+    # an optional integration check, selected only by configuration/evidence.
     selected.update(source_evidence or ())
     for check_id, fields in {
         "environment": ("environments",),

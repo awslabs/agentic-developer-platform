@@ -293,6 +293,10 @@ def _repo_for_content_key(s3_key: str, safe_names: dict[str, str], content_prefi
     if segments[0] in {"tenants", "users"}:
         if len(segments) < 4:
             return ""
+        if segments[2] == "products":
+            # Product artifacts have registration-level authority. A legacy
+            # repository alias must never claim their bytes or listings.
+            return ""
         namespace, owner = segments[:2]
         ownership = getattr(safe_names, "ownership", {})
         names = [name for name, (tenant_id, owner_sub) in ownership.items()

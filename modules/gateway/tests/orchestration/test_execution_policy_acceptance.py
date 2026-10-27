@@ -62,7 +62,7 @@ from src.orchestration.proposal import LoopProposal, ProposedEdge, ProposedNode
 from src.orchestration.state import ActorKind
 from src.shared.models.base import Base
 from src.shared.models.organization import User
-from tests.orchestration.product_fixture import seed_product
+from tests.orchestration.product_fixture import seed_product, seed_product_membership
 
 ORG_A = "org-alpha"
 ORG_B = "org-beta"
@@ -98,6 +98,7 @@ async def session():
     async with factory() as s:
         await seed_product(s, org_id=ORG_A, actor_id=HUMAN)
         s.add(User(id="cognito-sub-999", org_id=ORG_A, team_id="binding-team", email="other@example.test"))
+        await seed_product_membership(s, org_id=ORG_A, user_id="cognito-sub-999")
         await s.commit()
         yield s
     await engine.dispose()

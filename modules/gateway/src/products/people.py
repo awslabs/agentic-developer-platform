@@ -1,6 +1,6 @@
 """Current Product people, using the existing organization identity and team model."""
 
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import func, select
 
 from src.admin.access_control import AccessControl
 from src.admin.config import Permission
@@ -36,18 +36,10 @@ async def product_people(db, actor, member, product, *, offset=0, limit=50):
     has_more = False
     if team:
         memberships = select(TeamMembership.id).where(TeamMembership.user_id == User.id, TeamMembership.org_id == actor.org_id)
-        # Match Product authorization, including the pre-membership-table fallback.
+        # Match Product authorization: only current membership rows confer access.
         rows = (
             await db.execute(
-                people.where(
-                    or_(
-                        memberships.where(TeamMembership.team_id == team.id).exists(),
-                        and_(~memberships.exists(), User.team_id == team.id),
-                    )
-                )
-                .order_by(User.id)
-                .offset(offset)
-                .limit(limit + 1)
+                people.where(memberships.where(TeamMembership.team_id == team.id).exists()).order_by(User.id).offset(offset).limit(limit + 1)
             )
         ).all()
         members = [person(row) for row in rows[:limit]]

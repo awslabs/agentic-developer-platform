@@ -18,6 +18,7 @@ from src.auth.dependencies import get_current_user
 from src.cli_download.routes import router as download_router
 from src.products.models import ProductChange, ProductOperation, ProductProjectBinding, Project
 from src.shared.models.organization import Organization, User
+from tests.products.membership import add_team_member
 
 SCRIPT = Path(__file__).parents[2] / "cli/adp-product.py"
 
@@ -38,6 +39,7 @@ async def member(db_session, app, valid_token_context):
             user_kind="human",
         )
     )
+    await add_team_member(db_session, valid_token_context)
     await db_session.commit()
     app.dependency_overrides[get_current_user] = lambda: valid_token_context
     return valid_token_context

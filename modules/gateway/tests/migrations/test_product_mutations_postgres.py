@@ -14,6 +14,7 @@ from src.products.routes import router
 from src.shared.database import get_db
 from src.shared.models.organization import Organization, User
 from tests.migrations.conftest_postgres import to_async_url, upgrade
+from tests.products.membership import add_team_member
 
 
 @pytest.mark.parametrize(
@@ -37,6 +38,7 @@ async def test_product_mutation_commits_receipt_and_journal(pg_url, valid_token_
             session.add(Organization(id=actor.org_id, name="Receipt fixture"))
             await session.flush()
             session.add(User(id=actor.user_id, org_id=actor.org_id, team_id=actor.team_id, email="owner@example.test", user_kind="human"))
+            await add_team_member(session, actor)
             session.add(
                 Product(
                     tenant_id=actor.org_id,
@@ -45,6 +47,7 @@ async def test_product_mutation_commits_receipt_and_journal(pg_url, valid_token_
                     purpose="Verify receipts",
                     intended_users=["Maintainers"],
                     owner_user_id=actor.user_id,
+                    team_id=actor.team_id,
                     created_by=actor.user_id,
                     starting_point="idea",
                 )

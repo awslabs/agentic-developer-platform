@@ -21,6 +21,8 @@ vi.mock('@/services/knowledge', () => ({
   getAssetStatus: vi.fn(),
 }));
 
+vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ user: { id: 'user-001', orgId: 'org-001' } }) }));
+
 // Mock toast context
 const mockToast = { success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() };
 vi.mock('@/contexts/ToastContext', () => ({
@@ -44,6 +46,8 @@ const mockAsset1 = {
   tenantId: 'org-001',
   ownerSub: null,
   projectId: null,
+  productId: null,
+  canManage: true,
   status: 'indexed',
   lastError: null,
   retryCount: 0,
@@ -62,6 +66,8 @@ const mockAsset2 = {
   tenantId: 'org-001',
   ownerSub: 'user-001',
   projectId: null,
+  productId: null,
+  canManage: true,
   status: 'failed',
   lastError: 'Timeout during crawl',
   retryCount: 2,
@@ -83,10 +89,10 @@ const mockListResponse = {
   },
 };
 
-function renderKnowledge() {
+function renderKnowledge(productId?: string) {
   return render(
     <MemoryRouter>
-      <Knowledge />
+      <Knowledge productId={productId} />
     </MemoryRouter>,
   );
 }
@@ -111,7 +117,7 @@ describe('Knowledge Page', () => {
 
     expect(screen.getByText('Knowledge')).toBeInTheDocument();
     expect(
-      screen.getByText('Manage knowledge assets — repos, URLs, and documents.'),
+      screen.getByText('Your personal information, available only to you.'),
     ).toBeInTheDocument();
 
     await waitFor(() => {
@@ -119,14 +125,14 @@ describe('Knowledge Page', () => {
     });
   });
 
-  it('renders the Add Asset button', async () => {
+  it('renders the Add information button', async () => {
     renderKnowledge();
 
     await waitFor(() => {
       expect(mockListAssets).toHaveBeenCalled();
     });
 
-    expect(screen.getByText('Add Asset')).toBeInTheDocument();
+    expect(screen.getByText('Add information')).toBeInTheDocument();
   });
 
   it('renders asset list with display names', async () => {
@@ -153,18 +159,8 @@ describe('Knowledge Page', () => {
     renderKnowledge();
 
     await waitFor(() => {
-      expect(screen.getByText('2 assets')).toBeInTheDocument();
+      expect(screen.getByText('2 items')).toBeInTheDocument();
     });
-  });
-
-  it('shows quota info', async () => {
-    renderKnowledge();
-
-    await waitFor(() => {
-      expect(screen.getByText('Repos: 1/20')).toBeInTheDocument();
-    });
-    expect(screen.getByText('URLs: 1/50')).toBeInTheDocument();
-    expect(screen.getByText('Docs: 0/20')).toBeInTheDocument();
   });
 
   it('shows empty state when no assets', async () => {
@@ -181,7 +177,7 @@ describe('Knowledge Page', () => {
 
     await waitFor(() => {
       expect(
-        screen.getByText('No assets yet. Click "Add Asset" to get started.'),
+        screen.getByText('No information yet. Add a link to get started.'),
       ).toBeInTheDocument();
     });
   });
@@ -190,7 +186,7 @@ describe('Knowledge Page', () => {
     renderKnowledge();
 
     await waitFor(() => {
-      expect(screen.getByText('Select an asset to view details')).toBeInTheDocument();
+      expect(screen.getByText('Select information to view details')).toBeInTheDocument();
     });
   });
 
@@ -262,7 +258,7 @@ describe('Knowledge Page', () => {
     renderKnowledge();
     await user.click(await screen.findByText('acme/my-service'));
     await screen.findByTestId('stage-chip-clone');
-    await user.click(screen.getByRole('button', { name: 'Back to assets' }));
+    await user.click(screen.getByRole('button', { name: 'Back to information' }));
 
     const assetButton = await screen.findByRole('button', { name: /acme\/my-service/ });
     expect(assetButton).toHaveFocus();
@@ -290,35 +286,85 @@ describe('Knowledge Page', () => {
     mockGetAssetDetail.mockRejectedValueOnce(new Error('Unavailable'));
     renderKnowledge();
     await user.click(await screen.findByText('acme/my-service'));
-    expect(await screen.findByRole('alert')).toHaveTextContent('Unable to load this asset');
+    expect(await screen.findByRole('alert')).toHaveTextContent('Unable to load this information');
     await user.click(screen.getByRole('button', { name: 'Try again' }));
     expect(await screen.findByRole('heading', { name: 'acme/my-service' })).toBeInTheDocument();
   });
 
-  it('shows scope tabs (All, Personal, Tenant)', async () => {
+  it('opens personal knowledge without sharing or category controls', async () => {
     renderKnowledge();
-
-    expect(screen.getByRole('tab', { name: 'All' })).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: 'Personal' })).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: 'Tenant' })).toBeInTheDocument();
+    await screen.findByText('API Docs');
+    expect(mockListAssets).toHaveBeenCalledWith(expect.objectContaining({ scope: 'personal', productId: undefined }));
+    expect(screen.queryByRole('tab')).not.toBeInTheDocument();
+    expect(screen.getByRole('searchbox', { name: 'Search by name or source' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Bulk Upload' })).not.toBeInTheDocument();
   });
 
-  it('filters by scope when tab changes', async () => {
-    const user = userEvent.setup();
-    renderKnowledge();
+  it('requests product knowledge using Product identity', async () => {
+    renderKnowledge('product-123');
+    await screen.findByText('API Docs');
+    expect(mockListAssets).toHaveBeenCalledWith({ scope: 'product', productId: 'product-123', search: undefined, page: 1, pageSize: 20 });
+    expect(screen.getByText('Shared with the Product team and platform admins.')).toBeInTheDocument();
+    expect(screen.queryByRole('tab')).not.toBeInTheDocument();
+  });
 
-    await waitFor(() => {
-      expect(mockListAssets).toHaveBeenCalledTimes(1);
-    });
+  it('hides management actions when the server denies management', async () => {
+    mockGetAssetDetail.mockResolvedValue({ ...mockAsset1, canManage: false });
+    renderKnowledge('product-123');
+    await userEvent.click(await screen.findByText('acme/my-service'));
+    await screen.findByRole('heading', { name: 'acme/my-service' });
+    expect(screen.queryByRole('button', { name: 'Remove' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Reindex' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Add information' })).toBeEnabled();
+  });
 
-    // Click "Personal" tab
-    await user.click(screen.getByRole('tab', { name: 'Personal' }));
+  it('appends pages and starts a new search from page one', async () => {
+    mockListAssets.mockResolvedValueOnce({ ...mockListResponse, items: [mockAsset1], hasMore: true });
+    mockListAssets.mockResolvedValueOnce({ ...mockListResponse, items: [mockAsset2], page: 2 });
+    renderKnowledge('product-123');
+    await userEvent.click(await screen.findByRole('button', { name: 'Load More' }));
+    await screen.findByText('API Docs');
+    expect(screen.getByText('acme/my-service')).toBeInTheDocument();
+    expect(mockListAssets).toHaveBeenLastCalledWith(expect.objectContaining({ page: 2 }));
+    mockListAssets.mockResolvedValue({ ...mockListResponse, items: [mockAsset2], total: 1 });
+    await userEvent.type(screen.getByRole('searchbox'), 'API');
+    await waitFor(() => expect(mockListAssets).toHaveBeenLastCalledWith(expect.objectContaining({ scope: 'product', productId: 'product-123', search: 'API', page: 1 })));
+    await waitFor(() => expect(screen.queryByText('acme/my-service')).not.toBeInTheDocument());
+  });
 
-    await waitFor(() => {
-      expect(mockListAssets).toHaveBeenCalledWith(
-        expect.objectContaining({ scope: 'personal' }),
-      );
-    });
+  it('keeps focus in search when closing the selected details', async () => {
+    renderKnowledge('product-123');
+    await userEvent.click(await screen.findByText('acme/my-service'));
+    await screen.findByRole('heading', { name: 'acme/my-service' });
+    await userEvent.type(screen.getByRole('searchbox'), 'API');
+    expect(screen.getByRole('searchbox')).toHaveFocus();
+    expect(screen.getByRole('searchbox')).toHaveValue('API');
+    await waitFor(() => expect(mockListAssets).toHaveBeenLastCalledWith(expect.objectContaining({ search: 'API' })));
+  });
+
+  it('ignores an old Product list response after changing Products', async () => {
+    let finish!: (value: typeof mockListResponse) => void;
+    mockListAssets.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const view = render(<Knowledge productId="old-product" />);
+    mockListAssets.mockResolvedValue({ ...mockListResponse, items: [mockAsset2] });
+    view.rerender(<Knowledge productId="new-product" />);
+    await screen.findByText('API Docs');
+    await act(async () => finish({ ...mockListResponse, items: [mockAsset1] }));
+    expect(screen.queryByText('acme/my-service')).not.toBeInTheDocument();
+    expect(mockListAssets).toHaveBeenLastCalledWith(expect.objectContaining({ productId: 'new-product' }));
+  });
+
+  it('clears selection and discards late detail responses when changing Products', async () => {
+    let finish!: (value: typeof mockAsset1) => void;
+    mockGetAssetDetail.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const view = render(<Knowledge productId="old-product" />);
+    await userEvent.click(await screen.findByText('acme/my-service'));
+    mockListAssets.mockResolvedValue({ ...mockListResponse, items: [mockAsset2] });
+    view.rerender(<Knowledge productId="new-product" />);
+    await screen.findByText('API Docs');
+    await act(async () => finish(mockAsset1));
+    expect(screen.queryByRole('heading', { name: 'acme/my-service' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Remove' })).not.toBeInTheDocument();
   });
 
   it('handles delete action', async () => {
@@ -346,7 +392,7 @@ describe('Knowledge Page', () => {
     await waitFor(() => {
       expect(mockDeleteAsset).toHaveBeenCalledWith('asset-001');
     });
-    expect(mockToast.success).toHaveBeenCalledWith('Asset removed');
+    expect(mockToast.success).toHaveBeenCalledWith('Information removed');
   });
 
   it('handles reindex action', async () => {
@@ -368,7 +414,7 @@ describe('Knowledge Page', () => {
     await waitFor(() => {
       expect(mockReindexAsset).toHaveBeenCalledWith('asset-001');
     });
-    expect(mockToast.success).toHaveBeenCalledWith('Asset re-queued for indexing');
+    expect(mockToast.success).toHaveBeenCalledWith('Information queued for indexing');
   });
 
   it('shows error state when list fails', async () => {

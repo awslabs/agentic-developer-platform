@@ -10,6 +10,7 @@ import pytest
 from src.auth.dependencies import get_current_user
 from src.products.models import ProductOnboardingSession
 from src.shared.models.organization import Organization, User
+from tests.products.membership import add_team_member
 from tests.products.product_resume import assert_resume
 from tests.products.test_i01 import HEADERS, REQUEST
 from tests.products.test_i04 import GatewayClient
@@ -32,6 +33,7 @@ async def member(db_session, app, valid_token_context):
             user_kind="human",
         )
     )
+    await add_team_member(db_session, valid_token_context)
     await db_session.commit()
     app.dependency_overrides[get_current_user] = lambda: valid_token_context
     return valid_token_context

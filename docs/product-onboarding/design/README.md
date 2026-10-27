@@ -52,10 +52,12 @@ AI-DLC gate. It supplies the separately requested design review, not gate approv
 ## Decisions requiring owner review
 
 The owner confirmed that multiple Projects and initiatives are supported and
-requested a simple shared-team experience. Product has one optional existing-team
-mapping; its bound Projects inherit that team context. Routine edits use existing
-write permissions, without owner approval or a Project privacy selector. Until a
-team is mapped, a greenfield draft uses its owner's existing access. Individual
+requested a simple shared-team experience. Product has one existing-team mapping;
+creation assigns the caller's current primary team or sole membership, and bound
+Projects inherit that team context. Product rows and workspaces are visible only
+to current team members or verified platform administrators in the selected tenant.
+Legacy teamless Products are admin-only until assigned. Routine edits use existing
+write permissions, without owner approval or a Project privacy selector. Individual
 run visibility remains the separate `Only me` / `Product team` choice in #8148.
 
 Remaining recommendations for review: an accountable human owner; one current

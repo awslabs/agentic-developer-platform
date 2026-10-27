@@ -26,7 +26,7 @@ from src.catalog.models import CatalogChange, CatalogReceipt, MembershipHead, Me
 from src.products.models import Product, ProductProjectBinding
 from src.shared.config import get_settings
 from src.shared.database import get_db
-from src.shared.identity.product_scope import owner_scope, product_member
+from src.shared.identity.product_scope import product_member, product_visibility_scope
 from src.shared.models.base import new_uuid, utcnow
 from src.shared.schemas.auth import TokenContext
 
@@ -114,7 +114,11 @@ async def scope_digest(db: AsyncSession, actor: TokenContext, member, editable: 
         await db.execute(
             select(ProductProjectBinding.project_id, Product.id, Product.revision)
             .join(Product, (Product.tenant_id == ProductProjectBinding.tenant_id) & (Product.id == ProductProjectBinding.product_id))
-            .where(owner_scope(member, actor.org_id), Product.archived_at.is_(None), ProductProjectBinding.valid_to.is_(None))
+            .where(
+                product_visibility_scope(member, actor.org_id, is_platform_admin=actor.is_admin),
+                Product.archived_at.is_(None),
+                ProductProjectBinding.valid_to.is_(None),
+            )
         )
     ).all()
     visible_pairs = {(product_id, project_id) for project_id, product_id, _ in bindings}
@@ -177,7 +181,14 @@ def read_cursor(cursor: str, actor: TokenContext, route: str, limit: int, digest
 
 
 async def member_for(db: AsyncSession, actor: TokenContext):
-    member = await product_member(db, user_id=actor.user_id, org_id=actor.org_id, username=actor.cognito_username, account_type=actor.account_type)
+    member = await product_member(
+        db,
+        user_id=actor.user_id,
+        org_id=actor.org_id,
+        username=actor.cognito_username,
+        account_type=actor.account_type,
+        is_platform_admin=actor.is_admin,
+    )
     if member is None:
         fail(403, "permission_denied")
     return member
@@ -261,7 +272,9 @@ def portfolio_view(row: PortfolioVersion):
     }
 
 
-async def visible_product(db: AsyncSession, member, tenant: str, product_id: str, project_id: str, lock: bool = False):
+async def visible_product(
+    db: AsyncSession, member, tenant: str, product_id: str, project_id: str, lock: bool = False, *, is_platform_admin: bool = False
+):
     query = (
         select(Product)
         .join(
@@ -271,7 +284,7 @@ async def visible_product(db: AsyncSession, member, tenant: str, product_id: str
             & (ProductProjectBinding.project_id == project_id)
             & ProductProjectBinding.valid_to.is_(None),
         )
-        .where(owner_scope(member, tenant), Product.id == product_id, Product.archived_at.is_(None))
+        .where(product_visibility_scope(member, tenant, is_platform_admin=is_platform_admin), Product.id == product_id, Product.archived_at.is_(None))
     )
     return await db.scalar(query.with_for_update() if lock else query)
 
@@ -297,7 +310,7 @@ async def visible_memberships(
         for row in selected.values()
         if instant(row.valid_from) <= effective_time
         and (row.valid_to is None or effective_time < instant(row.valid_to))
-        and await visible_product(db, member, actor.org_id, row.product_id, row.project_id)
+        and await visible_product(db, member, actor.org_id, row.product_id, row.project_id, is_platform_admin=actor.is_admin)
     ]
 
 
@@ -534,7 +547,9 @@ async def add_membership(
     ):
         fail(422, "invalid_request")
     member = await member_for(db, actor)
-    product = await visible_product(db, member, actor.org_id, product_reference.record_id, product_reference.project_id, lock=True)
+    product = await visible_product(
+        db, member, actor.org_id, product_reference.record_id, product_reference.project_id, lock=True, is_platform_admin=actor.is_admin
+    )
     if product is None:
         fail(404, "not_found")
     verified_refs = {json.dumps(reference.model_dump(), sort_keys=True), json.dumps(product_reference.model_dump(), sort_keys=True)}
@@ -633,7 +648,7 @@ async def close_membership(
         fail(404, "not_found")
     row = await db.get(MembershipVersion, (actor.org_id, relationship_id, head.relationship_revision))
     member = await member_for(db, actor)
-    if not await visible_product(db, member, actor.org_id, row.product_id, row.project_id, lock=True):
+    if not await visible_product(db, member, actor.org_id, row.product_id, row.project_id, lock=True, is_platform_admin=actor.is_admin):
         fail(404, "not_found")
     preconditions(key, revision, patch=True)
     if data.valid_to.tzinfo is None or instant(data.valid_to) <= instant(row.valid_from):

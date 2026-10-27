@@ -21,6 +21,7 @@ from src.orchestration.models import (
 from src.orchestration.proposal import ProposedEdge, ProposedNode
 from src.products.models import Product
 from src.shared.models.organization import User
+from tests.orchestration.product_fixture import seed_product_membership
 
 from . import test_flow_create as flow_fixtures
 from .legacy_plan import persist_legacy_plan
@@ -59,8 +60,10 @@ async def products(session, monkeypatch):
     monkeypatch.setattr(repository_binding, "_provider_read", read)
     await session.merge(User(id=USER_ID, org_id=ORG_A, team_id="team", email="owner@example.test"))
     for product_id in ("product-a", "product-b"):
+        await seed_product_membership(session, org_id=ORG_A, user_id=USER_ID)
         session.add(
             Product(
+                team_id=f"product-team-{ORG_A}",
                 id=product_id,
                 tenant_id=ORG_A,
                 name=product_id,

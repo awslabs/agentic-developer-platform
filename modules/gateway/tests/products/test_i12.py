@@ -18,11 +18,12 @@ from src.shared.database import get_db
 from src.shared.models.onboarding import TenantMembership
 from src.shared.models.organization import Department, Team, TeamMembership
 from src.shared.models.vault import UserCredential
+from tests.products.membership import grant_platform_admin, revoke_platform_admin
 from tests.products.test_i01 import HEADERS, REQUEST
 
 
 @pytest.mark.asyncio
-async def handoff_authority(test_client, db_session, source_member, app, admin_token_context):
+async def handoff_authority(test_client, db_session, source_member, app, admin_token_context, monkeypatch):
     created = await test_client.post("/v1/products", json=REQUEST, headers=HEADERS)
     assert created.status_code == 201, created.text
     product_id, project_id = created.json()["product_id"], created.json()["project_id"]
@@ -32,6 +33,8 @@ async def handoff_authority(test_client, db_session, source_member, app, admin_t
     product = await db_session.get(Product, (source_member.org_id, product_id))
     product.team_id = "team-i12"
     await db_session.commit()
+    # Team assignment before joining the Product is an administrator setup path.
+    await grant_platform_admin(db_session, source_member, monkeypatch)
     root = f"/v1/products/{product_id}/projects/{project_id}/onboarding-sessions"
     session = await test_client.post(root, json={}, headers={"Idempotency-Key": "i12_session_create_123", "If-Profile-Revision": "1"})
     assert session.status_code == 201, session.text
@@ -59,6 +62,7 @@ async def handoff_authority(test_client, db_session, source_member, app, admin_t
     pending = await test_client.get(operation_path)
     assert pending.status_code == 200, pending.text
     assert pending.json()["state"] == "waiting_external"
+    source_member.is_admin = False
     denied = await test_client.post(
         f"/admin/organizations/{source_member.org_id}/teams/team-i12/members",
         json={"user_id": source_member.user_id},
@@ -166,7 +170,7 @@ def test_callback_scope_survives_validated_service_claims():
     assert context.account_type == "service" and context.token_scopes == "product-callback/operation-id" and context.token_use == "access"
 
 
-async def callback_fixture(test_client, db_session, source_member):
+async def callback_fixture(test_client, db_session, source_member, monkeypatch):
     created = await test_client.post("/v1/products", json=REQUEST, headers=HEADERS)
     assert created.status_code == 201, created.text
     product_id, project_id = created.json()["product_id"], created.json()["project_id"]
@@ -176,6 +180,7 @@ async def callback_fixture(test_client, db_session, source_member):
     product = await db_session.get(Product, (source_member.org_id, product_id))
     product.team_id = "team-callback"
     await db_session.commit()
+    await grant_platform_admin(db_session, source_member, monkeypatch)
     root = f"/v1/products/{product_id}/projects/{project_id}/onboarding-sessions"
     session = await test_client.post(root, json={}, headers={"Idempotency-Key": "callback_session_key_123", "If-Profile-Revision": "1"})
     assert session.status_code == 201, session.text
@@ -198,8 +203,8 @@ async def callback_fixture(test_client, db_session, source_member):
 
 
 @pytest.mark.asyncio
-async def test_callback_stale_generation_and_sequence(test_client, db_session, source_member, app, service_account_token_context):
-    operation_id, path, callback = await callback_fixture(test_client, db_session, source_member)
+async def test_callback_stale_generation_and_sequence(test_client, db_session, source_member, app, service_account_token_context, monkeypatch):
+    operation_id, path, callback = await callback_fixture(test_client, db_session, source_member, monkeypatch)
     producer = service_account_token_context.model_copy(
         update={"user_id": PRODUCER, "org_id": source_member.org_id, "token_scopes": f"product-callback/{operation_id}", "token_use": "access"}
     )
@@ -227,8 +232,8 @@ async def test_callback_stale_generation_and_sequence(test_client, db_session, s
 
 
 @pytest.mark.asyncio
-async def test_callback_rejects_wrong_scope_and_audience(test_client, db_session, source_member, app, service_account_token_context):
-    operation_id, path, callback = await callback_fixture(test_client, db_session, source_member)
+async def test_callback_rejects_wrong_scope_and_audience(test_client, db_session, source_member, app, service_account_token_context, monkeypatch):
+    operation_id, path, callback = await callback_fixture(test_client, db_session, source_member, monkeypatch)
     producer = service_account_token_context.model_copy(
         update={"user_id": PRODUCER, "org_id": source_member.org_id, "token_scopes": f"product-callback/{operation_id}", "token_use": "access"}
     )
@@ -269,8 +274,8 @@ async def test_callback_rejects_wrong_scope_and_audience(test_client, db_session
 
 
 @pytest.mark.asyncio
-async def callback_admission(test_client, db_session, source_member):
-    operation_id, path, callback = await callback_fixture(test_client, db_session, source_member)
+async def callback_admission(test_client, db_session, source_member, monkeypatch):
+    operation_id, path, callback = await callback_fixture(test_client, db_session, source_member, monkeypatch)
     operation = await db_session.get(ProductOperation, (source_member.org_id, operation_id))
     token = mint_callback_token(operation)
     claims = jwt.decode(token, options={"verify_signature": False})
@@ -334,6 +339,7 @@ async def assign_callback_team(test_client, app, source_member, admin_token_cont
         f"/admin/organizations/{source_member.org_id}/teams/team-callback/members",
         json={"user_id": source_member.user_id},
     )
+    source_member.is_admin = False
     app.dependency_overrides[get_current_user] = lambda: source_member
     assert result.status_code == 201, result.text
 
@@ -361,7 +367,7 @@ async def restarted_gateway(test_engine, actor):
 
 @pytest.mark.asyncio
 async def test_reconcile_observes_original_effect_once(test_client, db_session, source_member, app, admin_token_context, monkeypatch):
-    operation_id, _, callback = await callback_fixture(test_client, db_session, source_member)
+    operation_id, _, callback = await callback_fixture(test_client, db_session, source_member, monkeypatch)
     await assign_callback_team(test_client, app, source_member, admin_token_context)
     membership_id = await db_session.scalar(select(TeamMembership.id).where(TeamMembership.team_id == "team-callback"))
 
@@ -389,7 +395,7 @@ async def test_reconcile_observes_original_effect_once(test_client, db_session, 
 
 @pytest.mark.asyncio
 async def test_reconcile_after_gateway_restart(test_client, test_engine, db_session, source_member, app, admin_token_context, monkeypatch):
-    operation_id, _, callback = await callback_fixture(test_client, db_session, source_member)
+    operation_id, _, callback = await callback_fixture(test_client, db_session, source_member, monkeypatch)
     await assign_callback_team(test_client, app, source_member, admin_token_context)
     membership_id = await db_session.scalar(select(TeamMembership.id).where(TeamMembership.team_id == "team-callback"))
     operation = await db_session.get(ProductOperation, (source_member.org_id, operation_id))
@@ -419,8 +425,8 @@ async def test_reconcile_after_gateway_restart(test_client, test_engine, db_sess
 
 
 @pytest.mark.asyncio
-async def handoff_recovery(test_client, test_engine, db_session, source_member, app, admin_token_context, service_account_token_context):
-    operation_id, _, callback = await callback_fixture(test_client, db_session, source_member)
+async def handoff_recovery(test_client, test_engine, db_session, source_member, app, admin_token_context, service_account_token_context, monkeypatch):
+    operation_id, _, callback = await callback_fixture(test_client, db_session, source_member, monkeypatch)
     await assign_callback_team(test_client, app, source_member, admin_token_context)
     membership_id = await db_session.scalar(select(TeamMembership.id).where(TeamMembership.team_id == "team-callback"))
     operation = await db_session.get(ProductOperation, (source_member.org_id, operation_id))
@@ -458,6 +464,7 @@ async def handoff_recovery(test_client, test_engine, db_session, source_member, 
             json={"sequence": 1, "binding_generation": 2, "receipt": stale_receipt},
         )
         assert rejected.status_code == 409 and rejected.json()["detail"]["code"] == "operation_cancelled"
+    await revoke_platform_admin(db_session, source_member)
     db_session.add(TenantMembership(user_id=source_member.user_id, tenant_id=source_member.org_id, revoked_at=datetime.now(UTC)))
     await db_session.commit()
     async with restarted_gateway(test_engine, source_member) as revoked_app:
@@ -480,8 +487,8 @@ async def handoff_recovery(test_client, test_engine, db_session, source_member, 
 
 
 @pytest.mark.asyncio
-async def test_cancel_fences_callbacks_and_revoked_actor(test_client, db_session, source_member, app, service_account_token_context):
-    operation_id, callback_path, callback = await callback_fixture(test_client, db_session, source_member)
+async def test_cancel_fences_callbacks_and_revoked_actor(test_client, db_session, source_member, app, service_account_token_context, monkeypatch):
+    operation_id, callback_path, callback = await callback_fixture(test_client, db_session, source_member, monkeypatch)
     root = f"{recovery_path(callback)}/{operation_id}"
     headers = {"Idempotency-Key": "cancel_pending_handoff_123", "If-Profile-Revision": "1"}
     wrong_revision = await test_client.post(f"{root}/cancel", headers={**headers, "If-Profile-Revision": "2"})
@@ -499,6 +506,7 @@ async def test_cancel_fences_callbacks_and_revoked_actor(test_client, db_session
     fenced = await test_client.post(callback_path, json={**callback, "binding_generation": 2})
     assert fenced.status_code == 409 and fenced.json()["detail"]["code"] == "operation_cancelled"
     app.dependency_overrides[get_current_user] = lambda: source_member
+    await revoke_platform_admin(db_session, source_member)
     db_session.add(TenantMembership(user_id=source_member.user_id, tenant_id=source_member.org_id, revoked_at=datetime.now(UTC)))
     await db_session.commit()
     assert (await test_client.get(root)).status_code == 404
@@ -512,8 +520,8 @@ async def test_cancel_fences_callbacks_and_revoked_actor(test_client, db_session
 
 
 @pytest.mark.asyncio
-async def test_cancel_preserves_committed_effect_for_reconciliation(test_client, db_session, source_member, app, admin_token_context):
-    operation_id, _, callback = await callback_fixture(test_client, db_session, source_member)
+async def test_cancel_preserves_committed_effect_for_reconciliation(test_client, db_session, source_member, app, admin_token_context, monkeypatch):
+    operation_id, _, callback = await callback_fixture(test_client, db_session, source_member, monkeypatch)
     await assign_callback_team(test_client, app, source_member, admin_token_context)
     membership_id = await db_session.scalar(select(TeamMembership.id).where(TeamMembership.team_id == "team-callback"))
     root = f"{recovery_path(callback)}/{operation_id}"

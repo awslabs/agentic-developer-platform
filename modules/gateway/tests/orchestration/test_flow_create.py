@@ -63,7 +63,7 @@ from src.products.models import Product
 from src.shared.models.base import Base
 from src.shared.models.organization import Organization, User
 from tests.orchestration.legacy_plan import persist_legacy_plan
-from tests.orchestration.product_fixture import seed_product
+from tests.orchestration.product_fixture import seed_product, seed_product_membership
 
 ORG_A = "org-alpha"
 ORG_B = "org-beta"
@@ -404,8 +404,10 @@ class TestHappyPath:
     ):
         await seed_org(session, ORG_A, installation_ids=["12345"])
         await session.merge(User(id=USER_ID, org_id=ORG_A, team_id="team", email="owner@example.test"))
+        await seed_product_membership(session, org_id=ORG_A, user_id=USER_ID)
         session.add(
             Product(
+                team_id=f"product-team-{ORG_A}",
                 id="product-1",
                 tenant_id=ORG_A,
                 name="Demo",
@@ -461,8 +463,10 @@ class TestHappyPath:
     async def test_same_repository_repeated_issue_requires_accepted_order(self, session, app_with_router, verified_repositories):
         await seed_org(session, ORG_A, installation_ids=["12345"])
         await session.merge(User(id=USER_ID, org_id=ORG_A, team_id="team", email="owner@example.test"))
+        await seed_product_membership(session, org_id=ORG_A, user_id=USER_ID)
         session.add(
             Product(
+                team_id=f"product-team-{ORG_A}",
                 id="product-1",
                 tenant_id=ORG_A,
                 name="Demo",
@@ -513,8 +517,10 @@ class TestHappyPath:
     async def test_product_bound_stories_in_two_repositories(self, session, app_with_router, verified_repositories):
         await seed_org(session, ORG_A, installation_ids=["12345"])
         await session.merge(User(id=USER_ID, org_id=ORG_A, team_id="team", email="owner@example.test"))
+        await seed_product_membership(session, org_id=ORG_A, user_id=USER_ID)
         session.add(
             Product(
+                team_id=f"product-team-{ORG_A}",
                 id="product-1",
                 tenant_id=ORG_A,
                 name="Demo",
@@ -1136,8 +1142,10 @@ class TestHappyPath:
     async def test_repository_bound_submission_rejects_invalid_product(self, session, app_with_router, product_id):
         await seed_org(session, ORG_A, installation_ids=["12345"])
         if product_id == "inaccessible":
+            await seed_product_membership(session, org_id=ORG_A, user_id="someone-else")
             session.add(
                 Product(
+                    team_id=f"product-team-{ORG_A}",
                     id=product_id,
                     tenant_id=ORG_A,
                     name="Other",

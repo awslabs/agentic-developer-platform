@@ -11,6 +11,7 @@ from src.product_onboarding.callback_auth import PRODUCER, mint_callback_token, 
 from src.products.models import ProductOperation
 from src.shared.models.onboarding import TenantMembership
 from src.shared.models.organization import TeamMembership
+from tests.products.membership import revoke_platform_admin
 from tests.products.test_handoff_regressions import connection_fixture
 from tests.products.test_i12 import assign_callback_team, callback_fixture, recovery_path
 
@@ -34,8 +35,8 @@ from tests.products.test_i12 import assign_callback_team, callback_fixture, reco
         "iat",
     ],
 )
-async def test_issuer_rejects_changed_authority(test_client, db_session, source_member, changed_claim):
-    operation_id, path, callback = await callback_fixture(test_client, db_session, source_member)
+async def test_issuer_rejects_changed_authority(test_client, db_session, source_member, changed_claim, monkeypatch):
+    operation_id, path, callback = await callback_fixture(test_client, db_session, source_member, monkeypatch)
     operation = await db_session.get(ProductOperation, (source_member.org_id, operation_id))
     token = mint_callback_token(operation)
     claims = jwt.decode(token, options={"verify_signature": False})
@@ -65,7 +66,7 @@ async def test_real_admin_effect_emits_replayable_callback(
     admin_token_context,
     monkeypatch,
 ):
-    operation_id, callback_path, callback = await callback_fixture(test_client, db_session, source_member)
+    operation_id, callback_path, callback = await callback_fixture(test_client, db_session, source_member, monkeypatch)
     operation = await db_session.get(ProductOperation, (source_member.org_id, operation_id))
     assert operation.request["callback_producer"] == PRODUCER
     issued = []
@@ -99,7 +100,7 @@ async def test_real_admin_effect_emits_replayable_callback(
     assert replay.status_code == 200 and replay.json()["status"] == "duplicate", replay.text
     assert (await test_client.post(path, headers=headers)).status_code == 200
     assert len(issued) == 1
-    assert await db_session.scalar(select(func.count()).select_from(TeamMembership)) == 1
+    assert await db_session.scalar(select(func.count()).select_from(TeamMembership).where(TeamMembership.team_id == "team-callback")) == 1
     assert "token" not in completed.text
 
 
@@ -120,8 +121,8 @@ async def test_connection_readback_emits_scoped_receipt(test_client, db_session,
     assert operation.receipt["peer_receipt"]["provider_operation_id"] == "zzz-intended-effect"
 
 
-async def test_cancel_fences_previously_issued_token(test_client, db_session, source_member):
-    operation_id, path, callback = await callback_fixture(test_client, db_session, source_member)
+async def test_cancel_fences_previously_issued_token(test_client, db_session, source_member, monkeypatch):
+    operation_id, path, callback = await callback_fixture(test_client, db_session, source_member, monkeypatch)
     operation = await db_session.get(ProductOperation, (source_member.org_id, operation_id))
     token = mint_callback_token(operation)
     cancelled = await test_client.post(
@@ -143,10 +144,11 @@ async def test_cancel_fences_previously_issued_token(test_client, db_session, so
     assert error.value.status_code == 410
 
 
-async def test_revoked_initiator_cannot_apply_issued_token(test_client, db_session, source_member):
-    operation_id, path, callback = await callback_fixture(test_client, db_session, source_member)
+async def test_revoked_initiator_cannot_apply_issued_token(test_client, db_session, source_member, monkeypatch):
+    operation_id, path, callback = await callback_fixture(test_client, db_session, source_member, monkeypatch)
     operation = await db_session.get(ProductOperation, (source_member.org_id, operation_id))
     token = mint_callback_token(operation)
+    await revoke_platform_admin(db_session, source_member)
     db_session.add(TenantMembership(user_id=source_member.user_id, tenant_id=source_member.org_id, revoked_at=datetime.now(UTC)))
     await db_session.commit()
     rejected = await test_client.post(path, json=callback, headers={"Authorization": f"Bearer {token}"})
@@ -164,7 +166,7 @@ async def test_missing_signer_leaves_native_effect_recoverable(
     admin_token_context,
     monkeypatch,
 ):
-    operation_id, _, callback = await callback_fixture(test_client, db_session, source_member)
+    operation_id, _, callback = await callback_fixture(test_client, db_session, source_member, monkeypatch)
     await assign_callback_team(test_client, app, source_member, admin_token_context)
     path = f"{recovery_path(callback)}/{operation_id}/reconcile"
     headers = {"Idempotency-Key": "missing_signer_key_123", "If-Profile-Revision": "1"}
@@ -176,11 +178,11 @@ async def test_missing_signer_leaves_native_effect_recoverable(
     operation = await db_session.get(ProductOperation, (source_member.org_id, operation_id))
     assert operation.state == "waiting_external" and operation.callback_sequence == 0
     assert (await test_client.post(path, headers=headers)).json()["state"] == "succeeded"
-    assert await db_session.scalar(select(func.count()).select_from(TeamMembership)) == 1
+    assert await db_session.scalar(select(func.count()).select_from(TeamMembership).where(TeamMembership.team_id == "team-callback")) == 1
 
 
-async def test_legacy_operation_can_issue_with_deadline_bound_expiry(test_client, db_session, source_member):
-    operation_id, _, _ = await callback_fixture(test_client, db_session, source_member)
+async def test_legacy_operation_can_issue_with_deadline_bound_expiry(test_client, db_session, source_member, monkeypatch):
+    operation_id, _, _ = await callback_fixture(test_client, db_session, source_member, monkeypatch)
     operation = await db_session.get(ProductOperation, (source_member.org_id, operation_id))
     operation.request = {key: value for key, value in operation.request.items() if key != "callback_producer"}
     operation.expires_at = datetime.now(UTC) + timedelta(seconds=20)

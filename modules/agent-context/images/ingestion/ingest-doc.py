@@ -37,7 +37,8 @@ log = get_logger("ingest-doc")
 
 from config import settings
 from s3_store import S3ContentStore
-from scope import ScopeValidationError, compute_s3_prefix, parse_scope_from_env
+from code_embedder import embed_registered_documents
+from scope import ScopeValidationError, asset_storage_prefix, parse_scope_from_env, validate_ingestion_attempt
 
 # Source admission guards (#5658). --source is caller-supplied: an s3:// URI is
 # checked against a bucket/prefix allowlist rather than against what the task role
@@ -414,6 +415,11 @@ def ingest_document(
 
     try:
         scope = parse_scope_from_env()
+        content_prefix = asset_storage_prefix(scope, settings.s3_content_prefix, registry_asset_id)
+        ingestion_attempt_id = os.environ.get("INGESTION_ATTEMPT_ID")
+        if scope.is_product or (scope.is_personal and registry_asset_id):
+            ingestion_attempt_id = validate_ingestion_attempt(ingestion_attempt_id)
+            content_prefix += f"/attempts/{ingestion_attempt_id}"
     except ScopeValidationError:
         result.update(status="refused", error="invalid_scope")
         return result
@@ -432,7 +438,7 @@ def ingest_document(
     # Initialize S3 content store
     store = S3ContentStore(
         bucket_name=settings.s3_bucket_name,
-        prefix=compute_s3_prefix(scope, settings.s3_content_prefix),
+        prefix=content_prefix,
         region_name=settings.aws_region,
     )
 
@@ -506,8 +512,24 @@ def ingest_document(
                 else:
                     ctx.fail(f"S3 upload failed for {s3_path}")
 
+        if scope.is_product or (scope.is_personal and registry_asset_id):
+            embedded = embed_registered_documents(
+                [{"source": source, "source_type": "doc", "text": markdown,
+                  "s3_key": f"{content_prefix}/{s3_path}"}] if uploaded else [],
+                scope, registry_asset_id, ingestion_attempt_id=ingestion_attempt_id,
+            )
+            result["steps"]["embed_vectors"] = "ok" if embedded["status"] == "complete" else "failed"
+            if tracker:
+                with tracker.stage("embed_vectors") as ctx:
+                    if embedded["status"] == "complete":
+                        ctx.set_artifact(f"s3vectors://{embedded['index']}/{registry_asset_id}")
+                        ctx.set_metrics({"vectors": embedded["vectors"]})
+                        ctx.verify(lambda: embedded["vectors"] > 0)
+                    else:
+                        ctx.fail(embedded.get("error", "Document embedding failed"))
+
         # Step 4: GraphRAG extraction (tracked as "graphrag" stage)
-        if GRAPHRAG_ENABLED:
+        if GRAPHRAG_ENABLED and not (scope.is_product or (scope.is_personal and registry_asset_id)):
             log.info("Step 4: GraphRAG entity extraction")
             graphrag_ok = extract_entities_graphrag(markdown, source, tags)
             result["steps"]["graphrag"] = "ok" if graphrag_ok else "failed"
@@ -520,7 +542,7 @@ def ingest_document(
                         ctx.verify(lambda: graphrag_ok)
                     else:
                         ctx.fail("GraphRAG entity extraction failed")
-        else:
+        elif not (scope.is_product or (scope.is_personal and registry_asset_id)):
             result["steps"]["graphrag"] = "skipped"
             if tracker:
                 tracker.mark_skipped("graphrag", "GraphRAG disabled")
