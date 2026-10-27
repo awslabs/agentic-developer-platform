@@ -1,9 +1,11 @@
-"""Recognize the same fenced owner loss already settled by the results pass.
+"""Recognize the same unreported worker exit already settled by the results pass.
 
 This is retry evidence, never a reconstructed worker result or runtime success.
 Callers must first verify the engine's failed decision and retain normal policy,
 assignment, pending-effect and release checks.
 """
+
+from types import SimpleNamespace
 
 from .developer_personas import OPERATIONS_PERSONAS
 from .models import OrchestrationWorkClaim
@@ -27,11 +29,25 @@ async def settled_lost_worker(session, *, node, execution, report, attempt, chec
     ):
         return False
     observed = await run_result_for_assignment(session, node=node, dispatch={"run_id": run_id, "attempt": attempt})
-    if not observed or not (
-        observed.get("status") == "in_progress"
-        and observed.get("worker_started") is True
-        and observed.get("block_code") == "delivery_recovery_required"
-        and observed.get("retryable") is False
+    if not observed or observed.get("status") != "in_progress":
+        return False
+    release_reason = "abandoned"
+    if observed.get("worker_started") is False and observed.get("block_code") is None and observed.get("retryable") is True:
+        from .results import protected_failure_for_assignment
+
+        # Bootstrap can exit before registering a run report. Reuse the exact
+        # protected failure that results accepted; never invent a worker receipt.
+        # Readers may already be validating the replacement attempt's assignment.
+        previous = SimpleNamespace(id=node.id, org_id=node.org_id, flow_id=node.flow_id, attempts=attempt)
+        try:
+            failure = await protected_failure_for_assignment(node=previous, dispatch={"run_id": run_id})
+        except ValueError:
+            return False
+        if not failure or failure.get("terminal_outcome") != "failed" or failure.get("persona") != report.persona:
+            return False
+        release_reason = "failed"
+    elif not (
+        observed.get("worker_started") is True and observed.get("block_code") == "delivery_recovery_required" and observed.get("retryable") is False
     ):
         return False
     fences = report.dispatch_metadata.get("handoff_expect") or {}
@@ -53,7 +69,7 @@ async def settled_lost_worker(session, *, node, execution, report, attempt, chec
         claim is not None
         and claim.org_id == node.org_id
         and claim.state == "released"
-        and claim.release_reason == "abandoned"
+        and claim.release_reason == release_reason
         and claim.active_run_id is None
         and claim.claim_event_id == run_id
         and claim.generation == execution.claim_generation
