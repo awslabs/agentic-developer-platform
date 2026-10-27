@@ -214,9 +214,28 @@ def test_configuration_pins_cannot_be_supplied_by_request():
         prepare_module.Preparation.model_validate(data)
 
 
+def test_jira_only_grant_can_prepare_reads_without_claiming_confluence_access():
+    sts, identity = clients()
+
+    def factory(**kwargs):
+        transport = Transport(**kwargs)
+        transport.scopes = ["read:jira:agent-interface", "search:jira:agent-interface"]
+        return transport
+
+    result = prepare_module.prepare(
+        request(reads=True), sts_client=sts, identity_client=identity, transport_factory=factory
+    )
+    assert result.mode == "observation" and not result.observation.write_enabled
+    with pytest.raises(ValueError, match="provider_owner_or_site_mismatch"):
+        prepare_module.prepare(
+            request(reads=True, writes=True), sts_client=sts, identity_client=identity, transport_factory=factory
+        )
+
+
 @pytest.mark.parametrize("failed", [False, True])
+@pytest.mark.parametrize("profile", [False, True])
 def test_operator_command_writes_private_configuration_only_after_provider_success(
-    tmp_path, monkeypatch, capsys, failed
+    tmp_path, monkeypatch, capsys, failed, profile
 ):
     import boto3
 
@@ -238,7 +257,11 @@ def test_operator_command_writes_private_configuration_only_after_provider_succe
     monkeypatch.setattr(boto3, "Session", lambda **_: session)
     original = prepare_module.prepare
     monkeypatch.setattr(prepare_module, "prepare", lambda data, **kw: original(data, transport_factory=Transport, **kw))
-    monkeypatch.setattr(sys, "argv", [str(SCRIPT), "--request", str(source), "--output", str(output)])
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [str(SCRIPT), "--request", str(source), "--output", str(output)] + (["--profile"] if profile else []),
+    )
     if failed:
         with pytest.raises(SystemExit) as error:
             prepare_module.main()
@@ -248,7 +271,10 @@ def test_operator_command_writes_private_configuration_only_after_provider_succe
     else:
         prepare_module.main()
         assert output.stat().st_mode & 0o777 == 0o600
-        assert json.loads(output.read_text())["mode"] == "observation"
+        result = json.loads(output.read_text())
+        assert result["mode"] == "observation"
+        if profile:
+            assert result["source_revision"] == "a" * 40 and "release" not in result
         calls = list(identity.mock_calls)
         with pytest.raises(SystemExit):
             prepare_module.main()

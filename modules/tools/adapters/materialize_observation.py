@@ -30,10 +30,15 @@ def materialize(environment):
     configuration = json.loads(value, object_pairs_hook=unique)
     if (
         not isinstance(configuration, dict)
-        or set(configuration) != {"schema_version", "mode", "release", "observation"}
+        or set(configuration)
+        not in (
+            {"schema_version", "mode", "release", "observation"},
+            {"schema_version", "mode", "source_revision", "observation"},
+        )
         or configuration["schema_version"] != "1.0"
         or configuration["mode"] != "observation"
-        or not isinstance(configuration["release"], dict)
+        or ("release" in configuration and not isinstance(configuration["release"], dict))
+        or ("source_revision" in configuration and not isinstance(configuration["source_revision"], str))
         or not isinstance(configuration["observation"], dict)
     ):
         raise ValueError("observation_configuration_invalid")

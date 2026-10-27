@@ -31,7 +31,7 @@ from tool_adapters.atlassian_observe import (
     canonical,
     collect_observation,
 )
-from tool_adapters.config import AdapterConfiguration, ObservationBindings, ObservationConfiguration
+from tool_adapters.config import AdapterConfiguration, ObservationBindings, ObservationConfiguration, ObservationProfile
 
 RESOURCE = "https://mcp.atlassian.com/v2/mcp"
 READ_SCOPES = tuple(scope for _, scope in READ_TOOLS.values())
@@ -188,8 +188,13 @@ def prepare(request, *, sts_client, identity_client, transport_factory=ReadMCPTr
     observation = ObservationConfiguration.model_validate(settings)
     subject, sites, _ = collect_observation(token, observation, transport_factory=transport_factory)
     selected = next((site for site in sites if site.site_id == request.site_id), None)
-    required = set(READ_SCOPES) | ({"write:jira:agent-interface"} if request.enable_writes else set())
-    if subject != request.expected_provider_user_id or selected is None or not required <= set(selected.scopes):
+    if (
+        subject != request.expected_provider_user_id
+        or selected is None
+        or not set(READ_SCOPES) & set(selected.scopes)
+        or request.enable_writes
+        and "write:jira:agent-interface" not in selected.scopes
+    ):
         raise ValueError("provider_owner_or_site_mismatch")
     return AdapterConfiguration(
         schema_version="1.0",
@@ -234,6 +239,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--request", required=True)
     parser.add_argument("--output", required=True)
+    parser.add_argument(
+        "--profile", action="store_true", help="Bind prepared settings to source; publication supplies the image digest"
+    )
     args = parser.parse_args()
     try:
         request = read_request(args.request)
@@ -252,6 +260,13 @@ def main():
             sts_client=session.client("sts", config=sdk),
             identity_client=session.client("bedrock-agentcore", config=sdk),
         )
+        if args.profile:
+            configured = ObservationProfile(
+                schema_version="1.0",
+                mode="observation",
+                source_revision=request.release.source_revision,
+                observation=configured.observation,
+            )
         descriptor = os.open(output, os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_WRONLY, 0o600)
         with os.fdopen(descriptor, "w") as stream:
             stream.write(configured.model_dump_json() + "\n")

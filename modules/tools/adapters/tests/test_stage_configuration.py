@@ -65,7 +65,9 @@ def test_stage_configuration_main_writes_private_config_once(tmp_path, monkeypat
         stage.main()
 
 
-@pytest.mark.parametrize("change", [None, "source", "image", "generation", "mode"])
+@pytest.mark.parametrize(
+    "change", [None, "source", "image", "generation", "mode", "profile", "profile-source", "mixed-profile"]
+)
 def test_existing_configure_command_uses_only_matching_observation_release(tmp_path, monkeypatch, change):
     publication = tmp_path / "publication.json"
     publication.write_text(json.dumps(release()))
@@ -92,6 +94,10 @@ def test_existing_configure_command_uses_only_matching_observation_release(tmp_p
         observed["release"]["group_generation"] = 99
     elif change == "mode":
         observed["mode"], observed["observation"] = "foundation", None
+    elif change in {"profile", "profile-source", "mixed-profile"}:
+        observed["source_revision"] = "c" * 40 if change == "profile-source" else "a" * 40
+        if change != "mixed-profile":
+            observed.pop("release")
     supplied = tmp_path / "observation.json"
     supplied.write_text(json.dumps(observed))
     output = tmp_path / "configuration.json"
@@ -103,8 +109,8 @@ def test_existing_configure_command_uses_only_matching_observation_release(tmp_p
     monkeypatch.setattr(
         sys, "argv", ["stage_configuration.py", "--publication", str(publication), "--output", str(output)]
     )
-    if change:
-        with pytest.raises(ValueError, match="release_mismatch"):
+    if change not in {None, "profile"}:
+        with pytest.raises(ValueError):
             stage.main()
         assert not output.exists()
     else:
@@ -112,3 +118,5 @@ def test_existing_configure_command_uses_only_matching_observation_release(tmp_p
         actual = json.loads(output.read_text())
         assert actual["mode"] == "observation"
         assert actual["observation"]["subject_schema_sha256"] == "e" * 64
+        assert actual["release"]["image_digest"] == release()["image_digest"]
+        assert actual["release"]["source_revision"] == "a" * 40

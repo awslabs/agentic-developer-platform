@@ -46,7 +46,8 @@ def test_authorization_does_not_accept_other_paths(path, release):
         AdapterConfiguration.model_validate(value)
 
 
-def test_protected_observation_reaches_configure_with_exact_image_and_schemas(tmp_path, monkeypatch, release):
+@pytest.mark.parametrize("profile", [False, True])
+def test_protected_observation_reaches_configure_with_exact_image_and_schemas(tmp_path, monkeypatch, release, profile):
     materialize = load("materialize_observation")
     stage = load("stage_configuration")
     monkeypatch.syspath_prepend(str(ROOT))
@@ -55,6 +56,9 @@ def test_protected_observation_reaches_configure_with_exact_image_and_schemas(tm
     envfile = tmp_path / "env"
     value = runtime_configuration(release)
     value["release"]["group"] = "atlassian-foundation"
+    expected = copy.deepcopy(value)
+    if profile:
+        value["source_revision"] = value.pop("release")["source_revision"]
     settings = {
         "RUNNER_TEMP": str(tmp_path),
         "GITHUB_ENV": str(envfile),
@@ -83,9 +87,12 @@ def test_protected_observation_reaches_configure_with_exact_image_and_schemas(tm
     output = tmp_path / "result.json"
     monkeypatch.setattr(sys, "argv", ["stage", "--publication", str(publication), "--output", str(output)])
     stage.main()
-    assert json.loads(output.read_text()) == AdapterConfiguration.model_validate(value).model_dump(mode="json")
+    assert json.loads(output.read_text()) == AdapterConfiguration.model_validate(expected).model_dump(mode="json")
     changed = copy.deepcopy(value)
-    changed["release"]["image_digest"] = "sha256:" + "f" * 64
+    if profile:
+        changed["source_revision"] = "f" * 40
+    else:
+        changed["release"]["image_digest"] = "sha256:" + "f" * 64
     path.write_text(json.dumps(changed))
     output.unlink()
     with pytest.raises(ValueError, match="adapter_observation_release_mismatch"):

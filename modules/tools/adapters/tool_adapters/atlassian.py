@@ -5,7 +5,16 @@ import http.client
 import re
 import time
 
-from tool_adapters.atlassian_observe import PROTOCOL_VERSION, MCPTransport, ProviderResponseError, canonical
+from tool_adapters.atlassian_observe import (
+    MAX_CATALOGUE_BYTES,
+    MAX_CATALOGUE_PAGES,
+    MAX_CATALOGUE_TOOLS,
+    MAX_DEFINITION_BYTES,
+    PROTOCOL_VERSION,
+    MCPTransport,
+    ProviderResponseError,
+    canonical,
+)
 
 READ_TOOLS = {
     "search_jira": ("searchJiraIssuesUsingJql", "search:jira:agent-interface"),
@@ -19,10 +28,6 @@ WRITE_TOOLS = {
     "comment_jira_issue": ("addOrEditJiraIssueComment", "write:jira:agent-interface"),
     "transition_jira_issue": ("transitionJiraIssue", "write:jira:agent-interface"),
 }
-MAX_CATALOGUE_PAGES = 32
-MAX_CATALOGUE_TOOLS = 1024
-MAX_CATALOGUE_BYTES = 4 * 1024 * 1024
-MAX_DEFINITION_BYTES = 256 * 1024
 
 
 class ReadMCPTransport(MCPTransport):

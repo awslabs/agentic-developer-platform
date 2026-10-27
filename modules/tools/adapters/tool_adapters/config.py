@@ -41,6 +41,15 @@ class ObservationConfiguration(ObservationBindings):
     write_schemas: dict[str, dict] | None = None
 
 
+class ObservationProfile(WireModel):
+    """Prepared settings pinned to reviewed source, before image publication."""
+
+    schema_version: Literal["1.0"]
+    mode: Literal["observation"]
+    source_revision: str = Field(pattern=r"^[0-9a-f]{40}$")
+    observation: ObservationConfiguration
+
+
 class AdapterConfiguration(WireModel):
     schema_version: Literal["1.0"]
     mode: Literal["foundation", "observation"]

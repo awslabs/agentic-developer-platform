@@ -5,7 +5,7 @@ import os
 import re
 from pathlib import Path
 
-from tool_adapters.config import AdapterConfiguration, load_configuration
+from tool_adapters.config import AdapterConfiguration, ObservationProfile, load_configuration
 
 
 def configuration(publication, *, source, group_generation, backend_generation):
@@ -50,7 +50,16 @@ def main():
     )
     observation_file = os.environ.get("ADP_TOOLS_ADAPTER_OBSERVATION_FILE")
     if observation_file is not None:
-        observed = load_configuration(observation_file)
+        document = read_document(observation_file)
+        if "source_revision" in document:
+            profile = ObservationProfile.model_validate(document)
+            if profile.source_revision != configured.release.source_revision:
+                raise ValueError("adapter_observation_release_mismatch")
+            observed = AdapterConfiguration(
+                schema_version="1.0", mode="observation", release=configured.release, observation=profile.observation
+            )
+        else:
+            observed = load_configuration(observation_file)
         if observed is None or observed.mode != "observation" or observed.release != configured.release:
             raise ValueError("adapter_observation_release_mismatch")
         configured = observed

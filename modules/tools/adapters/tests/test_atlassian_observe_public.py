@@ -39,7 +39,7 @@ def text_result(value):
     return {"content": [{"type": "text", "text": json.dumps(value)}]}
 
 
-def observe(subject, sites=None, *, schema_sha=SCHEMA_SHA):
+def observe(subject, sites=None, *, schema_sha=SCHEMA_SHA, scope_resources=None):
     calls = []
 
     class Transport:
@@ -60,7 +60,16 @@ def observe(subject, sites=None, *, schema_sha=SCHEMA_SHA):
             return {"result": value}
 
     settings = SimpleNamespace(subject_schema_sha256=schema_sha, sites_schema_sha256=SCHEMA_SHA)
-    return collect_observation("controlled-transient-token", settings, transport_factory=Transport), calls
+
+    def scope_fetcher(token, *, deadline):
+        assert token == "controlled-transient-token" and deadline > time.monotonic()
+        assert scope_resources is not None, "Legacy MCP scopes must not trigger another provider request"
+        calls.append(("scope-readback", {}))
+        return scope_resources
+
+    return collect_observation(
+        "controlled-transient-token", settings, transport_factory=Transport, scope_fetcher=scope_fetcher
+    ), calls
 
 
 @pytest.mark.parametrize("representation", ["text", "structured", "both"])
@@ -88,6 +97,38 @@ def test_retains_previous_identity_form_and_rejects_conflicting_ids():
     assert observe(text_result({**PROFILE, "accountId": PROFILE["account_id"]}))[0][0] == "fixture-subject"
     with pytest.raises(ValueError, match="subject changed"):
         observe(text_result({**PROFILE, "accountId": "another-subject"}))
+
+
+@pytest.mark.parametrize("representation", ["text", "structured", "both"])
+def test_mcp_data_envelope_and_equivalent_unwrapped_identity(representation):
+    subject = text_result({"data": {"accountId": "fixture-subject"}})
+    if representation in {"structured", "both"}:
+        subject["structuredContent"] = PROFILE
+    if representation == "structured":
+        subject = {"structuredContent": {"data": PROFILE}}
+    assert observe(subject)[0][0] == "fixture-subject"
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        None,
+        [],
+        {},
+        {"error": "denied", "accountId": "fixture-subject"},
+        {"accountId": "another-subject"},
+        {"accountId": "fixture-subject", "account_id": "another-subject"},
+    ],
+)
+def test_malformed_or_conflicting_data_envelope_is_refused(data):
+    with pytest.raises(ValueError, match="subject changed"):
+        observe(text_result({**PROFILE, "data": data}))
+
+
+@pytest.mark.parametrize("value", [None, "", 1, True, [], {}, "white space", "bad\x00subject", "a" * 513])
+def test_invalid_wrapped_subject_is_refused(value):
+    with pytest.raises(ValueError, match="subject changed"):
+        observe(text_result({"data": {"accountId": value}}))
 
 
 @pytest.mark.parametrize("value", [None, "", 1, True, [], {}, "white space", "bad\x00subject", "a" * 513])
@@ -151,6 +192,65 @@ def test_text_and_structured_site_scopes_must_agree():
     changed[0]["scopes"].append("write:jira:agent-interface")
     with pytest.raises(ValueError, match="ambiguous"):
         observe(text_result(PROFILE), {"structuredContent": {"resources": RESOURCES}, **text_result(changed)})
+
+
+def modern_sites(*, access="read-only"):
+    return {
+        "data": {
+            "resources": [
+                {
+                    "cloudId": "fixture-site",
+                    "products": [
+                        {"id": "jira", "access": access},
+                        {"id": "confluence", "access": "read-only"},
+                    ],
+                }
+            ]
+        }
+    }
+
+
+@pytest.mark.parametrize("access", ["read-only", "read-write"])
+def test_product_access_uses_actual_scopes_and_never_invents_confluence_grants(access):
+    resources = [{"id": "fixture-site", "scopes": ["read:jira:agent-interface", "write:jira:agent-interface"]}]
+    (_, sites, scopes), calls = observe(
+        text_result({"data": PROFILE}), text_result(modern_sites(access=access)), scope_resources=resources
+    )
+    expected = {"read:jira:agent-interface"} | ({"write:jira:agent-interface"} if access == "read-write" else set())
+    assert set(sites[0].scopes) == expected
+    assert set(scopes) == expected | {"read:me", "read:account"}
+    assert [method for method, _ in calls].count("scope-readback") == 1
+
+
+@pytest.mark.parametrize(
+    "resources", [[], [{"id": "different-site", "scopes": []}], RESOURCES * 2, modern_sites(), [{"id": "fixture-site"}]]
+)
+def test_product_access_cannot_substitute_for_verified_site_scope_evidence(resources):
+    with pytest.raises(ValueError):
+        observe(text_result(PROFILE), text_result(modern_sites()), scope_resources=resources)
+
+
+@pytest.mark.parametrize(
+    "change",
+    ["error", "id", "scopes", "empty-products", "duplicate-product", "unknown-access", "bad-site", "nested-error"],
+)
+def test_malformed_modern_resources_are_refused(change):
+    value = modern_sites()
+    site = value["data"]["resources"][0]
+    if change in {"error", "id", "scopes"}:
+        site[change] = "ambiguous"
+    elif change == "empty-products":
+        site["products"] = []
+    elif change == "duplicate-product":
+        site["products"] *= 2
+    elif change == "unknown-access":
+        site["products"][0]["access"] = "admin"
+    elif change == "bad-site":
+        site["cloudId"] = "bad site"
+    else:
+        value["data"]["error"] = "denied"
+    with pytest.raises(ValueError):
+        observe(text_result(PROFILE), text_result(value), scope_resources=RESOURCES)
 
 
 def test_public_response_support_does_not_bypass_schema_pin():

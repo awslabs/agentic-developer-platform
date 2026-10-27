@@ -16,6 +16,10 @@ PROTOCOL_VERSION = "2025-03-26"
 RESOURCE_PATH = "/v2/mcp?tools=all"
 SUBJECT_TOOL = "atlassianUserInfo"
 SITES_TOOL = "getAccessibleAtlassianResources"
+MAX_CATALOGUE_PAGES = 32
+MAX_CATALOGUE_TOOLS = 1024
+MAX_CATALOGUE_BYTES = 4 * 1024 * 1024
+MAX_DEFINITION_BYTES = 256 * 1024
 
 
 def canonical(value):
@@ -73,10 +77,16 @@ def _observation_value(result, normalize):
 
 def _subject(value):
     # Atlassian ROVO-999 documents account_id plus optional OAuth profile data.
-    # Keep the previous accountId form, but never choose between conflicting IDs.
+    # MCP also returns {"data": {"accountId": ...}}. Compare every supplied ID
+    # across the envelope instead of choosing one when the provider disagrees.
     if type(value) is not dict or "error" in value:
         raise ValueError("provider subject changed")
     identifiers = [value[key] for key in ("account_id", "accountId") if key in value]
+    if "data" in value:
+        data = value["data"]
+        if type(data) is not dict or "error" in data or not {"account_id", "accountId"} & data.keys():
+            raise ValueError("provider subject changed")
+        identifiers.extend(data[key] for key in ("account_id", "accountId") if key in data)
     if (
         not identifiers
         or any(type(item) is not str or not 0 < len(item) <= 512 for item in identifiers)
@@ -88,12 +98,35 @@ def _subject(value):
 
 
 def _sites(value):
+    if type(value) is dict and set(value) == {"data"}:
+        value = value["data"]
     if type(value) is dict and set(value) == {"resources"}:
         value = value["resources"]
     if type(value) is not list or not 0 < len(value) <= 1000:
         raise ValueError("provider sites changed")
     sites = []
     for site in value:
+        if type(site) is dict and "cloudId" in site:
+            if "error" in site or "id" in site or "scopes" in site:
+                raise ValueError("provider sites changed")
+            products = site.get("products")
+            if type(products) is not list or not 0 < len(products) <= 64:
+                raise ValueError("provider sites changed")
+            access = {}
+            for product in products:
+                if (
+                    type(product) is not dict
+                    or set(product) != {"id", "access"}
+                    or type(product["id"]) is not str
+                    or not 0 < len(product["id"]) <= 128
+                    or product["id"] in access
+                    or product["access"] not in ("read-only", "read-write")
+                ):
+                    raise ValueError("provider sites changed")
+                access[product["id"]] = product["access"]
+            observed = ObservedSite(site_id=site["cloudId"], scopes=())
+            sites.append({"id": observed.site_id, "products": access})
+            continue
         if (
             type(site) is not dict
             or "error" in site
@@ -109,6 +142,68 @@ def _sites(value):
     if len({site["id"] for site in sites}) != len(sites):
         raise ValueError("provider sites changed")
     return sorted(sites, key=lambda site: site["id"])
+
+
+def fetch_site_scopes(token, *, deadline):
+    """Read exact OAuth grants; MCP product access labels are not scope evidence."""
+    host = "api.atlassian.com"
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise ValueError("provider deadline exceeded")
+    addresses = socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)
+    if not addresses or any(not ipaddress.ip_address(item[4][0]).is_global for item in addresses):
+        raise ValueError("provider resolution refused")
+    connection = http.client.HTTPSConnection(host, timeout=min(2, remaining))
+    try:
+        raw = socket.create_connection((addresses[0][4][0], 443), timeout=min(2, remaining))
+        connection.sock = ssl.create_default_context().wrap_socket(raw, server_hostname=host)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise ValueError("provider deadline exceeded")
+        connection.sock.settimeout(min(5, remaining))
+        connection.request(
+            "GET",
+            "/oauth/token/accessible-resources",
+            headers={"Authorization": "Bearer " + token, "Accept": "application/json"},
+        )
+        response = connection.getresponse()
+        if (
+            response.status != 200
+            or response.getheader("Content-Type", "").split(";", 1)[0].lower() != "application/json"
+        ):
+            raise ValueError("provider scope evidence unavailable")
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise ValueError("provider deadline exceeded")
+        connection.sock.settimeout(min(5, remaining))
+        body = response.read(65537)
+        if len(body) > 65536 or time.monotonic() >= deadline:
+            raise ValueError("provider scope evidence unavailable")
+        return _decode_json(body)
+    finally:
+        connection.close()
+
+
+def _verified_site_scopes(sites, resources):
+    grants = {site["id"]: site for site in _sites(resources)}
+    verified = []
+    for site in sites:
+        if "products" not in site:
+            verified.append(site)
+            continue
+        grant = grants.get(site["id"])
+        if grant is None or "scopes" not in grant:
+            raise ValueError("provider scope evidence unavailable")
+        scopes = []
+        for scope in grant["scopes"]:
+            parts = scope.split(":")
+            if len(parts) != 3 or parts[2] != "agent-interface":
+                continue
+            access = site["products"].get(parts[1])
+            if access and (parts[0] in ("read", "search") or parts[0] == "write" and access == "read-write"):
+                scopes.append(scope)
+        verified.append({"id": site["id"], "scopes": scopes})
+    return verified
 
 
 class MCPTransport:
@@ -210,8 +305,14 @@ class MCPTransport:
             connection.close()
 
 
-def collect_observation(token, settings, *, transport_factory=MCPTransport):
-    transport = transport_factory(deadline=time.monotonic() + 8)
+class ObservationMCPTransport(MCPTransport):
+    def __init__(self, *, deadline):
+        super().__init__(deadline=deadline, catalogue_bytes=MAX_CATALOGUE_BYTES + 128 * 1024)
+
+
+def collect_observation(token, settings, *, transport_factory=ObservationMCPTransport, scope_fetcher=fetch_site_scopes):
+    deadline = time.monotonic() + 8
+    transport = transport_factory(deadline=deadline)
     initial = transport.send(
         "initialize",
         {
@@ -224,19 +325,27 @@ def collect_observation(token, settings, *, transport_factory=MCPTransport):
     if initial.get("result", {}).get("protocolVersion") != PROTOCOL_VERSION:
         raise ValueError("provider protocol mismatch")
     transport.send("notifications/initialized", {}, token)
-    tools, cursor, seen = {}, None, set()
-    for _ in range(40):
+    tools, cursor, seen, size = {}, None, set(), 0
+    for _ in range(MAX_CATALOGUE_PAGES):
         page = transport.send("tools/list", {"cursor": cursor} if cursor else {}, token).get("result")
         if type(page) is not dict or type(page.get("tools")) is not list:
             raise ValueError("provider catalogue missing")
         for tool in page["tools"]:
             if type(tool) is not dict or not isinstance(tool.get("name"), str) or tool["name"] in tools:
                 raise ValueError("provider catalogue changed")
+            definition_size = len(canonical(tool))
+            size += definition_size
+            if (
+                definition_size > MAX_DEFINITION_BYTES
+                or size > MAX_CATALOGUE_BYTES
+                or len(tools) >= MAX_CATALOGUE_TOOLS
+            ):
+                raise ValueError("provider catalogue incomplete")
             tools[tool["name"]] = tool
         cursor = page.get("nextCursor")
-        if not cursor:
+        if cursor is None:
             break
-        if not isinstance(cursor, str) or cursor in seen or len(cursor) > 512:
+        if not isinstance(cursor, str) or not cursor or cursor in seen or len(cursor) > 512:
             raise ValueError("provider catalogue cursor changed")
         seen.add(cursor)
     else:
@@ -249,6 +358,10 @@ def collect_observation(token, settings, *, transport_factory=MCPTransport):
         result = transport.send("tools/call", {"name": name, "arguments": {}}, token).get("result")
         responses.append(_observation_value(result, normalize))
     subject, site_report = responses
+    if any("products" in site for site in site_report):
+        site_report = _verified_site_scopes(site_report, scope_fetcher(token, deadline=deadline))
+    if time.monotonic() >= deadline:
+        raise ValueError("provider deadline exceeded")
     sites = tuple(ObservedSite(site_id=site["id"], scopes=tuple(site["scopes"])) for site in site_report)
     scopes = tuple(sorted({"read:me", "read:account"} | {scope for site in sites for scope in site.scopes}))
     return subject, sites, scopes
