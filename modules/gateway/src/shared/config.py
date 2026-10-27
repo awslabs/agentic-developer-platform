@@ -45,6 +45,8 @@ class Settings(BaseSettings):
     # Display-only flow cost summaries; admission always reads the ledger.
     flow_cost_cache_enabled: bool = True
     flow_activity_cache_enabled: bool = True
+    flow_read_cache_enabled: bool = True
+    request_log_queue_enabled: bool = True
 
     # Redis / ElastiCache IAM authentication (Issue #4342)
     # ElastiCache has the `default` user disabled and an IAM-auth user provisioned,

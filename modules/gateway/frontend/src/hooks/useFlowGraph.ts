@@ -29,6 +29,7 @@ import { useAuth } from '@/hooks/useAuth';
 import { Permission } from '@/types';
 import { getFlowGraph } from '@/services/orchestration';
 import type { FlowGraph } from '@/types/orchestration';
+import { useFlowPollInterval } from '@/hooks/useFlowPollInterval';
 
 /**
  * Poll cadence. Matches the engine's dispatch pass rather than being tuned for
@@ -45,11 +46,13 @@ export function useFlowScope() {
 
 export function useFlowGraph(flowId: string | undefined) {
   const scope = useFlowScope();
+  const interval = useFlowPollInterval(FLOW_GRAPH_REFETCH_INTERVAL_MS);
   return useQuery<FlowGraph>({
     queryKey: ['orchestration', 'flow-graph', scope, flowId],
     queryFn: ({ signal }) => getFlowGraph(flowId as string, signal),
     enabled: Boolean(flowId && scope),
-    refetchInterval: FLOW_GRAPH_REFETCH_INTERVAL_MS,
+    refetchInterval: interval,
+    refetchIntervalInBackground: false,
     // An operator who tabs away to GitHub and back expects current state on
     // arrival, not on the next tick. `'always'` refetches even while fresh —
     // plain `true` defers to `staleTime` and would do nothing here.

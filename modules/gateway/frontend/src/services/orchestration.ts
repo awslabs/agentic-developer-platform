@@ -233,7 +233,7 @@ export async function resumeNode(nodeId: string, reason?: string): Promise<Resum
  * `limit` over 100 is a 422 rather than a silent clamp, so a caller cannot
  * believe it received 500 rows and page as though it had.
  */
-export async function listFlows(params: FlowListParams = {}): Promise<FlowList> {
+export async function listFlows(params: FlowListParams = {}, signal?: AbortSignal): Promise<FlowList> {
   // `buildQueryString` drops undefined/null/'' — so an unset filter is absent
   // from the URL rather than sent as an empty value the route would 422 on
   // (`status=` is not a member of the enum).
@@ -248,7 +248,7 @@ export async function listFlows(params: FlowListParams = {}): Promise<FlowList> 
     include_archived: params.include_archived ? true : undefined,
     sort: params.sort,
   });
-  return apiClient.get<FlowList>(`/orchestration/flows${query}`);
+  return apiClient.get<FlowList>(`/orchestration/flows${query}`, signal);
 }
 
 /**

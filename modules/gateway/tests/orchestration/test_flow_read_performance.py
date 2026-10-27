@@ -430,7 +430,7 @@ async def test_postgres_snapshot_sets_read_only_isolation_before_projection(monk
         events.append("close read session")
 
     monkeypatch.setattr(routes, "AsyncSession", read_session)
-    db = SimpleNamespace(bind=SimpleNamespace(dialect=SimpleNamespace(name="postgresql"), connect=connection))
+    db = SimpleNamespace(info={}, bind=SimpleNamespace(dialect=SimpleNamespace(name="postgresql"), connect=connection))
     async with routes._flow_read_snapshot(db) as snapshot:
         assert snapshot is read_db
         events.append("project")

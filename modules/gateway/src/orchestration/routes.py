@@ -1187,6 +1187,11 @@ async def _flow_read_snapshot(db: AsyncSession, *, separate_sqlite: bool = False
     if db.bind.dialect.name != "postgresql" and not separate_sqlite:
         yield db
         return
+    if db.info.get("http_request_session") and not (db.new or db.dirty or db.deleted):
+        # Authorization may have checked out a connection. Release that read
+        # transaction before opening the dedicated structural snapshot; otherwise
+        # concurrent reads can each hold one slot while waiting for a second.
+        await db.rollback()
     async with db.bind.connect() as connection:
         async with connection.begin():
             if connection.dialect.name == "postgresql":
@@ -1242,44 +1247,52 @@ async def list_flows_route(
         target_org_id=current_user.org_id,
     )
 
+    from .read_cache import cached_projection
+
     async with _flow_read_snapshot(db) as read_db:
-        lineage_resolver = PlanLineageResolver()
-        repo = OrchestrationRepository(read_db, lineage_resolver=lineage_resolver)
 
-        page = await repo.list_flows_page_with_aggregates(
+        async def load():
+            repo = OrchestrationRepository(read_db, lineage_resolver=PlanLineageResolver())
+            page = await repo.list_flows_page_with_aggregates(
+                org_id=current_user.org_id,
+                limit=limit,
+                offset=offset,
+                q=q,
+                status=status,
+                needs_me=needs_me,
+                include_archived=include_archived,
+                sort=sort,
+            )
+            flows = await _flow_summaries(read_db, current_user.org_id, page, include_costs=False)
+            status_counts = await repo.count_flows_by_status(
+                org_id=current_user.org_id, include_archived=include_archived or status is FlowStatus.ARCHIVED
+            )
+            return FlowListResponse(
+                flows=flows,
+                total=page.total,
+                limit=limit,
+                offset=offset,
+                status_counts={flow_status.value: count for flow_status, count in status_counts.items()},
+            ).model_dump(mode="json")
+
+        projection = await cached_projection(
+            read_db,
             org_id=current_user.org_id,
-            limit=limit,
-            offset=offset,
-            q=q,
-            status=status,
-            needs_me=needs_me,
-            include_archived=include_archived,
-            sort=sort,
+            operation="list",
+            parameters=[limit, offset, q, status, needs_me, include_archived, sort],
+            load=load,
         )
-
-        flows = await _flow_summaries(read_db, current_user.org_id, page)
-
-        status_counts = await repo.count_flows_by_status(
-            org_id=current_user.org_id, include_archived=include_archived or status is FlowStatus.ARCHIVED
-        )
-
-    return FlowListResponse(
-        flows=flows,
-        total=page.total,
-        limit=limit,
-        offset=offset,
-        status_counts={flow_status.value: count for flow_status, count in status_counts.items()},
-    )
+        response = FlowListResponse.model_validate(projection)
+        # Money has its own freshness clock. Never extend it by embedding a
+        # previously cached cost in the structural summary cache.
+        ledger = await get_display_costs(read_db, org_id=current_user.org_id, address_prefixes=[flow.slug for flow in response.flows])
+        measured = _costs_by_flow(ledger)
+        for flow in response.flows:
+            flow.delivery_cost = _node_cost_response(_roll_up_delivery_cost(flow.slug, measured.get(flow.slug, [])))
+    return response
 
 
-async def _flow_summaries(db: AsyncSession, org_id: str, page) -> list[FlowSummaryResponse]:
-    # ONE grouped ledger query for the whole page: a flow's slug is its graph
-    # address prefix (`compile.address_of`), so every flow's spend comes back from
-    # a single statement over those prefixes. A per-flow cost call here would be the
-    # N+1 the address-keyed cost model exists to avoid.
-    slugs = [aggregate.flow.slug for aggregate in page.flows]
-    ledger = await get_display_costs(db, org_id=org_id, address_prefixes=slugs)
-
+def _costs_by_flow(ledger: list[NodeCost]) -> dict[str, list[NodeCost]]:
     # Attribute each measured address back to its flow by its FIRST segment, which
     # is the flow slug. Summed per slug rather than per node: the card shows one
     # figure per flow.
@@ -1299,6 +1312,19 @@ async def _flow_summaries(db: AsyncSession, org_id: str, page) -> list[FlowSumma
             logger.warning("skipping malformed graph_address in cost rollup: %r", node_cost.address)
             continue
         measured[flow_slug].append(node_cost)
+
+    return measured
+
+
+async def _flow_summaries(db: AsyncSession, org_id: str, page, *, include_costs: bool = True) -> list[FlowSummaryResponse]:
+    # ONE grouped ledger query for the whole page: a flow's slug is its graph
+    # address prefix (`compile.address_of`), so every flow's spend comes back from
+    # a single statement over those prefixes. A per-flow cost call here would be the
+    # N+1 the address-keyed cost model exists to avoid.
+    slugs = [aggregate.flow.slug for aggregate in page.flows]
+    ledger = await get_display_costs(db, org_id=org_id, address_prefixes=slugs) if include_costs else []
+
+    measured = _costs_by_flow(ledger)
 
     # Read once by `list_flows` for wave ordering (#7226); reused here for display text.
     display_metadata = page.display_metadata

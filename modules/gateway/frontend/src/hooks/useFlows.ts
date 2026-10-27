@@ -29,6 +29,7 @@ import { useSearchParams } from 'react-router-dom';
 import { useQuery, keepPreviousData } from '@tanstack/react-query';
 import { listFlows } from '@/services/orchestration';
 import type { FlowList, FlowListParams, FlowStatus } from '@/types/orchestration';
+import { useFlowPollInterval } from '@/hooks/useFlowPollInterval';
 
 /**
  * Poll cadence, matching `useFlowGraph`. The two views poll the same engine, and
@@ -150,13 +151,15 @@ export function toFlowListParams(filters: FlowFilters): FlowListParams {
 
 export function useFlows(filters: FlowFilters) {
   const params = toFlowListParams(filters);
+  const interval = useFlowPollInterval(FLOWS_REFETCH_INTERVAL_MS);
 
   return useQuery<FlowList>({
     // Every filter is in the key: two different filter sets are two different
     // results, and sharing a key would serve one operator's search to the next.
     queryKey: ['orchestration', 'flows', params],
-    queryFn: () => listFlows(params),
-    refetchInterval: FLOWS_REFETCH_INTERVAL_MS,
+    queryFn: ({ signal }) => listFlows(params, signal),
+    refetchInterval: interval,
+    refetchIntervalInBackground: false,
     // An operator who tabs away to GitHub and back expects current state on
     // arrival, not on the next tick. `'always'` refetches even while fresh —
     // plain `true` defers to the global `staleTime` and would do nothing.

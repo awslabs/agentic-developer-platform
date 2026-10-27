@@ -38,6 +38,20 @@ beforeEach(() => {
 });
 
 describe('useFlowActivity refreshes', () => {
+  it('renders unstarted stories without requests and fetches when an attempt starts', async () => {
+    const pending = node({ state: 'pending', attempts: 0, run_id: null });
+    const ready = node({ id: 'ready', state: 'ready', attempts: 0, run_id: null });
+    const hook = setup([pending, ready]);
+    expect(hook.result.current.status(pending)).toBe('not_started');
+    expect(hook.result.current.item(ready)?.execution_history).toBeNull();
+    expect(getFlowActivity).not.toHaveBeenCalled();
+    const running = node({ state: 'running' });
+    vi.mocked(getFlowActivity).mockResolvedValue(response([running]));
+    hook.rerender({ nodes: [running, ready], updatedAt: 2, flowId: 'flow-a' });
+    await waitFor(() => expect(hook.result.current.status(running)).toBe('available'));
+    expect(vi.mocked(getFlowActivity).mock.calls[0][1]).toEqual([running.id]);
+  });
+
   it('reuses passed, fully exited history until two minutes then refreshes', async () => {
     const now = Date.now();
     vi.spyOn(Date, 'now').mockReturnValue(now);

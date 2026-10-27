@@ -212,3 +212,38 @@ def test_global_demotion_clears_privileged_groups_for_refreshed_tokens(monkeypat
         workspace_roles={"other": "member"},
     )
     assert {call.kwargs["GroupName"] for call in client.admin_remove_user_from_group.call_args_list} == {"admins", "platform-admins"}
+
+
+async def test_idp_wait_releases_the_only_pool_slot_and_observes_concurrent_revocation(admin_context, monkeypatch, tmp_path):
+    import asyncio
+    import threading
+
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'authority.db'}", pool_size=1, max_overflow=0, pool_timeout=0.2)
+    async with engine.begin() as connection:
+        await connection.run_sync(PlatformAdminGrant.__table__.create)
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    monkeypatch.setattr("src.shared.database.get_session_factory", lambda: factory)
+    entered = threading.Event()
+    release = threading.Event()
+
+    def idp(*_args):
+        entered.set()
+        assert release.wait(5)
+        return True
+
+    monkeypatch.setattr("src.admin.platform_authority.current_cognito_admin", idp)
+    check = asyncio.create_task(apply_platform_admin_authority(admin_context))
+    try:
+        assert await asyncio.to_thread(entered.wait, 3)
+        # The demotion must acquire the same single slot while IdP is blocked.
+        async with factory() as writer:
+            await set_platform_admin_grant(writer, admin_context.user_id, enabled=False)
+            await writer.commit()
+        release.set()
+        assert not (await asyncio.wait_for(check, 3)).is_admin
+    finally:
+        release.set()
+        await asyncio.gather(check, return_exceptions=True)
+        await engine.dispose()
