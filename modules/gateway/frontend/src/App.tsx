@@ -62,6 +62,7 @@ const NotFound = lazy(() => import('./pages/NotFound'));
 const StartFlow = lazy(() => import('./pages/StartFlow'));
 const ProductsList = lazy(() => import('./pages/products/ProductsList'));
 const ProductCreate = lazy(() => import('./pages/products/ProductCreate'));
+const GitlabLaunch = lazy(() => import('./pages/GitlabLaunch'));
 const ProductOverview = lazy(() => import('./pages/products/ProductOverview'));
 
 // Opt-in new UI shell — Issue #5079 (NUI-01 of EPIC #5078).
@@ -90,6 +91,7 @@ function App() {
             <Route path="/login" element={<Login />} />
           </Route>
 
+          <Route path="/gitlab-launch" element={<ProtectedRoute><GitlabLaunch /></ProtectedRoute>} />
           {/* OAuth callback route (must be outside ProtectedRoute) */}
           <Route path="/auth/callback" element={<AuthCallback />} />
 

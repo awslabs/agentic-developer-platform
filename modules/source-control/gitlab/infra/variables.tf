@@ -12,6 +12,50 @@ variable "environment" {
   }
 }
 
+variable "portal_sso_enabled" {
+  type        = bool
+  default     = false
+  description = "Configure ADP portal SSO on a fresh instance after provisioning the public key. Existing instances use configure-portal-sso.py."
+}
+
+variable "gitlab_package_version" {
+  type        = string
+  default     = "19.1.*"
+  description = "GitLab CE package version. A restore must use the backup's exact version."
+  validation {
+    condition     = can(regex("^[0-9][0-9A-Za-z.*+-]*$", var.gitlab_package_version))
+    error_message = "Use a package version, without shell metacharacters."
+  }
+}
+
+variable "portal_operator_role_arns" {
+  type        = list(string)
+  description = "Exact trusted IAM role ARNs allowed to seed and recover portal credentials. Required when portal IAM wiring is configured."
+  default     = []
+  validation {
+    condition     = alltrue([for arn in var.portal_operator_role_arns : can(regex("^arn:aws[a-z-]*:iam::[0-9]{12}:role/[A-Za-z0-9_+=,.@/-]+$", arn))])
+    error_message = "Use exact IAM role ARNs, without wildcards or STS session ARNs."
+  }
+}
+
+variable "gateway_role_name" {
+  type        = string
+  default     = ""
+  description = "Existing gateway IAM role to grant signing-key read access. The optional GitLab module owns this policy."
+}
+
+variable "eks_oidc_provider_arn" {
+  type        = string
+  default     = ""
+  description = "EKS OIDC provider ARN for the dedicated GitLab home reconciler."
+}
+
+variable "reconciler_database_resource_arn" {
+  type        = string
+  default     = ""
+  description = "Exact rds-db:connect dbuser ARN for the dedicated home reconciler."
+}
+
 variable "aws_region" {
   type        = string
   description = "AWS region for all resources"
@@ -122,4 +166,9 @@ variable "enable_cloudfront_vpc_origin_ingress" {
   type        = bool
   description = "Allow HTTP:80 ingress on the GitLab ALB from the CloudFront-VPCOrigins-Service-SG. Enable only after a CloudFront VPC origin exists in the VPC (the service SG is created with the first VPC origin)."
   default     = false
+}
+variable "secretsmanager_endpoint_security_group_ids" {
+  description = "Security groups on private Secrets Manager endpoints that must admit HTTPS from GitLab for reconciler credential bootstrap."
+  type        = set(string)
+  default     = []
 }

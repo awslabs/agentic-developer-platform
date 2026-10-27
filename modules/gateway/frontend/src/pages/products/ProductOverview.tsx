@@ -8,6 +8,7 @@ import ProductSources from './ProductSources';
 import ProductOrganization from './ProductOrganization';
 import ProductPeople from './ProductPeople';
 import ProductBudget from './ProductBudget';
+import ProductGitlabHome from './ProductGitlabHome';
 import Knowledge from '@/pages/Knowledge';
 import type { ProductPeople as People } from '@/services/products';
 import './productWorkspace.css';
@@ -532,6 +533,7 @@ export default function ProductOverview() {
           </div>
         </div>
         <aside className="space-y-5" aria-label="Product summary">
+          {productId && <ProductGitlabHome key={`${user?.orgId}:${user?.id}:${productId}`} productId={productId} />}
           <section className="blueprint-card product-card"><p className="product-eyebrow">Profile at a glance</p><h2 className="mt-2">{server.progress?.maturity?.replace(/_/g, ' ') ?? 'Saved'}</h2>
             {server.progress && <><p className="product-muted mt-3">{server.progress.completed} of {server.progress.applicable} checks complete</p><progress className="product-progress" max={100} value={server.progress.percentage}>{server.progress.percentage}%</progress></>}
             <dl className="product-summary-list"><div><dt>Owner</dt><dd>{people?.owner.name ?? 'Loading…'}</dd></div><div><dt>Team</dt><dd>{people ? people.team?.name ?? 'Not assigned' : 'Loading…'}</dd></div><div><dt>Delivery scopes</dt><dd>{scopes.length || 1}</dd></div></dl>

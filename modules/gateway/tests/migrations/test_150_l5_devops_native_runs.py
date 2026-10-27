@@ -134,7 +134,7 @@ def test_gateway_upgrade_preserves_admission_and_enables_native_identity(pg_url,
         assert refused.returncode != 0
         assert "The L5 release retains work history and cannot safely be reversed" in refused.stderr
         with engine.connect() as connection:
-            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "150_l5_devops_native_runs"
+            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "151_merge_gitlab_l5_runs"
             assert dict(connection.execute(select(Run).where(Run.run_id == "admitted-run")).mappings().one()) == after
             assert dict(connection.execute(select(RunReceipt)).mappings().one()) == receipt_before
             assert dict(connection.execute(select(NativeRunIdentity)).mappings().one()) == identity

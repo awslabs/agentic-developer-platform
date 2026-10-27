@@ -324,7 +324,7 @@ function buildUseAdp(features: FeatureFlags, perms: JourneyPermissions): Journey
   if (features.gitlab) {
     setup.push({
       id: 'gitlab',
-      to: '/gitlab/',
+      to: '/gitlab-launch',
       label: 'GitLab',
       description: 'Open the connected GitLab instance.',
       currentUi: true,

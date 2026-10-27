@@ -6,6 +6,7 @@ import ProductOverview from '@/pages/products/ProductOverview';
 import { getProductPeople, getProduct, updateProduct, type ProductProfile } from '@/services/products';
 
 vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ user: { id: 'actor-a', orgId: 'tenant-a' } }) }));
+vi.mock('@/pages/products/ProductGitlabHome', () => ({ default: () => null }));
 
 vi.mock('@/services/products', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/services/products')>(),

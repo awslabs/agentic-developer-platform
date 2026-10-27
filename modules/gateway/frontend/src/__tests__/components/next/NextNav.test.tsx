@@ -154,10 +154,8 @@ describe('NextNav — Issue #5080', () => {
     });
   });
 
-  describe('a server-owned path must leave the SPA — #5123', () => {
-    // GitLab is served by the backend and has no react-router route. Rendered as a
-    // router `Link` the click is a client-side push that matches nothing and lands
-    // on the /next catch-all 404, which is what users saw.
+  describe('GitLab handoff navigation', () => {
+    // Keep a browser anchor for the authenticated handoff and its ADP login fallback.
     const withGitlab = buildJourneys(
       { ...ALL_FEATURES_ENABLED, gitlab: true },
       { isPlatformAdmin: true, orgId: 'org-1' },
@@ -179,11 +177,11 @@ describe('NextNav — Issue #5080', () => {
       );
     }
 
-    it('renders the GitLab entry as a real anchor to the server path', () => {
+    it('renders the GitLab entry as an anchor to the ADP launch page', () => {
       renderWithLocation(withGitlab.use);
       const entry = screen.getByTestId('next-nav-entry-gitlab');
       expect(entry.tagName).toBe('A');
-      expect(entry).toHaveAttribute('href', '/gitlab/');
+      expect(entry).toHaveAttribute('href', '/gitlab-launch');
     });
 
     it('does not route a GitLab click through the SPA router', () => {

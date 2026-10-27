@@ -15,7 +15,7 @@ def test_l5_bridge_installs_module_schema_without_split_gateway_heads():
     config = Config(str(GATEWAY_ROOT / "alembic.ini"))
     config.set_main_option("script_location", str(GATEWAY_ROOT / "alembic"))
     scripts = ScriptDirectory.from_config(config)
-    assert scripts.get_heads() == ["150_l5_devops_native_runs"]
+    assert scripts.get_heads() == ["151_merge_gitlab_l5_runs"]
     migration = scripts.get_revision("142_l5_security_release")
     assert migration.down_revision == "141_normalize_environments"
     engine = create_engine("sqlite:///:memory:")
