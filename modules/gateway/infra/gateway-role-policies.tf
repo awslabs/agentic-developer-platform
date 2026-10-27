@@ -340,9 +340,12 @@ locals {
     ],
     var.enable_chat_logging ? [
       {
-        Sid      = "ChatLogsS3Write"
-        Effect   = "Allow"
-        Action   = ["s3:PutObject"]
+        Sid    = "ChatLogsS3Write"
+        Effect = "Allow"
+        # #9026: the owner's "My conversations" turns are read back from the same scrubbed logs the gateway
+        # writes (dev 2026-10-27: HeadObject 403 left every conversation as metadata-only). Same bucket,
+        # same prefix, still no List or Delete.
+        Action   = ["s3:PutObject", "s3:GetObject"]
         Resource = "${module.s3_chat_logs[0].bucket_arn}/*"
       },
       {

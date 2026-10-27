@@ -75,6 +75,27 @@ class TestParsers:
         assert conversation_title({"messages": []}) is None
         assert conversation_title("nope") is None
 
+    def test_title_skips_the_harness_injected_context_and_keeps_the_persons_words(self):
+        reminder = "<system-reminder>\nCodebase and user instructions are shown below.\n</system-reminder>\n\nfix the login bug"
+        assert conversation_title({"messages": [{"role": "user", "content": reminder}]}) == "fix the login bug"
+        codex = {
+            "input": [
+                {
+                    "type": "message",
+                    "role": "user",
+                    "content": [
+                        {"type": "input_text", "text": "<environment_context>\n<cwd>/home/ec2-user</cwd>\n</environment_context>"},
+                        {"type": "input_text", "text": "rank repos by commits"},
+                    ],
+                }
+            ]
+        }
+        assert conversation_title(codex) == "rank repos by commits"
+        only_context = {"messages": [{"role": "user", "content": "<system-reminder>only this</system-reminder>"}]}
+        assert conversation_title(only_context) == "<system-reminder>only this</system-reminder>", (
+            "nothing else to show: keep the text rather than an empty title"
+        )
+
     def test_new_user_agents_are_recognised(self):
         assert normalize_client_tool("codex-tui/0.164.0 (Ubuntu 24.4.0; x86_64) tmux-256color") == CLIENT_TOOL_CODEX_CLI
         assert (

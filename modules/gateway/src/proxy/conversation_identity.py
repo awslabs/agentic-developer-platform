@@ -133,11 +133,17 @@ def redact(text: str) -> str:
     return text
 
 
+_INJECTED_CONTEXT = re.compile(r"<system-reminder>.*?</system-reminder>|<environment_context>.*?</environment_context>", re.S)
+
+
 def conversation_title(body: object) -> str | None:
     text = first_user_text(body)
     if not text:
         return None
-    collapsed = re.sub(r"\s+", " ", text).strip()
+    # Claude Code and Codex prepend machine context to the first user turn (dev 2026-10-27: every title read
+    # "<system-reminder> Codebase and user instructions…"); the person's own words come after it.
+    stripped = _INJECTED_CONTEXT.sub(" ", text)
+    collapsed = re.sub(r"\s+", " ", stripped if stripped.strip() else text).strip()
     if not collapsed:
         return None
     title = redact(collapsed[: TITLE_CHARS * 4])[:TITLE_CHARS]
