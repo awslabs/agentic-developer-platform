@@ -17,6 +17,7 @@ in [modules/L5-services](../../modules/L5-services/README.md).
 - [Story file plan](story-files.md): files to create, existing files to modify, predecessor-owned files and shared edit coordination for each node.
 - [Repository audit](audit.md): complete tracked-artifact and entry-point inventory.
 - [Consistency and verification](verification.md): evidence limits and acceptance mapping.
+- [Well-Architected Agent architecture](well-architected/architecture.md): source-only native review design, seven-story backlog and current complete audit (design approved; live acceptance pending).
 - [DevOps Agent configuration manual](devopsagnent/configuration/README.md): AWS setup steps, existing CLI operations and the Product Profile configuration mapping.
 - [DevOps Agent implementation backlog](devopsagnent/backlog.md): common architecture, 19 stories, shared Security dependencies, delivery waves and advisory file groups.
 - [Transform, Well-Architected and FinOps expansion](capability-expansion.md): proposed service epics, shared architecture, Profile ownership and grouped delivery.
