@@ -33,12 +33,22 @@ from tests.orchestration.test_report_dispatch import engine, prepare, reporting,
     "invalid",
     [None, "missing_action", "wrong_target", "wrong_receipt", "changed_metadata", "different_pins", "wrong_claim", "foreign_action", "wrong_attempt"],
 )
-async def test_refuses_invalid_receipts(session, monkeypatch, invalid):  # noqa: F811
+@pytest.mark.parametrize(
+    ("component", "wave", "inputs"),
+    [
+        ("gateway", "wave", {}),
+        ("tool-adapters", "w09-release", {"stage": "tool-adapters"}),
+        ("gateway-backend", "release", {"release_group": "atlassian-foundation"}),
+        ("invoices", "rollout", {"stage": "canary", "release_group": "billing"}),
+    ],
+)
+async def test_refuses_invalid_receipts(session, monkeypatch, invalid, component, wave, inputs):  # noqa: F811
     from src.orchestration.deployment_workflow_provider import WorkflowContext
     from src.orchestration.operations_workflow_evidence import record_correlated_workflow
 
     node = await prepare(session)
     node.state, node.attempts = "running", 1
+    node.wave_ref = wave
     row = OrchestrationExecution(
         org_id=ORG,
         flow_id=node.flow_id,
@@ -57,7 +67,7 @@ async def test_refuses_invalid_receipts(session, monkeypatch, invalid):  # noqa:
     address = "flow/epic/wave/build"
     release = {
         "target": "dev",
-        "component": "gateway",
+        "component": component,
         "repository": "aws-e/adp",
         "workflow": ".github/workflows/deploy.yml",
         "accepted_plan_version": 1,
@@ -95,12 +105,12 @@ async def test_refuses_invalid_receipts(session, monkeypatch, invalid):  # noqa:
         plan_version=1,
         node=SimpleNamespace(
             executor=SimpleNamespace(role="operate", persona="operations"),
-            evidence_expectations=["runtime_verified:gateway"],
+            evidence_expectations=[f"runtime_verified:{component}"],
             repository_identity="aws-e/adp",
             required_inputs=[SimpleNamespace(source="deployment_workflow:deploy.yml")],
             operational_release_binding=SimpleNamespace(
                 repository="aws-e/adp",
-                component="gateway",
+                component=component,
                 target="dev",
                 default_branch="main",
                 workflows=["deploy.yml"],
@@ -123,7 +133,7 @@ async def test_refuses_invalid_receipts(session, monkeypatch, invalid):  # noqa:
         region="us-east-1",
         resource_kind="test-target",
         resource_id="fictional-target",
-        inputs={},
+        inputs=inputs,
         correlation=run_id,
     )
     execution = {"invocation_id": {"S": run_id}, "persona": {"S": "operations"}, **{key: {"S": value} for key, value in pins.items()}}
@@ -174,7 +184,7 @@ async def test_refuses_invalid_receipts(session, monkeypatch, invalid):  # noqa:
             session,
             await session.get(OrchestrationNode, node_id),
             {"run_id": run_id, "attempt": 1, "conclusion_authority": "evidence", "repo": "aws-e/adp"},
-            expected=(contract, ("gateway",)),
+            expected=(contract, (component,)),
         )
         expected_reason = "evidence_missing" if invalid in {None, "wrong_claim"} else "operations_assignment_changed"
         assert reason == expected_reason
@@ -476,11 +486,11 @@ async def test_receipt_backed_result_records_ids_after_authenticated_report(sess
         await record_correlated_workflow(
             session, **{**arguments, "context": context.model_copy(update={"inputs": {"release_group": "atlassian-foundation"}})}
         )
-        is None
+        == workflow_evidence_id
     )
     assert (
         await record_correlated_workflow(session, **{**arguments, "context": context.model_copy(update={"inputs": {"stage": "tool-adapters"}})})
-        is None
+        == workflow_evidence_id
     )
     assert (
         await record_correlated_workflow(

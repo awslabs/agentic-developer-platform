@@ -129,9 +129,11 @@ def _expectations(kube, artifact, manifest, contract):
     configuration = json.loads(raw, object_pairs_hook=_unique_object)
     require(
         isinstance(configuration, dict)
-        and set(configuration) == {"schema_version", "mode", "release"}
+        and {"schema_version", "mode", "release"} <= set(configuration) <= {"schema_version", "mode", "release", "observation"}
         and configuration["schema_version"] == "1.0"
-        and configuration["mode"] == "foundation",
+        and configuration["mode"] == "foundation"
+        # The renderer serializes the optional observation configuration as null.
+        and configuration.get("observation") is None,
         "configuration_invalid",
     )
     release = configuration["release"]

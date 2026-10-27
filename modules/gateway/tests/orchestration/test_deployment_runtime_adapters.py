@@ -52,9 +52,17 @@ def certificate():
     )
 
 
-@pytest.fixture
-def runtime(monkeypatch, certificate):
+@pytest.fixture(params=["legacy", "nullable-observation"])
+def runtime(monkeypatch, certificate, request):
     manifest = json.loads((Path(__file__).parent / "fixtures/adapter-foundation-manifest.json").read_text())
+    if request.param == "nullable-observation":
+        resources = {item["kind"]: item for item in manifest["items"]}
+        configuration = json.loads(resources["ConfigMap"]["data"]["config.json"])
+        configuration["observation"] = None
+        raw = json.dumps(configuration, separators=(",", ":"))
+        resources["ConfigMap"]["data"]["config.json"] = raw
+        annotations = resources["Deployment"]["spec"]["template"]["metadata"]["annotations"]
+        annotations["checksum/adp-adapter-contract"] = hashlib.sha256(raw.encode()).hexdigest()
     artifact = SimpleNamespace(
         component="tool-adapters",
         environment="dev",
@@ -229,6 +237,8 @@ def test_actual_observer_and_gateway_transport_produce_bounded_observation(runti
         ("foreign_image", "manifest_image_mismatch"),
         ("stale_source", "configuration_release_mismatch"),
         ("duplicate_config", "configuration_duplicate_field"),
+        ("foundation_observation", "configuration_invalid"),
+        ("unknown_configuration", "configuration_invalid"),
         ("foreign_role", "identity_target_mismatch"),
     ],
 )
@@ -252,6 +262,11 @@ def test_reviewed_expectation_binding_precedes_cluster_reads(runtime, difference
         runtime.artifact.source_revision = "f" * 40
     elif difference == "duplicate_config":
         resources["ConfigMap"]["data"]["config.json"] = '{"mode":"foundation","mode":"other"}'
+        rehash(runtime)
+    elif difference in {"foundation_observation", "unknown_configuration"}:
+        configuration = json.loads(resources["ConfigMap"]["data"]["config.json"])
+        configuration["observation" if difference == "foundation_observation" else "unknown"] = {}
+        resources["ConfigMap"]["data"]["config.json"] = json.dumps(configuration)
         rehash(runtime)
     elif difference == "foreign_role":
         resources["ServiceAccount"]["metadata"]["annotations"]["eks.amazonaws.com/role-arn"] = "arn:aws:iam::999999999999:role/foreign"
