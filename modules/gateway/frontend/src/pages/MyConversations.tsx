@@ -4,12 +4,13 @@
  * One list, newest activity first, one row per logical conversation wherever it ran — Claude Code or
  * Codex in a tmux session on the Dev Box, the same tools on a laptop, Kiro Crew on the box, the web
  * chat — each labelled with its harness and origin. Replaces the per-request "My Chats" ledger and the
- * Dev Box backup-conversations page. Read-only: content comes from the gateway's scrubbed chat logs.
+ * Dev Box backup-conversations page. Read-only: content comes from the gateway's scrubbed chat logs, or
+ * from the Dev Box's 15-minute backup for conversations held on the box (#9069).
  */
 import { useCallback, useEffect, useState } from 'react';
 import { Alert, Badge, Button, Spinner } from '@/components/ui';
 import Panel from '@/components/devbox/Panel';
-import { CONTENT_REASON_TEXT, HARNESS_LABEL, ORIGIN_LABEL, getConversationTurns, harnessLabel, listConversations, originLabel,
+import { CONTENT_REASON_TEXT, HARNESS_LABEL, ORIGIN_LABEL, countLabel, getConversationTurns, harnessLabel, listConversations, originLabel,
   type ConversationSummary, type ConversationTurns } from '@/services/conversations';
 
 const PAGE = 50;
@@ -53,6 +54,7 @@ export default function MyConversations() {
   const [selected, setSelected] = useState<ConversationSummary | null>(null);
   const [turns, setTurns] = useState<ConversationTurns | null>(null);
   const [turnsError, setTurnsError] = useState(false);
+  const [loadingTurns, setLoadingTurns] = useState(false);
   const [reload, setReload] = useState(0);
 
   useEffect(() => {
@@ -70,11 +72,20 @@ export default function MyConversations() {
     const controller = new AbortController();
     setTurns(null);
     setTurnsError(false);
-    getConversationTurns(selected.harness ?? '', selected.conversation_id, controller.signal)
+    getConversationTurns(selected.harness ?? '', selected.conversation_id, { source: selected.source }, controller.signal)
       .then(result => setTurns(result))
       .catch(() => { if (!controller.signal.aborted) setTurnsError(true); });
     return () => controller.abort();
   }, [selected]);
+
+  const loadMoreTurns = useCallback(async () => {
+    if (!selected || !turns?.has_more) return;
+    setLoadingTurns(true);
+    try {
+      const more = await getConversationTurns(selected.harness ?? '', selected.conversation_id, { source: selected.source, offset: turns.turns.length });
+      setTurns({ ...more, turns: [...turns.turns, ...more.turns] });
+    } catch { setTurnsError(true); } finally { setLoadingTurns(false); }
+  }, [selected, turns]);
 
   const loadMore = useCallback(async () => {
     if (!nextBefore) return;
@@ -91,7 +102,7 @@ export default function MyConversations() {
       <h1 className="text-2xl font-bold text-gray-900 dark:text-gray-100">My conversations</h1>
       <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">
         Everything you said to a model through ADP, newest first — Claude Code, Codex, Kiro Crew or the web chat, from your Dev Box or directly.
-        Read-only; content comes from the gateway&apos;s redacted request logs.
+        Read-only; conversations held on your Dev Box come from its backup, the rest from the gateway&apos;s redacted request logs.
       </p>
     </div>
 
@@ -133,7 +144,7 @@ export default function MyConversations() {
               </div>
               <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">
                 <time dateTime={chat.last_activity_at ?? undefined} title={when(chat.last_activity_at)}>{relative(chat.last_activity_at)}</time>
-                {' · '}{chat.turns} {chat.turns === 1 ? 'request' : 'requests'}
+                {' · '}{countLabel(chat)}
                 {chat.models.length > 0 && <> · {chat.models.slice(0, 2).join(', ')}{chat.models.length > 2 ? ` +${chat.models.length - 2}` : ''}</>}
                 {' · '}{money(chat.cost_usd)}
               </p>
@@ -145,12 +156,12 @@ export default function MyConversations() {
       </Panel>
 
       {selected && <Panel label="Conversation detail" title={selected.title}
-        description={`${harnessLabel(selected.harness)} · ${originLabel(selected.origin)} · started ${when(selected.started_at)} · ${selected.turns} ${selected.turns === 1 ? 'request' : 'requests'} · ${money(selected.cost_usd)}`}
+        description={`${harnessLabel(selected.harness)} · ${originLabel(selected.origin)} · started ${when(selected.started_at)} · ${countLabel(selected)} · ${money(selected.cost_usd)}`}
         actions={<Button type="button" size="sm" variant="outline" onClick={() => setSelected(null)}>Close</Button>}>
         {turnsError && <p role="alert" className="mt-4 text-sm text-red-700 dark:text-red-300">Could not load this conversation.</p>}
         {!turns && !turnsError && <p role="status" className="mt-4 flex items-center gap-2 text-sm text-gray-500 dark:text-gray-400"><Spinner size="sm" /> Loading turns…</p>}
-        {turns && !turns.content_available && <p role="note" className="mt-4 text-sm text-amber-700 dark:text-amber-300">
-          No stored content for this conversation. {CONTENT_REASON_TEXT[turns.content_reason ?? 'not_logged']}</p>}
+        {turns && (!turns.content_available || turns.content_reason === 'partial') && <p role="note" className="mt-4 text-sm text-amber-700 dark:text-amber-300">
+          {!turns.content_available && 'No stored content for this conversation. '}{CONTENT_REASON_TEXT[turns.content_reason ?? 'not_logged']}</p>}
         {turns && <ol aria-label="Conversation turns" className="mt-4 space-y-3">
           {turns.turns.map((turn, index) => <li key={`${index}:${turn.time ?? ''}`} className="rounded border border-gray-200 p-3 text-sm dark:border-gray-700">
             <p className="text-gray-500 dark:text-gray-400"><strong className="text-gray-900 dark:text-gray-100">{turn.role}</strong>
@@ -160,6 +171,8 @@ export default function MyConversations() {
             {turn.collapsed && <details className="mt-1 text-gray-500 dark:text-gray-400"><summary>Tool or reasoning content omitted</summary><p>Not shown in this read-only view.</p></details>}
           </li>)}
         </ol>}
+        {turns?.has_more && <Button type="button" variant="outline" className="mt-4" disabled={loadingTurns} onClick={() => void loadMoreTurns()}>
+          {loadingTurns ? 'Loading…' : 'Load more turns'}</Button>}
       </Panel>}
     </div>
   </main>;

@@ -6,6 +6,7 @@ import io
 import json
 import os
 from pathlib import Path, PurePosixPath
+import re
 import shutil
 import sqlite3
 import stat
@@ -91,6 +92,32 @@ trust_level = "trusted"
 '''
 OWNER_CODEX_METADATA_LIMIT = 1024 * 1024
 OWNER_CODEX_SESSION_META_LIMIT = 16 * 1024
+
+# The owner's own Claude Code sessions (tmux + `claude` over SSH, #9069) live in /home/ec2-user/.claude/projects.
+# Raw transcripts run to hundreds of MiB (tool results, attachments, file snapshots), so the checkpoint stores a
+# compact extract per session instead: user and assistant text only, in Claude Code's own record shape so the
+# gateway's conversation index and turn reader apply unchanged.
+OWNER_CLAUDE_PREFIX = ".claude/owner-shell"
+OWNER_CLAUDE_READ_LIMIT = 256 * 1024 * 1024  # bytes read per transcript before the extract is marked truncated
+OWNER_CLAUDE_LINE_LIMIT = 4 * 1024 * 1024  # a longer record (a pasted file, an image) is skipped unread
+OWNER_CLAUDE_TURN_CHARS = 4000
+OWNER_CLAUDE_TITLE_CHARS = 120
+OWNER_CLAUDE_SESSION_LIMIT = 1024 * 1024  # extract bytes per session
+OWNER_CLAUDE_TOTAL_LIMIT = 64 * 1024 * 1024  # extract bytes per checkpoint, newest sessions first
+OWNER_CLAUDE_EXTRACT_MARKER = "adp-owner-shell"
+#: Codex rollouts get the same treatment (#9073): a `turns-…jsonl` extract of user and assistant text next to the
+#: session metadata, so the owner reads Codex's replies too; the rollout itself (tool calls, shell output) never ships.
+OWNER_CODEX_TURNS_PREFIX = "turns-"
+# Harness-injected blocks inside a user prompt (never typed by the owner) and credential shapes.
+_CLAUDE_HIDDEN_BLOCKS = re.compile(
+    r"<(system-reminder|environment_context|ide_[a-z_]+|local-command-stdout|local-command-stderr|command-name|command-message|command-args)>"
+    r".*?</\1>",
+    re.S,
+)
+_CLAUDE_SECRETS = re.compile(
+    r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}|\bAKIA[0-9A-Z]{16}\b|\bsk-[A-Za-z0-9_-]{16,}"
+    r"|\beyJ[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}|(?i:\bbearer\s+[A-Za-z0-9._-]{16,})"
+)
 
 
 class InvalidCheckpoint(ValueError):
@@ -211,6 +238,7 @@ def _owner_codex_snapshot(owner_home, contents, excluded, reasons):
     session_info = sessions.lstat()
     if not stat.S_ISDIR(session_info.st_mode) or session_info.st_uid != home_info.st_uid:
         raise InvalidCheckpoint("unsafe owner Codex sessions")
+    codex_budget = OWNER_CLAUDE_TOTAL_LIMIT
     for root, directories, names in os.walk(sessions, followlinks=False):
         for name in list(directories):
             child = Path(root) / name
@@ -247,6 +275,181 @@ def _owner_codex_snapshot(owner_home, contents, excluded, reasons):
             target = f"{OWNER_CODEX_PREFIX}/sessions/{relative[:-len('.jsonl')].replace('rollout-', 'metadata-', 1)}.json"
             safe_name(target)
             contents[target] = data
+            turns_target = f"{OWNER_CODEX_PREFIX}/sessions/{relative.replace('rollout-', OWNER_CODEX_TURNS_PREFIX, 1)}"
+            extract = _codex_extract(source, home_info.st_uid, fields["id"]) if codex_budget > 0 else None
+            if extract is None or len(extract) > codex_budget:
+                excluded.append(turns_target)
+                reasons[turns_target] = REASON_RUNTIME
+                continue
+            safe_name(turns_target)
+            codex_budget -= len(extract)
+            contents[turns_target] = extract
+
+
+def _claude_text(content):
+    """(visible text, tools_or_reasoning_present) for one Claude Code message content."""
+    if isinstance(content, str):
+        return content, False
+    if not isinstance(content, list):
+        return "", False
+    texts, hidden = [], False
+    for part in content:
+        if not isinstance(part, dict):
+            continue
+        if part.get("type") == "text" and isinstance(part.get("text"), str):
+            texts.append(part["text"])
+        else:
+            hidden = True  # tool_use, tool_result, thinking, image, document: never archived
+    return "\n".join(texts), hidden
+
+
+def _owner_records(path, uid):
+    """Yield the parsed JSON records of an owner-owned transcript, bounded; the final yield is the truncation flag."""
+    try:
+        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    except OSError:
+        return
+    with os.fdopen(descriptor, "rb") as source:
+        info = os.fstat(source.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != uid or info.st_nlink != 1:
+            return
+        remaining = OWNER_CLAUDE_READ_LIMIT
+        while remaining >= 0:
+            raw = source.readline(OWNER_CLAUDE_LINE_LIMIT + 1)
+            if not raw:
+                break
+            remaining -= len(raw)
+            if len(raw) > OWNER_CLAUDE_LINE_LIMIT:
+                while raw and not raw.endswith(b"\n") and remaining >= 0:  # drain the over-long record, bounded
+                    raw = source.readline(OWNER_CLAUDE_LINE_LIMIT + 1)
+                    remaining -= len(raw)
+                continue
+            try:
+                entry = json.loads(raw)
+            except (ValueError, UnicodeDecodeError):
+                continue
+            if isinstance(entry, dict):
+                yield entry
+        yield remaining < 0
+
+
+def _clean_text(text):
+    text = _CLAUDE_SECRETS.sub("[redacted]", _CLAUDE_HIDDEN_BLOCKS.sub("", text)).strip()
+    return text[:OWNER_CLAUDE_TURN_CHARS] + "…" if len(text) > OWNER_CLAUDE_TURN_CHARS else text
+
+
+def _codex_extract(path, uid, session_id):
+    """Bytes of the user/assistant text extract of one Codex rollout, or None when empty or unreadable."""
+    records, size, truncated = [], 0, False
+    for entry in _owner_records(path, uid):
+        if isinstance(entry, bool):
+            truncated = entry
+            break
+        payload = entry.get("payload")
+        when = entry.get("timestamp")
+        if entry.get("type") != "response_item" or not isinstance(payload, dict) or not isinstance(when, str) or not when:
+            continue
+        role = payload.get("role")
+        if payload.get("type") != "message" or role not in ("user", "assistant") or not isinstance(payload.get("content"), list):
+            continue
+        text = _clean_text("\n".join(
+            part["text"] for part in payload["content"]
+            if isinstance(part, dict) and part.get("type") in ("input_text", "output_text") and isinstance(part.get("text"), str)))
+        if not text:
+            continue
+        line = json.dumps({"role": role, "ts": when[:64], "text": text}, ensure_ascii=False, sort_keys=True).encode() + b"\n"
+        if size + len(line) > OWNER_CLAUDE_SESSION_LIMIT:
+            truncated = True
+            break
+        records.append(line)
+        size += len(line)
+    if not records:
+        return None
+    head = {"session_id": session_id, "extract": OWNER_CLAUDE_EXTRACT_MARKER, "truncated": truncated}
+    return json.dumps(head, ensure_ascii=False, sort_keys=True).encode() + b"\n" + b"".join(records)
+
+
+def _claude_extract(path, uid, session_id):
+    """Bytes of the compact extract for one transcript, or None when the file is not an owner-readable session."""
+    records, size, title, truncated, tools_since_text = [], 0, None, False, False
+    for entry in _owner_records(path, uid):
+        if isinstance(entry, bool):
+            truncated = entry
+            break
+        if entry.get("type") not in ("user", "assistant"):
+            continue
+        if entry.get("isMeta") or entry.get("isSidechain"):
+            continue
+        message, when = entry.get("message"), entry.get("timestamp")
+        if not isinstance(message, dict) or not isinstance(when, str) or not when:
+            continue
+        text, hidden = _claude_text(message.get("content"))
+        text = _clean_text(text)
+        if not text:
+            tools_since_text = tools_since_text or hidden
+            continue
+        role = entry["type"]
+        content = [{"type": "text", "text": text}]
+        if hidden or tools_since_text:
+            # One stub marks that tool, image or reasoning blocks ran here; their payloads are never archived.
+            content.append({"type": "tool_result" if role == "user" else "tool_use"})
+        tools_since_text = False
+        if title is None and role == "user":
+            title = text[:OWNER_CLAUDE_TITLE_CHARS]
+        line = json.dumps({"type": role, "timestamp": when[:64], "message": {"role": role, "content": content}},
+                          ensure_ascii=False, sort_keys=True).encode() + b"\n"
+        if size + len(line) > OWNER_CLAUDE_SESSION_LIMIT:
+            truncated = True
+            break
+        records.append(line)
+        size += len(line)
+    if not records:
+        return None
+    head = {"type": "ai-title", "aiTitle": title or "Untitled conversation", "sessionId": session_id,
+            "extract": OWNER_CLAUDE_EXTRACT_MARKER, "truncated": truncated}
+    return json.dumps(head, ensure_ascii=False, sort_keys=True).encode() + b"\n" + b"".join(records)
+
+
+def _owner_claude_snapshot(owner_home, contents, excluded, reasons):
+    owner_home = Path(owner_home)
+    if not owner_home.exists() and not owner_home.is_symlink():
+        return
+    home_info = owner_home.lstat()
+    if not stat.S_ISDIR(home_info.st_mode) or home_info.st_mode & 0o022:
+        raise InvalidCheckpoint("unsafe owner home")
+    projects = owner_home / ".claude" / "projects"
+    if not projects.exists() and not projects.is_symlink():
+        return
+    for directory in (owner_home / ".claude", projects):
+        info = directory.lstat()
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != home_info.st_uid:
+            raise InvalidCheckpoint("unsafe owner Claude Code directory")
+    candidates = []
+    with os.scandir(projects) as project_entries:
+        for project in project_entries:
+            if project.is_symlink() or not project.is_dir(follow_symlinks=False) or project.stat(follow_symlinks=False).st_uid != home_info.st_uid:
+                continue
+            with os.scandir(project.path) as session_entries:
+                for session in session_entries:
+                    if not session.name.endswith(".jsonl") or session.is_symlink() or not session.is_file(follow_symlinks=False):
+                        continue
+                    candidates.append((session.stat(follow_symlinks=False).st_mtime, project.name, session.name, session.path))
+    budget = OWNER_CLAUDE_TOTAL_LIMIT
+    for _mtime, project, name, path in sorted(candidates, reverse=True):
+        target = f"{OWNER_CLAUDE_PREFIX}/projects/{project}/{name}"
+        try:
+            safe_name(target)
+        except InvalidCheckpoint:
+            excluded.append(target)
+            reasons[target] = REASON_UNCLASSIFIED
+            continue
+        data = _claude_extract(path, home_info.st_uid, name[: -len(".jsonl")]) if budget > 0 else None
+        if data is None or len(data) > budget:
+            excluded.append(target)
+            reasons[target] = REASON_RUNTIME
+            continue
+        budget -= len(data)
+        contents[target] = data
 
 
 def capture(home, archive_path, manifest_path, *, quiesced=False, quiescence=None, owner_home=None):
@@ -266,7 +469,7 @@ def _capture(home, archive_path, manifest_path, *, quiesced, owner_home):
         for name in sorted(directories + names):
             path = Path(root) / name
             relative = path.relative_to(home).as_posix()
-            if owner_home is not None and relative == OWNER_CODEX_PREFIX:
+            if owner_home is not None and relative in (OWNER_CODEX_PREFIX, OWNER_CLAUDE_PREFIX):
                 excluded.append(relative)
                 reasons[relative] = REASON_MANAGED
                 if name in directories:
@@ -306,6 +509,7 @@ def _capture(home, archive_path, manifest_path, *, quiesced, owner_home):
                 contents[relative] = read_file(path)
     if owner_home is not None:
         _owner_codex_snapshot(owner_home, contents, excluded, reasons)
+        _owner_claude_snapshot(owner_home, contents, excluded, reasons)
     if not contents:
         raise InvalidCheckpoint("no approved Crew state")
     manifest = {"format": 1, "crew_version": CREW_VERSION, "quiesced": quiesced,

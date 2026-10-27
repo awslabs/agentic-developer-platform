@@ -8,10 +8,11 @@ import secrets
 import time
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 
 from src.crew.checkpoint_identity import CheckpointHelperIdentity
 from src.crew.checkpoint_objects import COMPATIBLE_CREW_VERSION, HEX_SHA256, InvalidCheckpointObjectsError
+from src.crew.conversation_index import OWNER_SHELL_PREFIXES
 from src.crew.inventory import CrewExecutorInventory
 from src.crew.targets import CrewOwner, CrewRunBinding
 from src.shared.models.base import utcnow
@@ -717,7 +718,17 @@ class CrewCheckpointStore:
                 )
             ).first()
 
-    async def list_conversations(self, owner: CrewOwner, *, source: str | None = None, limit: int = 50):
+    async def list_conversations(
+        self,
+        owner: CrewOwner,
+        *,
+        source: str | None = None,
+        limit: int = 50,
+        before: datetime | None = None,
+        owner_shell: bool = False,
+    ):
+        """Newest activity first; ``owner_shell`` keeps the owner's own conversations (Kiro chats, their Claude Code and
+        Codex sessions over SSH) and drops Kiro's internal Claude Code runs (#9069). ``before`` pages by last activity."""
         ranked = (
             select(
                 CrewConversation.id.label("conversation_row_id"),
@@ -739,14 +750,23 @@ class CrewCheckpointStore:
         )
         if source:
             ranked = ranked.where(CrewConversation.source == source)
+        if owner_shell:
+            ranked = ranked.where(
+                or_(
+                    CrewConversation.source == "kiro_crew",
+                    *[CrewConversation.archive_path.like(f"{prefix}%") for prefix in OWNER_SHELL_PREFIXES],
+                )
+            )
         ranked = ranked.subquery()
         query = (
             select(CrewConversation)
             .join(ranked, CrewConversation.id == ranked.c.conversation_row_id)
             .where(ranked.c.position == 1)
-            .order_by(CrewConversation.last_activity_at.desc(), CrewConversation.id.desc())
+            .order_by(CrewConversation.last_activity_at.desc().nulls_last(), CrewConversation.id.desc())
             .limit(limit)
         )
+        if before is not None:
+            query = query.where(CrewConversation.last_activity_at < before)
         async with self.session_factory() as session:
             rows = (await session.scalars(query)).all()
         return [
@@ -759,6 +779,7 @@ class CrewCheckpointStore:
                 "turn_count": row.turn_count,
                 "checkpoint_id": row.checkpoint_id,
                 "unreadable": row.unreadable,
+                "archive_path": row.archive_path,
             }
             for row in rows
         ]

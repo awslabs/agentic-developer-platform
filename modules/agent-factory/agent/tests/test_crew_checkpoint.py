@@ -4,6 +4,7 @@ import ast
 import hashlib
 import io
 import json
+import os
 import sqlite3
 import sys
 import tarfile
@@ -11,6 +12,7 @@ import tempfile
 import threading
 import time
 import unittest
+import unittest.mock
 from contextlib import closing, contextmanager
 from pathlib import Path, PurePosixPath
 from unittest.mock import patch
@@ -551,6 +553,138 @@ class CrewCheckpointTest(unittest.TestCase):
         self.assertNotIn(b"private-model-fixture", archive)
         with self.assertRaisesRegex(InvalidCheckpoint, "excluded Codex rollout"):
             crew_checkpoint.safe_name(f"{prefix}/sessions/2026/10/23/{rollout.name}")
+
+    def test_owner_claude_snapshot_extracts_text_turns_only(self):
+        owner = self.root / "owner"
+        project = owner / ".claude" / "projects" / "-home-ec2-user"
+        project.mkdir(parents=True, mode=0o700)
+        owner.chmod(0o700)
+        session = "2b4f8a9c-1d2e-4f3a-8b7c-0a1b2c3d4e5f"
+        records = [
+            {"type": "user", "isMeta": True, "timestamp": "2026-10-27T08:00:00.000Z", "message": {"role": "user", "content": "private-meta-fixture"}},
+            {"type": "permission-mode", "permissionMode": "default", "sessionId": session},
+            {"type": "user", "timestamp": "2026-10-27T08:00:01.000Z", "message": {"role": "user", "content":
+                "<system-reminder>private-reminder-fixture</system-reminder>fix the login bug, token ghp_" + "A" * 24 + " leaked"}},
+            {"type": "assistant", "timestamp": "2026-10-27T08:00:02.000Z", "message": {"role": "assistant", "content": [{"type": "thinking", "thinking": "private-thinking-fixture"}]}},
+            {"type": "assistant", "timestamp": "2026-10-27T08:00:03.000Z", "message": {"role": "assistant", "content": [{"type": "text", "text": "Looking."}]}},
+            {"type": "assistant", "timestamp": "2026-10-27T08:00:04.000Z", "message": {"role": "assistant", "content": [{"type": "tool_use", "id": "t1", "name": "Read", "input": {"file_path": "private-tool-fixture"}}]}},
+            {"type": "user", "timestamp": "2026-10-27T08:00:05.000Z", "toolUseResult": {"x": 1}, "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1", "content": "private-result-fixture"}]}},
+            {"type": "assistant", "timestamp": "2026-10-27T08:00:06.000Z", "message": {"role": "assistant", "content": [{"type": "text", "text": "Fixed it. " + "x" * 5000}]}},
+            {"type": "user", "isSidechain": True, "timestamp": "2026-10-27T08:00:07.000Z", "message": {"role": "user", "content": "private-sidechain-fixture"}},
+        ]
+        (project / f"{session}.jsonl").write_bytes(b"".join(json.dumps(record).encode() + b"\n" for record in records))
+        (project / session).mkdir()
+        (project / session / "subagents").mkdir()
+        (project / session / "subagents" / "agent-1.jsonl").write_text(json.dumps(records[2]) + "\n")
+        (project / "linked.jsonl").symlink_to(project / f"{session}.jsonl")
+        (project / "empty.jsonl").write_text(json.dumps({"type": "summary", "summary": "private-summary-fixture"}) + "\n")
+        huge = project / "11111111-2222-3333-4444-555555555555.jsonl"
+        with huge.open("wb") as writer:
+            writer.write(json.dumps(records[2]).encode() + b"\n")
+            writer.write(b"{" + b"x" * (2 * 1024 * 1024) + b"\n")  # one over-long record is skipped, not loaded
+            writer.write(json.dumps(records[4]).encode() + b"\n")
+            writer.truncate(6 * 1024 * 1024)
+        stale = self.home / ".claude" / "owner-shell"
+        stale.mkdir(parents=True)
+        (stale / "old.jsonl").write_text("prior generation")
+        with unittest.mock.patch.object(crew_checkpoint, "OWNER_CLAUDE_READ_LIMIT", 3 * 1024 * 1024), \
+                unittest.mock.patch.object(crew_checkpoint, "OWNER_CLAUDE_LINE_LIMIT", 1024 * 1024):
+            manifest = capture(self.home, self.archive, self.manifest, owner_home=owner)
+        prefix = f"{crew_checkpoint.OWNER_CLAUDE_PREFIX}/projects/-home-ec2-user"
+        files = manifest["files"]
+        self.assertIn(f"{prefix}/{session}.jsonl", files)
+        self.assertNotIn(f"{prefix}/{session}/subagents/agent-1.jsonl", files)
+        self.assertNotIn(f"{prefix}/linked.jsonl", files)
+        self.assertNotIn(f"{prefix}/empty.jsonl", files)
+        self.assertEqual(manifest["excluded_reasons"][f"{prefix}/empty.jsonl"], "runtime")
+        self.assertNotIn(f"{crew_checkpoint.OWNER_CLAUDE_PREFIX}/old.jsonl", files)
+        self.assertEqual(manifest["excluded_reasons"][crew_checkpoint.OWNER_CLAUDE_PREFIX], "managed")
+        for path in files:
+            self.assertTrue(gateway_valid_path(path), path)
+        with tarfile.open(self.archive) as archive:
+            extract = [json.loads(line) for line in archive.extractfile(f"{prefix}/{session}.jsonl").read().splitlines()]
+            truncated = [json.loads(line) for line in archive.extractfile(f"{prefix}/{huge.name}").read().splitlines()]
+        self.assertEqual(extract[0], {"type": "ai-title", "aiTitle": "fix the login bug, token [redacted] leaked", "sessionId": session,
+                                      "extract": "adp-owner-shell", "truncated": False})
+        self.assertEqual([(r["type"], r["timestamp"]) for r in extract[1:]],
+                         [("user", "2026-10-27T08:00:01.000Z"), ("assistant", "2026-10-27T08:00:03.000Z"), ("assistant", "2026-10-27T08:00:06.000Z")])
+        self.assertEqual(extract[1]["message"]["content"], [{"type": "text", "text": "fix the login bug, token [redacted] leaked"}])
+        self.assertEqual(extract[2]["message"]["content"], [{"type": "text", "text": "Looking."}, {"type": "tool_use"}])
+        self.assertEqual(extract[3]["message"]["content"][1], {"type": "tool_use"})
+        self.assertEqual(len(extract[3]["message"]["content"][0]["text"]), crew_checkpoint.OWNER_CLAUDE_TURN_CHARS + 1)
+        self.assertTrue(truncated[0]["truncated"])
+        self.assertEqual([r["type"] for r in truncated[1:]], ["user", "assistant"])
+        archive = self.archive.read_bytes()
+        for secret in (b"private-meta-fixture", b"private-reminder-fixture", b"private-thinking-fixture", b"private-tool-fixture",
+                       b"private-result-fixture", b"private-sidechain-fixture", b"private-summary-fixture", b"ghp_AAAA", b"prior generation"):
+            self.assertNotIn(secret, archive, secret)
+        self.assertLess(self.archive.stat().st_size, 1024 * 1024)
+
+    def test_owner_claude_snapshot_budget_keeps_newest_sessions_and_skips_foreign_files(self):
+        owner = self.root / "owner"
+        project = owner / ".claude" / "projects" / "-workspace"
+        project.mkdir(parents=True, mode=0o700)
+        owner.chmod(0o700)
+        for index, stamp in enumerate(("2026-10-25T08:00:00.000Z", "2026-10-26T08:00:00.000Z", "2026-10-27T08:00:00.000Z")):
+            path = project / f"0000000{index}-0000-4000-8000-000000000000.jsonl"
+            path.write_text(json.dumps({"type": "user", "timestamp": stamp, "message": {"role": "user", "content": f"prompt {index} " + "y" * 300}}) + "\n")
+            os.utime(path, (1792000000 + index, 1792000000 + index))
+        other = project / "00000009-0000-4000-8000-000000000000.jsonl"
+        other.write_text(json.dumps({"type": "user", "timestamp": "2026-10-27T09:00:00.000Z", "message": {"role": "user", "content": "private-hardlink-fixture"}}) + "\n")
+        os.link(other, project / "hardlinked.jsonl")
+        with unittest.mock.patch.object(crew_checkpoint, "OWNER_CLAUDE_TOTAL_LIMIT", 1500):
+            manifest = capture(self.home, self.archive, self.manifest, owner_home=owner)
+        prefix = f"{crew_checkpoint.OWNER_CLAUDE_PREFIX}/projects/-workspace"
+        kept = sorted(name for name in manifest["files"] if name.startswith(prefix))
+        self.assertEqual(kept, [f"{prefix}/00000001-0000-4000-8000-000000000000.jsonl", f"{prefix}/00000002-0000-4000-8000-000000000000.jsonl"])
+        self.assertEqual(manifest["excluded_reasons"][f"{prefix}/00000000-0000-4000-8000-000000000000.jsonl"], "runtime")
+        self.assertEqual(manifest["excluded_reasons"][f"{prefix}/hardlinked.jsonl"], "runtime")
+        self.assertNotIn(b"private-hardlink-fixture", self.archive.read_bytes())
+
+    def test_owner_codex_snapshot_extracts_rollout_text_turns_without_tool_payloads(self):
+        owner = self.root / "owner"
+        codex = owner / ".codex"
+        sessions = codex / "sessions" / "2026" / "10" / "27"
+        sessions.mkdir(parents=True, mode=0o700)
+        owner.chmod(0o700)
+        codex.chmod(0o700)
+        (codex / "config.toml").write_bytes(crew_checkpoint.OWNER_CODEX_CONFIG)
+        session = "01a17b85-171a-7e31-8e39-a991b5f0ca9b"
+        (codex / "history.jsonl").write_text(json.dumps({"session_id": session, "ts": 1792000000, "text": "rank repos by commits"}) + "\n")
+        rollout = sessions / f"rollout-2026-10-27T04-01-22-{session}.jsonl"
+        records = [
+            {"type": "session_meta", "timestamp": "2026-10-27T04:01:22.000Z", "payload": {"id": session, "timestamp": "2026-10-27T04:01:22Z",
+                                                                                             "cwd": "/home/ec2-user", "base_instructions": "private-instructions-fixture"}},
+            {"type": "response_item", "timestamp": "2026-10-27T04:01:23.000Z", "payload": {"type": "message", "role": "developer",
+                                                                                              "content": [{"type": "input_text", "text": "private-developer-fixture"}]}},
+            {"type": "response_item", "timestamp": "2026-10-27T04:01:24.000Z", "payload": {"type": "message", "role": "user",
+                                                                                              "content": [{"type": "input_text", "text": "<environment_context>private-env-fixture</environment_context>"},
+                                                                                                          {"type": "input_text", "text": "rank repos by commits"}]}},
+            {"type": "response_item", "timestamp": "2026-10-27T04:01:25.000Z", "payload": {"type": "function_call", "name": "shell", "arguments": "private-call-fixture"}},
+            {"type": "response_item", "timestamp": "2026-10-27T04:01:26.000Z", "payload": {"type": "function_call_output", "output": "private-output-fixture"}},
+            {"type": "response_item", "timestamp": "2026-10-27T04:01:27.000Z", "payload": {"type": "message", "role": "assistant", "status": "completed",
+                                                                                              "content": [{"type": "output_text", "text": "Here is the ranking."}]}},
+            {"type": "event_msg", "timestamp": "2026-10-27T04:01:28.000Z", "payload": {"type": "task_complete", "last_agent_message": "private-event-fixture"}},
+        ]
+        rollout.write_bytes(b"".join(json.dumps(record).encode() + b"\n" for record in records))
+        manifest = capture(self.home, self.archive, self.manifest, owner_home=owner)
+        prefix = f"{crew_checkpoint.OWNER_CODEX_PREFIX}/sessions/2026/10/27"
+        turns_path = f"{prefix}/turns-2026-10-27T04-01-22-{session}.jsonl"
+        self.assertIn(turns_path, manifest["files"])
+        self.assertIn(f"{prefix}/metadata-2026-10-27T04-01-22-{session}.json", manifest["files"])
+        self.assertEqual(manifest["excluded_reasons"][f"{prefix}/{rollout.name}"], "runtime")
+        self.assertTrue(gateway_valid_path(turns_path))
+        with tarfile.open(self.archive) as archive:
+            extract = [json.loads(line) for line in archive.extractfile(turns_path).read().splitlines()]
+        self.assertEqual(extract[0], {"session_id": session, "extract": "adp-owner-shell", "truncated": False})
+        self.assertEqual(extract[1:], [
+            {"role": "user", "ts": "2026-10-27T04:01:24.000Z", "text": "rank repos by commits"},
+            {"role": "assistant", "ts": "2026-10-27T04:01:27.000Z", "text": "Here is the ranking."},
+        ])
+        archive_bytes = self.archive.read_bytes()
+        for secret in (b"private-instructions-fixture", b"private-developer-fixture", b"private-env-fixture", b"private-call-fixture",
+                       b"private-output-fixture", b"private-event-fixture"):
+            self.assertNotIn(secret, archive_bytes, secret)
 
     def test_owner_codex_snapshot_ignores_secret_config_and_symlinked_history(self):
         owner = self.root / "owner"

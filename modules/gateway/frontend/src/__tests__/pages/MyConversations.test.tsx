@@ -12,7 +12,17 @@ const page1 = { conversations: [
     started_at: '2026-10-26T10:00:00Z', last_activity_at: '2026-10-26T10:05:00Z', turns: 3, models: ['us.anthropic.claude-fable-5-1'], cost_usd: 0.03 },
   { harness: 'kiro_crew', conversation_id: 'untracked:2026-10-26', untracked: true, origin: 'dev_box', title: 'Untracked turns',
     started_at: '2026-10-26T10:03:00Z', last_activity_at: '2026-10-26T10:03:00Z', turns: 1, models: ['global.anthropic.claude-sonnet-5'], cost_usd: 0.01 },
-], next_before: '2026-10-26T10:03:00+00:00' };
+  { harness: 'claude_code', conversation_id: 'owner-session-1', untracked: false, origin: 'dev_box', title: 'fix the login bug on the box',
+    started_at: '2026-10-26T09:50:00Z', last_activity_at: '2026-10-26T10:01:00Z', turns: 3, requests: 1, models: ['us.anthropic.claude-fable-5-1'], cost_usd: 0.01,
+    source: 'backup', partial: false, unreadable: false },
+], next_before: '2026-10-26T10:01:00+00:00' };
+const backupTurns = (offset: number) => offset === 0
+  ? { turns: [
+      { role: 'user', time: '2026-10-26T09:50:00Z', text: 'fix the login bug on the box', collapsed: false },
+      { role: 'assistant', time: '2026-10-26T09:51:00Z', text: 'Looking on the box.', collapsed: true },
+    ], content_available: true, content_reason: 'ok', request_count: 0, latest_request_id: null, source: 'backup', has_more: true }
+  : { turns: [{ role: 'assistant', time: '2026-10-26T10:01:00Z', text: 'Fixed it on the box.', collapsed: false }],
+      content_available: true, content_reason: 'ok', request_count: 0, latest_request_id: null, source: 'backup', has_more: false };
 const page2 = { conversations: [
   { harness: 'web_chat', conversation_id: 'chat-7', untracked: false, origin: 'direct', title: 'older web chat',
     started_at: '2026-10-25T09:00:00Z', last_activity_at: '2026-10-25T09:30:00Z', turns: 4, models: ['global.anthropic.claude-sonnet-5'], cost_usd: 0.05 },
@@ -27,6 +37,8 @@ beforeEach(() => {
       { role: 'user', time: null, text: 'fix the login bug', collapsed: false },
       { role: 'assistant', time: '2026-10-26T10:05:01Z', text: 'Fixed it.', collapsed: true },
     ], content_available: true, request_count: 3, latest_request_id: 'req-3' };
+    if (endpoint === '/v1/me/conversations/claude_code/owner-session-1/turns?source=backup') return backupTurns(0);
+    if (endpoint === '/v1/me/conversations/claude_code/owner-session-1/turns?source=backup&offset=2') return backupTurns(2);
     if (endpoint === '/v1/me/conversations/codex_cli/thread-9/turns') return { turns: [
       { role: 'request', time: '2026-10-26T10:02:00Z', text: 'rank repos by commits', collapsed: false, model: 'openai.gpt-6-astra', input_tokens: 12, output_tokens: 300, cost_usd: 0.0123 },
       { role: 'request', time: '2026-10-26T10:10:00Z', text: '', collapsed: false, model: 'openai.gpt-6-astra', input_tokens: 2, output_tokens: 40, cost_usd: 0.0077 },
@@ -40,7 +52,7 @@ describe('My conversations (#9027)', () => {
     render(<MyConversations />);
     const list = await screen.findByRole('list', { name: 'My conversations' });
     const items = within(list).getAllByRole('listitem');
-    expect(items.map(item => within(item).getByRole('button').textContent)).toEqual(['rank repos by commits', 'fix the login bug', 'Untracked turns']);
+    expect(items.map(item => within(item).getByRole('button').textContent)).toEqual(['rank repos by commits', 'fix the login bug', 'Untracked turns', 'fix the login bug on the box']);
     expect(items[0]).toHaveTextContent('Codex'); expect(items[0]).toHaveTextContent('Dev Box'); expect(items[0]).toHaveTextContent('openai.gpt-6-astra'); expect(items[0]).toHaveTextContent('2 requests');
     expect(within(list).getAllByRole('heading', { level: 3 }).map(h => h.textContent)).toEqual([dayLabel('2026-10-26T10:10:00Z')]);
     expect(within(items[0]).getByRole('button').getAttribute('title')).toBe('rank repos by commits');
@@ -71,7 +83,26 @@ describe('My conversations (#9027)', () => {
     await waitFor(() => expect(within(screen.getByRole('list', { name: 'My conversations' })).getAllByRole('listitem')).toHaveLength(1));
     expect(screen.queryByRole('region', { name: 'Conversation detail' })).not.toBeInTheDocument();
     const encoded = vi.mocked(apiClient.get).mock.calls.map(([endpoint]) => String(endpoint)).find(endpoint => endpoint.includes('before='));
-    expect(encoded).toContain(encodeURIComponent('2026-10-26T10:03:00+00:00'));
+    expect(encoded).toContain(encodeURIComponent('2026-10-26T10:01:00+00:00'));
+  });
+
+  it('opens a Dev Box backup conversation from the same list, counts turns and loads more of them (#9069)', async () => {
+    render(<MyConversations />);
+    const list = await screen.findByRole('list', { name: 'My conversations' });
+    const item = within(list).getAllByRole('listitem')[3];
+    expect(item).toHaveTextContent('3 turns'); expect(item).toHaveTextContent('Claude Code'); expect(item).toHaveTextContent('Dev Box');
+    expect(within(list).getAllByRole('listitem')[0]).toHaveTextContent('2 requests');
+    fireEvent.click(within(item).getByRole('button', { name: 'fix the login bug on the box' }));
+    const detail = await screen.findByRole('region', { name: 'Conversation detail' });
+    expect(await within(detail).findByText('Looking on the box.')).toBeInTheDocument();
+    expect(within(detail).queryByRole('note')).not.toBeInTheDocument();
+    fireEvent.click(within(detail).getByRole('button', { name: 'Load more turns' }));
+    expect(await within(detail).findByText('Fixed it on the box.')).toBeInTheDocument();
+    expect(within(within(detail).getByRole('list', { name: 'Conversation turns' })).getAllByRole('listitem')).toHaveLength(3);
+    expect(within(detail).queryByRole('button', { name: 'Load more turns' })).not.toBeInTheDocument();
+    const calls = vi.mocked(apiClient.get).mock.calls.map(([endpoint]) => String(endpoint));
+    expect(calls).toContain('/v1/me/conversations/claude_code/owner-session-1/turns?source=backup');
+    expect(calls).toContain('/v1/me/conversations/claude_code/owner-session-1/turns?source=backup&offset=2');
   });
 
   it('shows an alert with retry when the list fails, and an empty state when there is nothing', async () => {

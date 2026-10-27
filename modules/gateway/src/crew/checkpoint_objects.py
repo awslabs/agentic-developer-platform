@@ -220,7 +220,7 @@ class VersionedCheckpointObjects:
             self._verify_archive(archive, manifest_bytes, objects["archive"]["sha256"])
 
     def conversation_turns(self, checkpoint, path, source, conversation_id, offset, limit):
-        from src.crew.conversation_index import read_turns
+        from src.crew.conversation_index import codex_turns_extract, read_turns
 
         valid_path(path)
         item = {
@@ -234,7 +234,7 @@ class VersionedCheckpointObjects:
             raise InvalidCheckpointObjectsError("invalid conversation archive")
         with closing(self._read_exact(item, limit=MAX_ARCHIVE_BYTES)) as archive:
             with tarfile.open(fileobj=archive, mode="r:") as source_archive:
-                target = ".codex/owner-shell/history.jsonl" if source == "codex" else path
+                target = ".codex/owner-shell/history.jsonl" if source == "codex" and not codex_turns_extract(path) else path
                 for member in source_archive:
                     if member.name != target:
                         continue
