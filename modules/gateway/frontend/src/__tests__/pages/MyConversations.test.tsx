@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import MyConversations from '@/pages/MyConversations';
+import MyConversations, { dayLabel, relative } from '@/pages/MyConversations';
 import { apiClient } from '@/services/api';
 
 vi.mock('@/services/api', () => ({ apiClient: { get: vi.fn() } }));
@@ -42,6 +42,8 @@ describe('My conversations (#9027)', () => {
     const items = within(list).getAllByRole('listitem');
     expect(items.map(item => within(item).getByRole('button').textContent)).toEqual(['rank repos by commits', 'fix the login bug', 'Untracked turns']);
     expect(items[0]).toHaveTextContent('Codex'); expect(items[0]).toHaveTextContent('Dev Box'); expect(items[0]).toHaveTextContent('openai.gpt-6-astra'); expect(items[0]).toHaveTextContent('2 requests');
+    expect(within(list).getAllByRole('heading', { level: 3 }).map(h => h.textContent)).toEqual([dayLabel('2026-10-26T10:10:00Z')]);
+    expect(within(items[0]).getByRole('button').getAttribute('title')).toBe('rank repos by commits');
     expect(items[1]).toHaveTextContent('Claude Code'); expect(items[1]).toHaveTextContent('Direct');
     expect(items[2]).toHaveTextContent('Kiro Crew'); expect(items[2]).toHaveTextContent('untracked');
     fireEvent.click(within(items[1]).getByRole('button', { name: 'fix the login bug' }));
@@ -79,5 +81,21 @@ describe('My conversations (#9027)', () => {
     vi.mocked(apiClient.get).mockResolvedValueOnce({ conversations: [], next_before: null });
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     expect(await screen.findByText(/No conversations yet/)).toBeInTheDocument();
+  });
+});
+
+
+describe('formatting helpers', () => {
+  it('shows relative times with the exact time kept for the tooltip, and groups by day', () => {
+    const now = Date.parse('2026-10-27T10:00:00Z');
+    expect(relative('2026-10-27T09:59:40Z', now)).toBe('just now');
+    expect(relative('2026-10-27T09:48:00Z', now)).toBe('12 min ago');
+    expect(relative('2026-10-27T07:00:00Z', now)).toBe('3 h ago');
+    expect(relative('2026-10-25T10:00:00Z', now)).toBe('2 d ago');
+    expect(relative(null, now)).toBe('Unknown');
+    const today = new Date('2026-10-27T10:00:00Z');
+    expect(dayLabel('2026-10-27T01:00:00Z', today)).toBe('Today');
+    expect(dayLabel('2026-10-26T23:00:00Z', today)).toBe('Yesterday');
+    expect(dayLabel(null, today)).toBe('Unknown day');
   });
 });

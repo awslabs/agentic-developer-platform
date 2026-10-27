@@ -13,8 +13,34 @@ import { CONTENT_REASON_TEXT, HARNESS_LABEL, ORIGIN_LABEL, getConversationTurns,
   type ConversationSummary, type ConversationTurns } from '@/services/conversations';
 
 const PAGE = 50;
+const TITLE_CHARS = 110;
 const when = (value: string | null) => value ? new Date(value).toLocaleString() : 'Unknown';
 const originVariant = (origin: string | null) => origin === 'dev_box' ? 'info' : 'default';
+
+/** "just now", "12 min ago", "3 h ago", else the local date — with the exact time in the tooltip. */
+export function relative(value: string | null, now = Date.now()): string {
+  if (!value) return 'Unknown';
+  const seconds = Math.max(0, Math.round((now - new Date(value).getTime()) / 1000));
+  if (seconds < 60) return 'just now';
+  if (seconds < 3600) return `${Math.round(seconds / 60)} min ago`;
+  if (seconds < 86_400) return `${Math.round(seconds / 3600)} h ago`;
+  if (seconds < 7 * 86_400) return `${Math.round(seconds / 86_400)} d ago`;
+  return new Date(value).toLocaleDateString();
+}
+
+/** Day header for grouping: Today, Yesterday, else the local date. */
+export function dayLabel(value: string | null, now = new Date()): string {
+  if (!value) return 'Unknown day';
+  const date = new Date(value);
+  const sameDay = (a: Date, b: Date) => a.toDateString() === b.toDateString();
+  if (sameDay(date, now)) return 'Today';
+  const yesterday = new Date(now); yesterday.setDate(now.getDate() - 1);
+  if (sameDay(date, yesterday)) return 'Yesterday';
+  return date.toLocaleDateString(undefined, { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
+}
+
+const clamp = (title: string) => title.length > TITLE_CHARS ? `${title.slice(0, TITLE_CHARS).trimEnd()}…` : title;
+const money = (value: number) => value >= 1 ? `$${value.toFixed(2)}` : `$${value.toFixed(3)}`;
 
 export default function MyConversations() {
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
@@ -94,25 +120,32 @@ export default function MyConversations() {
         {!loading && !listError && conversations.length === 0 && <p className="mt-4 text-sm text-gray-600 dark:text-gray-300">
           No conversations yet. Conversations appear here from their first turn once the gateway records them; nothing before that is grouped.</p>}
         {!loading && conversations.length > 0 && <ul aria-label="My conversations" className="mt-4 divide-y divide-gray-200 dark:divide-gray-700">
-          {conversations.map(chat => <li key={`${chat.harness}:${chat.conversation_id}`} className="py-3">
-            <div className="flex flex-wrap items-center gap-2">
-              <button type="button" className="text-left font-medium text-blue-600 underline dark:text-blue-400" onClick={() => setSelected(chat)}>{chat.title}</button>
-              <Badge size="sm" variant="default">{harnessLabel(chat.harness)}</Badge>
-              <Badge size="sm" variant={originVariant(chat.origin)}>{originLabel(chat.origin)}</Badge>
-              {chat.untracked && <Badge size="sm" variant="warning">untracked</Badge>}
-            </div>
-            <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">
-              Last activity {when(chat.last_activity_at)} · started {when(chat.started_at)} · {chat.turns} {chat.turns === 1 ? 'request' : 'requests'}
-              {chat.models.length > 0 && <> · {chat.models.join(', ')}</>} · ${chat.cost_usd.toFixed(2)}
-            </p>
-          </li>)}
+          {conversations.map((chat, index) => {
+            const day = dayLabel(chat.last_activity_at);
+            const newDay = index === 0 || dayLabel(conversations[index - 1].last_activity_at) !== day;
+            return <li key={`${chat.harness}:${chat.conversation_id}`} className="py-3" data-day={day}>
+              {newDay && <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400" role="heading" aria-level={3}>{day}</p>}
+              <div className="flex flex-wrap items-center gap-2">
+                <button type="button" title={chat.title} className="text-left font-medium text-blue-600 underline dark:text-blue-400" onClick={() => setSelected(chat)}>{clamp(chat.title)}</button>
+                <Badge size="sm" variant="default">{harnessLabel(chat.harness)}</Badge>
+                <Badge size="sm" variant={originVariant(chat.origin)}>{originLabel(chat.origin)}</Badge>
+                {chat.untracked && <Badge size="sm" variant="warning">untracked</Badge>}
+              </div>
+              <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">
+                <time dateTime={chat.last_activity_at ?? undefined} title={when(chat.last_activity_at)}>{relative(chat.last_activity_at)}</time>
+                {' · '}{chat.turns} {chat.turns === 1 ? 'request' : 'requests'}
+                {chat.models.length > 0 && <> · {chat.models.slice(0, 2).join(', ')}{chat.models.length > 2 ? ` +${chat.models.length - 2}` : ''}</>}
+                {' · '}{money(chat.cost_usd)}
+              </p>
+            </li>;
+          })}
         </ul>}
         {nextBefore && !loading && <Button type="button" variant="outline" className="mt-4" disabled={loadingMore} onClick={() => void loadMore()}>
           {loadingMore ? 'Loading…' : 'Load older conversations'}</Button>}
       </Panel>
 
       {selected && <Panel label="Conversation detail" title={selected.title}
-        description={`${harnessLabel(selected.harness)} · ${originLabel(selected.origin)} · started ${when(selected.started_at)}`}
+        description={`${harnessLabel(selected.harness)} · ${originLabel(selected.origin)} · started ${when(selected.started_at)} · ${selected.turns} ${selected.turns === 1 ? 'request' : 'requests'} · ${money(selected.cost_usd)}`}
         actions={<Button type="button" size="sm" variant="outline" onClick={() => setSelected(null)}>Close</Button>}>
         {turnsError && <p role="alert" className="mt-4 text-sm text-red-700 dark:text-red-300">Could not load this conversation.</p>}
         {!turns && !turnsError && <p role="status" className="mt-4 flex items-center gap-2 text-sm text-gray-500 dark:text-gray-400"><Spinner size="sm" /> Loading turns…</p>}
@@ -122,7 +155,7 @@ export default function MyConversations() {
           {turns.turns.map((turn, index) => <li key={`${index}:${turn.time ?? ''}`} className="rounded border border-gray-200 p-3 text-sm dark:border-gray-700">
             <p className="text-gray-500 dark:text-gray-400"><strong className="text-gray-900 dark:text-gray-100">{turn.role}</strong>
               {turn.time && <> · <time dateTime={turn.time}>{when(turn.time)}</time></>}{turn.model && <> · {turn.model}</>}
-              {turn.role === 'request' && <> · {turn.input_tokens ?? 0} in / {turn.output_tokens ?? 0} out · ${(turn.cost_usd ?? 0).toFixed(3)}</>}</p>
+              {turn.role === 'request' && <> · {(turn.input_tokens ?? 0).toLocaleString()} in / {(turn.output_tokens ?? 0).toLocaleString()} out · {money(turn.cost_usd ?? 0)}</>}</p>
             {turn.text && <p className="mt-1 whitespace-pre-wrap break-words text-gray-800 dark:text-gray-200">{turn.text}</p>}
             {turn.collapsed && <details className="mt-1 text-gray-500 dark:text-gray-400"><summary>Tool or reasoning content omitted</summary><p>Not shown in this read-only view.</p></details>}
           </li>)}
