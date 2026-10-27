@@ -2,7 +2,7 @@
   "flow_slug": "devlake-poc-8887",
   "title": "DevLake connector POC \u2014 build together, qualify one release",
   "org_id": "",
-  "spec_revision": "5ce103e01bae884ac409bd27daaba2f583ec7466",
+  "spec_revision": "d35260e2c1030e08e726161db85dddffd2f96196",
   "intent_ref": "8887",
   "description": "INERT UNATTENDED-DESIGN PROPOSAL. Initial scoped acceptance only; machine evaluations, reviewed source delivery, bounded operations repair, one release campaign, durable soak and default finalization. Resolve private launch bindings before registration. Qualify actual actor paths automatically before cloud effects; document validation alone is not runtime proof.",
   "epic_metadata": [

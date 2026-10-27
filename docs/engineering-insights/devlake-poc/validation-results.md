@@ -51,3 +51,20 @@ The owner subsequently required connector reuse to be independently optional, wi
 | Semantic review | Default-off baseline, connector-only independence, separate root/state ownership, direct-call flag enforcement, disable fencing and removal while off are explicit. Existing IAM-only authentication, immutable seals and private-evidence restrictions remain. |
 
 No application tests, Terraform plan/apply, proposed Go builds or live mode-transition tests were run for this documentation change. Historical inventory TSVs are unchanged; the supplemental feature/deployment references are pinned separately. Publication verifies immutable files and exact issue-body/native-relationship readback; the follow-up PR records CI and merge state separately from the already merged PR #9075.
+
+## Engineering Insights consolidation validation
+
+The POC design and delivery flow now share
+`docs/engineering-insights/devlake-poc/`, with links from the Engineering Insights
+and delivery-flow indexes. Relative links, commands, story mappings and planned
+documentation paths use this location. Historical source URLs and the seven
+frozen inventory TSVs retain their exact bytes.
+
+The relocated package passes validation for 13 stories, ten ECs, 44 AC/SCN pairs,
+269 local links and 130 pinned source links. All 17 prepared epic, feature and
+evaluation bodies remain below 8,192 bytes (largest: 8,175); feature/epic bodies
+pass the repository's planning-format check. Native parents and dependencies
+remain unchanged. Flow validation preserves 18 nodes, 42 edges, three machine
+evaluations and 135 planned implementation files without unordered writers.
+Public-documentation and whitespace checks pass. These are authoring checks;
+the delivery flow remains inactive and live acceptance is still outstanding.
