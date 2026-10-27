@@ -1224,9 +1224,12 @@ cmd_codex_setup() {
     echo "  adp codex"
     echo ""
     echo "That starts the local auth proxy if it is not already up, then hands you"
-    echo "into Codex. To make the bare 'codex' command work too, run:"
-    echo ""
-    echo "  adp daemon install"
+    echo "into Codex."
+    if [ "$(uname -s)" = "Darwin" ]; then
+        echo "To make the bare 'codex' command work too on macOS, run:"
+        echo ""
+        echo "  adp daemon install"
+    fi
     echo ""
 }
 

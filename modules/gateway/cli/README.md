@@ -45,7 +45,8 @@ before starting a separate create with a different name.
 
 ### Prerequisites
 
-- `curl`, `jq`, `python3`
+- `curl`, `jq`, and Python 3.11 or newer available as `python3`. The installer
+  checks the Python version before downloading files or changing configuration.
 - `ps` (the `procps` package) — only for named deployments, and only on a slim
   Linux image that ships without it. It is already present on macOS and on any
   normal Linux install, and `/proc` is used in preference where available.
@@ -412,7 +413,8 @@ chmod +x ~/bin/bg-cognito-auth.sh
 ```
 
 `bg-gateway-proxy.py` must sit **next to** `bg-cognito-auth.sh` — `serve` looks
-for its sibling. It needs only stdlib `python3`, which macOS and Linux both ship.
+for its sibling. The CLI uses the standard library of Python 3.11 or newer,
+available as `python3` on `PATH`.
 
 ### Step 2: Authenticate once
 
