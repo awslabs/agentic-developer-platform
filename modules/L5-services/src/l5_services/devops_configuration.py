@@ -1,5 +1,7 @@
 """Offline, capability-specific DevOps configuration checks."""
 
+from l5_services.devops.source_readiness import qualify_source_readiness
+
 
 REQUIRED_INPUTS = {
     "investigation": ("space", "account", "resources", "telemetry"),
@@ -57,6 +59,38 @@ def readiness_gaps(settings: dict) -> list[str]:
         missing = [f"{capability}.needs_{field}" for field in requirements if not available.get(field, False)]
         gaps.extend(missing or [f"{capability}.provider_unqualified"])
     return gaps
+
+
+def integration_readiness(settings: dict, observations: list[dict] | None = None,
+                          *, configuration_revision: int | None = None) -> list[dict]:
+    """Keep saved choices distinct from revision-matched native readbacks."""
+    integrations = (settings.get("devops") or {}).get("integrations") or []
+    observations = observations or []
+    results = []
+    for selection in integrations:
+        kind = selection.get("kind")
+        if kind not in {"github", "cloudwatch"}:
+            results.append({"version": 1, "kind": kind, "status": "blocked",
+                            "reason": "unsupported_connector"})
+            continue
+        matches = [observation for observation in observations
+                   if observation.get("selection") == selection
+                   and configuration_revision is not None
+                   and observation.get("configuration_revision") == configuration_revision]
+        if len(matches) > 1:
+            results.append({"version": 1, "kind": kind, "status": "blocked",
+                            "reason": "ambiguous_integration_observations"})
+        elif not matches:
+            results.append({"version": 1, "kind": kind, "status": "verifying",
+                            "reason": "integration_readback_missing",
+                            "events": {"status": "verifying", "reason": "event_support_unverified"}})
+        else:
+            try:
+                results.append(qualify_source_readiness(selection, matches[0]["evidence"], matches[0]["native"]))
+            except (ValueError, KeyError, TypeError, AttributeError):
+                results.append({"version": 1, "kind": kind, "status": "blocked",
+                                "reason": "integration_readback_mismatch"})
+    return results
 
 
 DEVOPS_FIELDS = frozenset({

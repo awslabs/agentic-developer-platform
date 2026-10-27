@@ -12,6 +12,7 @@ from l5_services.api.configuration import ConfigurationStore, view
 from l5_services.api.router import create_router
 from l5_services.configuration_population import authorized_connection_refs, configuration_options
 from l5_services.devops.access import authorize_browser_launch
+from l5_services.devops_configuration import integration_readiness
 from l5_services.dispatcher import dispatch_work
 from l5_services.models.configuration import ConfigurationVersion
 from l5_services.models.devops_space import DevopsSpaceIntent
@@ -62,7 +63,7 @@ async def _product_call(operation):
 
 
 class GatewayConfigurationBackend:
-    def __init__(self, db: AsyncSession, actor: TokenContext, *, publish=None, delegation_id=None):
+    def __init__(self, db: AsyncSession, actor: TokenContext, *, publish=None, delegation_id=None, devops_integration_observer=None):
         self.db = db
         self.actor = actor
         self.delegation_id = delegation_id
@@ -70,6 +71,7 @@ class GatewayConfigurationBackend:
         self.store = ConfigurationStore(db, actor.org_id, actor.user_id)
         self.sessions = async_sessionmaker(db.bind, expire_on_commit=False)
         self.publish = publish
+        self.devops_integration_observer = devops_integration_observer
 
     async def binding_store(self, product_id, project_id, service_id):
         await self.current(product_id, project_id, service_id)
@@ -415,7 +417,19 @@ class GatewayConfigurationBackend:
 
     async def check(self, product_id, project_id, service_id):
         configuration, version = await self.current(product_id, project_id, service_id)
-        return {"ready": version.state == "ready" and configuration.handoff_state == "linked", "gaps": version.gaps, "provider_contacted": False}
+        result = {"ready": version.state == "ready" and configuration.handoff_state == "linked", "gaps": version.gaps, "provider_contacted": False}
+        if service_id == "devops":
+            observations = []
+            if self.devops_integration_observer is not None:
+                observations = await self.devops_integration_observer(
+                    self.store.tenant_id, product_id, project_id, version.settings, version.revision
+                )
+                result["provider_contacted"] = True
+            result["integrations"] = integration_readiness(version.settings, observations, configuration_revision=version.revision)
+            result["ready"] = result["ready"] and all(
+                item["status"] == "ready" and not item.get("events", {}).get("requested_mode_unavailable") for item in result["integrations"]
+            )
+        return result
 
     async def options(self, product_id, project_id, service_id):
         profile = await self.profile(product_id, project_id)

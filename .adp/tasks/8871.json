@@ -1,0 +1,500 @@
+{
+  "version": 2,
+  "issue": 8871,
+  "updated_at": "2026-10-27T10:40:57.814Z",
+  "node_address": "l5-devops-8865/epic-8865/w02-setup-access/da06-build",
+  "flow_id": "06fb767a-31dc-4546-abf0-e5b632930fe7",
+  "plan": [
+    {
+      "id": "portable-sources",
+      "title": "Connect each project's selected code, deployment and telemetry",
+      "status": "blocked",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-t1",
+        "AC-01-t2",
+        "AC-01-t3",
+        "SCN-01-c1",
+        "SCN-01-t1"
+      ],
+      "completed": 3,
+      "total": 6
+    },
+    {
+      "id": "honest-readiness",
+      "title": "Show what is actually usable without starting unrequested work",
+      "status": "blocked",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3",
+        "SCN-02-c1",
+        "SCN-02-t1"
+      ],
+      "completed": 5,
+      "total": 6
+    },
+    {
+      "id": "safe-recovery",
+      "title": "Resume interrupted setup without duplicates or stale access",
+      "status": "blocked",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3",
+        "AC-03-t4",
+        "SCN-03-c1",
+        "SCN-03-t1"
+      ],
+      "completed": 6,
+      "total": 7
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Resolve exact selected GitHub and CloudWatch identities and revisions",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/adapters/devops/integrations.py"
+      ],
+      "note": "Existing completion preserved; offline integration tests passed on the repaired tree. Configured provider wiring remains deferred.",
+      "planStep": {
+        "id": "portable-sources",
+        "title": "Connect each project's selected code, deployment and telemetry"
+      },
+      "commits": [
+        "bc321c3"
+      ],
+      "started_at": "2026-10-26T20:23:23.221Z",
+      "finished_at": "2026-10-26T20:27:40.863Z",
+      "run_id": "orch:5392d7a0-99ba-5ed2-9ec7-c69598a21e69",
+      "attempt": 1,
+      "checkpoint_note": "Existing completion preserved; offline integration tests passed on the repaired tree. Configured provider wiring remains deferred."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Verify two distinct project layouts with offline integration fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_integrations.py"
+      ],
+      "note": "Offline integration fixtures passed on the repaired tree.",
+      "planStep": {
+        "id": "portable-sources",
+        "title": "Connect each project's selected code, deployment and telemetry"
+      },
+      "started_at": "2026-10-26T20:27:40.863Z",
+      "finished_at": "2026-10-26T20:27:40.863Z",
+      "run_id": "orch:5392d7a0-99ba-5ed2-9ec7-c69598a21e69",
+      "attempt": 1,
+      "checkpoint_note": "Offline integration fixtures passed on the repaired tree."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Reject a provider readback outside the selected source scope",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_integrations.py"
+      ],
+      "note": "Scoped denial tests passed on the repaired tree.",
+      "planStep": {
+        "id": "portable-sources",
+        "title": "Connect each project's selected code, deployment and telemetry"
+      },
+      "started_at": "2026-10-26T20:27:40.863Z",
+      "finished_at": "2026-10-26T20:27:40.863Z",
+      "run_id": "orch:5392d7a0-99ba-5ed2-9ec7-c69598a21e69",
+      "attempt": 1,
+      "checkpoint_note": "Scoped denial tests passed on the repaired tree."
+    },
+    {
+      "id": "AC-01-t3",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Record DA19's mapped live source and telemetry readbacks",
+      "status": "blocked",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: DA19 owns live qualification after integration and release; no live verification performed.",
+      "planStep": {
+        "id": "portable-sources",
+        "title": "Connect each project's selected code, deployment and telemetry"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: DA19 owns live qualification after integration and release; no live verification performed."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Qualify event support, indexing and native automation before readiness",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/devops/source_readiness.py"
+      ],
+      "note": "Existing evaluator preserved; readiness tests passed on the repaired tree.",
+      "planStep": {
+        "id": "honest-readiness",
+        "title": "Show what is actually usable without starting unrequested work"
+      },
+      "commits": [
+        "a5298b4"
+      ],
+      "started_at": "2026-10-26T20:27:40.863Z",
+      "finished_at": "2026-10-26T20:31:38.537Z",
+      "run_id": "orch:5392d7a0-99ba-5ed2-9ec7-c69598a21e69",
+      "attempt": 1,
+      "checkpoint_note": "Existing evaluator preserved; readiness tests passed on the repaired tree."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Check readiness distinctions in offline integration fixtures",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_source_readiness.py"
+      ],
+      "note": "Readiness fixture tests rerun and passed.",
+      "planStep": {
+        "id": "honest-readiness",
+        "title": "Show what is actually usable without starting unrequested work"
+      },
+      "started_at": "2026-10-26T20:31:38.537Z",
+      "finished_at": "2026-10-26T20:31:38.537Z",
+      "run_id": "orch:5392d7a0-99ba-5ed2-9ec7-c69598a21e69",
+      "attempt": 1,
+      "checkpoint_note": "Readiness fixture tests rerun and passed."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Reject PAT event claims, unknown indexing and default-enabled automation",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_source_readiness.py"
+      ],
+      "note": "Negative readiness tests rerun and passed.",
+      "planStep": {
+        "id": "honest-readiness",
+        "title": "Show what is actually usable without starting unrequested work"
+      },
+      "started_at": "2026-10-26T20:31:38.537Z",
+      "finished_at": "2026-10-26T20:31:38.537Z",
+      "run_id": "orch:5392d7a0-99ba-5ed2-9ec7-c69598a21e69",
+      "attempt": 1,
+      "checkpoint_note": "Negative readiness tests rerun and passed."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Record DA19's mapped live readiness and native-default observations",
+      "status": "blocked",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: DA19 owns live consent, indexing and automation readback after release.",
+      "planStep": {
+        "id": "honest-readiness",
+        "title": "Show what is actually usable without starting unrequested work"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: DA19 owns live consent, indexing and automation readback after release."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Reconcile interrupted associations and retain shared registrations",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/adapters/devops/integrations.py"
+      ],
+      "note": "Existing implementation preserved; association, integration and recovery tests passed.",
+      "planStep": {
+        "id": "safe-recovery",
+        "title": "Resume interrupted setup without duplicates or stale access"
+      },
+      "commits": [
+        "9f8347f"
+      ],
+      "started_at": "2026-10-26T20:31:38.537Z",
+      "finished_at": "2026-10-26T20:35:48.392Z",
+      "run_id": "orch:5392d7a0-99ba-5ed2-9ec7-c69598a21e69",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation preserved; association, integration and recovery tests passed."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Verify interrupted setup resumes without duplicate native operations",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_associations.py"
+      ],
+      "note": "Association and restart-recovery tests rerun and passed.",
+      "planStep": {
+        "id": "safe-recovery",
+        "title": "Resume interrupted setup without duplicates or stale access"
+      },
+      "started_at": "2026-10-26T20:35:48.392Z",
+      "finished_at": "2026-10-26T20:35:48.392Z",
+      "run_id": "orch:5392d7a0-99ba-5ed2-9ec7-c69598a21e69",
+      "attempt": 1,
+      "checkpoint_note": "Association and restart-recovery tests rerun and passed."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Deny reads after source access is revoked",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_associations.py"
+      ],
+      "note": "Source-revocation, access-denial and gateway logout-revocation tests passed.",
+      "planStep": {
+        "id": "safe-recovery",
+        "title": "Resume interrupted setup without duplicates or stale access"
+      },
+      "started_at": "2026-10-26T20:35:48.392Z",
+      "finished_at": "2026-10-26T20:35:48.392Z",
+      "run_id": "orch:5392d7a0-99ba-5ed2-9ec7-c69598a21e69",
+      "attempt": 1,
+      "checkpoint_note": "Source-revocation, access-denial and gateway logout-revocation tests passed."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Preserve adopted and shared provider registrations during cleanup",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_associations.py"
+      ],
+      "note": "Association cleanup tests rerun and passed; implementation unchanged.",
+      "planStep": {
+        "id": "safe-recovery",
+        "title": "Resume interrupted setup without duplicates or stale access"
+      },
+      "started_at": "2026-10-26T20:35:48.392Z",
+      "finished_at": "2026-10-26T20:35:48.392Z",
+      "run_id": "orch:5392d7a0-99ba-5ed2-9ec7-c69598a21e69",
+      "attempt": 1,
+      "checkpoint_note": "Association cleanup tests rerun and passed; implementation unchanged."
+    },
+    {
+      "id": "AC-03-t4",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Record DA19's mapped live recovery and revocation evidence",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: DA19 owns live restart and revocation verification after release.",
+      "planStep": {
+        "id": "safe-recovery",
+        "title": "Resume interrupted setup without duplicates or stale access"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: DA19 owns live restart and revocation verification after release."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Wire portable integration readbacks into the selected project path",
+      "status": "blocked",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/adapters/devops/integrations.py"
+      ],
+      "note": "Unchanged: DA01/DA03 dependencies concern workflow references, selectable telemetry, immutable repository revisions and native consent/provider mapping.",
+      "planStep": {
+        "id": "portable-sources",
+        "title": "Connect each project's selected code, deployment and telemetry"
+      },
+      "commits": [
+        "31f7140"
+      ],
+      "started_at": "2026-10-26T20:35:48.392Z",
+      "finished_at": null,
+      "run_id": "orch:5392d7a0-99ba-5ed2-9ec7-c69598a21e69",
+      "attempt": 1,
+      "checkpoint_note": "Unchanged: DA01/DA03 dependencies concern workflow references, selectable telemetry, immutable repository revisions and native consent/provider mapping."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run test_integration_readback with two isolated offline projects",
+      "status": "blocked",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_integrations.py"
+      ],
+      "note": "Configured-path assertion remains deferred. Passing injected-adapter fixtures do not complete this task.",
+      "planStep": {
+        "id": "portable-sources",
+        "title": "Connect each project's selected code, deployment and telemetry"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Configured-path assertion remains deferred. Passing injected-adapter fixtures do not complete this task."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Wire qualified readiness into configuration checks",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/devops_configuration.py",
+        "modules/gateway/src/l5_integration.py"
+      ],
+      "note": "Resolved gateway import conflict while retaining readiness evaluation, base Security binding dispatch and browser-launch authorization. Focused gateway and security-path tests passed. Production-observer limitation remains unchanged.",
+      "planStep": {
+        "id": "honest-readiness",
+        "title": "Show what is actually usable without starting unrequested work"
+      },
+      "commits": [
+        "4da2860"
+      ],
+      "started_at": "2026-10-26T20:41:29.023Z",
+      "finished_at": "2026-10-26T20:46:35.994Z",
+      "run_id": "orch:5392d7a0-99ba-5ed2-9ec7-c69598a21e69",
+      "attempt": 1,
+      "checkpoint_note": "Resolved gateway import conflict while retaining readiness evaluation, base Security binding dispatch and browser-launch authorization. Focused gateway and security-path tests passed. Production-observer limitation remains unchanged."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run test_integration_limits with unsupported and unverified fixtures",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_integrations.py"
+      ],
+      "note": "Integration-limits fixtures and gateway configuration-host tests passed.",
+      "planStep": {
+        "id": "honest-readiness",
+        "title": "Show what is actually usable without starting unrequested work"
+      },
+      "started_at": "2026-10-26T20:46:35.994Z",
+      "finished_at": "2026-10-26T20:46:35.994Z",
+      "run_id": "orch:5392d7a0-99ba-5ed2-9ec7-c69598a21e69",
+      "attempt": 1,
+      "checkpoint_note": "Integration-limits fixtures and gateway configuration-host tests passed."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Wire persisted association observations into lifecycle recovery",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/devops/lifecycle.py",
+        "modules/L5-services/src/l5_services/models/devops_space.py",
+        "modules/L5-services/src/l5_services/migrations/versions/l5_devops_integration_observation.py",
+        "modules/L5-services/src/l5_services/migrations/versions/l5_events_integration_merge.py",
+        "modules/L5-services/src/l5_services/migrations/versions/l5_bindings_integration_merge.py"
+      ],
+      "note": "Preserved lifecycle implementation and existing revisions. Added a merge revision joining the Security binding and DevOps integration histories after reproducing the multiple-head failure. Migration tests passed.",
+      "planStep": {
+        "id": "safe-recovery",
+        "title": "Resume interrupted setup without duplicates or stale access"
+      },
+      "commits": [
+        "7072e89"
+      ],
+      "started_at": "2026-10-26T20:46:35.994Z",
+      "finished_at": "2026-10-26T20:53:25.107Z",
+      "run_id": "orch:5392d7a0-99ba-5ed2-9ec7-c69598a21e69",
+      "attempt": 1,
+      "checkpoint_note": "Preserved lifecycle implementation and existing revisions. Added a merge revision joining the Security binding and DevOps integration histories after reproducing the multiple-head failure. Migration tests passed."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run test_integration_recovery across a restart and revocation",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_integrations.py",
+        "modules/L5-services/tests/test_execution_migrations.py"
+      ],
+      "note": "Reconciled migration test conflicts, retaining both features’ assertions and extending SQLite/PostgreSQL round trips to both previous heads. Migration, restart and revocation tests passed without skips.",
+      "planStep": {
+        "id": "safe-recovery",
+        "title": "Resume interrupted setup without duplicates or stale access"
+      },
+      "started_at": "2026-10-26T20:53:25.107Z",
+      "finished_at": "2026-10-26T20:53:25.107Z",
+      "run_id": "orch:5392d7a0-99ba-5ed2-9ec7-c69598a21e69",
+      "attempt": 1,
+      "checkpoint_note": "Reconciled migration test conflicts, retaining both features’ assertions and extending SQLite/PostgreSQL round trips to both previous heads. Migration, restart and revocation tests passed without skips."
+    }
+  ]
+}

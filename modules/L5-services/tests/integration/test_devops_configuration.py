@@ -1,6 +1,7 @@
 """Mounted DevOps configuration access with isolated Product source rights."""
 
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -524,3 +525,44 @@ async def test_project_configuration(devops_portability_scenario):
     assert (await client.get(saved[1][0])).json() == saved[1][1]
     assert (await client.get(sibling_path)).status_code == 404
     assert (await client.get(saved[0][0])).status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_integration_limits_reach_gateway_configuration_check():
+    from test_devops_source_readiness import readiness_fixture
+
+    selection, evidence, native = await readiness_fixture()
+    selection["event_support"] = True
+    settings = {"devops": {"integrations": [selection]}}
+    backend = object.__new__(GatewayConfigurationBackend)
+    backend.store = SimpleNamespace(tenant_id="tenant-example")
+
+    async def current(product_id, project_id, service_id):
+        assert (product_id, project_id, service_id) == ("product", "alpha", "devops")
+        return (SimpleNamespace(handoff_state="linked"),
+                SimpleNamespace(state="ready", gaps=[], revision=3, settings=settings))
+
+    backend.current = current
+    backend.devops_integration_observer = None
+    missing = await backend.check("product", "alpha", "devops")
+    assert missing["ready"] is False and missing["provider_contacted"] is False
+    assert missing["integrations"][0]["reason"] == "integration_readback_missing"
+
+    calls = []
+
+    async def observer(tenant_id, product_id, project_id, supplied_settings, revision):
+        calls.append((tenant_id, product_id, project_id, revision))
+        assert supplied_settings is settings
+        return [{"selection": selection, "configuration_revision": revision,
+                 "evidence": evidence, "native": native}]
+
+    backend.devops_integration_observer = observer
+    native["connection_mode"] = "pat"
+    unsupported = await backend.check("product", "alpha", "devops")
+    assert unsupported["ready"] is False and unsupported["provider_contacted"] is True
+    assert unsupported["integrations"][0]["events"]["reason"] == "pat_events_unavailable"
+    native["connection_mode"] = "app"
+    assert (await backend.check("product", "alpha", "devops"))["ready"] is True
+    native["indexing"] = {"status": "uploaded"}
+    assert (await backend.check("product", "alpha", "devops"))["ready"] is False
+    assert calls == [("tenant-example", "product", "alpha", 3)] * 3

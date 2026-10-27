@@ -1,6 +1,7 @@
 """Save DevOps create intent before effects and recover uncertain outcomes."""
 
 import asyncio
+import json
 import hashlib
 import uuid
 from dataclasses import asdict
@@ -11,6 +12,7 @@ from sqlalchemy import select, update
 
 from l5_services.adapters.devops.spaces import SpaceSelection
 from l5_services.adapters.devops.aws_access import AccessDenied
+from l5_services.adapters.devops.integrations import IntegrationAccessDenied
 from l5_services.models.devops_space import DevopsSpaceIntent
 
 
@@ -91,6 +93,83 @@ class SpaceLifecycle:
             if receipt is None or receipt.selection != asdict(selection):
                 raise ValueError("binding scope does not match original creation intent")
             return receipt
+
+    async def verify_integration_associations(self, selection: SpaceSelection, operation_id: str,
+                                              integrations: list[dict], integration_adapter, native):
+        receipt = await self._binding_receipt(selection, operation_id)
+        if receipt.state not in {"succeeded", "ready"} or not receipt.native_space_id:
+            raise ValueError("space binding must be verified before integration setup")
+        if not integrations:
+            raise ValueError("selected integrations required")
+        selection_hash = hashlib.sha256(json.dumps(integrations, sort_keys=True).encode()).hexdigest()
+        previous = receipt.integration_observation or {}
+        if previous and (previous.get("selection_hash") != selection_hash
+                         or previous.get("configuration_revision") != receipt.configuration_revision):
+            raise ValueError("integration selection changed since durable setup intent")
+        verification_id = uuid.uuid4().hex
+        pending = {"status": "verifying", "reason": "association_outcome_unknown",
+                   "selection_hash": selection_hash, "configuration_revision": receipt.configuration_revision,
+                   "verification_id": verification_id}
+        async with self.sessions() as session:
+            claimed = await session.execute(update(DevopsSpaceIntent).where(
+                DevopsSpaceIntent.tenant_id == selection.tenant_id,
+                DevopsSpaceIntent.operation_id == operation_id,
+                DevopsSpaceIntent.state == receipt.state,
+                DevopsSpaceIntent.configuration_revision == receipt.configuration_revision,
+                DevopsSpaceIntent.integration_observation == receipt.integration_observation,
+            ).values(integration_observation=pending))
+            await session.commit()
+            if claimed.rowcount != 1:
+                raise ValueError("integration setup already in progress")
+        associations = await integration_adapter.reconcile(
+            selection.tenant_id, selection.product_id, selection.project_id, integrations,
+            receipt.native_space_id, operation_id, native, reconcile_only=bool(previous))
+        if previous.get("status") == "ready":
+            for old, observed in zip(previous["associations"], associations, strict=True):
+                if any(old[field] != observed[field] for field in (
+                        "registration_id", "association_id", "configuration")):
+                    raise IntegrationAccessDenied("native_association_changed")
+            associations = previous["associations"]
+        observation = {**pending, "status": "ready", "reason": None, "associations": associations}
+        async with self.sessions() as session:
+            updated = await session.execute(update(DevopsSpaceIntent).where(
+                DevopsSpaceIntent.tenant_id == selection.tenant_id,
+                DevopsSpaceIntent.operation_id == operation_id,
+                DevopsSpaceIntent.state == receipt.state,
+                DevopsSpaceIntent.configuration_revision == receipt.configuration_revision,
+                DevopsSpaceIntent.integration_observation["verification_id"].as_string() == verification_id,
+            ).values(integration_observation=observation))
+            await session.commit()
+            if updated.rowcount != 1:
+                raise ValueError("binding changed while verifying integrations")
+        return observation
+
+    async def require_current_integration_access(self, selection: SpaceSelection, operation_id: str,
+                                                 integrations: list[dict], integration_adapter, native):
+        receipt = await self._binding_receipt(selection, operation_id)
+        observation = receipt.integration_observation or {}
+        selection_hash = hashlib.sha256(json.dumps(integrations, sort_keys=True).encode()).hexdigest()
+        if (receipt.state not in {"succeeded", "ready"} or not receipt.native_space_id
+                or observation.get("status") != "ready"
+                or observation.get("selection_hash") != selection_hash
+                or observation.get("configuration_revision") != receipt.configuration_revision):
+            raise IntegrationAccessDenied("integration_access_unverified")
+        evidence = await integration_adapter.read(selection.tenant_id, selection.product_id,
+                                                  selection.project_id, integrations)
+        associations = await integration_adapter.reconcile(
+            selection.tenant_id, selection.product_id, selection.project_id, integrations,
+            receipt.native_space_id, operation_id, native, reconcile_only=True)
+        for old, observed in zip(observation["associations"], associations, strict=True):
+            if any(old[field] != observed[field] for field in (
+                    "registration_id", "association_id", "configuration")):
+                raise IntegrationAccessDenied("native_association_changed")
+        async with self.sessions() as session:
+            current = await session.get(DevopsSpaceIntent, (selection.tenant_id, operation_id))
+            if (current is None or current.state != receipt.state
+                    or current.configuration_revision != receipt.configuration_revision
+                    or current.integration_observation != observation):
+                raise IntegrationAccessDenied("integration_access_changed")
+        return evidence
 
     async def verify_resource_access(self, selection: SpaceSelection, operation_id: str,
                                      resource_selection, access_adapter, *, delegation_id: str,
