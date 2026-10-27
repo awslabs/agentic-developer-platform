@@ -165,7 +165,16 @@ async def conversation_turns(
     identities = await owner_identities(db, context)
     rows = (
         await db.execute(
-            select(UsageLog.request_id, UsageLog.timestamp, UsageLog.model, UsageLog.chat_log_s3_key, UsageLog.conversation_title)
+            select(
+                UsageLog.request_id,
+                UsageLog.timestamp,
+                UsageLog.model,
+                UsageLog.chat_log_s3_key,
+                UsageLog.conversation_title,
+                UsageLog.input_tokens,
+                UsageLog.output_tokens,
+                UsageLog.cost_usd,
+            )
             .where(*_owned(identities, context), UsageLog.harness == harness, conversation_key() == conversation_id)
             .order_by(UsageLog.timestamp.desc())
             .limit(200)
@@ -176,18 +185,43 @@ async def conversation_turns(
     latest_logged = next((row for row in rows if row.chat_log_s3_key), None)
     turns: list[dict[str, Any]] = []
     content_available = False
+    # Why the content is missing, so the page can say so instead of showing an empty drawer:
+    #   not_logged — chat logging kept no object for these requests;
+    #   not_retained — the log exists but the scrubber dropped the body (size limit) or the passthrough
+    #                  did not map it (dev 2026-10-27: Claude Code logs hit scrub_limit, Codex logs had 0 messages);
+    #   unreadable — the object could not be fetched.
+    reason = "not_logged"
     if latest_logged is not None:
         log = await run_in_threadpool(read_chat_log, latest_logged.chat_log_s3_key)
-        if log is not None:
+        if log is None:
+            reason = "unreadable"
+        else:
             turns = turns_from_chat_log(log)
             content_available = bool(turns)
+            reason = "ok" if content_available else "not_retained"
     if not content_available:
+        # A request timeline: one entry per request, oldest first, with what the gateway did keep.
         turns = [
-            {"role": "user", "time": _iso(row.timestamp), "text": row.conversation_title or "", "collapsed": False, "model": row.model}
-            for row in reversed(rows)
+            {
+                "role": "request",
+                "time": _iso(row.timestamp),
+                "text": row.conversation_title if index == 0 and row.conversation_title else "",
+                "collapsed": False,
+                "model": row.model,
+                "input_tokens": row.input_tokens,
+                "output_tokens": row.output_tokens,
+                "cost_usd": float(row.cost_usd or 0),
+            }
+            for index, row in enumerate(reversed(rows))
         ]
     return JSONResponse(
-        {"turns": turns, "content_available": content_available, "request_count": len(rows), "latest_request_id": rows[0].request_id},
+        {
+            "turns": turns,
+            "content_available": content_available,
+            "content_reason": reason,
+            "request_count": len(rows),
+            "latest_request_id": rows[0].request_id,
+        },
         headers=NO_CACHE,
     )
 

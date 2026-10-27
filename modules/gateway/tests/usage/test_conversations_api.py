@@ -180,7 +180,9 @@ def test_turns_come_from_the_latest_chat_log_and_fall_back_to_the_request_list(c
     with patch.object(routes, "read_chat_log", return_value=log) as reader:
         body = client.get("/v1/me/conversations/claude_code/sess-1/turns").json()
     reader.assert_called_once_with("logs/req-3.json")
-    assert body["content_available"] is True and body["request_count"] == 3 and body["latest_request_id"] == "req-3"
+    assert (
+        body["content_available"] is True and body["content_reason"] == "ok" and body["request_count"] == 3 and body["latest_request_id"] == "req-3"
+    )
     assert [(t["role"], t["text"], t["collapsed"]) for t in body["turns"]] == [
         ("user", "fix the login bug", False),
         ("assistant", "Looking.", True),
@@ -189,8 +191,17 @@ def test_turns_come_from_the_latest_chat_log_and_fall_back_to_the_request_list(c
     ]
     with patch.object(routes, "read_chat_log", return_value=None):
         fallback = client.get("/v1/me/conversations/codex_cli/thread-9/turns").json()
-    assert fallback["content_available"] is False and fallback["request_count"] == 2
-    assert [t["text"] for t in fallback["turns"]] == ["rank repos by commits", ""]
+    assert fallback["content_available"] is False and fallback["request_count"] == 2 and fallback["content_reason"] == "not_logged"
+    assert [(t["role"], t["text"], t["model"], t["input_tokens"], t["output_tokens"], t["cost_usd"]) for t in fallback["turns"]] == [
+        ("request", "rank repos by commits", "openai.gpt-6-astra", 10, 5, 0.01),
+        ("request", "", "openai.gpt-6-astra", 10, 5, 0.01),
+    ]
+    # the log exists but kept no messages (scrub limit / unmapped passthrough body): say so
+    with patch.object(routes, "read_chat_log", return_value={"request": {"messages": []}, "response": {"content": []}}):
+        retained = client.get("/v1/me/conversations/claude_code/sess-1/turns").json()
+    assert retained["content_available"] is False and retained["content_reason"] == "not_retained" and retained["request_count"] == 3
+    with patch.object(routes, "read_chat_log", return_value=None):
+        assert client.get("/v1/me/conversations/claude_code/sess-1/turns").json()["content_reason"] == "unreadable"
 
 
 def test_other_users_conversations_and_unknown_harnesses_are_not_found(client):
