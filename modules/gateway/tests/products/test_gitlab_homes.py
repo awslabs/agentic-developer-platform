@@ -2,6 +2,7 @@
 
 import json
 from urllib.parse import parse_qs, unquote, urlsplit
+from uuid import uuid4
 
 import httpx
 import jwt
@@ -68,6 +69,10 @@ class GitlabFixture:
             if "provider" in body:
                 result[body["provider"]] = body["extern_uid"]
         elif path == "groups" and method == "POST":
+            if body.get("parent_id") is not None and any(
+                group["name"] == body["name"] and group.get("parent_id") == body["parent_id"] for group in self.groups.values()
+            ):
+                return httpx.Response(400, json={"message": "Group name has already been taken"})
             gid = len(self.groups) + 20
             parent = self.groups.get(body.get("parent_id"))
             full = f"{parent['full_path']}/{body['path']}" if parent else body["path"]
@@ -171,6 +176,28 @@ async def test_removal_denies_new_launch_and_revokes_native_access(home_setup, t
     assert fixture.acl[home.group_id] == {1: 50}
     # Removing one Product membership doesn't block the shared GitLab account.
     assert fixture.users[10]["state"] == "active"
+
+
+async def test_duplicate_product_names_have_distinct_gitlab_homes(home_setup, db_session):
+    product, fixture, admin = home_setup
+    second = Product(
+        tenant_id=product.tenant_id,
+        id=str(uuid4()),
+        name=product.name,
+        purpose=product.purpose,
+        intended_users=product.intended_users,
+        owner_user_id=product.owner_user_id,
+        created_by=product.created_by,
+        team_id=product.team_id,
+        starting_point=product.starting_point,
+    )
+    db_session.add(second)
+    await db_session.flush()
+    first_home = await reconcile_product(db_session, admin, product, URL)
+    second_home = await reconcile_product(db_session, admin, second, URL)
+    assert first_home.group_id != second_home.group_id
+    assert fixture.groups[first_home.group_id]["name"] != fixture.groups[second_home.group_id]["name"]
+    assert first_home.full_path != second_home.full_path
 
 
 async def test_team_role_downgrade_and_archive_revoke_access(home_setup, db_session, source_member):

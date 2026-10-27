@@ -37,7 +37,11 @@ async def reconcile_product(db, admin, product, url):
     # Parent memberships inherit into every Product; only the service owns it.
     await admin.memberships("groups", parent["id"], {})
     await admin.effective_memberships("groups", parent["id"], {})
-    group = await admin.group(f"product-{product.id}", product.name, f"ADP product {product.id}", parent_id=(parent["id"], parent["full_path"]))
+    # GitLab requires sibling display names to be unique; ADP Product names are
+    # not unique. Keep the immutable identifier in both name and path.
+    group = await admin.group(
+        f"product-{product.id}", f"{product.name} ({product.id})", f"ADP product {product.id}", parent_id=(parent["id"], parent["full_path"])
+    )
     if home.group_id is not None and home.group_id != group["id"]:
         raise ProvisioningError("group_identity_changed")
     home.group_id, home.full_path = group["id"], group["full_path"]
