@@ -188,6 +188,61 @@ def test_existing_idp_authority_requires_the_same_enabled_login(monkeypatch, ena
     assert current_cognito_admin("login-sub", "login-name") is expected
 
 
+@pytest.mark.parametrize(
+    "enabled,subject,role,expected",
+    [
+        (True, "login-sub", "platform_admin", True),
+        (False, "login-sub", "platform_admin", False),
+        (True, "other-sub", "platform_admin", False),
+        (True, "login-sub", "member", False),
+    ],
+)
+def test_federated_subject_without_username_retains_live_authority_checks(monkeypatch, enabled, subject, role, expected):
+    class UserNotFoundError(Exception):
+        pass
+
+    client = Mock()
+    client.exceptions.UserNotFoundException = UserNotFoundError
+    client.admin_get_user.side_effect = [
+        UserNotFoundError(),
+        {
+            "Username": "github_12345",
+            "Enabled": enabled,
+            "UserAttributes": [{"Name": "sub", "Value": subject}, {"Name": "custom:role", "Value": role}],
+        },
+    ]
+    client.list_users.return_value = {"Users": [{"Username": "github_12345"}]}
+    client.admin_list_groups_for_user.return_value = {"Groups": []}
+    monkeypatch.setattr("src.admin.platform_authority.get_settings", lambda: SimpleNamespace(cognito_user_pool_id="pool", aws_region="us-east-1"))
+    monkeypatch.setattr("src.admin.platform_authority.boto3.client", lambda *a, **kw: client)
+
+    assert current_cognito_admin("login-sub") is expected
+    client.list_users.assert_called_once_with(UserPoolId="pool", Filter='sub = "login-sub"', Limit=1)
+    assert client.admin_get_user.call_args_list[-1].kwargs == {"UserPoolId": "pool", "Username": "github_12345"}
+
+
+@pytest.mark.parametrize("failure", ["missing", "deleted_during_lookup", "lookup_unavailable", "explicit_username"])
+def test_missing_federated_login_cannot_gain_authority(monkeypatch, failure):
+    class UserNotFoundError(Exception):
+        pass
+
+    client = Mock()
+    client.exceptions.UserNotFoundException = UserNotFoundError
+    client.admin_get_user.side_effect = UserNotFoundError()
+    client.list_users.return_value = {"Users": [] if failure == "missing" else [{"Username": "github_12345"}]}
+    monkeypatch.setattr("src.admin.platform_authority.get_settings", lambda: SimpleNamespace(cognito_user_pool_id="pool", aws_region="us-east-1"))
+    monkeypatch.setattr("src.admin.platform_authority.boto3.client", lambda *a, **kw: client)
+    if failure == "lookup_unavailable":
+        client.list_users.side_effect = OSError("Cognito unavailable")
+        with pytest.raises(OSError):
+            current_cognito_admin("login-sub")
+    else:
+        assert not current_cognito_admin("login-sub", "explicit-name" if failure == "explicit_username" else "")
+    if failure == "explicit_username":
+        client.list_users.assert_not_called()
+    client.admin_list_groups_for_user.assert_not_called()
+
+
 def test_global_demotion_clears_privileged_groups_for_refreshed_tokens(monkeypatch):
     from src.admin.cognito_claims import sync_cognito_role_claims
 

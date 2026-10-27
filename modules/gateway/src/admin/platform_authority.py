@@ -35,7 +35,22 @@ def current_cognito_admin(subject: str, username: str = "") -> bool:
     try:
         user = client.admin_get_user(UserPoolId=settings.cognito_user_pool_id, Username=username or subject)
     except client.exceptions.UserNotFoundException:
-        return False
+        if username:
+            return False
+        # Federated logins cannot always be addressed by sub in AdminGetUser.
+        # Stored actors have a proven login subject but may have no username
+        # hint (GitHub onboarding does not persist one). Resolve it through the
+        # existing exact-sub lookup, then retain the fresh subject/enabled/role
+        # checks below. Never infer privileges from a stored display role.
+        from .cognito_claims import resolve_username_by_sub
+
+        resolved = resolve_username_by_sub(client, settings.cognito_user_pool_id, subject)
+        if not resolved:
+            return False
+        try:
+            user = client.admin_get_user(UserPoolId=settings.cognito_user_pool_id, Username=resolved)
+        except client.exceptions.UserNotFoundException:
+            return False
     attrs = {item["Name"]: item["Value"] for item in user.get("UserAttributes", [])}
     if attrs.get("sub") != subject or not user.get("Enabled", False):
         return False
