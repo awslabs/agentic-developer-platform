@@ -804,15 +804,17 @@ async def test_bound_repair_preserves_source_definition_and_scope(session, monke
 
 @pytest.mark.parametrize("context_transport", ["github", "s3"])
 @pytest.mark.parametrize(
-    ("repaired_push", "bound_release", "product_selected", "proof_selected", "maintained_gateway"),
+    ("repaired_push", "bound_release", "product_selected", "proof_selected", "maintained_gateway", "foundation_identity"),
     [
-        (False, False, False, False, False),
-        (True, False, False, False, False),
-        (False, True, False, False, False),
-        (False, True, True, False, False),
-        (False, True, "browser", False, False),
-        (False, True, False, True, False),
-        (False, True, False, False, True),
+        (False, False, False, False, False, None),
+        (True, False, False, False, False, None),
+        (False, True, False, False, False, None),
+        (False, True, True, False, False, None),
+        (False, True, "browser", False, False, None),
+        (False, True, False, True, False, None),
+        (False, True, False, False, True, None),
+        (False, True, True, False, False, ("atlassian-adapters-8445-parallel", "w09-release")),
+        (False, True, True, False, False, ("billing-service", "release-v2")),
     ],
 )
 async def test_no_pr_runtime_producer_reaches_evidence_conclusion(
@@ -825,6 +827,7 @@ async def test_no_pr_runtime_producer_reaches_evidence_conclusion(
     proof_selected,
     maintained_gateway,
     context_transport,
+    foundation_identity,
 ):
     import hashlib
     from dataclasses import asdict, is_dataclass
@@ -1151,8 +1154,7 @@ async def test_no_pr_runtime_producer_reaches_evidence_conclusion(
 
         context.inputs["release_group"] = "atlassian-foundation"
         stage_flow = await session.get(OrchestrationFlow, node.flow_id)
-        stage_flow.slug = "atlassian-adapters-8445-parallel"
-        node.wave_ref = "w03b-foundation-release"
+        stage_flow.slug, node.wave_ref = foundation_identity or ("atlassian-adapters-8445-parallel", "w03b-foundation-release")
         entry = dataclass_replace(
             entry,
             release_group="atlassian-foundation",

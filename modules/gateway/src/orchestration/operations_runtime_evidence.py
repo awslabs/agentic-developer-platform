@@ -438,40 +438,39 @@ async def _verify_operations_runtime(
                 ),
                 "operations_shared_release_lease_missing",
             )
-            if flow.slug == "atlassian-adapters-8445-parallel" and current_node.wave_ref == "w03b-foundation-release":
-                native = (
-                    await session.scalars(
-                        select(OrchestrationAction)
-                        .where(
-                            OrchestrationAction.org_id == identity.org_id,
-                            OrchestrationAction.execution_id == row.id,
-                            OrchestrationAction.kind == "operations_native_release_dispatch",
-                            OrchestrationAction.detail["correlation"].as_string() == invocation,
-                        )
-                        .limit(2)
+            native = (
+                await session.scalars(
+                    select(OrchestrationAction)
+                    .where(
+                        OrchestrationAction.org_id == identity.org_id,
+                        OrchestrationAction.execution_id == row.id,
+                        OrchestrationAction.kind == "operations_native_release_dispatch",
+                        OrchestrationAction.detail["correlation"].as_string() == invocation,
                     )
-                ).all()
-                require(len(native) == 1, "operations_shared_release_run_unpinned")
-                saved = native[0].detail or {}
-                release = saved.get("shared_release") or {}
-                require(
-                    raw_run.get("event") == "workflow_dispatch"
-                    and native[0].status in {"prepared", "succeeded", "unknown"}
-                    and saved.get("dispatch_started") is True
-                    and saved.get("correlation") == invocation
-                    and saved.get("repo") == binding.repo
-                    and saved.get("provider_repository_id") == binding.provider_repository_id
-                    and saved.get("workflow") == approved_entry.workflow.path.removeprefix(".github/workflows/")
-                    and saved.get("source_revision") == pins["source_revision"]
-                    and saved.get("dispatch_revision") == raw_run.get("head_sha")
-                    and saved.get("release_job") == {"run_id": str(raw_run["id"]), "run_attempt": "1"}
-                    and release.get("owner") == owner
-                    and release.get("target_key") == shared_target.canonical_key
-                    and release.get("manifest_entry_id") == approved_entry.entry_id
-                    and release.get("generation") == identity.claim_generation
-                    and release.get("environment") == run.context.inputs["environment"],
-                    "operations_shared_release_run_unpinned",
+                    .limit(2)
                 )
+            ).all()
+            require(len(native) == 1, "operations_shared_release_run_unpinned")
+            saved = native[0].detail or {}
+            release = saved.get("shared_release") or {}
+            require(
+                raw_run.get("event") == "workflow_dispatch"
+                and native[0].status in {"prepared", "succeeded", "unknown"}
+                and saved.get("dispatch_started") is True
+                and saved.get("correlation") == invocation
+                and saved.get("repo") == binding.repo
+                and saved.get("provider_repository_id") == binding.provider_repository_id
+                and saved.get("workflow") == approved_entry.workflow.path.removeprefix(".github/workflows/")
+                and saved.get("source_revision") == pins["source_revision"]
+                and saved.get("dispatch_revision") == raw_run.get("head_sha")
+                and saved.get("release_job") == {"run_id": str(raw_run["id"]), "run_attempt": "1"}
+                and release.get("owner") == owner
+                and release.get("target_key") == shared_target.canonical_key
+                and release.get("manifest_entry_id") == approved_entry.entry_id
+                and release.get("generation") == identity.claim_generation
+                and release.get("environment") == run.context.inputs["environment"],
+                "operations_shared_release_run_unpinned",
+            )
         workflow_key = f"operations-workflow:{raw_run['id']}:{raw_run['run_attempt']}"
         receipt_key = f"operations-runtime:{raw_run['id']}:{raw_run['run_attempt']}"
         receipt = DeploymentReceipt(

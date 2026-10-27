@@ -273,7 +273,7 @@ class OperationsContinuationHandler:
             and latest.id == pending.id
             and pending.kind == DEPLOY
             and (pending.detail or {}).get("native_retry") is not True
-            and state.node.wave_ref == "w03b-foundation-release"
+            and "mutation_role_arn" in ((state.report.dispatch_metadata.get("orchestration") or {}).get("release_binding") or {})
             and getattr(getattr(state.contract.node, "operational_release_binding", None), "delivery_contract", None) is None
         ):
             from .deployment_manifest import EntryStatus, load_packaged_manifest
@@ -370,42 +370,16 @@ class OperationsContinuationHandler:
                 from .operations_evidence import observed_operations_evidence
 
                 dispatch = {"run_id": state.report.run_id, "attempt": state.node.attempts, "conclusion_authority": "evidence"}
-                evidence, hold = await observed_operations_evidence(session, state.node, dispatch, controller=True)
+                verified = {}
+                evidence, hold = await observed_operations_evidence(session, state.node, dispatch, controller=True, observation=verified)
                 require(evidence is not None, hold or "operations_runtime_evidence_missing")
-                if state.node.wave_ref == "w03b-foundation-release" and state.contract.node.operational_release_binding is not None:
-                    from .environment_leases import LeaseHolder, release_lease
-                    from .environment_leases import ReleaseReason as EnvironmentReleaseReason
+                if verified.get("native_release"):
+                    from .operations_result_settlement import settle_native_release
 
-                    flow = await session.get(OrchestrationFlow, state.node.flow_id)
-                    require(flow is not None and flow.slug == "atlassian-adapters-8445-parallel", "operations_release_handoff_scope_changed")
-                    actions = (
-                        await session.scalars(
-                            select(OrchestrationAction)
-                            .where(
-                                OrchestrationAction.org_id == state.node.org_id,
-                                OrchestrationAction.execution_id == state.row.id,
-                                OrchestrationAction.kind == "operations_native_release_dispatch",
-                                OrchestrationAction.detail["correlation"].as_string() == state.report.run_id,
-                            )
-                            .limit(2)
-                        )
-                    ).all()
-                    require(len(actions) == 1, "operations_release_handoff_action_changed")
-                    release = (actions[0].detail or {}).get("shared_release") or {}
-                    require(
-                        release.get("generation") == current.identity.claim_generation
-                        and isinstance(release.get("target_key"), str)
-                        and release.get("owner"),
-                        "operations_release_handoff_action_changed",
-                    )
-                    handed = await release_lease(
-                        session,
-                        canonical_target_key=release["target_key"],
-                        holder=LeaseHolder(state.node.org_id, release["owner"], current.identity.claim_generation),
-                        reason=EnvironmentReleaseReason.COMPLETED,
-                        terminal_evidence=observation.data["runtime_evidence_id"],
-                    )
-                    require(handed.applied, "operations_release_handoff_changed")
+                    try:
+                        await settle_native_release(session, execution=state.row, run_id=state.report.run_id, verified=verified["native_release"])
+                    except ValueError as exc:
+                        raise CycleBlockedError("operations_release_handoff_changed") from exc
                 move = transition(
                     NodeState(state.node.state), NodeState.PASSED, actor_kind=ActorKind.SERVICE, reason="Verified operations continuation"
                 )

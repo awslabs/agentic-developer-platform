@@ -472,7 +472,8 @@ async def test_native_dispatch_reservation_is_observed_before_continuation(sessi
     assert listing.await_args.args[1].id == native.id
 
 
-async def test_queued_controller_handoff_retries_only_before_reservation(session, retained, monkeypatch):
+@pytest.mark.parametrize("wave_ref", ["w03b-foundation-release", "release-v2"])
+async def test_queued_controller_handoff_retries_only_before_reservation(session, retained, monkeypatch, wave_ref):
     from src.orchestration import deployment_manifest, operations_repair
     from src.orchestration.operations_release_job import NativeReleaseJob
 
@@ -507,8 +508,9 @@ async def test_queued_controller_handoff_retries_only_before_reservation(session
         context = RunnerContext(context.identity, loaded.record, datetime.now(UTC))
     handler = OperationsContinuationHandler(retained.factory, retained.service)
     state = await handler.state(context)
-    state.node.wave_ref = "w03b-foundation-release"
+    state.node.wave_ref = wave_ref
     state.contract.node.operational_release_binding = SimpleNamespace(target="foundation")
+    state.report.dispatch_metadata["orchestration"]["release_binding"] = {"mutation_role_arn": "registered-role"}
     monkeypatch.setattr(handler, "state", AsyncMock(return_value=state))
     monkeypatch.setattr(
         deployment_manifest,
@@ -716,9 +718,10 @@ async def test_pending_retry_cursor_reuses_intent_only_before_reservation(sessio
 
 
 @pytest.mark.parametrize("lease_applied", [False, True])
-async def test_verified_foundation_settlement_frees_lease_before_completion(session, retained, monkeypatch, lease_applied):
-    from src.orchestration import environment_leases as leases
+@pytest.mark.parametrize("flow_slug,wave_ref", [("atlassian-adapters-8445-parallel", "w03b-foundation-release"), ("billing-service", "release-v2")])
+async def test_verified_foundation_settlement_frees_lease_before_completion(session, retained, monkeypatch, lease_applied, flow_slug, wave_ref):
     from src.orchestration import operations_evidence, operations_repair
+    from src.orchestration import operations_result_settlement as leases
 
     _, context = await recover(session, retained)
     await session.commit()
@@ -734,45 +737,56 @@ async def test_verified_foundation_settlement_frees_lease_before_completion(sess
         )
         await db.commit()
     state = await OperationsContinuationHandler(retained.factory, retained.service).state(context, Action.DEPLOY)
-    state.node.wave_ref = "w03b-foundation-release"
+    state.node.wave_ref = wave_ref
     state.contract.node.operational_release_binding = SimpleNamespace(target="foundation")
-    monkeypatch.setattr(operations_evidence, "observed_operations_evidence", AsyncMock(return_value=("verified", "")))
     release = AsyncMock(return_value=SimpleNamespace(applied=lease_applied))
     monkeypatch.setattr(leases, "release_lease", release)
     async with retained.factory() as db:
         flow = await db.get(OrchestrationFlow, state.node.flow_id)
-        flow.slug = "atlassian-adapters-8445-parallel"
-        db.add(
-            OrchestrationAction(
-                org_id=state.node.org_id,
-                execution_id=state.row.id,
-                kind="operations_native_release_dispatch",
-                status="succeeded",
-                attempt=1,
-                operation_key="native-release:verified",
-                detail={
-                    "correlation": state.report.run_id,
-                    "shared_release": {
-                        "owner": "foundation:owner",
-                        "target_key": "physical-target",
-                        "generation": context.identity.claim_generation,
-                    },
+        flow.slug = flow_slug
+        native = OrchestrationAction(
+            org_id=state.node.org_id,
+            execution_id=state.row.id,
+            kind="operations_native_release_dispatch",
+            status="prepared",
+            attempt=1,
+            operation_key="native-release:verified",
+            detail={
+                "correlation": state.report.run_id,
+                "shared_release": {
+                    "owner": "foundation:owner",
+                    "target_key": "physical-target",
+                    "generation": context.identity.claim_generation,
                 },
-            )
+            },
         )
+        db.add(native)
         await db.flush()
+
+        async def verified_evidence(*args, observation, **kwargs):
+            observation["native_release"] = {
+                "action_id": native.id,
+                "operation_key": native.operation_key,
+                "detail": native.detail,
+                "runtime_evidence_id": "operations-runtime:verified",
+            }
+            return "verified", ""
+
+        monkeypatch.setattr(operations_evidence, "observed_operations_evidence", verified_evidence)
         handler = OperationsContinuationHandler(retained.factory, SimpleNamespace(authorize=AsyncMock(return_value=state)))
         observed = OperationsObservation(ObservationKind.READY, stage="settle", data={"runtime_evidence_id": "operations-runtime:verified"})
         decision = handler.decide(context, observed)
         if lease_applied:
             await decision.settlement(db, context)
             assert state.node.state == "passed"
+            assert native.status == "succeeded" and native.receipt_ref == "operations-runtime:verified"
             assert release.await_args.kwargs["terminal_evidence"] == "operations-runtime:verified"
             assert release.await_args.kwargs["holder"].generation == context.identity.claim_generation
         else:
             with pytest.raises(CycleBlockedError, match="operations_release_handoff_changed"):
                 await decision.settlement(db, context)
             assert state.node.state == "running"
+            assert native.status == "prepared"
 
 
 async def test_scheduled_pass_recovers_once(session, retained, monkeypatch):

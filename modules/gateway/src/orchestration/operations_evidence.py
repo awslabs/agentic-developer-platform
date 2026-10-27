@@ -339,22 +339,22 @@ async def observed_operations_evidence(session, node, dispatch, *, expected=None
                 or {item.component for item in receipt.components} != {release["component"]}
             ):
                 continue
-        flow = await session.get(OrchestrationFlow, node.flow_id)
-        if node.wave_ref == "w03b-foundation-release" and getattr(contract.node.operational_release_binding, "delivery_contract", None) is None:
-            if (
-                flow is None
-                or flow.slug != "atlassian-adapters-8445-parallel"
-                or not await foundation_receipt_held(
-                    session,
-                    node=node,
-                    execution=execution,
-                    report=report,
-                    receipt=receipt,
-                    correlated_action=correlated_action,
-                    metadata=metadata,
-                    pins=pins,
-                    native_release=native_release,
-                )
+        # Grouped releases record their mutation authority when the gateway
+        # resolves the accepted binding. Flow and stage names confer no authority.
+        if (
+            "mutation_role_arn" in (metadata.get("release_binding") or {})
+            and getattr(contract.node.operational_release_binding, "delivery_contract", None) is None
+        ):
+            if not await foundation_receipt_held(
+                session,
+                node=node,
+                execution=execution,
+                report=report,
+                receipt=receipt,
+                correlated_action=correlated_action,
+                metadata=metadata,
+                pins=pins,
+                native_release=native_release,
             ):
                 continue
             native_release["runtime_evidence_id"] = str(action.id)
@@ -367,6 +367,8 @@ async def observed_operations_evidence(session, node, dispatch, *, expected=None
         # its completion evidence. Never manufacture a successful worker report.
         if observation is not None:
             observation["evidence_ids"] = sorted(evidence_ids)
+            if native_release:
+                observation["native_release"] = native_release
         return execution.handoff_receipt_ref, ""
     bounded_report = getattr(report, "operations_report_receipt", None)
     if (
