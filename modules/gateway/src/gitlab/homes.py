@@ -2,12 +2,12 @@
 
 import hashlib
 import json
+import os
 from datetime import UTC
 
 from fastapi import HTTPException
 from sqlalchemy import select
 
-from src.features.routes import _is_enabled_strict
 from src.gitlab.home_models import ProductGitlabHome
 from src.products.models import Product
 from src.shared.identity import workspaces
@@ -19,7 +19,7 @@ MAX_SYNC_AGE_SECONDS = 180
 
 
 def enabled():
-    return _is_enabled_strict("FEATURE_GITLAB_ENABLED")
+    return os.environ.get("FEATURE_GITLAB_ENABLED", "").lower() == "true"
 
 
 async def login_identity(db, user):

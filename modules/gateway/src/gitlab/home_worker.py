@@ -9,8 +9,8 @@ import os
 import boto3
 from sqlalchemy import select, text
 
-from src.auth.gitlab_sso import _discover_gitlab_url, _get_environment, _get_region
 from src.gitlab.admin_client import GitlabAdmin, ProvisioningError
+from src.gitlab.config import discover_url, environment, region
 from src.gitlab.home_models import ProductGitlabHome
 from src.gitlab.homes import desired_members, enabled, membership_digest
 from src.products.models import Product
@@ -69,13 +69,13 @@ async def reconcile_product(db, admin, product, url):
 async def reconcile_once(factory=None, admin=None, url=None):
     if not enabled():
         return
-    url = url or await asyncio.to_thread(_discover_gitlab_url)
+    url = url or await asyncio.to_thread(discover_url)
     if not url:
         raise ProvisioningError("instance_not_configured")
     factory = factory or get_session_factory()
     if admin is None:
-        secret_id = os.getenv("ADP_GITLAB_ADMIN_SECRET", f"adp/{_get_environment()}/gitlab-admin-token")
-        response = await asyncio.to_thread(boto3.client("secretsmanager", region_name=_get_region()).get_secret_value, SecretId=secret_id)
+        secret_id = os.getenv("ADP_GITLAB_ADMIN_SECRET", f"adp/{environment()}/gitlab-admin-token")
+        response = await asyncio.to_thread(boto3.client("secretsmanager", region_name=region()).get_secret_value, SecretId=secret_id)
         async with GitlabAdmin(url, response["SecretString"]) as client:
             return await reconcile_once(factory, client, url)
     async with factory() as db:

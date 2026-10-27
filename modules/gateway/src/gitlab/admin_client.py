@@ -5,7 +5,7 @@ from urllib.parse import quote
 
 import httpx
 
-from src.gitlab.service import host
+from src.gitlab.config import host
 
 
 class ProvisioningError(Exception):
