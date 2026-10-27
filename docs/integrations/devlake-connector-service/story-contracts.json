@@ -310,5 +310,7 @@
       ],
       "original_body_sha256": "a30016b9e0771cfeea847c483a07ab2b60341ccd91bc29143da18471b4161d25"
     }
-  ]
+  ],
+  "amendment_record": "review-amendments.md",
+  "original_body_hash_scope": "Historical pre-architecture issue baseline; these hashes are not current amended issue-body hashes."
 }

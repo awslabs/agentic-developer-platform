@@ -1,6 +1,6 @@
 # Story designs and implementation backlog
 
-This is the complete design backlog for the existing 13 stories, not newly filed or dispatched work. The [canonical architecture](architecture.md) governs every design. All current EC/AC/SCN IDs and live completion boundaries remain; proposed selectors are not executed tests. Technical design review is complete for this package, owner approval is pending, and S01 unresolved prerequisites still block affected implementation/live steps.
+This is the complete design backlog for the existing 13 stories, not newly filed or dispatched work. The [canonical architecture](architecture.md) governs every design. All current EC/AC/SCN IDs and live completion boundaries remain; proposed selectors are not executed tests. The requesting owner authorized design merge on 2026-10-27 with the [review amendments](review-amendments.md); S01 unresolved prerequisites still block affected execution.
 
 ## Dependency and handoff index
 
@@ -23,10 +23,10 @@ This is the complete design backlog for the existing 13 stories, not newly filed
 ## Ordered implementation checkpoints
 
 1. S01 resolves owners/registered scope, provider/policy/field maps and reproducible evaluation bounds. S09 source build and S12 controlled authority implementation can then proceed independently.
-2. S02 accepts cell routing/DB/TLS/IAM with a bounded real harness. This does not wait for S10 provider integration. S10 then reuses extracted provider code; S11 proves saved Profile UI/API/CLI without Insights.
-3. S03 uses explicit collection grants and normalized source oracles. S04 integrates the shared #8374/#8375 sink; those owners retain their functional/flow gates. #8373 remains required for historical catalog provenance, not a replacement by today’s head.
+2. S09 first qualifies its artifact finalizer/ledger before publication. S02 extends the same finalizer for runtime resources before provisioning, applies the schema manifest and accepts cell routing/DB/TLS/IAM with a bounded real harness. This does not wait for S10 provider integration. S10 then reuses extracted provider code; S11 proves saved Profile UI/API/CLI without Insights.
+3. S03 uses explicit grants, DML-only workers, fenced generations and durable immutable seals; normalized source oracles verify the handoff. S04 integrates the shared #8374/#8375 sink; those owners retain their functional/flow gates. #8373 remains required for historical catalog provenance, not a replacement by today’s head.
 4. S05 exact chain and S13 controlled admitted-fixture reader run independently after S04. S06 real work/cost publication consumes S13. No edge from S13 acceptance back to S06 is introduced.
-5. S07 exercises the complete live chain and 48-hour soak; S08 reviews three separate reuse decisions and independently verifies owned cleanup. None is accepted by a design-only PR.
+5. S07 exercises the complete live chain and 48-hour soak; S08 reviews three separate reuse decisions and independently verifies owned cleanup. None is accepted by a design-only PR. Independently, terminal failure/abort/expiry at any resource-owning stage triggers finalization without waiting for S07/S08; original failed/not-run outcomes remain.
 
 ## Shared ownership and dependency qualification
 
@@ -36,4 +36,4 @@ The architecture owner must reconcile #7295’s older store/gateway wording and 
 
 ## Completion evidence ledger
 
-Each story contributes its unchanged AC/SCN table plus architecture-specific negatives. S01 owns the final matrix of `EC -> child AC -> scenario -> run/attempt -> requirement/source/code/image/policy revision -> independent evidence -> cleanup -> acceptance decision`. Required blocked/not-run rows remain incomplete. Public reports contain sanitized references only.
+Each story retains stable AC/SCN IDs and original obligations; seven tables now include the explicit review-amendment negatives. Historical baseline hashes remain in story-contracts.json. S01 owns the final matrix of `EC -> child AC -> scenario -> run/attempt -> requirement/source/code/image/policy revision -> independent evidence -> cleanup -> acceptance decision`. Required blocked/not-run rows remain incomplete. Public reports contain sanitized references only.

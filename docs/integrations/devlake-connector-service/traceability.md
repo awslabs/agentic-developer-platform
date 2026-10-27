@@ -1,6 +1,6 @@
 # Requirement and acceptance traceability
 
-The [architecture](architecture.md) is the proposed baseline. Each row names the existing story and independent acceptance evidence, not a completed test. Original AC and SCN tables are preserved in each linked design and in amended issues. No live EC is accepted by this documentation PR.
+The [architecture](architecture.md) is the design baseline authorized for merge. Each row names the existing story and required independent evidence. Stable EC/AC/SCN IDs remain; [review amendments](review-amendments.md) strengthen seven story tables before implementation. No live EC is accepted by this documentation PR.
 
 | Epic requirement | Architecture mechanism | Existing story / exact ACs | Required independent evidence |
 |---|---|---|---|
@@ -32,3 +32,11 @@ The [architecture](architecture.md) is the proposed baseline. Each row names the
 | Revocation versus retention/offboarding | §9 copy inventory and owned cleanup | S04/S07/S08 | Raw/domain/object versions/manifests/export/spill/backups explicitly covered. |
 | Every story and complete repository/build audit | all 13 story documents; audit inventories | This design assignment | All tracked artifacts and conservative entry candidates enumerated now, not deferred to implementation. |
 | Existing Insights ownership and drift | §10 and audit ownership matrix | #7295/#8239 owners; S01 coordinates | Reconciliation proposed; original gates/spend/deferrals preserved, owner acceptance pending. |
+
+## Independent review corrections
+
+| Finding | Canonical mechanism | Existing criteria strengthened | Independent proof |
+|---|---|---|---|
+| R1: mutable workspace cannot preserve completed input | §5.1 sealed items/manifest, transaction generation guards; §6 pinned export job | S03 AC-01/03, S04 AC-01/03; S07 AC-02 | Native B1 bytes/links survive B2 edits/deletes and crashes before/after seal, between pages and around acknowledgement; stale writers denied. |
+| R2: worker AutoMigrate violates migration-only roles | §5.2 migrator manifest/receipt and read-only runtime checks; §8 pinned patches | S02 AC-01/02, S03 AC-01, S09 AC-01, S07 AC-03 | First/new-scope DML succeeds after migration; missing/incompatible schema causes migration_required with no provider/mutation effects; worker CREATE/ALTER/DROP denied. |
+| R3: success-only cleanup leaves failed pilots | §9 scheduled/manual finalizer, protected ledger and independently reachable compensation | S01 AC-01, S02 AC-01/03, S07 AC-02, S08 AC-03, S09 AC-02/03 | Bootstrap artifact and runtime cleanup qualified before their resource creation; partial install/pre-S07 failure/abort/expiry and interrupted cleanup preserve shared state/holds and failed/not-run outcomes. |

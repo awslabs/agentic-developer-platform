@@ -150,5 +150,24 @@
       8272
     ]
   },
-  "external_leaf_boundary": "Referenced prerequisites outside the reviewed POC/shared-capability graph remain owner handoffs, not whole-epic completion. Native edges above are preserved separately from issue-body capability dependencies."
+  "external_leaf_boundary": "Referenced prerequisites outside the reviewed POC/shared-capability graph remain owner handoffs, not whole-epic completion. Native edges above are preserved separately from issue-body capability dependencies.",
+  "compensation_contract": {
+    "kind": "design contract only; not a registered flow or new native dependency",
+    "bootstrap_owner": 8901,
+    "runtime_owner": 8889,
+    "decision_and_receipt_consumer": 8895,
+    "triggers": [
+      "terminal_failure",
+      "retries_exhausted",
+      "operator_abort",
+      "expiry",
+      "reuse_rejected",
+      "normal_completion"
+    ],
+    "entrypoint": ".github/workflows/insights-poc-finalize.yml",
+    "logic": "modules/insights/poc/devlake/finalize",
+    "admission": "S09 qualifies artifact handlers before publication; S02 qualifies runtime handlers before provisioning; protected authority/ledger required",
+    "success_dependency": null,
+    "preserves": "Native success graph and original failed/not-run outcomes; S08 adoption review still requires S07"
+  }
 }
