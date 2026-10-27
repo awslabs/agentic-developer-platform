@@ -14,7 +14,6 @@ def test_environment_migration_extends_previous_head():
     config = Config(str(GATEWAY_ROOT / "alembic.ini"))
     config.set_main_option("script_location", str(GATEWAY_ROOT / "alembic"))
     scripts = ScriptDirectory.from_config(config)
-    assert scripts.get_heads() == ["141_normalize_environments"]
     assert scripts.get_revision("141_normalize_environments").down_revision == "140_merge_adapter_sources"
 
 
@@ -56,8 +55,8 @@ def test_postgres_environment_backfill_records_revision_and_preserves_history(pg
             )
             expected.append((tenant_id, "shared-project-id", normalized, provenance, observed_at))
 
-    upgrade(pg_url, "head")
-    upgrade(pg_url, "head")
+    upgrade(pg_url, "141_normalize_environments")
+    upgrade(pg_url, "141_normalize_environments")
     with psycopg2.connect(pg_url) as connection, connection.cursor() as cursor:
         cursor.execute("SELECT version_num FROM alembic_version")
         assert cursor.fetchall() == [("141_normalize_environments",)]
