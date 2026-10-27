@@ -266,9 +266,9 @@ class BootstrapGrantBackend:
                 policies = []
             from .grant_plan import ADMIN_POLICY
 
-            self.registrar_removed = not any(
-                p.get("policyArn") == ADMIN_POLICY for p in policies
-            )
+            if not any(p.get("policyArn") == ADMIN_POLICY for p in policies):
+                # Monotonic even when independent grant reads overlap.
+                self.registrar_removed = True
         return (
             self.eks
             if spec["kind"].startswith("eks-")
@@ -433,11 +433,14 @@ class BootstrapGrantBackend:
             self.registrar_removed = True
 
     def verify_worker_binding(self):
+        from concurrent.futures import ThreadPoolExecutor
+
         self.clients.verify()
+        # SQL and the reservation fence stay on the bootstrap thread. Only
+        # independent provider reads use the bounded pool, never journal writes.
         plan, progress = self.journal.read_locked()
-        for spec in plan["grants"]:
-            if spec.get("lifetime") == "resource":
-                continue
+
+        def check(spec):
             observed = self.observe(spec)
             if observed != progress.get(spec["key"], {}).get("identity"):
                 raise BootstrapRefused(
@@ -462,6 +465,18 @@ class BootstrapGrantBackend:
                     raise BootstrapRefused(
                         "bootstrap EKS entry has unplanned additive policy authority"
                     )
+
+        with ThreadPoolExecutor(max_workers=4) as executor:
+            reads = [
+                executor.submit(check, spec)
+                for spec in plan["grants"]
+                if spec.get("lifetime") != "resource"
+            ]
+            for read in reads:
+                read.result()
+        # All reads have joined, including on failure. No check result survives
+        # this call, and the original operation must still authorize the caller.
+        self.clients.verify()
 
     def verify_worker_permissions(self):
         self.verify_worker_binding()

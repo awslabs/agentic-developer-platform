@@ -172,11 +172,31 @@ QUALIFIED_SOURCES["sha256:5d2a7e122882b6590fce923bda9134ab1343271d5fe556e82e35cb
 }
 
 
+# Offline inspection of this exact stopped image matched all eighteen files at
+# the recorded revision. Acquisition and revocation barriers are unchanged;
+# only bracketed actor reads changed. Pin the dormant retirement-fence compiler
+# as well: managed workspaces acquire those eight cleanup grants before active.
+QUALIFIED_SOURCES["sha256:77695ebc2e5d141181908fa44020b88b0bdb6e1ff44f64cc0b23f1ee00fe6890"] = {
+    "revision": "8f2f83756571f22b0480288781eb8e363360dcb2",
+    "registrar_prefix": True,
+    "namespace_prefix": True,
+    "acquisition_prefix": True,
+    "cleanup_acquisition_prefix": True,
+    "hashes": {
+        **QUALIFIED_SOURCES["sha256:5d2a7e122882b6590fce923bda9134ab1343271d5fe556e82e35cb56f5ad21ca"]["hashes"],
+        "workspace_provisioning/bootstrap_runtime.py": "5ffc0e77516dedcc847955898dbc6221f76086ede84c2dea44754b443ad5e307",
+        "workspace_provisioning/credentials.py": "dd518ccd6e714edfa9d573d7afa2a98a703908514c5a41232d902b4366703c0b",
+        "workspace_bootstrap/superplane_bootstrap/authority_backend.py": "3267991940313960c37c90a2353460d2afcb1ccd8168ef635c360eaa012a5871",
+        "workspace_bootstrap/superplane_bootstrap/retirement_fence.py": "abc31fcfa709ca346e3929792a95586b7b2365e9dc2a7ad512ac68a2c5bb6a68",
+    },
+}
+
+
 def qualified_source(image):
     return QUALIFIED_SOURCES.get(image.rsplit("@", 1)[-1])
 
 
-def validate_attempt_extension(extension, subject=None, attempts=None, ceiling=None):
+def validate_attempt_extension(extension, subject=None, attempts=None, ceiling=None, *, acquisition=False):
     """An explicit bounded authorization for an exhausted retained bootstrap."""
     if (
         not isinstance(extension, dict)
@@ -186,9 +206,13 @@ def validate_attempt_extension(extension, subject=None, attempts=None, ceiling=N
         or not isinstance(extension["authorization"], str)
         or not 1 <= len(extension["authorization"].strip()) <= 2048
         or any(type(extension[k]) is not int for k in ("previous_limit", "recorded_attempts", "additional_attempts"))
-        or not 1 <= extension["additional_attempts"] <= 5
+        or not 1 <= extension["additional_attempts"] <= (10 if acquisition else 5)
         or not 1 <= extension["recorded_attempts"] == extension["previous_limit"]
-        or extension["previous_limit"] + extension["additional_attempts"] > 10
+        or (
+            (extension["previous_limit"], extension["recorded_attempts"]) != (10, 10)
+            if acquisition
+            else extension["previous_limit"] + extension["additional_attempts"] > 10
+        )
         or subject is not None
         and extension["authorized_by"] != subject
         or attempts is not None

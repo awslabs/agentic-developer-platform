@@ -109,7 +109,26 @@ def collect_revoked(
         else schema.KIND,
         revoked_bootstrap=before["revoked_bootstrap"],
     )
+    if "attempt_extension" in descriptor:
+        require(acquisition)
+        boundary = acquisition_contract().extension_boundary(evidence)
+        acquisition_contract().validate_source_prefix(
+            source_contract().qualified_source(evidence["source_image"]), boundary
+        )
+        source_contract().validate_attempt_extension(
+            descriptor["attempt_extension"],
+            subject=enrollment["authority"]["subject"],
+            attempts=expiry["attempts"],
+            ceiling=expiry["max_attempts"],
+            acquisition=True,
+        )
+        evidence["attempt_extension"] = descriptor["attempt_extension"]
     schema.validate_revoked(evidence)
+    if acquisition:
+        source = source_contract().qualified_source(evidence["source_image"])
+        for identity in evidence["revoked_bootstrap"]["journals"]:
+            if "acquisition_prefix" in identity:
+                acquisition_contract().validate_source_prefix(source, identity)
     rows = before["journals"]
     require(
         {r["generation"] for r in rows}
@@ -164,6 +183,10 @@ def qualify_cleanup(
             is True
         )
     identity = schema.journal_identity(row, complete=False)
+    if acquisition:
+        schema.validate_source_prefix(
+            source_contract().qualified_source(evidence["source_image"]), identity
+        )
     require(
         all(
             identity[k] == descriptor[k]

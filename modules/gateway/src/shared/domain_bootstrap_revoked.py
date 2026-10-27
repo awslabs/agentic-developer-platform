@@ -119,11 +119,12 @@ def retained_identity(row):
 
 def validate_revoked(value):
     require(value.get("evidence_kind") in KINDS)
-    require(not {"denied_grant", "retained_revocation", "denial_source_hashes", "attempt_extension"}.intersection(value))
+    require(not {"denied_grant", "retained_revocation", "denial_source_hashes"}.intersection(value))
+    require("attempt_extension" not in value or value["evidence_kind"] == ACQUISITION_KIND)
     revoked = value.get("revoked_bootstrap", {})
     require(set(revoked) == {"journals", "current_generation", "predecessor"})
     journals = revoked["journals"]
-    require(isinstance(journals, list) and 1 <= len(journals) <= 10)
+    require(isinstance(journals, list) and 1 <= len(journals) <= 20)
     generations = [j.get("generation") for j in journals]
     require(generations == sorted(set(generations)))
     require(revoked["current_generation"] is None or revoked["current_generation"] in generations)

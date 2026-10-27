@@ -7,6 +7,49 @@ It is limited to the independently qualified worker sources and images in
 `modules/gateway/src/shared/domain_bootstrap_boundary.py`. Additional images require
 independent source review and qualification; missing files are not a start proof.
 
+When the full historical installer receipt is unavailable, the owner may supply
+the genuine sanitized verified statement through the collector's separate archived
+history path. This is not a reconstructed full receipt. Pass the current locked
+`installer` and `historical_archives` to `installation.bootstrap_recovery.collect`
+(or through the revoked/acquisition collector's source options). Keep `original`
+equal to the archived verified statement, without adding environment fields.
+
+`historical_archives` contains exactly `verified_statement` and
+`recovery_preparation`. Each reference contains `key`, `version_id`,
+`archive_sha256`, `member`, and `member_sha256`. The maintained reader retrieves
+the exact S3 versions only from the selected account's protected
+`domain-evidence/{environment}/superplane/` prefix, verifies archive and member
+bytes, and bounds archive expansion. It never extracts archive paths to disk.
+An optional `archive_read_session` may supply only those versioned S3 reads when
+the installation role lacks archive access. Its current same-account STS identity
+is retained with the archive provenance. It cannot replace the installer session
+for authority, enrollment, cluster, lock or recovery checks; no new IAM grant is
+required. Both identities and the resulting context are rechecked across collection.
+The verified statement must say `installed-and-verified`; the independent
+preparation receipt must say `recovery-credentials-prepared`, and both must carry
+the same installation ID as the current deterministic owner and enrollment.
+
+The preparation environment must match the independently current account, region,
+environment, cluster, namespace, domain organization and ADP organization. Current
+operator identity, EKS endpoint/CA, native installation lock and owned
+Namespace/API/ScaledJob identities/configuration are checked before and after
+collection. Any drift or lost lock refuses. The private owner receipt records the
+historical archive/member provenance separately from current observations and
+explicitly states that the full original receipt was not recovered. All ordinary
+enrollment, source/pod, expiry, journal, cleanup and human-authorization checks
+remain required; the Gateway proof schema is unchanged. The existing full-original
+receipt path remains available without this optional context.
+
+Only this verified archived-history context permits a stopped source acquired
+within the preceding 30 days. Ordinary planning and full-original collection retain
+their 24-hour window. The original acquisition time is unchanged. The owner checks
+that the exact audit log group predates the queried window and its current retention
+covers that window, then reads from five minutes before acquisition through the
+actual current time. Exact creation and terminal pod provenance, the event bound,
+and refusal of exec, attach or ephemeral-container access remain mandatory. Retention
+metadata alone proves no absence. Current context/enrollment are rechecked afterward;
+published owner evidence still expires within one hour.
+
 Keep API dispatch and KEDA paused only after useful execution stops. Under the
 maintained Installer lock, `installation.bootstrap_recovery.collect` verifies the
 owner identity, enrolled provider, original installation, original Kubernetes pod
@@ -209,12 +252,62 @@ to each immutable access-entry ARN. A lost acknowledgement requires a positive
 observation of the exact grant or its absence. Any changed identity, uncertainty,
 new progress or resolver change retains the claim and fails recovery.
 
+Managed workspaces can reach all 25 grants before the authority becomes active:
+the original 17 grants, the dormant retirement policy and binding, and six cleanup
+RBAC objects. Qualification verifies that exact order, the original allocation,
+generation, namespace and policy identities. Unknown grants, an activated fence,
+component progress or a changed object refuse this boundary. Native revocation
+handles these pinned admission objects through the same UID and resource-version
+preconditions as RBAC; it does not remove the retained namespace. The exact
+stopped image must also qualify the retirement-fence compiler.
+
 Native revocation preserves the namespace and every journal. Once the matching
 claim is released, `collect_revoked(..., acquisition=True)` independently verifies
 actor absence and publishes fresh owner evidence. Gateway reconstructs the full
 protected journal set and original apply artifact; Harness verifies the consumed
 predecessor again. The ordinary recovery decision and next existing attempt are
 still required. Neither the attempt ceiling nor infrastructure history changes.
+
+### Bounded extension after complete acquisition cleanup
+
+A complete, positively revoked 25-grant acquisition has one separate bounded
+continuation: an exhausted operation at exactly ten of ten may receive one
+additional allowance of one to ten attempts, with a resulting ceiling at most
+twenty. The owner supplies `attempt_extension` with the existing five fields,
+`previous_limit=10`, `recorded_attempts=10`, the explicitly authorized
+`additional_attempts`, and the actual original human's authorization. Inspection,
+a retry request or this documented capability does not supply that authorization.
+
+The current generation must be present, fully revoked, and retain the original
+namespace identity and complete grant prefix. The source qualification must cover
+the retirement-fence compiler. The initial exhausted-ten proof can contain at
+most ten historical journals. A partial prefix, predecessor-only boundary,
+missing cleanup proof, changed live counts, blank or different human authorization,
+or any further extension from a raised ceiling refuses. Owner collection checks the protected snapshot
+and expiry before and after qualification and proves the disposable cleanup
+principal absent. Gateway repeats the boundary, requester and live-lease checks;
+Harness repeats the exhausted-ten and bounded-addition checks under the
+operation/lease locks. Even an exhausted ceiling between eleven and twenty
+cannot receive another allowance through this exception.
+
+The ordinary fresh recovery decision is still required. Its immutable receipt
+retains the same paid admission, completed apply artifact, budget, ten consumed
+attempts, and every prior receipt. Recovery advances the fence and records one
+extension audit; replay returns the same receipt and cannot add capacity. The next
+ordinary lease consumes attempt eleven. Later recoveries inherit the recorded
+ceiling and still require fresh source, cleanup and expiry evidence and the
+ordinary recovery decision; they do not extend the allowance again. No provider
+credential, expired owner proof or old human decision is reused. No other recovery
+scope gains this exception.
+
+The journal readers retain up to twenty distinct generations so later attempts
+can preserve their complete history. This larger history bound grants no attempt
+capacity; the locked lease ceiling and original authorization still govern it.
+
+Deploy compatible Gateway, API, Harness and worker readers together before
+recording this evidence. Keep compatible readers while the receipt remains in
+active operation history; older readers reject the extended acquisition proof.
+This requires no schema migration or Terraform replay.
 
 For owner Kubernetes access, the separately planned
 `infra/bootstrap-acquisition-cleanup` root creates a disposable role and an EKS

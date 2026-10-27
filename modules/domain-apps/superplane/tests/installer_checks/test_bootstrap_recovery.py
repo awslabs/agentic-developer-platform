@@ -13,6 +13,7 @@ from .test_provider_authority import setup as setup
 
 
 @pytest.mark.parametrize("source_number", [0, 1])
+@pytest.mark.parametrize("history_mode", [False, "stable", "drift", "refused"])
 @pytest.mark.parametrize(
     "fault",
     [
@@ -27,7 +28,7 @@ from .test_provider_authority import setup as setup
     ],
 )
 def test_bootstrap_source_collector_requires_exact_provenance_without_writes(
-    setup, monkeypatch, fault, source_number
+    setup, monkeypatch, fault, source_number, history_mode
 ):
     setup.run(check_only=False)
     before = setup.state.writes
@@ -138,14 +139,47 @@ def test_bootstrap_source_collector_requires_exact_provenance_without_writes(
     elif fault == "owner":
         setup.state.selected_role_id = "another-role"
     monkeypatch.setattr(owner, "installed_config", lambda *args: setup.config)
-    monkeypatch.setattr(
-        owner,
-        "source_pod",
-        lambda *args, **kwargs: (
+    source_calls = []
+
+    def read_source(*args, **kwargs):
+        source_calls.append(kwargs)
+        assert kwargs["historical_bootstrap"] is bool(history_mode)
+        if history_mode:
+            assert reads == 1
+        return (
             pod,
             {"creation_event_id": "create", "terminal_event_ids": ["done"]},
-        ),
-    )
+        )
+
+    monkeypatch.setattr(owner, "source_pod", read_source)
+    options = {}
+    original_before = copy.deepcopy(original)
+    if history_mode:
+        from types import SimpleNamespace
+        from installation import bootstrap_history
+
+        installer = SimpleNamespace(
+            env=original.pop("environment"), receipt={}, save=lambda: None
+        )
+        reads = 0
+
+        def current_context(*args, **kwargs):
+            nonlocal reads
+            reads += 1
+            assert args[2] is original and "environment" not in original
+            if history_mode == "refused":
+                raise ValueError("historical context is not verified")
+            return {
+                "current": "changed"
+                if history_mode == "drift" and reads > 1
+                else "checked"
+            }
+
+        monkeypatch.setattr(bootstrap_history, "qualify", current_context)
+        options = {
+            "historical_archives": {"exact-archives": True},
+            "installer": installer,
+        }
 
     def run():
         return owner.collect(
@@ -155,9 +189,10 @@ def test_bootstrap_source_collector_requires_exact_provenance_without_writes(
             setup.session,
             read_kube=lambda *args: json.dumps(objects[args[3]]),
             read_sources=lambda *args: hashes,
+            **options,
         )
 
-    if fault:
+    if fault or history_mode in {"drift", "refused"}:
         with pytest.raises(ValueError):
             run()
     else:
@@ -165,6 +200,15 @@ def test_bootstrap_source_collector_requires_exact_provenance_without_writes(
         assert evidence["source_image"] == worker["image"]
         assert evidence["evidence_kind"] == "bootstrap-journal-barrier-v1"
         assert "bootstrap_mutations_started" not in evidence
+        if history_mode:
+            assert reads == 2 and installer.receipt["bootstrap_historical_context"] == {
+                "current": "checked"
+            }
+    if history_mode:
+        assert "environment" not in original
+        assert {**original, "environment": installer.env} == original_before
+    if history_mode == "refused":
+        assert source_calls == []
     assert setup.state.writes == before
 
 

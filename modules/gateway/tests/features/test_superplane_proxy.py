@@ -181,6 +181,104 @@ def test_missing_bearer_and_feature_off(client, monkeypatch):
 
 
 @pytest.mark.parametrize(
+    "fault,expected",
+    [
+        (None, 200),
+        ("different-tenant", 409),
+        ("forged", 401),
+        ("expired", 401),
+        ("different-subject", 401),
+        ("different-pool", 401),
+        ("revoked", 403),
+        ("invalid-cognito", 401),
+        ("malformed", 401),
+    ],
+)
+def test_tenant_envelope_never_loses_its_verified_scope(client, monkeypatch, fault, expected):
+    from contextlib import asynccontextmanager
+    from datetime import UTC, datetime, timedelta
+    from types import SimpleNamespace
+
+    import jwt
+    from fastapi import HTTPException
+
+    from src.auth import middleware, tenant_context
+    from src.shared.schemas.auth import TokenContext
+
+    now = datetime.now(UTC)
+    signing_key = "synthetic-tenant-context-test-key-32-bytes"
+    context = TokenContext(
+        user_id="verified-human",
+        org_id="home-tenant",
+        team_id="",
+        department_id="",
+        account_type="human",
+        auth_source="jwt",
+        cognito_username="human-login",
+        expires_at=now + timedelta(minutes=10),
+    )
+    verified = []
+
+    async def cognito(authorization):
+        verified.append(authorization)
+        assert authorization == "Bearer original-cognito-token"
+        if fault == "invalid-cognito":
+            raise HTTPException(401, "invalid Cognito token")
+        return context
+
+    @asynccontextmanager
+    async def session():
+        yield object()
+
+    memberships = []
+
+    async def membership(db, caller, tenant, expected_membership):
+        memberships.append(tenant)
+        assert caller == context and expected_membership == "current-membership"
+        if fault == "revoked":
+            raise HTTPException(403, "membership revoked")
+        return SimpleNamespace(id="canonical-human"), "current-membership", None
+
+    monkeypatch.setattr(middleware, "validate_cognito_jwt", cognito)
+    monkeypatch.setattr(tenant_context, "get_settings", lambda: SimpleNamespace(token_secret_key=signing_key, cognito_user_pool_id="pool"))
+    monkeypatch.setattr(tenant_context, "get_session_factory", lambda: session)
+    monkeypatch.setattr(tenant_context, "membership", membership)
+    claims = {
+        "iss": tenant_context.ISSUER,
+        "aud": tenant_context.AUDIENCE,
+        "pool": "other-pool" if fault == "different-pool" else "pool",
+        "sub": "other-human" if fault == "different-subject" else "verified-human",
+        "tenant": "other-tenant" if fault == "different-tenant" else "home-tenant",
+        "user_id": "canonical-human",
+        "membership_id": "current-membership",
+        "iat": now - timedelta(minutes=1),
+        "exp": now + timedelta(minutes=-1 if fault == "expired" else 5),
+    }
+    lease = jwt.encode(claims, "untrusted-signing-key-32-bytes-long" if fault == "forged" else signing_key, algorithm="HS256")
+    envelope = f"adpctx1~{lease}~original-cognito-token"
+    if fault == "malformed":
+        envelope += "~extra"
+    calls = []
+
+    def upstream(request):
+        calls.append(request)
+        return httpx.Response(200, json={"workspaces": []})
+
+    original = httpx.AsyncClient
+    monkeypatch.setattr(proxy.httpx, "AsyncClient", lambda **kw: original(transport=httpx.MockTransport(upstream), **kw))
+    response = client.get("/superplane/v1/workspaces", headers={"Authorization": "Bearer " + envelope, "X-Org-Id": "forged"})
+    assert response.status_code == expected
+    if fault:
+        assert calls == []
+    else:
+        assert len(calls) == 1 and verified == ["Bearer original-cognito-token"]
+        assert memberships == ["home-tenant"]
+        assert calls[0].headers["authorization"] == "Bearer original-cognito-token"
+        assert "x-org-id" not in calls[0].headers
+        assert response.headers["cache-control"] == "no-store"
+
+
+@pytest.mark.parametrize(
     "method,path",
     [
         ("GET", "api/v1/research/findings"),

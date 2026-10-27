@@ -124,6 +124,121 @@ def test_provenance_recovers_original_uid_after_live_pod_deletion(provenance):
     assert proof["creation_event_id"] == "1" and proof["terminal_event_ids"] == ["2"]
 
 
+@pytest.fixture
+def historical_provenance(provenance):
+    session, events, args = provenance
+    args["acquired_at"] = args["now"] - timedelta(days=12)
+    for event in events:
+        value = json.loads(event["message"])
+        value["responseObject"]["metadata"]["creationTimestamp"] = (
+            args["acquired_at"] - timedelta(seconds=10)
+        ).isoformat()
+        event["message"] = json.dumps(value)
+    groups = [{"logGroupName": "/aws/eks/cluster/cluster", "creationTime": 0}]
+    queries = []
+
+    def paginator(operation):
+        def paginate(**kwargs):
+            queries.append((operation, kwargs))
+            return [
+                {"logGroups": groups}
+                if operation == "describe_log_groups"
+                else {"events": events}
+            ]
+
+        return SimpleNamespace(paginate=paginate)
+
+    session.client = lambda _: SimpleNamespace(get_paginator=paginator)
+    return session, events, args, groups, queries
+
+
+@pytest.mark.parametrize("retention_days", [None, 14])
+def test_historical_bootstrap_reads_original_window_through_actual_now(
+    historical_provenance, retention_days
+):
+    session, _, args, groups, queries = historical_provenance
+    with pytest.raises(ValueError):
+        source_pod(session, **args)
+    assert queries == []
+    if retention_days is not None:
+        groups[0]["retentionInDays"] = retention_days
+    pod, proof = source_pod(session, **args, historical_bootstrap=True)
+    assert pod["metadata"]["uid"] == args["uid"]
+    assert (
+        datetime.fromisoformat(pod["metadata"]["creationTimestamp"])
+        < args["acquired_at"]
+    )
+    assert proof["creation_event_id"] == "1" and proof["terminal_event_ids"] == ["2"]
+    assert queries == [
+        ("describe_log_groups", {"logGroupNamePrefix": "/aws/eks/cluster/cluster"}),
+        (
+            "filter_log_events",
+            {
+                "logGroupName": "/aws/eks/cluster/cluster",
+                "logStreamNamePrefix": "kube-apiserver-audit-",
+                "startTime": int(
+                    (args["acquired_at"] - timedelta(minutes=5)).timestamp() * 1000
+                ),
+                "endTime": int(args["now"].timestamp() * 1000),
+                "filterPattern": '"worker-original"',
+            },
+        ),
+    ]
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "too-old",
+        "too-recent",
+        "non-boolean",
+        "missing-group",
+        "recreated-group",
+        "short-retention",
+        "missing-creation",
+        "no-terminal",
+        "wrong-uid",
+        "exec",
+        "attach",
+        "ephemeralcontainers",
+        "changed-image",
+        "event-bound",
+    ],
+)
+def test_historical_bootstrap_does_not_relax_audit_proof(historical_provenance, fault):
+    session, events, args, groups, _ = historical_provenance
+    selected = True
+    if fault == "too-old":
+        args["acquired_at"] = args["now"] - timedelta(days=30)
+    elif fault == "too-recent":
+        args["acquired_at"] = args["now"] - timedelta(minutes=5)
+    elif fault == "non-boolean":
+        selected = 1
+    elif fault == "missing-group":
+        groups.clear()
+    elif fault == "recreated-group":
+        groups[0]["creationTime"] = int(args["acquired_at"].timestamp() * 1000)
+    elif fault == "short-retention":
+        groups[0]["retentionInDays"] = 7
+    elif fault == "missing-creation":
+        groups[0].pop("creationTime")
+    elif fault == "no-terminal":
+        events.pop()
+    elif fault == "wrong-uid":
+        args["uid"] = "replacement"
+    elif fault == "event-bound":
+        events.extend([events[1]] * 10000)
+    else:
+        value = json.loads(events[1]["message"])
+        if fault == "changed-image":
+            value["responseObject"]["spec"]["containers"][0]["image"] = "changed"
+        else:
+            value["objectRef"]["subresource"] = fault
+        events[1]["message"] = json.dumps(value)
+    with pytest.raises(ValueError):
+        source_pod(session, **args, historical_bootstrap=selected)
+
+
 @pytest.mark.parametrize(
     "change",
     [
@@ -1042,10 +1157,10 @@ def test_fresh_partial_record_requires_new_collection_and_keeps_original_expiry(
     monkeypatch.setattr(
         owner,
         "_publish",
-        lambda enrollment, evidence, session: publications.append(
-            copy.deepcopy(evidence)
-        )
-        or {"record_id": evidence["record_id"]},
+        lambda enrollment, evidence, session: (
+            publications.append(copy.deepcopy(evidence))
+            or {"record_id": evidence["record_id"]}
+        ),
     )
     installer = SimpleNamespace(
         receipt={"remote_lock": True},

@@ -6,6 +6,9 @@ its availability statements do not imply that pending design requirements are im
 For the governed workspace lifecycle release gate and evaluator evidence, see
 [the operator handoff](NATIVE-LIFECYCLE-HANDOFF.md).
 
+For bounded image/binding updates of an existing paused installation, use
+[runtime maintenance](RUNTIME-MAINTENANCE.md) and its separate saved-plan command.
+
 `modules/domain-apps/superplane/deploy.sh` plans, checks and executes an installation of the API, controller, platform monitor and pinned SkyPilot server on an **existing** ADP installation. It never calls a platform deployment script. Actual installation, database mutation, feature activation and workload operation remain subject to the accepted installation authorization.
 
 The explicit `control_plane_only: true` mode installs organization administration,

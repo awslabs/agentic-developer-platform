@@ -495,6 +495,7 @@ class KubectlClusterAccess:
     tenant_identity_reader: object = None
     component_journal: object = field(default=None, repr=False)
     management_observation: object = field(default=None, repr=False)
+    permission_client: object = field(default=None, repr=False)
     controller_mode = "management"
 
     def __post_init__(self) -> None:
@@ -620,6 +621,8 @@ class KubectlClusterAccess:
     def bootstrap_permission(self, *, verb, resource, namespace=None, name=None):
         resource, _, group = resource.partition(".")
         attributes = {"verb": verb, "resource": resource, "group": group}
+        if "/" in resource:
+            attributes["resource"], attributes["subresource"] = resource.split("/", 1)
         if namespace is not None:
             attributes["namespace"] = namespace
         if name is not None:
@@ -629,15 +632,28 @@ class KubectlClusterAccess:
             "kind": "SelfSubjectAccessReview",
             "spec": {"resourceAttributes": attributes},
         }
-        result = self._kube("create", "-f", "-", "-o", "json", data=json.dumps(body))
+        if self.permission_client is not None:
+            from .target import _binding_identity
+
+            if not hasattr(self, "_transport_path"):
+                raise BootstrapRefused("bound cluster transport is closed")
+            _binding_identity(self._operation_binding)
+            payload = self.permission_client.self_subject_access_review(
+                body, target=self._bound_target
+            )
+            _binding_identity(self._operation_binding)
+        else:
+            result = self._kube(
+                "create", "-f", "-", "-o", "json", data=json.dumps(body)
+            )
+            payload = _parse_json(
+                _require_success(result, "bootstrap permission review"),
+                "bootstrap permission review",
+            )
         try:
-            status = json.loads(result.stdout)["status"]
+            status = payload["status"]
             answer = status["allowed"]
-            if (
-                result.returncode
-                or type(answer) is not bool
-                or status.get("evaluationError")
-            ):
+            if type(answer) is not bool or status.get("evaluationError"):
                 raise ValueError("unanswered")
         except (ValueError, KeyError, TypeError) as exc:
             raise BootstrapRefused(

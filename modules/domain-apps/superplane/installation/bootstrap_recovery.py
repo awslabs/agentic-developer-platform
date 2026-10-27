@@ -69,6 +69,9 @@ def collect(
     *,
     read_kube=kubectl,
     read_sources=image_sources,
+    historical_archives=None,
+    installer=None,
+    archive_read_session=None,
 ):
     schema, boundary = contract(), source_contract()
     authority = schema.validate(enrollment["authority"])
@@ -90,8 +93,25 @@ def collect(
     require(
         original["status"] == "installed-and-verified"
         and original["installation_id"] == authority["installation_id"]
-        and original["environment"]["cluster"] == enrollment["management_cluster"]
-        and original["environment"]["account_id"] == account
+    )
+    context = None
+    if historical_archives is not None:
+        from .bootstrap_history import qualify
+
+        context = qualify(
+            installer,
+            enrollment,
+            original,
+            historical_archives,
+            session,
+            archive_read_session=archive_read_session,
+        )
+        environment = installer.env
+    else:
+        environment = original["environment"]
+    require(
+        environment["cluster"] == enrollment["management_cluster"]
+        and environment["account_id"] == account
     )
     cluster = session.client("eks", region_name=region).describe_cluster(
         name=enrollment["management_cluster"]
@@ -114,7 +134,7 @@ def collect(
         )
 
     enrolled()
-    namespace = original["environment"]["namespace"]
+    namespace = environment["namespace"]
 
     def obj(kind, name):
         return json.loads(read_kube("-n", namespace, "get", kind, name, "-o", "json"))
@@ -164,6 +184,7 @@ def collect(
         acquired_at=datetime.fromisoformat(descriptor["source_acquired_at"]),
         now=now,
         management_region=region,
+        historical_bootstrap=context is not None,
     )
     worker = pod["spec"]["containers"][0]
     image = worker["image"]
@@ -215,6 +236,20 @@ def collect(
         )
     }
     enrolled()
+    if context is not None:
+        require(
+            qualify(
+                installer,
+                enrollment,
+                original,
+                historical_archives,
+                session,
+                archive_read_session=archive_read_session,
+            )
+            == context
+        )
+        installer.receipt["bootstrap_historical_context"] = context
+        installer.save()
     return {
         **identity,
         "version": 1,

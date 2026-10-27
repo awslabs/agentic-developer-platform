@@ -721,6 +721,11 @@ def migration_job(env: dict, lock: dict, run_id: str) -> dict:
     container.pop("ports")
     for key in ("readinessProbe", "livenessProbe", "startupProbe"):
         container.pop(key)
+    # Keep API NetworkPolicy labels without joining its Service endpoints.
+    # Job completion follows the main process exit, independently of readiness.
+    container["readinessProbe"] = {
+        "exec": {"command": ["python", "-S", "-c", "raise SystemExit(1)"]}
+    }
     container["env"] = [
         {
             "name": "DATABASE_URL",

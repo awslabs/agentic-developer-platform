@@ -178,7 +178,7 @@ async def registrar_snapshot(binding, operation, source_key, source_fence, *, co
                 }
                 for r in await connection.fetch("SELECT * FROM workspace_bootstrap_authority WHERE workspace_id::text=$1", operation["workspace_id"])
             ]
-            require(1 <= len(rows) <= 10 and len({r["generation"] for r in rows}) == len(rows))
+            require(1 <= len(rows) <= 20 and len({r["generation"] for r in rows}) == len(rows))
             artifact = await connection.fetchrow(
                 "SELECT * FROM workspace_lifecycle_artifacts WHERE artifact_id=$1 AND org_id=$2 AND workspace_id=$3",
                 request.parameters["lifecycle_artifact_id"],
@@ -375,8 +375,16 @@ async def prove(db, store, binding, operation, lease, call):
     evidence = await run_in_threadpool(read_evidence, identity)
     authority = await run_in_threadpool(read_authority, credential[0])
     if "attempt_extension" in evidence:
+        if evidence["evidence_kind"] == ACQUISITION_KIND:
+            from src.shared.domain_bootstrap_acquisition import extension_boundary
+
+            extension_boundary(evidence)
         validate_attempt_extension(
-            evidence["attempt_extension"], subject=operation["requester"], attempts=lease["attempts"], ceiling=lease["max_attempts"]
+            evidence["attempt_extension"],
+            subject=operation["requester"],
+            attempts=lease["attempts"],
+            ceiling=lease["max_attempts"],
+            acquisition=evidence["evidence_kind"] == ACQUISITION_KIND,
         )
     mappings = await expired_execution_proof(store, binding, operation, lease, source_principal=call["attempt_id"])
     checked = datetime.fromisoformat(evidence["checked_at"])
