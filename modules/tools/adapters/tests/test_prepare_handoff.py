@@ -926,3 +926,22 @@ def test_stage_readback_still_refuses_an_actual_deployment_change_between_reads(
         read(stage)
     assert len(requests) == 2 and cloud.stages[stage]["deploymentId"] == "later"
     assert cloud.calls == []
+
+
+def test_preparation_accepts_aws_escaped_policy_without_replacing_existing_denials(cloud, monkeypatch):
+    read = cloud.get_rest_api
+
+    def aws_encoded_policy(**kwargs):
+        result = read(**kwargs)
+        result["policy"] = json.dumps(result["policy"])[1:-1]
+        return result
+
+    monkeypatch.setattr(cloud, "get_rest_api", aws_encoded_policy)
+    original = copy.deepcopy(cloud.policy)
+    result = cloud.preparer().prepare()
+    after = json.loads(cloud.api["policy"])
+    assert after["Statement"][:-1] == original["Statement"]
+    assert after["Statement"][-1]["Sid"] == "ADPAdapterPreparedConnectors"
+    calls = list(cloud.calls)
+    assert cloud.preparer().prepare() == result
+    assert cloud.calls[len(calls) :] == ["journal"]

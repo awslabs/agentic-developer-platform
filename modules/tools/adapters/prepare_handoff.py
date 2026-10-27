@@ -70,8 +70,18 @@ def configuration(value, environment):
     return copy.deepcopy(value)
 
 
+def policy_document(value):
+    """API Gateway returns JSON-escaped policy text without enclosing quotes."""
+    if not isinstance(value, str):
+        return copy.deepcopy(value)
+    try:
+        return json.loads(value)
+    except json.JSONDecodeError:
+        return json.loads(json.loads('"' + value + '"'))
+
+
 def extended_policy(value, resources, role, endpoint):
-    policy = json.loads(value) if isinstance(value, str) else copy.deepcopy(value)
+    policy = policy_document(value)
     require(type(policy) is dict and policy.get("Version") == "2012-10-17")
     statements = policy.get("Statement")
     require(type(statements) is list and all(type(item) is dict for item in statements))
@@ -282,13 +292,13 @@ class Preparer:
         role, endpoint = inputs["gateway"]["roleArn"], inputs["endpoint"]["VpcEndpointId"]
         api = self.api.get_rest_api(restApiId=api_id)
         desired = extended_policy(api["policy"], resources, role, endpoint)
-        if json.loads(api["policy"]) != desired:
+        if policy_document(api["policy"]) != desired:
             self.mutate(
                 self.api.update_rest_api,
                 restApiId=api_id,
                 patchOperations=[{"op": "replace", "path": "/policy", "value": encoded(desired).decode()}],
             )
-        require(json.loads(self.api.get_rest_api(restApiId=api_id)["policy"]) == desired)
+        require(policy_document(self.api.get_rest_api(restApiId=api_id)["policy"]) == desired)
         observed = self.ec2.describe_vpc_endpoints(VpcEndpointIds=[endpoint])["VpcEndpoints"][0]
         desired = extended_policy(observed["PolicyDocument"], resources, role, endpoint)
         if json.loads(observed["PolicyDocument"]) != desired:
@@ -465,7 +475,7 @@ class Preparer:
         targets = self.ensure_targets(inputs)
         baseline = copy.deepcopy(inputs["original_document"])
         baseline.pop("basePath", None)
-        baseline["x-amazon-apigateway-policy"] = json.loads(
+        baseline["x-amazon-apigateway-policy"] = policy_document(
             self.api.get_rest_api(restApiId=self.config["api_id"])["policy"]
         )
         for name in sorted(CONNECTORS - {"atlassian"}):

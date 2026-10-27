@@ -459,7 +459,7 @@ jobs:
           git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main
           git fetch --no-tags . "$GITHUB_SHA"
           git merge-base --is-ancestor HEAD FETCH_HEAD
-          for file in modules/tools/adapters/deploy.sh modules/tools/adapters/deploy.py modules/tools/adapters/guard_release.py modules/tools/adapters/stage_configuration.py modules/tools/adapters/release_evidence.py modules/tools/adapters/foundation_release.py modules/tools/adapters/foundation_runtime.py modules/tools/adapters/foundation_contract.py codebuild/bs-tools-adapters-foundation-check.yml modules/gateway/scripts/publish-deployment-evidence.py; do
+          for file in modules/tools/adapters/deploy.sh modules/tools/adapters/deploy.py modules/tools/adapters/guard_release.py modules/tools/adapters/stage_configuration.py modules/tools/adapters/materialize_observation.py modules/tools/adapters/release_evidence.py modules/tools/adapters/foundation_release.py modules/tools/adapters/foundation_runtime.py modules/tools/adapters/foundation_contract.py codebuild/bs-tools-adapters-foundation-check.yml modules/gateway/scripts/publish-deployment-evidence.py; do
             git show "$ADP_DEFINITION_REVISION:$file" | cmp - "$file"
           done
       - name: Assume protected workflow mutation role
@@ -470,6 +470,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Materialize optional protected observation configuration
+        env:
+          ADP_TOOLS_ADAPTER_OBSERVATION_JSON: ${{ secrets.ADP_TOOLS_ADAPTER_OBSERVATION_JSON }}
+        run: python3 modules/tools/adapters/materialize_observation.py
       - name: Publish qualified immutable image under current native lease
         run: bash modules/tools/adapters/deploy.sh publish
       - name: Bind published image to reviewed foundation generations
@@ -573,7 +577,7 @@ jobs:
           git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main
           git fetch --no-tags . "$GITHUB_SHA"
           git merge-base --is-ancestor HEAD FETCH_HEAD
-          for file in modules/tools/adapters/deploy.sh modules/tools/adapters/deploy.py modules/tools/adapters/guard_release.py modules/tools/adapters/stage_configuration.py modules/tools/adapters/release_evidence.py modules/tools/adapters/foundation_release.py modules/tools/adapters/foundation_runtime.py modules/tools/adapters/foundation_contract.py modules/tools/adapters/identity_release.py modules/tools/adapters/identity_contract.py modules/tools/adapters/identity_delivery.py modules/tools/adapters/identity_dispatch_context.py modules/tools/adapters/tests/test_observation.py codebuild/bs-tools-adapters-foundation-check.yml modules/gateway/tests/auth/test_connections_routes.py modules/gateway/tests/auth/test_atlassian_mcp_reconnect_postgres.py modules/gateway/tests/auth/test_atlassian_mcp_revocation.py modules/gateway/tests/internal/test_tool_adapter_authority.py modules/gateway/tests/migrations/test_136_grant_revocation_worker.py modules/gateway/scripts/publish-deployment-evidence.py modules/gateway/deployment_evidence/store.py; do
+          for file in modules/tools/adapters/deploy.sh modules/tools/adapters/deploy.py modules/tools/adapters/guard_release.py modules/tools/adapters/stage_configuration.py modules/tools/adapters/materialize_observation.py modules/tools/adapters/release_evidence.py modules/tools/adapters/foundation_release.py modules/tools/adapters/foundation_runtime.py modules/tools/adapters/foundation_contract.py modules/tools/adapters/identity_release.py modules/tools/adapters/identity_contract.py modules/tools/adapters/identity_delivery.py modules/tools/adapters/identity_dispatch_context.py modules/tools/adapters/tests/test_observation.py codebuild/bs-tools-adapters-foundation-check.yml modules/gateway/tests/auth/test_connections_routes.py modules/gateway/tests/auth/test_atlassian_mcp_reconnect_postgres.py modules/gateway/tests/auth/test_atlassian_mcp_revocation.py modules/gateway/tests/internal/test_tool_adapter_authority.py modules/gateway/tests/migrations/test_136_grant_revocation_worker.py modules/gateway/scripts/publish-deployment-evidence.py modules/gateway/deployment_evidence/store.py; do
             git show "$ADP_DEFINITION_REVISION:$file" | cmp - "$file"
           done
       - name: Assume protected workflow mutation role
@@ -601,6 +605,10 @@ jobs:
           ENVIRONMENT: dev
           AWS_REGION: ${{ vars.ADP_TOOLS_REGION || 'us-east-1' }}
         run: python3 "$RUNNER_TEMP/adp-deployment-evidence/scripts/publish-deployment-evidence.py" context tools-platform-deploy.yml "$ADP_TOOLS_ADAPTER_RELEASE_DIR.dispatch-context.json"
+      - name: Materialize optional protected observation configuration
+        env:
+          ADP_TOOLS_ADAPTER_OBSERVATION_JSON: ${{ secrets.ADP_TOOLS_ADAPTER_OBSERVATION_JSON }}
+        run: python3 modules/tools/adapters/materialize_observation.py
       - name: Publish qualified immutable image under current native lease
         run: bash modules/tools/adapters/deploy.sh publish
       - name: Bind published image to reviewed generations without connector cutover

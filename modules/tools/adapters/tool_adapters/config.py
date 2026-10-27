@@ -18,7 +18,7 @@ class ObservationBindings(WireModel):
     """Deployment-owned authority references, before provider schema discovery."""
 
     core_authorize_url: str = Field(
-        pattern=r"^https://[a-zA-Z0-9.-]+(?::[0-9]{1,5})?/internal/v1/tool-adapters/authorize$"
+        pattern=r"^https://[a-zA-Z0-9.-]+(?::[0-9]{1,5})?(?:/[A-Za-z0-9_-]+)?/internal/v1/tool-adapters/authorize$"
     )
     core_role_arn: str = Field(pattern=r"^arn:aws:iam::[0-9]{12}:role/[A-Za-z0-9/+=,.@_-]+$")
     assertion_key_arn: str = Field(pattern=r"^arn:aws:kms:[a-z0-9-]+:[0-9]{12}:key/[0-9a-f-]+$")
