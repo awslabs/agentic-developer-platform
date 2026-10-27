@@ -10,6 +10,7 @@ This folder is the canonical home for L5 documentation, contract specifications,
 audit evidence and their offline validation tools. Runtime implementation belongs
 in [modules/L5-services](../../modules/L5-services/README.md).
 
+- [FinOps canonical design and backlog](finops/README.md): scoped native cost inquiries, complete repository audit and seven implementation stories (design approved; live acceptance pending).
 - [Canonical architecture](architecture.md): decisions, boundaries and open prerequisites.
 - [Version 1 contracts](contracts/v1/README.md): API, data, examples and client parity.
 - [Implementation backlog](backlog.md): all 16 existing Security stories; no new dispatch.
