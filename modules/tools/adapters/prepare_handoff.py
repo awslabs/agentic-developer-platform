@@ -435,10 +435,10 @@ class Preparer:
         stored = self.s3.get_object(Bucket=self.bucket, Key=self.key) if objects.get("Contents") else None
         if stored:
             self.journal, self.etag = read_stream(stored["Body"]), stored["ETag"]
-            require(
-                self.journal["config"] == self.config
-                and (self.journal["owner"] == self.owner or "handoff" in self.journal)
-            )
+            # The current job's native authority and identity were checked above.
+            # Keep the original owner for stable stage names while a newly
+            # authorized attempt resumes the same release and retained inputs.
+            require(self.journal["config"] == self.config)
             require(
                 all(
                     inputs[key] == self.journal["inputs"][key]
@@ -468,7 +468,14 @@ class Preparer:
                 "-n", self.config["adapter_namespace"], "get", "ingress", "tool-adapters-private", "-o", "json"
             )
         )
-        require(ingress["status"]["loadBalancer"]["ingress"] == [{"hostname": selectors["adapter_host"]}])
+        endpoints = ingress["status"]["loadBalancer"]["ingress"]
+        require(
+            type(endpoints) is list
+            and len(endpoints) == 1
+            and type(endpoints[0]) is dict
+            and endpoints[0].get("hostname") == selectors["adapter_host"]
+            and not endpoints[0].get("ip")
+        )
         self.verify_runtime(backend)
         # Retain the first snapshot across retries and interrupted preparation.
         # It is stored with the protected plan before any route/network change.

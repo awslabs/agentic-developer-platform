@@ -94,6 +94,7 @@ class Cloud:
             }
             for name in ("legacy", "adapter")
         ]
+        self.ingress_endpoints = [{"hostname": self.balancers[1]["DNSName"]}]
         self.method = {
             "security": [{"sigv4": []}],
             "x-amazon-apigateway-auth": {"type": "AWS_IAM"},
@@ -345,7 +346,7 @@ class Cloud:
             return self.catalogue_kubectl(*args, mutation=mutation)
         kind = args[3]
         if kind == "ingress":
-            return json.dumps({"status": {"loadBalancer": {"ingress": [{"hostname": self.balancers[1]["DNSName"]}]}}})
+            return json.dumps({"status": {"loadBalancer": {"ingress": self.ingress_endpoints}}})
         if kind.startswith("configmap"):
             return json.dumps(
                 {
@@ -444,6 +445,31 @@ def test_prepares_against_configured_foundation_image_before_the_fenced_group_ch
     # connector release group itself; only the fenced transition may do that.
     assert cloud.runtime_release["group"] == "atlassian-foundation"
     assert cloud.stages["dev"]["deploymentId"] == result["plan"]["before"]["deployment_id"]
+
+
+def test_prepares_with_kubernetes_ingress_port_metadata(cloud):
+    cloud.ingress_endpoints[0]["ports"] = [{"port": 80, "protocol": ""}]
+    result = cloud.preparer().prepare()
+    assert result["selectors"]["adapter_host"] == cloud.balancers[1]["DNSName"]
+    assert set(cloud.targets) == cloud.module.CONNECTORS | {"knowledge"}
+
+
+@pytest.mark.parametrize(
+    "endpoints",
+    [
+        [],
+        [{"hostname": "foreign.example"}],
+        [{"ip": "10.0.0.1"}],
+        [{"hostname": "internal-adapter.elb.amazonaws.com", "ip": "10.0.0.1"}],
+        [{"hostname": "internal-adapter.elb.amazonaws.com"}, {"hostname": "foreign.example"}],
+    ],
+)
+def test_refuses_changed_or_ambiguous_ingress_before_preparation_mutations(cloud, endpoints):
+    cloud.ingress_endpoints = endpoints
+    with pytest.raises(ValueError, match="adapter_handoff_refused"):
+        cloud.preparer().prepare()
+    assert not set(cloud.calls) - {"journal"}
+    assert set(cloud.targets) == {"knowledge"}
 
 
 @pytest.mark.parametrize(
@@ -750,14 +776,38 @@ def test_rollback_loader_refuses_unbound_or_changed_original_plan_without_mutati
 @pytest.mark.parametrize(
     "operation", ["journal", "target-atlassian", "ingress", "endpoint-policy", "deployment", "stage", "select-baseline"]
 )
-def test_response_loss_reconciles_original_resources_without_duplicates(cloud, operation):
+@pytest.mark.parametrize("new_attempt", [False, True])
+def test_response_loss_reconciles_original_resources_without_duplicates(cloud, operation, new_attempt):
     cloud.fail_once = operation
     with pytest.raises(OSError):
         cloud.preparer().prepare()
+    original_owner = copy.deepcopy(cloud.preparer().owner)
+    if new_attempt:
+        cloud.env["ADP_CORRELATION"] = "orch:66666666-2222-3333-4444-555555555555"
     result = cloud.preparer().prepare()
+    assert json.loads(cloud.objects[cloud.preparer().key]["Body"])["owner"] == original_owner
     assert set(cloud.targets) == cloud.module.CONNECTORS | {"knowledge"}
     assert len(cloud.deployments) == 3 and len(cloud.stages) == 3
     assert cloud.stages["dev"]["deploymentId"] == result["plan"]["before"]["deployment_id"]
+
+
+@pytest.mark.parametrize("fault", ["authority", "configuration"])
+def test_new_attempt_cannot_resume_without_current_authority_and_same_configuration(cloud, monkeypatch, fault):
+    cloud.fail_once = "journal"
+    with pytest.raises(OSError):
+        cloud.preparer().prepare()
+    cloud.env["ADP_CORRELATION"] = "orch:66666666-2222-3333-4444-555555555555"
+    if fault == "authority":
+        monkeypatch.setattr(
+            cloud.module.guard_release, "authorize", lambda *_: (_ for _ in ()).throw(ValueError("lease denied"))
+        )
+    else:
+        cloud.config["workloads"]["gateway"]["container"] = "foreign"
+    before = copy.deepcopy(cloud.objects)
+    cloud.calls.clear()
+    with pytest.raises(ValueError):
+        cloud.preparer().prepare()
+    assert not cloud.calls and cloud.objects == before
 
 
 @pytest.mark.parametrize(
