@@ -10,7 +10,7 @@ login can carry today (the JWT subject and the tenant member row).
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any
 
 import boto3
@@ -32,6 +32,8 @@ router = APIRouter(prefix="/v1/me/conversations", tags=["conversations"])
 NO_CACHE = {"Cache-Control": "no-store"}
 UNTRACKED_PREFIX = "untracked:"
 CHAT_LOG_MAX_BYTES = 1024 * 1024
+#: Without `since`, the list looks this far back; older conversations are reachable with an explicit `since`.
+DEFAULT_WINDOW_DAYS = 30
 TURN_TEXT_CHARS = 20_000
 
 
@@ -111,36 +113,41 @@ async def list_conversations(
         grouped = grouped.where(UsageLog.harness == harness)
     if origin:
         grouped = grouped.where(UsageLog.origin == origin)
+    window_start = since or datetime.now(UTC) - timedelta(days=DEFAULT_WINDOW_DAYS)
+    # A row filter, not a HAVING: it is what lets the partial (user_id, timestamp) index bound the scan.
+    grouped = grouped.where(UsageLog.timestamp >= window_start)
     if before is not None:
         grouped = grouped.having(last < before)
-    if since is not None:
-        grouped = grouped.having(last >= since)
     rows = (await db.execute(grouped)).mappings().all()
     if not rows:
         return JSONResponse({"conversations": [], "next_before": None}, headers=NO_CACHE)
     keys = [(row["harness"], row["key"]) for row in rows]
     page_key = conversation_key()
-    in_page = tuple_(UsageLog.harness, page_key).in_(keys)
+    # Bound both follow-up queries to the page's own time span so the same index serves them.
+    in_page = (tuple_(UsageLog.harness, page_key).in_(keys), UsageLog.timestamp >= min(row["started_at"] for row in rows))
     models = (
         await db.execute(
             select(UsageLog.harness, page_key.label("key"), UsageLog.model, func.count().label("n"))
-            .where(*_owned(identities, context), in_page)
+            .where(*_owned(identities, context), *in_page)
             .group_by(UsageLog.harness, page_key, UsageLog.model)
         )
     ).all()
-    titles = (
-        await db.execute(
-            select(UsageLog.harness, page_key.label("key"), UsageLog.conversation_title, UsageLog.timestamp)
-            .where(*_owned(identities, context), in_page, UsageLog.conversation_title.is_not(None))
-            .order_by(UsageLog.timestamp.asc())
+    # One title per conversation — its earliest — chosen in SQL instead of shipping every row.
+    ranked = (
+        select(
+            UsageLog.harness.label("harness"),
+            page_key.label("key"),
+            UsageLog.conversation_title.label("title"),
+            func.row_number().over(partition_by=(UsageLog.harness, page_key), order_by=UsageLog.timestamp.asc()).label("rank"),
         )
-    ).all()
+        .where(*_owned(identities, context), *in_page, UsageLog.conversation_title.is_not(None))
+        .subquery()
+    )
+    titles = (await db.execute(select(ranked.c.harness, ranked.c.key, ranked.c.title).where(ranked.c.rank == 1))).all()
     models_by: dict[tuple, list[tuple[str, int]]] = {}
     for h, k, model, n in models:
         models_by.setdefault((h, k), []).append((model, n))
-    title_by: dict[tuple, str] = {}
-    for h, k, title, _ts in titles:
-        title_by.setdefault((h, k), title)
+    title_by: dict[tuple, str] = {(h, k): title for h, k, title in titles}
     conversations = []
     for row in rows:
         pair = (row["harness"], row["key"])

@@ -108,6 +108,21 @@ class UsageLog(Base, TenantMixin):
             postgresql_where=text("owner_user_id IS NOT NULL"),
             sqlite_where=text("owner_user_id IS NOT NULL"),
         ),
+        # #9026 list: the labelled rows of one person, newest first (8k of 350k on dev).
+        Index(
+            "ix_usage_conversation_user",
+            "user_id",
+            "timestamp",
+            postgresql_where=text("harness IS NOT NULL"),
+            sqlite_where=text("harness IS NOT NULL"),
+        ),
+        Index(
+            "ix_usage_conversation_owner",
+            "owner_user_id",
+            "timestamp",
+            postgresql_where=text("harness IS NOT NULL AND owner_user_id IS NOT NULL"),
+            sqlite_where=text("harness IS NOT NULL AND owner_user_id IS NOT NULL"),
+        ),
         Index(
             "ix_usage_org_request",
             "org_id",
