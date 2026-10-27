@@ -38,6 +38,22 @@ Each route allows its exact service caller: AgentCore Gateway invokes MCP routes
 
 The adapter's dedicated IRSA role can verify approved assertion keys, invoke the exact core control routes and retrieve user tokens from only the configured Identity workload/provider. It cannot create/update OAuth providers, complete browser consent, revoke grants, read app secrets, access core SQL, or write the facade operation journal. Where an AWS action cannot be resource-scoped, #8446/#8453 must document and test its supported conditions; no invented IAM condition or unexplained account-wide grant. Identity token retrieval is permitted only after the core resolves the original human and current connection. Public tool arguments never select a user, provider, workload, token, URL or adapter backend.
 
+### Observation signing key
+
+Omit `observation_runtime.assertion_key_arn` when preparing the adapter foundation
+to provision a dedicated RSA signing key. Terraform grants the core role signing
+and verification and the adapter role verification, restricted to
+`RSASSA_PSS_SHA_256`, in both the runtime IAM policies and the key policy. Use the
+returned `observation_runtime.gateway.assertion_key_arn` for the protected adapter
+configuration and gateway activation. Publish matching configuration to both
+services before verifying a saved consent through `/resume`.
+
+An explicitly supplied key remains supported, but its owner must grant these
+exact runtime identities in the key policy. Do not reuse the facade principal
+assertion key: it intentionally reserves signing for the facade. A runtime IAM
+allow alone does not authorize that key and produces `adapter_unavailable`
+before the gateway can contact the adapter.
+
 ## Core-to-adapter contract
 
 Proposed wire types live in `modules/tools/adp_tools/adapter_contracts.py`; implementation begins in #8447 and behavioral integration in #8448. Core handlers belong in proposed `modules/gateway/src/internal/tool_adapter_authority.py`. All requests use the existing private IAM transport and a versioned assertion; neither a raw user token nor a caller-provided owner establishes authority.

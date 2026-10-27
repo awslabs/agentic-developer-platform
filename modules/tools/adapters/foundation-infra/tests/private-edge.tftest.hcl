@@ -1,4 +1,5 @@
 mock_provider "aws" {
+  mock_resource "aws_kms_key" { defaults = { arn = "arn:aws:kms:us-east-1:123456789012:key/22222222-2222-2222-2222-222222222222" } }
   mock_data "aws_lb" { defaults = { internal = true, vpc_id = "vpc-01234567", dns_name = "internal-fixture-123.us-east-1.elb.amazonaws.com" } }
   mock_data "aws_subnet" { defaults = { vpc_id = "vpc-01234567", map_public_ip_on_launch = false } }
   mock_data "aws_security_group" { defaults = { vpc_id = "vpc-01234567" } }
@@ -117,6 +118,8 @@ run "prepare_private_observation_without_activating_release" {
   }
   assert {
     condition = (
+      length(aws_kms_key.observation) == 0 &&
+      output.observation_runtime.gateway.assertion_key_arn == var.observation_runtime.assertion_key_arn &&
       length(aws_ssm_parameter.observation_gateway) == 0 &&
       output.observation_runtime.gateway.release == null &&
       length(aws_iam_role_policy.atlassian_mcp_identity) == 0 &&
@@ -175,4 +178,50 @@ run "refuse_foreign_core_role" {
     }
   }
   expect_failures = [var.observation_runtime]
+}
+
+run "managed_observation_key_authorizes_only_its_runtime_callers" {
+  command = apply
+  variables {
+    private_edge_enabled = true
+    observation_runtime = {
+      vpc_id                  = "vpc-01234567"
+      subnet_ids              = ["subnet-01234567", "subnet-abcdef01"]
+      core_security_group_ids = ["sg-01234567"]
+      vpc_link_id             = "link123"
+      adapter_alb_arn         = "arn:aws:elasticloadbalancing:us-east-1:123456789012:loadbalancer/app/adapter/abc123"
+      core_api_id             = "core123"
+      core_api_stage          = "dev"
+      core_role_arn           = "arn:aws:iam::123456789012:role/core"
+      registry_table          = "reviewed-registry"
+      tenant_id               = "org-example"
+    }
+  }
+  assert {
+    condition = (
+      length(aws_kms_key.observation) == 1 &&
+      aws_kms_key.observation["runtime"].key_usage == "SIGN_VERIFY" &&
+      aws_kms_key.observation["runtime"].customer_master_key_spec == "RSA_2048" &&
+      output.observation_runtime.gateway.assertion_key_arn == aws_kms_key.observation["runtime"].arn &&
+      jsondecode(aws_iam_role_policy.observation_core["runtime"].policy).Statement[0].Resource == aws_kms_key.observation["runtime"].arn &&
+      jsondecode(aws_iam_role_policy.observation_adapter["runtime"].policy).Statement[0].Resource == aws_kms_key.observation["runtime"].arn &&
+      length(aws_ssm_parameter.observation_gateway) == 0
+    )
+    error_message = "Both runtime identities and deployment output must select the dedicated key without activating a release."
+  }
+  assert {
+    condition = (
+      length(jsondecode(aws_kms_key.observation["runtime"].policy).Statement) == 3 &&
+      !contains(jsondecode(aws_kms_key.observation["runtime"].policy).Statement[0].Action, "kms:Sign") &&
+      !contains(jsondecode(aws_kms_key.observation["runtime"].policy).Statement[0].Action, "kms:Verify") &&
+      !contains(jsondecode(aws_kms_key.observation["runtime"].policy).Statement[0].Action, "kms:*") &&
+      jsondecode(aws_kms_key.observation["runtime"].policy).Statement[1].Principal.AWS == var.observation_runtime.core_role_arn &&
+      toset(jsondecode(aws_kms_key.observation["runtime"].policy).Statement[1].Action) == toset(["kms:Sign", "kms:Verify"]) &&
+      jsondecode(aws_kms_key.observation["runtime"].policy).Statement[1].Condition.StringEquals["kms:SigningAlgorithm"] == "RSASSA_PSS_SHA_256" &&
+      jsondecode(aws_kms_key.observation["runtime"].policy).Statement[2].Principal.AWS == aws_iam_role.runtime.arn &&
+      jsondecode(aws_kms_key.observation["runtime"].policy).Statement[2].Action == "kms:Verify" &&
+      jsondecode(aws_kms_key.observation["runtime"].policy).Statement[2].Condition.StringEquals["kms:SigningAlgorithm"] == "RSASSA_PSS_SHA_256"
+    )
+    error_message = "Key policy must authorize only core signing and core/adapter verification with the protocol's exact algorithm; account IAM gets administration only."
+  }
 }

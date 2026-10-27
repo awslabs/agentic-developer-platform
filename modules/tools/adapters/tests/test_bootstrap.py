@@ -367,3 +367,27 @@ def test_adapter_identity_grants_require_explicit_boolean_activation(config):
         config["variables"]["atlassian_mcp_identity_enabled"] = value
         with pytest.raises(bootstrap.BootstrapError):
             bootstrap.configuration(config)
+
+
+@pytest.mark.parametrize(
+    "external_key", [None, "arn:aws:kms:us-east-1:123456789012:key/11111111-1111-1111-1111-111111111111"]
+)
+def test_observation_optional_key_survives_saved_plan_and_fresh_apply(driver, config, monkeypatch, external_key):
+    config["variables"]["observation_runtime"] = {"core_role_arn": "arn:aws:iam::123456789012:role/core"}
+    if external_key is not None:
+        config["variables"]["observation_runtime"]["assertion_key_arn"] = external_key
+    original = copy.deepcopy(config)
+    driver.config = bootstrap.configuration(config)
+    # Independent representation of Terraform's optional object normalization.
+    values = copy.deepcopy(driver.config["variables"])
+    values["observation_runtime"] = {
+        "core_role_arn": "arn:aws:iam::123456789012:role/core",
+        "assertion_key_arn": external_key,
+        "release": None,
+    }
+    driver.plan_value["variables"] = {name: {"value": value} for name, value in values.items()}
+    driver.plan()
+    resumed = bootstrap.Bootstrap(config, driver.work, source_root=driver.source_root, env=driver.env)
+    monkeypatch.setattr(resumed, "run", driver.run)
+    assert resumed.apply()["phase"] == "foundation_applied"
+    assert config == original

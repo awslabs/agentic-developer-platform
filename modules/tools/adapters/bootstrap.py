@@ -93,6 +93,14 @@ def configuration(value):
         variables["observation_runtime"] is None or isinstance(variables["observation_runtime"], dict),
         "observation_runtime_invalid",
     )
+    if variables["observation_runtime"] is not None:
+        # Terraform materializes optional object fields as null. Preserve the
+        # same canonical inputs in the saved-plan target check and fresh apply.
+        variables["observation_runtime"] = {
+            "assertion_key_arn": None,
+            "release": None,
+            **variables["observation_runtime"],
+        }
     account, region, environment = (variables[k] for k in ("aws_account_id", "aws_region", "environment"))
     require(
         re.fullmatch(r"[0-9]{12}", account)

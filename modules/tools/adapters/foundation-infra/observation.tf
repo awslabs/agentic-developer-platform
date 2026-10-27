@@ -10,7 +10,7 @@ variable "observation_runtime" {
     core_api_id             = string
     core_api_stage          = string
     core_role_arn           = string
-    assertion_key_arn       = string
+    assertion_key_arn       = optional(string)
     registry_table          = string
     tenant_id               = string
     release = optional(object({
@@ -37,7 +37,7 @@ variable "observation_runtime" {
       can(regex("^[A-Za-z0-9_-]+$", var.observation_runtime.core_api_stage)) &&
       can(regex("^arn:aws:iam::${var.aws_account_id}:role/[A-Za-z0-9_+=,.@-]+$", var.observation_runtime.core_role_arn)) &&
       var.observation_runtime.core_role_arn != "arn:aws:iam::${var.aws_account_id}:role/${var.runtime_role_name}" &&
-      can(regex("^arn:aws:kms:${var.aws_region}:${var.aws_account_id}:key/[a-f0-9-]{36}$", var.observation_runtime.assertion_key_arn)) &&
+      (var.observation_runtime.assertion_key_arn == null || can(regex("^arn:aws:kms:${var.aws_region}:${var.aws_account_id}:key/[a-f0-9-]{36}$", var.observation_runtime.assertion_key_arn))) &&
       can(regex("^[A-Za-z0-9_.-]{3,255}$", var.observation_runtime.registry_table)) &&
       can(regex("^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$", var.observation_runtime.tenant_id)) &&
       var.private_edge_enabled, false
@@ -204,7 +204,7 @@ resource "aws_iam_role_policy" "observation_core" {
   name     = "adp-tool-adapter-observation"
   role     = element(reverse(split("/", each.value.core_role_arn)), 0)
   policy = jsonencode({ Version = "2012-10-17", Statement = [
-    { Effect = "Allow", Action = ["kms:Sign", "kms:Verify"], Resource = each.value.assertion_key_arn },
+    { Effect = "Allow", Action = ["kms:Sign", "kms:Verify"], Resource = local.observation_assertion_keys[each.key] },
     { Effect = "Allow", Action = "execute-api:Invoke", Resource = "${aws_api_gateway_rest_api.observation[each.key].execution_arn}/${var.environment}/POST${local.observation_route}" }
   ] })
 }
@@ -214,7 +214,7 @@ resource "aws_iam_role_policy" "observation_adapter" {
   name     = "adp-tool-adapter-authority"
   role     = aws_iam_role.runtime.id
   policy = jsonencode({ Version = "2012-10-17", Statement = [
-    { Effect = "Allow", Action = "kms:Verify", Resource = each.value.assertion_key_arn },
+    { Effect = "Allow", Action = "kms:Verify", Resource = local.observation_assertion_keys[each.key] },
     { Effect = "Allow", Action = "execute-api:Invoke", Resource = [for operation in ["authorize", "dispatch"] :
     "arn:aws:execute-api:${var.aws_region}:${var.aws_account_id}:${each.value.core_api_id}/${each.value.core_api_stage}/POST/internal/v1/tool-adapters/${operation}"] }
   ] })
@@ -237,7 +237,7 @@ locals {
     # API/endpoint association DNS works with private DNS disabled, preserving
     # connectivity to the existing regional core API.
     observe_url       = "https://${aws_api_gateway_rest_api.observation[name].id}-${aws_vpc_endpoint.observation[name].id}.execute-api.${var.aws_region}.amazonaws.com/${var.environment}${local.observation_route}"
-    assertion_key_arn = settings.assertion_key_arn
+    assertion_key_arn = local.observation_assertion_keys[name]
     core_role_arn     = settings.core_role_arn
     adapter_role_arn  = aws_iam_role.runtime.arn
     release           = settings.release

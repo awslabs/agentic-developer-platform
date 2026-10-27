@@ -71,7 +71,7 @@ variable "observation_runtime" {
     core_api_id             = string
     core_api_stage          = string
     core_role_arn           = string
-    assertion_key_arn       = string
+    assertion_key_arn       = optional(string)
     registry_table          = string
     tenant_id               = string
     release = optional(object({
