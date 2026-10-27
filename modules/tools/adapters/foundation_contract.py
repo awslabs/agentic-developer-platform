@@ -66,7 +66,7 @@ def observations(junit):
     )
     require(
         readiness["callback_locations"]
-        == ["/settings/connections?oauth_consent=returned", "/settings/connections?oauth_consent=error", None]
+        == ["/settings/connections?oauth_consent=error", "/settings/connections?oauth_consent=error", None]
         and readiness["callback_payload_reflected"] is False
         and readiness["callback_effect_calls"] == 0
     )

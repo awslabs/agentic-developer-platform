@@ -39,7 +39,7 @@ def junit(contract, values=None):
             "blocked_status": 403,
             "callback_statuses": [303, 303, 405],
             "callback_locations": [
-                "/settings/connections?oauth_consent=returned",
+                "/settings/connections?oauth_consent=error",
                 "/settings/connections?oauth_consent=error",
                 None,
             ],
@@ -170,6 +170,7 @@ def test_unverified_runtime_or_cleanup_never_emits_pass(modules, candidate, fiel
         "ledger",
         "callback_status",
         "callback_redirect",
+        "callback_forged_success",
         "callback_effect",
         "callback_reflection",
     ],
@@ -193,6 +194,11 @@ def test_junit_pass_counts_cannot_substitute_for_independent_observations(module
             "isolation": (3, "fixture_two", "isolated-one"),
             "callback_status": (1, "callback_statuses", [404, 404]),
             "callback_redirect": (1, "callback_locations", ["https://example.invalid/", None, None]),
+            "callback_forged_success": (
+                1,
+                "callback_locations",
+                ["/settings/connections?oauth_consent=returned", "/settings/connections?oauth_consent=error", None],
+            ),
             "callback_effect": (1, "callback_effect_calls", 1),
             "callback_reflection": (1, "callback_payload_reflected", True),
         }[change]
