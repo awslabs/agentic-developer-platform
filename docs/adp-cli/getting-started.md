@@ -7,6 +7,9 @@
 - macOS or Linux with Bash, `curl`, `jq` and Python 3.11 or newer (`python3`).
 - The URL of an existing ADP deployment and an account on it.
 - Codex or Claude Code installed and available on `PATH` to use that launcher.
+- To use shared ADP tools, an administrator must enable the separate Tools
+  backend for the deployment. Model access and local file or shell tools work
+  independently.
 - AWS CLI v2 and an authorized AWS role session only when creating AWS roles
   directly. Ordinary ADP browser login and tool use do not require local AWS
   credentials.
@@ -67,6 +70,31 @@ npm install -g @anthropic-ai/claude-code
 Keep `~/.local/bin` on your `PATH` in future sessions. If your shell does not
 load it automatically, add the export line to its startup file. You can install
 both tools; they share one ADP login.
+
+### Codex on Linux
+
+Install your distribution's `bubblewrap` package before running local coding
+tasks. On Ubuntu 24.04, also install and load the distribution's AppArmor
+profile as described in the [Codex sandboxing guide](https://developers.openai.com/codex/concepts/sandboxing/):
+
+```bash
+sudo apt-get update
+sudo apt-get install -y --no-install-recommends bubblewrap apparmor-profiles apparmor-utils
+if test ! -e /etc/apparmor.d/bwrap-userns-restrict; then
+  sudo install -m 0644 /usr/share/apparmor/extra-profiles/bwrap-userns-restrict /etc/apparmor.d/bwrap-userns-restrict
+fi
+sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict
+bwrap --version
+```
+
+This setup was verified on Ubuntu 24.04.5 with Bubblewrap 0.9.0 and Codex 0.164.0;
+Ubuntu's user-namespace restriction remained enabled. It resolves the observed
+`bwrap: loopback: Failed RTM_NEWADDR: Operation not permitted` error. For other
+Linux distributions, follow the sandboxing guide's distribution-specific steps.
+
+After ADP sign-in and client setup, verify with a bounded coding task that reads
+and edits a local file and runs its tests with the Codex sandbox enabled. A
+model-only reply or `bwrap --version` does not establish sandbox execution.
 
 ## Install from your ADP deployment
 
@@ -190,6 +218,22 @@ For an always-running proxy on macOS, `adp daemon install` enables a launchd
 service so bare `codex` can work; `adp daemon uninstall` removes that service.
 The daemon commands are not supported on Linux. `adp serve` runs the proxy in
 the foreground and stops with Ctrl-C.
+
+### Shared ADP tools
+
+Both client setup commands automatically register the `adp-tools` connection.
+Using it requires the deployment's separately enabled Tools backend and your
+account's tool permissions and consent. Registration does not deploy that
+backend or confirm that tools can be discovered.
+
+Verify model access with a reply and its entry in the dashboard's Log Viewer.
+Then verify shared tools separately: ask the assistant to list the tools
+available from `adp-tools` without calling any of them. Confirm that it lists
+available tools; a successful model reply alone does not establish this.
+
+If the registered connection returns HTTP 503 during discovery, ask a platform
+administrator to check the Tools backend readiness for the selected deployment.
+See the [shared tools guide](../tools/README.md) for tool access and verification.
 
 ### Claude Desktop
 

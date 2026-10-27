@@ -136,7 +136,7 @@ describe('SetupInstructions', () => {
     const parsed = JSON.parse(payload);
     expect(parsed).toEqual({
       env: { ANTHROPIC_BASE_URL: `${STUB_ORIGIN}/api` },
-      apiKeyHelper: '~/.adp/bin/adp token',
+      apiKeyHelper: SCRIPT_API_KEY_HELPER,
       apiKeyHelperTtlMs: 3300000,
       permissions: { allow: ['WebSearch', 'WebFetch'] },
       model: 'global.anthropic.claude-opus-4-6-v1',
@@ -232,6 +232,19 @@ describe('SetupInstructions', () => {
     render(<SetupInstructions />);
 
     expect(document.body.textContent ?? '').toContain('Log Viewer');
+  });
+
+  it.each(['Claude Code', 'Codex'])('explains the shared tools prerequisite and separate verification for %s', async (tab) => {
+    render(<SetupInstructions />);
+    await userEvent.click(screen.getByRole('tab', { name: tab }));
+    const text = document.body.textContent ?? '';
+
+    expect(text).toContain('your administrator must enable the Tools backend');
+    expect(text).toContain('Setup registers the adp-tools connection automatically');
+    expect(text).toContain('model access and local file or shell tools work independently');
+    expect(text).toContain('Verify shared ADP tools separately:');
+    expect(text).toContain('without calling any of them');
+    expect(text).toContain('model reply does not confirm tool discovery');
   });
 
   // --- Structure: two self-contained tabs -------------------------------------
@@ -354,6 +367,24 @@ describe('SetupInstructions', () => {
     // Codex tab: no Claude Code install instruction.
     expect(document.body.textContent ?? '').not.toContain('@anthropic-ai/claude-code');
     expect(document.body.textContent ?? '').not.toContain('settings.json');
+  });
+
+  it('prepares the Linux sandbox only for Codex, before installing the client', async () => {
+    render(<SetupInstructions />);
+    expect(document.body.textContent ?? '').not.toContain('bubblewrap');
+    expect(document.body.textContent ?? '').not.toContain('apparmor_parser');
+
+    await openCodexTab();
+    const text = document.body.textContent ?? '';
+    expect(text).toContain('bubblewrap apparmor-profiles apparmor-utils');
+    expect(text).toContain('/usr/share/apparmor/extra-profiles/bwrap-userns-restrict');
+    expect(text).toContain('sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict');
+    expect(text.indexOf('bubblewrap apparmor-profiles')).toBeLessThan(text.indexOf('npm install -g @openai/codex'));
+    expect(text).toContain('model reply alone does not test the sandbox');
+    expect(text).not.toContain('apparmor_restrict_unprivileged_userns=0');
+    expect(screen.getByRole('link', { name: 'Codex sandboxing guide' })).toHaveAttribute(
+      'href', 'https://developers.openai.com/codex/concepts/sandboxing/'
+    );
   });
 
   it('never references content by page position (above/below)', async () => {
@@ -498,6 +529,11 @@ describe('SetupInstructions', () => {
     await openCodexTab();
     expect(document.body.textContent ?? '').toContain('Prefer to run the scripts yourself');
     expect(document.body.textContent ?? '').toContain('bg-gateway-proxy.py');
+    for (const file of ['adp_deployments.py', 'adp_native_test.py', 'adp_common.py']) {
+      expect(document.body.textContent ?? '').toContain(`curl -fsSL ${STUB_ORIGIN}/api/cli/${file} -o ~/bin/${file}`);
+      expect(screen.getByRole('heading', { name: file })).toBeInTheDocument();
+    }
+    expect(document.body.textContent ?? '').toContain('serve --port 9191');
   });
 
   it('uses adp for the token helper and the proxy in the primary flow', async () => {
@@ -681,13 +717,12 @@ describe('settings builders', () => {
 });
 
 describe('buildCodexConfigToml', () => {
-  it('matches the config documented in cli/README.md', () => {
+  it('shows the managed provider block without choosing a model', () => {
     expect(buildCodexConfigToml()).toBe(
-      `model = "openai.gpt-5.6-sol"
-model_provider = "adp-gateway"
+      `model_provider = "adp-gateway"
 
 [model_providers.adp-gateway]
-name = "ADP Gateway (local auth proxy)"
+name = "adp-gateway"
 base_url = "http://127.0.0.1:9191/openai/v1"
 wire_api = "responses"
 env_key = "ADP_GATEWAY_DUMMY"`

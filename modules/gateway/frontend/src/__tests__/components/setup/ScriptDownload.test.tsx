@@ -3,8 +3,8 @@
  *
  * Both original entries were dead links (nothing served /api/cli/*, and bg-auth.ps1
  * had no source file at all). These tests pin the list to exactly the files the
- * backend actually serves — four since #4852 added `adp` and its installer, which
- * are the primary flow's payload even though the cards themselves are a fallback.
+ * backend actually serves, including the Python dependencies needed by the
+ * hand-installed proxy. The primary flow installs the complete CLI package.
  *
  * The list here and ALLOWED_SCRIPTS in src/cli_download/routes.py must agree; a
  * card whose URL is not allowlisted is a Download button that 404s, which is the
@@ -18,10 +18,10 @@ import { ScriptDownload, ScriptDownloadList } from '@/components/setup/ScriptDow
 afterEach(() => vi.restoreAllMocks());
 
 describe('ScriptDownloadList', () => {
-  it('lists exactly the four files the backend serves', () => {
+  it('lists the installer, launchers and required raw-script dependencies', () => {
     render(<ScriptDownloadList />);
 
-    expect(screen.getAllByRole('button', { name: 'Download' })).toHaveLength(4);
+    expect(screen.getAllByRole('button', { name: 'Download' })).toHaveLength(7);
   });
 
   it('offers bg-cognito-auth.sh', () => {
@@ -86,6 +86,9 @@ describe('ScriptDownloadList', () => {
     [1, '/api/cli/bg-gateway-proxy.py'],
     [2, '/api/cli/adp'],
     [3, '/api/cli/install.sh'],
+    [4, '/api/cli/adp_deployments.py'],
+    [5, '/api/cli/adp_native_test.py'],
+    [6, '/api/cli/adp_common.py'],
   ])('button %i downloads from the route the backend actually serves', (index, url) => {
     const open = vi.spyOn(window, 'open').mockImplementation(() => null);
     render(<ScriptDownloadList />);

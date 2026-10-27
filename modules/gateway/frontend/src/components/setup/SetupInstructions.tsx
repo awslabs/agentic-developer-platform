@@ -100,11 +100,10 @@ export const CODEX_PROXY_PORT = 9191;
  * hour (Issue #4156). `adp codex setup` writes this same block.
  */
 export function buildCodexConfigToml(port: number = CODEX_PROXY_PORT): string {
-  return `model = "openai.gpt-5.6-sol"
-model_provider = "adp-gateway"
+  return `model_provider = "adp-gateway"
 
 [model_providers.adp-gateway]
-name = "ADP Gateway (local auth proxy)"
+name = "adp-gateway"
 base_url = "http://127.0.0.1:${port}/openai/v1"
 wire_api = "responses"
 env_key = "ADP_GATEWAY_DUMMY"`;
@@ -226,6 +225,14 @@ export PATH="$HOME/.local/bin:$PATH"
 node --version
 npm --version`;
 
+const UBUNTU_CODEX_SANDBOX_SETUP = `sudo apt-get update
+sudo apt-get install -y --no-install-recommends bubblewrap apparmor-profiles apparmor-utils
+if test ! -e /etc/apparmor.d/bwrap-userns-restrict; then
+  sudo install -m 0644 /usr/share/apparmor/extra-profiles/bwrap-userns-restrict /etc/apparmor.d/bwrap-userns-restrict
+fi
+sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict
+bwrap --version`;
+
 function NpmToolPrerequisites({ tool, packageName }: { tool: string; packageName: string }) {
   return (
     <>
@@ -244,6 +251,11 @@ function NpmToolPrerequisites({ tool, packageName }: { tool: string; packageName
           . Check with <code className={CODE}>node --version</code> and{' '}
           <code className={CODE}>npm --version</code>.
         </li>
+        <li>
+          <strong>Shared ADP tools:</strong> your administrator must enable the Tools backend for
+          this deployment. Setup registers the <code className={CODE}>adp-tools</code> connection
+          automatically; model access and local file or shell tools work independently.
+        </li>
       </ul>
       <details className="mt-1">
         <summary className={SUMMARY}>Fresh Ubuntu 24.04 x86-64 machine (EC2 or SSH)</summary>
@@ -255,6 +267,33 @@ function NpmToolPrerequisites({ tool, packageName }: { tool: string; packageName
           <CodeSnippet>{UBUNTU_NODE_INSTALL}</CodeSnippet>
         </div>
       </details>
+      {tool === 'Codex' && (
+        <details className="mt-1">
+          <summary className={SUMMARY}>Codex on Linux: prepare the sandbox before running local tasks</summary>
+          <div className="mt-2 space-y-2">
+            <p>
+              Install your distribution's <code className={CODE}>bubblewrap</code> package. On
+              Ubuntu 24.04, also load its supplied AppArmor profile:
+            </p>
+            <CodeSnippet>{UBUNTU_CODEX_SANDBOX_SETUP}</CodeSnippet>
+            <p>
+              This enables sandboxed local commands with Ubuntu's user-namespace restriction
+              still enabled. After setup, verify with a task that reads a local file and runs a
+              command; a model reply alone does not test the sandbox. Other Linux distributions
+              should follow the{' '}
+              <a
+                href="https://developers.openai.com/codex/concepts/sandboxing/"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-primary-600 dark:text-primary-400 underline"
+              >
+                Codex sandboxing guide
+              </a>
+              .
+            </p>
+          </div>
+        </details>
+      )}
       <p>Install {tool} using a directory owned by your user:</p>
       <CodeSnippet>{`npm config set prefix "$HOME/.local"
 export PATH="$HOME/.local/bin:$PATH"
@@ -393,7 +432,7 @@ function RawScriptFallback({
         </p>
         <p>Fetch the {files.length > 1 ? 'scripts' : 'script'} into ~/bin:</p>
         <CodeSnippet>{buildInstallCommand(baseUrl, files)}</CodeSnippet>
-        <p>Sign in the same way:</p>
+        <p>For a GitHub account, approve sign-in in the browser:</p>
         <CodeSnippet>{`~/bin/bg-cognito-auth.sh login --web --gateway-url ${baseUrl}`}</CodeSnippet>
         <p>
           Write <code className={CODE}>{configPath}</code>:
@@ -422,7 +461,9 @@ function RawScriptFallback({
 
 export function SetupInstructions() {
   const baseUrl = getGatewayBaseUrl();
-  const anthropicSettings = JSON.stringify(buildAnthropicSettings(baseUrl), null, 2);
+  const anthropicSettings = JSON.stringify(
+    { ...buildAnthropicSettings(baseUrl), apiKeyHelper: SCRIPT_API_KEY_HELPER }, null, 2
+  );
   const bedrockSettings = JSON.stringify(buildBedrockSettings(baseUrl), null, 2);
   const codexConfigToml = buildCodexConfigToml();
 
@@ -478,13 +519,13 @@ export function SetupInstructions() {
           </p>
           <RawScriptFallback
             baseUrl={baseUrl}
-            files={['bg-cognito-auth.sh']}
+            files={['bg-cognito-auth.sh', 'adp_deployments.py']}
             configPath="~/.claude/settings.json"
             configBody={anthropicSettings}
             configNote={
               <p className="text-gray-500 dark:text-gray-400">
-                Installing by hand means no <code className={CODE}>~/.adp/bin</code>, so point{' '}
-                <code className={CODE}>apiKeyHelper</code> at the script you just fetched instead:{' '}
+                This hand-installed configuration points <code className={CODE}>apiKeyHelper</code>{' '}
+                at the script you fetched:{' '}
                 <code className={CODE}>{SCRIPT_API_KEY_HELPER}</code>
               </p>
             }
@@ -530,7 +571,8 @@ export function SetupInstructions() {
               <p>
                 A provider pointed at the local proxy, not at the gateway directly: Codex reads its
                 credential once at launch and never asks again, so a token written here would go
-                stale within the hour.
+                stale within the hour. Existing model settings are preserved. This shows the
+                default proxy port; the ADP launcher selects the active port for your session.
               </p>
               <CodeSnippet>{codexConfigToml}</CodeSnippet>
             </div>
@@ -569,10 +611,17 @@ export function SetupInstructions() {
           </p>
           <RawScriptFallback
             baseUrl={baseUrl}
-            files={['bg-cognito-auth.sh', 'bg-gateway-proxy.py']}
+            files={['bg-cognito-auth.sh', 'bg-gateway-proxy.py', 'adp_deployments.py', 'adp_native_test.py', 'adp_common.py']}
             configPath="~/.codex/config.toml"
             configBody={codexConfigToml}
-            runCommand={`~/bin/bg-cognito-auth.sh serve          # foreground; Ctrl-C to stop
+            configNote={
+              <p className="text-gray-500 dark:text-gray-400">
+                This raw-script recipe uses the default single-deployment configuration. For
+                named deployments or tenant selection, use the full installer and{' '}
+                <code className={CODE}>adp codex</code> so the active proxy is selected for you.
+              </p>
+            }
+            runCommand={`~/bin/bg-cognito-auth.sh serve --port ${CODEX_PROXY_PORT}  # foreground; Ctrl-C to stop
 # in a second terminal — each 'serve' publishes a new capability:
 ADP_GATEWAY_DUMMY="$(jq -r .capability ~/.bedrock-gateway/proxy.json)" codex`}
           />
@@ -769,6 +818,12 @@ ADP_GATEWAY_DUMMY="$(jq -r .capability ~/.bedrock-gateway/proxy.json)" codex`}
             dashboard. Your request should appear there within a few seconds — that confirms traffic
             is flowing through the gateway and being metered against your account. If it does not,
             see Troubleshooting below.
+          </p>
+          <p className="mt-2 text-sm text-gray-700 dark:text-gray-300">
+            <strong>Verify shared ADP tools separately:</strong> ask your assistant to list the
+            tools available from <code className={CODE}>adp-tools</code> without calling any of
+            them. Confirm that it lists available tools. A registered connection or a successful
+            model reply does not confirm tool discovery.
           </p>
         </Card>
       </section>

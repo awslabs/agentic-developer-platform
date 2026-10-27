@@ -121,6 +121,28 @@ export default function ClaudeSetup() {
           </div>
           <div>
             <h4 className="font-semibold text-gray-900 dark:text-white">
+              Codex sandbox — Operation not permitted
+            </h4>
+            <p className="mt-1">
+              If Codex reports <code className="font-mono">bwrap: loopback</code> with
+              <code className="font-mono"> Operation not permitted</code>, follow the Linux
+              sandbox prerequisites in the Codex tab. Ubuntu 24.04 needs the distribution's
+              Bubblewrap package and supplied AppArmor profile. Then repeat a local coding task
+              with the sandbox enabled.
+            </p>
+          </div>
+          <div>
+            <h4 className="font-semibold text-gray-900 dark:text-white">
+              503 Service Unavailable — shared ADP tools
+            </h4>
+            <p className="mt-1">
+              If the registered adp-tools connection cannot list tools, ask a platform
+              administrator to check the Tools backend readiness for this deployment. Model
+              replies and local file or shell tools can work independently of shared ADP tools.
+            </p>
+          </div>
+          <div>
+            <h4 className="font-semibold text-gray-900 dark:text-white">
               409 Conflict — pending approval
             </h4>
             <p className="mt-1">
