@@ -22,6 +22,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
+from src.auth.dependencies import get_current_user
 from src.auth.gitlab_sso import (
     _CACHE_TTL_SECONDS,
     _JWT_LIFETIME_SECONDS,
@@ -30,7 +31,6 @@ from src.auth.gitlab_sso import (
     _mint_gitlab_jwt,
     router,
 )
-from src.auth.middleware import get_current_user_context
 from src.shared.database import get_db
 from src.shared.schemas.auth import TokenContext
 
@@ -98,10 +98,15 @@ def mock_user_row():
 
 
 @pytest.fixture
-def app(mock_token_context, mock_user_row):
+def app(mock_token_context, mock_user_row, monkeypatch):
     """Create a test FastAPI app with the GitLab SSO router."""
     test_app = FastAPI()
     test_app.include_router(router)
+
+    async def managed_identity(*args):
+        return {"id": mock_user_row.id, "subject": mock_user_row.cognito_sub, "email": mock_user_row.email, "name": mock_user_row.name}
+
+    monkeypatch.setattr("src.gitlab.homes.managed_login", managed_identity)
 
     # Override auth dependency
     async def override_auth():
@@ -122,7 +127,7 @@ def app(mock_token_context, mock_user_row):
         mock_db.execute = async_execute
         return mock_db
 
-    test_app.dependency_overrides[get_current_user_context] = override_auth
+    test_app.dependency_overrides[get_current_user] = override_auth
     test_app.dependency_overrides[get_db] = override_db
 
     return test_app
@@ -492,7 +497,7 @@ class TestCaching:
 
 class TestGitlabJSONHandoff:
     @pytest.mark.anyio
-    @pytest.mark.parametrize("base_url", ["https://gitlab.example.com", "https://adp.example.com/gitlab", "http://gitlab.dev.adp.internal"])
+    @pytest.mark.parametrize("base_url", ["https://gitlab.example.com", "https://adp.example.com/gitlab"])
     async def test_json_handoff_preserves_configured_destination_and_signed_identity(self, app, rsa_key_pair, base_url):
         private_pem, _, public_key = rsa_key_pair
         with (

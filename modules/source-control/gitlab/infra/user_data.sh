@@ -40,7 +40,7 @@ rm -f "$GITLAB_REPO_SCRIPT"
 # -----------------------------------------------------------------------------
 # Install GitLab CE
 # -----------------------------------------------------------------------------
-EXTERNAL_URL="${gitlab_external_url}" apt-get install -y gitlab-ce=19.1.*
+EXTERNAL_URL="${gitlab_external_url}" apt-get install -y gitlab-ce='${gitlab_package_version}'
 
 # -----------------------------------------------------------------------------
 # Configure GitLab — ALB terminates TLS, GitLab listens on HTTP:80
@@ -161,6 +161,21 @@ OIDC_CONFIG
 # Reconfigure GitLab with updated settings (includes OIDC)
 # -----------------------------------------------------------------------------
 gitlab-ctl reconfigure
+
+%{ if portal_sso_enabled ~}
+apt-get install -y python3-boto3
+install -d -m 0700 /opt/adp-gitlab
+cat > /opt/adp-gitlab/configure-portal-sso.py <<'ADP_SSO_SETUP'
+${portal_sso_setup}
+ADP_SSO_SETUP
+cat > /opt/adp-gitlab/adp_jwt_validation.rb <<'ADP_SSO_GUARD'
+${portal_sso_guard}
+ADP_SSO_GUARD
+python3 /opt/adp-gitlab/configure-portal-sso.py \
+  --environment '${environment}' --region '${aws_region}' \
+  --portal-url 'https://${cloudfront_domain}' \
+  --guard-file /opt/adp-gitlab/adp_jwt_validation.rb
+%{ endif ~}
 
 # -----------------------------------------------------------------------------
 # Seed "Back to ADP Dashboard" appearance header (CloudFront mode only)
