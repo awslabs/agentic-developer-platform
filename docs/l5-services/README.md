@@ -1,8 +1,8 @@
 # L5 Services
 
-Design proposal for Product-configured services, initially Security threat
-modeling and static code review. **No service runtime is implemented here.**
-The Python distribution will be `adp-l5-services`, imported as `l5_services`.
+Architecture and contracts for Product-configured services, initially Security
+threat modeling and static code review, with DevOps and further service extensions.
+The Python distribution is `adp-l5-services`, imported as `l5_services`.
 Gateway hosts the HTTP API and shared clients; this module owns domain logic,
 state, migrations, workers, adapters, infrastructure and tests.
 
@@ -19,6 +19,8 @@ in [modules/L5-services](../../modules/L5-services/README.md).
 - [Consistency and verification](verification.md): evidence limits and acceptance mapping.
 - [DevOps Agent configuration manual](devopsagnent/configuration/README.md): AWS setup steps, existing CLI operations and the Product Profile configuration mapping.
 - [DevOps Agent implementation backlog](devopsagnent/backlog.md): common architecture, 19 stories, shared Security dependencies, delivery waves and advisory file groups.
+- [Transform, Well-Architected and FinOps expansion](capability-expansion.md): proposed service epics, shared architecture, Profile ownership and grouped delivery.
+- [Extracted POC evidence](poc-evidence.md): eight historical stories, run records, immutable report/helper sources and observed capability limits.
 
 Status: proposed for the repository's normal PR review. An issue reference to
 this document is not approval. The accepted revision must be recorded only after
@@ -33,7 +35,8 @@ python3 docs/l5-services/contracts/v1/validate.py
 python3 scripts/check-public-docs.py
 ```
 
-These commands make no cloud/provider calls. All runtime paths, commands and
-endpoints described in this module are proposed unless explicitly identified as
-existing evidence. Production setup requires the existing
+These commands make no cloud/provider calls. Shared runtime code now exists under
+`modules/L5-services/`; the expansion design records an inspected source baseline.
+Individual proposals and historical reports do not prove deployment or acceptance.
+Production setup requires the existing
 [deployment authority and playbook](../adp-platform-deployment/deploy-with-agent.md).
