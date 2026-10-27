@@ -111,13 +111,40 @@ def canonical_role_identity(session, source, role_arn, *, verify):
 
 
 def canonical_role_identity_snapshot(sessions, source, roles, *, verify):
-    """Fresh independent actor reads, bracketed once by live operation checks.
+    """Fresh independent actor reads, bracketed once by live operation checks."""
+    read_results = _actor_identity_results_reader(sessions, source, roles)
+
+    def read():
+        verify()
+        values = read_results()
+        verify()
+        return _canonical_role_identities(values, roles)
+
+    return read
+
+
+def _bootstrap_actor_identity_reads(sessions, source, roles):
+    """Read-only batch for the enclosing BootstrapClients.verify proof.
+
+    That proof owns fresh operation checks before these actor reads and after
+    its EKS target read. Credential refresh still checks its own authority.
+    This private reader must not be used as a standalone authorization check.
+    """
+    read_results = _actor_identity_results_reader(sessions, source, roles)
+
+    def read():
+        return _canonical_role_identities(read_results(), roles)
+
+    return read
+
+
+def _actor_identity_results_reader(sessions, source, roles):
+    """Construct bounded SDK reads without caching any observed result.
 
     Construct SDK clients on the owning thread. The returned reader uses only
-    thread-safe client calls; it caches no identity or authorization result.
+    thread-safe client calls and joins every started read, including on failure.
     """
     from concurrent.futures import ThreadPoolExecutor
-    from superplane_bootstrap.target import ProviderIdentity
 
     if set(sessions) != set(roles):
         raise LifecycleRefused("bootstrap actor sessions are incomplete")
@@ -125,7 +152,6 @@ def canonical_role_identity_snapshot(sessions, source, roles, *, verify):
     iam = source.client("iam")
 
     def read():
-        verify()
         with ThreadPoolExecutor(max_workers=6) as executor:
             identities = {
                 actor: executor.submit(client.get_caller_identity)
@@ -139,21 +165,26 @@ def canonical_role_identity_snapshot(sessions, source, roles, *, verify):
                 actor: (identities[actor].result(), observed[actor].result()["Role"])
                 for actor in roles
             }
-        verify()
-        result = {}
-        for actor, (identity, role) in values.items():
-            arn = roles[actor]
-            if (
-                role.get("Arn") != arn
-                or identity.get("Account") != arn.split(":")[4]
-                or identity.get("UserId", "").split(":", 1)[0] != role.get("RoleId")
-            ):
-                raise LifecycleRefused(
-                    "bootstrap actor does not hold the exact approved IAM role"
-                )
-            result[actor] = ProviderIdentity(
-                account_id=identity["Account"], principal_arn=arn
-            )
-        return result
+        return values
 
     return read
+
+
+def _canonical_role_identities(values, roles):
+    from superplane_bootstrap.target import ProviderIdentity
+
+    result = {}
+    for actor, (identity, role) in values.items():
+        arn = roles[actor]
+        if (
+            role.get("Arn") != arn
+            or identity.get("Account") != arn.split(":")[4]
+            or identity.get("UserId", "").split(":", 1)[0] != role.get("RoleId")
+        ):
+            raise LifecycleRefused(
+                "bootstrap actor does not hold the exact approved IAM role"
+            )
+        result[actor] = ProviderIdentity(
+            account_id=identity["Account"], principal_arn=arn
+        )
+    return result

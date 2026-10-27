@@ -7,9 +7,9 @@ import time
 
 from .cluster_clients import kubernetes_client, scoped_entry_client, write_kubeconfig
 from .credentials import (
+    _bootstrap_actor_identity_reads,
     assume_session,
     canonical_role_identity,
-    canonical_role_identity_snapshot,
 )
 from .network import OwnedNetworkObservations
 from .process import AsyncBridgeStore, WorkerProcesses
@@ -219,9 +219,9 @@ def bootstrap(
         )
         for actor in roles
     }
-    identity_snapshot = canonical_role_identity_snapshot(
-        sessions, session, roles, verify=verify
-    )
+    # BootstrapClients.verify brackets the complete actor/EKS read-only proof
+    # with fresh operation checks. Avoid a second nested bracket for these reads.
+    identity_snapshot = _bootstrap_actor_identity_reads(sessions, session, roles)
     manifests = {name: crds for name in WORKSPACE_CRDS}
     dynamic = {
         actor: kubernetes_client(runners[actor], outputs, name="workspace")
