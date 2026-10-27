@@ -376,6 +376,7 @@ Story AC rows  ──derive──▶  Wave evaluation issue (run-only, determini
 
 ## See also
 
+- [DevLake POC delivery flow](../engineering-insights/devlake-poc/delivery-flow/README.md) — canonical plan alongside its Engineering Insights architecture and story designs.
 - [`modules/gateway/cli/flow.md`](../../modules/gateway/cli/flow.md) — full CLI semantics, exit codes, cost model.
 - [`docs/orchestration/glossary.md`](../orchestration/glossary.md) — terms (flow, wave, node, gate, lease).
 - [`docs/orchestration-issue-guide.md`](../orchestration-issue-guide.md) — issue sizing and structure.
