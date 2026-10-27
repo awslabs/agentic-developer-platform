@@ -10,7 +10,7 @@ import httpx
 from botocore.exceptions import ClientError
 from fastapi import HTTPException
 
-from src.shared.identity.oauth_setup import identity_config
+from src.shared.identity.oauth_setup import atlassian_identity_metadata_matches, identity_config
 
 
 def _post_registration(url, *, json, timeout, follow_redirects):
@@ -36,7 +36,6 @@ def prepare_dynamic_client(setup, plan, *, before_effects, lease_guard, post=Non
         "authorizationEndpoint": plan["authorization_endpoint"],
         "tokenEndpoint": plan["token_endpoint"],
         "responseTypes": ["code"],
-        "tokenEndpointAuthMethods": ["client_secret_basic"],
     }
     config = {"oauthDiscovery": {"authorizationServerMetadata": metadata}, "clientAuthenticationMethod": "CLIENT_SECRET_BASIC"}
     secret_ref = plan["app_secret_ref"]
@@ -128,7 +127,7 @@ def prepare_dynamic_client(setup, plan, *, before_effects, lease_guard, post=Non
     if (
         provider.get("credentialProviderVendor") != "CustomOauth2"
         or tags.get("adp-config-digest") != digest
-        or actual.get("oauthDiscovery", {}).get("authorizationServerMetadata") != metadata
+        or not atlassian_identity_metadata_matches(actual.get("oauthDiscovery", {}).get("authorizationServerMetadata"), metadata)
         or actual.get("clientAuthenticationMethod") != "CLIENT_SECRET_BASIC"
         or parsed.scheme != "https"
         or parsed.netloc != f"bedrock-agentcore.{setup.settings.aws_region}.amazonaws.com"
@@ -217,7 +216,7 @@ def prepare_dynamic_client(setup, plan, *, before_effects, lease_guard, post=Non
         and provider.get("clientSecretSource") == "EXTERNAL"
         and provider.get("clientSecretArn") == {"secretArn": secret_ref}
         and provider.get("clientSecretJsonKey") == "client_secret"
-        and final.get("oauthDiscovery", {}).get("authorizationServerMetadata") == metadata
+        and atlassian_identity_metadata_matches(final.get("oauthDiscovery", {}).get("authorizationServerMetadata"), metadata)
         and final.get("clientAuthenticationMethod") == "CLIENT_SECRET_BASIC"
     ):
         return {"status": "prepared", "callback_url": callback, "return_url": plan["return_url"]}

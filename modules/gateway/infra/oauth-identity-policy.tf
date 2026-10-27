@@ -82,6 +82,14 @@ locals {
   ]
   gateway_atlassian_mcp_statements = [
     {
+      # AgentCore checks this dependent action when creating an OAuth provider,
+      # including with an external client secret and an existing default vault.
+      Sid      = "AtlassianMcpVaultBootstrap"
+      Effect   = "Allow"
+      Action   = ["bedrock-agentcore:CreateTokenVault"]
+      Resource = ["arn:aws:bedrock-agentcore:${var.aws_region}:${data.aws_caller_identity.current.account_id}:token-vault/default"]
+    },
+    {
       # Keep the original OAuth statements' resource lists unchanged so the
       # second-pass retirement gate can prove their legacy grants survived.
       # #8822 added this workload identity to both lists; the same three actions

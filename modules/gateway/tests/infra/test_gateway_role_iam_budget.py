@@ -452,7 +452,11 @@ class TestStatementsSurviveTheMove:
         for group, expected in RETIRED_SIDS.items():
             sids = [statement["Sid"] for statement in documents[group]["Statement"]]
             # New app-registration grants were not part of the historical move.
-            added = {"AtlassianMcpProviderSetup", "AtlassianMcpWorkloadSetup", "AtlassianMcpUserTokenAccess"} if group == "identity" else set()
+            added = (
+                {"AtlassianMcpProviderSetup", "AtlassianMcpWorkloadSetup", "AtlassianMcpUserTokenAccess", "AtlassianMcpVaultBootstrap"}
+                if group == "identity"
+                else set()
+            )
             if group == "agents":
                 added = {
                     "ProductEvaluatorRoleIdentity",

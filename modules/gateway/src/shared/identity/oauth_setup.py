@@ -42,6 +42,12 @@ ATLASSIAN_MCP_CONFIG_KEYS = frozenset(
 )
 
 
+def atlassian_identity_metadata_matches(actual, expected):
+    # Older providers may still return the deprecated field. Preserve those
+    # registrations when it agrees with the explicitly verified BASIC method.
+    return actual == expected or actual == {**expected, "tokenEndpointAuthMethods": ["client_secret_basic"]}
+
+
 def atlassian_mcp_config(settings, secret_store):
     """Load the release-owned, nonsecret provider plan; never accept browser inputs."""
     if not settings.atlassian_config_ref or not settings.atlassian_contract_revision or not settings.atlassian_metadata_sha256:
@@ -216,7 +222,6 @@ class OAuthAppSetup:
             "authorizationEndpoint": plan["authorization_endpoint"],
             "tokenEndpoint": plan["token_endpoint"],
             "responseTypes": ["code"],
-            "tokenEndpointAuthMethods": ["client_secret_basic"],
         }
         digest = hashlib.sha256(json.dumps(plan, sort_keys=True).encode()).hexdigest()
         try:
@@ -264,7 +269,7 @@ class OAuthAppSetup:
             if (
                 existing_provider.get("credentialProviderVendor") != "CustomOauth2"
                 or tags.get("adp-config-digest") != digest
-                or actual.get("oauthDiscovery", {}).get("authorizationServerMetadata") != metadata
+                or not atlassian_identity_metadata_matches(actual.get("oauthDiscovery", {}).get("authorizationServerMetadata"), metadata)
                 or actual.get("clientId") != plan["client_id"]
                 or actual.get("clientAuthenticationMethod") != "CLIENT_SECRET_BASIC"
                 or existing_provider.get("clientSecretSource") != "EXTERNAL"

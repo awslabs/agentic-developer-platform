@@ -94,6 +94,11 @@ def mcp_setup(setup):
 
     def create_provider(**kwargs):
         config = kwargs["oauth2ProviderConfigInput"]["customOauth2ProviderConfig"]
+        if "tokenEndpointAuthMethods" in config["oauthDiscovery"]["authorizationServerMetadata"] and "clientAuthenticationMethod" in config:
+            raise ClientError(
+                {"Error": {"Code": "ValidationException", "Message": "Both authentication method fields cannot be provided together"}},
+                "CreateOauth2CredentialProvider",
+            )
         records["provider"] = {
             "credentialProviderArn": "arn:aws:bedrock-agentcore:us-east-1:123456789012:oauth2credentialprovider/test",
             "credentialProviderVendor": kwargs["credentialProviderVendor"],
@@ -219,7 +224,6 @@ def test_atlassian_automatic_setup_retains_single_provider_after_restart(mcp_reg
                     "authorizationEndpoint": "https://auth.atlassian.com/authorize",
                     "tokenEndpoint": "https://auth.atlassian.com/oauth/token",
                     "responseTypes": ["code"],
-                    "tokenEndpointAuthMethods": ["client_secret_basic"],
                 }
             },
         }
@@ -650,6 +654,11 @@ def dynamic_client_setup(mcp_setup):
 
     def create_provider(**kwargs):
         config = kwargs["oauth2ProviderConfigInput"]["customOauth2ProviderConfig"]
+        if "tokenEndpointAuthMethods" in config["oauthDiscovery"]["authorizationServerMetadata"] and "clientAuthenticationMethod" in config:
+            raise ClientError(
+                {"Error": {"Code": "ValidationException", "Message": "Both authentication method fields cannot be provided together"}},
+                "CreateOauth2CredentialProvider",
+            )
         assert config["clientSecretSource"] == "EXTERNAL"
         assert config["clientSecretConfig"] == {"secretId": plan["app_secret_ref"], "jsonKey": "bootstrap_secret"}
         assert len(store["bootstrap_secret"]) >= 32
@@ -673,6 +682,11 @@ def dynamic_client_setup(mcp_setup):
 
     def update_provider(**kwargs):
         config = kwargs["oauth2ProviderConfigInput"]["customOauth2ProviderConfig"]
+        if "tokenEndpointAuthMethods" in config["oauthDiscovery"]["authorizationServerMetadata"] and "clientAuthenticationMethod" in config:
+            raise ClientError(
+                {"Error": {"Code": "ValidationException", "Message": "Both authentication method fields cannot be provided together"}},
+                "UpdateOauth2CredentialProvider",
+            )
         assert config["clientSecretSource"] == "EXTERNAL"
         assert config["clientSecretConfig"] == {"secretId": plan["app_secret_ref"], "jsonKey": "client_secret"}
         records["provider"]["oauth2ProviderConfigOutput"]["customOauth2ProviderConfig"]["clientId"] = config["clientId"]
@@ -734,6 +748,27 @@ def test_dynamic_client_registers_once_and_retains_real_credentials(dynamic_clie
     assert store["client_id"] == "registered-client"
     assert "secret-sentinel" not in json.dumps(first) + json.dumps(second)
     assert setup.atlassian_mcp_status(policy_result="allowed")["status"] == "consent_required"
+
+
+@pytest.mark.parametrize("legacy_method", ["client_secret_basic", "client_secret_post"])
+@pytest.mark.parametrize("dynamic", [False, True])
+def test_existing_atlassian_provider_preserves_only_compatible_legacy_metadata(request, legacy_method, dynamic):
+    fixture = request.getfixturevalue("dynamic_client_setup" if dynamic else "mcp_setup")
+    setup, _, records = fixture[:3]
+    options = {"before_effects": lambda: None}
+    if dynamic:
+        post = fixture[-1]
+        options.update(registration_lease=lambda: None, registration_post=post)
+    first = setup.prepare_atlassian_mcp(**options)
+    config = records["provider"]["oauth2ProviderConfigOutput"]["customOauth2ProviderConfig"]
+    config["oauthDiscovery"]["authorizationServerMetadata"]["tokenEndpointAuthMethods"] = [legacy_method]
+    if legacy_method == "client_secret_basic":
+        assert setup.prepare_atlassian_mcp(before_effects=None) == first
+    else:
+        with pytest.raises(HTTPException) as error:
+            setup.prepare_atlassian_mcp(before_effects=None)
+        assert error.value.status_code == 409
+    assert setup.control.create_oauth2_credential_provider.call_count == 1
 
 
 @pytest.mark.parametrize("created", [False, True])

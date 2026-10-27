@@ -2,8 +2,27 @@
 
 from pathlib import Path
 
+import pytest
+
 SOURCE = Path(__file__).resolve().parents[2] / "infra" / "oauth-identity-policy.tf"
 ROLE_POLICIES = Path(__file__).resolve().parents[2] / "infra" / "gateway-role-policies.tf"
+
+
+@pytest.mark.parametrize("target", [("dev", "us-east-1", "000000000000"), ("prod", "eu-west-1", "123456789012")])
+def test_provider_bootstrap_only_authorizes_the_deployments_default_vault(target):
+    from tests.infra.test_gateway_role_iam_budget import consolidated_documents
+
+    _, region, account = target
+    documents = consolidated_documents(*target, everything_on=True)
+    matching = [row for document in documents.values() for row in document["Statement"] if "bedrock-agentcore:CreateTokenVault" in row["Action"]]
+    assert matching == [
+        {
+            "Sid": "AtlassianMcpVaultBootstrap",
+            "Effect": "Allow",
+            "Action": ["bedrock-agentcore:CreateTokenVault"],
+            "Resource": [f"arn:aws:bedrock-agentcore:{region}:{account}:token-vault/default"],
+        }
+    ]
 
 
 def test_identity_policy_limits_user_token_and_consent_to_gateway_service():
