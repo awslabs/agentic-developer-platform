@@ -51,6 +51,7 @@ INSTALLED_FILES = [
     "adp-flow.py",
     "adp-onboard.py",
     "adp-insights.py",
+    "adp-service.py",
     "command-manifest.json",
     "adp-native-credentials.py",
     "adp_private_credentials.py",

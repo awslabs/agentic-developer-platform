@@ -224,6 +224,7 @@ _READINESS = {
     "model_route": _model_route_ready,
     # Provider tables/pools require actual service observation; discovery does not probe or mint identities.
     "machine_provider": lambda: None,
+    "l5": lambda: None,
 }
 
 
@@ -235,6 +236,8 @@ _READINESS = {
 # is renamed only with a schema version bump.
 OPERATIONS = (
     Operation("insights.context.read", summary="Read authorized dated business context"),
+    Operation("service.read", summary="Read scoped L5 Product service state", readiness="l5"),
+    Operation("service.mutate", summary="Change scoped L5 Product service state", readiness="l5", mutates=True),
     Operation("product.list", summary="List accessible Products"),
     Operation("product.show", summary="Read an accessible Product profile"),
     Operation("product.history", summary="Read scoped Product change history"),
@@ -531,6 +534,8 @@ async def _permitted(operation: Operation, caller: TokenContext, access: AccessC
         return False
     if operation.id.startswith("devbox.") and (caller.account_type != "human" or not caller.org_id):
         return False
+    if operation.id.startswith("service."):
+        return None
     if operation.permission is None:
         if operation.platform_admin:
             return caller.is_admin

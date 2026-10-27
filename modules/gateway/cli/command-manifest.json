@@ -11317,6 +11317,1370 @@
       "response": {"stream": "single-json", "schema": "Remaining scoped Product profile; unlinked Project is retained in CLI envelope"},
       "required_capabilities": ["product.project.unbind"],
       "tests": ["tests/products/test_i04.py"]
+    },
+    {
+      "command": "adp service list",
+      "helper": "adp-service.py",
+      "status": "shipped",
+      "mutates": false,
+      "operation": "service.read",
+      "flags": [
+        "--json",
+        "--product",
+        "--project",
+        "--service"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "GET"
+        ],
+        "paths": [
+          "/v1/products/{product_id}/projects/{project_id}/services"
+        ],
+        "schema": "Scoped L5 service v1; conditional headers and input JSON for mutations"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "Service response in CLI JSON envelope"
+      },
+      "required_capabilities": [
+        "service.read"
+      ],
+      "tests": [
+        "tests/cli/test_l5_security.py"
+      ]
+    },
+    {
+      "command": "adp service options",
+      "helper": "adp-service.py",
+      "status": "shipped",
+      "mutates": false,
+      "operation": "service.read",
+      "flags": [
+        "--json",
+        "--product",
+        "--project",
+        "--service"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "GET"
+        ],
+        "paths": [
+          "/v1/products/{product_id}/projects/{project_id}/services/{service_id}/configuration/options"
+        ],
+        "schema": "Scoped L5 service v1; conditional headers and input JSON for mutations"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "Service response in CLI JSON envelope"
+      },
+      "required_capabilities": [
+        "service.read"
+      ],
+      "tests": [
+        "tests/cli/test_l5_security.py"
+      ]
+    },
+    {
+      "command": "adp service check",
+      "helper": "adp-service.py",
+      "status": "shipped",
+      "mutates": false,
+      "operation": "service.read",
+      "flags": [
+        "--json",
+        "--product",
+        "--project",
+        "--service"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "POST"
+        ],
+        "paths": [
+          "/v1/products/{product_id}/projects/{project_id}/services/{service_id}/configuration/check"
+        ],
+        "schema": "Scoped L5 service v1; conditional headers and input JSON for mutations"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "Service response in CLI JSON envelope"
+      },
+      "required_capabilities": [
+        "service.read"
+      ],
+      "tests": [
+        "tests/cli/test_l5_security.py"
+      ]
+    },
+    {
+      "command": "adp service config show",
+      "helper": "adp-service.py",
+      "status": "shipped",
+      "mutates": false,
+      "operation": "service.read",
+      "flags": [
+        "--json",
+        "--product",
+        "--project",
+        "--service"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "GET"
+        ],
+        "paths": [
+          "/v1/products/{product_id}/projects/{project_id}/services/{service_id}/configuration"
+        ],
+        "schema": "Scoped L5 service v1; conditional headers and input JSON for mutations"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "Service response in CLI JSON envelope"
+      },
+      "required_capabilities": [
+        "service.read"
+      ],
+      "tests": [
+        "tests/cli/test_l5_security.py"
+      ]
+    },
+    {
+      "command": "adp service config history",
+      "helper": "adp-service.py",
+      "status": "shipped",
+      "mutates": false,
+      "operation": "service.read",
+      "flags": [
+        "--json",
+        "--product",
+        "--project",
+        "--service"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "GET"
+        ],
+        "paths": [
+          "/v1/products/{product_id}/projects/{project_id}/services/{service_id}/configuration/versions"
+        ],
+        "schema": "Scoped L5 service v1; conditional headers and input JSON for mutations"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "Service response in CLI JSON envelope"
+      },
+      "required_capabilities": [
+        "service.read"
+      ],
+      "tests": [
+        "tests/cli/test_l5_security.py"
+      ]
+    },
+    {
+      "command": "adp service config version",
+      "helper": "adp-service.py",
+      "status": "shipped",
+      "mutates": false,
+      "operation": "service.read",
+      "flags": [
+        "--json",
+        "--product",
+        "--project",
+        "--revision",
+        "--service"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "GET"
+        ],
+        "paths": [
+          "/v1/products/{product_id}/projects/{project_id}/services/{service_id}/configuration/versions/{revision}"
+        ],
+        "schema": "Scoped L5 service v1; conditional headers and input JSON for mutations"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "Service response in CLI JSON envelope"
+      },
+      "required_capabilities": [
+        "service.read"
+      ],
+      "tests": [
+        "tests/cli/test_l5_security.py"
+      ]
+    },
+    {
+      "command": "adp service config update",
+      "helper": "adp-service.py",
+      "status": "shipped",
+      "mutates": true,
+      "operation": "service.mutate",
+      "flags": [
+        "--idempotency-key",
+        "--if-match",
+        "--if-none-match",
+        "--input",
+        "--json",
+        "--product",
+        "--project",
+        "--service"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "PUT"
+        ],
+        "paths": [
+          "/v1/products/{product_id}/projects/{project_id}/services/{service_id}/configuration"
+        ],
+        "schema": "Scoped L5 service v1; conditional headers and input JSON for mutations"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "Service response in CLI JSON envelope"
+      },
+      "required_capabilities": [
+        "service.mutate"
+      ],
+      "tests": [
+        "tests/cli/test_l5_security.py"
+      ]
+    },
+    {
+      "command": "adp service config refresh",
+      "helper": "adp-service.py",
+      "status": "shipped",
+      "mutates": true,
+      "operation": "service.mutate",
+      "flags": [
+        "--idempotency-key",
+        "--if-match",
+        "--input",
+        "--json",
+        "--product",
+        "--project",
+        "--service"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "POST"
+        ],
+        "paths": [
+          "/v1/products/{product_id}/projects/{project_id}/services/{service_id}/configuration/refresh"
+        ],
+        "schema": "Scoped L5 service v1; conditional headers and input JSON for mutations"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "Service response in CLI JSON envelope"
+      },
+      "required_capabilities": [
+        "service.mutate"
+      ],
+      "tests": [
+        "tests/cli/test_l5_security.py"
+      ]
+    },
+    {
+      "command": "adp service binding list",
+      "helper": "adp-service.py",
+      "status": "shipped",
+      "mutates": false,
+      "operation": "service.read",
+      "flags": [
+        "--json",
+        "--product",
+        "--project",
+        "--service"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "GET"
+        ],
+        "paths": [
+          "/v1/products/{product_id}/projects/{project_id}/services/{service_id}/bindings"
+        ],
+        "schema": "Scoped L5 service v1; conditional headers and input JSON for mutations"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "Service response in CLI JSON envelope"
+      },
+      "required_capabilities": [
+        "service.read"
+      ],
+      "tests": [
+        "tests/cli/test_l5_security.py"
+      ]
+    },
+    {
+      "command": "adp service binding show",
+      "helper": "adp-service.py",
+      "status": "shipped",
+      "mutates": false,
+      "operation": "service.read",
+      "flags": [
+        "--binding-id",
+        "--json",
+        "--product",
+        "--project",
+        "--service"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "GET"
+        ],
+        "paths": [
+          "/v1/products/{product_id}/projects/{project_id}/services/{service_id}/bindings/{binding_id}"
+        ],
+        "schema": "Scoped L5 service v1; conditional headers and input JSON for mutations"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "Service response in CLI JSON envelope"
+      },
+      "required_capabilities": [
+        "service.read"
+      ],
+      "tests": [
+        "tests/cli/test_l5_security.py"
+      ]
+    },
+    {
+      "command": "adp service binding status",
+      "helper": "adp-service.py",
+      "status": "shipped",
+      "mutates": false,
+      "operation": "service.read",
+      "flags": [
+        "--json",
+        "--operation-id",
+        "--product",
+        "--project",
+        "--service"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "GET"
+        ],
+        "paths": [
+          "/v1/products/{product_id}/projects/{project_id}/services/{service_id}/binding-operations/{operation_id}"
+        ],
+        "schema": "Scoped L5 service v1; conditional headers and input JSON for mutations"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "Service response in CLI JSON envelope"
+      },
+      "required_capabilities": [
+        "service.read"
+      ],
+      "tests": [
+        "tests/cli/test_l5_security.py"
+      ]
+    },
+    {
+      "command": "adp service binding create",
+      "helper": "adp-service.py",
+      "status": "shipped",
+      "mutates": true,
+      "operation": "service.mutate",
+      "flags": [
+        "--idempotency-key",
+        "--input",
+        "--json",
+        "--product",
+        "--project",
+        "--service"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "POST"
+        ],
+        "paths": [
+          "/v1/products/{product_id}/projects/{project_id}/services/{service_id}/binding-operations"
+        ],
+        "schema": "Scoped L5 service v1; conditional headers and input JSON for mutations"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "Service response in CLI JSON envelope"
+      },
+      "required_capabilities": [
+        "service.mutate"
+      ],
+      "tests": [
+        "tests/cli/test_l5_security.py"
+      ]
+    },
+    {
+      "command": "adp service binding link",
+      "helper": "adp-service.py",
+      "status": "shipped",
+      "mutates": true,
+      "operation": "service.mutate",
+      "flags": [
+        "--idempotency-key",
+        "--input",
+        "--json",
+        "--product",
+        "--project",
+        "--service"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "POST"
+        ],
+        "paths": [
+          "/v1/products/{product_id}/projects/{project_id}/services/{service_id}/binding-operations"
+        ],
+        "schema": "Scoped L5 service v1; conditional headers and input JSON for mutations"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "Service response in CLI JSON envelope"
+      },
+      "required_capabilities": [
+        "service.mutate"
+      ],
+      "tests": [
+        "tests/cli/test_l5_security.py"
+      ]
+    },
+    {
+      "command": "adp service binding check",
+      "helper": "adp-service.py",
+      "status": "shipped",
+      "mutates": true,
+      "operation": "service.mutate",
+      "flags": [
+        "--idempotency-key",
+        "--if-match",
+        "--input",
+        "--json",
+        "--product",
+        "--project",
+        "--service"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "POST"
+        ],
+        "paths": [
+          "/v1/products/{product_id}/projects/{project_id}/services/{service_id}/binding-operations"
+        ],
+        "schema": "Scoped L5 service v1; conditional headers and input JSON for mutations"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "Service response in CLI JSON envelope"
+      },
+      "required_capabilities": [
+        "service.mutate"
+      ],
+      "tests": [
+        "tests/cli/test_l5_security.py"
+      ]
+    },
+    {
+      "command": "adp service binding update",
+      "helper": "adp-service.py",
+      "status": "shipped",
+      "mutates": true,
+      "operation": "service.mutate",
+      "flags": [
+        "--idempotency-key",
+        "--if-match",
+        "--input",
+        "--json",
+        "--product",
+        "--project",
+        "--service"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "POST"
+        ],
+        "paths": [
+          "/v1/products/{product_id}/projects/{project_id}/services/{service_id}/binding-operations"
+        ],
+        "schema": "Scoped L5 service v1; conditional headers and input JSON for mutations"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "Service response in CLI JSON envelope"
+      },
+      "required_capabilities": [
+        "service.mutate"
+      ],
+      "tests": [
+        "tests/cli/test_l5_security.py"
+      ]
+    },
+    {
+      "command": "adp service binding suspend",
+      "helper": "adp-service.py",
+      "status": "shipped",
+      "mutates": true,
+      "operation": "service.mutate",
+      "flags": [
+        "--idempotency-key",
+        "--if-match",
+        "--input",
+        "--json",
+        "--product",
+        "--project",
+        "--service"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "POST"
+        ],
+        "paths": [
+          "/v1/products/{product_id}/projects/{project_id}/services/{service_id}/binding-operations"
+        ],
+        "schema": "Scoped L5 service v1; conditional headers and input JSON for mutations"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "Service response in CLI JSON envelope"
+      },
+      "required_capabilities": [
+        "service.mutate"
+      ],
+      "tests": [
+        "tests/cli/test_l5_security.py"
+      ]
+    },
+    {
+      "command": "adp service binding resume",
+      "helper": "adp-service.py",
+      "status": "shipped",
+      "mutates": true,
+      "operation": "service.mutate",
+      "flags": [
+        "--idempotency-key",
+        "--if-match",
+        "--input",
+        "--json",
+        "--product",
+        "--project",
+        "--service"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "POST"
+        ],
+        "paths": [
+          "/v1/products/{product_id}/projects/{project_id}/services/{service_id}/binding-operations"
+        ],
+        "schema": "Scoped L5 service v1; conditional headers and input JSON for mutations"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "Service response in CLI JSON envelope"
+      },
+      "required_capabilities": [
+        "service.mutate"
+      ],
+      "tests": [
+        "tests/cli/test_l5_security.py"
+      ]
+    },
+    {
+      "command": "adp service binding unlink",
+      "helper": "adp-service.py",
+      "status": "shipped",
+      "mutates": true,
+      "operation": "service.mutate",
+      "flags": [
+        "--idempotency-key",
+        "--if-match",
+        "--input",
+        "--json",
+        "--product",
+        "--project",
+        "--service"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "POST"
+        ],
+        "paths": [
+          "/v1/products/{product_id}/projects/{project_id}/services/{service_id}/binding-operations"
+        ],
+        "schema": "Scoped L5 service v1; conditional headers and input JSON for mutations"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "Service response in CLI JSON envelope"
+      },
+      "required_capabilities": [
+        "service.mutate"
+      ],
+      "tests": [
+        "tests/cli/test_l5_security.py"
+      ]
+    },
+    {
+      "command": "adp service binding cleanup",
+      "helper": "adp-service.py",
+      "status": "shipped",
+      "mutates": true,
+      "operation": "service.mutate",
+      "flags": [
+        "--idempotency-key",
+        "--if-match",
+        "--input",
+        "--json",
+        "--product",
+        "--project",
+        "--service"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "POST"
+        ],
+        "paths": [
+          "/v1/products/{product_id}/projects/{project_id}/services/{service_id}/binding-operations"
+        ],
+        "schema": "Scoped L5 service v1; conditional headers and input JSON for mutations"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "Service response in CLI JSON envelope"
+      },
+      "required_capabilities": [
+        "service.mutate"
+      ],
+      "tests": [
+        "tests/cli/test_l5_security.py"
+      ]
+    },
+    {
+      "command": "adp service binding reconcile",
+      "helper": "adp-service.py",
+      "status": "shipped",
+      "mutates": true,
+      "operation": "service.mutate",
+      "flags": [
+        "--idempotency-key",
+        "--input",
+        "--json",
+        "--operation-id",
+        "--product",
+        "--project",
+        "--service"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "POST"
+        ],
+        "paths": [
+          "/v1/products/{product_id}/projects/{project_id}/services/{service_id}/binding-operations/{operation_id}/reconcile"
+        ],
+        "schema": "Scoped L5 service v1; conditional headers and input JSON for mutations"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "Service response in CLI JSON envelope"
+      },
+      "required_capabilities": [
+        "service.mutate"
+      ],
+      "tests": [
+        "tests/cli/test_l5_security.py"
+      ]
+    },
+    {
+      "command": "adp service run",
+      "helper": "adp-service.py",
+      "status": "shipped",
+      "mutates": true,
+      "operation": "service.mutate",
+      "flags": [
+        "--idempotency-key",
+        "--input",
+        "--json",
+        "--product",
+        "--project",
+        "--service"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "POST"
+        ],
+        "paths": [
+          "/v1/products/{product_id}/projects/{project_id}/services/{service_id}/runs"
+        ],
+        "schema": "Scoped L5 service v1; keyed mutation and bounded readback"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "Service response or run receipt in CLI JSON envelope"
+      },
+      "required_capabilities": [
+        "service.mutate"
+      ],
+      "tests": [
+        "tests/cli/test_l5_security.py"
+      ]
+    },
+    {
+      "command": "adp service runs",
+      "helper": "adp-service.py",
+      "status": "shipped",
+      "mutates": false,
+      "operation": "service.read",
+      "flags": [
+        "--cursor",
+        "--json",
+        "--limit",
+        "--product",
+        "--project",
+        "--service"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "GET"
+        ],
+        "paths": [
+          "/v1/products/{product_id}/projects/{project_id}/services/{service_id}/runs"
+        ],
+        "schema": "Scoped L5 service v1; keyed mutation and bounded readback"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "Service response or run receipt in CLI JSON envelope"
+      },
+      "required_capabilities": [
+        "service.read"
+      ],
+      "tests": [
+        "tests/cli/test_l5_security.py"
+      ]
+    },
+    {
+      "command": "adp service status",
+      "helper": "adp-service.py",
+      "status": "shipped",
+      "mutates": false,
+      "operation": "service.read",
+      "flags": [
+        "--json",
+        "--product",
+        "--project",
+        "--run-id",
+        "--service"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "GET"
+        ],
+        "paths": [
+          "/v1/products/{product_id}/projects/{project_id}/services/{service_id}/runs/{run_id}"
+        ],
+        "schema": "Scoped L5 service v1; keyed mutation and bounded readback"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "Service response or run receipt in CLI JSON envelope"
+      },
+      "required_capabilities": [
+        "service.read"
+      ],
+      "tests": [
+        "tests/cli/test_l5_security.py"
+      ]
+    },
+    {
+      "command": "adp service results",
+      "helper": "adp-service.py",
+      "status": "shipped",
+      "mutates": false,
+      "operation": "service.read",
+      "flags": [
+        "--cursor",
+        "--json",
+        "--limit",
+        "--product",
+        "--project",
+        "--service"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "GET"
+        ],
+        "paths": [
+          "/v1/products/{product_id}/projects/{project_id}/services/{service_id}/results"
+        ],
+        "schema": "Scoped L5 service v1; keyed mutation and bounded readback"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "Service response or run receipt in CLI JSON envelope"
+      },
+      "required_capabilities": [
+        "service.read"
+      ],
+      "tests": [
+        "tests/cli/test_l5_security.py"
+      ]
+    },
+    {
+      "command": "adp service findings",
+      "helper": "adp-service.py",
+      "status": "shipped",
+      "mutates": false,
+      "operation": "service.read",
+      "flags": [
+        "--json",
+        "--product",
+        "--project",
+        "--result-id",
+        "--service"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "GET"
+        ],
+        "paths": [
+          "/v1/products/{product_id}/projects/{project_id}/services/{service_id}/results/{result_id}/findings"
+        ],
+        "schema": "Scoped L5 service v1; keyed mutation and bounded readback"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "Service response or run receipt in CLI JSON envelope"
+      },
+      "required_capabilities": [
+        "service.read"
+      ],
+      "tests": [
+        "tests/cli/test_l5_security.py"
+      ]
+    },
+    {
+      "command": "adp service wait",
+      "helper": "adp-service.py",
+      "status": "shipped",
+      "mutates": false,
+      "operation": "service.read",
+      "flags": [
+        "--json",
+        "--poll-seconds",
+        "--product",
+        "--project",
+        "--run-id",
+        "--service",
+        "--wait-seconds"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "GET"
+        ],
+        "paths": [
+          "/v1/products/{product_id}/projects/{project_id}/services/{service_id}/runs/{run_id}"
+        ],
+        "schema": "Scoped L5 service v1; keyed mutation and bounded readback"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "Service response or run receipt in CLI JSON envelope"
+      },
+      "required_capabilities": [
+        "service.read"
+      ],
+      "tests": [
+        "tests/cli/test_l5_security.py"
+      ]
+    },
+    {
+      "command": "adp service cancel",
+      "helper": "adp-service.py",
+      "status": "shipped",
+      "mutates": true,
+      "operation": "service.mutate",
+      "flags": [
+        "--idempotency-key",
+        "--input",
+        "--json",
+        "--product",
+        "--project",
+        "--run-id",
+        "--service"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "POST"
+        ],
+        "paths": [
+          "/v1/products/{product_id}/projects/{project_id}/services/{service_id}/runs/{run_id}/cancel"
+        ],
+        "schema": "Scoped L5 service v1; keyed mutation and bounded readback"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "Service response or run receipt in CLI JSON envelope"
+      },
+      "required_capabilities": [
+        "service.mutate"
+      ],
+      "tests": [
+        "tests/cli/test_l5_security.py"
+      ]
+    },
+    {
+      "command": "adp service reconcile",
+      "helper": "adp-service.py",
+      "status": "shipped",
+      "mutates": true,
+      "operation": "service.mutate",
+      "flags": [
+        "--idempotency-key",
+        "--input",
+        "--json",
+        "--product",
+        "--project",
+        "--run-id",
+        "--service"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "POST"
+        ],
+        "paths": [
+          "/v1/products/{product_id}/projects/{project_id}/services/{service_id}/runs/{run_id}/reconcile"
+        ],
+        "schema": "Scoped L5 service v1; keyed mutation and bounded readback"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "Service response or run receipt in CLI JSON envelope"
+      },
+      "required_capabilities": [
+        "service.mutate"
+      ],
+      "tests": [
+        "tests/cli/test_l5_security.py"
+      ]
+    },
+    {
+      "command": "adp service retry",
+      "helper": "adp-service.py",
+      "status": "shipped",
+      "mutates": true,
+      "operation": "service.mutate",
+      "flags": [
+        "--idempotency-key",
+        "--input",
+        "--json",
+        "--product",
+        "--project",
+        "--run-id",
+        "--service"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "POST"
+        ],
+        "paths": [
+          "/v1/products/{product_id}/projects/{project_id}/services/{service_id}/runs/{run_id}/retry"
+        ],
+        "schema": "Scoped L5 service v1; keyed mutation and bounded readback"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "Service response or run receipt in CLI JSON envelope"
+      },
+      "required_capabilities": [
+        "service.mutate"
+      ],
+      "tests": [
+        "tests/cli/test_l5_security.py"
+      ]
+    },
+    {
+      "command": "adp service result show",
+      "helper": "adp-service.py",
+      "status": "shipped",
+      "mutates": false,
+      "operation": "service.read",
+      "flags": [
+        "--json",
+        "--product",
+        "--project",
+        "--result-id",
+        "--service"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "GET"
+        ],
+        "paths": [
+          "/v1/products/{product_id}/projects/{project_id}/services/{service_id}/results/{result_id}"
+        ],
+        "schema": "Scoped L5 service v1; keyed mutation and bounded readback"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "Service response or run receipt in CLI JSON envelope"
+      },
+      "required_capabilities": [
+        "service.read"
+      ],
+      "tests": [
+        "tests/cli/test_l5_security.py"
+      ]
+    },
+    {
+      "command": "adp service binding events",
+      "helper": "adp-service.py",
+      "status": "shipped",
+      "mutates": false,
+      "operation": "service.read",
+      "flags": [
+        "--binding-id",
+        "--json",
+        "--product",
+        "--project",
+        "--service"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "GET"
+        ],
+        "paths": [
+          "/v1/products/{product_id}/projects/{project_id}/services/{service_id}/bindings/{binding_id}/events"
+        ],
+        "schema": "Scoped L5 service v1; conditional mutation and authorized readback"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "Service response or local artifact receipt in CLI JSON envelope"
+      },
+      "required_capabilities": [
+        "service.read"
+      ],
+      "tests": [
+        "tests/cli/test_l5_security.py"
+      ]
+    },
+    {
+      "command": "adp service triage set",
+      "helper": "adp-service.py",
+      "status": "shipped",
+      "mutates": true,
+      "operation": "service.mutate",
+      "flags": [
+        "--finding-id",
+        "--if-match",
+        "--input",
+        "--json",
+        "--product",
+        "--project",
+        "--result-id",
+        "--service"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "PUT"
+        ],
+        "paths": [
+          "/v1/products/{product_id}/projects/{project_id}/services/{service_id}/results/{result_id}/findings/{finding_id}/triage"
+        ],
+        "schema": "Scoped L5 service v1; conditional mutation and authorized readback"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "Service response or local artifact receipt in CLI JSON envelope"
+      },
+      "required_capabilities": [
+        "service.mutate"
+      ],
+      "tests": [
+        "tests/cli/test_l5_security.py"
+      ]
+    },
+    {
+      "command": "adp service triage history",
+      "helper": "adp-service.py",
+      "status": "shipped",
+      "mutates": false,
+      "operation": "service.read",
+      "flags": [
+        "--finding-id",
+        "--json",
+        "--product",
+        "--project",
+        "--result-id",
+        "--service"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "GET"
+        ],
+        "paths": [
+          "/v1/products/{product_id}/projects/{project_id}/services/{service_id}/results/{result_id}/findings/{finding_id}/triage"
+        ],
+        "schema": "Scoped L5 service v1; conditional mutation and authorized readback"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "Service response or local artifact receipt in CLI JSON envelope"
+      },
+      "required_capabilities": [
+        "service.read"
+      ],
+      "tests": [
+        "tests/cli/test_l5_security.py"
+      ]
+    },
+    {
+      "command": "adp service compare",
+      "helper": "adp-service.py",
+      "status": "shipped",
+      "mutates": false,
+      "operation": "service.read",
+      "flags": [
+        "--input",
+        "--json",
+        "--product",
+        "--project",
+        "--service"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "POST"
+        ],
+        "paths": [
+          "/v1/products/{product_id}/projects/{project_id}/services/{service_id}/comparisons"
+        ],
+        "schema": "Scoped L5 service v1; conditional mutation and authorized readback"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "Service response or local artifact receipt in CLI JSON envelope"
+      },
+      "required_capabilities": [
+        "service.read"
+      ],
+      "tests": [
+        "tests/cli/test_l5_security.py"
+      ]
+    },
+    {
+      "command": "adp service publication show",
+      "helper": "adp-service.py",
+      "status": "shipped",
+      "mutates": false,
+      "operation": "service.read",
+      "flags": [
+        "--json",
+        "--product",
+        "--project",
+        "--publication-id",
+        "--service"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "GET"
+        ],
+        "paths": [
+          "/v1/products/{product_id}/projects/{project_id}/services/{service_id}/publications/{publication_id}"
+        ],
+        "schema": "Scoped L5 service v1; conditional mutation and authorized readback"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "Service response or local artifact receipt in CLI JSON envelope"
+      },
+      "required_capabilities": [
+        "service.read"
+      ],
+      "tests": [
+        "tests/cli/test_l5_security.py"
+      ]
+    },
+    {
+      "command": "adp service publication retry",
+      "helper": "adp-service.py",
+      "status": "shipped",
+      "mutates": true,
+      "operation": "service.mutate",
+      "flags": [
+        "--idempotency-key",
+        "--input",
+        "--json",
+        "--product",
+        "--project",
+        "--publication-id",
+        "--service"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "POST"
+        ],
+        "paths": [
+          "/v1/products/{product_id}/projects/{project_id}/services/{service_id}/publications/{publication_id}/retry"
+        ],
+        "schema": "Scoped L5 service v1; conditional mutation and authorized readback"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "Service response or local artifact receipt in CLI JSON envelope"
+      },
+      "required_capabilities": [
+        "service.mutate"
+      ],
+      "tests": [
+        "tests/cli/test_l5_security.py"
+      ]
+    },
+    {
+      "command": "adp service artifact show",
+      "helper": "adp-service.py",
+      "status": "shipped",
+      "mutates": false,
+      "operation": "service.read",
+      "flags": [
+        "--artifact-id",
+        "--json",
+        "--product",
+        "--project",
+        "--service"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "GET"
+        ],
+        "paths": [
+          "/v1/products/{product_id}/projects/{project_id}/services/{service_id}/artifacts/{artifact_id}"
+        ],
+        "schema": "Scoped L5 service v1; conditional mutation and authorized readback"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "Service response or local artifact receipt in CLI JSON envelope"
+      },
+      "required_capabilities": [
+        "service.read"
+      ],
+      "tests": [
+        "tests/cli/test_l5_security.py"
+      ]
+    },
+    {
+      "command": "adp service artifact download",
+      "helper": "adp-service.py",
+      "status": "shipped",
+      "mutates": false,
+      "operation": "service.read",
+      "flags": [
+        "--artifact-id",
+        "--json",
+        "--output",
+        "--product",
+        "--project",
+        "--service"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "GET"
+        ],
+        "paths": [
+          "/v1/products/{product_id}/projects/{project_id}/services/{service_id}/artifacts/{artifact_id}",
+          "/v1/products/{product_id}/projects/{project_id}/services/{service_id}/artifacts/{artifact_id}/content"
+        ],
+        "schema": "Scoped L5 service v1; conditional mutation and authorized readback"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "Service response or local artifact receipt in CLI JSON envelope"
+      },
+      "required_capabilities": [
+        "service.read"
+      ],
+      "tests": [
+        "tests/cli/test_l5_security.py"
+      ]
     }
   ]
 }

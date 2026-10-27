@@ -1,0 +1,697 @@
+{
+  "version": 2,
+  "issue": 8695,
+  "updated_at": "2026-10-27T23:02:06.207Z",
+  "node_address": "l5-security-8682/epic-8682/w03-assessments-clients/sa13-build",
+  "flow_id": "53b84f8a-1d18-4432-a195-dbd1f148bc1a",
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Configure Security through the installed CLI without losing shared state",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-t2",
+        "SCN-01-c1",
+        "SCN-01-t1"
+      ],
+      "completed": 6,
+      "total": 6
+    },
+    {
+      "id": "P2",
+      "title": "Run Security once and inspect outcomes safely",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-c-wire",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "AC-02-t0"
+      ],
+      "completed": 8,
+      "total": 8
+    },
+    {
+      "id": "P3",
+      "title": "Keep CLI and UI edits compatible across revisions and servers",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-c-wire",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3",
+        "SCN-03-c1",
+        "SCN-03-t1"
+      ],
+      "completed": 7,
+      "total": 7
+    },
+    {
+      "id": "P4",
+      "title": "Restore required CI without changing CLI behavior",
+      "status": "done",
+      "taskIds": [
+        "CI-format-c1",
+        "CI-format-t1",
+        "CI-response-c1",
+        "CI-response-t1"
+      ],
+      "completed": 4,
+      "total": 4
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Implement scoped configuration, options, checks, and binding commands",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/cli/adp-service.py"
+      ],
+      "note": "Prior completion retained; production implementation unchanged.",
+      "planStep": {
+        "id": "P1",
+        "title": "Configure Security through the installed CLI without losing shared state"
+      },
+      "commits": [
+        "80e18e1"
+      ],
+      "started_at": "2026-10-27T20:59:37.444Z",
+      "finished_at": "2026-10-27T21:08:31.097Z",
+      "run_id": "orch:4138caf7-9bb7-574c-978e-ba9f20b8d049",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; production implementation unchanged."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Install, download, and advertise service configuration commands",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/cli/adp-service.py"
+      ],
+      "note": "Prior installer, download, manifest and capability verification retained.",
+      "planStep": {
+        "id": "P1",
+        "title": "Configure Security through the installed CLI without losing shared state"
+      },
+      "started_at": "2026-10-27T21:08:31.097Z",
+      "finished_at": "2026-10-27T21:08:31.097Z",
+      "run_id": "orch:4138caf7-9bb7-574c-978e-ba9f20b8d049",
+      "attempt": 1,
+      "checkpoint_note": "Prior installer, download, manifest and capability verification retained."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run gateway CLI configuration contract tests with isolated Product fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/cli/test_l5_security.py"
+      ],
+      "note": "Passed in the current 81-test regression run.",
+      "planStep": {
+        "id": "P1",
+        "title": "Configure Security through the installed CLI without losing shared state"
+      },
+      "commits": [
+        "158e361"
+      ],
+      "started_at": "2026-10-27T21:08:31.097Z",
+      "finished_at": "2026-10-27T21:08:31.097Z",
+      "run_id": "orch:4138caf7-9bb7-574c-978e-ba9f20b8d049",
+      "attempt": 1,
+      "checkpoint_note": "Passed in the current 81-test regression run."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Test cross-tenant scope and secret non-disclosure with denied fixture",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/cli/test_l5_security.py"
+      ],
+      "note": "Passed in the current 81-test regression run.",
+      "planStep": {
+        "id": "P1",
+        "title": "Configure Security through the installed CLI without losing shared state"
+      },
+      "commits": [
+        "b652f8b"
+      ],
+      "started_at": "2026-10-27T21:08:31.097Z",
+      "finished_at": "2026-10-27T21:15:45.280Z",
+      "run_id": "orch:4138caf7-9bb7-574c-978e-ba9f20b8d049",
+      "attempt": 1,
+      "checkpoint_note": "Passed in the current 81-test regression run."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Implement idempotent runs, status, results, and bounded wait",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/cli/adp-service.py"
+      ],
+      "note": "Prior completion retained; production implementation unchanged.",
+      "planStep": {
+        "id": "P2",
+        "title": "Run Security once and inspect outcomes safely"
+      },
+      "commits": [
+        "259bbae"
+      ],
+      "started_at": "2026-10-27T21:21:09.527Z",
+      "finished_at": "2026-10-27T21:24:33.896Z",
+      "run_id": "orch:4138caf7-9bb7-574c-978e-ba9f20b8d049",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; production implementation unchanged."
+    },
+    {
+      "id": "AC-02-c-wire",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Expose complete execution and readback operations from the installed command",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/cli/adp-service.py"
+      ],
+      "note": "Prior client-mapping completion retained. Publication and binding-event backend availability remains the previously reported external dependency; it was not re-evaluated in this repair.",
+      "planStep": {
+        "id": "P2",
+        "title": "Run Security once and inspect outcomes safely"
+      },
+      "commits": [
+        "ec2ce3d"
+      ],
+      "started_at": "2026-10-27T21:24:33.896Z",
+      "finished_at": "2026-10-27T21:28:10.398Z",
+      "run_id": "orch:4138caf7-9bb7-574c-978e-ba9f20b8d049",
+      "attempt": 1,
+      "checkpoint_note": "Prior client-mapping completion retained. Publication and binding-event backend availability remains the previously reported external dependency; it was not re-evaluated in this repair."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run gateway CLI execution contract tests with dropped-response fixture",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/cli/test_l5_security.py"
+      ],
+      "note": "Passed in the current 81-test regression run.",
+      "planStep": {
+        "id": "P2",
+        "title": "Run Security once and inspect outcomes safely"
+      },
+      "commits": [
+        "e59c4d7"
+      ],
+      "started_at": "2026-10-27T21:28:10.398Z",
+      "finished_at": "2026-10-27T21:28:10.398Z",
+      "run_id": "orch:4138caf7-9bb7-574c-978e-ba9f20b8d049",
+      "attempt": 1,
+      "checkpoint_note": "Passed in the current 81-test regression run."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Test denied and missing execution/readback JSON and exit statuses",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/cli/test_l5_security.py"
+      ],
+      "note": "Passed in the current 81-test regression run.",
+      "planStep": {
+        "id": "P2",
+        "title": "Run Security once and inspect outcomes safely"
+      },
+      "commits": [
+        "c54788c"
+      ],
+      "started_at": "2026-10-27T21:28:10.398Z",
+      "finished_at": "2026-10-27T21:29:50.952Z",
+      "run_id": "orch:4138caf7-9bb7-574c-978e-ba9f20b8d049",
+      "attempt": 1,
+      "checkpoint_note": "Passed in the current 81-test regression run."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Test bounded wait timeout and same-key replay without second run",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/cli/test_l5_security.py"
+      ],
+      "note": "Passed in the current 81-test regression run.",
+      "planStep": {
+        "id": "P2",
+        "title": "Run Security once and inspect outcomes safely"
+      },
+      "commits": [
+        "9642439"
+      ],
+      "started_at": "2026-10-27T21:29:50.952Z",
+      "finished_at": "2026-10-27T21:31:27.095Z",
+      "run_id": "orch:4138caf7-9bb7-574c-978e-ba9f20b8d049",
+      "attempt": 1,
+      "checkpoint_note": "Passed in the current 81-test regression run."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Preserve opaque ETags and reject stale edits and unsupported servers",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/cli/adp_common.py",
+        "modules/gateway/cli/adp-service.py",
+        "docs/l5-services/cli.md"
+      ],
+      "note": "Prior completion retained; production ETag handling unchanged.",
+      "planStep": {
+        "id": "P3",
+        "title": "Keep CLI and UI edits compatible across revisions and servers"
+      },
+      "commits": [
+        "94439d3"
+      ],
+      "started_at": "2026-10-27T21:35:32.639Z",
+      "finished_at": "2026-10-27T21:43:55.253Z",
+      "run_id": "orch:4138caf7-9bb7-574c-978e-ba9f20b8d049",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; production ETag handling unchanged."
+    },
+    {
+      "id": "AC-03-c-wire",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Connect capability gating to service dispatch before any mutation",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/cli/adp_common.py",
+        "modules/gateway/cli/adp-service.py",
+        "docs/l5-services/cli.md"
+      ],
+      "note": "Prior completion retained; production implementation unchanged.",
+      "planStep": {
+        "id": "P3",
+        "title": "Keep CLI and UI edits compatible across revisions and servers"
+      },
+      "commits": [
+        "6c37b4c"
+      ],
+      "started_at": "2026-10-27T21:43:55.253Z",
+      "finished_at": "2026-10-27T21:50:29.821Z",
+      "run_id": "orch:4138caf7-9bb7-574c-978e-ba9f20b8d049",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; production implementation unchanged."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run gateway CLI cross-client contract tests with revised configuration fixture",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/cli/test_l5_security.py"
+      ],
+      "note": "Passed in the current 81-test regression run.",
+      "planStep": {
+        "id": "P3",
+        "title": "Keep CLI and UI edits compatible across revisions and servers"
+      },
+      "commits": [
+        "e133ad3"
+      ],
+      "started_at": "2026-10-27T21:50:29.821Z",
+      "finished_at": "2026-10-27T21:52:46.614Z",
+      "run_id": "orch:4138caf7-9bb7-574c-978e-ba9f20b8d049",
+      "attempt": 1,
+      "checkpoint_note": "Passed in the current 81-test regression run."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Test stale revision refusal without overwrite",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/cli/test_l5_security.py",
+        "modules/gateway/tests/cli/conftest.py"
+      ],
+      "note": "Passed in the current 81-test regression run.",
+      "planStep": {
+        "id": "P3",
+        "title": "Keep CLI and UI edits compatible across revisions and servers"
+      },
+      "commits": [
+        "a3b402d"
+      ],
+      "started_at": "2026-10-27T21:43:55.253Z",
+      "finished_at": "2026-10-27T21:43:55.253Z",
+      "run_id": "orch:4138caf7-9bb7-574c-978e-ba9f20b8d049",
+      "attempt": 1,
+      "checkpoint_note": "Passed in the current 81-test regression run."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Test unsupported server refuses mutation before dispatch",
+      "status": "done",
+      "covers": [
+        "AC-03-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/cli/test_l5_security.py"
+      ],
+      "note": "Passed in the current 81-test regression run.",
+      "planStep": {
+        "id": "P3",
+        "title": "Keep CLI and UI edits compatible across revisions and servers"
+      },
+      "commits": [
+        "9770206"
+      ],
+      "started_at": "2026-10-27T21:50:29.821Z",
+      "finished_at": "2026-10-27T21:50:29.821Z",
+      "run_id": "orch:4138caf7-9bb7-574c-978e-ba9f20b8d049",
+      "attempt": 1,
+      "checkpoint_note": "Passed in the current 81-test regression run."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Provide isolated installed-CLI configuration fixtures and command documentation",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/cli/test_l5_security.py",
+        "docs/l5-services/cli.md"
+      ],
+      "note": "Prior completion retained; these files were unchanged by this repair.",
+      "planStep": {
+        "id": "P1",
+        "title": "Configure Security through the installed CLI without losing shared state"
+      },
+      "commits": [
+        "c56f910"
+      ],
+      "started_at": "2026-10-27T21:15:45.280Z",
+      "finished_at": "2026-10-27T21:21:09.527Z",
+      "run_id": "orch:4138caf7-9bb7-574c-978e-ba9f20b8d049",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; these files were unchanged by this repair."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run test_cli_configuration_parity against installed CLI and independent readback",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/cli/test_l5_security.py"
+      ],
+      "note": "Passed in the current regression run using local fixtures.",
+      "planStep": {
+        "id": "P1",
+        "title": "Configure Security through the installed CLI without losing shared state"
+      },
+      "commits": [
+        "28b5bca"
+      ],
+      "started_at": "2026-10-27T21:21:09.527Z",
+      "finished_at": "2026-10-27T21:21:09.527Z",
+      "run_id": "orch:4138caf7-9bb7-574c-978e-ba9f20b8d049",
+      "attempt": 1,
+      "checkpoint_note": "Passed in the current regression run using local fixtures."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Provide deterministic transport-fault and repeated-run fixtures",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/cli/test_l5_security.py"
+      ],
+      "note": "Prior completion retained; fixture tests passed.",
+      "planStep": {
+        "id": "P2",
+        "title": "Run Security once and inspect outcomes safely"
+      },
+      "commits": [
+        "8c266f6"
+      ],
+      "started_at": "2026-10-27T21:31:27.095Z",
+      "finished_at": "2026-10-27T21:35:32.639Z",
+      "run_id": "orch:4138caf7-9bb7-574c-978e-ba9f20b8d049",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; fixture tests passed."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run test_cli_execution_and_errors with independent run readback",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/cli/test_l5_security.py"
+      ],
+      "note": "Passed in the current regression run using local fixtures.",
+      "planStep": {
+        "id": "P2",
+        "title": "Run Security once and inspect outcomes safely"
+      },
+      "commits": [
+        "a40c4d0"
+      ],
+      "started_at": "2026-10-27T21:35:32.639Z",
+      "finished_at": "2026-10-27T21:35:32.639Z",
+      "run_id": "orch:4138caf7-9bb7-574c-978e-ba9f20b8d049",
+      "attempt": 1,
+      "checkpoint_note": "Passed in the current regression run using local fixtures."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Provide UI-edit and older-server compatibility fixtures",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/cli/test_l5_security.py"
+      ],
+      "note": "Prior completion retained; fixture tests passed.",
+      "planStep": {
+        "id": "P3",
+        "title": "Keep CLI and UI edits compatible across revisions and servers"
+      },
+      "commits": [
+        "c400dcc"
+      ],
+      "started_at": "2026-10-27T21:52:46.614Z",
+      "finished_at": "2026-10-27T21:58:02.447Z",
+      "run_id": "orch:4138caf7-9bb7-574c-978e-ba9f20b8d049",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; fixture tests passed."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run test_cross_client_and_compatibility with stale-edit and old-server fixtures",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/cli/test_l5_security.py"
+      ],
+      "note": "Passed in the current regression run using local fixtures.",
+      "planStep": {
+        "id": "P3",
+        "title": "Keep CLI and UI edits compatible across revisions and servers"
+      },
+      "commits": [
+        "6c80c24"
+      ],
+      "started_at": "2026-10-27T21:58:02.447Z",
+      "finished_at": "2026-10-27T21:58:02.447Z",
+      "run_id": "orch:4138caf7-9bb7-574c-978e-ba9f20b8d049",
+      "attempt": 1,
+      "checkpoint_note": "Passed in the current regression run using local fixtures."
+    },
+    {
+      "id": "AC-02-t0",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run unit CLI submission, readback and wait test with synthetic run receipt",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/cli/test_l5_security.py"
+      ],
+      "note": "Passed in the current 81-test regression run.",
+      "planStep": {
+        "id": "P2",
+        "title": "Run Security once and inspect outcomes safely"
+      },
+      "commits": [
+        "e2c5e8f"
+      ],
+      "started_at": "2026-10-27T21:24:33.896Z",
+      "finished_at": "2026-10-27T21:24:33.896Z",
+      "run_id": "orch:4138caf7-9bb7-574c-978e-ba9f20b8d049",
+      "attempt": 1,
+      "checkpoint_note": "Passed in the current 81-test regression run."
+    },
+    {
+      "id": "CI-format-c1",
+      "kind": "code",
+      "criterion": "Required Lint check",
+      "title": "Correct the Security CLI test formatting rejected by required CI",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/cli/test_l5_security.py"
+      ],
+      "note": "Previous formatting repair retained; supplied CI observation confirms Lint passed at 872f302.",
+      "planStep": {
+        "id": "P4",
+        "title": "Restore required CI without changing CLI behavior"
+      },
+      "started_at": "2026-10-27T22:19:36.074Z",
+      "finished_at": "2026-10-27T22:19:36.074Z",
+      "run_id": "1664e8f4-dfb7-5029-a688-74b225df1f76",
+      "attempt": 1,
+      "checkpoint_note": "Previous formatting repair retained; supplied CI observation confirms Lint passed at 872f302."
+    },
+    {
+      "id": "CI-format-t1",
+      "kind": "test",
+      "criterion": "Required Lint check",
+      "title": "Verify the exact lint commands and affected Security CLI tests",
+      "status": "done",
+      "covers": [
+        "CI-format-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/cli/test_l5_security.py"
+      ],
+      "note": "Both exact Ruff commands passed across 2,601 files; Security CLI tests passed in the current combined run.",
+      "planStep": {
+        "id": "P4",
+        "title": "Restore required CI without changing CLI behavior"
+      },
+      "started_at": "2026-10-27T22:19:36.074Z",
+      "finished_at": "2026-10-27T22:19:36.074Z",
+      "run_id": "1664e8f4-dfb7-5029-a688-74b225df1f76",
+      "attempt": 1,
+      "checkpoint_note": "Both exact Ruff commands passed across 2,601 files; Security CLI tests passed in the current combined run."
+    },
+    {
+      "id": "CI-response-c1",
+      "kind": "code",
+      "criterion": "Required Test shard 8 check",
+      "title": "Preserve HTTP response headers in the Product CLI test adapter",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/products/test_i04.py"
+      ],
+      "note": "Added the actual response headers to the existing response stream; no production behavior or test assertion was weakened.",
+      "planStep": {
+        "id": "P4",
+        "title": "Restore required CI without changing CLI behavior"
+      },
+      "started_at": "2026-10-27T23:02:06.207Z",
+      "finished_at": "2026-10-27T23:02:06.207Z",
+      "run_id": "1664e8f4-dfb7-5029-a688-74b225df1f76",
+      "attempt": 1,
+      "checkpoint_note": "Added the actual response headers to the existing response stream; no production behavior or test assertion was weakened."
+    },
+    {
+      "id": "CI-response-t1",
+      "kind": "test",
+      "criterion": "Required Test shard 8 check",
+      "title": "Verify the six failing Product cases and affected CLI integrations",
+      "status": "done",
+      "covers": [
+        "CI-response-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i04.py",
+        "modules/gateway/tests/cli/test_l5_security.py",
+        "modules/gateway/tests/cli/test_adp_common_deployment.py"
+      ],
+      "note": "Reproduced all six failures before repair. After repair, all 81 tests passed, along with exact Ruff and whitespace checks. Full current-head CI remains controller-owned.",
+      "planStep": {
+        "id": "P4",
+        "title": "Restore required CI without changing CLI behavior"
+      },
+      "started_at": "2026-10-27T23:02:06.207Z",
+      "finished_at": "2026-10-27T23:02:06.207Z",
+      "run_id": "1664e8f4-dfb7-5029-a688-74b225df1f76",
+      "attempt": 1,
+      "checkpoint_note": "Reproduced all six failures before repair. After repair, all 81 tests passed, along with exact Ruff and whitespace checks. Full current-head CI remains controller-owned."
+    }
+  ]
+}

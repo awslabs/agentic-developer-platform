@@ -54,6 +54,7 @@ SERVEABLE = [
     ("adp-product.py", "text/x-python"),
     ("adp-onboard.py", "text/x-python"),
     ("adp-insights.py", "text/x-python"),
+    ("adp-service.py", "text/x-python"),
 ]
 ARTIFACT_NAMES = [name for name, _ in SERVEABLE]
 SCRIPT_NAMES = [name for name in ARTIFACT_NAMES if name != COMMAND_MANIFEST]
@@ -174,6 +175,7 @@ class TestCliScriptDownload:
             "adp-product.py",
             "adp-onboard.py",
             "adp-insights.py",
+            "adp-service.py",
             "adp-budget.py",
             "adp-ratelimit.py",
             "adp-platform.py",

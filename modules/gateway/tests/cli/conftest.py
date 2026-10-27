@@ -331,6 +331,8 @@ class MockGatewayHandler(BaseHTTPRequestHandler):
 
         self.send_response(response_config.get("status", 200))
         self.send_header("Content-Type", "application/json")
+        for name, value in response_config.get("headers", {}).items():
+            self.send_header(name, value)
         self.end_headers()
         self.wfile.write(json.dumps(response_config.get("body", {})).encode("utf-8"))
 
@@ -368,9 +370,9 @@ class MockGatewayServer:
     def url(self) -> str:
         return f"http://127.0.0.1:{self.port}"
 
-    def set_response(self, path: str, status: int, body: dict[str, Any]) -> None:
+    def set_response(self, path: str, status: int, body: dict[str, Any], headers: dict[str, str] | None = None) -> None:
         """Configure mock response for a path."""
-        MockGatewayHandler.mock_responses[path] = {"status": status, "body": body}
+        MockGatewayHandler.mock_responses[path] = {"status": status, "body": body, "headers": headers or {}}
 
     @property
     def requests(self) -> list[dict[str, Any]]:

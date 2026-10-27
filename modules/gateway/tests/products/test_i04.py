@@ -213,6 +213,7 @@ class AsgiOpener:
             self.drop_next_patch_response = False
             raise error.URLError("synthetic response loss after commit")
         stream.status = response.status_code
+        stream.headers = response.headers
         return stream
 
 
