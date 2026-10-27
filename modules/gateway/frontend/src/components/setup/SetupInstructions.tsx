@@ -178,6 +178,9 @@ function SectionHeading({ title, children }: { title: string; children: React.Re
 
 const CODE = 'bg-gray-100 dark:bg-gray-700 px-1 rounded font-mono';
 const SUMMARY = 'cursor-pointer text-primary-600 dark:text-primary-400';
+const USAGE_VERIFICATION_COMMAND = `usage_start=$(python3 -c 'from datetime import UTC, datetime, timedelta; print((datetime.now(UTC) - timedelta(minutes=15)).isoformat())')
+usage_end=$(python3 -c 'from datetime import UTC, datetime; print(datetime.now(UTC).isoformat())')
+adp usage requests --start "$usage_start" --end "$usage_end" --page-size 20 --max-pages 1 --json`;
 
 interface SetupStep {
   title: string;
@@ -814,10 +817,15 @@ ADP_GATEWAY_DUMMY="$(jq -r .capability ~/.bedrock-gateway/proxy.json)" codex`}
         <Card>
           <CardTitle>Verify it works</CardTitle>
           <p className="mt-2 text-sm text-gray-700 dark:text-gray-300">
-            Ask your CLI assistant anything, then open the <strong>Log Viewer</strong> in this
-            dashboard. Your request should appear there within a few seconds — that confirms traffic
-            is flowing through the gateway and being metered against your account. If it does not,
-            see Troubleshooting below.
+            Confirm that your assistant replies. For local coding, use a small test project:
+            ask it to read and edit a file and run the tests, then inspect the changes and test
+            results. Check your own gateway request history for the last 15 minutes:
+          </p>
+          <CodeSnippet>{USAGE_VERIFICATION_COMMAND}</CodeSnippet>
+          <p className="mt-2 text-sm text-gray-700 dark:text-gray-300">
+            Match the request time, model and status to your test. This reads at most 20 records
+            from your selected deployment. A page can be incomplete; narrow the time window or
+            follow the returned continuation cursor. Recorded costs are estimates.
           </p>
           <p className="mt-2 text-sm text-gray-700 dark:text-gray-300">
             <strong>Verify shared ADP tools separately:</strong> ask your assistant to list the

@@ -228,10 +228,16 @@ describe('SetupInstructions', () => {
     expect(document.body.textContent ?? '').not.toContain(`base_url = "${STUB_ORIGIN}`);
   });
 
-  it('tells the user to verify via the Log Viewer', () => {
+  it('verifies local coding and bounded own request history without relying on the unfinished Log Viewer', () => {
     render(<SetupInstructions />);
+    const text = document.body.textContent ?? '';
 
-    expect(document.body.textContent ?? '').toContain('Log Viewer');
+    expect(text).toContain('read and edit a file and run the tests');
+    expect(text).toContain('timedelta(minutes=15)');
+    expect(text).toContain('adp usage requests --start "$usage_start" --end "$usage_end" --page-size 20 --max-pages 1 --json');
+    expect(text).toContain('A page can be incomplete');
+    expect(text).not.toContain('adp admin usage');
+    expect(text).not.toContain('Log Viewer');
   });
 
   it.each(['Claude Code', 'Codex'])('explains the shared tools prerequisite and separate verification for %s', async (tab) => {

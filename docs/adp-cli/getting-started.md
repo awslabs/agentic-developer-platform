@@ -226,8 +226,23 @@ Using it requires the deployment's separately enabled Tools backend and your
 account's tool permissions and consent. Registration does not deploy that
 backend or confirm that tools can be discovered.
 
-Verify model access with a reply and its entry in the dashboard's Log Viewer.
-Then verify shared tools separately: ask the assistant to list the tools
+Verify model access with a reply. For local coding, use a small test project:
+ask the assistant to read and edit a file and run its tests, then independently
+inspect the changes and test results. Check your own gateway request history
+for the last 15 minutes:
+
+```bash
+usage_start=$(python3 -c 'from datetime import UTC, datetime, timedelta; print((datetime.now(UTC) - timedelta(minutes=15)).isoformat())')
+usage_end=$(python3 -c 'from datetime import UTC, datetime; print(datetime.now(UTC).isoformat())')
+adp usage requests --start "$usage_start" --end "$usage_end" --page-size 20 --max-pages 1 --json
+```
+
+Match the request time, model and status to your test. This reads at most 20
+records for your own identity in the selected deployment. A page can be
+incomplete; narrow the time window or follow the continuation cursor using the
+[usage guide](usage.md). Recorded costs are estimates, not settled charges.
+
+Verify shared tools separately: ask the assistant to list the tools
 available from `adp-tools` without calling any of them. Confirm that it lists
 available tools; a successful model reply alone does not establish this.
 
