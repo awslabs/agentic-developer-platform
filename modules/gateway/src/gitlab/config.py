@@ -49,4 +49,3 @@ def host(value):
     except ValueError:
         raise HTTPException(503, "Approved GitLab provider must be an HTTPS base URL with a canonical path") from None
     return value.rstrip("/")
-
