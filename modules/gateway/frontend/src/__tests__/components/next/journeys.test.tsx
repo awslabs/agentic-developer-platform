@@ -132,8 +132,8 @@ describe('journey model — Issue #5080', () => {
     });
 
     it('offers both chat pages: one to start a conversation, one to read past ones', () => {
-      // #5123: only /my-chats was carried across, so the preview had no way to
-      // START a chat — and /my-chats contains no link to one, so the label that
+      // #5123: only the history page was carried across, so the preview had no way to
+      // START a chat — and it contains no link to one, so the label that
       // claimed otherwise led to a dead end.
       const journey = buildJourneys(features({ chat: true }), MEMBER).use;
       const entries = journeyEntries(journey);
@@ -142,7 +142,7 @@ describe('journey model — Issue #5080', () => {
       expect(startChat).toBeDefined();
       expect(startChat?.currentUi).toBe(true);
 
-      const history = entries.find((e) => e.to === '/my-chats');
+      const history = entries.find((e) => e.to === '/my-conversations');
       expect(history).toBeDefined();
       // The description must not promise starting a chat here.
       expect(history?.description.toLowerCase()).not.toContain('starting a new chat');

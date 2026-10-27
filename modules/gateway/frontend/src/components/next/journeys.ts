@@ -218,7 +218,7 @@ function buildUseAdp(features: FeatureFlags, perms: JourneyPermissions): Journey
   // under Agent activity.
   if (features.chat) {
     // Two entries, because chats really are two current-UI pages: /chat holds a
-    // conversation, /my-chats lists past ones. Both mirror `Navigation.tsx`'s gate
+    // conversation, /my-conversations lists past ones. Both mirror `Navigation.tsx`'s gate
     // exactly — `features.chat` and NO role or permission predicate (#5123). Gating
     // either more tightly than the current sidebar would silently take chat away
     // from someone who has it today.
@@ -231,11 +231,11 @@ function buildUseAdp(features: FeatureFlags, perms: JourneyPermissions): Journey
     });
     work.push({
       id: 'chats',
-      to: '/my-chats',
+      to: '/my-conversations',
       // Not "and starting a new chat": this page lists past conversations and
       // contains no navigation to /chat. Starting one is the entry above.
-      label: 'My chats',
-      description: 'Your past conversations.',
+      label: 'My conversations',
+      description: 'Your conversations across Claude Code, Codex, Kiro Crew and the web chat, newest first.',
       currentUi: true,
     });
   }

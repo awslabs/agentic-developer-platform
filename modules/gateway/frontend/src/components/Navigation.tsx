@@ -165,9 +165,9 @@ export function Navigation() {
     navItems.push({ to: '/chat', label: 'Agent Chat', icon: '🤖' });
   }
 
-  // My Chats page for all authenticated users (Issue #179)
+  // My conversations (#9027): every conversation across harnesses and origins, newest first.
   if (features.chat) {
-    navItems.push({ to: '/my-chats', label: 'My Chats', icon: '💬' });
+    navItems.push({ to: '/my-conversations', label: 'My conversations', icon: '💬' });
   }
 
   // Setup page for all authenticated users

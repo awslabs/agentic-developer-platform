@@ -37,9 +37,8 @@ const NativeCredentialApproval = lazy(() => import('./pages/NativeCredentialAppr
 const AgentManagement = lazy(() => import('./pages/AgentManagement')); // Issue #119
 const ModelAccess = lazy(() => import('./pages/ModelAccess'));
 const RateLimitManagement = lazy(() => import('./pages/RateLimitManagement')); // Issue #185
-const MyChats = lazy(() => import('./pages/MyChats')); // Issue #179
+const MyConversations = lazy(() => import('./pages/MyConversations')); // #9027
 const DevBox = lazy(() => import('./pages/settings/DevBox')); // Issue #8094
-const DevBoxChats = lazy(() => import('./pages/settings/DevBoxChats'));
 const DevBoxOpen = lazy(() => import('./pages/settings/DevBoxOpen')); // #8223: the tab that becomes the Crew dashboard
 const AgentChat = lazy(() => import('./pages/AgentChat')); // Issue #97
 const Connections = lazy(() => import('./pages/settings/Connections')); // Issue #465
@@ -135,13 +134,12 @@ function App() {
               <Route path="/budgets" element={<Navigate to="/budget?view=manage" replace />} />
               <Route path="/model-access" element={<ModelAccess />} /> {/* Issue #185 */}
               <Route path="/ratelimits" element={<RateLimitManagement />} /> {/* Issue #185 */}
-              <Route path="/my-chats" element={<FeatureGate feature="chat"><MyChats /></FeatureGate>} /> {/* Issue #179 */}
+              <Route path="/my-conversations" element={<FeatureGate feature="chat"><MyConversations /></FeatureGate>} /> {/* #9027 */}
               <Route path="/chat" element={<FeatureGate feature="chat"><AgentChat /></FeatureGate>} /> {/* Issue #97 */}
               <Route path="/assistant/activity/:invocationId" element={<AssistantActivityChat />} />
               <Route path="/assistant/installation/:installationId" element={<AssistantInstallationChat />} />
               {/* The Runtime page folded into the Dev Box page (#8864); the chat header keeps the per-conversation switch. */}
               <Route path="/settings/dev-box" element={<FeatureGate feature="crew_dashboard"><DevBox /></FeatureGate>} /> {/* Issue #8094 */}
-              <Route path="/settings/dev-box/chats" element={<FeatureGate feature="crew_dashboard"><DevBoxChats /></FeatureGate>} />
               <Route path="/settings/connections" element={<FeatureGate feature="connections"><Connections /></FeatureGate>} /> {/* Issue #465 */}
               <Route path="/settings/credentials" element={<FeatureGate feature="credentials"><SettingsCredentials /></FeatureGate>} /> {/* Issue #562 */}
               <Route path="/settings/credentials/aws/connect" element={<FeatureGate feature="credentials"><ConnectAws /></FeatureGate>} /> {/* Issue #562 */}

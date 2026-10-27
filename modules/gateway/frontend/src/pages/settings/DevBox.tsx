@@ -167,7 +167,6 @@ export default function DevBoxPage() {
           One click starts it, enrolls this host and opens the Crew dashboard.
         </p>
       </div>
-      <a href="/settings/dev-box/chats" className="shrink-0 text-sm text-blue-600 underline dark:text-blue-400">My Dev Box chats</a>
     </div>
 
     <div className="space-y-6">

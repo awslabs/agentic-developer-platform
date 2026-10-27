@@ -1,0 +1,78 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import MyConversations from '@/pages/MyConversations';
+import { apiClient } from '@/services/api';
+
+vi.mock('@/services/api', () => ({ apiClient: { get: vi.fn() } }));
+
+const page1 = { conversations: [
+  { harness: 'codex_cli', conversation_id: 'thread-9', untracked: false, origin: 'dev_box', title: 'rank repos by commits',
+    started_at: '2026-10-26T10:02:00Z', last_activity_at: '2026-10-26T10:10:00Z', turns: 2, models: ['openai.gpt-6-astra'], cost_usd: 0.02 },
+  { harness: 'claude_code', conversation_id: 'sess-1', untracked: false, origin: 'direct', title: 'fix the login bug',
+    started_at: '2026-10-26T10:00:00Z', last_activity_at: '2026-10-26T10:05:00Z', turns: 3, models: ['us.anthropic.claude-fable-5-1'], cost_usd: 0.03 },
+  { harness: 'kiro_crew', conversation_id: 'untracked:2026-10-26', untracked: true, origin: 'dev_box', title: 'Untracked turns',
+    started_at: '2026-10-26T10:03:00Z', last_activity_at: '2026-10-26T10:03:00Z', turns: 1, models: ['global.anthropic.claude-sonnet-5'], cost_usd: 0.01 },
+], next_before: '2026-10-26T10:03:00+00:00' };
+const page2 = { conversations: [
+  { harness: 'web_chat', conversation_id: 'chat-7', untracked: false, origin: 'direct', title: 'older web chat',
+    started_at: '2026-10-25T09:00:00Z', last_activity_at: '2026-10-25T09:30:00Z', turns: 4, models: ['global.anthropic.claude-sonnet-5'], cost_usd: 0.05 },
+], next_before: null };
+
+beforeEach(() => {
+  vi.mocked(apiClient.get).mockReset().mockImplementation(async (endpoint: string) => {
+    if (endpoint.startsWith('/v1/me/conversations?') && endpoint.includes('before=')) return page2;
+    if (endpoint.startsWith('/v1/me/conversations?') && endpoint.includes('harness=claude_code')) return { conversations: [page1.conversations[1]], next_before: null };
+    if (endpoint.startsWith('/v1/me/conversations?')) return page1;
+    if (endpoint === '/v1/me/conversations/claude_code/sess-1/turns') return { turns: [
+      { role: 'user', time: null, text: 'fix the login bug', collapsed: false },
+      { role: 'assistant', time: '2026-10-26T10:05:01Z', text: 'Fixed it.', collapsed: true },
+    ], content_available: true, request_count: 3, latest_request_id: 'req-3' };
+    if (endpoint === '/v1/me/conversations/codex_cli/thread-9/turns') return { turns: [
+      { role: 'user', time: '2026-10-26T10:02:00Z', text: 'rank repos by commits', collapsed: false, model: 'openai.gpt-6-astra' },
+    ], content_available: false, request_count: 2, latest_request_id: 'req-5' };
+    throw new Error(`unexpected ${endpoint}`);
+  });
+});
+
+describe('My conversations (#9027)', () => {
+  it('lists conversations newest first with harness and origin badges, then opens the turns', async () => {
+    render(<MyConversations />);
+    const list = await screen.findByRole('list', { name: 'My conversations' });
+    const items = within(list).getAllByRole('listitem');
+    expect(items.map(item => within(item).getByRole('button').textContent)).toEqual(['rank repos by commits', 'fix the login bug', 'Untracked turns']);
+    expect(items[0]).toHaveTextContent('Codex'); expect(items[0]).toHaveTextContent('Dev Box'); expect(items[0]).toHaveTextContent('openai.gpt-6-astra'); expect(items[0]).toHaveTextContent('2 requests');
+    expect(items[1]).toHaveTextContent('Claude Code'); expect(items[1]).toHaveTextContent('Direct');
+    expect(items[2]).toHaveTextContent('Kiro Crew'); expect(items[2]).toHaveTextContent('untracked');
+    fireEvent.click(within(items[1]).getByRole('button', { name: 'fix the login bug' }));
+    const detail = await screen.findByRole('region', { name: 'Conversation detail' });
+    expect(await within(detail).findByText('Fixed it.')).toBeInTheDocument();
+    expect(within(within(detail).getByRole('list', { name: 'Conversation turns' })).getByText('fix the login bug')).toBeInTheDocument();
+    expect(within(detail).getByText('Tool or reasoning content omitted').closest('details')).not.toHaveAttribute('open');
+    expect(within(detail).queryByRole('note')).not.toBeInTheDocument();
+    expect(vi.mocked(apiClient.get).mock.calls.some(([endpoint]) => String(endpoint).includes('ssh-access') || String(endpoint).includes('/admin/'))).toBe(false);
+  });
+
+  it('says so when only request metadata exists, filters by harness, and loads older pages', async () => {
+    render(<MyConversations />);
+    fireEvent.click(await screen.findByRole('button', { name: 'rank repos by commits' }));
+    const detail = await screen.findByRole('region', { name: 'Conversation detail' });
+    expect(await within(detail).findByRole('note')).toHaveTextContent('No stored content');
+    fireEvent.click(screen.getByRole('button', { name: 'Load older conversations' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'older web chat' })).toBeInTheDocument());
+    expect(screen.queryByRole('button', { name: 'Load older conversations' })).not.toBeInTheDocument();
+    fireEvent.change(screen.getByRole('combobox', { name: 'Harness' }), { target: { value: 'claude_code' } });
+    await waitFor(() => expect(within(screen.getByRole('list', { name: 'My conversations' })).getAllByRole('listitem')).toHaveLength(1));
+    expect(screen.queryByRole('region', { name: 'Conversation detail' })).not.toBeInTheDocument();
+    const encoded = vi.mocked(apiClient.get).mock.calls.map(([endpoint]) => String(endpoint)).find(endpoint => endpoint.includes('before='));
+    expect(encoded).toContain(encodeURIComponent('2026-10-26T10:03:00+00:00'));
+  });
+
+  it('shows an alert with retry when the list fails, and an empty state when there is nothing', async () => {
+    vi.mocked(apiClient.get).mockRejectedValueOnce(new Error('boom'));
+    render(<MyConversations />);
+    expect(await screen.findByText('Could not load your conversations')).toBeInTheDocument();
+    vi.mocked(apiClient.get).mockResolvedValueOnce({ conversations: [], next_before: null });
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByText(/No conversations yet/)).toBeInTheDocument();
+  });
+});
