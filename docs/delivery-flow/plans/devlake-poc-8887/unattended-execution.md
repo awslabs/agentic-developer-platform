@@ -106,6 +106,14 @@ permissions, runner availability and the repair surface must qualify automatical
 before the campaign mutates cloud resources. An external approval requirement or
 scope expansion is a real exception, not a routine human step.
 
+Qualification has two boundaries. Before the first cloud effect, check installed
+actor capability, permissions, branch rules, CI, contract schemas, deadlines and
+independently reachable finalization. Then, within the already admitted campaign,
+use bounded owned fixtures to prove actual repair/redeployment and worker restart
+before starting the timed soak. That exercise is part of the required fault
+qualification, not a prerequisite requiring its own completed deployment. Keep
+its real mutations in the campaign ledger and never claim CI proves this live path.
+
 The operations workflow runs the same required predicates consumed by its later
 machine evaluation. It cannot publish a successful generic delivery receipt while
 those predicates fail. This keeps ordinary application/fixture/report repairs

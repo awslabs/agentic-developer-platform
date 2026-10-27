@@ -27,7 +27,7 @@
   ],
   "automatic_implementation_checks": [
     "S09 CI checks every accepted repair path, including workflow-only repairs",
-    "S07 new runner and actual operations repair/resume path qualify before cloud mutation",
+    "S07 runner/CI/permission preflight precedes mutation; actual operations repair/resume proof runs on owned fixtures inside the admitted campaign before its timed soak/acceptance",
     "S11 field inventory is derived from verified implementation automatically",
     "S07 completion consumer only closes matching accepted requirements after final machine verdict"
   ],
