@@ -103,7 +103,7 @@ def test_native_primary_migration_extends_current_head():
     config = Config(str(GATEWAY_ROOT / "alembic.ini"))
     config.set_main_option("script_location", str(GATEWAY_ROOT / "alembic"))
     scripts = ScriptDirectory.from_config(config)
-    assert scripts.get_heads() == ["144_merge_flow_native"]
+    assert scripts.get_heads() == ["145_merge_request_logs"]
     assert scripts.get_revision(REVISION).down_revision == PREVIOUS
 
 

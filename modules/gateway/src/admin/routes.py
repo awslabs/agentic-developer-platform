@@ -51,6 +51,7 @@ from src.admin.config import (
 )
 from src.admin.crew_executors import router as crew_executor_router
 from src.admin.exceptions import AccessDeniedError
+from src.admin.flow_read_health import get_flow_read_health
 from src.admin.hierarchy import router as hierarchy_router
 from src.admin.log_service import LogService
 from src.admin.memberships import project_member_org_ids
@@ -759,7 +760,7 @@ async def get_export_health(
 ) -> dict[str, float]:
     """Expose only process-local, aggregate diagnostic health to platform admins."""
     access.require_platform_admin(current_user)
-    return {**get_emf_export_health(), **get_diagnostic_health(), **get_accounting_health()}
+    return {**get_emf_export_health(), **get_diagnostic_health(), **get_accounting_health(), **get_flow_read_health()}
 
 
 @router.get("/dashboard/platform", response_model=PlatformDashboardResponse)

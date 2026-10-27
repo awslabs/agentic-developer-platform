@@ -30,12 +30,20 @@ Transactional administrative audit writes and metering retain their existing
 paths. Do not use this queue for those records. Shutdown leaves pending stream
 entries for another consumer instead of discarding them in process memory.
 
+Migration `144_request_logs` creates the request analytics table for installations
+created exclusively through Alembic; it preserves existing tables and retains
+records on rollback. The queue can drain previously retained entries after this
+schema repair.
+
 Monitor `bedrock_gateway_request_log_queue_total` outcomes and
 `bedrock_gateway_request_log_batch_records`. Rising `full`, `unavailable` or
 `batch_deferred` counts indicate fallback or a blocked writer. Inspect stream
 length and pending entries alongside Redis memory/evictions and database
 latency. Queue keys are hashed by database namespace; do not delete them as
-ordinary cache entries.
+ordinary cache entries. The platform-admin-only
+`GET /api/admin/diagnostics/export-health` endpoint exports process-local queue
+outcomes, batch count/size totals and cache outcomes without tenant identities.
+Collect it from each replica when diagnosing shared-cache or queue behavior.
 
 ## Structural summaries and invalidation
 

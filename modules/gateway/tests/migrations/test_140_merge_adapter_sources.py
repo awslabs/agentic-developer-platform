@@ -12,7 +12,7 @@ def test_adapter_and_source_branches_converge_without_rewriting_published_revisi
     config = Config(str(GATEWAY_ROOT / "alembic.ini"))
     config.set_main_option("script_location", str(GATEWAY_ROOT / "alembic"))
     scripts = ScriptDirectory.from_config(config)
-    assert scripts.get_heads() == ["144_merge_flow_native"]
+    assert scripts.get_heads() == ["145_merge_request_logs"]
     assert set(scripts.get_revision("140_merge_adapter_sources").down_revision) == {
         "139_merge_admin_sources",
         "138_tool_adapter_transition",
