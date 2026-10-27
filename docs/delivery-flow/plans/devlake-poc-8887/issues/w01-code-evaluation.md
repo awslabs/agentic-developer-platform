@@ -2,19 +2,18 @@
 
 ## Description
 
-Evaluate the code phase of the [POC flow](../README.md). Follow its [verification contract](../verification.md). These commands are planned S07 deliverables, not installed tools today. A missing runner, field inventory or required input blocks evaluation; it is not permission to implement it here. Named operators/acceptance owners and private manifests are resolved by S01. No work is dispatched by creating this issue.
+Evaluate the code phase of the [POC flow](../README.md). Follow its [verification contract](../verification.md). This evaluation uses the existing tick-owned engine-repository-evidence-v1 reader, with the predecessor/check bindings in proposal.authored.json. It dispatches no custom runner or deployment. Named owners/delegation and private launch inputs are accepted before execution; S01 verifies them. No work is dispatched by creating this issue.
 
 ## Checks (all must pass — no judgment calls)
 
-1. `python3 modules/insights/poc/devlake/verify_campaign.py --phase code --manifest "$DEVLAKE_POC_MANIFEST" --plan docs/delivery-flow/plans/devlake-poc-8887/acceptance-mapping.json` exits 0, reports `PASS code`, and has zero missing, failed, skipped or not-run required code checks.
-   Source: S01, S09, S12, S02, S10, S11, S03, S04, S05, S13, S06 and S07's implementation/Validation contracts; flow BUILD-SNN checks.
-2. The same reader reports 12 exact source PR/review/verified-merge receipts, all required CI successful, and no unresolved source dependency. Each receipt resolves to provider evidence; a hand-written summary is insufficient.
-3. The same reader proves scenario collection, independent-reader negative tests, pinned source/schema manifests, separate default-off roots, and qualified artifact/runtime finalizer entrypoints. S07's runner/reader and all named scenarios exist. No live acceptance is credited from this check.
-4. The same reader reports release readiness: resolved private target/connection/account approval, accessible source fixtures, bounded costs, S11 exact live response-field inventory, operations executor and v2 delivery contracts, current shared capability handoffs and original #7295/V13 decisions. Missing readiness keeps release blocked without undoing valid code merges.
+1. For each of the 12 direct code predecessors, the native reader resolves the current PR binding and independently verifies its merge receipt. Diagnostic equivalent: `gh api repos/aws-e/adp/pulls/"$PR_NUMBER" --jq '{merged,merge_commit_sha,head:.head.sha}'` returns `merged: true`, the accepted merge SHA and the bound PR head. Unknown or stale bindings fail.
+2. `gh api repos/aws-e/adp/commits/"$PR_HEAD"/check-runs` contains every required successful check declared for that predecessor, from app ID 15368 and the bound workflow where supplied. The machine reader performs these checks with the registered installation. Missing, pending, failed or skipped required checks do not pass. Source: all 12 stories' code/CI validation contracts.
+3. S01 requires existing Public Documentation `check`; S12 existing Gateway `Lint`/`Test` and Insights `verify`. S09 introduces `DevLake POC / verify`; its later consumers require that job alongside their declared component CI. Early stories cannot be blocked on a later-created job.
+4. The engine records 12 verified merge/check sources and automatically releases the campaign operation. This does not close live feature ACs. Accepted private launch inputs and S07 runner/repair/continuation self-checks are rechecked by the operation before cloud effects.
 
 ## Defect protocol
 
-If any check fails:
+Product checks run before the operations owner can finish, so normal failures stay in its bounded repair/CI/merge/retry loop. The native read-only evaluator only retries observation; it cannot resurrect a passed operation. A remaining provenance/authority or unsupported-scope failure is an explicit exception. If an evaluation check fails:
 1. File a NEW five-section defect issue using the repository defect template, quoting the exact failing command, redacted actual output and owning story.
 2. Attach it as a native sub-issue of #8887.
 3. Under accepted execution authority, dispatch the developer persona on the DEFECT using `adp-trigger`; never dispatch implementation on this evaluation or the merged story.
@@ -24,4 +23,4 @@ If any check fails:
 
 ## Evaluation report
 
-Lead with whether this phase is ready. Include passed, failed, skipped and not-run counts and missing required checks. For each failure name the affected user workflow, next owner/action and defect link. Include exact commands and sanitized transcript under technical details; preserve release/evidence provenance privately. Human acceptance records the result; it does not manufacture runtime evidence or deployment authority.
+Lead with whether this phase is ready. Include passed, failed, skipped and not-run counts and missing required checks. For each failure name the affected user workflow, next owner/action and defect link. Include exact commands and sanitized transcript under technical details; preserve release/evidence provenance privately. The native machine reader records acceptance from the exact bound evidence. No routine human evaluation is required. Its read-only observation does not implement repairs or grant deployment authority.

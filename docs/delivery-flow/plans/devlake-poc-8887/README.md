@@ -4,7 +4,9 @@
 There are no per-story deployment gates. This is an authored, inactive proposal;
 no flow has been registered, no agent dispatched and no deployment performed.
 The 13 existing feature stories keep their acceptance criteria and native links.
-Three run-only evaluation issues conclude the three waves.
+Three machine evaluations conclude the three waves. After initial launch admission
+and scoped acceptance, routine execution is unattended; see the
+[unattended execution contract](unattended-execution.md).
 
 Evaluations: [code readiness #9110](https://github.com/aws-e/adp/issues/9110),
 [pilot acceptance #9111](https://github.com/aws-e/adp/issues/9111), and
@@ -18,9 +20,9 @@ remain authoritative. Dashboard and added SSO work remain outside this POC.
 
 | Stage | Work | Release effect | Completion |
 |---|---|---|---|
-| 1. Implement and integrate | S01 scopes contracts; S09 builds extraction/packaging and S12 authority in parallel; S02 runtime; S10 connectors; S11 Profile; S03 normalization; S04 export; S05 lineage and S13 authorization in parallel; S06 publication; S07 integrates the harness. | No story-specific deployment. Focused tests, CI, independent review and verified merges. | Code evaluation checks all 12 merges and release prerequisites. Passing it does not close live acceptance criteria. |
+| 1. Implement and integrate | S01 scopes contracts; S09 builds extraction/packaging and S12 authority in parallel; S02 runtime; S10 connectors; S11 Profile; S03 normalization; S04 export; S05 lineage and S13 authorization in parallel; S06 publication; S07 integrates the harness. | No story-specific deployment. Focused tests, CI, independent review and verified merges. | Machine code evaluation checks all 12 merges and required CI; the operations preflight checks the accepted launch prerequisites. Passing it does not close live acceptance criteria. |
 | 2. Release and qualify | One final integrated revision; build each changed component once; run the accumulated checks against coherent artifacts. | One coordinated campaign using existing component workflows and the optional module entrypoints. | All 41 non-S08 ACs, including controlled authority checks, real provider/Profile use, IAM renewal, isolation, lineage, publication, the 48-hour soak and upgrade/rollback. |
-| 3. Decide and finalize | S08 publishes separate connector-code, normalized-model and full-runtime decisions; operator finalizes the pilot. | Disable/removal and independent absence/retention verification; no new application release. | S08's three ACs and all ten epic criteria; gaps remain explicit. |
+| 3. Decide and finalize | S08 publishes independently reviewed recommendations from the accepted rubric; operations applies the preaccepted cleanup disposition. | Disable/removal and independent absence/retention verification; no new application release. | S08's three ACs and all ten epic criteria; gaps remain explicit. |
 
 ```mermaid
 flowchart LR
@@ -79,13 +81,18 @@ The pattern follows these recent repository precedents:
 | [Delivery stages](delivery-stages.json) | Campaign sections and independent compensation contract. |
 | [Parallelism review](parallelism-review.md) | Shared writers, source ownership and phase-qualified dependency handling. |
 | [Verification](verification.md) | Evidence, evaluation commands, shared harness ownership and operating/cleanup handoff. |
-| [Policy intent](policy-intent.json) | Proposed limits and unresolved authority bindings. |
+| [Policy intent](policy-intent.json) | Proposed limits, machine acceptance and bounded repair authority. |
+| [Unattended execution](unattended-execution.md) | Initial launch admission, recovery, soak, recommendations and automatic closure. |
+| [Launch contract](launch-contract.json) | Required private bindings and initial owner decisions; unresolved means not launchable. |
+| [Repair scope](repair-scope.json) | Exact allowed files, required CI and exclusions enforced by mediated repair. |
 | [Validation](validation-results.md) | Executed authoring checks and their limits. |
 
 ## Before registration and execution
 
-S01 resolves the actual tenant, Product/Project/catalog identities, named component,
-integration, operator and acceptance owners, source consents and private fixtures.
+Before initial acceptance, resolve the actual tenant, Product/Project/catalog identities,
+component, integration, operator and delegated acceptance owners, provider consents,
+evaluation rubric and default retention/removal. S01 verifies these accepted inputs;
+implementation generates disposable fixtures without asking users to prepare them.
 Do not derive access from an issue comment or substitute another flow's targets.
 The public proposal intentionally has blank `org_id`, omits unresolved `product_id`
 and has no authorized environment connection. `org-resolved-at-registration` in
@@ -94,12 +101,13 @@ with the same verified tenant before submission. No `submission.json` or flow ID
 is invented.
 
 The two operations bindings name `unresolved-poc-target`. Before acceptance,
-replace it with registered targets and supply qualified generic version-2 delivery
-contracts for the new campaign/finalizer workflows, including actual connection,
-baseline/definition revisions, required checks, resource boundary and evidence
-artifact. Their current legacy-shaped bindings describe source dependencies only;
-they cannot execute these new components. Qualify the operations executor across
-gateway, worker and scheduler. S07 must deliver the workflows/checker first.
+replace it and the generic v2 contract sentinels with actual registered target,
+connection, resource and private launch-manifest references. Both operations now
+carry complete contract templates and resolve future workflow definitions through
+verified predecessor receipts. Qualify the operations executor and durable
+continuation across gateway, worker and scheduler, and the existing self-hosted
+runner for the 52-hour campaign window. S07 delivers the runner/checker and proves
+repair/resumption before cloud effects; no human binding amendment is planned.
 
 S01 checks existing RDS IAM support/headroom, current #8373/#8374/#8375 capability
 readiness, #7295 requirements decisions and V13 live deferral. This flow does not
@@ -113,8 +121,10 @@ three attempts per node stage and explicit expiry on 2026-11-10. These are revie
 ceilings, not approved spend or delivery estimates. S01 separately sets cloud,
 provider and DB load budgets and resource expiry. Refresh expired bounds through
 a reviewed plan revision. Registration supplies the initial acceptance gate;
-the authored graph does not duplicate it. Evaluations use human acceptance until
-an installed independent verifier is actually qualified.
+the authored graph does not duplicate it. All evaluations now use the existing
+contract-compatible repository evidence reader. Readiness must verify no per-wave
+automatic human gates, no external branch/environment approval requirement and
+actual delegated actor capability. Static validation alone is not that proof.
 
 Failure/abort/expiry cleanup is available through the S09/S02 protected finalizer
 before any owned resource is created. It sits outside this success graph; it does

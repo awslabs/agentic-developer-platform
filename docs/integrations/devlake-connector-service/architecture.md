@@ -1,6 +1,6 @@
 # DevLake connector POC: canonical architecture
 
-Status: **baseline merged in PR #9075; this revision incorporates the owner-requested optional deployment and batched delivery amendments dated 2026-10-27.** Earlier independent review corrections are recorded in [review amendments](review-amendments.md). S01 must still resolve named prerequisites before affected execution. This package completes architecture/design planning for [#8887](https://github.com/aws-e/adp/issues/8887), not the epic's live pilot. No system is implemented, deployed or activated by it. All new interfaces, paths and resources below are proposed unless explicitly labelled existing. This authorization does not approve #7295's requirements gate or rescind the V13 live deferral.
+Status: **baseline merged in PR #9075; this revision incorporates the owner-requested optional deployment, batched delivery and unattended execution amendments dated 2026-10-27.** Earlier independent review corrections are recorded in [review amendments](review-amendments.md). S01 must still resolve named prerequisites before affected execution. This package completes architecture/design planning for [#8887](https://github.com/aws-e/adp/issues/8887), not the epic's live pilot. No system is implemented, deployed or activated by it. All new interfaces, paths and resources below are proposed unless explicitly labelled existing. This authorization does not approve #7295's requirements gate or rescind the V13 live deferral.
 
 ## 1. Purpose, evidence and authority
 
@@ -299,11 +299,31 @@ receipts must identify a coherent candidate.
 S07 owns the shared campaign wrapper, scenario integration, private fixture ledger
 and independent reader; each story contributes its own acceptance scenarios.
 The flow's file groups name planned ownership and serialize shared writers.
-Three run-only evaluations close code readiness, pilot acceptance and final
-decisions/cleanup respectively. They implement no missing harnesses and confer
+Three machine evaluations using the existing repository evidence reader close
+code readiness, pilot acceptance and final recommendations/cleanup respectively. They implement no missing harnesses and confer
 no deployment authority. Independent failure/abort/expiry finalization remains
 available before first publication/provisioning, outside the success DAG. S08's
 normal decision/cleanup follows S07; failure cleanup does not wait for it.
+
+### 8.2 Unattended execution
+
+Follow the [unattended flow contract](../../delivery-flow/plans/devlake-poc-8887/unattended-execution.md).
+Before initial scoped acceptance resolve private bindings/consents, actual owners,
+rubric, delegated independent review and retention/removal. S01 verifies these
+accepted inputs. There are no routine human evaluations, per-wave approval gates,
+manual response-field edits or final keep/delete questions. S08 produces reviewed
+recommendations against that rubric; later business adoption is outside POC execution.
+
+S09 supplies CI coverage for explicit version-3 repair paths. Operations retains
+ownership through diagnosis, checked repair merges, changed-component release
+and independent acceptance; it cannot finish on health alone. S07 qualifies the
+actual worker/controller repair and restart path, durable checkpoints and the
+existing self-hosted runner's >=52-hour campaign window before relying on them.
+This reserves runner capacity/cost in the launch budget; it does not add a new
+deployment stage. Its completion consumer closes matching current issues only
+after final machine acceptance. Finalizer authority/ledger remains independent
+of the success DAG. Revocation, exhausted bounds and out-of-scope work are explicit
+exceptions with authorized cleanup, never fabricated passes or expanded authority.
 
 ## 9. Failure, retention and cleanup
 

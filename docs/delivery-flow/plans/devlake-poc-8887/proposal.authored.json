@@ -4,7 +4,7 @@
   "org_id": "",
   "spec_revision": "5ce103e01bae884ac409bd27daaba2f583ec7466",
   "intent_ref": "8887",
-  "description": "INERT AUTHORING DRAFT. Thirteen existing feature stories; code-only development, one coordinated release/acceptance campaign, then decisions and cleanup. No per-story deployment. Tenant, Product, target, private connection and generic v2 delivery contracts must be resolved before registration/acceptance. Proposed bounds are not a grant.",
+  "description": "INERT UNATTENDED-DESIGN PROPOSAL. Initial scoped acceptance only; machine evaluations, reviewed source delivery, bounded operations repair, one release campaign, durable soak and default finalization. Resolve private launch bindings before registration. Qualify actual actor paths automatically before cloud effects; document validation alone is not runtime proof.",
   "epic_metadata": [
     {
       "epic_ref": "epic-8887",
@@ -59,6 +59,14 @@
             "docs/integrations/devlake-connector-service/verification.md"
           ]
         }
+      ],
+      "provider_repository_id": 1186991269,
+      "required_inputs": [
+        {
+          "name": "accepted-launch-contract",
+          "source": "environment:devlake-poc-launch-contract",
+          "description": "Preselected scope, owners/delegation, providers, private targets, rubric, retention, budget and authenticated approvals; no manual choice inside the run."
+        }
       ]
     },
     {
@@ -98,7 +106,9 @@
             "modules/insights/poc/devlake/Dockerfile",
             "modules/insights/poc/devlake/schema-manifest.json",
             "modules/insights/poc/devlake/scripts/build.sh",
-            ".github/workflows/devlake-poc-ci.yml"
+            ".github/workflows/devlake-poc-ci.yml",
+            "modules/connectors/devlake/scripts/verify-poc.sh",
+            "modules/connectors/devlake/scripts/check-repair-coverage.py"
           ]
         },
         {
@@ -118,7 +128,8 @@
             "modules/insights/tests/devlake_poc/test_s09.py"
           ]
         }
-      ]
+      ],
+      "provider_repository_id": 1186991269
     },
     {
       "address": "devlake-poc-8887/epic-8887/w01-build/s12",
@@ -158,7 +169,8 @@
             "modules/gateway/tests/connector_scope/test_authority.py"
           ]
         }
-      ]
+      ],
+      "provider_repository_id": 1186991269
     },
     {
       "address": "devlake-poc-8887/epic-8887/w01-build/s02",
@@ -239,7 +251,8 @@
             }
           ]
         }
-      ]
+      ],
+      "provider_repository_id": 1186991269
     },
     {
       "address": "devlake-poc-8887/epic-8887/w01-build/s10",
@@ -305,7 +318,8 @@
             "modules/insights/tests/devlake_poc/test_s10.py"
           ]
         }
-      ]
+      ],
+      "provider_repository_id": 1186991269
     },
     {
       "address": "devlake-poc-8887/epic-8887/w01-build/s11",
@@ -356,7 +370,8 @@
             "modules/insights/tests/devlake_poc/profile-contract-fields.json"
           ]
         }
-      ]
+      ],
+      "provider_repository_id": 1186991269
     },
     {
       "address": "devlake-poc-8887/epic-8887/w01-build/s03",
@@ -402,7 +417,8 @@
             "modules/insights/tests/devlake_poc/test_s03.py"
           ]
         }
-      ]
+      ],
+      "provider_repository_id": 1186991269
     },
     {
       "address": "devlake-poc-8887/epic-8887/w01-build/s04",
@@ -444,7 +460,8 @@
           "source": "repository:aws-e/adp#8375",
           "description": "Reviewed interface/code handoff; required live capability proof is checked before release."
         }
-      ]
+      ],
+      "provider_repository_id": 1186991269
     },
     {
       "address": "devlake-poc-8887/epic-8887/w01-build/s05",
@@ -472,7 +489,8 @@
             "modules/insights/tests/devlake_poc/test_s05.py"
           ]
         }
-      ]
+      ],
+      "provider_repository_id": 1186991269
     },
     {
       "address": "devlake-poc-8887/epic-8887/w01-build/s13",
@@ -516,7 +534,8 @@
           "source": "repository:aws-e/adp#8375",
           "description": "Reviewed interface/code handoff; required live capability proof is checked before release."
         }
-      ]
+      ],
+      "provider_repository_id": 1186991269
     },
     {
       "address": "devlake-poc-8887/epic-8887/w01-build/s06",
@@ -561,7 +580,8 @@
           "source": "repository:aws-e/adp#8375",
           "description": "Reviewed interface/code handoff; required live capability proof is checked before release."
         }
-      ]
+      ],
+      "provider_repository_id": 1186991269
     },
     {
       "address": "devlake-poc-8887/epic-8887/w01-build/s07",
@@ -589,7 +609,10 @@
             "modules/insights/tests/devlake_poc/conftest.py",
             "modules/insights/tests/devlake_poc/test_s07.py",
             ".github/workflows/devlake-poc-qualify.yml",
-            "docs/integrations/devlake-connector-service/operating-report.md"
+            "docs/integrations/devlake-connector-service/operating-report.md",
+            "modules/insights/poc/devlake/resume_campaign.py",
+            "modules/insights/poc/devlake/complete_issues.py",
+            "modules/insights/tests/devlake_poc/test_unattended.py"
           ],
           "modify": [
             ".github/workflows/insights-ci.yml",
@@ -617,12 +640,13 @@
             }
           ]
         }
-      ]
+      ],
+      "provider_repository_id": 1186991269
     },
     {
       "address": "devlake-poc-8887/epic-8887/w03-closure/s08",
       "kind": "story",
-      "title": "S08 \u2014 Reuse decisions and verified cleanup (decision report)",
+      "title": "S08 \u2014 Produce reviewed reuse recommendations from the accepted rubric",
       "issue_ref": "8895",
       "repository_identity": "aws-e/adp",
       "delivery_mode": "code_only",
@@ -643,106 +667,657 @@
             "docs/integrations/devlake-connector-service/completion-index.json"
           ]
         }
-      ]
+      ],
+      "provider_repository_id": 1186991269
     },
     {
       "address": "devlake-poc-8887/epic-8887/w01-build/code-evidence",
       "kind": "eval",
-      "title": "Verified code and release readiness",
+      "title": "Automatically verify all reviewed code and required CI",
       "repository_identity": "aws-e/adp",
-      "criteria": [
-        "BUILD-S01",
-        "BUILD-S09",
-        "BUILD-S12",
-        "BUILD-S02",
-        "BUILD-S10",
-        "BUILD-S11",
-        "BUILD-S03",
-        "BUILD-S04",
-        "BUILD-S05",
-        "BUILD-S13",
-        "BUILD-S06",
-        "BUILD-S07"
-      ],
       "evidence_expectations": [
         "trusted-evaluation"
       ],
       "evaluation": {
         "schema_version": 1,
-        "acceptance_mode": "human",
-        "evidence_schema": "orchestration-evaluation/v1",
-        "max_age_seconds": 3600,
-        "max_duration_seconds": 7200,
-        "criteria": [
+        "acceptance_mode": "machine",
+        "evidence_schema": "repository-evaluation/v1",
+        "runner": {
+          "adapter": "engine-repository-evidence-v1",
+          "repository": "aws-e/adp",
+          "repository_id": 1186991269,
+          "harness_sha256": "34a9c4fd34af1b748167c8c612e616c4dac105bca5a3606df8fbff5092fedf7d"
+        },
+        "predecessors": [
           {
-            "criterion_id": "BUILD-S01",
-            "kind": "functional",
-            "required": true
+            "address": "devlake-poc-8887/epic-8887/w01-build/s01",
+            "required_checks": [
+              {
+                "name": "check",
+                "app_id": 15368,
+                "workflow": {
+                  "workflow_id": 370881543,
+                  "workflow_path": ".github/workflows/public-docs.yml"
+                }
+              }
+            ]
           },
           {
-            "criterion_id": "BUILD-S09",
-            "kind": "functional",
-            "required": true
+            "address": "devlake-poc-8887/epic-8887/w01-build/s02",
+            "required_checks": [
+              {
+                "name": "DevLake POC / verify",
+                "app_id": 15368
+              },
+              {
+                "name": "Lint",
+                "app_id": 15368,
+                "workflow": {
+                  "workflow_id": 248828769,
+                  "workflow_path": ".github/workflows/gateway-ci.yml"
+                }
+              },
+              {
+                "name": "Test",
+                "app_id": 15368,
+                "workflow": {
+                  "workflow_id": 248828769,
+                  "workflow_path": ".github/workflows/gateway-ci.yml"
+                }
+              }
+            ]
           },
           {
-            "criterion_id": "BUILD-S12",
-            "kind": "functional",
-            "required": true
+            "address": "devlake-poc-8887/epic-8887/w01-build/s03",
+            "required_checks": [
+              {
+                "name": "verify",
+                "app_id": 15368,
+                "workflow": {
+                  "workflow_id": 379777787,
+                  "workflow_path": ".github/workflows/insights-ci.yml"
+                }
+              },
+              {
+                "name": "DevLake POC / verify",
+                "app_id": 15368
+              }
+            ]
           },
           {
-            "criterion_id": "BUILD-S02",
-            "kind": "functional",
-            "required": true
+            "address": "devlake-poc-8887/epic-8887/w01-build/s04",
+            "required_checks": [
+              {
+                "name": "verify",
+                "app_id": 15368,
+                "workflow": {
+                  "workflow_id": 379777787,
+                  "workflow_path": ".github/workflows/insights-ci.yml"
+                }
+              },
+              {
+                "name": "DevLake POC / verify",
+                "app_id": 15368
+              }
+            ]
           },
           {
-            "criterion_id": "BUILD-S10",
-            "kind": "functional",
-            "required": true
+            "address": "devlake-poc-8887/epic-8887/w01-build/s05",
+            "required_checks": [
+              {
+                "name": "verify",
+                "app_id": 15368,
+                "workflow": {
+                  "workflow_id": 379777787,
+                  "workflow_path": ".github/workflows/insights-ci.yml"
+                }
+              },
+              {
+                "name": "DevLake POC / verify",
+                "app_id": 15368
+              }
+            ]
           },
           {
-            "criterion_id": "BUILD-S11",
-            "kind": "functional",
-            "required": true
+            "address": "devlake-poc-8887/epic-8887/w01-build/s06",
+            "required_checks": [
+              {
+                "name": "verify",
+                "app_id": 15368,
+                "workflow": {
+                  "workflow_id": 379777787,
+                  "workflow_path": ".github/workflows/insights-ci.yml"
+                }
+              },
+              {
+                "name": "DevLake POC / verify",
+                "app_id": 15368
+              }
+            ]
           },
           {
-            "criterion_id": "BUILD-S03",
-            "kind": "functional",
-            "required": true
+            "address": "devlake-poc-8887/epic-8887/w01-build/s07",
+            "required_checks": [
+              {
+                "name": "verify",
+                "app_id": 15368,
+                "workflow": {
+                  "workflow_id": 379777787,
+                  "workflow_path": ".github/workflows/insights-ci.yml"
+                }
+              },
+              {
+                "name": "DevLake POC / verify",
+                "app_id": 15368
+              }
+            ]
           },
           {
-            "criterion_id": "BUILD-S04",
-            "kind": "functional",
-            "required": true
+            "address": "devlake-poc-8887/epic-8887/w01-build/s09",
+            "required_checks": [
+              {
+                "name": "DevLake POC / verify",
+                "app_id": 15368
+              }
+            ]
           },
           {
-            "criterion_id": "BUILD-S05",
-            "kind": "functional",
-            "required": true
+            "address": "devlake-poc-8887/epic-8887/w01-build/s10",
+            "required_checks": [
+              {
+                "name": "DevLake POC / verify",
+                "app_id": 15368
+              },
+              {
+                "name": "Lint",
+                "app_id": 15368,
+                "workflow": {
+                  "workflow_id": 248828769,
+                  "workflow_path": ".github/workflows/gateway-ci.yml"
+                }
+              },
+              {
+                "name": "Test",
+                "app_id": 15368,
+                "workflow": {
+                  "workflow_id": 248828769,
+                  "workflow_path": ".github/workflows/gateway-ci.yml"
+                }
+              }
+            ]
           },
           {
-            "criterion_id": "BUILD-S13",
-            "kind": "functional",
-            "required": true
+            "address": "devlake-poc-8887/epic-8887/w01-build/s11",
+            "required_checks": [
+              {
+                "name": "Lint",
+                "app_id": 15368,
+                "workflow": {
+                  "workflow_id": 248828769,
+                  "workflow_path": ".github/workflows/gateway-ci.yml"
+                }
+              },
+              {
+                "name": "Test",
+                "app_id": 15368,
+                "workflow": {
+                  "workflow_id": 248828769,
+                  "workflow_path": ".github/workflows/gateway-ci.yml"
+                }
+              },
+              {
+                "name": "Frontend Unit Tests",
+                "app_id": 15368,
+                "workflow": {
+                  "workflow_id": 248828769,
+                  "workflow_path": ".github/workflows/gateway-ci.yml"
+                }
+              },
+              {
+                "name": "DevLake POC / verify",
+                "app_id": 15368
+              }
+            ]
           },
           {
-            "criterion_id": "BUILD-S06",
-            "kind": "functional",
-            "required": true
+            "address": "devlake-poc-8887/epic-8887/w01-build/s12",
+            "required_checks": [
+              {
+                "name": "Lint",
+                "app_id": 15368,
+                "workflow": {
+                  "workflow_id": 248828769,
+                  "workflow_path": ".github/workflows/gateway-ci.yml"
+                }
+              },
+              {
+                "name": "Test",
+                "app_id": 15368,
+                "workflow": {
+                  "workflow_id": 248828769,
+                  "workflow_path": ".github/workflows/gateway-ci.yml"
+                }
+              },
+              {
+                "name": "verify",
+                "app_id": 15368,
+                "workflow": {
+                  "workflow_id": 379777787,
+                  "workflow_path": ".github/workflows/insights-ci.yml"
+                }
+              }
+            ]
           },
           {
-            "criterion_id": "BUILD-S07",
-            "kind": "functional",
-            "required": true
+            "address": "devlake-poc-8887/epic-8887/w01-build/s13",
+            "required_checks": [
+              {
+                "name": "Lint",
+                "app_id": 15368,
+                "workflow": {
+                  "workflow_id": 248828769,
+                  "workflow_path": ".github/workflows/gateway-ci.yml"
+                }
+              },
+              {
+                "name": "Test",
+                "app_id": 15368,
+                "workflow": {
+                  "workflow_id": 248828769,
+                  "workflow_path": ".github/workflows/gateway-ci.yml"
+                }
+              },
+              {
+                "name": "verify",
+                "app_id": 15368,
+                "workflow": {
+                  "workflow_id": 379777787,
+                  "workflow_path": ".github/workflows/insights-ci.yml"
+                }
+              },
+              {
+                "name": "DevLake POC / verify",
+                "app_id": 15368
+              }
+            ]
           }
-        ]
+        ],
+        "max_age_seconds": 604800
       },
-      "issue_ref": "9110"
+      "issue_ref": "9110",
+      "provider_repository_id": 1186991269
     },
     {
       "address": "devlake-poc-8887/epic-8887/w02-pilot/pilot-evidence",
       "kind": "eval",
-      "title": "Complete POC acceptance campaign",
+      "title": "Automatically accept complete pilot evidence",
       "repository_identity": "aws-e/adp",
+      "evidence_expectations": [
+        "trusted-evaluation"
+      ],
+      "evaluation": {
+        "schema_version": 1,
+        "acceptance_mode": "machine",
+        "evidence_schema": "repository-evaluation/v1",
+        "runner": {
+          "adapter": "engine-repository-evidence-v1",
+          "repository": "aws-e/adp",
+          "repository_id": 1186991269,
+          "harness_sha256": "34a9c4fd34af1b748167c8c612e616c4dac105bca5a3606df8fbff5092fedf7d"
+        },
+        "predecessors": [
+          {
+            "address": "devlake-poc-8887/epic-8887/w02-pilot/release-and-qualify",
+            "required_checks": []
+          }
+        ],
+        "max_age_seconds": 604800,
+        "workflows": [
+          {
+            "criterion_id": "pilot.workflow",
+            "path": ".github/workflows/devlake-poc-qualify.yml",
+            "source": {
+              "predecessor": "devlake-poc-8887/epic-8887/w02-pilot/release-and-qualify"
+            },
+            "definition": {
+              "predecessor": "devlake-poc-8887/epic-8887/w02-pilot/release-and-qualify"
+            },
+            "dispatch_only": true,
+            "required_jobs": [
+              "qualify"
+            ],
+            "artifacts": [
+              {
+                "name": "devlake-pilot-{run_id}-{run_attempt}",
+                "path": "summary.json",
+                "bind_workflow_provenance": true,
+                "predicates": [
+                  {
+                    "criterion_id": "S01-AC-01",
+                    "pointer": "/criteria/S01-AC-01/outcome",
+                    "operation": "equals",
+                    "expected": "pass"
+                  },
+                  {
+                    "criterion_id": "S01-AC-02",
+                    "pointer": "/criteria/S01-AC-02/outcome",
+                    "operation": "equals",
+                    "expected": "pass"
+                  },
+                  {
+                    "criterion_id": "S01-AC-03",
+                    "pointer": "/criteria/S01-AC-03/outcome",
+                    "operation": "equals",
+                    "expected": "pass"
+                  },
+                  {
+                    "criterion_id": "S02-AC-01",
+                    "pointer": "/criteria/S02-AC-01/outcome",
+                    "operation": "equals",
+                    "expected": "pass"
+                  },
+                  {
+                    "criterion_id": "S02-AC-02",
+                    "pointer": "/criteria/S02-AC-02/outcome",
+                    "operation": "equals",
+                    "expected": "pass"
+                  },
+                  {
+                    "criterion_id": "S02-AC-03",
+                    "pointer": "/criteria/S02-AC-03/outcome",
+                    "operation": "equals",
+                    "expected": "pass"
+                  },
+                  {
+                    "criterion_id": "S02-AC-04",
+                    "pointer": "/criteria/S02-AC-04/outcome",
+                    "operation": "equals",
+                    "expected": "pass"
+                  },
+                  {
+                    "criterion_id": "S02-AC-05",
+                    "pointer": "/criteria/S02-AC-05/outcome",
+                    "operation": "equals",
+                    "expected": "pass"
+                  },
+                  {
+                    "criterion_id": "S03-AC-01",
+                    "pointer": "/criteria/S03-AC-01/outcome",
+                    "operation": "equals",
+                    "expected": "pass"
+                  },
+                  {
+                    "criterion_id": "S03-AC-02",
+                    "pointer": "/criteria/S03-AC-02/outcome",
+                    "operation": "equals",
+                    "expected": "pass"
+                  },
+                  {
+                    "criterion_id": "S03-AC-03",
+                    "pointer": "/criteria/S03-AC-03/outcome",
+                    "operation": "equals",
+                    "expected": "pass"
+                  },
+                  {
+                    "criterion_id": "S04-AC-01",
+                    "pointer": "/criteria/S04-AC-01/outcome",
+                    "operation": "equals",
+                    "expected": "pass"
+                  },
+                  {
+                    "criterion_id": "S04-AC-02",
+                    "pointer": "/criteria/S04-AC-02/outcome",
+                    "operation": "equals",
+                    "expected": "pass"
+                  },
+                  {
+                    "criterion_id": "S04-AC-03",
+                    "pointer": "/criteria/S04-AC-03/outcome",
+                    "operation": "equals",
+                    "expected": "pass"
+                  },
+                  {
+                    "criterion_id": "S05-AC-01",
+                    "pointer": "/criteria/S05-AC-01/outcome",
+                    "operation": "equals",
+                    "expected": "pass"
+                  },
+                  {
+                    "criterion_id": "S05-AC-02",
+                    "pointer": "/criteria/S05-AC-02/outcome",
+                    "operation": "equals",
+                    "expected": "pass"
+                  },
+                  {
+                    "criterion_id": "S05-AC-03",
+                    "pointer": "/criteria/S05-AC-03/outcome",
+                    "operation": "equals",
+                    "expected": "pass"
+                  },
+                  {
+                    "criterion_id": "S06-AC-01",
+                    "pointer": "/criteria/S06-AC-01/outcome",
+                    "operation": "equals",
+                    "expected": "pass"
+                  },
+                  {
+                    "criterion_id": "S06-AC-02",
+                    "pointer": "/criteria/S06-AC-02/outcome",
+                    "operation": "equals",
+                    "expected": "pass"
+                  },
+                  {
+                    "criterion_id": "S06-AC-03",
+                    "pointer": "/criteria/S06-AC-03/outcome",
+                    "operation": "equals",
+                    "expected": "pass"
+                  },
+                  {
+                    "criterion_id": "S07-AC-01",
+                    "pointer": "/criteria/S07-AC-01/outcome",
+                    "operation": "equals",
+                    "expected": "pass"
+                  },
+                  {
+                    "criterion_id": "S07-AC-02",
+                    "pointer": "/criteria/S07-AC-02/outcome",
+                    "operation": "equals",
+                    "expected": "pass"
+                  },
+                  {
+                    "criterion_id": "S07-AC-03",
+                    "pointer": "/criteria/S07-AC-03/outcome",
+                    "operation": "equals",
+                    "expected": "pass"
+                  },
+                  {
+                    "criterion_id": "S07-AC-04",
+                    "pointer": "/criteria/S07-AC-04/outcome",
+                    "operation": "equals",
+                    "expected": "pass"
+                  },
+                  {
+                    "criterion_id": "S09-AC-01",
+                    "pointer": "/criteria/S09-AC-01/outcome",
+                    "operation": "equals",
+                    "expected": "pass"
+                  },
+                  {
+                    "criterion_id": "S09-AC-02",
+                    "pointer": "/criteria/S09-AC-02/outcome",
+                    "operation": "equals",
+                    "expected": "pass"
+                  },
+                  {
+                    "criterion_id": "S09-AC-03",
+                    "pointer": "/criteria/S09-AC-03/outcome",
+                    "operation": "equals",
+                    "expected": "pass"
+                  },
+                  {
+                    "criterion_id": "S10-AC-01",
+                    "pointer": "/criteria/S10-AC-01/outcome",
+                    "operation": "equals",
+                    "expected": "pass"
+                  },
+                  {
+                    "criterion_id": "S10-AC-02",
+                    "pointer": "/criteria/S10-AC-02/outcome",
+                    "operation": "equals",
+                    "expected": "pass"
+                  },
+                  {
+                    "criterion_id": "S10-AC-03",
+                    "pointer": "/criteria/S10-AC-03/outcome",
+                    "operation": "equals",
+                    "expected": "pass"
+                  },
+                  {
+                    "criterion_id": "S10-AC-04",
+                    "pointer": "/criteria/S10-AC-04/outcome",
+                    "operation": "equals",
+                    "expected": "pass"
+                  },
+                  {
+                    "criterion_id": "S11-AC-01",
+                    "pointer": "/criteria/S11-AC-01/outcome",
+                    "operation": "equals",
+                    "expected": "pass"
+                  },
+                  {
+                    "criterion_id": "S11-AC-02",
+                    "pointer": "/criteria/S11-AC-02/outcome",
+                    "operation": "equals",
+                    "expected": "pass"
+                  },
+                  {
+                    "criterion_id": "S11-AC-03",
+                    "pointer": "/criteria/S11-AC-03/outcome",
+                    "operation": "equals",
+                    "expected": "pass"
+                  },
+                  {
+                    "criterion_id": "S11-AC-04",
+                    "pointer": "/criteria/S11-AC-04/outcome",
+                    "operation": "equals",
+                    "expected": "pass"
+                  },
+                  {
+                    "criterion_id": "S12-AC-01",
+                    "pointer": "/criteria/S12-AC-01/outcome",
+                    "operation": "equals",
+                    "expected": "pass"
+                  },
+                  {
+                    "criterion_id": "S12-AC-02",
+                    "pointer": "/criteria/S12-AC-02/outcome",
+                    "operation": "equals",
+                    "expected": "pass"
+                  },
+                  {
+                    "criterion_id": "S12-AC-03",
+                    "pointer": "/criteria/S12-AC-03/outcome",
+                    "operation": "equals",
+                    "expected": "pass"
+                  },
+                  {
+                    "criterion_id": "S13-AC-01",
+                    "pointer": "/criteria/S13-AC-01/outcome",
+                    "operation": "equals",
+                    "expected": "pass"
+                  },
+                  {
+                    "criterion_id": "S13-AC-02",
+                    "pointer": "/criteria/S13-AC-02/outcome",
+                    "operation": "equals",
+                    "expected": "pass"
+                  },
+                  {
+                    "criterion_id": "S13-AC-03",
+                    "pointer": "/criteria/S13-AC-03/outcome",
+                    "operation": "equals",
+                    "expected": "pass"
+                  },
+                  {
+                    "criterion_id": "pilot.phase",
+                    "pointer": "/phase",
+                    "operation": "equals",
+                    "expected": "pilot"
+                  },
+                  {
+                    "criterion_id": "pilot.independent_verification",
+                    "pointer": "/independent_verification",
+                    "operation": "equals",
+                    "expected": "confirmed"
+                  },
+                  {
+                    "criterion_id": "pilot.required_failed",
+                    "pointer": "/required_failed",
+                    "operation": "equals",
+                    "expected": 0
+                  },
+                  {
+                    "criterion_id": "pilot.required_skipped",
+                    "pointer": "/required_skipped",
+                    "operation": "equals",
+                    "expected": 0
+                  },
+                  {
+                    "criterion_id": "pilot.required_not_run",
+                    "pointer": "/required_not_run",
+                    "operation": "equals",
+                    "expected": 0
+                  },
+                  {
+                    "criterion_id": "pilot.unresolved_operations",
+                    "pointer": "/unresolved_operations",
+                    "operation": "equals",
+                    "expected": []
+                  },
+                  {
+                    "criterion_id": "pilot.authority_snapshot_valid",
+                    "pointer": "/authority_snapshot_valid",
+                    "operation": "equals",
+                    "expected": true
+                  },
+                  {
+                    "criterion_id": "pilot.requirements_snapshot_matches",
+                    "pointer": "/requirements_snapshot_matches",
+                    "operation": "equals",
+                    "expected": true
+                  },
+                  {
+                    "criterion_id": "pilot.human_interventions",
+                    "pointer": "/human_interventions",
+                    "operation": "equals",
+                    "expected": 0
+                  },
+                  {
+                    "criterion_id": "pilot.resume-qualified",
+                    "pointer": "/unattended/resume_qualified",
+                    "operation": "equals",
+                    "expected": true
+                  },
+                  {
+                    "criterion_id": "pilot.repair-qualified",
+                    "pointer": "/unattended/repair_qualified",
+                    "operation": "equals",
+                    "expected": true
+                  },
+                  {
+                    "criterion_id": "pilot.live-contract",
+                    "pointer": "/live_profile_contract_verified",
+                    "operation": "equals",
+                    "expected": true
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "issue_ref": "9111",
+      "provider_repository_id": 1186991269,
       "criteria": [
         "S01-AC-01",
         "S01-AC-02",
@@ -785,231 +1360,228 @@
         "S13-AC-01",
         "S13-AC-02",
         "S13-AC-03"
-      ],
+      ]
+    },
+    {
+      "address": "devlake-poc-8887/epic-8887/w03-closure/closure-evidence",
+      "kind": "eval",
+      "title": "Automatically accept recommendations and verified cleanup",
+      "repository_identity": "aws-e/adp",
       "evidence_expectations": [
         "trusted-evaluation"
       ],
       "evaluation": {
         "schema_version": 1,
-        "acceptance_mode": "human",
-        "evidence_schema": "orchestration-evaluation/v1",
-        "max_age_seconds": 3600,
-        "max_duration_seconds": 7200,
-        "criteria": [
+        "acceptance_mode": "machine",
+        "evidence_schema": "repository-evaluation/v1",
+        "runner": {
+          "adapter": "engine-repository-evidence-v1",
+          "repository": "aws-e/adp",
+          "repository_id": 1186991269,
+          "harness_sha256": "34a9c4fd34af1b748167c8c612e616c4dac105bca5a3606df8fbff5092fedf7d"
+        },
+        "predecessors": [
           {
-            "criterion_id": "S01-AC-01",
-            "kind": "functional",
-            "required": true
+            "address": "devlake-poc-8887/epic-8887/w03-closure/s08",
+            "required_checks": [
+              {
+                "name": "check",
+                "app_id": 15368,
+                "workflow": {
+                  "workflow_id": 370881543,
+                  "workflow_path": ".github/workflows/public-docs.yml"
+                }
+              },
+              {
+                "name": "DevLake POC / verify",
+                "app_id": 15368
+              }
+            ]
           },
           {
-            "criterion_id": "S01-AC-02",
-            "kind": "functional",
-            "required": true
-          },
+            "address": "devlake-poc-8887/epic-8887/w03-closure/finalize",
+            "required_checks": []
+          }
+        ],
+        "max_age_seconds": 604800,
+        "workflows": [
           {
-            "criterion_id": "S01-AC-03",
-            "kind": "functional",
-            "required": true
-          },
-          {
-            "criterion_id": "S02-AC-01",
-            "kind": "functional",
-            "required": true
-          },
-          {
-            "criterion_id": "S02-AC-02",
-            "kind": "functional",
-            "required": true
-          },
-          {
-            "criterion_id": "S02-AC-03",
-            "kind": "functional",
-            "required": true
-          },
-          {
-            "criterion_id": "S02-AC-04",
-            "kind": "functional",
-            "required": true
-          },
-          {
-            "criterion_id": "S02-AC-05",
-            "kind": "functional",
-            "required": true
-          },
-          {
-            "criterion_id": "S03-AC-01",
-            "kind": "functional",
-            "required": true
-          },
-          {
-            "criterion_id": "S03-AC-02",
-            "kind": "functional",
-            "required": true
-          },
-          {
-            "criterion_id": "S03-AC-03",
-            "kind": "functional",
-            "required": true
-          },
-          {
-            "criterion_id": "S04-AC-01",
-            "kind": "functional",
-            "required": true
-          },
-          {
-            "criterion_id": "S04-AC-02",
-            "kind": "functional",
-            "required": true
-          },
-          {
-            "criterion_id": "S04-AC-03",
-            "kind": "functional",
-            "required": true
-          },
-          {
-            "criterion_id": "S05-AC-01",
-            "kind": "functional",
-            "required": true
-          },
-          {
-            "criterion_id": "S05-AC-02",
-            "kind": "functional",
-            "required": true
-          },
-          {
-            "criterion_id": "S05-AC-03",
-            "kind": "functional",
-            "required": true
-          },
-          {
-            "criterion_id": "S06-AC-01",
-            "kind": "functional",
-            "required": true
-          },
-          {
-            "criterion_id": "S06-AC-02",
-            "kind": "functional",
-            "required": true
-          },
-          {
-            "criterion_id": "S06-AC-03",
-            "kind": "functional",
-            "required": true
-          },
-          {
-            "criterion_id": "S07-AC-01",
-            "kind": "functional",
-            "required": true
-          },
-          {
-            "criterion_id": "S07-AC-02",
-            "kind": "functional",
-            "required": true
-          },
-          {
-            "criterion_id": "S07-AC-03",
-            "kind": "functional",
-            "required": true
-          },
-          {
-            "criterion_id": "S07-AC-04",
-            "kind": "functional",
-            "required": true
-          },
-          {
-            "criterion_id": "S09-AC-01",
-            "kind": "functional",
-            "required": true
-          },
-          {
-            "criterion_id": "S09-AC-02",
-            "kind": "functional",
-            "required": true
-          },
-          {
-            "criterion_id": "S09-AC-03",
-            "kind": "functional",
-            "required": true
-          },
-          {
-            "criterion_id": "S10-AC-01",
-            "kind": "functional",
-            "required": true
-          },
-          {
-            "criterion_id": "S10-AC-02",
-            "kind": "functional",
-            "required": true
-          },
-          {
-            "criterion_id": "S10-AC-03",
-            "kind": "functional",
-            "required": true
-          },
-          {
-            "criterion_id": "S10-AC-04",
-            "kind": "functional",
-            "required": true
-          },
-          {
-            "criterion_id": "S11-AC-01",
-            "kind": "functional",
-            "required": true
-          },
-          {
-            "criterion_id": "S11-AC-02",
-            "kind": "functional",
-            "required": true
-          },
-          {
-            "criterion_id": "S11-AC-03",
-            "kind": "functional",
-            "required": true
-          },
-          {
-            "criterion_id": "S11-AC-04",
-            "kind": "functional",
-            "required": true
-          },
-          {
-            "criterion_id": "S12-AC-01",
-            "kind": "functional",
-            "required": true
-          },
-          {
-            "criterion_id": "S12-AC-02",
-            "kind": "functional",
-            "required": true
-          },
-          {
-            "criterion_id": "S12-AC-03",
-            "kind": "functional",
-            "required": true
-          },
-          {
-            "criterion_id": "S13-AC-01",
-            "kind": "functional",
-            "required": true
-          },
-          {
-            "criterion_id": "S13-AC-02",
-            "kind": "functional",
-            "required": true
-          },
-          {
-            "criterion_id": "S13-AC-03",
-            "kind": "functional",
-            "required": true
+            "criterion_id": "closure.workflow",
+            "path": ".github/workflows/insights-poc-finalize.yml",
+            "source": {
+              "predecessor": "devlake-poc-8887/epic-8887/w03-closure/finalize"
+            },
+            "definition": {
+              "predecessor": "devlake-poc-8887/epic-8887/w03-closure/finalize"
+            },
+            "dispatch_only": false,
+            "required_jobs": [
+              "finalize"
+            ],
+            "artifacts": [
+              {
+                "name": "devlake-closure-{run_id}-{run_attempt}",
+                "path": "summary.json",
+                "bind_workflow_provenance": true,
+                "predicates": [
+                  {
+                    "criterion_id": "S08-AC-01",
+                    "pointer": "/criteria/S08-AC-01/outcome",
+                    "operation": "equals",
+                    "expected": "pass"
+                  },
+                  {
+                    "criterion_id": "S08-AC-02",
+                    "pointer": "/criteria/S08-AC-02/outcome",
+                    "operation": "equals",
+                    "expected": "pass"
+                  },
+                  {
+                    "criterion_id": "S08-AC-03",
+                    "pointer": "/criteria/S08-AC-03/outcome",
+                    "operation": "equals",
+                    "expected": "pass"
+                  },
+                  {
+                    "criterion_id": "EC-01",
+                    "pointer": "/criteria/EC-01/outcome",
+                    "operation": "equals",
+                    "expected": "pass"
+                  },
+                  {
+                    "criterion_id": "EC-02",
+                    "pointer": "/criteria/EC-02/outcome",
+                    "operation": "equals",
+                    "expected": "pass"
+                  },
+                  {
+                    "criterion_id": "EC-03",
+                    "pointer": "/criteria/EC-03/outcome",
+                    "operation": "equals",
+                    "expected": "pass"
+                  },
+                  {
+                    "criterion_id": "EC-04",
+                    "pointer": "/criteria/EC-04/outcome",
+                    "operation": "equals",
+                    "expected": "pass"
+                  },
+                  {
+                    "criterion_id": "EC-05",
+                    "pointer": "/criteria/EC-05/outcome",
+                    "operation": "equals",
+                    "expected": "pass"
+                  },
+                  {
+                    "criterion_id": "EC-06",
+                    "pointer": "/criteria/EC-06/outcome",
+                    "operation": "equals",
+                    "expected": "pass"
+                  },
+                  {
+                    "criterion_id": "EC-07",
+                    "pointer": "/criteria/EC-07/outcome",
+                    "operation": "equals",
+                    "expected": "pass"
+                  },
+                  {
+                    "criterion_id": "EC-08",
+                    "pointer": "/criteria/EC-08/outcome",
+                    "operation": "equals",
+                    "expected": "pass"
+                  },
+                  {
+                    "criterion_id": "EC-09",
+                    "pointer": "/criteria/EC-09/outcome",
+                    "operation": "equals",
+                    "expected": "pass"
+                  },
+                  {
+                    "criterion_id": "EC-10",
+                    "pointer": "/criteria/EC-10/outcome",
+                    "operation": "equals",
+                    "expected": "pass"
+                  },
+                  {
+                    "criterion_id": "closure.phase",
+                    "pointer": "/phase",
+                    "operation": "equals",
+                    "expected": "closure"
+                  },
+                  {
+                    "criterion_id": "closure.independent_verification",
+                    "pointer": "/independent_verification",
+                    "operation": "equals",
+                    "expected": "confirmed"
+                  },
+                  {
+                    "criterion_id": "closure.required_failed",
+                    "pointer": "/required_failed",
+                    "operation": "equals",
+                    "expected": 0
+                  },
+                  {
+                    "criterion_id": "closure.required_skipped",
+                    "pointer": "/required_skipped",
+                    "operation": "equals",
+                    "expected": 0
+                  },
+                  {
+                    "criterion_id": "closure.required_not_run",
+                    "pointer": "/required_not_run",
+                    "operation": "equals",
+                    "expected": 0
+                  },
+                  {
+                    "criterion_id": "closure.unresolved_operations",
+                    "pointer": "/unresolved_operations",
+                    "operation": "equals",
+                    "expected": []
+                  },
+                  {
+                    "criterion_id": "closure.authority_snapshot_valid",
+                    "pointer": "/authority_snapshot_valid",
+                    "operation": "equals",
+                    "expected": true
+                  },
+                  {
+                    "criterion_id": "closure.requirements_snapshot_matches",
+                    "pointer": "/requirements_snapshot_matches",
+                    "operation": "equals",
+                    "expected": true
+                  },
+                  {
+                    "criterion_id": "closure.human_interventions",
+                    "pointer": "/human_interventions",
+                    "operation": "equals",
+                    "expected": 0
+                  },
+                  {
+                    "criterion_id": "closure.disposition",
+                    "pointer": "/cleanup_status",
+                    "operation": "equals",
+                    "expected": "confirmed"
+                  },
+                  {
+                    "criterion_id": "closure.decisions",
+                    "pointer": "/decision_authority",
+                    "operation": "equals",
+                    "expected": "accepted-rubric-delegated-review"
+                  },
+                  {
+                    "criterion_id": "closure.business-adoption",
+                    "pointer": "/business_adoption_authorized",
+                    "operation": "equals",
+                    "expected": false
+                  }
+                ]
+              }
+            ]
           }
         ]
       },
-      "issue_ref": "9111"
-    },
-    {
-      "address": "devlake-poc-8887/epic-8887/w03-closure/closure-evidence",
-      "kind": "eval",
-      "title": "Decisions, cleanup and epic acceptance",
-      "repository_identity": "aws-e/adp",
+      "issue_ref": "9112",
+      "provider_repository_id": 1186991269,
       "criteria": [
         "S08-AC-01",
         "S08-AC-02",
@@ -1024,85 +1596,7 @@
         "EC-08",
         "EC-09",
         "EC-10"
-      ],
-      "evidence_expectations": [
-        "trusted-evaluation"
-      ],
-      "evaluation": {
-        "schema_version": 1,
-        "acceptance_mode": "human",
-        "evidence_schema": "orchestration-evaluation/v1",
-        "max_age_seconds": 3600,
-        "max_duration_seconds": 7200,
-        "criteria": [
-          {
-            "criterion_id": "S08-AC-01",
-            "kind": "functional",
-            "required": true
-          },
-          {
-            "criterion_id": "S08-AC-02",
-            "kind": "functional",
-            "required": true
-          },
-          {
-            "criterion_id": "S08-AC-03",
-            "kind": "functional",
-            "required": true
-          },
-          {
-            "criterion_id": "EC-01",
-            "kind": "functional",
-            "required": true
-          },
-          {
-            "criterion_id": "EC-02",
-            "kind": "functional",
-            "required": true
-          },
-          {
-            "criterion_id": "EC-03",
-            "kind": "functional",
-            "required": true
-          },
-          {
-            "criterion_id": "EC-04",
-            "kind": "functional",
-            "required": true
-          },
-          {
-            "criterion_id": "EC-05",
-            "kind": "functional",
-            "required": true
-          },
-          {
-            "criterion_id": "EC-06",
-            "kind": "functional",
-            "required": true
-          },
-          {
-            "criterion_id": "EC-07",
-            "kind": "functional",
-            "required": true
-          },
-          {
-            "criterion_id": "EC-08",
-            "kind": "functional",
-            "required": true
-          },
-          {
-            "criterion_id": "EC-09",
-            "kind": "functional",
-            "required": true
-          },
-          {
-            "criterion_id": "EC-10",
-            "kind": "functional",
-            "required": true
-          }
-        ]
-      },
-      "issue_ref": "9112"
+      ]
     },
     {
       "address": "devlake-poc-8887/epic-8887/w02-pilot/release-and-qualify",
@@ -1124,7 +1618,7 @@
         {
           "name": "registered-target",
           "source": "environment:devlake-poc-target",
-          "description": "Unresolved: S01 supplies actual registered target, tenant, account approval and component bindings."
+          "description": "Resolve actual tenant/target and account approval before initial acceptance."
         },
         {
           "name": "protected-connection",
@@ -1187,7 +1681,7 @@
         {
           "name": "readiness",
           "source": "environment:devlake-poc-release-readiness",
-          "description": "Qualified operations executor, generic v2 contract, private fixtures, shared capability and existing gate decisions."
+          "description": "Initial accepted launch bindings; automatic S07 capability, CI/repair, runner-window and schema checks. No mid-flow human configuration."
         }
       ],
       "evidence_expectations": [
@@ -1265,8 +1759,30 @@
           "devlake-poc-qualify.yml"
         ],
         "default_branch": "main",
-        "definition_predecessor": "devlake-poc-8887/epic-8887/w01-build/s07"
-      }
+        "definition_predecessor": "devlake-poc-8887/epic-8887/w01-build/s07",
+        "delivery_contract": {
+          "schema_version": 2,
+          "connection_id": "unresolved-poc-connection",
+          "resource_kind": "engineering-poc",
+          "resource_id": "unresolved-poc-resource",
+          "definition_revision": "f45a0cbef4f012b14af7ddcd70fec0d6362ebc13",
+          "baseline_revision": "f45a0cbef4f012b14af7ddcd70fec0d6362ebc13",
+          "workflow_inputs": {
+            "phase": "pilot",
+            "launch_manifest": "unresolved-private-launch-manifest"
+          },
+          "required_checks": [
+            "preflight",
+            "all-required-criteria",
+            "independent-readback",
+            "unattended-resume",
+            "scope-and-identity"
+          ],
+          "cleanup_required": true,
+          "evidence_artifact": "devlake-pilot-delivery"
+        }
+      },
+      "provider_repository_id": 1186991269
     },
     {
       "address": "devlake-poc-8887/epic-8887/w03-closure/finalize",
@@ -1288,7 +1804,7 @@
         {
           "name": "registered-target",
           "source": "environment:devlake-poc-target",
-          "description": "Unresolved: S01 supplies actual registered target, tenant, account approval and component bindings."
+          "description": "Resolve actual tenant/target and account approval before initial acceptance."
         },
         {
           "name": "protected-connection",
@@ -1311,7 +1827,7 @@
         {
           "name": "readiness",
           "source": "environment:devlake-poc-release-readiness",
-          "description": "Qualified operations executor, generic v2 contract, private fixtures, shared capability and existing gate decisions."
+          "description": "Initial accepted launch bindings; automatic S07 capability, CI/repair, runner-window and schema checks. No mid-flow human configuration."
         }
       ],
       "evidence_expectations": [
@@ -1338,8 +1854,29 @@
           "insights-poc-finalize.yml"
         ],
         "default_branch": "main",
-        "definition_predecessor": "devlake-poc-8887/epic-8887/w02-pilot/release-and-qualify"
-      }
+        "definition_predecessor": "devlake-poc-8887/epic-8887/w02-pilot/release-and-qualify",
+        "delivery_contract": {
+          "schema_version": 2,
+          "connection_id": "unresolved-poc-connection",
+          "resource_kind": "engineering-poc",
+          "resource_id": "unresolved-poc-resource",
+          "definition_revision": "f45a0cbef4f012b14af7ddcd70fec0d6362ebc13",
+          "baseline_revision": "f45a0cbef4f012b14af7ddcd70fec0d6362ebc13",
+          "workflow_inputs": {
+            "phase": "closure",
+            "launch_manifest": "unresolved-private-launch-manifest"
+          },
+          "required_checks": [
+            "all-required-criteria",
+            "independent-readback",
+            "retention-and-removal",
+            "issue-closure-ready"
+          ],
+          "cleanup_required": true,
+          "evidence_artifact": "devlake-closure-delivery"
+        }
+      },
+      "provider_repository_id": 1186991269
     }
   ],
   "edges": [
@@ -1513,7 +2050,7 @@
     }
   ],
   "proposed_execution_policy": {
-    "schema_version": 1,
+    "schema_version": 3,
     "org_id": "org-resolved-at-registration",
     "team_ids": [],
     "repository_ids": [
@@ -1531,9 +2068,9 @@
     ],
     "human_gates": [],
     "evaluation_acceptance": {
-      "devlake-poc-8887/epic-8887/w01-build/code-evidence": "human",
-      "devlake-poc-8887/epic-8887/w02-pilot/pilot-evidence": "human",
-      "devlake-poc-8887/epic-8887/w03-closure/closure-evidence": "human"
+      "devlake-poc-8887/epic-8887/w01-build/code-evidence": "machine",
+      "devlake-poc-8887/epic-8887/w02-pilot/pilot-evidence": "machine",
+      "devlake-poc-8887/epic-8887/w03-closure/closure-evidence": "machine"
     },
     "expires_at": "2026-11-10T23:59:59Z",
     "limits": {
@@ -1541,6 +2078,117 @@
       "max_wall_clock_seconds": 1209600,
       "max_attempts_per_node": 3,
       "max_concurrent_actions": 3
-    }
+    },
+    "repair_paths": [
+      ".github/workflows/devlake-poc-qualify.yml",
+      ".github/workflows/insights-poc-finalize.yml",
+      "modules/connectors/devlake/Dockerfile",
+      "modules/connectors/devlake/cmd/connector-api/main.go",
+      "modules/connectors/devlake/deploy.sh",
+      "modules/connectors/devlake/go.mod",
+      "modules/connectors/devlake/infra/main.tf",
+      "modules/connectors/devlake/infra/outputs.tf",
+      "modules/connectors/devlake/infra/variables.tf",
+      "modules/connectors/devlake/infra/versions.tf",
+      "modules/connectors/devlake/internal/api/server.go",
+      "modules/connectors/devlake/internal/broker/transport.go",
+      "modules/connectors/devlake/internal/connectors/github.go",
+      "modules/connectors/devlake/internal/connectors/jira.go",
+      "modules/connectors/devlake/internal/operations/context.go",
+      "modules/connectors/devlake/k8s/connector-api.yaml",
+      "modules/connectors/devlake/patches/0001-injected-clients-and-schema-checks.patch",
+      "modules/connectors/devlake/patches/series",
+      "modules/connectors/devlake/reuse-inventory.json",
+      "modules/connectors/devlake/scripts/build.sh",
+      "modules/connectors/devlake/scripts/check-repair-coverage.py",
+      "modules/connectors/devlake/scripts/extract.sh",
+      "modules/connectors/devlake/scripts/verify-poc.sh",
+      "modules/connectors/devlake/source-lock.json",
+      "modules/gateway/alembic/versions/devlake_cell_authority.py",
+      "modules/gateway/cli/adp-insights.py",
+      "modules/gateway/cli/adp-onboard.py",
+      "modules/gateway/cli/adp-product.py",
+      "modules/gateway/frontend/src/__tests__/pages/products/ProductOnboarding.test.tsx",
+      "modules/gateway/frontend/src/__tests__/pages/products/ProductSources.test.tsx",
+      "modules/gateway/frontend/src/pages/products/ProductOnboarding.tsx",
+      "modules/gateway/frontend/src/pages/products/ProductSources.tsx",
+      "modules/gateway/frontend/src/services/products.ts",
+      "modules/gateway/src/cli_capabilities/contract.py",
+      "modules/gateway/src/connector_scope/__init__.py",
+      "modules/gateway/src/connector_scope/feature_flags.py",
+      "modules/gateway/src/connector_scope/models.py",
+      "modules/gateway/src/connector_scope/routes.py",
+      "modules/gateway/src/connector_scope/service.py",
+      "modules/gateway/src/features/routes.py",
+      "modules/gateway/src/insights_results/routes.py",
+      "modules/gateway/src/product_onboarding/devlake_discovery.py",
+      "modules/gateway/src/product_onboarding/devlake_enrichment.py",
+      "modules/gateway/src/product_onboarding/discovery.py",
+      "modules/gateway/src/product_onboarding/source_discovery.py",
+      "modules/gateway/src/products/models.py",
+      "modules/gateway/src/shared/identity/oauth_providers.py",
+      "modules/gateway/tests/connector_scope/test_authority.py",
+      "modules/insights/deploy.sh",
+      "modules/insights/poc/devlake/Dockerfile",
+      "modules/insights/poc/devlake/campaign.py",
+      "modules/insights/poc/devlake/campaign.schema.json",
+      "modules/insights/poc/devlake/cmd/collector-worker/main.go",
+      "modules/insights/poc/devlake/cmd/migrate/main.go",
+      "modules/insights/poc/devlake/complete_issues.py",
+      "modules/insights/poc/devlake/dataset_builder.py",
+      "modules/insights/poc/devlake/deploy.sh",
+      "modules/insights/poc/devlake/evidence_chain.py",
+      "modules/insights/poc/devlake/export_checkpoint.py",
+      "modules/insights/poc/devlake/exporter.py",
+      "modules/insights/poc/devlake/finalize/__init__.py",
+      "modules/insights/poc/devlake/finalize/__main__.py",
+      "modules/insights/poc/devlake/finalize/artifacts.py",
+      "modules/insights/poc/devlake/finalize/database.py",
+      "modules/insights/poc/devlake/finalize/ledger.py",
+      "modules/insights/poc/devlake/finalize/runtime.py",
+      "modules/insights/poc/devlake/go.mod",
+      "modules/insights/poc/devlake/infra/main.tf",
+      "modules/insights/poc/devlake/infra/outputs.tf",
+      "modules/insights/poc/devlake/infra/variables.tf",
+      "modules/insights/poc/devlake/infra/versions.tf",
+      "modules/insights/poc/devlake/internal/collection/generation.go",
+      "modules/insights/poc/devlake/internal/collection/jobs.go",
+      "modules/insights/poc/devlake/internal/collection/normalize.go",
+      "modules/insights/poc/devlake/internal/collection/seal.go",
+      "modules/insights/poc/devlake/internal/database/iam.go",
+      "modules/insights/poc/devlake/k8s/collector-worker.yaml",
+      "modules/insights/poc/devlake/migrations/sealed_batches.sql",
+      "modules/insights/poc/devlake/observation_mapper.py",
+      "modules/insights/poc/devlake/publication_reconciler.py",
+      "modules/insights/poc/devlake/publisher.py",
+      "modules/insights/poc/devlake/quality_report.py",
+      "modules/insights/poc/devlake/requirement_mapper.py",
+      "modules/insights/poc/devlake/resume_campaign.py",
+      "modules/insights/poc/devlake/schema-manifest.json",
+      "modules/insights/poc/devlake/scripts/build.sh",
+      "modules/insights/poc/devlake/test_evidence_mapper.py",
+      "modules/insights/poc/devlake/verify_campaign.py",
+      "modules/insights/projection.py",
+      "modules/insights/results.py",
+      "modules/insights/schemas/observations/v1/observation.schema.json",
+      "modules/insights/tests/devlake_poc/__init__.py",
+      "modules/insights/tests/devlake_poc/conftest.py",
+      "modules/insights/tests/devlake_poc/profile-contract-fields.json",
+      "modules/insights/tests/devlake_poc/test_s02.py",
+      "modules/insights/tests/devlake_poc/test_s03.py",
+      "modules/insights/tests/devlake_poc/test_s04.py",
+      "modules/insights/tests/devlake_poc/test_s05.py",
+      "modules/insights/tests/devlake_poc/test_s06.py",
+      "modules/insights/tests/devlake_poc/test_s07.py",
+      "modules/insights/tests/devlake_poc/test_s09.py",
+      "modules/insights/tests/devlake_poc/test_s10.py",
+      "modules/insights/tests/devlake_poc/test_s11.py",
+      "modules/insights/tests/devlake_poc/test_s12.py",
+      "modules/insights/tests/devlake_poc/test_s13.py",
+      "modules/insights/tests/devlake_poc/test_unattended.py"
+    ],
+    "repair_required_checks": [
+      "DevLake POC / verify"
+    ]
   }
 }

@@ -7,13 +7,16 @@ triggered. The original 13 feature stories and native dependency sets are retain
 
 | Check | Result |
 |---|---|
-| Current repository `LoopProposal` schema and graph validator | 18 nodes, 42 edges, three waves; valid. Three human-accepted evaluations, explicit code-only nodes, inert proposed policy and ordered repeated issue identities. |
+| Current repository `LoopProposal` schema and graph validator | 18 nodes, 42 edges, three waves; valid. Three machine evaluations, explicit code-only nodes, inert proposed policy and ordered repeated issue identities. |
 | Canonical acceptance/dependency mapping | 13 feature stories, all 44 AC/SCN pairs and ten ECs preserved. Build/acceptance nodes are distinct; every same-wave story has a direct evaluation edge. |
-| Planned files against immutable authoring revision | 130 unique files: 101 proposed creations, 29 existing modifications, 14 subsequent edits to predecessor-created files. No duplicate creators, missing existing paths or unordered writers. |
-| Canonical design/source references | 217 local links and 130 pinned source links resolve; combined native/capability graph is acyclic. One unchanged external driver link requires separate HTTPS verification and is not counted as a new check. |
-| Feature/epic issue preparation | Exact original Validation sections retained; each body remains within 8,192 bytes. Evaluation issues follow the run-only template and mandatory defect protocol. |
+| Planned files against immutable authoring revision | 135 unique files: 106 proposed creations, 29 existing modifications, 14 subsequent edits to predecessor-created files. No duplicate creators, missing existing paths or unordered writers. |
+| Canonical design/source references | 224 local links and 130 pinned source links resolve; combined native/capability graph is acyclic. One unchanged external driver link requires separate HTTPS verification and is not counted as a new check. |
+| Feature/epic issue preparation | Stable AC/SCN/EC IDs retained; S08/EC-07 explicitly clarify launch-delegated recommendation review and preaccepted cleanup. Other feature Validation sections remain unchanged; all bodies fit 8,192 bytes. Evaluation issues follow the run-only template and mandatory defect protocol. |
 | Frozen ADP inventory | Reproduced 12,678 tracked artifacts, 3,730 entry candidates, 520 DB candidates and 160 migrations at the architecture's pinned ADP revision; no inventory differences. |
-| Public documentation | 1,876 tracked documentation files checked; zero findings. |
+| Public documentation | This unattended amendment checked 1,880 tracked documentation files with zero findings. |
+| Unattended policy | Zero authored/human evaluation gates; native machine evidence; generic v2 delivery contracts; 106 explicit operations repair paths and required CI. |
+| Negative evidence checks | Native predicates reject fail/skipped/not-run/null/missing outcomes for all 44 ACs and ten ECs. |
+| Private launch materializer | Synthetic bound proposal passes native validation; seven invalid binding/expiry cases rejected. CLI writes mode 0600, preserves inert policy, refuses overwrites and repository output. No real environment binding was inferred or tested. |
 | Deployment scope | One planned release campaign, zero per-story deployments. Cleanup is separate; flag transitions, required upgrade/rollback and genuine repair rollouts remain explicit. |
 
 Reproduce with a Python environment containing the gateway plan-validator
@@ -29,7 +32,13 @@ git diff --check
 The full source-link check adds `--upstream-root` pointing to a local checkout
 containing the pinned Apache DevLake commit. It reads Git objects; the checkout's
 working HEAD is not substituted for that pin. No application regression suite
-was run for this documentation change. S01 private readiness, actual generic
-delivery contracts, S11 live field inventory, proposed Go extraction/build,
+was run for this documentation change. Private launch admission and actual actor/runner qualification, materialized generic
+delivery bindings, S11 generated live field inventory, proposed Go extraction/build,
 Terraform plans, AWS resources, providers and all 44 feature ACs remain unverified
 until implementation and the acceptance campaign.
+
+The unattended amendment follows the explicit owner request. It removes routine
+human checkpoints without claiming a live qualification. The existing self-hosted
+runner must support the 52-hour workflow window, and S07 must prove actual repair,
+continuation and closure paths before runtime dependence. The public plan remains
+unresolved and inactive; schema checks are not proof of those external facts.

@@ -68,3 +68,12 @@ verified artifacts. Never cancel unrelated releases, freeze shared gateway
 deployment, or roll back unrelated changes. An incompatible shared release
 requires reconciling the candidate and rerunning affected checks. A code-only
 fix has no deployment step unless it changes installed artifacts.
+
+## Unattended completion amendment
+
+All three evaluations use the native machine repository reader. Scope/consent,
+rubric, delegated review and resource disposition move to initial acceptance.
+S09 qualifies repair CI coverage; S07 qualifies actual operations repair, the
+52-hour self-hosted campaign window, restart recovery and post-verdict issue
+closure. S11's response fields come from reviewed schemas automatically. These
+checks add no application deployment stage. See [unattended execution](unattended-execution.md).

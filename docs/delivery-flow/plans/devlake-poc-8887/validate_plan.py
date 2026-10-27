@@ -48,7 +48,9 @@ def main():
         assert len(evaluators) == 1, wave
         evaluator = evaluators[0]
         assert evaluator.get("issue_ref", "").isdigit(), "Missing real evaluation issue"
-        assert evaluator["evaluation"]["acceptance_mode"] == "human"
+        assert evaluator["evaluation"]["acceptance_mode"] == "machine"
+        assert evaluator["evaluation"]["evidence_schema"] == "repository-evaluation/v1"
+        assert plan["proposed_execution_policy"]["evaluation_acceptance"][evaluator["address"]] == "machine"
         for node in members:
             if node["kind"] == "story":
                 assert node["address"] in parents[evaluator["address"]], node["address"]
@@ -135,11 +137,55 @@ def main():
     stages = json.loads((folder / "delivery-stages.json").read_text())
     assert stages["planned_campaigns"] == 1 and stages["per_story_deployments"] == 0
     assert stages["failure_finalization"]["outside_success_dag"] is True
+    assert not any(n["kind"] == "gate" for n in nodes.values())
+    policy = plan["proposed_execution_policy"]
+    assert policy["schema_version"] == 3 and policy["human_gates"] == []
+    assert policy["repair_paths"] and policy["repair_required_checks"] == ["DevLake POC / verify"]
+    assert set(policy["repair_paths"]) <= set(writers)
+    for path in policy["repair_paths"]:
+        assert not any(term in path.split("/")[-1].lower() for term in ("credential", "secret", "approval", "policy", "token"))
+        assert not path.startswith("docs/")
+    # Use the installed predicate implementation to check that a failing original
+    # AC cannot satisfy the machine declaration, rather than trusting our JSON.
+    sys.path.insert(0, str(root / "modules/gateway"))
+    from src.orchestration.repository_evaluation_contract import Predicate, predicate_passes
+    checked = set()
+    for node in nodes.values():
+        if node["kind"] == "eval":
+            spec = node["evaluation"]
+            assert {s["address"] for s in spec["predecessors"]} == {
+                a for a in parents[node["address"]] if nodes[a]["kind"] == "story"
+            }
+            for workflow in spec.get("workflows", []):
+                owner = nodes[workflow["source"]["predecessor"]]
+                assert owner["executor"]["role"] == "operate"
+                assert workflow["definition"] == workflow["source"]
+                for artifact in workflow["artifacts"]:
+                    assert artifact["bind_workflow_provenance"] is True
+                    for predicate in artifact["predicates"]:
+                        if predicate["criterion_id"] in node.get("criteria", []):
+                            key = predicate["criterion_id"]
+                            declared = Predicate.model_validate(predicate)
+                            assert predicate_passes(declared, {"criteria": {key: {"outcome": "pass"}}})
+                            for value in ["fail", "skipped", "not_run", None]:
+                                assert not predicate_passes(declared, {"criteria": {key: {"outcome": value}}})
+                            assert not predicate_passes(declared, {"criteria": {}})
+                            checked.add(key)
+        if node.get("executor", {}).get("role") == "operate":
+            binding = node["operational_release_binding"]
+            delivery = binding["delivery_contract"]
+            assert delivery["schema_version"] == 2 and delivery["cleanup_required"]
+            assert "all-required-criteria" in delivery["required_checks"]
+            assert binding["definition_predecessor"]
+    assert checked == {a["criterion_id"] for a in acceptance["criteria"]} | {e["id"] for e in acceptance["epic_criteria"]}
     print(json.dumps({"nodes": len(nodes), "edges": len(plan["edges"]), "waves": len(waves),
                       "feature_stories": len(stories), "ac_scenario_pairs": len(actual),
                       "epic_criteria": 10, "planned_unique_files": len(writers),
                       "file_operations": dict(counts), "unordered_writers": 0,
-                      "planned_release_campaigns": 1, "per_story_deployments": 0}, indent=2))
+                      "planned_release_campaigns": 1, "per_story_deployments": 0,
+                      "machine_evaluations": 3, "human_evaluations": 0,
+                      "repair_paths": len(policy["repair_paths"]),
+                      "mandatory_predicates_negative_checked": len(checked)}, indent=2))
 
 
 if __name__ == "__main__":

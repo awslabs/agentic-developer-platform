@@ -1,8 +1,6 @@
 # Planned implementation files
 
-These are the future implementation file plans on the story nodes, not changes made by this planning PR. The proposal JSON is authoritative. Paths were checked against its immutable authoring revision. New upstream extraction outputs are generated in the build workspace; pins, patches and license inventory remain tracked.
-
-`create`: proposed new file. `modify`: existing file. `modify_after`: file created by the named predecessor; the graph orders subsequent writers. Evaluation and operations nodes consume these files and have no planned implementation edits.
+Future implementation ownership; these are not files implemented by this planning PR. `create` is new, `modify` already exists, and `modify_after` is ordered behind its creator. The proposal JSON is authoritative. Operations repair authority is the smaller explicit set in [repair scope](repair-scope.json); file plans alone grant none.
 
 ## S01 — #8888
 
@@ -103,6 +101,9 @@ These are the future implementation file plans on the story nodes, not changes m
 | Shared campaign runner and independent evidence reader | create | `modules/insights/tests/devlake_poc/test_s07.py` |
 | Shared campaign runner and independent evidence reader | create | `.github/workflows/devlake-poc-qualify.yml` |
 | Shared campaign runner and independent evidence reader | create | `docs/integrations/devlake-connector-service/operating-report.md` |
+| Shared campaign runner and independent evidence reader | create | `modules/insights/poc/devlake/resume_campaign.py` |
+| Shared campaign runner and independent evidence reader | create | `modules/insights/poc/devlake/complete_issues.py` |
+| Shared campaign runner and independent evidence reader | create | `modules/insights/tests/devlake_poc/test_unattended.py` |
 | Shared campaign runner and independent evidence reader | modify | `.github/workflows/insights-ci.yml` |
 | Shared campaign runner and independent evidence reader | modify | `modules/insights/deploy.sh` |
 | Integrated schema and source qualification | modify after S09 | `modules/insights/poc/devlake/schema-manifest.json` |
@@ -139,6 +140,8 @@ These are the future implementation file plans on the story nodes, not changes m
 | Pinned extraction and independent packaging | create | `modules/insights/poc/devlake/schema-manifest.json` |
 | Pinned extraction and independent packaging | create | `modules/insights/poc/devlake/scripts/build.sh` |
 | Pinned extraction and independent packaging | create | `.github/workflows/devlake-poc-ci.yml` |
+| Pinned extraction and independent packaging | create | `modules/connectors/devlake/scripts/verify-poc.sh` |
+| Pinned extraction and independent packaging | create | `modules/connectors/devlake/scripts/check-repair-coverage.py` |
 | Bootstrap finalizer and publication ownership | create | `.github/workflows/insights-poc-finalize.yml` |
 | Bootstrap finalizer and publication ownership | create | `modules/insights/poc/devlake/finalize/__init__.py` |
 | Bootstrap finalizer and publication ownership | create | `modules/insights/poc/devlake/finalize/__main__.py` |
