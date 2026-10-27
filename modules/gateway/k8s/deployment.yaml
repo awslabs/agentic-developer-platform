@@ -79,6 +79,10 @@ spec:
       containers:
         - name: bedrockgateway
           image: REPLACE_WITH_GATEWAY_IMAGE
+          # Make the one-CPU worker count visible to capacity validation. The
+          # two-CPU llm-proxy profile retains its own explicit worker settings.
+          command: [uvicorn]
+          args: [src.app:create_app, --factory, --host, "0.0.0.0", --port, "8080", --workers, "1", --timeout-keep-alive, "910"]
           lifecycle:
             preStop:
               exec:
@@ -105,8 +109,8 @@ spec:
           # Reserve 2Gi and leave headroom up to 3Gi for verification and bursts.
           # The maintained capacity renderer retains this floor for old-source
           # deployments. The 75% memory HPA line becomes 1.5Gi; this is not a
-          # measured idle/cooldown qualification. CPU, workers and DB pools keep
-          # their existing settings. See docs/performance/gateway-capacity-policy.md.
+          # measured idle/cooldown qualification. Keep this memory floor while
+          # changing workers. See docs/performance/gateway-capacity-policy.md.
           resources:
             requests:
               cpu: 250m
@@ -139,9 +143,8 @@ spec:
               mountPath: /tmp
             - name: home
               mountPath: /home/appuser
-          # Cold start is 4 uvicorn workers each registering every route from
-          # scratch: the master binds within ~3 s, the workers answer ~35 s after
-          # container start (measured 2026-10-20). The startupProbe owns that
+          # Cold start registers routes and initializes instrumentation before
+          # serving requests. The startupProbe owns that
           # window — up to 120 s, polled every 5 s — so readiness and liveness
           # need no initialDelay and a pod is marked Ready on the first /health
           # that answers instead of at the next 10 s tick after a 30 s delay. If
@@ -322,13 +325,14 @@ spec:
                   optional: true
             # Long-lived HTTP workers reuse IAM-authenticated connections. Keep
             # this out of the shared ConfigMap: the tick Lambda uses NullPool.
-            # Four workers x (2 retained + 1 overflow) = 12 connections per pod.
+            # One worker x (8 retained + 4 overflow) = 12 connections per pod,
+            # preserving the aggregate pool budget of the former four workers.
             - name: BG_RDS_POOL_ENABLED
               value: "true"
             - name: BG_RDS_POOL_SIZE
-              value: "2"
+              value: "8"
             - name: BG_RDS_POOL_MAX_OVERFLOW
-              value: "1"
+              value: "4"
             - name: BG_RDS_SPLIT_POOL_ENABLED
               value: "false"
             - name: BG_RDS_REQUEST_POOL_SIZE

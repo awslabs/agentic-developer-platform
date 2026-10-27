@@ -91,6 +91,8 @@ def checked_bundle(manifest, profile, budget, root=ROOT, admission=None):
         raise ValueError("Capacity profile cannot change the image, identity, security or probes")
     env = {item["name"]: item.get("value") for item in container.get("env", [])}
     args = container.get("args", [])
+    # New defaults declare one worker explicitly. An older pinned manifest
+    # without args still inherits its released four-worker image command.
     workers = int(args[args.index("--workers") + 1]) if "--workers" in args else 4
     if env.get("BG_RDS_SPLIT_POOL_ENABLED") != "false":
         raise ValueError("Split DB pools require separate fleet qualification")
@@ -204,7 +206,7 @@ def verify_applied(environment, bundle_dir, deployment_only=False):
                     "BG_STREAM_ADMISSION_QUEUE_LIMIT", "BG_STREAM_ADMISSION_WAIT_MS")
     env = lambda container: {item["name"]: item.get("value") for item in container["env"] if item["name"] in selected_env}
     if (any(not selected_fields_equal(desired_container.get(name), current_container.get(name))
-            for name in ("image", "args", "resources", "readinessProbe", "startupProbe", "livenessProbe", "securityContext"))
+            for name in ("image", "command", "args", "resources", "readinessProbe", "startupProbe", "livenessProbe", "securityContext"))
             or env(current_container) != env(desired_container)):
         raise ValueError("Gateway pod configuration differs from selected capacity bundle")
     if (not selected_fields_equal(expected_deployment["spec"].get("strategy"), deployed["spec"].get("strategy"))

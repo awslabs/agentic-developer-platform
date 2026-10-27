@@ -22,8 +22,8 @@ RUN pip install --no-cache-dir ".[tracing]" || echo "Tracing dependencies not av
 # RDS CA bundle below, all of which only exist in this image — no Lambda layer
 # provides them.
 #
-# The image's ENTRYPOINT/CMD are deliberately left alone: the K8s deployment
-# overrides neither, so it relies on the uvicorn CMD at the bottom of this file.
+# The default K8s serving command matches the uvicorn CMD below. The optional
+# capacity profile declares its own serving arguments.
 # The Lambda supplies the RIC via `image_config.entry_point` in
 # infra/modules/orchestration-tick/main.tf instead, so the pod path is untouched.
 RUN pip install --no-cache-dir awslambdaric==3.1.1
@@ -131,4 +131,7 @@ EXPOSE 8080
 # Both gateway ALBs retain idle target connections for 900 seconds. Keep the
 # server connection alive longer so the ALB retires it first instead of racing
 # a five-second server close and intermittently returning 502 on connection reuse.
-CMD ["uvicorn", "src.app:create_app", "--factory", "--host", "0.0.0.0", "--port", "8080", "--workers", "4", "--timeout-keep-alive", "910"]
+# One async worker per default one-CPU container. Uvicorn 0.34's multiprocess
+# supervisor can kill workers while injected Python instrumentation initializes
+# before their five-second ping check; Kubernetes owns process health/restarts.
+CMD ["uvicorn", "src.app:create_app", "--factory", "--host", "0.0.0.0", "--port", "8080", "--workers", "1", "--timeout-keep-alive", "910"]

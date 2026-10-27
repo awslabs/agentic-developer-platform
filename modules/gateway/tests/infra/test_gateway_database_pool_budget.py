@@ -24,7 +24,7 @@ def _http_environment():
 def test_default_off_manifest_and_fleet_budget_have_independent_expected_limits():
     deployment, values = _http_environment()
     hpa = yaml.safe_load((GATEWAY / "k8s/hpa.yaml").read_text())
-    assert '"--workers", "4"' in (GATEWAY / "Dockerfile").read_text()
+    assert '"--workers", "1"' in (GATEWAY / "Dockerfile").read_text()
     assert hpa["spec"]["maxReplicas"] == 12
     assert deployment["spec"]["strategy"]["rollingUpdate"]["maxSurge"] == "50%"
     assert {
@@ -42,8 +42,8 @@ def test_default_off_manifest_and_fleet_budget_have_independent_expected_limits(
         )
     } == {
         "BG_RDS_POOL_ENABLED": "true",
-        "BG_RDS_POOL_SIZE": "2",
-        "BG_RDS_POOL_MAX_OVERFLOW": "1",
+        "BG_RDS_POOL_SIZE": "8",
+        "BG_RDS_POOL_MAX_OVERFLOW": "4",
         "BG_RDS_SPLIT_POOL_ENABLED": "false",
         "BG_RDS_REQUEST_POOL_SIZE": "6",
         "BG_RDS_ACCOUNTING_POOL_SIZE": "4",
@@ -57,20 +57,23 @@ def test_default_off_manifest_and_fleet_budget_have_independent_expected_limits(
     assert Settings(_env_file=None).rds_pool_enabled is False
     assert Settings(_env_file=None).rds_pool_timeout_seconds == 10
 
-    workers = 4
+    workers = 1
     replicas = hpa["spec"]["maxReplicas"]
     # A percentage maxSurge is rounded up against spec.replicas at the HPA ceiling.
     surge = math.ceil(replicas * int(deployment["spec"]["strategy"]["rollingUpdate"]["maxSurge"].rstrip("%")) / 100)
     assert surge == 6
     combined = int(values["BG_RDS_POOL_SIZE"]) + int(values["BG_RDS_POOL_MAX_OVERFLOW"])
     split = int(values["BG_RDS_REQUEST_POOL_SIZE"]) + int(values["BG_RDS_ACCOUNTING_POOL_SIZE"])
-    assert (combined, split) == (3, 10)
-    assert (combined * workers, split * workers) == (12, 40)
-    assert (combined * workers * replicas, split * workers * replicas) == (144, 480)
-    assert (combined * workers * (replicas + surge), split * workers * (replicas + surge)) == (216, 720)
+    assert (combined, split) == (12, 10)
+    assert (combined * workers, split * workers) == (12, 10)
+    assert (combined * workers * replicas, split * workers * replicas) == (144, 120)
+    assert (combined * workers * (replicas + surge), split * workers * (replicas + surge)) == (216, 180)
     # Worst plausible rollout overlap (docs/performance/gateway-database-pooling.md):
     # every old pod still draining while the new fleet plus its surge is up.
-    assert (combined * workers * (replicas + surge + 12), split * workers * (replicas + surge + 12)) == (360, 1200)
+    assert (combined * workers * (replicas + surge + 12), split * workers * (replicas + surge + 12)) == (360, 300)
+    # Old four-worker pods also permit 12 combined connections each. Count those
+    # draining pods explicitly while changing the worker layout in one rollout.
+    assert combined * workers * (replicas + surge) + (2 + 1) * 4 * 12 == 360
     # bedrockgw-dev-postgres is db.t3.medium (4 GiB): max_connections =
     # LEAST(DBInstanceClassMemory/9531392, 5000) ~= 450. The combined pool's worst
     # overlap must leave room for the tick, migrations, operators and reserved slots.
@@ -95,7 +98,7 @@ async def test_selected_split_rolls_back_to_same_combined_http_pool_and_preserve
     monkeypatch.setattr(database, "get_database_url", lambda: settings.database_url)
     monkeypatch.setattr(database, "get_settings", lambda: settings)
     with patch.object(database.ssl, "create_default_context", return_value=MagicMock()):
-        for selected, expected in ((True, (6, 4)), (False, (2, 2)), (False, (None, None))):
+        for selected, expected in ((True, (6, 4)), (False, (8, 8)), (False, (None, None))):
             settings.rds_split_pool_enabled = selected
             settings.rds_pool_enabled = expected[0] is not None
             database.reset_engine()
@@ -112,8 +115,8 @@ async def test_selected_split_rolls_back_to_same_combined_http_pool_and_preserve
                 else:
                     assert request_engine is accounting_engine
                     assert database.get_accounting_session_factory() is database.get_session_factory()
-                    assert request_engine.pool.size() == 2
-                    assert request_engine.pool._max_overflow == 1
+                    assert request_engine.pool.size() == 8
+                    assert request_engine.pool._max_overflow == 4
             finally:
                 await request_engine.dispose()
                 if accounting_engine is not request_engine:

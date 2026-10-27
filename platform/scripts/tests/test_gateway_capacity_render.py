@@ -85,6 +85,26 @@ class GatewayCapacityRenderTests(unittest.TestCase):
                                          "limits": {"cpu": "1000m", "memory": "3Gi"}})
             self.assertEqual(bundle, renderer.checked_bundle(manifest, "default", (None,) * 4))
 
+    def test_legacy_implicit_four_worker_image_retains_its_pool_budget(self):
+        legacy = renderer.render(["patch", "--local", "--type", "merge", "-p", "{}", "-f", str(BASE), "-o", "json"])
+        container = legacy["spec"]["template"]["spec"]["containers"][0]
+        container.pop("command")
+        container.pop("args")
+        for item in container["env"]:
+            if item["name"] == "BG_RDS_POOL_SIZE":
+                item["value"] = "2"
+            elif item["name"] == "BG_RDS_POOL_MAX_OVERFLOW":
+                item["value"] = "1"
+        with tempfile.TemporaryDirectory() as directory:
+            manifest = Path(directory) / "legacy.json"
+            manifest.write_text(json.dumps(legacy))
+            bundle = renderer.checked_bundle(manifest, "default", (402, 3, 80, 1))
+        rendered = bundle["deployment"]["spec"]["template"]["spec"]["containers"][0]
+        self.assertNotIn("command", rendered)
+        self.assertNotIn("args", rendered)
+        values = {item["name"]: item.get("value") for item in rendered["env"]}
+        self.assertEqual((values["BG_RDS_POOL_SIZE"], values["BG_RDS_POOL_MAX_OVERFLOW"]), ("2", "1"))
+
     def test_memory_floor_preserves_larger_settings_and_refuses_invalid_values(self):
         resources = {"requests": {"memory": "3Gi"}, "limits": {"memory": "4096Mi"}}
         renderer.default_memory_headroom(resources)

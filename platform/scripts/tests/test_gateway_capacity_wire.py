@@ -66,7 +66,7 @@ _get_ssm() { aws ssm get-parameter --name "$1" --query Parameter.Value --output 
 fail() { echo "$*" >&2; exit 1; }
 gateway_deployment_replicas() { echo 2; }
 migrate_gateway_before_rollout() { :; }
-kubectl() { :; }
+kubectl() { if [[ " $* " == *" -f - "* ]]; then cat >/dev/null; fi; }
 python3() {
   if [[ "$1" == scripts/apply-gateway-deployment.py ]]; then
     cp "$3" "$CAPTURED_DEPLOYMENT"
@@ -97,7 +97,7 @@ python3() {
             return None
 
     def test_both_paths_select_identical_capacity_and_retain_two_pod_floor(self):
-        for profile, workers, per_pod in (("default", 4, 12), ("llm-proxy", 2, 20)):
+        for profile, workers, per_pod in (("default", 1, 12), ("llm-proxy", 2, 20)):
             with self.subTest(profile=profile):
                 outputs = [self.run_render(route, profile) for route in ("workflow", "launcher")]
                 for deployment, hpa, pdb in outputs:
@@ -105,6 +105,8 @@ python3() {
                     self.assertEqual(hpa["spec"]["minReplicas"], 2)
                     self.assertEqual(pdb["spec"]["maxUnavailable"], 1)
                     container = deployment["spec"]["template"]["spec"]["containers"][0]
+                    self.assertEqual(container["command"], ["uvicorn"])
+                    self.assertEqual(int(container["args"][container["args"].index("--workers") + 1]), workers)
                     env = {item["name"]: item.get("value") for item in container["env"]}
                     self.assertEqual(int(env["BG_RDS_POOL_SIZE"]) + int(env["BG_RDS_POOL_MAX_OVERFLOW"]), per_pod // workers)
                 self.assertEqual(outputs[0][1], outputs[1][1])

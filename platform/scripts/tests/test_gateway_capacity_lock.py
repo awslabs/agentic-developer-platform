@@ -205,9 +205,13 @@ class GatewayCapacityLockTests(unittest.TestCase):
                  patch.object(render.subprocess, "run", side_effect=read_deployment) as read:
                 render.verify_applied("test", output, deployment_only=True)
                 self.assertEqual(read.call_count, 1)
-                deployed["spec"]["template"]["spec"]["containers"][0]["image"] = "example.test/newer@sha256:" + "a" * 64
-                with self.assertRaisesRegex(ValueError, "pod configuration differs"):
-                    render.verify_applied("test", output, deployment_only=True)
+                for field, value in (("image", "example.test/newer@sha256:" + "a" * 64),
+                                     ("command", ["python"]), ("args", ["--workers", "4"])):
+                    with self.subTest(field=field):
+                        deployed = copy.deepcopy(bundle["deployment"])
+                        deployed["spec"]["template"]["spec"]["containers"][0][field] = value
+                        with self.assertRaisesRegex(ValueError, "pod configuration differs"):
+                            render.verify_applied("test", output, deployment_only=True)
 
     def test_selection_changes_and_read_failure_refuse_remaining_apply(self):
         admission_mock = patch.object(render, "selected_admission", return_value=None)
