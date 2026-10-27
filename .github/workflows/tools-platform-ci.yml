@@ -108,7 +108,8 @@ jobs:
           go-version: '1.26.1'
           cache: false
       - name: Validate tools workflow expressions and context availability
-        run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 -shellcheck= -pyflakes= .github/workflows/tools-platform-ci.yml .github/workflows/tools-platform-deploy.yml .github/workflows/tools-live-evaluation.yml
+        # actionlint 1.7.12 predates GitHub's queue field; validate that field below.
+        run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 -ignore '^unexpected key "queue" for "concurrency" section\.' -shellcheck= -pyflakes= .github/workflows/tools-platform-ci.yml .github/workflows/tools-platform-deploy.yml .github/workflows/tools-live-evaluation.yml
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -116,6 +117,19 @@ jobs:
         run: |
           python -m pip install pytest==9.0.3 PyYAML==6.0.3 botocore==1.43.111 boto3==1.43.111 httpx==0.28.1 ruff==0.9.6 cryptography==50.0.0
           python -m pip install -e modules/tools -e modules/tools/adapters
+          python - <<'PY'
+          from pathlib import Path
+          import yaml
+          for name in ("tools-platform-ci", "tools-platform-deploy", "tools-live-evaluation"):
+              path = Path(".github/workflows") / (name + ".yml")
+              document = yaml.safe_load(path.read_text())
+              for owner in (document, *document.get("jobs", {}).values()):
+                  concurrency = owner.get("concurrency", {})
+                  if isinstance(concurrency, dict) and "queue" in concurrency:
+                      assert concurrency["queue"] in ("single", "max"), f"{path}: invalid concurrency queue"
+                      if concurrency["queue"] == "max":
+                          assert concurrency.get("cancel-in-progress", False) is False, f"{path}: max queue cannot cancel running work"
+          PY
           python -m unittest discover -s modules/tools/platform/tests -p 'test_*.py'
           python -m pytest -q modules/tools/platform/tests
           python -m pytest -q tests/e2e/tools/test_release_observer.py tests/e2e/tools/test_release_window.py tests/e2e/tools/test_release_8068.py tests/e2e/tools/test_atlassian_integration.py tests/e2e/tools/test_atlassian_client_matrix.py tests/e2e/tools/test_atlassian_authority.py tests/e2e/tools/test_atlassian_probe_qualification.py tests/e2e/tools/test_atlassian_setup_live.py tests/e2e/tools/test_atlassian_setup_binding.py tests/e2e/tools/test_atlassian_setup_oidc.py tests/e2e/tools/test_atlassian_setup_recovery.py tests/e2e/tools/test_atlassian_setup_observer.py

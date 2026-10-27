@@ -398,6 +398,12 @@ jobs:
         run: rm -rf -- "$RUNNER_TEMP/adp-adapter-handoff"
   adapter-foundation:
     needs: guard
+    # Qualification checks the live gateway before and after its isolated tests.
+    # Share the existing release queue so a gateway rollout cannot invalidate it.
+    concurrency:
+      group: gateway-release-${{ inputs.environment || 'dev' }}
+      cancel-in-progress: false
+      queue: max
     if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && github.run_attempt == 1 && inputs.mode == 'release' && inputs.environment == 'dev' && inputs.stage == 'tool-adapters' && inputs.adp_correlation != '' && (inputs.adapter_action == 'foundation' || inputs.adapter_action == '')
     runs-on: arc-runner-org
     timeout-minutes: 55
@@ -512,6 +518,10 @@ jobs:
         run: rm -rf -- "$RUNNER_TEMP/adp-adapter-stage"
   adapter-identity:
     needs: guard
+    concurrency:
+      group: gateway-release-${{ inputs.environment || 'dev' }}
+      cancel-in-progress: false
+      queue: max
     if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && github.run_attempt == 1 && inputs.mode == 'identity' && inputs.environment == 'dev' && inputs.stage == 'tool-adapters' && inputs.adp_correlation != '' && inputs.adp_source_revision != '' && inputs.adp_definition_revision != '' && inputs.adp_contract_digest != ''
     runs-on: arc-runner-org
     timeout-minutes: 55
