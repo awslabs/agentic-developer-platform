@@ -9,7 +9,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Alert, Badge, Button, Spinner } from '@/components/ui';
 import Panel from '@/components/devbox/Panel';
-import { HARNESS_LABEL, ORIGIN_LABEL, getConversationTurns, harnessLabel, listConversations, originLabel,
+import { CONTENT_REASON_TEXT, HARNESS_LABEL, ORIGIN_LABEL, getConversationTurns, harnessLabel, listConversations, originLabel,
   type ConversationSummary, type ConversationTurns } from '@/services/conversations';
 
 const PAGE = 50;
@@ -117,11 +117,12 @@ export default function MyConversations() {
         {turnsError && <p role="alert" className="mt-4 text-sm text-red-700 dark:text-red-300">Could not load this conversation.</p>}
         {!turns && !turnsError && <p role="status" className="mt-4 flex items-center gap-2 text-sm text-gray-500 dark:text-gray-400"><Spinner size="sm" /> Loading turns…</p>}
         {turns && !turns.content_available && <p role="note" className="mt-4 text-sm text-amber-700 dark:text-amber-300">
-          No stored content for this conversation: the gateway kept only request metadata. Showing one entry per request.</p>}
+          No stored content for this conversation. {CONTENT_REASON_TEXT[turns.content_reason ?? 'not_logged']}</p>}
         {turns && <ol aria-label="Conversation turns" className="mt-4 space-y-3">
           {turns.turns.map((turn, index) => <li key={`${index}:${turn.time ?? ''}`} className="rounded border border-gray-200 p-3 text-sm dark:border-gray-700">
             <p className="text-gray-500 dark:text-gray-400"><strong className="text-gray-900 dark:text-gray-100">{turn.role}</strong>
-              {turn.time && <> · <time dateTime={turn.time}>{when(turn.time)}</time></>}{turn.model && <> · {turn.model}</>}</p>
+              {turn.time && <> · <time dateTime={turn.time}>{when(turn.time)}</time></>}{turn.model && <> · {turn.model}</>}
+              {turn.role === 'request' && <> · {turn.input_tokens ?? 0} in / {turn.output_tokens ?? 0} out · ${(turn.cost_usd ?? 0).toFixed(3)}</>}</p>
             {turn.text && <p className="mt-1 whitespace-pre-wrap break-words text-gray-800 dark:text-gray-200">{turn.text}</p>}
             {turn.collapsed && <details className="mt-1 text-gray-500 dark:text-gray-400"><summary>Tool or reasoning content omitted</summary><p>Not shown in this read-only view.</p></details>}
           </li>)}

@@ -21,8 +21,21 @@ export interface ConversationSummary {
 
 export interface ConversationPage { conversations: ConversationSummary[]; next_before: string | null }
 
-export interface ConversationTurn { role: string; time: string | null; text: string; collapsed: boolean; model?: string }
-export interface ConversationTurns { turns: ConversationTurn[]; content_available: boolean; request_count: number; latest_request_id: string | null }
+export interface ConversationTurn {
+  role: string; time: string | null; text: string; collapsed: boolean; model?: string;
+  input_tokens?: number | null; output_tokens?: number | null; cost_usd?: number;
+}
+export type ContentReason = 'ok' | 'not_logged' | 'not_retained' | 'unreadable';
+export interface ConversationTurns {
+  turns: ConversationTurn[]; content_available: boolean; content_reason?: ContentReason; request_count: number; latest_request_id: string | null;
+}
+
+export const CONTENT_REASON_TEXT: Record<ContentReason, string> = {
+  ok: '',
+  not_logged: 'The gateway kept no log for these requests. Showing one entry per request.',
+  not_retained: 'The gateway kept a log but not its messages (requests this large are not retained by the scrubber). Showing one entry per request.',
+  unreadable: 'The stored log could not be read right now. Showing one entry per request.',
+};
 
 export const HARNESS_LABEL: Record<string, string> = {
   claude_code: 'Claude Code', codex_cli: 'Codex', kiro_crew: 'Kiro Crew', web_chat: 'Web chat', cursor: 'Cursor', sdk: 'SDK', kimi_code: 'Kimi Code',

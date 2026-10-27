@@ -28,8 +28,9 @@ beforeEach(() => {
       { role: 'assistant', time: '2026-10-26T10:05:01Z', text: 'Fixed it.', collapsed: true },
     ], content_available: true, request_count: 3, latest_request_id: 'req-3' };
     if (endpoint === '/v1/me/conversations/codex_cli/thread-9/turns') return { turns: [
-      { role: 'user', time: '2026-10-26T10:02:00Z', text: 'rank repos by commits', collapsed: false, model: 'openai.gpt-6-astra' },
-    ], content_available: false, request_count: 2, latest_request_id: 'req-5' };
+      { role: 'request', time: '2026-10-26T10:02:00Z', text: 'rank repos by commits', collapsed: false, model: 'openai.gpt-6-astra', input_tokens: 12, output_tokens: 300, cost_usd: 0.0123 },
+      { role: 'request', time: '2026-10-26T10:10:00Z', text: '', collapsed: false, model: 'openai.gpt-6-astra', input_tokens: 2, output_tokens: 40, cost_usd: 0.0077 },
+    ], content_available: false, content_reason: 'not_retained', request_count: 2, latest_request_id: 'req-5' };
     throw new Error(`unexpected ${endpoint}`);
   });
 });
@@ -56,7 +57,11 @@ describe('My conversations (#9027)', () => {
     render(<MyConversations />);
     fireEvent.click(await screen.findByRole('button', { name: 'rank repos by commits' }));
     const detail = await screen.findByRole('region', { name: 'Conversation detail' });
-    expect(await within(detail).findByRole('note')).toHaveTextContent('No stored content');
+    expect(await within(detail).findByRole('note')).toHaveTextContent('not retained by the scrubber');
+    const timeline = within(detail).getByRole('list', { name: 'Conversation turns' });
+    expect(within(timeline).getAllByRole('listitem')).toHaveLength(2);
+    expect(timeline).toHaveTextContent('12 in / 300 out · $0.012');
+    expect(timeline).toHaveTextContent('rank repos by commits');
     fireEvent.click(screen.getByRole('button', { name: 'Load older conversations' }));
     await waitFor(() => expect(screen.getByRole('button', { name: 'older web chat' })).toBeInTheDocument());
     expect(screen.queryByRole('button', { name: 'Load older conversations' })).not.toBeInTheDocument();
