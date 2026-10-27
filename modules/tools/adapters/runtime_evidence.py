@@ -236,7 +236,9 @@ def observe(get, expected, metadata):
         config.get("data") == wanted["ConfigMap"]["data"] and not config.get("binaryData"), "configuration_mismatch"
     )
     raw = config["data"]["config.json"]
-    release = json.loads(raw)["release"]
+    configuration = json.loads(raw)
+    require(configuration.get("mode") in {"foundation", "observation"}, "configuration_mode_invalid")
+    release = configuration["release"]
     expected_spec = wanted["Deployment"]["spec"]
     spec, status = deployment.get("spec", {}), deployment.get("status", {})
     require(subset(expected_spec, spec), "deployment_mismatch")
@@ -352,7 +354,8 @@ def observe(get, expected, metadata):
     contract = {"service": "adp-tool-adapters", **metadata}
     require(read(path + "/contract") == contract, "contract_probe_failed")
     require(
-        read(path + "/readyz") == {"status": "ready", "mode": "foundation", "execution_enabled": False, **contract},
+        read(path + "/readyz")
+        == {"status": "ready", "mode": configuration["mode"], "execution_enabled": False, **contract},
         "readiness_probe_failed",
     )
     for path, before in watched.items():

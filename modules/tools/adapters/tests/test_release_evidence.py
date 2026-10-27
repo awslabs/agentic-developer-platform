@@ -18,8 +18,8 @@ ROOT = Path(__file__).parents[1]
 
 
 @pytest.fixture
-def cluster(configuration):
-    return runtime_fixtures.cluster.__wrapped__(configuration)
+def cluster(configuration, request):
+    return runtime_fixtures.cluster.__wrapped__(configuration, request)
 
 
 @pytest.fixture

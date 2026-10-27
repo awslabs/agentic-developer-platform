@@ -9,6 +9,10 @@ from types import SimpleNamespace
 
 import pytest
 from adp_tools.adapter_contracts import contract_metadata
+from fastapi.testclient import TestClient
+
+from tool_adapters.config import AdapterConfiguration
+from tool_adapters.server import create_app
 
 ROOT = Path(__file__).parents[1]
 SPEC = importlib.util.spec_from_file_location("adapter_runtime_observer", ROOT / "runtime_evidence.py")
@@ -20,7 +24,25 @@ ROLE = "arn:aws:iam::123456789012:role/adp-dev-tool-adapters"
 
 
 @pytest.fixture
-def cluster(configuration):
+def cluster(configuration, request):
+    if getattr(request, "param", "foundation") == "observation":
+        configuration = AdapterConfiguration.model_validate(
+            {
+                **configuration.model_dump(mode="json"),
+                "mode": "observation",
+                "observation": {
+                    "core_authorize_url": "https://core.example.test/internal/v1/tool-adapters/authorize",
+                    "core_role_arn": "arn:aws:iam::123456789012:role/gateway",
+                    "assertion_key_arn": "arn:aws:kms:us-east-1:123456789012:key/12345678-1234-1234-1234-123456789abc",
+                    "edge_provenance_sha256": "c" * 64,
+                    "identity_workload": "dev-atlassian-mcp-oauth-user",
+                    "identity_provider": "dev-atlassian-mcp-user",
+                    "config_revision": "d" * 64,
+                    "subject_schema_sha256": "e" * 64,
+                    "sites_schema_sha256": "f" * 64,
+                },
+            }
+        )
     image = "123456789012.dkr.ecr.us-east-1.amazonaws.com/adp-tools-dev-adapters@" + configuration.release.image_digest
     expected = render(image=image, namespace=NAMESPACE, role_arn=ROLE, configuration=configuration)
     resources = copy.deepcopy({value["kind"]: value for value in expected["items"]})
@@ -94,6 +116,7 @@ def cluster(configuration):
         }
     ]
     state = SimpleNamespace(
+        configuration=configuration,
         expected=expected,
         resources=resources,
         pods=pods,
@@ -152,6 +175,31 @@ def test_readback_binds_running_image_config_owners_and_routes(cluster):
     assert len(json.dumps(evidence)) < 4096
     assert all("secrets" not in path and "/exec" not in path for path in cluster.reads)
     assert "10.0.1.1" not in json.dumps(evidence)
+
+
+@pytest.mark.parametrize("cluster", ["foundation", "observation"], indirect=True)
+@pytest.mark.parametrize("fault", [None, "mode", "execution", "status", "extra"])
+def test_readiness_matches_configured_mode_and_actual_server(cluster, fault):
+    configuration = cluster.configuration
+    with TestClient(create_app(configuration, source_revision=configuration.release.source_revision)) as client:
+        readiness = client.get("/readyz")
+        assert readiness.status_code == 200
+        payload = readiness.json()
+    if fault == "mode":
+        payload["mode"] = "foundation" if configuration.mode == "observation" else "observation"
+    elif fault == "execution":
+        payload["execution_enabled"] = True
+    elif fault == "status":
+        payload["status"] = "unavailable"
+    elif fault == "extra":
+        payload["unexpected"] = True
+    original = cluster.read
+    cluster.read = lambda path: copy.deepcopy(payload) if path.endswith("/proxy/readyz") else original(path)
+    if fault:
+        with pytest.raises(observer.ObservationError, match="adapter_readiness_probe_failed"):
+            observe(cluster)
+    else:
+        assert observe(cluster)["ready_replicas"] == 2
 
 
 def test_expected_eks_identity_injection_is_accepted(cluster):
