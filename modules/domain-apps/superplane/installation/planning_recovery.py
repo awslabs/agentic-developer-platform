@@ -54,20 +54,57 @@ print(json.dumps({str(p.relative_to(r)):hashlib.sha256(p.read_bytes()).hexdigest
 
 
 def source_pod(
-    session, *, cluster, namespace, name, uid, acquired_at, now, management_region=None
+    session,
+    *,
+    cluster,
+    namespace,
+    name,
+    uid,
+    acquired_at,
+    now,
+    management_region=None,
+    historical_bootstrap=False,
 ):
     require(re.fullmatch(r"[a-z0-9][a-z0-9-]{0,252}", name))
-    require(now - timedelta(hours=24) < acquired_at < now - timedelta(minutes=15))
+    # Only bootstrap's separately authenticated archived-history context selects
+    # this fixed window. Ordinary planning/full-original collection retains 24h.
+    require(type(historical_bootstrap) is bool)
+    maximum_age = timedelta(days=30 if historical_bootstrap else 1)
+    require(now - maximum_age < acquired_at < now - timedelta(minutes=15))
     client = (
         session.client("logs", region_name=management_region)
         if management_region
         else session.client("logs")
     )
     group = f"/aws/eks/{cluster}/cluster"
+    start = acquired_at - timedelta(minutes=5)
+    if historical_bootstrap:
+        groups = [
+            item
+            for page in client.get_paginator("describe_log_groups").paginate(
+                logGroupNamePrefix=group
+            )
+            for item in page.get("logGroups", [])
+            if item.get("logGroupName") == group
+        ]
+        require(len(groups) == 1)
+        retained = groups[0]
+        require(
+            type(retained.get("creationTime")) is int
+            and retained["creationTime"] <= int(start.timestamp() * 1000)
+        )
+        days = retained.get("retentionInDays")
+        require(
+            days is None
+            or (type(days) is int and days > 0 and timedelta(days=days) >= now - start)
+        )
+        # Retention eligibility is not an absence proof. Read the complete
+        # original window through actual now and retain all audit checks below.
     events = []
     for page in client.get_paginator("filter_log_events").paginate(
         logGroupName=group,
-        startTime=int((acquired_at - timedelta(minutes=5)).timestamp() * 1000),
+        logStreamNamePrefix="kube-apiserver-audit-",
+        startTime=int(start.timestamp() * 1000),
         endTime=int(now.timestamp() * 1000),
         filterPattern=json.dumps(name),
     ):

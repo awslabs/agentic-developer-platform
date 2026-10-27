@@ -184,6 +184,7 @@ def collect(
         acquired_at=datetime.fromisoformat(descriptor["source_acquired_at"]),
         now=now,
         management_region=region,
+        historical_bootstrap=context is not None,
     )
     worker = pod["spec"]["containers"][0]
     image = worker["image"]

@@ -13,7 +13,7 @@ from .test_provider_authority import setup as setup
 
 
 @pytest.mark.parametrize("source_number", [0, 1])
-@pytest.mark.parametrize("history_mode", [False, "stable", "drift"])
+@pytest.mark.parametrize("history_mode", [False, "stable", "drift", "refused"])
 @pytest.mark.parametrize(
     "fault",
     [
@@ -139,14 +139,19 @@ def test_bootstrap_source_collector_requires_exact_provenance_without_writes(
     elif fault == "owner":
         setup.state.selected_role_id = "another-role"
     monkeypatch.setattr(owner, "installed_config", lambda *args: setup.config)
-    monkeypatch.setattr(
-        owner,
-        "source_pod",
-        lambda *args, **kwargs: (
+    source_calls = []
+
+    def read_source(*args, **kwargs):
+        source_calls.append(kwargs)
+        assert kwargs["historical_bootstrap"] is bool(history_mode)
+        if history_mode:
+            assert reads == 1
+        return (
             pod,
             {"creation_event_id": "create", "terminal_event_ids": ["done"]},
-        ),
-    )
+        )
+
+    monkeypatch.setattr(owner, "source_pod", read_source)
     options = {}
     original_before = copy.deepcopy(original)
     if history_mode:
@@ -162,6 +167,8 @@ def test_bootstrap_source_collector_requires_exact_provenance_without_writes(
             nonlocal reads
             reads += 1
             assert args[2] is original and "environment" not in original
+            if history_mode == "refused":
+                raise ValueError("historical context is not verified")
             return {
                 "current": "changed"
                 if history_mode == "drift" and reads > 1
@@ -185,7 +192,7 @@ def test_bootstrap_source_collector_requires_exact_provenance_without_writes(
             **options,
         )
 
-    if fault or history_mode == "drift":
+    if fault or history_mode in {"drift", "refused"}:
         with pytest.raises(ValueError):
             run()
     else:
@@ -200,6 +207,8 @@ def test_bootstrap_source_collector_requires_exact_provenance_without_writes(
     if history_mode:
         assert "environment" not in original
         assert {**original, "environment": installer.env} == original_before
+    if history_mode == "refused":
+        assert source_calls == []
     assert setup.state.writes == before
 
 

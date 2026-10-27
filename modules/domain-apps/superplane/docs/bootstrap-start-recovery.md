@@ -40,6 +40,16 @@ enrollment, source/pod, expiry, journal, cleanup and human-authorization checks
 remain required; the Gateway proof schema is unchanged. The existing full-original
 receipt path remains available without this optional context.
 
+Only this verified archived-history context permits a stopped source acquired
+within the preceding 30 days. Ordinary planning and full-original collection retain
+their 24-hour window. The original acquisition time is unchanged. The owner checks
+that the exact audit log group predates the queried window and its current retention
+covers that window, then reads from five minutes before acquisition through the
+actual current time. Exact creation and terminal pod provenance, the event bound,
+and refusal of exec, attach or ephemeral-container access remain mandatory. Retention
+metadata alone proves no absence. Current context/enrollment are rechecked afterward;
+published owner evidence still expires within one hour.
+
 Keep API dispatch and KEDA paused only after useful execution stops. Under the
 maintained Installer lock, `installation.bootstrap_recovery.collect` verifies the
 owner identity, enrolled provider, original installation, original Kubernetes pod
