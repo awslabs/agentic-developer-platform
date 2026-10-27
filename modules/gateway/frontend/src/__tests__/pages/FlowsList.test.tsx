@@ -821,7 +821,7 @@ describe('filters live in the query string', () => {
 
     await waitFor(() => expect(mockListFlows).toHaveBeenCalled());
     expect(mockListFlows).toHaveBeenCalledWith(
-      expect.objectContaining({ q: '4645', status: 'awaiting_you', needs_me: true, sort: 'stalled' })
+      expect.objectContaining({ q: '4645', status: 'awaiting_you', needs_me: true, sort: 'stalled' }), expect.any(AbortSignal)
     );
   });
 
@@ -838,7 +838,7 @@ describe('filters live in the query string', () => {
     await waitFor(() =>
       expect(screen.getByTestId('location')).toHaveTextContent('/flows?status=attention_needed')
     );
-    expect(mockListFlows).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'attention_needed' }));
+    expect(mockListFlows).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'attention_needed' }), expect.any(AbortSignal));
   });
 
   it('clears a status filter when its selected chip is clicked again', async () => {
@@ -859,7 +859,7 @@ describe('filters live in the query string', () => {
     await userEvent.click(screen.getByTestId('needs-me-filter'));
 
     await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('needs_me=true'));
-    expect(mockListFlows).toHaveBeenLastCalledWith(expect.objectContaining({ needs_me: true }));
+    expect(mockListFlows).toHaveBeenLastCalledWith(expect.objectContaining({ needs_me: true }), expect.any(AbortSignal));
   });
 
   it('writes the search box into the URL', async () => {
@@ -890,7 +890,7 @@ describe('filters live in the query string', () => {
 
     await waitFor(() => expect(mockListFlows).toHaveBeenCalled());
     expect(mockListFlows).toHaveBeenCalledWith(
-      expect.objectContaining({ status: undefined, sort: 'created' })
+      expect.objectContaining({ status: undefined, sort: 'created' }), expect.any(AbortSignal)
     );
   });
 
@@ -902,7 +902,7 @@ describe('filters live in the query string', () => {
 
     await userEvent.click(screen.getByTestId('needs-me-filter'));
 
-    await waitFor(() => expect(mockListFlows).toHaveBeenLastCalledWith(expect.objectContaining({ offset: 0 })));
+    await waitFor(() => expect(mockListFlows).toHaveBeenLastCalledWith(expect.objectContaining({ offset: 0 }), expect.any(AbortSignal)));
     expect(screen.getByTestId('location').textContent).not.toContain('offset=');
   });
 });
@@ -939,7 +939,7 @@ describe('the status chips and the summary line', () => {
     renderFlowsList();
     expect(await screen.findByTestId('status-chip-archived')).toHaveTextContent('0');
     await userEvent.click(screen.getByTestId('status-chip-archived'));
-    await waitFor(() => expect(mockListFlows).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'archived' })));
+    await waitFor(() => expect(mockListFlows).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'archived' }), expect.any(AbortSignal)));
     await waitFor(() => expect(screen.getByTestId('status-chip-archived')).toHaveTextContent('1'));
     expect(screen.getByTestId('status-chip-running')).toHaveTextContent('1');
     expect(screen.getByTestId('flow-card-76fea8c6-8e16-4279-aab2-e7b30989be68')).toHaveTextContent('Archived');
@@ -994,7 +994,7 @@ describe('the status chips and the summary line', () => {
     await userEvent.click(screen.getByTestId('flows-next'));
 
     await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('offset=25'));
-    expect(mockListFlows).toHaveBeenLastCalledWith(expect.objectContaining({ offset: 25 }));
+    expect(mockListFlows).toHaveBeenLastCalledWith(expect.objectContaining({ offset: 25 }), expect.any(AbortSignal));
   });
 
   it('hides the pager when everything fits on one page', async () => {
@@ -1086,7 +1086,7 @@ it('opens an archived flow from an explicitly included list and restores live-on
   expect(screen.getByTestId('include-archived-filter')).not.toBeChecked();
 
   await userEvent.click(screen.getByLabelText('Include archived flows'));
-  await waitFor(() => expect(mockListFlows).toHaveBeenLastCalledWith(expect.objectContaining({ include_archived: true, offset: 0 })));
+  await waitFor(() => expect(mockListFlows).toHaveBeenLastCalledWith(expect.objectContaining({ include_archived: true, offset: 0 }), expect.any(AbortSignal)));
   expect(screen.getByTestId('location')).toHaveTextContent('/flows?include_archived=true');
   const archivedCard = await screen.findByTestId(`flow-card-${archived.id}`);
   expect(archivedCard).toHaveTextContent('Archived');
@@ -1106,9 +1106,9 @@ it('restores the archived list from a shared URL and returns to live-only on unc
   renderFlowsList('/flows?include_archived=true&offset=25');
   expect(await screen.findByTestId(`flow-card-${archived.id}`)).toBeInTheDocument();
   expect(screen.getByTestId('include-archived-filter')).toBeChecked();
-  expect(mockListFlows).toHaveBeenCalledWith(expect.objectContaining({ include_archived: true, offset: 25 }));
+  expect(mockListFlows).toHaveBeenCalledWith(expect.objectContaining({ include_archived: true, offset: 25 }), expect.any(AbortSignal));
   await userEvent.click(screen.getByLabelText('Include archived flows'));
-  await waitFor(() => expect(mockListFlows).toHaveBeenLastCalledWith(expect.objectContaining({ include_archived: false, offset: 0 })));
+  await waitFor(() => expect(mockListFlows).toHaveBeenLastCalledWith(expect.objectContaining({ include_archived: false, offset: 0 }), expect.any(AbortSignal)));
   expect(screen.getByTestId('location').textContent).toBe('/flows');
   await waitFor(() => expect(screen.queryByTestId(`flow-card-${archived.id}`)).not.toBeInTheDocument());
 });
@@ -1120,5 +1120,5 @@ it('clears search and status together and provides a retry after a read failure'
   await userEvent.click(await screen.findByRole('button', { name: 'Retry loading flows' }));
   await screen.findByTestId('flows-list');
   await userEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
-  await waitFor(() => expect(mockListFlows).toHaveBeenLastCalledWith(expect.objectContaining({ q: undefined, status: undefined, needs_me: false, offset: 0 })));
+  await waitFor(() => expect(mockListFlows).toHaveBeenLastCalledWith(expect.objectContaining({ q: undefined, status: undefined, needs_me: false, offset: 0 }), expect.any(AbortSignal)));
 });

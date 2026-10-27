@@ -437,6 +437,15 @@ async def lifespan(app: FastAPI):
     from src.agentauth.chat_notifications import maintain_chat_notifications
 
     notifications_task = asyncio.create_task(maintain_chat_notifications(), name="chat_notification_recovery")
+    from src.admin.request_log_queue import create_request_log_queue
+
+    try:
+        app.state.request_log_queue = create_request_log_queue(settings)
+    except Exception:
+        logger.warning("Request log queue configuration unavailable; using synchronous persistence", exc_info=True)
+        app.state.request_log_queue = None
+    if app.state.request_log_queue is not None:
+        app.state.request_log_queue.start()
     metering_task = None
     if metering_journal is not None:
         from src.budget.metering_recovery import maintain_metering_recovery
@@ -450,6 +459,9 @@ async def lifespan(app: FastAPI):
     finally:
         app.state.shutting_down = True
         app.state.metered_responses_ready = False
+        if app.state.request_log_queue is not None:
+            await app.state.request_log_queue.close()
+            app.state.request_log_queue = None
         from src.proxy.mantle_service import drain_usage_finalizers
 
         await drain_usage_finalizers()
@@ -479,6 +491,9 @@ async def lifespan(app: FastAPI):
         from src.orchestration.cost_cache import close_display_cost_cache
 
         await close_display_cost_cache()
+        from src.orchestration.read_cache import close_flow_read_cache
+
+        await close_flow_read_cache()
         from src.orchestration.activity_reads import close_activity_reader
 
         await close_activity_reader()

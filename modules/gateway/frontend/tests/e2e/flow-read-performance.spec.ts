@@ -39,7 +39,10 @@ async function installFixture(page: Page, flows: Record<string, typeof graph>) {
 }
 
 test('test_graph_before_activity AC-01 MOD-018-F001-S001', async ({ page }) => {
-  await installFixture(page, { [flowId]: graph });
+  const started = { ...graph, nodes: [
+    { ...graph.nodes[0], state: 'running', attempts: 1, run_id: 'current-run' }, graph.nodes[1],
+  ] };
+  await installFixture(page, { [flowId]: started });
   let requested!: (ids: string[]) => void;
   let release!: () => void;
   const activityRequested = new Promise<string[]>(resolve => { requested = resolve; });
@@ -48,7 +51,9 @@ test('test_graph_before_activity AC-01 MOD-018-F001-S001', async ({ page }) => {
     requested(new URL(route.request().url()).searchParams.getAll('node_ids'));
     await activityReleased;
     await route.fulfill({ json: { flow_id: flowId, observed_at: '2026-01-01T00:00:00Z', items: [
-      { node_id: 'story-a', attempt: 0, run_id: null, availability: 'not_started', execution_history: null },
+      { node_id: 'story-a', attempt: 1, run_id: 'current-run', availability: 'available', execution_history: {
+        run_id: 'current-run', activity: null, runs: [], history_complete: false,
+      } },
     ] } }).catch(() => {});
   });
   try {
@@ -240,8 +245,11 @@ test('test_activity_error_and_legacy SCN-01 AC-03', async ({ page }) => {
   const refreshed = page.waitForResponse(response => new URL(response.url()).pathname.endsWith(`/orchestration/flows/${flowId}`));
   await page.evaluate(() => dispatchEvent(new Event('visibilitychange')));
   await refreshed;
-  expect(activityCalls).toBe(1);
-  for (const expectedCall of [2, 3, 4, 5, 6]) {
+  // A new core observation retries failed activity once. Wait for that retry
+  // before testing manual retries; the response precedes React's state update.
+  await expect.poll(() => activityCalls).toBe(2);
+  await expect(page.getByTestId('activity-unavailable-story-a')).toBeVisible();
+  for (const expectedCall of [3, 4, 5, 6]) {
     await page.getByRole('button', { name: 'Retry activity' }).click();
     await expect.poll(() => activityCalls).toBe(expectedCall);
     if (expectedCall < 6) {

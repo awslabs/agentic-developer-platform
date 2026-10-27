@@ -73,6 +73,17 @@ from .state import ActorKind, NodeState
 # Must stay identical to JSON_DOC in alembic/versions/029_orchestration_graph.py.
 JSON_DOC = JSON().with_variant(postgresql.JSONB(), "postgresql")
 
+
+class OrchestrationReadRevision(Base):
+    """Display cache invalidation, maintained transactionally by DB triggers."""
+
+    __tablename__ = "orchestration_read_revisions"
+
+    org_id: Mapped[str] = mapped_column(String(255), primary_key=True)
+    flow_id: Mapped[str] = mapped_column(String(255), primary_key=True)
+    revision: Mapped[str] = mapped_column(String(36), nullable=False)
+
+
 __all__ = [
     "ActorKind",
     "DecisionKind",

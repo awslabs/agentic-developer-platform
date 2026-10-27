@@ -421,7 +421,7 @@ it('AC-03 retries one unavailable activity item only after an explicit click', a
 
 it.each([null, false, { flow_id: 'flow-1', items: null }, { flow_id: 'flow-1', items: [{ node_id: 'other-node' }] }])(
   'AC-03 treats malformed activity %j as local unavailability with bounded retry', async (response) => {
-    mockGetFlowGraph.mockResolvedValue(makeGraph({ activity_included: false }));
+    mockGetFlowGraph.mockResolvedValue(makeGraph({ activity_included: false, nodes: [makeNode({ state: 'running', attempts: 1, run_id: 'current-run' })] }));
     mockGetFlowActivity.mockResolvedValue(response);
     const { client } = renderGraph();
     expect(await screen.findByTestId('activity-unavailable-id-story-a')).toBeVisible();
@@ -438,10 +438,11 @@ it.each([null, false, { flow_id: 'flow-1', items: null }, { flow_id: 'flow-1', i
     await act(async () => { await client.invalidateQueries({ queryKey: ['orchestration', 'flow-graph'] }); });
     expect(mockGetFlowActivity).toHaveBeenCalledTimes(2);
     mockGetFlowActivity.mockResolvedValue({ flow_id: 'flow-1', items: [{
-      node_id: 'id-story-a', attempt: 0, run_id: null, availability: 'not_started', execution_history: null,
+      node_id: 'id-story-a', attempt: 1, run_id: 'current-run', availability: 'available',
+      execution_history: { run_id: 'current-run', history_complete: false, runs: [], activity: null },
     }] });
     fireEvent.click(screen.getByRole('button', { name: 'Retry activity' }));
-    expect(await screen.findByTestId('activity-not-started-id-story-a')).toBeVisible();
+    await waitFor(() => expect(screen.queryByTestId('activity-unavailable-id-story-a')).not.toBeInTheDocument());
     expect(mockGetFlowActivity).toHaveBeenCalledTimes(3);
     expect(screen.getByRole('heading', { name: 'Delivery loop' })).toBeVisible();
   },
@@ -469,7 +470,7 @@ it('AC-02 aborts old activity and ignores its late response after flow navigatio
 it('AC-02 never shows the old workspace graph while the new workspace loads', async () => {
   let releaseWorkspace!: (value: FlowGraph) => void;
   mockGetFlowGraph.mockImplementation(() => authFixture.orgId === 'tenant-a'
-    ? Promise.resolve(makeGraph({ title: 'Workspace A', activity_included: false }))
+    ? Promise.resolve(makeGraph({ title: 'Workspace A', activity_included: false, nodes: [makeNode({ state: 'running', attempts: 1, run_id: 'current-run' })] }))
     : new Promise<FlowGraph>((resolve) => { releaseWorkspace = resolve; }));
   const view = renderGraph();
   expect(await screen.findByRole('heading', { name: 'Workspace A' })).toBeVisible();
@@ -512,7 +513,7 @@ it('AC-02 rejects late old-attempt activity after a same-flow core refresh', asy
 it('AC-01 renders core and controls before activity and excludes collapsed wave stories', async () => {
   mockGetFlowGraph.mockResolvedValue(makeGraph({
     activity_included: false,
-    nodes: [makeNode(), makeNode({ id: 'id-story-b', node_ref: 'story-b', title: 'Collapsed story', wave_ref: 'wave-2', state: 'passed' })],
+    nodes: [makeNode({ state: 'running', attempts: 1, run_id: 'current-run' }), makeNode({ id: 'id-story-b', node_ref: 'story-b', title: 'Collapsed story', wave_ref: 'wave-2', state: 'passed' })],
   }));
   renderGraph();
   expect(await screen.findByText('Story A')).toBeInTheDocument();
@@ -527,6 +528,7 @@ it('AC-01 renders core and controls before activity and excludes collapsed wave 
 
 it('AC-01 runs at most one 20-story batch at a time for an expanded wave', async () => {
   const stories = Array.from({ length: 21 }, (_, index) => makeNode({
+    state: 'running', attempts: 1, run_id: `run-id-story-${String(index).padStart(2, '0')}`,
     id: `id-story-${String(index).padStart(2, '0')}`,
     node_ref: `story-${String(index).padStart(2, '0')}`,
   }));
@@ -534,7 +536,8 @@ it('AC-01 runs at most one 20-story batch at a time for an expanded wave', async
   let releaseFirst: (() => void) | undefined;
   mockGetFlowActivity.mockImplementation((_flowId: string, ids: string[]) => new Promise((resolve) => {
     const finish = () => resolve({ flow_id: 'flow-1', observed_at: '2026-01-01T00:00:00Z', items: ids.map((id) => ({
-      node_id: id, attempt: 0, run_id: null, availability: 'not_started', execution_history: null,
+      node_id: id, attempt: 1, run_id: `run-${id}`, availability: 'available',
+      execution_history: { run_id: `run-${id}`, history_complete: false, runs: [], activity: null },
     })) });
     if (ids.length === 20) releaseFirst = finish;
     else finish();
@@ -1192,7 +1195,8 @@ describe('source-level guarantees', () => {
     // Asserted at source level as well as behaviourally: the behavioural test
     // above would also pass if someone reached the same cadence via a global
     // default, which is the thing §3.3.1 forbids.
-    expect(readCode('hooks/useFlowGraph.ts')).toMatch(/refetchInterval:\s*(FLOW_GRAPH_REFETCH_INTERVAL_MS|30_000)/);
+    expect(readCode('hooks/useFlowGraph.ts')).toContain('useFlowPollInterval(FLOW_GRAPH_REFETCH_INTERVAL_MS)');
+    expect(readCode('hooks/useFlowGraph.ts')).toMatch(/refetchInterval:\s*interval/);
   });
 
   it('never imports usePollingStatus (§3.3.1 MUST NOT)', () => {

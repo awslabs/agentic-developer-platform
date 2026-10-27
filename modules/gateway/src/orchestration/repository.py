@@ -15,7 +15,8 @@ the transaction, so a decision and the plan version it accepted can land
 atomically.
 """
 
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
+from datetime import datetime
 from typing import Any
 
 from sqlalchemy import Select, and_, case, func, or_, select
@@ -347,10 +348,14 @@ class OrchestrationRepository:
     async def node_display_states(self, *, org_id: str, flow_id: str) -> dict[str, str | None]:
         """The graph uses exactly the same projection as list and wave counts."""
         from .plan_lineage import preserved_execution_pairs
+        from .read_cache import cached_projection
 
-        preserved = await preserved_execution_pairs(self._session, org_id=org_id, flow_ids=[flow_id], resolver=self._lineage_resolver)
-        nodes = node_progress_rows(org_id=org_id, flow_ids=[flow_id], preserved_executions=preserved)
-        return dict((await self._session.execute(select(nodes.c.node_id, nodes.c.display_state))).all())
+        async def load():
+            preserved = await preserved_execution_pairs(self._session, org_id=org_id, flow_ids=[flow_id], resolver=self._lineage_resolver)
+            nodes = node_progress_rows(org_id=org_id, flow_ids=[flow_id], preserved_executions=preserved)
+            return dict((await self._session.execute(select(nodes.c.node_id, nodes.c.display_state))).all())
+
+        return await cached_projection(self._session, org_id=org_id, operation="node-states", parameters=[flow_id], load=load, flow_id=flow_id)
 
     async def _joined_flows(self, *, org_id: str) -> tuple[Select, dict[str, Any]]:
         """`orchestration_flows` LEFT JOINed to current node aggregates, org-filtered.
@@ -869,7 +874,21 @@ class OrchestrationRepository:
         return decision
 
     async def display_decisions(self, *, org_id: str, flow_id: str, node_ids: list[str], dispatch_only: bool = False) -> list[DisplayDecision]:
-        return await current_display_decisions(self._session, org_id=org_id, flow_id=flow_id, node_ids=node_ids, dispatch_only=dispatch_only)
+        from .read_cache import cached_projection
+
+        async def load():
+            rows = await current_display_decisions(self._session, org_id=org_id, flow_id=flow_id, node_ids=node_ids, dispatch_only=dispatch_only)
+            return [{**asdict(row), "created_at": row.created_at.isoformat()} for row in rows]
+
+        values = await cached_projection(
+            self._session,
+            org_id=org_id,
+            operation="display-decisions",
+            parameters=[flow_id, sorted(set(node_ids)), dispatch_only],
+            load=load,
+            flow_id=flow_id,
+        )
+        return [DisplayDecision(**{**row, "created_at": datetime.fromisoformat(row["created_at"])}) for row in values]
 
     async def list_decisions(self, *, org_id: str, flow_id: str) -> list[OrchestrationDecision]:
         stmt = (

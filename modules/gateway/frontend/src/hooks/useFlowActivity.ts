@@ -23,8 +23,15 @@ export function useFlowActivity(flowId: string | undefined, graph: FlowGraph | u
   const state = stored.identity === identity ? stored : { identity, items: {}, failed: {}, retryVersion: 0 };
   const nodes = graph?.activity_included === false && graph.flow_id === flowId && scope
     ? [...new Map(visibleNodes.map((node) => [node.id, node])).values()].sort((first, second) => first.id.localeCompare(second.id)) : [];
+  const unstarted = new Set(nodes.filter((node) =>
+    node.attempts === 0 && !node.run_id && (node.state === 'pending' || node.state === 'ready')
+  ).map(nodeIdentity));
+  const unstartedItem = (node: GraphNode): FlowActivityItem => ({
+    node_id: node.id, attempt: node.attempts, run_id: null, availability: 'not_started', execution_history: null,
+  });
   const batch = nodes.filter((node) => {
     const key = nodeIdentity(node);
+    if (unstarted.has(key)) return false;
     if (state.failed[key] === graphUpdatedAt) return false;
     if (state.failed[key] !== undefined) return true;
     const previous = state.items[key];
@@ -84,11 +91,12 @@ export function useFlowActivity(flowId: string | undefined, graph: FlowGraph | u
   return {
     status: (node: GraphNode) => {
       const key = nodeIdentity(node);
+      if (unstarted.has(key)) return 'not_started' as const;
       if (state.failed[key] !== undefined) return 'unavailable' as const;
       const item = state.items[key]?.item;
       return item ? item.availability : 'loading' as const;
     },
-    item: (node: GraphNode) => state.items[nodeIdentity(node)]?.item,
+    item: (node: GraphNode) => unstarted.has(nodeIdentity(node)) ? unstartedItem(node) : state.items[nodeIdentity(node)]?.item,
     retry: (node: GraphNode) => setStored((current) => {
       const next = current.identity === identity ? current : { identity, items: {}, failed: {}, retryVersion: 0 };
       const failed = { ...next.failed };

@@ -227,6 +227,7 @@ def get_accounting_session_factory() -> async_sessionmaker[AsyncSession]:
 async def get_db() -> AsyncSession:
     """FastAPI dependency that releases failed or cancelled transactions."""
     async with get_session_factory()() as session:
+        session.info["http_request_session"] = True
         try:
             yield session
         except BaseException:

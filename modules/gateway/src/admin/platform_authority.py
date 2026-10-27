@@ -79,13 +79,27 @@ async def apply_platform_admin_authority(context, db=None):
     if context.account_type != "human" or context.auth_source != "jwt" or context.expires_at <= datetime.now(UTC):
         return context.model_copy(update={"is_admin": False})
     try:
+        query = select(PlatformAdminGrant.enabled).where(PlatformAdminGrant.cognito_sub == context.user_id)
         if db is None:
             from src.shared.database import get_session_factory
 
-            async with get_session_factory()() as session:
-                return await apply_platform_admin_authority(context, session)
+            factory = get_session_factory()
+            async with factory() as session:
+                decision = await session.scalar(query)
+            if decision is False:
+                return context.model_copy(update={"is_admin": False})
 
-        query = select(PlatformAdminGrant.enabled).where(PlatformAdminGrant.cognito_sub == context.user_id)
+            # The IdP call can take seconds. Do not occupy a request-pool slot
+            # while waiting for it. A second, fresh transaction fences demotions
+            # committed during that wait; neither authority source is cached.
+            enabled = await asyncio.to_thread(current_cognito_admin, context.user_id, context.cognito_username)
+            async with factory() as session:
+                if await session.scalar(query) is False:
+                    enabled = False
+            return context.model_copy(update={"is_admin": bool(enabled)})
+
+        # A supplied session belongs to the caller and may contain an uncommitted
+        # revocation. Never commit, roll back, or replace that transaction here.
         enabled = await db.scalar(query)
         if enabled is not False:
             enabled = await asyncio.to_thread(current_cognito_admin, context.user_id, context.cognito_username)
