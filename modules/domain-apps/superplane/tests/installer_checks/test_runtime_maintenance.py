@@ -37,6 +37,7 @@ class Server:
         self.reported_digests = {}
         self.qualified_digests = {}
         self.unowned_pods = []
+        self.identity_reads = 0
         self.schema_report = {
             "database": installer.env["database"]["database"],
             "schema": installer.env["database"]["schema"],
@@ -71,7 +72,24 @@ class Server:
 
     def call(self, args, *, data=None, **kwargs):
         if args[0] == "aws":
-            if "put-object" in args:
+            if "get-caller-identity" in args:
+                self.identity_reads += 1
+                selected = self.installer.env["deployment_identity"]
+                role_name = selected["expected_role_arn"].rsplit("/", 1)[1]
+                result = {
+                    "Account": self.installer.env["account_id"],
+                    "Arn": f"arn:aws:sts::{self.installer.env['account_id']}:assumed-role/{role_name}/fixture",
+                    "UserId": selected["expected_role_id"] + ":fixture",
+                }
+            elif "get-role" in args:
+                selected = self.installer.env["deployment_identity"]
+                result = {
+                    "Role": {
+                        "Arn": selected["expected_role_arn"],
+                        "RoleId": selected["expected_role_id"],
+                    }
+                }
+            elif "put-object" in args:
                 assert "--if-none-match" in args and not self.lock
                 self.lock = True
                 result = {"ETag": '"native-lock"'}
@@ -546,18 +564,30 @@ def test_manifest_platform_mapping_is_bound_to_exact_registry_bytes(fault):
         )
 
 
-def test_cli_plan_observe_and_apply_keep_the_saved_plan_and_truthful_receipt_separate(
-    maintenance, monkeypatch, tmp_path
-):
+@pytest.fixture
+def maintenance_cli(maintenance, monkeypatch, tmp_path):
     from installation import runtime_maintenance as command
 
     installer, server, _ = maintenance
     env_path, lock_path = tmp_path / "environment.json", tmp_path / "release.json"
     env_path.write_text(json.dumps(installer.env))
     lock_path.write_text(json.dumps(installer.lock))
-    monkeypatch.setattr(command, "Installer", lambda *args: installer)
+    # Each CLI invocation starts a real fresh Installer, as a new process would.
+    # Keep real identity verification/save behavior to expose receipt ordering.
+    instances = []
+
+    def fresh(env, lock, directory):
+        current = Installer(env, lock, directory, commands=server)
+        current.target = lambda **kwargs: current.verify_deployment_identity()
+        server.installer = current
+        instances.append(current)
+        return current
+
+    monkeypatch.setattr(
+        "installation.runner.render", lambda *args, **kwargs: installer.docs
+    )
+    monkeypatch.setattr(command, "Installer", fresh)
     monkeypatch.setattr(command, "validate", lambda *args, **kwargs: None)
-    installer.target = lambda **kwargs: None
     args = [
         "--environment",
         str(env_path),
@@ -566,7 +596,17 @@ def test_cli_plan_observe_and_apply_keep_the_saved_plan_and_truthful_receipt_sep
         "--output",
         str(tmp_path),
     ]
+    return command, args, server, instances
+
+
+def test_cli_plan_observe_and_apply_keep_the_saved_plan_and_truthful_receipt_separate(
+    maintenance_cli, tmp_path
+):
+    command, args, server, instances = maintenance_cli
     assert command.main([*args, "--plan"]) == 0
+    installer = instances[-1]
+    original_run = installer.run_id
+    original_receipt = installer.receipt_path.read_bytes()
     path = tmp_path / "maintenance-plan.json"
     original = path.read_bytes()
     approved = digest(json.loads(original))
@@ -575,16 +615,66 @@ def test_cli_plan_observe_and_apply_keep_the_saved_plan_and_truthful_receipt_sep
     assert path.read_bytes() == original
     assert command.main([*args, "--apply", "--approved-plan-sha256", "0" * 64]) == 2
     assert not server.patches
+    assert installer.receipt_path.read_bytes() == original_receipt
     assert command.main([*args, "--observe", "--approved-plan-sha256", approved]) == 0
+    installer = instances[-1]
+    assert installer.run_id == original_run
     assert installer.receipt["status"] == "planned" and not server.lock
     assert command.main([*args, "--apply", "--approved-plan-sha256", approved]) == 0
     assert len(server.patches) == 4 and path.read_bytes() == original
     receipt = json.loads(installer.receipt_path.read_text())
+    assert len({id(i) for i in instances}) == len(instances)
+    assert receipt["run_id"] == original_run
+    assert receipt["deployment_identity_verification"]["assumed_role_arn"].endswith(
+        "/fixture"
+    )
     assert (
         receipt["status"] == "runtime-maintenance-complete"
         and receipt["completed"] == []
     )
     assert not receipt.get("remote_lock") and not receipt.get("lock_attempt")
+
+
+@pytest.mark.parametrize("mode", ["apply", "observe", "recover-lock"])
+@pytest.mark.parametrize(
+    "field",
+    ["installation_id", "environment", "release_lock", "runtime_maintenance", "run_id"],
+)
+def test_cli_refuses_foreign_receipt_without_overwriting_it_or_reading_live_state(
+    maintenance_cli, tmp_path, mode, field
+):
+    command, args, server, _ = maintenance_cli
+    assert command.main([*args, "--plan"]) == 0
+    path = tmp_path / "receipt.json"
+    previous = json.loads(path.read_text())
+    previous[field] = {} if isinstance(previous[field], dict) else "another-owner"
+    path.write_text(json.dumps(previous))
+    original = path.read_bytes()
+    reads = server.identity_reads
+    approved = digest(json.loads((tmp_path / "maintenance-plan.json").read_text()))
+    assert command.main([*args, "--" + mode, "--approved-plan-sha256", approved]) == 2
+    assert path.read_bytes() == original
+    assert server.identity_reads == reads
+    assert not server.patches and not server.lock
+
+
+def test_fresh_cli_observation_preserves_retained_lock_and_pending_write_journal(
+    maintenance_cli, tmp_path
+):
+    command, args, server, _ = maintenance_cli
+    assert command.main([*args, "--plan"]) == 0
+    approved = digest(json.loads((tmp_path / "maintenance-plan.json").read_text()))
+    server.lose_reply = True
+    assert command.main([*args, "--apply", "--approved-plan-sha256", approved]) == 2
+    path = tmp_path / "receipt.json"
+    previous = json.loads(path.read_text())
+    assert previous["remote_lock"] and server.lock and len(server.patches) == 1
+    assert command.main([*args, "--observe", "--approved-plan-sha256", approved]) == 0
+    assert command.main([*args, "--apply", "--approved-plan-sha256", approved]) == 2
+    current = json.loads(path.read_text())
+    for key in ("run_id", "remote_lock", "runtime_maintenance"):
+        assert current[key] == previous[key]
+    assert server.lock and len(server.patches) == 1
 
 
 def test_rollout_waits_for_owned_terminating_pod_without_reapplying(
