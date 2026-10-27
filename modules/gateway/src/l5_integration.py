@@ -30,6 +30,7 @@ from l5_services.models.receipt import RunReceipt
 from l5_services.models.run import Run
 from l5_services.models.setup import SetupWork
 from l5_services.profile_handoff import link_configuration
+from l5_services.queue_transport import sqs_publisher
 from l5_services.run_access import RunStore
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -946,12 +947,18 @@ async def publish_l5_work(envelope, delay):
 
 
 def backend(
+    service_id: str,
     db: AsyncSession = Depends(get_db),
     actor: TokenContext = Depends(get_current_user),
     x_l5_delegation_id: str | None = Header(None, alias="X-L5-Delegation-ID"),
 ):
-    publish = publish_l5_work if os.environ.get("L5_DEVOPS_WORK_QUEUE_URL") else None
-    return GatewayConfigurationBackend(db, actor, delegation_id=x_l5_delegation_id, publish=publish)
+    publish = None
+    if service_id == "security":
+        queue_url = os.environ.get("L5_WORK_QUEUE_URL")
+        publish = sqs_publisher(queue_url) if queue_url else None
+    elif service_id == "devops" and os.environ.get("L5_DEVOPS_WORK_QUEUE_URL"):
+        publish = publish_l5_work
+    return GatewayConfigurationBackend(db, actor, publish=publish, delegation_id=x_l5_delegation_id)
 
 
 def load_incident_secret():

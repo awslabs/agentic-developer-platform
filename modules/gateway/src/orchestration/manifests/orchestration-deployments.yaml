@@ -122,6 +122,13 @@ path_rules:
   - { pattern: "modules/user-services/dev-box/*", component: dev-box }
   - { pattern: ".github/workflows/dev-box-ci.yml", component: dev-box }
   - { pattern: ".github/workflows/dev-box-deploy.yml", component: dev-box }
+  # Worker lifecycle is protected and manual; target authority is never inferred from paths.
+  - { pattern: "modules/L5-services/tests/*", component: ignore }
+  - { pattern: "modules/L5-services/*.md", component: ignore }
+  - { pattern: "modules/L5-services/*", component: l5-security }
+  - { pattern: ".github/workflows/l5-services-worker-lifecycle.yml", component: l5-security }
+  - { pattern: ".github/workflows/l5-services-release.yml", component: l5-security }
+  - { pattern: ".github/workflows/l5-services-ci.yml", component: ignore }
   # Insights
   - { pattern: "modules/insights/*", component: insights }
   - { pattern: ".github/workflows/insights-deploy.yml", component: insights }
@@ -549,6 +556,29 @@ entries:
           - dev-platform
     artifact_revision: 0fe14cc01be22a3fbe72f00086bc25e4ed72da8c
     verification_adapter: door-identity-verification
+    rollback_adapter: ~
+    docs_only: false
+
+  # No reviewed private target or gateway runtime verifier is installed.
+  - entry_id: l5-security-target-pending
+    status: unresolved
+    unresolved_reason: >-
+      The delivery owner must select a verified private target, reviewed IAM
+      boundary and scoped grants, pin the lifecycle definition and release,
+      and qualify a runtime verifier before operations can dispatch this workflow.
+    connection_id: ~
+    component_selectors:
+      - l5-security
+    resource_kind: ~
+    resource_id: ~
+    workflow:
+      path: .github/workflows/l5-services-worker-lifecycle.yml
+      definition_revision: ~
+      allowed_inputs:
+        operation: [status]
+        environment: [dev]
+    artifact_revision: ~
+    verification_adapter: ~
     rollback_adapter: ~
     docs_only: false
 

@@ -159,6 +159,9 @@ def test_gateway_wheel_stage(tmp_path):
                    check=True, cwd=tmp_path)
     wheel, = staging.glob("adp_l5_services-*.whl")
     assert (staging / "wheel.sha256").read_text().split()[0] == hashlib.sha256(wheel.read_bytes()).hexdigest()
+    release = staging.parent / ".l5-release"
+    assert (release / wheel.name).read_bytes() == wheel.read_bytes()
+    assert (release / f"{wheel.name}.sha256").read_bytes() == (staging / "wheel.sha256").read_bytes()
     dockerfile = (ROOT / "modules/gateway/Dockerfile").read_text()
     publisher = (ROOT / "platform/scripts/publish-shared-image.sh").read_text()
     assert "COPY l5-wheel/ /opt/l5-wheel/" in dockerfile

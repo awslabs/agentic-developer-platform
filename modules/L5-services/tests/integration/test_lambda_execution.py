@@ -1781,3 +1781,58 @@ async def test_expired_poll_lease_does_not_spend_an_attempt(work_db):
     assert await record_poll_attempt(work_db, replacement, now=NOW + timedelta(seconds=61))
     async with work_db() as readback:
         assert (await readback.get(Run, ("tenant-one", "run-one"))).monitoring["poll_attempts"] == 1
+
+
+async def test_minute_repair_recovers_lost_send_without_early_poll_or_repeat_effect(work_db):
+    import asyncio
+    from types import SimpleNamespace
+
+    from l5_services.workers.recovery import lambda_handler as repair_handler
+
+    async with work_db() as session:
+        work = await session.get(Work, ("tenant-one", "work-one"))
+        work.kind = "poll"
+        work.due_at = NOW + timedelta(minutes=10)
+        run = await session.get(Run, ("tenant-one", "run-one"))
+        run.state = "running"
+        await session.commit()
+
+    sent = []
+    failures = 1
+
+    async def publish(envelope, delay):
+        nonlocal failures
+        if failures:
+            failures -= 1
+            raise ConnectionError("send failed after repair started")
+        sent.append((envelope, delay))
+
+    clock = {"now": NOW}
+    service = SimpleNamespace(sessions=work_db, publish=publish, clock=lambda: clock["now"])
+    assert await asyncio.to_thread(repair_handler, {}, None, service=service) == {"enqueued": 0}
+    async with work_db() as session:
+        owed = await session.get(Work, ("tenant-one", "work-one"))
+        assert owed.completed_at is None and owed.last_error == "publication_failed"
+    clock["now"] += timedelta(minutes=1)
+    assert await asyncio.to_thread(repair_handler, {}, None, service=service) == {"enqueued": 1}
+    assert sent == [({"schema_version": "1.0", "work_id": "work-one", "generation": 1}, 540)]
+    assert await asyncio.to_thread(repair_handler, {}, None, service=service) == {"enqueued": 0}
+
+    effects = []
+
+    async def poll(claim):
+        effects.append(claim.fence)
+        return {"state": "running", "provider_state": "running"}
+
+    envelope = sent[0][0]
+    assert await execute_once(work_db, envelope, poll, now=clock["now"]) is False
+    assert effects == []
+    clock["now"] += timedelta(minutes=9)
+    assert await execute_once(work_db, envelope, poll, now=clock["now"]) is True
+    assert await execute_once(work_db, envelope, poll, now=clock["now"]) is False
+    assert len(effects) == 1
+    async with work_db() as session:
+        completed = await session.get(Work, ("tenant-one", "work-one"))
+        run = await session.get(Run, ("tenant-one", "run-one"))
+        assert completed.completed_at is not None and completed.last_error is None
+        assert run.state == "running" and run.revision == 2

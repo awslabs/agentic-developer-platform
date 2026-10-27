@@ -1318,6 +1318,23 @@ def test_foundation_release_scope_is_reviewed_and_excludes_other_deployments():
         )
 
 
+def test_security_operations_registration_is_scoped_and_unresolved():
+    manifest = load_packaged_manifest()
+    entry = manifest.entry("l5-security-target-pending")
+    assert entry.status is EntryStatus.UNRESOLVED
+    assert entry.connection_id is None
+    assert entry.resource_id is None
+    assert entry.artifact_revision is None
+    assert entry.verification_adapter is None
+    assert entry.rollback_adapter is None
+    assert entry.workflow.path == ".github/workflows/l5-services-worker-lifecycle.yml"
+    assert entry.workflow.allowed_inputs == {"operation": frozenset({"status"}), "environment": frozenset({"dev"})}
+    assert components_for_paths(("modules/L5-services/infra/iam.tf",)) == ("l5-security",)
+    assert components_for_paths((".github/workflows/l5-services-worker-lifecycle.yml",)) == ("l5-security",)
+    assert components_for_paths(("modules/L5-services/tests/deployment/test_scope_policy.py",)) == ("documentation",)
+    assert components_for_paths((".github/workflows/l5-services-ci.yml",)) == ("documentation",)
+
+
 def test_qualification_components_select_only_their_reviewed_entries():
     manifest = load_packaged_manifest()
     api = (

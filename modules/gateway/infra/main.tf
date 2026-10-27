@@ -77,6 +77,38 @@ locals {
   state_bucket         = "adp-terraform-state-${data.aws_caller_identity.current.account_id}"
   layer_builder_script = "${path.module}/../../../platform/scripts/build-lambda-layers.sh"
 }
+data "aws_security_group" "l5_endpoints" {
+  count  = var.enable_l5_security ? 1 : 0
+  vpc_id = local.vpc_id
+  filter {
+    name   = "tag:Name"
+    values = ["adp-${var.environment}-sg-vpce"]
+  }
+}
+
+module "l5_security" {
+  count                      = var.enable_l5_security ? 1 : 0
+  source                     = "../../L5-services/infra/security"
+  environment                = var.environment
+  vpc_id                     = local.vpc_id
+  private_subnet_ids         = local.private_subnets
+  db_security_group_id       = local.rds_security_group_id
+  endpoint_security_group_id = data.aws_security_group.l5_endpoints[0].id
+  db_port                    = module.rds.db_instance_port
+  permissions_boundary_arn   = var.automation_permissions_boundary_arn
+  worker_artifact_bucket     = var.l5_worker_artifact_bucket
+  worker_artifact_key        = var.l5_worker_artifact_key
+  worker_artifact_version    = var.l5_worker_artifact_version
+  worker_artifact_sha256     = var.l5_worker_artifact_sha256
+  worker_factory             = var.l5_worker_factory
+}
+
+resource "aws_ssm_parameter" "l5_work_queue_url" {
+  count = var.enable_l5_security ? 1 : 0
+  name  = "/adp/${var.environment}/gateway/l5-work-queue-url"
+  type  = "String"
+  value = module.l5_security[0].work_queue_url
+}
 
 # =============================================================================
 # Lambda layer builds (Issue #1038 / #408) — auto-build so NO deploy path fails

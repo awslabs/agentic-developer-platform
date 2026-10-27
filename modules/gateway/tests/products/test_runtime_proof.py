@@ -94,10 +94,12 @@ async def test_process_probe_uses_bounded_read_only_postgres_transaction(monkeyp
     manifest.write_bytes(b"reviewed CLI bytes")
     monkeypatch.setattr(proof, "Path", lambda _: manifest)
     monkeypatch.setattr(proof.ScriptDirectory, "from_config", lambda _: SimpleNamespace(get_heads=lambda: ["head"]))
+    monkeypatch.setattr(proof, "release_identity", lambda: {"l5_wheel_sha256": "a" * 64})
     monkeypatch.setenv("BG_PRODUCT_PROFILE_ENABLED", "true")
     monkeypatch.setenv("BG_PRODUCT_ONBOARDING_ENABLED", "false")
     result = await proof.process_proof()
     assert result["database_heads"] == result["image_heads"] == ["head"]
+    assert result["l5_wheel_sha256"] == "a" * 64
     assert result["cli_manifest_sha256"] == proof.hashlib.sha256(manifest.read_bytes()).hexdigest()
     assert result["product_profile_enabled"] == "true" and result["product_onboarding_enabled"] == "false"
     assert [str(call.args[0]) for call in connection.execute.await_args_list] == [

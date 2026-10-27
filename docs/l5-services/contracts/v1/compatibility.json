@@ -84,7 +84,7 @@
     "id": "migrations",
     "component": "migrations",
     "source": "modules/gateway/alembic/env.py",
-    "evidence": "target_metadata = Base.metadata",
+    "evidence": "target_metadata = [Base.metadata, L5Work.metadata]",
     "target": "modules/L5-services/migrations/",
     "owner": "SA05 / SA15",
     "checkpoint": "Additive tables and explicit Alembic version location; upgrade heads with admissions disabled"

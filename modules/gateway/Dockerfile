@@ -14,6 +14,9 @@ RUN --network=none python -m pip install --no-index --no-deps --no-cache-dir /tm
 COPY pyproject.toml .
 # Install core dependencies
 RUN pip install --no-cache-dir .
+COPY .l5-release/ /tmp/l5-release/
+RUN (cd /tmp/l5-release && sha256sum -c *.whl.sha256) \
+    && pip install --no-cache-dir --no-deps /tmp/l5-release/*.whl
 # Issue #144: Install tracing dependencies (adds ~20MB but only active when OTEL_ENABLED=true)
 RUN pip install --no-cache-dir ".[tracing]" || echo "Tracing dependencies not available, skipping"
 # Issue #4203: the AWS Lambda Runtime Interface Client, so this same image can be
@@ -109,6 +112,7 @@ RUN python -c "from contracts.insights import results; assert results.ResultsRea
 RUN python src/auth/operation_contract.py
 COPY alembic/ alembic/
 COPY alembic.ini .
+COPY .l5-release/ l5-release/
 # Issue #4146: the /setup page's Download button is served by GET /api/cli/{script_name}
 # (src/cli_download/routes.py), which reads bg-cognito-auth.sh off disk. Without this
 # the route 404s in the image while working fine locally.

@@ -72,6 +72,7 @@ def gateway_fixture(environment: str, region: str, account: str, *, everything_o
         "var.enable_redis": True,
         "var.enable_elasticache_iam_auth": True,
         "var.enable_agent_context_sqs": True,
+        "var.enable_l5_security": everything_on,
         "var.agent_context_ingestion_queue_arn": "",
         "var.enable_mantle_passthrough": True,
         # off on dev today; on in the worst case
@@ -89,6 +90,7 @@ def gateway_fixture(environment: str, region: str, account: str, *, everything_o
         "module.frontend_s3.bucket_arn": f"arn:aws:s3:::bedrockgw-{environment}-frontend-{account}",
         "module.s3_chat_logs[0].bucket_arn": f"arn:aws:s3:::bedrockgw-{environment}-chat-logs-{account}",
         "module.redis[0].replication_group_id": f"bedrockgw-{environment}-redis",
+        "module.l5_security[0].work_queue_arn": f"arn:aws:sqs:{region}:{account}:adp-{environment}-l5-work",
         "module.redis[0].redis_iam_user_id": f"bedrockgw-{environment}-gateway-iam-user",
         "aws_dynamodb_table.identity_index.arn": f"arn:aws:dynamodb:{region}:{account}:table/adp-{environment}-identity-index",
         "aws_dynamodb_table.user_identity_index.arn": f"arn:aws:dynamodb:{region}:{account}:table/adp-{environment}-user-identity-index",
@@ -222,6 +224,22 @@ class TestConsolidatedManagedPolicies:
         ]
         worst = consolidated_documents(*WORST, everything_on=True)
         assert not any(statement["Sid"] == "ProductLegacyEvaluatorRoleIdentity" for document in worst.values() for statement in document["Statement"])
+
+    @pytest.mark.parametrize("enabled", [True, False])
+    def test_l5_grant_is_optional_send_only_on_its_work_queue(self, enabled):
+        fixture = gateway_fixture(*WORST, everything_on=True)
+        fixture["var.enable_l5_security"] = enabled
+        queue = fixture.pop("module.l5_security[0].work_queue_arn")
+        if enabled:
+            fixture["module.l5_security[0].work_queue_arn"] = queue
+        scope = hcl.Scope(fixture, sorted(GATEWAY_INFRA.glob("*.tf")))
+        groups = scope.local("gateway_role_policy_statements")
+        grants = [
+            (group, statement) for group, statements in groups.items() for statement in statements if statement["Sid"] == "L5SecuritySQSPublish"
+        ]
+        assert grants == (
+            [("data", {"Sid": "L5SecuritySQSPublish", "Effect": "Allow", "Action": ["sqs:SendMessage"], "Resource": queue})] if enabled else []
+        )
 
     def test_three_groups_are_declared_with_the_adp_names(self):
         tf = (GATEWAY_INFRA / "gateway-role-policies.tf").read_text()
@@ -467,6 +485,7 @@ class TestStatementsSurviveTheMove:
                 }
             elif group == "data":
                 added = {
+                    "L5SecuritySQSPublish",
                     "InsightsResultsRead",
                     "InsightsResultsDecrypt",
                     "OauthAppGithubReplacement",

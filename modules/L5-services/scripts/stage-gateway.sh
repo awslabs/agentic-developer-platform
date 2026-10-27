@@ -10,3 +10,8 @@ mkdir -p "$target"
 rm -f "$target"/adp_l5_services-*.whl "$target/wheel.sha256"
 cp "$staging"/adp_l5_services-*.whl "$staging/wheel.sha256" "$target/"
 (cd "$target" && sha256sum -c wheel.sha256)
+release="$(dirname "$target")/.l5-release"
+mkdir -p "$release"
+rm -f "$release"/*.whl "$release"/*.whl.sha256
+cp "$staging"/adp_l5_services-*.whl "$staging"/adp_l5_services-*.whl.sha256 "$release/"
+(cd "$release" && sha256sum -c *.whl.sha256)
