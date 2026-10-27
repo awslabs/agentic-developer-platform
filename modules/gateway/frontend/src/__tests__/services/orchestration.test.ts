@@ -168,9 +168,15 @@ describe('amendment revision contract', () => {
 describe('listFlows archive visibility', () => {
   it('defaults to live flows and requests archived flows only when opted in', async () => {
     await listFlows();
-    expect(mockGet).toHaveBeenCalledWith('/orchestration/flows');
+    expect(mockGet).toHaveBeenCalledWith('/orchestration/flows', undefined);
 
     await listFlows({ include_archived: true, status: 'archived' });
-    expect(mockGet).toHaveBeenLastCalledWith('/orchestration/flows?status=archived&include_archived=true');
+    expect(mockGet).toHaveBeenLastCalledWith('/orchestration/flows?status=archived&include_archived=true', undefined);
+  });
+
+  it('forwards cancellation for list requests', async () => {
+    const controller = new AbortController();
+    await listFlows({ limit: 25 }, controller.signal);
+    expect(mockGet).toHaveBeenLastCalledWith('/orchestration/flows?limit=25', controller.signal);
   });
 });
