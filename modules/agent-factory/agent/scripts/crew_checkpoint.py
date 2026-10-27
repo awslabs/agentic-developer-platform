@@ -91,7 +91,9 @@ args = ["/opt/adp/crew/current/host/adp/adp-mcp.py"]
 trust_level = "trusted"
 '''
 OWNER_CODEX_METADATA_LIMIT = 1024 * 1024
-OWNER_CODEX_SESSION_META_LIMIT = 16 * 1024
+# Codex writes its full base instructions into the session_meta header: ~22 KB on dev (2026-10-27), which the former
+# 16 KiB bound skipped silently, so no Codex session was indexed. Only the small identity fields are kept from it.
+OWNER_CODEX_SESSION_META_LIMIT = 1024 * 1024
 
 # The owner's own Claude Code sessions (tmux + `claude` over SSH, #9069) live in /home/ec2-user/.claude/projects.
 # Raw transcripts run to hundreds of MiB (tool results, attachments, file snapshots), so the checkpoint stores a

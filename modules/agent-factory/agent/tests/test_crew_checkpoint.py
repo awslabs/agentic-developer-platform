@@ -654,7 +654,9 @@ class CrewCheckpointTest(unittest.TestCase):
         rollout = sessions / f"rollout-2026-10-27T04-01-22-{session}.jsonl"
         records = [
             {"type": "session_meta", "timestamp": "2026-10-27T04:01:22.000Z", "payload": {"id": session, "timestamp": "2026-10-27T04:01:22Z",
-                                                                                             "cwd": "/home/ec2-user", "base_instructions": "private-instructions-fixture"}},
+                                                                                             "cwd": "/home/ec2-user",
+                                                                                             # dev 2026-10-27: Codex's header is ~22 KB because of the base instructions
+                                                                                             "base_instructions": "private-instructions-fixture " + "i" * 24000}},
             {"type": "response_item", "timestamp": "2026-10-27T04:01:23.000Z", "payload": {"type": "message", "role": "developer",
                                                                                               "content": [{"type": "input_text", "text": "private-developer-fixture"}]}},
             {"type": "response_item", "timestamp": "2026-10-27T04:01:24.000Z", "payload": {"type": "message", "role": "user",
