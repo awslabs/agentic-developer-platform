@@ -3,6 +3,7 @@
 from .attempt import WorkerAttempt
 from .binding import Binding
 from .configuration import Configuration, ConfigurationReceipt, ConfigurationVersion
+from .devops_knowledge import DevopsKnowledgePublication
 from .devops_space import DevopsSpaceIntent
 from .event import EventReceipt
 from .evidence import AssessmentResult, ProviderObservation
@@ -15,4 +16,4 @@ from .setup import BindingOperation, SetupIntent, SetupWork
 from .triage import Triage
 from .work import Work
 
-__all__ = ("AdmissionPreparation", "AssessmentResult", "ProviderObservation", "Binding", "BindingOperation", "Configuration", "ConfigurationReceipt", "ConfigurationVersion", "DevopsSpaceIntent", "EventReceipt", "Finding", "ResultDetail", "Run", "RunReceipt", "SetupIntent", "SetupWork", "Triage", "Work", "WorkerAttempt")
+__all__ = ("AdmissionPreparation", "AssessmentResult", "ProviderObservation", "Binding", "BindingOperation", "Configuration", "ConfigurationReceipt", "ConfigurationVersion", "DevopsSpaceIntent", "DevopsKnowledgePublication", "EventReceipt", "Finding", "ResultDetail", "Run", "RunReceipt", "SetupIntent", "SetupWork", "Triage", "Work", "WorkerAttempt")

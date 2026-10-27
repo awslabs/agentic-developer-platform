@@ -3,6 +3,7 @@
 import asyncio
 import json
 from dataclasses import replace
+from datetime import UTC, datetime
 from decimal import Decimal
 from unittest.mock import AsyncMock, patch
 
@@ -95,11 +96,16 @@ async def test_one_use_permit_covers_exact_cap_and_preserves_armed_exposure(mete
     admission, engine = admission_for(metering_db, journal, max_open_per_scope=1)
     try:
         attempt = await prepare(admission, context(), "one-use")
-        permit = await arm(admission, attempt)
-        assert (permit.tenant_id, permit.request_id, permit.revision, permit.producer_epoch) == ("tenant-1", "one-use", 3, 1)
-        permit.consume(submitted=BODY, model=MODEL, destination=DESTINATION, pricing_revision=attempt.quote.pricing_revision)
-        with pytest.raises(MeteringAdmissionError, match="already consumed"):
+        with (
+            patch("src.budget.metering_admission.datetime", wraps=datetime) as wall_clock,
+            patch("src.budget.metering_admission.monotonic", return_value=asyncio.get_running_loop().time()),
+        ):
+            wall_clock.now.return_value = datetime.now(UTC)
+            permit = await arm(admission, attempt)
+            assert (permit.tenant_id, permit.request_id, permit.revision, permit.producer_epoch) == ("tenant-1", "one-use", 3, 1)
             permit.consume(submitted=BODY, model=MODEL, destination=DESTINATION, pricing_revision=attempt.quote.pricing_revision)
+            with pytest.raises(MeteringAdmissionError, match="already consumed"):
+                permit.consume(submitted=BODY, model=MODEL, destination=DESTINATION, pricing_revision=attempt.quote.pricing_revision)
         with pytest.raises(MeteringAdmissionError, match="admission cannot be armed"):
             await arm(admission, attempt)
         with psycopg2.connect(metering_db) as connection, connection.cursor() as cursor:

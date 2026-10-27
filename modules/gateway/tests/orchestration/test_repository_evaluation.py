@@ -493,11 +493,19 @@ async def test_external_pr_evidence_never_takes_the_foreign_issue_lane(repositor
 
 async def test_slow_evaluations_share_one_small_budget_after_worker_admission(repository_evaluation, monkeypatch):
     import asyncio
-    import time
 
     from src.orchestration import dispatch_pass
+    from src.orchestration import repository_evaluation as evaluation_module
 
     ctx = repository_evaluation
+    timeouts = []
+
+    def observed_timeout(seconds):
+        timeout = asyncio.timeout(seconds)
+        timeouts.append((seconds, timeout))
+        return timeout
+
+    monkeypatch.setattr(evaluation_module, "asyncio", SimpleNamespace(timeout=observed_timeout))
     monkeypatch.setattr("src.orchestration.repository_evaluation.OBSERVATION_TIMEOUT_SECONDS", 0.02)
     monkeypatch.setattr("src.orchestration.repository_evaluation.RepositoryEvidenceProvider", lambda: ctx.provider)
     monkeypatch.setattr("src.orchestration.report_dispatch.recover_pending_reports", AsyncMock())
@@ -563,9 +571,11 @@ async def test_slow_evaluations_share_one_small_budget_after_worker_admission(re
         document["execution_policy"]["evaluation_acceptance"][graph_address(second, flow_slug="cycle")] = "machine"
         plan.plan_document = document
         await db.commit()
-        started = time.monotonic()
         report = await dispatch_pass.run_dispatch_pass(db, dispatch_pass.DispatchPassConfig(queue_url="queue", repo=ctx.binding.repo))
-        assert time.monotonic() - started < 0.5
+        assert len(timeouts) == 1
+        seconds, timeout = timeouts[0]
+        assert 0 <= seconds <= 0.02
+        assert timeout.expired()
         assert admitted == [story.id] and report.dispatched == 1 and report.errors == 0
         assert ctx.provider.token.await_count == 1
         ctx.provider.observe.assert_not_awaited()

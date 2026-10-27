@@ -1,0 +1,597 @@
+{
+  "version": 2,
+  "issue": 8872,
+  "updated_at": "2026-10-27T13:29:34.586Z",
+  "node_address": "l5-devops-8865/epic-8865/w02-setup-access/da07-build",
+  "flow_id": "06fb767a-31dc-4546-abf0-e5b632930fe7",
+  "plan": [
+    {
+      "id": "publish",
+      "title": "Publish only authorized project knowledge as scoped native assets",
+      "status": "blocked",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-t2",
+        "AC-01-t3"
+      ],
+      "completed": 4,
+      "total": 5
+    },
+    {
+      "id": "refresh",
+      "title": "Refresh changed knowledge without duplication or collateral changes",
+      "status": "blocked",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3"
+      ],
+      "completed": 3,
+      "total": 4
+    },
+    {
+      "id": "recover",
+      "title": "Recover interrupted publication and stop distributing revoked sources",
+      "status": "blocked",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3"
+      ],
+      "completed": 3,
+      "total": 4
+    },
+    {
+      "id": "scenarios",
+      "title": "Prove the publication, refresh and recovery journeys end to end",
+      "status": "done",
+      "taskIds": [
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "SCN-03-c1",
+        "SCN-03-t1"
+      ],
+      "completed": 6,
+      "total": 6
+    },
+    {
+      "id": "ci-timing",
+      "title": "Make required timing-sensitive checks reliable without changing runtime limits",
+      "status": "done",
+      "taskIds": [
+        "CI-t-permit-clock",
+        "CI-t-provider-budget"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "merge-compatibility",
+      "title": "Keep both features compatible with the combined database history",
+      "status": "done",
+      "taskIds": [
+        "MERGE-c1",
+        "MERGE-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Resolve exact entitled Product knowledge and map selected sources into versioned assets",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/devops/knowledge.py"
+      ],
+      "note": "Existing implementation preserved; publication fixtures passed on the resolved merge.",
+      "planStep": {
+        "id": "publish",
+        "title": "Publish only authorized project knowledge as scoped native assets"
+      },
+      "started_at": "2026-10-27T13:29:34.586Z",
+      "finished_at": "2026-10-27T13:29:34.586Z",
+      "run_id": "b2b82505-3b94-5d9e-8c43-70c6e65dc73d",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation preserved; publication fixtures passed on the resolved merge."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Connect knowledge selection to the Product client and native asset adapter",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/adapters/devops/assets.py"
+      ],
+      "note": "Existing snapshot and native-readback wiring preserved.",
+      "planStep": {
+        "id": "publish",
+        "title": "Publish only authorized project knowledge as scoped native assets"
+      },
+      "started_at": "2026-10-27T13:29:34.586Z",
+      "finished_at": "2026-10-27T13:29:34.586Z",
+      "run_id": "b2b82505-3b94-5d9e-8c43-70c6e65dc73d",
+      "attempt": 1,
+      "checkpoint_note": "Existing snapshot and native-readback wiring preserved."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run isolated integration fixture for selected source publication and native readback",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_knowledge.py"
+      ],
+      "note": "Selected publication and independent fixture readback passed on the resolved merge.",
+      "planStep": {
+        "id": "publish",
+        "title": "Publish only authorized project knowledge as scoped native assets"
+      },
+      "started_at": "2026-10-27T13:29:34.586Z",
+      "finished_at": "2026-10-27T13:29:34.586Z",
+      "run_id": "b2b82505-3b94-5d9e-8c43-70c6e65dc73d",
+      "attempt": 1,
+      "checkpoint_note": "Selected publication and independent fixture readback passed on the resolved merge."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Reject restricted or foreign-project sources in the integration fixture",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_knowledge.py"
+      ],
+      "note": "Existing source-rejection fixtures passed on the resolved merge.",
+      "planStep": {
+        "id": "publish",
+        "title": "Publish only authorized project knowledge as scoped native assets"
+      },
+      "started_at": "2026-10-27T13:29:34.586Z",
+      "finished_at": "2026-10-27T13:29:34.586Z",
+      "run_id": "b2b82505-3b94-5d9e-8c43-70c6e65dc73d",
+      "attempt": 1,
+      "checkpoint_note": "Existing source-rejection fixtures passed on the resolved merge."
+    },
+    {
+      "id": "AC-01-t3",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Verify entitled publication by independent live provider readback",
+      "status": "blocked",
+      "covers": [
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "DA19 owns authorized live readback, activation and grounded-use evidence after release; not run.",
+      "planStep": {
+        "id": "publish",
+        "title": "Publish only authorized project knowledge as scoped native assets"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "DA19 owns authorized live readback, activation and grounded-use evidence after release; not run."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Refresh changed owned assets while reusing unchanged ones and protecting learned content",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/adapters/devops/assets.py"
+      ],
+      "note": "Existing source-identity and scoped-update implementation preserved.",
+      "planStep": {
+        "id": "refresh",
+        "title": "Refresh changed knowledge without duplication or collateral changes"
+      },
+      "started_at": "2026-10-27T13:29:34.586Z",
+      "finished_at": "2026-10-27T13:29:34.586Z",
+      "run_id": "b2b82505-3b94-5d9e-8c43-70c6e65dc73d",
+      "attempt": 1,
+      "checkpoint_note": "Existing source-identity and scoped-update implementation preserved."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run isolated integration fixture for revised source and unchanged native assets",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_knowledge.py"
+      ],
+      "note": "Revised-source and unchanged-sibling fixtures passed on the resolved merge.",
+      "planStep": {
+        "id": "refresh",
+        "title": "Refresh changed knowledge without duplication or collateral changes"
+      },
+      "started_at": "2026-10-27T13:29:34.586Z",
+      "finished_at": "2026-10-27T13:29:34.586Z",
+      "run_id": "b2b82505-3b94-5d9e-8c43-70c6e65dc73d",
+      "attempt": 1,
+      "checkpoint_note": "Revised-source and unchanged-sibling fixtures passed on the resolved merge."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Check repeated refresh does not duplicate writes or alter learned skills",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_knowledge.py"
+      ],
+      "note": "Repeated refresh, learned-asset preservation and ownership fixtures passed on the resolved merge.",
+      "planStep": {
+        "id": "refresh",
+        "title": "Refresh changed knowledge without duplication or collateral changes"
+      },
+      "started_at": "2026-10-27T13:29:34.586Z",
+      "finished_at": "2026-10-27T13:29:34.586Z",
+      "run_id": "b2b82505-3b94-5d9e-8c43-70c6e65dc73d",
+      "attempt": 1,
+      "checkpoint_note": "Repeated refresh, learned-asset preservation and ownership fixtures passed on the resolved merge."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Verify refreshed source marker and preserved learned assets in live readback",
+      "status": "blocked",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "DA19 owns authorized live native readback and grounded-use evidence after release; not run.",
+      "planStep": {
+        "id": "refresh",
+        "title": "Refresh changed knowledge without duplication or collateral changes"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "DA19 owns authorized live native readback and grounded-use evidence after release; not run."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Reconcile uncertain provider writes and revoke stale knowledge with visible cleanup failure",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/devops/knowledge_sync.py",
+        "modules/L5-services/src/l5_services/models/devops_knowledge.py",
+        "modules/L5-services/src/l5_services/migrations/versions/l5_devops_knowledge_publication.py",
+        "modules/L5-services/src/l5_services/adapters/devops/assets.py"
+      ],
+      "note": "Existing reconciliation and cleanup-retry implementation preserved; provider cleanup remains unproven live.",
+      "planStep": {
+        "id": "recover",
+        "title": "Recover interrupted publication and stop distributing revoked sources"
+      },
+      "started_at": "2026-10-27T13:29:34.586Z",
+      "finished_at": "2026-10-27T13:29:34.586Z",
+      "run_id": "b2b82505-3b94-5d9e-8c43-70c6e65dc73d",
+      "attempt": 1,
+      "checkpoint_note": "Existing reconciliation and cleanup-retry implementation preserved; provider cleanup remains unproven live."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run restart integration fixture for publication failure after provider write",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_knowledge.py"
+      ],
+      "note": "Restart and duplicate-prevention fixtures passed on the resolved merge.",
+      "planStep": {
+        "id": "recover",
+        "title": "Recover interrupted publication and stop distributing revoked sources"
+      },
+      "started_at": "2026-10-27T13:29:34.586Z",
+      "finished_at": "2026-10-27T13:29:34.586Z",
+      "run_id": "b2b82505-3b94-5d9e-8c43-70c6e65dc73d",
+      "attempt": 1,
+      "checkpoint_note": "Restart and duplicate-prevention fixtures passed on the resolved merge."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Verify revocation excludes source access and failed cleanup stays visible",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_knowledge.py"
+      ],
+      "note": "Offline revocation and cleanup-failure/retry fixtures passed on the resolved merge.",
+      "planStep": {
+        "id": "recover",
+        "title": "Recover interrupted publication and stop distributing revoked sources"
+      },
+      "started_at": "2026-10-27T13:29:34.586Z",
+      "finished_at": "2026-10-27T13:29:34.586Z",
+      "run_id": "b2b82505-3b94-5d9e-8c43-70c6e65dc73d",
+      "attempt": 1,
+      "checkpoint_note": "Offline revocation and cleanup-failure/retry fixtures passed on the resolved merge."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Verify recovery and revocation with independent live provider readback",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "DA19 must verify native-session exclusion and provider cleanup after authorized release; not run.",
+      "planStep": {
+        "id": "recover",
+        "title": "Recover interrupted publication and stop distributing revoked sources"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "DA19 must verify native-session exclusion and provider cleanup after authorized release; not run."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Wire isolated publication scenario through the knowledge entry point",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/devops/knowledge.py"
+      ],
+      "note": "Existing scoped publication entry point preserved.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the publication, refresh and recovery journeys end to end"
+      },
+      "started_at": "2026-10-27T13:29:34.586Z",
+      "finished_at": "2026-10-27T13:29:34.586Z",
+      "run_id": "b2b82505-3b94-5d9e-8c43-70c6e65dc73d",
+      "attempt": 1,
+      "checkpoint_note": "Existing scoped publication entry point preserved."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run automatic integration scenario test_knowledge_publish with independent fixture oracle",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_knowledge.py"
+      ],
+      "note": "Offline publication scenario passed on the resolved merge.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the publication, refresh and recovery journeys end to end"
+      },
+      "started_at": "2026-10-27T13:29:34.586Z",
+      "finished_at": "2026-10-27T13:29:34.586Z",
+      "run_id": "b2b82505-3b94-5d9e-8c43-70c6e65dc73d",
+      "attempt": 1,
+      "checkpoint_note": "Offline publication scenario passed on the resolved merge."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Wire source revision refresh through the same entry point",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/devops/knowledge.py"
+      ],
+      "note": "Existing current-source revision checks preserved.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the publication, refresh and recovery journeys end to end"
+      },
+      "started_at": "2026-10-27T13:29:34.586Z",
+      "finished_at": "2026-10-27T13:29:34.586Z",
+      "run_id": "b2b82505-3b94-5d9e-8c43-70c6e65dc73d",
+      "attempt": 1,
+      "checkpoint_note": "Existing current-source revision checks preserved."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run automatic integration scenario test_knowledge_refresh with changed-source fixture",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_knowledge.py"
+      ],
+      "note": "Offline refresh scenario passed on the resolved merge.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the publication, refresh and recovery journeys end to end"
+      },
+      "started_at": "2026-10-27T13:29:34.586Z",
+      "finished_at": "2026-10-27T13:29:34.586Z",
+      "run_id": "b2b82505-3b94-5d9e-8c43-70c6e65dc73d",
+      "attempt": 1,
+      "checkpoint_note": "Offline refresh scenario passed on the resolved merge."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Wire restart and revoked-source checks through the same entry point",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/devops/knowledge.py"
+      ],
+      "note": "Existing restart and revoked-source wiring preserved.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the publication, refresh and recovery journeys end to end"
+      },
+      "started_at": "2026-10-27T13:29:34.586Z",
+      "finished_at": "2026-10-27T13:29:34.586Z",
+      "run_id": "b2b82505-3b94-5d9e-8c43-70c6e65dc73d",
+      "attempt": 1,
+      "checkpoint_note": "Existing restart and revoked-source wiring preserved."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run automatic integration scenario test_knowledge_recovery with fault fixture",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_knowledge.py"
+      ],
+      "note": "Offline recovery scenario passed on the resolved merge.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the publication, refresh and recovery journeys end to end"
+      },
+      "started_at": "2026-10-27T13:29:34.586Z",
+      "finished_at": "2026-10-27T13:29:34.586Z",
+      "run_id": "b2b82505-3b94-5d9e-8c43-70c6e65dc73d",
+      "attempt": 1,
+      "checkpoint_note": "Offline recovery scenario passed on the resolved merge."
+    },
+    {
+      "id": "CI-t-permit-clock",
+      "kind": "test",
+      "criterion": "required-checks",
+      "title": "Make single-use permit accounting checks independent of runner latency",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/budget/test_metering_dispatch_permit.py"
+      ],
+      "note": "Repair in 0ae3990 preserved exactly. Earlier injected-delay regression and 58-test verification retained; not rerun during this migration-conflict repair.",
+      "planStep": {
+        "id": "ci-timing",
+        "title": "Make required timing-sensitive checks reliable without changing runtime limits"
+      },
+      "started_at": "2026-10-27T13:29:34.586Z",
+      "finished_at": "2026-10-27T13:29:34.586Z",
+      "run_id": "b2b82505-3b94-5d9e-8c43-70c6e65dc73d",
+      "attempt": 1,
+      "checkpoint_note": "Repair in 0ae3990 preserved exactly. Earlier injected-delay regression and 58-test verification retained; not rerun during this migration-conflict repair."
+    },
+    {
+      "id": "CI-t-provider-budget",
+      "kind": "test",
+      "criterion": "required-checks",
+      "title": "Verify the provider timeout without timing unrelated database work",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/orchestration/test_repository_evaluation.py"
+      ],
+      "note": "Repair in 0ae3990 preserved exactly. Earlier injected-delay regression and affected-suite verification retained; not rerun during this migration-conflict repair.",
+      "planStep": {
+        "id": "ci-timing",
+        "title": "Make required timing-sensitive checks reliable without changing runtime limits"
+      },
+      "started_at": "2026-10-27T13:29:34.586Z",
+      "finished_at": "2026-10-27T13:29:34.586Z",
+      "run_id": "b2b82505-3b94-5d9e-8c43-70c6e65dc73d",
+      "attempt": 1,
+      "checkpoint_note": "Repair in 0ae3990 preserved exactly. Earlier injected-delay regression and affected-suite verification retained; not rerun during this migration-conflict repair."
+    },
+    {
+      "id": "MERGE-c1",
+      "kind": "code",
+      "criterion": "merge-compatibility",
+      "title": "Preserve both model sets and join their existing migration histories",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/models/__init__.py",
+        "modules/L5-services/src/l5_services/migrations/versions/l5_results_knowledge_merge.py"
+      ],
+      "note": "Resolved the model-export conflict and joined both existing migration heads through a no-op revision. Existing migrations remain unchanged; Git reports no unresolved conflicts.",
+      "planStep": {
+        "id": "merge-compatibility",
+        "title": "Keep both features compatible with the combined database history"
+      },
+      "started_at": "2026-10-27T13:29:34.586Z",
+      "finished_at": "2026-10-27T13:29:34.586Z",
+      "run_id": "b2b82505-3b94-5d9e-8c43-70c6e65dc73d",
+      "attempt": 1,
+      "checkpoint_note": "Resolved the model-export conflict and joined both existing migration heads through a no-op revision. Existing migrations remain unchanged; Git reports no unresolved conflicts."
+    },
+    {
+      "id": "MERGE-t1",
+      "kind": "test",
+      "criterion": "merge-compatibility",
+      "title": "Verify upgrades from both previous heads and preserve both feature journeys",
+      "status": "done",
+      "covers": [
+        "MERGE-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/test_execution_migrations.py"
+      ],
+      "note": "Combined both branches’ migration coverage and added both previous heads to SQLite/PostgreSQL round trips. All 48 focused tests and the full offline L5 suite—333 tests and 153 subtests—passed. Contract validation and diff checks passed.",
+      "planStep": {
+        "id": "merge-compatibility",
+        "title": "Keep both features compatible with the combined database history"
+      },
+      "started_at": "2026-10-27T13:29:34.586Z",
+      "finished_at": "2026-10-27T13:29:34.586Z",
+      "run_id": "b2b82505-3b94-5d9e-8c43-70c6e65dc73d",
+      "attempt": 1,
+      "checkpoint_note": "Combined both branches’ migration coverage and added both previous heads to SQLite/PostgreSQL round trips. All 48 focused tests and the full offline L5 suite—333 tests and 153 subtests—passed. Contract validation and diff checks passed."
+    }
+  ]
+}
