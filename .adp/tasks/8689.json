@@ -1,0 +1,449 @@
+{
+  "version": 2,
+  "issue": 8689,
+  "updated_at": "2026-10-27T21:37:29.529Z",
+  "node_address": "l5-security-8682/epic-8682/w03-assessments-clients/sa07-build",
+  "flow_id": "53b84f8a-1d18-4432-a195-dbd1f148bc1a",
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Assess the authorized document and return attributed threat evidence",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "SCN-01-c1",
+        "SCN-01-t1"
+      ],
+      "completed": 5,
+      "total": 5
+    },
+    {
+      "id": "P2",
+      "title": "Preserve history when events repeat or documents change",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2",
+        "SCN-02-c1",
+        "SCN-02-t1"
+      ],
+      "completed": 5,
+      "total": 5
+    },
+    {
+      "id": "P3",
+      "title": "Fail safely and retain recovery information",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3",
+        "AC-03-t4",
+        "SCN-03-c1",
+        "SCN-03-t1"
+      ],
+      "completed": 7,
+      "total": 7
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Submit pinned architecture document to persistent native model and collect attributed threats",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/adapters/security/threat_model.py"
+      ],
+      "note": "Existing completion status preserved; focused threat-model tests pass on the prepared merge.",
+      "planStep": {
+        "id": "P1",
+        "title": "Assess the authorized document and return attributed threat evidence"
+      },
+      "commits": [
+        "b489424"
+      ],
+      "started_at": "2026-10-27T20:59:31.826Z",
+      "finished_at": "2026-10-27T21:22:29.481Z",
+      "run_id": "orch:0aecbcf0-9d35-5196-8d3a-f3b76071c63d",
+      "attempt": 1,
+      "checkpoint_note": "Existing completion status preserved; focused threat-model tests pass on the prepared merge."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Connect snapshot reads and assessment results to the production worker boundary",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/workers/execution.py",
+        "modules/L5-services/tests/integration/test_threat_model.py"
+      ],
+      "note": "Worker integration tests pass; deployed factory wiring remains SA15's responsibility.",
+      "planStep": {
+        "id": "P1",
+        "title": "Assess the authorized document and return attributed threat evidence"
+      },
+      "started_at": "2026-10-27T21:22:29.481Z",
+      "finished_at": "2026-10-27T21:22:29.481Z",
+      "run_id": "orch:0aecbcf0-9d35-5196-8d3a-f3b76071c63d",
+      "attempt": 1,
+      "checkpoint_note": "Worker integration tests pass; deployed factory wiring remains SA15's responsibility."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run fixed-clock source-attributed integration fixture with independent native readback",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_threat_model.py"
+      ],
+      "note": "Passed in the 7-test focused suite.",
+      "planStep": {
+        "id": "P1",
+        "title": "Assess the authorized document and return attributed threat evidence"
+      },
+      "commits": [
+        "5bc6129"
+      ],
+      "started_at": "2026-10-27T21:22:29.481Z",
+      "finished_at": "2026-10-27T21:22:29.481Z",
+      "run_id": "orch:0aecbcf0-9d35-5196-8d3a-f3b76071c63d",
+      "attempt": 1,
+      "checkpoint_note": "Passed in the 7-test focused suite."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Wire the isolated two-Product assessment fixture through the entry point",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/tests/integration/test_threat_model.py"
+      ],
+      "note": "Existing fixture retained; parametrized worker tests pass.",
+      "planStep": {
+        "id": "P1",
+        "title": "Assess the authorized document and return attributed threat evidence"
+      },
+      "started_at": "2026-10-27T21:22:29.481Z",
+      "finished_at": "2026-10-27T21:22:29.481Z",
+      "run_id": "orch:0aecbcf0-9d35-5196-8d3a-f3b76071c63d",
+      "attempt": 1,
+      "checkpoint_note": "Existing fixture retained; parametrized worker tests pass."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Assert native job and source evidence independently in integration fixture",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_threat_model.py"
+      ],
+      "note": "Passed in the focused suite using modeled native readback and SQL assertions.",
+      "planStep": {
+        "id": "P1",
+        "title": "Assess the authorized document and return attributed threat evidence"
+      },
+      "started_at": "2026-10-27T21:22:29.481Z",
+      "finished_at": "2026-10-27T21:22:29.481Z",
+      "run_id": "orch:0aecbcf0-9d35-5196-8d3a-f3b76071c63d",
+      "attempt": 1,
+      "checkpoint_note": "Passed in the focused suite using modeled native readback and SQL assertions."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Keep original job and model history across duplicate and new-revision requests",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/adapters/security/threat_model.py"
+      ],
+      "note": "Existing implementation retained; revision and replay tests pass.",
+      "planStep": {
+        "id": "P2",
+        "title": "Preserve history when events repeat or documents change"
+      },
+      "started_at": "2026-10-27T21:22:29.481Z",
+      "finished_at": "2026-10-27T21:22:29.481Z",
+      "run_id": "orch:0aecbcf0-9d35-5196-8d3a-f3b76071c63d",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation retained; revision and replay tests pass."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run fixed-clock revision-and-replay integration fixture with independent history readback",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_threat_model.py"
+      ],
+      "note": "Passed in the focused suite.",
+      "planStep": {
+        "id": "P2",
+        "title": "Preserve history when events repeat or documents change"
+      },
+      "started_at": "2026-10-27T21:22:29.481Z",
+      "finished_at": "2026-10-27T21:22:29.481Z",
+      "run_id": "orch:0aecbcf0-9d35-5196-8d3a-f3b76071c63d",
+      "attempt": 1,
+      "checkpoint_note": "Passed in the focused suite."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Assert duplicate event cannot submit another paid job",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_threat_model.py"
+      ],
+      "note": "Modeled provider start-count and worker replay assertions pass.",
+      "planStep": {
+        "id": "P2",
+        "title": "Preserve history when events repeat or documents change"
+      },
+      "started_at": "2026-10-27T21:22:29.481Z",
+      "finished_at": "2026-10-27T21:22:29.481Z",
+      "run_id": "orch:0aecbcf0-9d35-5196-8d3a-f3b76071c63d",
+      "attempt": 1,
+      "checkpoint_note": "Modeled provider start-count and worker replay assertions pass."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Wire changed-revision and repeated-event fixture through persistent run storage",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/tests/integration/test_threat_model.py"
+      ],
+      "note": "Existing fixture retained; worker SQL tests pass.",
+      "planStep": {
+        "id": "P2",
+        "title": "Preserve history when events repeat or documents change"
+      },
+      "started_at": "2026-10-27T21:22:29.481Z",
+      "finished_at": "2026-10-27T21:22:29.481Z",
+      "run_id": "orch:0aecbcf0-9d35-5196-8d3a-f3b76071c63d",
+      "attempt": 1,
+      "checkpoint_note": "Existing fixture retained; worker SQL tests pass."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Assert original and revised runs retain their distinct source and evidence",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_threat_model.py"
+      ],
+      "note": "Distinct source-revision and historical artifact assertions pass.",
+      "planStep": {
+        "id": "P2",
+        "title": "Preserve history when events repeat or documents change"
+      },
+      "started_at": "2026-10-27T21:22:29.481Z",
+      "finished_at": "2026-10-27T21:22:29.481Z",
+      "run_id": "orch:0aecbcf0-9d35-5196-8d3a-f3b76071c63d",
+      "attempt": 1,
+      "checkpoint_note": "Distinct source-revision and historical artifact assertions pass."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Reject unauthorized sources and foreign or incomplete native evidence without losing job identity",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/adapters/security/threat_model.py"
+      ],
+      "note": "Existing implementation retained; negative-path and recovery tests pass.",
+      "planStep": {
+        "id": "P3",
+        "title": "Fail safely and retain recovery information"
+      },
+      "commits": [
+        "ac51a4b"
+      ],
+      "started_at": "2026-10-27T21:22:29.481Z",
+      "finished_at": "2026-10-27T21:22:29.481Z",
+      "run_id": "orch:0aecbcf0-9d35-5196-8d3a-f3b76071c63d",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation retained; negative-path and recovery tests pass."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run fixed-clock invalid-and-partial-evidence integration fixture",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_threat_model.py"
+      ],
+      "note": "Passed in the focused suite.",
+      "planStep": {
+        "id": "P3",
+        "title": "Fail safely and retain recovery information"
+      },
+      "started_at": "2026-10-27T21:22:29.481Z",
+      "finished_at": "2026-10-27T21:22:29.481Z",
+      "run_id": "orch:0aecbcf0-9d35-5196-8d3a-f3b76071c63d",
+      "attempt": 1,
+      "checkpoint_note": "Passed in the focused suite."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Assert expired revoked and mismatched receipts cannot upload document bytes",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_threat_model.py"
+      ],
+      "note": "Receipt rejection and worker access-denial assertions pass.",
+      "planStep": {
+        "id": "P3",
+        "title": "Fail safely and retain recovery information"
+      },
+      "started_at": "2026-10-27T21:22:29.481Z",
+      "finished_at": "2026-10-27T21:22:29.481Z",
+      "run_id": "orch:0aecbcf0-9d35-5196-8d3a-f3b76071c63d",
+      "attempt": 1,
+      "checkpoint_note": "Receipt rejection and worker access-denial assertions pass."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Assert wrong-job details and partial pagination cannot claim complete results",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_threat_model.py"
+      ],
+      "note": "Foreign-evidence and partial-pagination assertions pass.",
+      "planStep": {
+        "id": "P3",
+        "title": "Fail safely and retain recovery information"
+      },
+      "commits": [
+        "2c8e97b"
+      ],
+      "started_at": "2026-10-27T21:22:29.481Z",
+      "finished_at": "2026-10-27T21:22:29.481Z",
+      "run_id": "orch:0aecbcf0-9d35-5196-8d3a-f3b76071c63d",
+      "attempt": 1,
+      "checkpoint_note": "Foreign-evidence and partial-pagination assertions pass."
+    },
+    {
+      "id": "AC-03-t4",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Assert transient result failure retains native job ID for recovery",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_threat_model.py"
+      ],
+      "note": "SQL native-job retention and lease-retry completion assertions pass.",
+      "planStep": {
+        "id": "P3",
+        "title": "Fail safely and retain recovery information"
+      },
+      "started_at": "2026-10-27T21:22:29.481Z",
+      "finished_at": "2026-10-27T21:22:29.481Z",
+      "run_id": "orch:0aecbcf0-9d35-5196-8d3a-f3b76071c63d",
+      "attempt": 1,
+      "checkpoint_note": "SQL native-job retention and lease-retry completion assertions pass."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Wire fault-injected provider and document readback through production adapter path",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/tests/integration/test_threat_model.py"
+      ],
+      "note": "Existing fault-injection fixture retained and passing.",
+      "planStep": {
+        "id": "P3",
+        "title": "Fail safely and retain recovery information"
+      },
+      "started_at": "2026-10-27T21:22:29.481Z",
+      "finished_at": "2026-10-27T21:22:29.481Z",
+      "run_id": "orch:0aecbcf0-9d35-5196-8d3a-f3b76071c63d",
+      "attempt": 1,
+      "checkpoint_note": "Existing fault-injection fixture retained and passing."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Assert missing access foreign details and incomplete pages in integration fixture",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_threat_model.py"
+      ],
+      "note": "Negative-path, native failure diagnostics, and timestamp assertions pass.",
+      "planStep": {
+        "id": "P3",
+        "title": "Fail safely and retain recovery information"
+      },
+      "commits": [
+        "1e4d298"
+      ],
+      "started_at": "2026-10-27T21:22:29.481Z",
+      "finished_at": "2026-10-27T21:22:29.481Z",
+      "run_id": "orch:0aecbcf0-9d35-5196-8d3a-f3b76071c63d",
+      "attempt": 1,
+      "checkpoint_note": "Negative-path, native failure diagnostics, and timestamp assertions pass."
+    }
+  ]
+}
