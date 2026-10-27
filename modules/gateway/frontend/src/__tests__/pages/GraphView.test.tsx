@@ -389,14 +389,16 @@ it.each(['404', '401', '403', '422', 'timeout'])('AC-03 keeps core visible when 
     nodes: [makeNode({ state: 'running', attempts: 1, run_id: 'current-run' })],
   }));
   mockGetFlowActivity.mockRejectedValue(new Error(failure));
-  const { client } = renderGraph();
+  const { rerenderGraph } = renderGraph();
   expect(await screen.findByTestId('activity-unavailable-id-story-a')).toBeVisible();
   expect(screen.getByRole('heading', { name: 'Delivery loop' })).toBeVisible();
   expect(screen.getByRole('button', { name: 'Retry activity' })).toBeEnabled();
   expect(screen.getByTestId('node-story-a')).not.toHaveAttribute('data-display-state', 'complete');
-  await act(async () => { await client.invalidateQueries({ queryKey: ['orchestration', 'flow-graph'] }); });
+  // Renders of the same graph revision must not loop on failed activity.
+  // A fresh graph revision may retry once (covered below and at hook level).
+  rerenderGraph();
   expect(mockGetFlowActivity).toHaveBeenCalledTimes(1);
-  expect(mockGetFlowGraph).toHaveBeenCalledTimes(2);
+  expect(mockGetFlowGraph).toHaveBeenCalledTimes(1);
 });
 
 it('AC-03 retries one unavailable activity item only after an explicit click', async () => {
@@ -420,30 +422,32 @@ it('AC-03 retries one unavailable activity item only after an explicit click', a
 });
 
 it.each([null, false, { flow_id: 'flow-1', items: null }, { flow_id: 'flow-1', items: [{ node_id: 'other-node' }] }])(
-  'AC-03 treats malformed activity %j as local unavailability with bounded retry', async (response) => {
+  'AC-03 treats malformed activity %j as local unavailability with manual and graph-refresh retry', async (response) => {
     mockGetFlowGraph.mockResolvedValue(makeGraph({ activity_included: false, nodes: [makeNode({ state: 'running', attempts: 1, run_id: 'current-run' })] }));
     mockGetFlowActivity.mockResolvedValue(response);
-    const { client } = renderGraph();
+    const { client, rerenderGraph } = renderGraph();
     expect(await screen.findByTestId('activity-unavailable-id-story-a')).toBeVisible();
     expect(screen.getByRole('heading', { name: 'Delivery loop' })).toBeVisible();
     expect(screen.queryByTestId('activity-loading-id-story-a')).not.toBeInTheDocument();
     expect(screen.getByTestId('node-story-a')).not.toHaveAttribute('data-display-state', 'complete');
     expect(mockGetFlowGraph).toHaveBeenCalledTimes(1);
     expect(mockGetFlowActivity).toHaveBeenCalledTimes(1);
-    await act(async () => { await client.invalidateQueries({ queryKey: ['orchestration', 'flow-graph'] }); });
+    rerenderGraph();
     expect(mockGetFlowActivity).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole('button', { name: 'Retry activity' }));
     await waitFor(() => expect(mockGetFlowActivity).toHaveBeenCalledTimes(2));
     expect(await screen.findByTestId('activity-unavailable-id-story-a')).toBeVisible();
-    await act(async () => { await client.invalidateQueries({ queryKey: ['orchestration', 'flow-graph'] }); });
+    rerenderGraph();
     expect(mockGetFlowActivity).toHaveBeenCalledTimes(2);
     mockGetFlowActivity.mockResolvedValue({ flow_id: 'flow-1', items: [{
       node_id: 'id-story-a', attempt: 1, run_id: 'current-run', availability: 'available',
       execution_history: { run_id: 'current-run', history_complete: false, runs: [], activity: null },
     }] });
-    fireEvent.click(screen.getByRole('button', { name: 'Retry activity' }));
+    await act(async () => { await client.invalidateQueries({ queryKey: ['orchestration', 'flow-graph'] }); });
+    await waitFor(() => expect(mockGetFlowActivity).toHaveBeenCalledTimes(3));
     await waitFor(() => expect(screen.queryByTestId('activity-unavailable-id-story-a')).not.toBeInTheDocument());
     expect(mockGetFlowActivity).toHaveBeenCalledTimes(3);
+    expect(mockGetFlowGraph).toHaveBeenCalledTimes(2);
     expect(screen.getByRole('heading', { name: 'Delivery loop' })).toBeVisible();
   },
 );
