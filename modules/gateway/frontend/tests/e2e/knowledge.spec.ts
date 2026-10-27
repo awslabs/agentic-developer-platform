@@ -237,7 +237,7 @@ test.describe('Knowledge page', () => {
     await expect(page.getByText('API Reference')).toBeVisible();
 
     // Status badges
-    await expect(page.getByText('indexed')).toBeVisible();
+    await expect(page.getByText('indexed', { exact: true })).toBeVisible();
     await expect(page.getByText('failed')).toBeVisible();
 
     await expect(page.getByText('Project Context')).toHaveCount(0);
@@ -320,17 +320,24 @@ test.describe('Knowledge page', () => {
     await expect(page.getByRole('dialog')).toBeHidden();
   });
 
-  test('searches by name or source', async ({ page }) => {
+  test('searches indexed contents and opens its cited source', async ({ page }) => {
     await injectAuth(page);
     await mockAssetsApi(page);
     await page.goto(`${BASE_URL}/knowledge`);
     await expect(page.getByText('2 items')).toBeVisible();
-    const search = page.waitForRequest(request => {
-      const url = new URL(request.url());
-      return url.pathname.endsWith('/agent-context/assets') && url.searchParams.get('search') === 'API';
-    });
-    await page.getByRole('searchbox', { name: 'Search by name or source' }).fill('API');
-    expect(new URL((await search).url()).searchParams.get('page')).toBe('1');
+    await page.route('**/api/agent-context/assets/search', route => route.fulfill({ json: {
+      query: 'How are releases deployed?',
+      items: [{ asset: { ...sampleAssets[1], status: 'indexed' }, excerpt: 'Changes are released gradually through canary deployments.', heading: 'Release process' }],
+    } }));
+    const request = page.waitForRequest(request => request.url().endsWith('/agent-context/assets/search'));
+    await page.getByRole('searchbox', { name: 'Search knowledge' }).fill('How are releases deployed?');
+    await page.getByRole('button', { name: 'Search', exact: true }).click();
+    const submitted = await request;
+    expect(new URL(submitted.url()).pathname).toBe('/api/agent-context/assets/search');
+    expect(submitted.postDataJSON()).toEqual({ scope: 'personal', query: 'How are releases deployed?', limit: 20 });
+    await expect(page.getByText('Changes are released gradually through canary deployments.')).toBeVisible();
+    await page.getByRole('button', { name: /API Reference.*canary deployments/s }).click();
+    await expect(page.getByRole('heading', { name: 'API Reference' })).toBeVisible();
   });
 
   test('opens personal knowledge without sharing or category tabs', async ({ page }) => {
@@ -375,7 +382,7 @@ test.describe('Knowledge page', () => {
     await expect(page.getByText('20 items')).toBeVisible();
     const assets = page.getByRole('region', { name: 'Information', exact: true });
     expect((await assets.boundingBox())!.height).toBeLessThan(800);
-    const scrollsInsideCard = await assets.getByRole('button').first().evaluate((button) => {
+    const scrollsInsideCard = await assets.getByRole('button', { name: /^service-0 / }).evaluate((button) => {
       const list = button.parentElement!;
       return list.scrollHeight > list.clientHeight && getComputedStyle(list).overflowY === 'auto';
     });

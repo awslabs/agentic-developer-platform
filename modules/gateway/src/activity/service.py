@@ -240,6 +240,45 @@ class ActivityService:
                 raise ValueError("tool activity changed") from None
             raise
 
+    def record_tool_accounting(self, *, receipt_id, tenant_id, user_id, tool, status, decision=None):
+        """Attach trusted usage settlement; uncertain calls keep their original bound.
+
+        This is an internal writer, never a client-provided outcome. The normal
+        SQL usage transaction must commit before a caller reports settlement.
+        """
+        if status not in {"pending", "settled", "not_started"}:
+            raise ValueError("invalid accounting status")
+        items = self._table.query(KeyConditionExpression=Key("event_id").eq(f"tool#{receipt_id}"), ConsistentRead=True, Limit=2).get("Items", [])
+        identity = {"receipt_id": receipt_id, "tenant_id": tenant_id, "user_id": user_id, "tool_name": tool, "channel": "tool"}
+        if len(items) != 1 or any(items[0].get(key) != value for key, value in identity.items()):
+            raise ValueError("tool activity not found")
+        item = items[0]
+        if item.get("accounting_status") in {"settled", "not_started"}:
+            return
+        updates = {"accounting_status": status, "observed_usage_status": "unknown", "reservation_status": "estimated_hold"}
+        if status != "pending":
+            if not isinstance(decision, dict) or decision.get("request_id") != receipt_id or decision.get("org_id") != tenant_id:
+                raise ValueError("tool settlement identity mismatch")
+            amount = Decimal(decision["ledger_cost_usd"])
+            if not amount.is_finite() or amount < 0 or (status == "not_started" and amount != 0):
+                raise ValueError("invalid tool settlement")
+            updates.update(
+                settled_cost_usd=amount,
+                observed_usage_status="provider_reported" if status == "settled" else "not_started",
+                reservation_status="settled_overlap" if status == "settled" else "released",
+                pricing_decision=decision,
+            )
+        condition = Attr("accounting_status").eq(item["accounting_status"])
+        for key, value in identity.items():
+            condition &= Attr(key).eq(value)
+        self._table.update_item(
+            Key={"event_id": item["event_id"], "arrived_at": item["arrived_at"]},
+            UpdateExpression="SET " + ", ".join(f"#{key} = :{key}" for key in updates),
+            ExpressionAttributeNames={f"#{key}": key for key in updates},
+            ExpressionAttributeValues={f":{key}": value for key, value in updates.items()},
+            ConditionExpression=condition,
+        )
+
     def export_tool_calls(self, *, tenant_id: str, since: date, until: date, format: str) -> bytes:
         if until < since:
             raise ValueError("end date precedes start date")

@@ -11,7 +11,7 @@ import { useAuth } from '@/hooks/useAuth';
 import { AddAssetDialog } from '@/components/knowledge/AddAssetDialog';
 import { AssetStatusChips } from '@/components/knowledge/AssetStatusChips';
 import { AssetTypeIcon } from '@/components/knowledge/AssetTypeIcon';
-import { listAssets, getAssetDetail, deleteAsset, reindexAsset } from '@/services/knowledge';
+import { listAssets, searchKnowledge, getAssetDetail, deleteAsset, reindexAsset } from '@/services/knowledge';
 import { useToast } from '@/contexts/ToastContext';
 import type { KnowledgeAsset } from '@/types';
 
@@ -66,17 +66,15 @@ function KnowledgeContent({ productId }: { productId?: string }) {
   const [hasMore, setHasMore] = useState(false);
   const [search, setSearch] = useState('');
   const [query, setQuery] = useState('');
+  const [excerpts, setExcerpts] = useState<Record<string, { excerpt: string; heading: string }>>({});
   const [listError, setListError] = useState('');
+  const [canRetry, setCanRetry] = useState(true);
   const request = useRef(0);
   const active = useRef(true);
   useEffect(() => {
     active.current = true;
     return () => { active.current = false; request.current += 1; };
   }, []);
-  useEffect(() => {
-    const timer = setTimeout(() => setQuery(search.trim()), 250);
-    return () => clearTimeout(timer);
-  }, [search]);
 
   // Selected asset for detail
   const [selectedAssetId, setSelectedAssetId] = useState<string | null>(null);
@@ -98,17 +96,32 @@ function KnowledgeContent({ productId }: { productId?: string }) {
     setIsLoading(true);
     setListError('');
     try {
-      const response = await listAssets({ scope, productId, search: query || undefined, page: nextPage, pageSize: 20 });
+      if (query) {
+        const response = await searchKnowledge({ scope, productId, query });
+        if (!active.current || attempt !== request.current) return;
+        setAssets(response.items.map(item => item.asset));
+        setExcerpts(Object.fromEntries(response.items.map(item => [item.asset.id, { excerpt: item.excerpt, heading: item.heading }])));
+        setTotal(response.items.length);
+        setHasMore(false);
+        setPage(1);
+        return;
+      }
+      const response = await listAssets({ scope, productId, search: undefined, page: nextPage, pageSize: 20 });
       if (!active.current || attempt !== request.current) return;
       setAssets((previous) => nextPage === 1 ? response.items : [...previous, ...response.items.filter(item => !previous.some(existing => existing.id === item.id))]);
+      setExcerpts({});
       setPage(nextPage);
       setTotal(response.total);
       setHasMore(response.hasMore);
     } catch (err: unknown) {
       if (!active.current || attempt !== request.current) return;
-      const message = err instanceof Error ? err.message : 'Could not load information.';
+      const detail = (err as { detail?: unknown })?.detail;
+      setCanRetry(!(typeof detail === 'object' && detail !== null && 'code' in detail && detail.code === 'knowledge_scope_limit'));
+      const detailMessage = typeof detail === 'object' && detail !== null && 'message' in detail ? detail.message : undefined;
+      const message = err instanceof Error ? err.message : typeof detail === 'string' ? detail : typeof detailMessage === 'string' ? detailMessage : query ? 'Content search is unavailable. Please try again.' : 'Could not load information.';
       setListError(message);
       setAssets([]);
+      setExcerpts({});
       setTotal(0);
       setHasMore(false);
       setSelectedAssetId(null);
@@ -228,30 +241,45 @@ function KnowledgeContent({ productId }: { productId?: string }) {
       <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
         <section aria-label="Information" className={`min-w-0 ${selectedAssetId ? 'hidden xl:block' : ''}`}>
           <Card padding="none" className="overflow-hidden">
-            <div className="px-6 pt-6 pb-4">
-              <Input id="knowledge-search" type="search" label="Search by name or source" value={search}
+            <form role="search" className="space-y-3 px-6 pt-6 pb-4" onSubmit={(event) => {
+              event.preventDefault();
+              const nextQuery = search.trim();
+              setSelectedAssetId(null);
+              if (nextQuery === query) void loadAssets();
+              else setQuery(nextQuery);
+            }}>
+              <Input id="knowledge-search" type="search" label="Search knowledge" value={search}
+                placeholder="Ask a question or enter a phrase" maxLength={4096}
                 onChange={(event) => {
                   setSearch(event.target.value);
                   setSelectedAssetId(null);
+                  if (!event.target.value.trim()) setQuery('');
                 }} />
-            </div>
+              <div className="flex items-center gap-3">
+                <Button type="submit" size="sm" disabled={!search.trim()}>Search</Button>
+                {query && <Button type="button" variant="ghost" size="sm" onClick={() => {
+                  setSearch(''); setQuery(''); setSelectedAssetId(null);
+                }}>Clear search</Button>}
+              </div>
+              <p className="text-xs text-gray-500 dark:text-gray-400">Search inside indexed information.</p>
+            </form>
 
             {/* Asset list */}
-            <div className="max-h-[36rem] overflow-y-auto">
+            <div className="max-h-[32rem] overflow-y-auto">
               {isLoading && (
-                <div className="flex justify-center py-8">
+                <div role="status" aria-label={query ? 'Searching knowledge' : 'Loading information'} className="flex justify-center py-8">
                   <div className="animate-spin rounded-full h-6 w-6 border-b-2 border-primary-600" />
                 </div>
               )}
 
               {listError && <div className="space-y-3 px-6 py-6">
                 <p role="alert" className="text-sm text-red-700 dark:text-red-300">{listError}</p>
-                <Button variant="secondary" onClick={() => void loadAssets()}>Try again</Button>
+                {canRetry && <Button variant="secondary" onClick={() => void loadAssets()}>Try again</Button>}
               </div>}
               {!isLoading && !listError && assets.length === 0 && (
                 <div className="text-center py-8 px-4">
                   <p className="text-sm text-gray-500 dark:text-gray-400">
-                    {query ? 'No information matches your search.' : 'No information yet. Add a link to get started.'}
+                    {query ? 'No matches in indexed information. Try different words.' : 'No information yet. Add a link to get started.'}
                   </p>
                 </div>
               )}
@@ -288,6 +316,10 @@ function KnowledgeContent({ productId }: { productId?: string }) {
                     <div className="ml-7 mt-0.5 text-xs text-gray-500 dark:text-gray-400 truncate">
                       {asset.sourceRef}
                     </div>
+                    {query && excerpts[asset.id] && <div className="ml-7 mt-2 space-y-1 text-sm text-gray-600 dark:text-gray-300">
+                      {excerpts[asset.id].heading && <p className="font-medium">{excerpts[asset.id].heading}</p>}
+                      <p className="line-clamp-4 whitespace-pre-wrap break-words">{excerpts[asset.id].excerpt}</p>
+                    </div>}
                   </button>
                 ))}
 
@@ -304,7 +336,7 @@ function KnowledgeContent({ productId }: { productId?: string }) {
             {/* List footer */}
             {!isLoading && total > 0 && (
               <div className="px-6 py-3 text-sm text-gray-500 dark:text-gray-400 border-t border-gray-200 dark:border-gray-700">
-                {total} item{total !== 1 ? 's' : ''}
+                {query ? 'Top matches: ' : ''}{total} item{total !== 1 ? 's' : ''}
               </div>
             )}
           </Card>

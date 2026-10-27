@@ -111,10 +111,10 @@ async def bounded_body(request: Request) -> bytes:
     return b"".join(chunks)
 
 
-def door_config(runtime: AgentRuntime) -> str:
+def door_config(runtime: AgentRuntime | None = None) -> str:
     import os
 
-    env = os.environ if runtime.env is None else runtime.env
+    env = os.environ if runtime is None or runtime.env is None else runtime.env
     base = env.get("ADP_DOOR_SERVICE_URL", "").rstrip("/")
     parsed = urlsplit(base)
     if (

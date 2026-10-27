@@ -97,7 +97,7 @@ def knowledge_read_permitted(tool, arguments):
     }.intersection(arguments):
         return False
     if tool == "knowledge___search":
-        return arguments.get("scope", "code") == "code"
+        return arguments.get("scope", "code") == "code" and not arguments.get("product_id")
     if tool == "knowledge___browse":
         return arguments.get("action") in {"ls", "tree", "read", "info"}
     if tool == "knowledge___secure":

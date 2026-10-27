@@ -513,7 +513,12 @@ async def _serve(request: Request, packet: dict, runtime):
                                 {
                                     "status": "not_ready",
                                     "code": "knowledge_admission_unavailable",
-                                    "error": "Knowledge operation admission is unavailable.",
+                                    "error": (
+                                        "For content search, use scope='personal' or scope='docs' with product_id. "
+                                        "General document search is not available."
+                                        if operation == "search" and arguments.get("scope") == "docs" and not arguments.get("product_id")
+                                        else "Knowledge operation admission is unavailable."
+                                    ),
                                 }
                             ),
                         }

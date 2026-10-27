@@ -13,6 +13,7 @@ import Knowledge from '@/pages/Knowledge';
 // Mock the knowledge service
 vi.mock('@/services/knowledge', () => ({
   listAssets: vi.fn(),
+  searchKnowledge: vi.fn(),
   getAssetDetail: vi.fn(),
   deleteAsset: vi.fn(),
   reindexAsset: vi.fn(),
@@ -29,9 +30,10 @@ vi.mock('@/contexts/ToastContext', () => ({
   useToast: () => mockToast,
 }));
 
-import { listAssets, getAssetDetail, deleteAsset, reindexAsset, getAssetStatus } from '@/services/knowledge';
+import { listAssets, searchKnowledge, getAssetDetail, deleteAsset, reindexAsset, getAssetStatus } from '@/services/knowledge';
 
 const mockListAssets = listAssets as ReturnType<typeof vi.fn>;
+const mockSearchKnowledge = vi.mocked(searchKnowledge);
 const mockGetAssetDetail = getAssetDetail as ReturnType<typeof vi.fn>;
 const mockDeleteAsset = deleteAsset as ReturnType<typeof vi.fn>;
 const mockReindexAsset = reindexAsset as ReturnType<typeof vi.fn>;
@@ -101,6 +103,7 @@ describe('Knowledge Page', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockListAssets.mockResolvedValue(mockListResponse);
+    mockSearchKnowledge.mockResolvedValue({ items: [{ asset: mockAsset2, excerpt: 'Deploy changes in stages.', heading: 'Deployment' }], query: 'API' });
     mockGetAssetDetail.mockResolvedValue(mockAsset1);
     mockDeleteAsset.mockResolvedValue(undefined);
     mockReindexAsset.mockResolvedValue({ ...mockAsset1, status: 'registered' });
@@ -296,7 +299,7 @@ describe('Knowledge Page', () => {
     await screen.findByText('API Docs');
     expect(mockListAssets).toHaveBeenCalledWith(expect.objectContaining({ scope: 'personal', productId: undefined }));
     expect(screen.queryByRole('tab')).not.toBeInTheDocument();
-    expect(screen.getByRole('searchbox', { name: 'Search by name or source' })).toBeInTheDocument();
+    expect(screen.getByRole('searchbox', { name: 'Search knowledge' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Bulk Upload' })).not.toBeInTheDocument();
   });
 
@@ -327,8 +330,8 @@ describe('Knowledge Page', () => {
     expect(screen.getByText('acme/my-service')).toBeInTheDocument();
     expect(mockListAssets).toHaveBeenLastCalledWith(expect.objectContaining({ page: 2 }));
     mockListAssets.mockResolvedValue({ ...mockListResponse, items: [mockAsset2], total: 1 });
-    await userEvent.type(screen.getByRole('searchbox'), 'API');
-    await waitFor(() => expect(mockListAssets).toHaveBeenLastCalledWith(expect.objectContaining({ scope: 'product', productId: 'product-123', search: 'API', page: 1 })));
+    await userEvent.type(screen.getByRole('searchbox'), 'API{Enter}');
+    await waitFor(() => expect(mockSearchKnowledge).toHaveBeenLastCalledWith({ scope: 'product', productId: 'product-123', query: 'API' }));
     await waitFor(() => expect(screen.queryByText('acme/my-service')).not.toBeInTheDocument());
   });
 
@@ -336,10 +339,10 @@ describe('Knowledge Page', () => {
     renderKnowledge('product-123');
     await userEvent.click(await screen.findByText('acme/my-service'));
     await screen.findByRole('heading', { name: 'acme/my-service' });
-    await userEvent.type(screen.getByRole('searchbox'), 'API');
+    await userEvent.type(screen.getByRole('searchbox'), 'API{Enter}');
     expect(screen.getByRole('searchbox')).toHaveFocus();
     expect(screen.getByRole('searchbox')).toHaveValue('API');
-    await waitFor(() => expect(mockListAssets).toHaveBeenLastCalledWith(expect.objectContaining({ search: 'API' })));
+    await waitFor(() => expect(mockSearchKnowledge).toHaveBeenLastCalledWith(expect.objectContaining({ query: 'API' })));
   });
 
   it('ignores an old Product list response after changing Products', async () => {
@@ -425,6 +428,65 @@ describe('Knowledge Page', () => {
     await waitFor(() => {
       expect(mockToast.error).toHaveBeenCalledWith('Network error');
     });
+  });
+
+
+  it('searches contents only on submission and opens a cited source', async () => {
+    renderKnowledge();
+    await screen.findByText('API Docs');
+    await userEvent.type(screen.getByRole('searchbox'), 'API');
+    expect(mockSearchKnowledge).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole('button', { name: 'Search', exact: true }));
+    expect(await screen.findByText('Deploy changes in stages.')).toBeInTheDocument();
+    expect(mockSearchKnowledge).toHaveBeenCalledWith({ scope: 'personal', productId: undefined, query: 'API' });
+    await userEvent.click(screen.getByRole('button', { name: /API Docs.*Deploy changes/s }));
+    expect(mockGetAssetDetail).toHaveBeenCalledWith('asset-002');
+  });
+
+  it('clears search to restore browsing', async () => {
+    renderKnowledge('product-123');
+    await screen.findByText('API Docs');
+    await userEvent.type(screen.getByRole('searchbox'), 'API{Enter}');
+    await screen.findByText('Deploy changes in stages.');
+    await userEvent.click(screen.getByRole('button', { name: 'Clear search' }));
+    await screen.findByText('acme/my-service');
+    expect(screen.queryByText('Deploy changes in stages.')).not.toBeInTheDocument();
+    expect(screen.getByRole('searchbox')).toHaveValue('');
+  });
+
+  it('shows search failure and retries instead of reporting no matches', async () => {
+    mockSearchKnowledge.mockRejectedValueOnce({ detail: 'Content search is unavailable. Please try again.', status: 503 });
+    renderKnowledge();
+    await screen.findByText('API Docs');
+    await userEvent.type(screen.getByRole('searchbox'), 'API{Enter}');
+    expect(await screen.findByRole('alert')).toHaveTextContent('Content search is unavailable');
+    expect(screen.queryByText(/No matches/)).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText('Deploy changes in stages.')).toBeInTheDocument();
+  });
+
+  it('explains a collection search limit instead of reporting a transient outage', async () => {
+    mockSearchKnowledge.mockRejectedValueOnce({ detail: { code: 'knowledge_scope_limit', message: 'This collection has too many indexed sources to search at once.' }, status: 422 });
+    renderKnowledge();
+    await screen.findByText('API Docs');
+    await userEvent.type(screen.getByRole('searchbox'), 'API{Enter}');
+    expect(await screen.findByRole('alert')).toHaveTextContent('too many indexed sources');
+    expect(screen.queryByText(/Content search is unavailable/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument();
+  });
+
+  it('discards late content results after switching Products' , async () => {
+    let finish!: (value: Awaited<ReturnType<typeof searchKnowledge>>) => void;
+    mockSearchKnowledge.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const view = render(<Knowledge productId="old-product" />);
+    await screen.findByText('API Docs');
+    await userEvent.type(screen.getByRole('searchbox'), 'API{Enter}');
+    expect(await screen.findByRole('status')).toHaveAttribute('aria-label', 'Searching knowledge');
+    view.rerender(<Knowledge productId="new-product" />);
+    await screen.findByText('API Docs');
+    await act(async () => finish({ items: [{ asset: mockAsset1, excerpt: 'Old product confidential snippet', heading: '' }], query: 'API' }));
+    expect(screen.queryByText('Old product confidential snippet')).not.toBeInTheDocument();
+    expect(screen.getByRole('searchbox')).toHaveValue('');
   });
 
   it('shows Load More when hasMore is true', async () => {

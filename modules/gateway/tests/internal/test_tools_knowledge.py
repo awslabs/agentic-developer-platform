@@ -947,3 +947,18 @@ async def test_human_identity_is_derived_from_real_canonical_rows(tmp_path, monk
             assert failure.value.status_code == 403
     finally:
         await engine.dispose()
+
+
+async def test_unscoped_docs_explains_supported_semantic_scopes(bridge):
+    response = await bridge.client.post(mediator.PATH, json=packet("search", {"query": "setup", "scope": "docs"}), headers=HEADERS)
+    assert response.json()["result"]["isError"] is True
+    assert "scope='personal'" in response.text and "product_id" in response.text
+    assert not bridge.forwards
+
+
+def test_native_code_admission_cannot_be_used_for_product_semantic_search():
+    from src.agentauth.native_test_facade_contract import knowledge_read_permitted
+
+    assert knowledge_read_permitted("knowledge___search", {"query": "source", "scope": "code"})
+    assert not knowledge_read_permitted("knowledge___search", {"query": "source", "product_id": "00000000-0000-0000-0000-000000000001"})
+    assert not knowledge_read_permitted("knowledge___search", {"query": "source", "scope": "personal"})

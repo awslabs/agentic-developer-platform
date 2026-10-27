@@ -5,7 +5,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { listAssets, getAssetDetail, createAsset, deleteAsset, reindexAsset, getAccessibleRepos } from '@/services/knowledge';
+import { listAssets, searchKnowledge, getAssetDetail, createAsset, deleteAsset, reindexAsset, getAccessibleRepos } from '@/services/knowledge';
 
 // Mock the API client
 vi.mock('@/services/api', () => ({
@@ -230,5 +230,28 @@ describe('knowledge service', () => {
       expect(result.repos).toHaveLength(0);
       expect(result.total).toBe(0);
     });
+  });
+});
+
+
+describe('content search', () => {
+  it('sends only collection scope and returns the cited asset and snippet', async () => {
+    mockPost.mockResolvedValue({ query: 'release process', items: [{ asset: { ...mockApiAsset, product_id: 'product-one' }, excerpt: 'Canary releases', heading: 'Release' }] });
+    const result = await searchKnowledge({ scope: 'product', productId: 'product-one', query: 'release process' });
+    expect(mockPost).toHaveBeenCalledWith('/agent-context/assets/search', { scope: 'product', product_id: 'product-one', query: 'release process', limit: 20 });
+    expect(result.items[0]).toMatchObject({ asset: { productId: 'product-one' }, excerpt: 'Canary releases', heading: 'Release' });
+  });
+
+  it.each([
+    { product_id: 'other', owner_sub: null },
+    { product_id: 'product-one', owner_sub: 'other-person' },
+  ])('rejects results with mismatched collection ownership: %j', async (ownership) => {
+    mockPost.mockResolvedValue({ query: 'q', items: [{ asset: { ...mockApiAsset, ...ownership }, excerpt: 'private', heading: '' }] });
+    await expect(searchKnowledge({ scope: 'product', productId: 'product-one', query: 'q' })).rejects.toThrow('Could not confirm search results');
+  });
+
+  it('does not treat an incompatible backend response as no matches', async () => {
+    mockPost.mockResolvedValue({});
+    await expect(searchKnowledge({ scope: 'personal', query: 'q' })).rejects.toThrow('Could not confirm search results');
   });
 });

@@ -279,11 +279,13 @@ def filter_results(
     results: list[SearchHit],
     caller: CallerPrincipal | None,
     acl_store: ACLStore,
+    *,
+    strict: bool = False,
 ) -> list[SearchHit]:
     """Post-query filter. Drops results from repos the caller cannot access.
 
     INVARIANT: if caller is None or unresolved, returns [] (fail-closed).
-    INVARIANT: if acl_store raises, returns [] (fail-closed).
+    INVARIANT: if acl_store raises, returns [] or raises in strict mode; never serves data.
 
     Parameters
     ----------
@@ -332,6 +334,8 @@ def filter_results(
             ]
         except Exception:
             log.warning("Product asset authority unavailable", exc_info=True)
+            if strict:
+                raise
             return []
 
     registered_personal = [h for h in results if h.data.get("visibility") == "personal"]
@@ -360,6 +364,8 @@ def filter_results(
             }
         except Exception:
             log.warning("Personal asset authority unavailable", exc_info=True)
+            if strict:
+                raise
             return []
     if len(registered_personal) == len(results):
         return [h for h in results if id(h) in permitted_personal]
@@ -369,9 +375,11 @@ def filter_results(
         allowed_repos = acl_store.get_allowed_repos(caller)
     except Exception:
         log.warning(
-            "filter_results: ACL store raised an exception, returning empty (fail-closed)",
+            "filter_results: ACL store raised an exception (fail-closed)",
             exc_info=True,
         )
+        if strict:
+            raise
         return []
 
     # Filter: only pass hits whose fully-qualified repo is in the allowed set.

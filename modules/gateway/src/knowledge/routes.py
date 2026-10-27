@@ -25,7 +25,7 @@ import os
 import uuid
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -56,6 +56,7 @@ from src.knowledge.schemas import (
     QuotaDetail,
     QuotaInfo,
 )
+from src.knowledge.search import KnowledgeSearchRequest, KnowledgeSearchResponse, search_knowledge
 from src.knowledge.source_admission import SourceAdmissionError, admit_source
 from src.knowledge.type_registry import is_valid_asset_type, validate_source_ref
 from src.shared.database import get_db
@@ -66,6 +67,7 @@ logger = logging.getLogger("bedrockgateway.knowledge.routes")
 
 _router = APIRouter(prefix="/agent-context/assets", tags=["knowledge-assets"])
 _cli_router = APIRouter(prefix="/agent-context/assets", tags=["knowledge-assets"])
+_search_router = APIRouter(prefix="/agent-context/assets", tags=["knowledge-assets"])
 
 # ---------------------------------------------------------------------------
 # Quota defaults (overridable via env / SSM)
@@ -401,6 +403,20 @@ async def list_assets(
         has_more=(offset + page_size) < total,
         quota=quota,
     )
+
+
+@_search_router.post("/search", response_model=KnowledgeSearchResponse)
+async def search_assets(
+    body: KnowledgeSearchRequest,
+    db: Annotated[AsyncSession, Depends(get_agent_context_db)],
+    gateway_db: Annotated[AsyncSession, Depends(get_db)],
+    current_user: Annotated[Any, Depends(get_current_user)],
+    response: Response,
+    request: Request,
+) -> KnowledgeSearchResponse:
+    """Search indexed content in personal or current Product knowledge."""
+    response.headers["Cache-Control"] = "no-store"
+    return await search_knowledge(body, db, gateway_db, current_user, request)
 
 
 @_router.get("/{asset_id}", response_model=AssetDetailResponse)
@@ -1178,6 +1194,7 @@ _router = APIRouter()
 _router.include_router(_legacy_router)
 _router.include_router(_legacy_router, prefix="/api")
 _router.include_router(_cli_router)
+_router.include_router(_search_router)
 
 if os.environ.get("AGENT_CONTEXT_ENABLED", "").lower() == "true":
     router = _router

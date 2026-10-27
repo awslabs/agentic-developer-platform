@@ -119,13 +119,14 @@ async def test_product_argument_cannot_grant_authority(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_product_search_uses_semantics_and_preserves_acl_provenance(monkeypatch):
+    monkeypatch.setattr(server.config, "semantic_enabled", True)
     acl = Mock(
         get_allowed_product_assets=Mock(return_value={"asset-a": ATTEMPT}),
         get_active_ingestion_attempts=Mock(return_value={ATTEMPT}),
     )
     monkeypatch.setattr(server.state, "acl_store", acl)
     response = Mock()
-    response.json.return_value = {"data": [{"embedding": [0.1]}]}
+    response.json.return_value = {"model": "amazon.titan-embed-text-v2:0", "usage": {"prompt_tokens": 8, "total_tokens": 8, "completion_tokens": 0}, "data": [{"embedding": [0.1]}]}
     monkeypatch.setattr(
         server.state, "semantic_http_client", Mock(post=AsyncMock(return_value=response))
     )
@@ -300,6 +301,7 @@ def test_personal_vector_scope_reads_only_personal_index(vectors):
 
 @pytest.mark.asyncio
 async def test_personal_document_without_repo_uses_current_owner_registration(monkeypatch):
+    monkeypatch.setattr(server.config, "semantic_enabled", True)
     acl = Mock(
         get_allowed_personal_assets=Mock(return_value={"asset-a": ("tenant", ATTEMPT)}),
         get_active_ingestion_attempts=Mock(return_value={ATTEMPT}),
@@ -308,7 +310,7 @@ async def test_personal_document_without_repo_uses_current_owner_registration(mo
     hit = personal_hit()
     hit.repo_name = ""
     response = Mock()
-    response.json.return_value = {"data": [{"embedding": [0.1]}]}
+    response.json.return_value = {"model": "amazon.titan-embed-text-v2:0", "usage": {"prompt_tokens": 8, "total_tokens": 8, "completion_tokens": 0}, "data": [{"embedding": [0.1]}]}
     monkeypatch.setattr(
         server.state, "semantic_http_client", Mock(post=AsyncMock(return_value=response))
     )
@@ -418,6 +420,7 @@ def test_scope_limit_is_explicit_and_empty_product_never_queries_unbounded(vecto
 
 @pytest.mark.asyncio
 async def test_scope_limit_reports_error_before_embedding_or_query(monkeypatch):
+    monkeypatch.setattr(server.config, "semantic_enabled", True)
     from door.acl import KnowledgeScopeLimitError
 
     monkeypatch.setattr(

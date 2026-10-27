@@ -61,7 +61,7 @@ ACL_READINESS_TIMEOUT_SECONDS = 1.5
 TOOLS: list[dict[str, Any]] = [
     {
         "name": "search",
-        "description": "Find relevant code, documentation, and past learnings",
+        "description": "Search code or knowledge content. Use scope=personal for your knowledge, or scope=docs with product_id for Product knowledge. Product access requires current team membership. General docs search is not admitted by agent tools; code (default) is exact repository search",
         "parameters": {
             "query": {"type": "string", "required": True},
             "scope": {"type": "string", "required": False},
@@ -818,6 +818,9 @@ async def _handle_search(
     scope = arguments.get("scope", "code")
     limit = arguments.get("limit", 20)
 
+    if not isinstance(query, str) or len(query) > 4096 or type(limit) is not int or not 1 <= limit <= 100:
+        return {"error": "Search requires a query up to 4096 characters and a limit from 1 to 100.", "code": "invalid_search"}
+    query = query.strip()
     if not query:
         return {"results": [], "total": 0, "query": ""}
 
@@ -840,7 +843,7 @@ async def _handle_search(
         )
         return {"results": results, "total": len(results), "query": query}
 
-    if scope == "docs" and config.semantic_enabled:
+    if scope == "docs":
         # Semantic search via S3 Vectors — scoped per caller (#1774)
         return await _handle_semantic_search(query, limit, caller, project_scope)
 
@@ -941,11 +944,19 @@ async def _handle_semantic_search(
     Requires semantic_enabled=True, s3_vectors_bucket configured, and a resolved caller.
     Uses singleton code_store and async HTTP client initialized at startup.
     """
-    if caller is None or not caller.is_resolved:
-        return {"results": [], "total": 0, "query": query}
+    model = "amazon.titan-embed-text-v2:0"
+    usage = {"version": 1, "model": model, "status": "not_started"}
 
-    if state.semantic_code_store is None or state.semantic_http_client is None:
-        return {"results": [], "total": 0, "query": query}
+    def completed(result):
+        # The signed Gateway-to-Door call is the trusted transport. Provider
+        # usage must survive subsequent vector/ACL failures so they can settle.
+        return {**result, "embedding_usage": usage}
+
+    if caller is None or not caller.is_resolved:
+        return completed({"error": "Knowledge identity is unavailable.", "code": "knowledge_access_denied", "results": [], "total": 0})
+
+    if not config.semantic_enabled or state.semantic_code_store is None or state.semantic_http_client is None:
+        return completed({"error": "Content search is unavailable. Please try again.", "code": "semantic_search_unavailable", "results": [], "total": 0})
 
     try:
         # Resolve live generations before nearest-neighbor selection. Filtering
@@ -953,15 +964,37 @@ async def _handle_semantic_search(
         active_attempt_ids = set()
         if caller.run_bound:
             if state.acl_store is None:
-                return {"results": [], "total": 0, "query": query}
+                return completed(_acl_unavailable_response("search"))
             active_attempt_ids = state.acl_store.get_active_ingestion_attempts(caller)
         # Generate query embedding via LiteLLM (async — does not block event loop)
+        usage = {**usage, "status": "unknown"}
         embed_response = await state.semantic_http_client.post(
             f"{config.litellm_url}/embeddings",
-            json={"input": query, "model": "bedrock/amazon.titan-embed-text-v2:0"},
+            json={
+                "input": query,
+                "model": "bedrock/" + model,
+                # One admitted provider call. Do not silently multiply the
+                # embedding budget on router retries, SDK retries or fallbacks.
+                "num_retries": 0,
+                "max_retries": 0,
+                "fallbacks": [],
+                "context_window_fallbacks": [],
+                "content_policy_fallbacks": [],
+            },
         )
         embed_response.raise_for_status()
-        query_vector = embed_response.json()["data"][0]["embedding"]
+        embedding = embed_response.json()
+        reported = embedding.get("usage", {})
+        tokens = reported.get("prompt_tokens")
+        if (
+            embedding.get("model") not in {model, "bedrock/" + model}
+            or type(tokens) is not int or not 1 <= tokens <= 8192
+            or type(reported.get("total_tokens")) is not int or reported["total_tokens"] != tokens
+            or type(reported.get("completion_tokens", 0)) is not int or reported.get("completion_tokens", 0) != 0
+        ):
+            raise ValueError("Embedding usage is unavailable")
+        usage = {**usage, "status": "measured", "input_tokens": tokens}
+        query_vector = embedding["data"][0]["embedding"]
 
         # Determine caller's org_id from tenant_id (best effort)
         org_id = caller.tenant_id or ""
@@ -1002,14 +1035,14 @@ async def _handle_semantic_search(
                     "content_s3_key": metadata.get("content_s3_key", ""),
                 })
             )
-        filtered = apply_project_filter(_apply_acl(hits, caller), project_scope)
+        filtered = apply_project_filter(_apply_acl(hits, caller, strict=True), project_scope)
         formatted = [hit.data for hit in filtered]
-        return {"results": formatted[:limit], "total": len(formatted), "query": query}
+        return completed({"results": formatted[:limit], "total": len(formatted), "query": query})
     except KnowledgeScopeLimitError as exc:
-        return {"error": str(exc), "code": "knowledge_scope_limit", "results": [], "total": 0}
+        return completed({"error": str(exc), "code": "knowledge_scope_limit", "results": [], "total": 0})
     except Exception:
         log.warning("Semantic search failed", exc_info=True)
-        return {"results": [], "total": 0, "query": query}
+        return completed({"error": "Content search is unavailable. Please try again.", "code": "semantic_search_unavailable", "results": [], "total": 0})
 
 
 def _authorized_structural_request(target: str, caller: CallerPrincipal | None) -> tuple[str, str] | None:
@@ -1374,7 +1407,7 @@ async def _handle_secure(
 # ---------------------------------------------------------------------------
 
 
-def _apply_acl(hits: list[SearchHit], caller: CallerPrincipal | None) -> list[SearchHit]:
+def _apply_acl(hits: list[SearchHit], caller: CallerPrincipal | None, *, strict: bool = False) -> list[SearchHit]:
     """The single authorisation step every Door read passes through.
 
     FAIL-CLOSED on all three of its preconditions (#5658):
@@ -1413,7 +1446,7 @@ def _apply_acl(hits: list[SearchHit], caller: CallerPrincipal | None) -> list[Se
         return []
 
     if caller.product_id:
-        return filter_results(hits, caller, state.acl_store)
+        return filter_results(hits, caller, state.acl_store, strict=strict)
 
     # Split on provenance. Unattributed hits are only served when their storage
     # key is positively identified as shared platform content.
@@ -1439,7 +1472,7 @@ def _apply_acl(hits: list[SearchHit], caller: CallerPrincipal | None) -> list[Se
             reason="no_provenance_not_shared_content",
         )
 
-    filtered_repo = filter_results(repo_hits, caller, state.acl_store)
+    filtered_repo = filter_results(repo_hits, caller, state.acl_store, strict=strict)
     return shared_hits + filtered_repo
 
 

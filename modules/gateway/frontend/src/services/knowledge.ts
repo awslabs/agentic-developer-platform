@@ -81,6 +81,37 @@ export async function listAssets(params?: {
   };
 }
 
+export interface KnowledgeSearchMatch {
+  asset: KnowledgeAsset;
+  excerpt: string;
+  heading: string;
+}
+
+/** Search inside the current personal or Product collection. */
+export async function searchKnowledge(params: {
+  scope: 'personal' | 'product';
+  productId?: string;
+  query: string;
+}): Promise<{ items: KnowledgeSearchMatch[]; query: string }> {
+  const response = await apiClient.post<{
+    items: Array<{ asset: RawAsset; excerpt: string; heading: string }>;
+    query: string;
+  }>('/agent-context/assets/search', {
+    scope: params.scope, product_id: params.productId, query: params.query, limit: 20,
+  });
+  if (!Array.isArray(response?.items) || response.query !== params.query || response.items.some(({ asset }) =>
+    !asset || (params.scope === 'product'
+      ? asset.product_id !== params.productId || asset.owner_sub || asset.project_id
+      : asset.product_id || !asset.owner_sub),
+  )) {
+    throw new Error('Could not confirm search results for this collection. Please try again.');
+  }
+  return {
+    items: response.items.map(({ asset, excerpt, heading }) => ({ asset: transformAsset(asset), excerpt, heading })),
+    query: response.query,
+  };
+}
+
 /** Get asset detail by ID. */
 export async function getAssetDetail(assetId: string): Promise<KnowledgeAsset> {
   const response = await apiClient.get<RawAsset>(`/api/agent-context/assets/${assetId}`);
