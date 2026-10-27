@@ -95,9 +95,12 @@ async def test_raw_dependency_proxy_and_lease_refuse_removed_member(db_session, 
     with pytest.raises(HTTPException) as proxy:
         await middleware.validate_cognito_jwt("Bearer offline")
     assert dependency.value.status_code == proxy.value.status_code == 403
-    # Bootstrap discovery remains available to select a surviving workspace.
+    # A path alone cannot claim the bootstrap exception. Real mounted discovery
+    # and selection handlers are exercised in test_workspace_bootstrap_routes.
     discovery = Request({"type": "http", "method": "GET", "path": "/workspaces", "headers": []})
-    assert (await dependencies.get_current_user(discovery, "Bearer offline")).user_id == "login"
+    with pytest.raises(HTTPException) as unresolved:
+        await dependencies.get_current_user(discovery, "Bearer offline")
+    assert unresolved.value.status_code == 403
 
 
 @pytest.mark.parametrize("credential_path", ["cognito", "legacy"])

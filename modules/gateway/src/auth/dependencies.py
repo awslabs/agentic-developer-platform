@@ -302,8 +302,13 @@ async def get_current_user(
             context = await apply_context(context, tenant_lease)
             # Workspace discovery/exchange must remain usable after removal from
             # the token's previous org. Each selection independently checks DB
-            # membership; product requests cannot use stale Cognito claims.
-            if tenant_lease is None and request.url.path not in {"/workspaces", "/workspaces/context", "/workspaces/select"}:
+            # membership; product requests cannot use stale Cognito claims. Match
+            # the resolved handlers so their canonical and /auth aliases behave
+            # alike behind ASGI mount prefixes, without exempting lookalike URLs.
+            from src.auth.workspaces import list_workspaces, switch_workspace, tenant_context_exchange
+
+            workspace_bootstrap = request.scope.get("endpoint") in {list_workspaces, switch_workspace, tenant_context_exchange}
+            if tenant_lease is None and not workspace_bootstrap:
                 from src.admin.membership_revocation import require_not_revoked_context
 
                 await require_not_revoked_context(context)
