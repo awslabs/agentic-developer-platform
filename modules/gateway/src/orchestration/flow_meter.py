@@ -129,6 +129,18 @@ async def reconcile_flow_meter(session, *, org_id: str, flow_id: str, policy: Ex
             )
             for receipt in receipts:
                 if target.key() in (receipt.reservation_scope_keys or []):
+                    # Repair the related lifetime counters before clearing the
+                    # flow marker that makes this receipt discoverable. Each key
+                    # was captured by the gateway with the original admission.
+                    import re
+
+                    from src.budget.reservations import ReservationTarget
+
+                    for key in receipt.reservation_scope_keys:
+                        match = re.fullmatch(rf"budget:resv:\{{{re.escape(org_id)}\}}:(run|chain):(.+):run:lifetime", key)
+                        if match:
+                            lifetime = ReservationTarget(org_id, match[1], match[2], "run", "lifetime", Decimal(0))
+                            await store.reconcile_receipt(receipt.request_id, receipt.cost_usd, lifetime, lifetime_receipt=True)
                     await store.reconcile_receipt(receipt.request_id, receipt.cost_usd, target)
         # A strict marker that expired with no receipt (the proxy never reached
         # _log_usage: pod rolled mid-stream, worker killed) is settled at its full

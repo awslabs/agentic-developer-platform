@@ -76,6 +76,17 @@ function makeItem(overrides: Partial<InvocationItem> = {}): InvocationItem {
 // ---------------------------------------------------------------------------
 
 describe('InvocationDetail', () => {
+  it('shows recorded spend separately from reservations for a stopped run', () => {
+    const item = makeItem({
+      status: 'budget_stopped', stop_reason: 'run_cap_exceeded', total_cost_usd: 40.95,
+      budget_usage: { counter_total_usd: 71.18, outstanding_reservations_usd: 30.23, observed_at: '2026-10-27T10:00:00Z' },
+    });
+    renderWithClient(<InvocationDetail item={item} isOpen={true} onClose={() => {}} />);
+    expect(screen.getByText(/Recorded spend:.*40.95/)).toBeInTheDocument();
+    expect(screen.getByText(/Outstanding reservations:.*30.23/)).toBeInTheDocument();
+    expect(screen.getByText(/next request’s estimate/)).toBeInTheDocument();
+  });
+
   it('distinguishes tool admission from provider completion and shows its receipt', () => {
     const item = makeItem({
       channel: 'tool', status: 'tool_authorized', topic: null, tool_name: 'websearch___search',

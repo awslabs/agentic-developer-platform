@@ -133,7 +133,9 @@ async def model(client, runtime, monkeypatch):
             "provider_request_id": "fixture-provider-receipt",
         }
     )
-    monkeypatch.setattr(chat_model_execution, "quote_request", AsyncMock(return_value=SimpleNamespace(total_usd=Decimal("0.1"))))
+    monkeypatch.setattr(
+        chat_model_execution, "quote_request", AsyncMock(return_value=SimpleNamespace(total_usd=Decimal("0.1"), maximum_cost_usd=Decimal("0.1")))
+    )
     monkeypatch.setattr(chat_model_execution, "confirm_quote_spendable", AsyncMock(return_value=None))
     service = chat_model_execution.ChatModelExecution(
         runtime[1],

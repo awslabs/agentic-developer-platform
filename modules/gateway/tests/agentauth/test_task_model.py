@@ -55,7 +55,7 @@ def model(runtime, monkeypatch):
     readiness = AsyncMock(
         return_value=(grant["model_binding"], SimpleNamespace(context=context), SimpleNamespace(region="us-east-1", account_id="123456789012"))
     )
-    monkeypatch.setattr(module, "quote_request", AsyncMock(return_value=SimpleNamespace(total_usd=Decimal("0.01"))))
+    monkeypatch.setattr(module, "quote_request", AsyncMock(return_value=SimpleNamespace(total_usd=Decimal("0.01"), maximum_cost_usd=Decimal("0.01"))))
     monkeypatch.setattr(module, "confirm_quote_spendable", AsyncMock(return_value=None))
     service = module.TaskModel(
         repository,
@@ -93,6 +93,14 @@ async def test_confirmed_operation_replay_never_calls_provider_twice(model):
     stored = model.service._read(model.identity.task_id, model.turn_id)
     assert stored["provider_request_id"] == "provider-actual" and stored["usage_logged"]
     assert stored["pricing_decision"]["ledger_cost_usd"] == "0.001"
+
+
+async def test_verified_usage_above_estimate_is_charged_within_provider_ceiling(model):
+    module.quote_request.return_value.total_usd = Decimal("0.0001")
+    result = await execute(model)
+    assert result["operation_status"] == "confirmed" and result["reservation_status"] == "settled"
+    assert result["usage"]["estimated_usd"] == 0.001
+    model.provider.assert_awaited_once()
 
 
 @pytest.mark.asyncio

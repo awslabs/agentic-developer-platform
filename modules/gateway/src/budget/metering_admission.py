@@ -375,6 +375,7 @@ class MeteringAdmission:
         quote_snapshot = asdict(quote)
         quote_snapshot["pricing_basis"] = pricing_basis
         quote_snapshot["total_usd"] = str(quote.total_usd)
+        quote_snapshot["upper_bound_usd"] = str(quote.maximum_cost_usd)
         quote_snapshot["issued_at"] = quote.issued_at.isoformat()
         quote_snapshot["expires_at"] = quote.expires_at.isoformat()
         quote_sha256 = request_digest(rfc8785.dumps(quote_snapshot))

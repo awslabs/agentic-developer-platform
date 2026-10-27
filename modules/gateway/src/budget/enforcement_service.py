@@ -851,7 +851,9 @@ class BudgetEnforcementService:
             if context._policy_estimated_cost is None or context._policy_request_id is None or context._policy_quote is None:
                 return self._policy_budget_unavailable()
             request_id = context._policy_request_id
-            estimated_cost = max(estimated_cost, context._policy_estimated_cost)
+            # The server quote includes this request's explicit output limit.
+            # A header-size heuristic with a different default must not replace it.
+            estimated_cost = context._policy_estimated_cost
         if not budget_config.budget_check_enabled:
             if policy_target is not None:
                 return self._policy_budget_unavailable()
@@ -1285,7 +1287,10 @@ class BudgetEnforcementService:
         return EnforcementResult(
             allowed=False,
             deny_reason=DenyReason.BUDGET_EXCEEDED,
-            blocked_reason=f"Budget exceeded for {exhausted.entity_type} {exhausted.entity_id} (including in-flight spend)",
+            blocked_reason=(
+                f"Budget exceeded for {exhausted.entity_type} {exhausted.entity_id}: "
+                f"recorded usage and outstanding reservations plus the next ${estimated_cost:.6f} reservation exceed available budget"
+            ),
             exceeded_entity_type=EntityType(exhausted.entity_type),
             exceeded_entity_id=exhausted.entity_id,
             enforcement_mode=EnforcementMode.HARD,
@@ -1296,6 +1301,8 @@ class BudgetEnforcementService:
             # ledger, so this is `cap - settled_spend`, the headroom the request
             # was denied against rather than the configured ceiling.
             scope_cap_usd=exhausted.headroom_usd if is_scope_denial else None,
+            current_total_usd=outcome.current_total_usd,
+            request_estimate_usd=estimated_cost,
         )
 
     @staticmethod
@@ -1388,6 +1395,12 @@ class BudgetEnforcementService:
             targets = list(context._budget_admission_targets)
 
         if not usage_known or actual_cost_usd is None:
+            maximum_cost = getattr(context._policy_quote, "maximum_cost_usd", None)
+            if maximum_cost is not None and maximum_cost > context._policy_quote.total_usd:
+                # A request estimate is not evidence of a failed call's maximum
+                # cost. Unknown outcomes retain the independent provider ceiling
+                # until a trusted receipt supplies the actual charge.
+                await store.retain_maximum(request_id, maximum_cost, targets)
             # Policy totals require a trusted price receipt. A failed upstream
             # call or missing usage must not turn its estimate into zero spend.
             unresolved = [target for target in targets if target.require_initialization]

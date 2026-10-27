@@ -41,6 +41,7 @@ def settlement(monkeypatch):
     monkeypatch.setattr(mantle_service, "resolve_routing_decision", AsyncMock(return_value=mantle_service.RoutingDecision()))
     chat_logger = MagicMock()
     chat_logger.log_chat_async = MagicMock()
+    chat_logger.write_usage_recovery = AsyncMock(return_value=True)
     monkeypatch.setattr(mantle_service, "ChatLoggingService", lambda: chat_logger, raising=False)
     reconcile = AsyncMock()
     monkeypatch.setattr(mantle_service, "reconcile_budget_reservation", reconcile)
@@ -114,6 +115,62 @@ async def test_usage_write_failure_retains_hold_and_reports_failure(settlement, 
     assert settlement.await_args.kwargs["usage_known"] is False
     assert settlement.await_args.kwargs["retain_failed_bound"] is True
     assert "test-private-sql-bind" not in caplog.text
+
+
+@pytest.mark.parametrize("stream", [False, True])
+async def test_sql_failure_durably_records_usage_even_with_transcripts_disabled(settlement, monkeypatch, stream):
+    from src.chat_logging.service import ChatLoggingService
+
+    writer = MagicMock(write_log=AsyncMock(return_value=True))
+    logger = ChatLoggingService(s3_writer=writer, enabled=False, exclude_models=[MODEL])
+    logger._bucket_name = "usage-recovery"
+    monkeypatch.setattr(mantle_service, "ChatLoggingService", lambda: logger)
+    mantle_service.UsageService(None).log_request.side_effect = RuntimeError("SQL unavailable")
+
+    await call({"input_tokens": 500, "output_tokens": 16}, stream=stream)
+
+    writer.write_log.assert_awaited_once()
+    saved = writer.write_log.await_args.kwargs["log_data"]
+    assert saved["request_id"] == "req-1"
+    assert saved["pricing_decision"]["usage"]["valid"] is True
+    assert saved["usage_recovery"]["version"] == 1
+    assert saved["response"]["usage"]["input_tokens"] == 500
+    assert "hello" not in json.dumps(saved) and "upstream-credential" not in json.dumps(saved)
+    assert not saved["request"].get("messages") and not saved["response"].get("content")
+    assert settlement.await_args.kwargs["usage_known"] is False
+
+
+@pytest.mark.parametrize("usage", [None, {"input_tokens": -1, "output_tokens": 16}])
+async def test_sql_failure_cannot_attest_missing_or_invalid_usage(settlement, usage):
+    mantle_service.UsageService(None).log_request.side_effect = RuntimeError("SQL unavailable")
+    service = await call(usage, stream=False)
+    if service._chat_logger is not None:
+        service._chat_logger.write_usage_recovery.assert_not_awaited()
+
+
+@pytest.mark.parametrize("stream", [False, True])
+async def test_transient_usage_write_retries_then_settles_real_cost(settlement, monkeypatch, stream):
+    from tests.usage.test_persistence import database_error
+
+    monkeypatch.setattr("src.usage.persistence.asyncio.sleep", AsyncMock())
+    usage_service = mantle_service.UsageService(None)
+    writes = []
+
+    async def write(**kwargs):
+        writes.append(kwargs)
+        if len(writes) == 1:
+            raise database_error()
+        # The common assertion in call() recognizes successful persistence.
+        usage_service.log_request.side_effect = None
+
+    usage_service.log_request.side_effect = write
+    await call({"input_tokens": 500, "output_tokens": 16}, stream=stream)
+    assert len(writes) == 2
+    assert writes[0]["pricing_decision"] is writes[1]["pricing_decision"]
+    assert writes[0]["request_id"] == writes[1]["request_id"] == "req-1"
+    settlement.assert_awaited_once()
+    assert settlement.await_args.kwargs["usage_known"] is True
+    assert settlement.await_args.kwargs["actual_cost_usd"] == writes[0]["cost_usd"]
 
 
 async def test_failed_optional_counter_cannot_skip_required_reservation_reconciliation(settlement, monkeypatch):
@@ -346,7 +403,7 @@ async def test_interrupted_stream_allows_retry_while_counting_full_bound(settlem
         entity_id="flow",
         period_type="run",
         period_start="lifetime",
-        headroom_usd=quote.total_usd * 2,
+        headroom_usd=quote.maximum_cost_usd + quote.total_usd,
         ttl_seconds=172800,
         require_initialization=True,
     )
@@ -372,9 +429,9 @@ async def test_interrupted_stream_allows_retry_while_counting_full_bound(settlem
             stream = await proxy.create_response(body, ctx, stream=True, model=MODEL, request_id="failed")
             received = b"".join([chunk async for chunk in stream])
         assert b'"type": "error"' in received and b"response.completed" not in received
-        assert (await store.snapshot(target)).total_usd == quote.total_usd
+        assert (await store.snapshot(target)).total_usd == quote.maximum_cost_usd
         after = await redis.hgetall(target.key())
-        assert after["failed"] == before["failed"]  # Neither amount nor expiry is reset.
+        assert after["failed"].split(":")[1] == before["failed"].split(":")[1]  # Preserve the original deadline.
         assert after["__initialized__"] == before["__initialized__"]
         assert "bounded:failed" in after and "pending:failed" not in after
         assert mantle_service.UsageService(None).log_request.await_args.kwargs["pricing_decision"] is None

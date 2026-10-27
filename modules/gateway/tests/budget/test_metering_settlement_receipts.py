@@ -39,7 +39,7 @@ async def complete(admission, caller, request_id, *, usage=None):
         routing=routing,
         request_id=request_id,
         tenant_id=caller.org_id,
-        bound=attempt.quote.total_usd,
+        bound=attempt.quote.maximum_cost_usd,
     )
     receipt = await admission.write_final(
         attempt=attempt,
@@ -63,6 +63,25 @@ def ledger(pg_url, request_id):
         cursor.execute("SELECT user_id, cost_usd, input_tokens, output_tokens FROM usage_logs WHERE request_id=%s", (request_id,))
         logs = cursor.fetchall()
     return attempt, receipt, debits, logs
+
+
+async def test_actual_above_request_estimate_settles_in_full_and_blocks_further_spend(metering_db, journal):
+    admission, engine = admission_for(metering_db, journal)
+    caller = context()
+    caller._policy_quote = replace(
+        caller._policy_quote, total_usd=Decimal("0.001"), upper_bound_usd=Decimal("0.6"), input_count_method="request_bytes_with_margin"
+    )
+    try:
+        with psycopg2.connect(metering_db) as connection, connection.cursor() as cursor:
+            insert_budget(cursor, "tenant-1", "org", "tenant-1", Decimal("0.01"))
+        attempt, receipt, decision = await complete(admission, caller, "estimated", usage={"input_tokens": 10000, "output_tokens": 2})
+        assert attempt.quote.total_usd < decision.ledger_cost <= attempt.quote.maximum_cost_usd
+        assert await admission.settle_receipt(attempt, receipt)
+        assert ledger(metering_db, "estimated")[1] == [(decision.ledger_cost, 10002)]
+        with pytest.raises(MeteringBudgetExceededError):
+            await prepare(admission, caller, "after-actual")
+    finally:
+        await engine.dispose()
 
 
 @pytest.mark.parametrize("initial_state", ["dispatch_armed", "unknown"])

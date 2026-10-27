@@ -323,8 +323,8 @@ class ChatModelExecution:
             ):
                 raise ChatAuthorizationUnavailableError("chat model usage unavailable")
             measured = Decimal(decision.ledger_cost_usd)
-            charged = measured if decision.confidence == "verified" else quote.total_usd
-            if not charged.is_finite() or charged < 0 or charged > quote.total_usd:
+            charged = measured if decision.confidence == "verified" else quote.maximum_cost_usd
+            if not charged.is_finite() or charged < 0 or charged > quote.maximum_cost_usd:
                 raise ChatAuthorizationUnavailableError("chat model cost exceeds reservation")
             operation = await self._save(
                 launch,

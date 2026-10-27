@@ -123,6 +123,41 @@ class ChatLoggingService:
 
         return True
 
+    async def write_usage_recovery(self, **event) -> bool:
+        """Persist required usage-only evidence independently of transcript settings.
+
+        Never persist a prompt, response text or headers on the recovery path.
+        The usage object triggers the existing, idempotent usage tracker.
+        Failure leaves the original reservation in place.
+        """
+        if not self._bucket_name or not event.get("pricing_decision") or not event.get("usage_recovery"):
+            return False
+        log = ChatLog(
+            request_id=event["request_id"],
+            timestamp=event["timestamp"],
+            org_id=event["org_id"],
+            user_id=event["user_id"],
+            team_id=event.get("team_id"),
+            department_id=event.get("department_id"),
+            root_human_id=event.get("root_human_id", ""),
+            account_type=event["account_type"],
+            model=event["model"],
+            api_format=event["api_format"],
+            latency_ms=event["latency_ms"],
+            request=ChatLogRequest(),
+            response=ChatLogResponse(model=event["model"], usage=UsageInfo(**event["response_body"]["usage"])),
+            pricing_decision=event["pricing_decision"],
+            usage_recovery=event["usage_recovery"],
+            scrubbing=ScrubbingMetadata(level="off"),
+        )
+        return await self._get_s3_writer().write_log(
+            log_data=log.model_dump(mode="json"),
+            org_id=log.org_id,
+            user_id=log.user_id,
+            request_id=log.request_id,
+            timestamp=log.timestamp,
+        )
+
     def log_chat_async(
         self,
         request_id: str,
@@ -142,6 +177,7 @@ class ChatLoggingService:
         pricing_decision: dict[str, Any] | None = None,
         pricing_capture: Any = None,
         only_priced: bool = False,
+        usage_recovery: dict[str, Any] | None = None,
     ) -> None:
         """Fire-and-forget log a chat interaction.
 
@@ -204,6 +240,7 @@ class ChatLoggingService:
                 headers=headers,
                 root_human_id=root_human_id,
                 pricing_decision=pricing_decision,
+                usage_recovery=usage_recovery,
             ),
             name=f"chat_log_{request_id}",
         )
@@ -225,6 +262,7 @@ class ChatLoggingService:
         root_human_id: str = "",
         department_id: str | None = None,
         pricing_decision: dict[str, Any] | None = None,
+        usage_recovery: dict[str, Any] | None = None,
     ) -> None:
         """Implementation of chat logging.
 
@@ -328,6 +366,7 @@ class ChatLoggingService:
             )
 
             # Step 4: Write to S3
+            chat_log.usage_recovery = usage_recovery
             s3_writer = self._get_s3_writer()
             await s3_writer.write_log(
                 log_data=chat_log.model_dump(mode="json"),

@@ -429,6 +429,10 @@ class BudgetEnforcementMiddleware:
         if result.scope:
             error_body["details"]["scope"] = result.scope
             error_body["details"]["scope_cap_usd"] = float(result.scope_cap_usd) if result.scope_cap_usd is not None else None
+        if result.current_total_usd is not None:
+            error_body["details"]["current_total_usd"] = float(result.current_total_usd)
+        if result.request_estimate_usd is not None:
+            error_body["details"]["request_estimate_usd"] = float(result.request_estimate_usd)
 
         body_bytes = json.dumps(error_body).encode("utf-8")
 

@@ -48,6 +48,7 @@ from src.shared.interfaces.proxy import IProxyService
 from src.shared.logging import get_logger
 from src.shared.metrics import emit_error_count, emit_request_metrics
 from src.shared.schemas.auth import TokenContext
+from src.usage.persistence import persist_usage_with_retry, usage_write_error_details
 from src.usage.service import UsageService
 
 logger = get_logger(__name__)
@@ -667,39 +668,43 @@ class ProxyService(IProxyService):
                 bedrock_account_id = shadow_target.account_id if shadow_target else None
 
             try:
-                session_factory = get_session_factory()
-                async with session_factory() as session:
-                    usage_service = UsageService(session)
-                    await usage_service.log_request(
-                        context=context,
-                        model=model,
-                        input_tokens=input_tokens,
-                        output_tokens=output_tokens,
-                        cost_usd=cost_usd,
-                        latency_ms=latency_ms,
-                        status_code=status_code,
-                        request_id=request_id,
-                        agent_run_id=agent_run_id,
-                        cache_read_input_tokens=cache_read_input_tokens,
-                        cache_creation_input_tokens=cache_creation_input_tokens,
-                        client_tool=client_tool,
-                        harness=conversation.harness,
-                        conversation_id=conversation.conversation_id,
-                        origin=conversation.origin,
-                        conversation_title=conversation.title,
-                        owner_user_id=owner_user_id,
-                        # Issue #4743 (shadow) / #4744 (enforced): see the resolution above.
-                        bedrock_account_id=bedrock_account_id,
-                        pricing_decision=pricing_decision,
-                        reservation_usage_known=pricing_decision is not None and not pricing_failed,
-                        provider_request_id=pricing_capture.provider_request_id if pricing_capture else None,
-                        destination_region=pricing_capture.routing.endpoint_region if pricing_capture and pricing_capture.routing else None,
-                    )
+
+                async def write_usage() -> None:
+                    session_factory = get_session_factory()
+                    async with session_factory() as session:
+                        usage_service = UsageService(session)
+                        await usage_service.log_request(
+                            context=context,
+                            model=model,
+                            input_tokens=input_tokens,
+                            output_tokens=output_tokens,
+                            cost_usd=cost_usd,
+                            latency_ms=latency_ms,
+                            status_code=status_code,
+                            request_id=request_id,
+                            agent_run_id=agent_run_id,
+                            cache_read_input_tokens=cache_read_input_tokens,
+                            cache_creation_input_tokens=cache_creation_input_tokens,
+                            client_tool=client_tool,
+                            harness=conversation.harness,
+                            conversation_id=conversation.conversation_id,
+                            origin=conversation.origin,
+                            conversation_title=conversation.title,
+                            owner_user_id=owner_user_id,
+                            # Issue #4743 (shadow) / #4744 (enforced): see the resolution above.
+                            bedrock_account_id=bedrock_account_id,
+                            pricing_decision=pricing_decision,
+                            reservation_usage_known=pricing_decision is not None and not pricing_failed,
+                            provider_request_id=pricing_capture.provider_request_id if pricing_capture else None,
+                            destination_region=pricing_capture.routing.endpoint_region if pricing_capture and pricing_capture.routing else None,
+                        )
+
+                await persist_usage_with_retry(write_usage, request_id=request_id, retry_safe=pricing_decision is not None)
             except Exception as exc:
                 record_health_event(METERING_WRITE_FAILURES)
                 logger.warning(
                     "Failed to write usage_logs row",
-                    extra={"error_type": type(exc).__name__},
+                    extra={"request_id": request_id, **usage_write_error_details(exc)},
                 )
                 await reconcile_budget_reservation(
                     context=context,

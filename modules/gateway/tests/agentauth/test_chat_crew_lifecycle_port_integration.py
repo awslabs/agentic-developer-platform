@@ -116,7 +116,9 @@ async def test_completed_turn_consolidates_before_sealing_and_idle_sigterm_uses_
         return SimpleNamespace(allowed=True)
 
     enforcement.check_budget_hierarchy.side_effect = check
-    monkeypatch.setattr(chat_model_execution, "quote_request", AsyncMock(return_value=SimpleNamespace(total_usd=Decimal("0.1"))))
+    monkeypatch.setattr(
+        chat_model_execution, "quote_request", AsyncMock(return_value=SimpleNamespace(total_usd=Decimal("0.1"), maximum_cost_usd=Decimal("0.1")))
+    )
     monkeypatch.setattr(chat_model_execution, "confirm_quote_spendable", AsyncMock(return_value=None))
     provider = AsyncMock(
         return_value={

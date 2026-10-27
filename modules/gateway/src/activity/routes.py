@@ -23,6 +23,7 @@ from fastapi.responses import JSONResponse, PlainTextResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
 
+from src.activity.budget_usage import enrich_budget_usage
 from src.activity.campaign_recovery_routes import router as campaign_recovery_router
 from src.activity.control_schemas import (
     ControlCommandResponse,
@@ -630,7 +631,7 @@ async def get_my_invocation_detail(
             extra={"invocation_id": invocation_id, "error": str(exc)},
         )
 
-    return item
+    return await enrich_budget_usage(db, item, tenant_id=current_user.org_id)
 
 
 # ---------------------------------------------------------------------------
@@ -712,7 +713,7 @@ async def get_admin_invocation_detail(
             extra={"invocation_id": invocation_id, "error": str(exc)},
         )
 
-    return item
+    return await enrich_budget_usage(db, item, tenant_id=effective_tenant_id)
 
 
 # ---------------------------------------------------------------------------

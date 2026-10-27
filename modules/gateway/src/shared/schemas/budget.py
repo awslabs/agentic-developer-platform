@@ -177,6 +177,8 @@ class EnforcementResult(BaseModel):
     exceeded_entity_id: str | None = None
     budget_amount_usd: Decimal | None = None
     current_spend_usd: Decimal | None = None
+    current_total_usd: Decimal | None = None
+    request_estimate_usd: Decimal | None = None
     enforcement_mode: EnforcementMode | None = None
     warnings: list[str] = []
 

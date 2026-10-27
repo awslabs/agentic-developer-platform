@@ -57,6 +57,11 @@ healthy_policy_reservations, policy_budget_initializers = reservations_fixture, 
 MODEL = "openai.gpt-5.6-luna"
 
 
+@pytest.fixture(autouse=True)
+def full_context_contract(monkeypatch):
+    monkeypatch.setenv("BG_RESPONSES_REQUEST_ESTIMATES_ENABLED", "false")
+
+
 def responses_body(**overrides) -> bytes:
     document = {"model": MODEL, "input": "hello", "max_output_tokens": 16}
     document.update(overrides)

@@ -428,6 +428,105 @@ def mark_legacy_cohort_settled(conn, org_id: str, request_id: str, user_id: str)
             )
 
 
+def recover_gateway_usage(conn, chat_log, settlement, chat_log_s3_key):
+    """Recover diagnostic usage and exact reservation scopes under the receipt lock.
+
+    Only current, gateway-authored events with a validated original pricing decision can
+    attest scope links. Old transcripts retain their existing behavior.
+    """
+    recovery = chat_log.get("usage_recovery")
+    if recovery is None:
+        return
+    decision = settlement.decision
+    if (
+        not isinstance(recovery, dict)
+        or recovery.get("version") != 1
+        or not settlement.reused
+        or not decision
+        or decision["usage"].get("valid") is not True
+    ):
+        raise ValueError("invalid gateway usage recovery evidence")
+    org_id, request_id, user_id = chat_log["org_id"], chat_log["request_id"], chat_log["user_id"]
+    scopes = recovery.get("reservation_scope_keys")
+    if (
+        not isinstance(scopes, list)
+        or len(scopes) > 64
+        or any(not isinstance(key, str) or len(key) > 1024 or not key.startswith(f"budget:resv:{{{org_id}}}:") for key in scopes)
+    ):
+        raise ValueError("invalid reservation scope evidence")
+    run_id = recovery.get("agent_run_id")
+    graph_address = recovery.get("graph_address")
+    status = recovery.get("status_code")
+    if (
+        (run_id is not None and (not isinstance(run_id, str) or not run_id or len(run_id) > 255))
+        or (graph_address is not None and (not isinstance(graph_address, str) or len(graph_address) > 512))
+        or type(status) is not int
+        or not 100 <= status <= 599
+    ):
+        raise ValueError("invalid gateway usage attribution")
+    usage = decision["usage"]
+    with conn.cursor() as cur:
+        # The caller has inserted or locked this receipt. Gateway replays acquire
+        # the same lock, so this INSERT cannot race another diagnostic row.
+        cur.execute(
+            "SELECT reservation_scope_keys FROM budget_settlement_receipts WHERE org_id=%s AND request_id=%s AND user_id=%s FOR UPDATE",
+            (org_id, request_id, user_id),
+        )
+        prior = cur.fetchone()
+        if prior is None:
+            raise ValueError("usage recovery requires a committed settlement identity")
+        scopes = sorted(set(scopes) | set(prior[0] or []))
+        cur.execute(
+            """UPDATE budget_settlement_receipts SET reservation_scope_keys = %s::json
+            WHERE org_id = %s AND request_id = %s AND user_id = %s""",
+            (json.dumps(scopes), org_id, request_id, user_id),
+        )
+        cur.execute(
+            """INSERT INTO usage_logs
+            (id, timestamp, org_id, department_id, team_id, user_id, account_type,
+             model, input_tokens, output_tokens, cache_read_input_tokens, cache_creation_input_tokens,
+             cost_usd, latency_ms, status_code, request_id, agent_run_id, graph_address,
+             chat_log_s3_key, pricing_decision, pricing_confidence, pricing_estimate_reasons,
+             pricing_source_kind, pricing_generation_id, pricing_pointer_revision,
+             pricing_snapshot_version, pricing_policy_version)
+            SELECT %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
+                   %s, %s, %s, %s, %s, %s::json, %s, %s, %s, %s, %s, %s, %s
+            WHERE NOT EXISTS (SELECT 1 FROM usage_logs WHERE org_id=%s AND request_id=%s AND user_id=%s)""",
+            (
+                str(uuid.uuid4()),
+                chat_log["timestamp"],
+                org_id,
+                chat_log.get("department_id") or "",
+                chat_log.get("team_id") or "",
+                user_id,
+                chat_log["account_type"],
+                chat_log["model"],
+                usage["uncached_input_tokens"],
+                usage["output_tokens"],
+                usage["cache_read_input_tokens"] if usage["raw"]["cache_read_input_tokens"] is not None else None,
+                usage["cache_creation_input_tokens"] if usage["raw"]["cache_creation_input_tokens"] is not None else None,
+                settlement.cost,
+                int(chat_log["latency_ms"]),
+                status,
+                request_id,
+                run_id,
+                graph_address,
+                chat_log_s3_key,
+                json.dumps(decision),
+                decision["confidence"],
+                json.dumps(decision["estimate_reasons"]),
+                decision["source_kind"],
+                decision.get("generation_id"),
+                decision.get("pointer_revision"),
+                decision["snapshot_version"],
+                decision["policy_version"],
+                org_id,
+                request_id,
+                user_id,
+            ),
+        )
+
+
 def process_chat_log(conn, chat_log: dict[str, Any], rate_source, chat_log_s3_key: str | None = None):
     """
     Process a single chat log and record usage.
@@ -608,18 +707,20 @@ def process_chat_log(conn, chat_log: dict[str, Any], rate_source, chat_log_s3_ke
         if cur.fetchone() is None:
             cur.execute(
                 """SELECT user_id, cost_usd, total_tokens, allocation_key FROM budget_settlement_receipts
-                WHERE org_id = %s AND request_id = %s""",
+                WHERE org_id = %s AND request_id = %s FOR UPDATE""",
                 (org_id, request_id),
             )
             existing = cur.fetchone()
             if existing != (user_id, cost, total_tokens, allocation_key):
                 raise ValueError("Conflicting settlement replay")
+            recover_gateway_usage(conn, chat_log, settlement, chat_log_s3_key)
             if cost > 0 or chat_log_s3_key:
                 bridge_cost_to_usage_logs(conn, request_id, cost, chat_log_s3_key=chat_log_s3_key, org_id=org_id, user_id=user_id, atomic=True)
             if not settlement.estimated:
                 mark_legacy_cohort_settled(conn, org_id, request_id, user_id)
             return
 
+    recover_gateway_usage(conn, chat_log, settlement, chat_log_s3_key)
     if cost > 0 or chat_log_s3_key:
         bridge_cost_to_usage_logs(conn, request_id, cost, chat_log_s3_key=chat_log_s3_key, org_id=org_id, user_id=user_id, atomic=True)
 

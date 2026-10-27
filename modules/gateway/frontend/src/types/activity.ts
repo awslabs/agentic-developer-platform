@@ -112,6 +112,11 @@ export interface InvocationItem {
    * `describeStopReason()` — never show the raw enum to the user.
    */
   stop_reason: string | null;
+  budget_usage?: {
+    counter_total_usd: number;
+    outstanding_reservations_usd: number;
+    observed_at: string;
+  } | null;
   // Issue #1653: Run log link (Tier 2 — null until worker persists it)
   run_log_url: string | null;
   // Issue #3069: S3 transcript key (null for pre-#3061 runs or upload failures)

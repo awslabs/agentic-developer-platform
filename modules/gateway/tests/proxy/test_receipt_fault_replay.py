@@ -31,7 +31,9 @@ def accounting(monkeypatch, db_session_factory):
     monkeypatch.setattr(mantle_service, "get_session_factory", lambda: db_session_factory)
     monkeypatch.setattr(pricing_decisions, "get_session_factory", lambda: db_session_factory)
     monkeypatch.setattr(mantle_service, "reconcile_budget_reservation", AsyncMock())
-    monkeypatch.setattr(mantle_service, "ChatLoggingService", lambda: MagicMock(log_chat_async=MagicMock()))
+    monkeypatch.setattr(
+        mantle_service, "ChatLoggingService", lambda: MagicMock(log_chat_async=MagicMock(), write_usage_recovery=AsyncMock(return_value=True))
+    )
     return db_session_factory
 
 
@@ -57,7 +59,8 @@ async def persisted(accounting):
     return receipts, usages, logs
 
 
-async def test_lost_commit_ack_withholds_success_and_accounting_replay_debits_once(accounting, context, monkeypatch):
+@pytest.mark.parametrize("lost_acks", [1, 4])
+async def test_lost_commit_ack_retries_before_success_and_replay_debits_once(accounting, context, monkeypatch, lost_acks):
     original = UsageService.log_request
     provider_calls = []
     acknowledgements = 0
@@ -66,7 +69,7 @@ async def test_lost_commit_ack_withholds_success_and_accounting_replay_debits_on
         nonlocal acknowledgements
         await original(self, **kwargs)
         acknowledgements += 1
-        if acknowledgements == 1:
+        if acknowledgements <= lost_acks:
             raise OSError("database acknowledgement lost")
 
     monkeypatch.setattr(UsageService, "log_request", lost_ack)
@@ -80,8 +83,13 @@ async def test_lost_commit_ack_withholds_success_and_accounting_replay_debits_on
         request = json.dumps({"model": MODEL, "input": "hello"}).encode()
         stream = await service.create_response(request, context, stream=True, model=MODEL, request_id=REQUEST_ID)
         content = b"".join([chunk async for chunk in stream])
-        assert b"response.completed" not in content
-        assert b"usage_settlement_unconfirmed" in content
+        if lost_acks == 1:
+            assert content == TERMINAL
+            assert acknowledgements == 2
+        else:
+            assert b"response.completed" not in content
+            assert b"usage_settlement_unconfirmed" in content
+            assert acknowledgements == 4
         assert len(provider_calls) == 1
 
         receipts, usages, logs = await persisted(accounting)
@@ -97,7 +105,7 @@ async def test_lost_commit_ack_withholds_success_and_accounting_replay_debits_on
     assert len(receipts) == 1 and len(logs) == 1 and len(usages) == 12
     assert all(row.request_count == 1 for row in usages)
     assert receipts[0].cost_usd > 0
-    assert acknowledgements == 2
+    assert acknowledgements == (3 if lost_acks == 1 else 5)
 
 
 async def test_interrupted_finalization_does_not_create_zero_usage_receipt(accounting, context, monkeypatch):

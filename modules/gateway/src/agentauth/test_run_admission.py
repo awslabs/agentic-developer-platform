@@ -145,12 +145,15 @@ def _receipt(operation: dict, *, replay: bool) -> AdmissionReceipt:
 
 
 def _quote_evidence(quote: ProviderQuote) -> dict:
-    return {
+    evidence = {
         **asdict(quote),
         "total_usd": str(quote.total_usd),
         "issued_at": quote.issued_at.isoformat(),
         "expires_at": quote.expires_at.isoformat(),
     }
+    if isinstance(quote, ProviderQuote):
+        evidence["upper_bound_usd"] = str(quote.upper_bound_usd) if quote.upper_bound_usd is not None else None
+    return evidence
 
 
 def _target_evidence(target: ReservationTarget) -> dict:
@@ -295,6 +298,7 @@ class TestRunAdmissionService:
             **{
                 **evidence,
                 "total_usd": Decimal(evidence["total_usd"]),
+                "upper_bound_usd": Decimal(evidence["upper_bound_usd"]) if evidence.get("upper_bound_usd") is not None else None,
                 "issued_at": datetime.fromisoformat(evidence["issued_at"]),
                 "expires_at": datetime.fromisoformat(evidence["expires_at"]),
             }

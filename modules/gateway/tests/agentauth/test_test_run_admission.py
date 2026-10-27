@@ -215,6 +215,19 @@ async def meter(admission):
     return await admission.redis.hgetall(admission.target.key())
 
 
+async def test_estimated_quote_ceiling_survives_saved_dispatch(admission, monkeypatch):
+    original = provider_quotes.quote_request
+
+    async def estimated(*args, **kwargs):
+        quote = await original(*args, **kwargs)
+        return replace(quote, upper_bound_usd=Decimal(20), input_count_method="request_bytes_with_margin")
+
+    monkeypatch.setattr(provider_quotes, "quote_request", estimated)
+    prepared = await prepare(admission)
+    assert prepared._quote.maximum_cost_usd == 20
+    await begin(admission, prepared)
+
+
 async def test_default_native_verifier_is_closed_even_for_human_jwt(admission):
     admission.service.identity_verifier = TestRunAdmissionService(store=admission.store).identity_verifier
     before = await meter(admission)

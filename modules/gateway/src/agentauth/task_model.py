@@ -524,8 +524,8 @@ class TaskModel:
             measured_cost = Decimal(decision.ledger_cost_usd)
             # Missing pricing facts retain the full upper bound, never a guessed
             # zero. The stored pricing decision explicitly records its confidence.
-            charged = measured_cost if decision.confidence == "verified" else quote.total_usd
-            if charged > quote.total_usd or charged < 0:
+            charged = measured_cost if decision.confidence == "verified" else quote.maximum_cost_usd
+            if charged > quote.maximum_cost_usd or charged < 0:
                 raise TaskStoreError("provider price exceeds reserved bound")
             receipt_usage = {**result["usage"], "estimated_usd": float(charged)}
             operation = await run_in_threadpool(

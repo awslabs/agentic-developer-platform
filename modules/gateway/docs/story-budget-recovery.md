@@ -24,11 +24,17 @@ Receipt recovery also runs on the existing policy admission path for continuing
 nodes. Model authorization and observation remain read-only. This is recovery on
 admission, not a periodic billing sweep or provider receipt retrieval service.
 
+Recovery also repairs the receipt's exact run and chain counters before clearing
+its flow marker. If the original SQL write failed, the existing S3 usage tracker
+can restore that row and its scope links from gateway-authored evidence. See
+[Responses reservations and settlement recovery](responses-budget-reservations.md)
+for request estimates, transient SQL retries and the usage-only fallback.
+
 ## Limits
 
 - Failure alone is not proof of worker exit. A failed node with a live or
   unverified execution retains its admission hold.
-- Calls without trusted usage receipts retain their original estimate. Existing
+- Calls without trusted usage receipts retain conservative exposure. Existing
   receipts without scope evidence are not retroactively trusted. The change does
   not infer zero cost, refund historical unknown calls, or raise the delivery cap.
 - Redis updates are atomic and preserve the original request deadline. They do not

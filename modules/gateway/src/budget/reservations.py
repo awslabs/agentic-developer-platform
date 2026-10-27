@@ -170,6 +170,7 @@ end
 -- leave a partial reservation behind. A definitive cap takes precedence over
 -- temporary contention at another level of the same hierarchy.
 local waiting_index = 0
+local waiting_total = 0
 for i = 1, #KEYS do
     local headroom = tonumber(ARGV[i * 4])
     local in_flight, awaiting_usage, settled = 0, 0, 0
@@ -192,13 +193,13 @@ for i = 1, #KEYS do
     end
     if in_flight + amount > headroom then
         if awaiting_usage > 0 and settled + amount <= headroom then
-            if waiting_index == 0 then waiting_index = i end
+            if waiting_index == 0 then waiting_index = i; waiting_total = in_flight end
         else
-            return {0, i, 0}
+            return {0, i, 0, tostring(in_flight)}
         end
     end
 end
-if waiting_index > 0 then return {0, waiting_index, 1} end
+if waiting_index > 0 then return {0, waiting_index, 1, tostring(waiting_total)} end
 
 -- Pass 2: every budget had room, so commit to all of them.
 for i = 1, #KEYS do
@@ -362,6 +363,7 @@ class ReservationOutcome:
     usage_unavailable: bool = False
     exhausted: ReservationTarget | None = None
     awaiting_usage: bool = False
+    current_total_usd: Decimal | None = None
 
 
 @dataclass(frozen=True)
@@ -489,7 +491,45 @@ class ReservationStore:
             return ReservationOutcome(admitted=True)
 
         index = int(result[1])
-        return ReservationOutcome(admitted=False, exhausted=targets[index - 1], awaiting_usage=len(result) > 2 and bool(int(result[2])))
+        return ReservationOutcome(
+            admitted=False,
+            exhausted=targets[index - 1],
+            awaiting_usage=len(result) > 2 and bool(int(result[2])),
+            current_total_usd=Decimal(result[3].decode() if isinstance(result[3], bytes) else result[3]) if len(result) > 3 else None,
+        )
+
+    async def live_request_amounts(self, target: ReservationTarget) -> dict[str, Decimal] | None:
+        """Read-only usage display; missing/expired counters have no displayed total."""
+        entries = await (await self._get_client()).hgetall(target.key())
+        result = {}
+        now = self._clock()
+        for request_id, value in entries.items():
+            if request_id == "__initialized__" or request_id.startswith(("pending:", "bounded:", "unbounded:", "retained:")):
+                continue
+            amount, deadline = map(Decimal, value.split(":"))
+            if not amount.is_finite() or amount < 0 or not deadline.is_finite():
+                return None
+            if deadline > now or f"retained:{request_id}" in entries:
+                result[request_id] = amount
+        return result or None
+
+    async def retain_maximum(self, request_id: str, amount: Decimal, targets: list[ReservationTarget]) -> None:
+        """Raise unknown request exposure to its ceiling without renewing any TTL."""
+        if not targets or not amount.is_finite() or amount < 0:
+            return
+        script = """
+        for i = 1, #KEYS do
+            local value = redis.call('HGET', KEYS[i], ARGV[1])
+            if value then
+                local cost, deadline = string.match(value, '^([^:]+):([^:]+)$')
+                if tonumber(deadline) > tonumber(ARGV[3]) and tonumber(cost) < tonumber(ARGV[2]) then
+                    redis.call('HSET', KEYS[i], ARGV[1], ARGV[2] .. ':' .. deadline)
+                end
+            end
+        end
+        return 1
+        """
+        await (await self._get_client()).eval(script, len(targets), *[target.key() for target in targets], request_id, str(amount), self._clock())
 
     async def observe(self, request_id: str, targets: list[ReservationTarget]) -> bool:
         """Record an unbounded call while enforcement is off, without cap checks.
@@ -620,30 +660,35 @@ class ReservationStore:
         entries = await (await self._get_client()).hgetall(target.key())
         return sorted({field.split(":", 1)[1] for field in entries if field.startswith(("pending:", "bounded:"))})
 
-    async def reconcile_receipt(self, request_id: str, actual_usd: Decimal, target: ReservationTarget) -> bool:
+    async def reconcile_receipt(self, request_id: str, actual_usd: Decimal, target: ReservationTarget, *, lifetime_receipt: bool = False) -> bool:
         """Retry a durable receipt without resetting deadlines or reviving a lost meter.
 
         A live finalizer may have settled first. Only unresolved, unexpired fields
         can change; expired strict accounting remains unknown instead of disappearing.
         """
-        if not actual_usd.is_finite() or actual_usd < 0 or not target.require_initialization:
+        legacy = lifetime_receipt and target.entity_type in {"run", "chain"} and target.period_type == "run" and target.period_start == "lifetime"
+        if not actual_usd.is_finite() or actual_usd < 0 or not (target.require_initialization or legacy):
             return False
         script = """
         local key, id, now = KEYS[1], ARGV[1], tonumber(ARGV[3])
         local anchor = redis.call('HGET', key, '__initialized__')
         local value = redis.call('HGET', key, id)
         if redis.call('HEXISTS', key, 'retained:' .. id) == 1 then return 0 end
-        if not anchor or not value or redis.call('HEXISTS', key, 'unbounded:' .. id) == 1 then return 0 end
-        local a, d = string.match(anchor, '^([^:]+):([^:]+)$')
+        if not value or redis.call('HEXISTS', key, 'unbounded:' .. id) == 1 then return 0 end
+        if ARGV[4] ~= '1' and not anchor then return 0 end
+        local a, d = string.match(anchor or '0:0', '^([^:]+):([^:]+)$')
         local amount, deadline = string.match(value, '^([^:]+):([^:]+)$')
         if tonumber(a) ~= 0 or not tonumber(d)
           or not tonumber(amount) or tonumber(amount) < 0 or not tonumber(deadline) or tonumber(deadline) <= now then return 0 end
-        if redis.call('HEXISTS', key, 'pending:' .. id) == 0 and redis.call('HEXISTS', key, 'bounded:' .. id) == 0 then return 0 end
+        if ARGV[4] ~= '1' and redis.call('HEXISTS', key, 'pending:' .. id) == 0
+            and redis.call('HEXISTS', key, 'bounded:' .. id) == 0 then return 0 end
         redis.call('HSET', key, id, ARGV[2] .. ':' .. deadline)
         redis.call('HDEL', key, 'pending:' .. id, 'bounded:' .. id)
         return 1
         """
-        return bool(await (await self._get_client()).eval(script, 1, target.key(), request_id, str(actual_usd), self._clock()))
+        return bool(
+            await (await self._get_client()).eval(script, 1, target.key(), request_id, str(actual_usd), self._clock(), "1" if legacy else "0")
+        )
 
     async def expired_pending_requests(self, target: ReservationTarget) -> list[str]:
         """Request ids whose strict `pending:` marker has been expired for a full grace period while the reservation is live.

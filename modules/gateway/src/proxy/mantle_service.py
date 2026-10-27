@@ -71,6 +71,7 @@ from src.shared.exceptions import BedrockGatewayError
 from src.shared.metrics import emit_stream_outcome
 from src.shared.schemas.auth import TokenContext
 from src.usage.metering_journal import MeteringObjectReceipt
+from src.usage.persistence import persist_usage_with_retry, usage_recovery_record, usage_write_error_details
 from src.usage.service import UsageService
 
 if TYPE_CHECKING:  # Imported lazily at call time to keep the proxy import graph acyclic.
@@ -652,7 +653,7 @@ class MantlePassthroughService:
                 routing=routing,
                 request_id=attempt.receipt.request_id,
                 tenant_id=attempt.receipt.tenant_id,
-                bound=attempt.quote.total_usd,
+                bound=attempt.quote.maximum_cost_usd,
             )
             receipt = await self._metering.write_final(
                 attempt=attempt,
@@ -1458,43 +1459,46 @@ class MantlePassthroughService:
             # Issue #2792: compute real cost via the shared pricing table instead
             # of the previous hardcoded 0.0. Unknown models fall back to the
             # table's conservative "default" pricing (same as the Bedrock proxy).
-            session_factory = get_session_factory()
-            async with session_factory() as session:
-                usage_service = UsageService(session)
-                await usage_service.log_request(
-                    context=context,
-                    model=model or USAGE_MODEL_FAMILY,
-                    input_tokens=input_tokens,
-                    output_tokens=output_tokens,
-                    cost_usd=cost_usd,
-                    cache_read_input_tokens=decision.usage["cache_read_input_tokens"]
-                    if decision and decision.usage["raw"]["cache_read_input_tokens"] is not None
-                    else None,
-                    cache_creation_input_tokens=decision.usage["cache_creation_input_tokens"]
-                    if decision and decision.usage["raw"]["cache_creation_input_tokens"] is not None
-                    else None,
-                    latency_ms=latency_ms,
-                    status_code=status_code,
-                    request_id=request_id,
-                    agent_run_id=agent_run_id,
-                    # Issue #4398: already normalised (or None) by the route
-                    # dependency; None persists as NULL = "not captured".
-                    client_tool=_current_client_tool.get(),
-                    harness=_current_conversation.get().harness,
-                    conversation_id=_current_conversation.get().conversation_id,
-                    origin=_current_conversation.get().origin,
-                    conversation_title=_current_conversation.get().title,
-                    owner_user_id=getattr(context, "_crew_owner_user_id", None),
-                    bedrock_account_id=routing_decision.target.account_id if routing_decision and routing_decision.target else None,
-                    pricing_decision=decision,
-                    reservation_usage_known=decision is not None and trusted.known,
-                    provider_request_id=getattr(usage, "provider_request_id", None),
-                    destination_region=evidence.endpoint_region if evidence else None,
-                )
-                persisted = True
+            async def write_usage() -> None:
+                session_factory = get_session_factory()
+                async with session_factory() as session:
+                    usage_service = UsageService(session)
+                    await usage_service.log_request(
+                        context=context,
+                        model=model or USAGE_MODEL_FAMILY,
+                        input_tokens=input_tokens,
+                        output_tokens=output_tokens,
+                        cost_usd=cost_usd,
+                        cache_read_input_tokens=decision.usage["cache_read_input_tokens"]
+                        if decision and decision.usage["raw"]["cache_read_input_tokens"] is not None
+                        else None,
+                        cache_creation_input_tokens=decision.usage["cache_creation_input_tokens"]
+                        if decision and decision.usage["raw"]["cache_creation_input_tokens"] is not None
+                        else None,
+                        latency_ms=latency_ms,
+                        status_code=status_code,
+                        request_id=request_id,
+                        agent_run_id=agent_run_id,
+                        # Issue #4398: already normalised (or None) by the route
+                        # dependency; None persists as NULL = "not captured".
+                        client_tool=_current_client_tool.get(),
+                        harness=_current_conversation.get().harness,
+                        conversation_id=_current_conversation.get().conversation_id,
+                        origin=_current_conversation.get().origin,
+                        conversation_title=_current_conversation.get().title,
+                        owner_user_id=getattr(context, "_crew_owner_user_id", None),
+                        bedrock_account_id=routing_decision.target.account_id if routing_decision and routing_decision.target else None,
+                        pricing_decision=decision,
+                        reservation_usage_known=decision is not None and trusted.known,
+                        provider_request_id=getattr(usage, "provider_request_id", None),
+                        destination_region=evidence.endpoint_region if evidence else None,
+                    )
+
+            await persist_usage_with_retry(write_usage, request_id=request_id, retry_safe=decision is not None)
+            persisted = True
         except Exception as exc:  # noqa: BLE001 - metering must not break the proxy
             record_health_event(METERING_WRITE_FAILURES)
-            logger.warning("Failed to write mantle usage_logs row", extra={"error_type": type(exc).__name__})
+            logger.warning("Failed to write mantle usage_logs row", extra={"request_id": request_id, **usage_write_error_details(exc)})
             await reconcile_budget_reservation(
                 context=context,
                 request_id=request_id,
@@ -1525,7 +1529,7 @@ class MantlePassthroughService:
             try:
                 if self._chat_logger is None:
                     self._chat_logger = ChatLoggingService()
-                self._chat_logger.log_chat_async(
+                recovery_event = dict(
                     request_id=request_id or str(uuid4()),
                     timestamp=context._budget_request_timestamp,
                     org_id=context.attributed_org_id,
@@ -1552,7 +1556,15 @@ class MantlePassthroughService:
                         },
                     },
                     pricing_decision=decision.to_dict(),
+                    usage_recovery=usage_recovery_record(context, agent_run_id, status_code) if trusted.known else None,
                 )
+                if not persisted and trusted.known:
+                    # Metering evidence is required even when optional transcript
+                    # logging is disabled. Await S3 acknowledgement on this path.
+                    await self._chat_logger.write_usage_recovery(**recovery_event)
+                else:
+                    self._chat_logger.log_chat_async(**recovery_event)
+
             except Exception as exc:  # noqa: BLE001 - settlement must not break the proxy or usage logging
                 logger.warning("Failed to schedule mantle budget settlement", extra={"error": str(exc), "model": model})
         return persisted and decision is not None and trusted.known

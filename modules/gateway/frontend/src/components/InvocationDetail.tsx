@@ -299,8 +299,13 @@ export function InvocationDetail({
           <p>{item.call_count} call{item.call_count !== 1 ? 's' : ''}</p>
         )}
         {item.total_cost_usd != null && (
-          <p>{formatCost(item.total_cost_usd)}</p>
+          <p>Recorded spend: {formatCost(item.total_cost_usd)}</p>
         )}
+        {item.budget_usage && <p>Outstanding reservations: {formatCost(item.budget_usage.outstanding_reservations_usd)}</p>}
+        {isBudgetStoppedStatus(item.status) && <p className="text-xs text-gray-500 dark:text-gray-400">
+          Budget checks include recorded spend, outstanding reservations and the next request’s estimate.
+          {!item.budget_usage && ' Reservation details are unavailable.'}
+        </p>}
         {item.total_tokens != null && (
           <p className="text-xs text-gray-500 dark:text-gray-400">
             {item.total_tokens.toLocaleString()} tokens

@@ -107,6 +107,8 @@ class ImmutableMeteringJournal:
             "quote_issued_at": quote.issued_at.isoformat(),
             "quote_expires_at": quote.expires_at.isoformat(),
             "bound_usd": str(quote.total_usd),
+            "upper_bound_usd": str(quote.maximum_cost_usd),
+            "input_count_method": quote.input_count_method,
             "max_input_tokens": quote.max_input_tokens,
             "max_output_tokens": quote.max_output_tokens,
             "max_tool_tokens": quote.max_tool_tokens,

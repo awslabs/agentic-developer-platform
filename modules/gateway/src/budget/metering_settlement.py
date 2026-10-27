@@ -3,6 +3,7 @@
 import asyncio
 from dataclasses import fields
 from datetime import UTC, datetime, timedelta
+from decimal import ROUND_UP, Decimal
 
 import rfc8785
 from sqlalchemy import select, text
@@ -115,7 +116,8 @@ async def settle_metering_receipt(
             or (row.final_version is not None and (row.final_version, row.final_sha256) != (receipt.version_id, receipt.sha256))
             or row.attribution_snapshot.get("scopes") != list(sorted(scope_keys))
             or row.quote_snapshot.get("billing_model_id") != routing.billing_model_id
-            or amount > row.bound_usd
+            or row.bound_usd != Decimal(str(row.quote_snapshot["total_usd"])).quantize(Decimal("0.000001"), rounding=ROUND_UP)
+            or amount > Decimal(str(row.quote_snapshot.get("upper_bound_usd") or row.bound_usd))
             or completed < row.created_at
         ):
             raise MeteringAdmissionError("final receipt conflicts with durable attempt")
@@ -125,7 +127,7 @@ async def settle_metering_receipt(
             routing=routing,
             request_id=row.request_id,
             tenant_id=row.tenant_id,
-            bound=row.bound_usd,
+            bound=Decimal(str(row.quote_snapshot.get("upper_bound_usd") or row.bound_usd)),
         )
         if rfc8785.dumps(expected.to_dict()) != rfc8785.dumps(payload):
             raise MeteringAdmissionError("final receipt disagrees with admitted historical prices")

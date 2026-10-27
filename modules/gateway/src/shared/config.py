@@ -216,6 +216,9 @@ class Settings(BaseSettings):
     # mantle_inference_profile_prefix below, which restores the bare-id UX.
     mantle_base_url: str = "https://bedrock-runtime.{region}.amazonaws.com"
     mantle_region: str = "us-east-1"
+    # Request-sized reservations include a conservative margin. Disable to
+    # reserve the entire published model context on every Responses call.
+    responses_request_estimates_enabled: bool = True
     # A thinking model can leave the upstream response body quiet for minutes.
     # Downstream SSE keep-alives do not extend HTTPX's upstream read deadline.
     mantle_stream_read_timeout_seconds: float = Field(default=600.0, gt=0, le=3600, allow_inf_nan=False)

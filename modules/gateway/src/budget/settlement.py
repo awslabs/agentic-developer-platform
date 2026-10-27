@@ -159,7 +159,9 @@ async def settle_priced_usage(db, *, context, request_id, decision, reservation_
         verified_provider_usage=reservation_usage_known and decision.confidence == "verified" and decision.usage.get("valid") is True,
         timestamp=context._budget_request_timestamp,
         reservation_scope_keys=[
-            target.key() for target in (context._budget_admission_targets or context._run_scope_reservations) if target.require_initialization
+            target.key()
+            for target in (context._budget_admission_targets or context._run_scope_reservations)
+            if target.require_initialization or target.entity_type in {"run", "chain"}
         ]
         if reservation_usage_known
         else None,

@@ -147,6 +147,8 @@ class InvocationItem(BaseModel):
         description="S3 object key for the full run transcript. Null for runs before #3061 or if upload failed.",
     )
 
+    budget_usage: dict | None = Field(default=None, description="Current lifetime budget counter and outstanding reservations; null when unavailable")
+
     # Issue #1616: Per-run cost fields (enriched from Postgres usage_logs)
     total_cost_usd: float | None = Field(
         default=None,
