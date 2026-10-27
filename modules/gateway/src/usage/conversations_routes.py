@@ -17,7 +17,7 @@ import boto3
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
-from sqlalchemy import String, func, literal_column, or_, select, tuple_
+from sqlalchemy import String, and_, func, literal_column, or_, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.auth.dependencies import get_current_user
@@ -58,8 +58,18 @@ async def owner_identities(db: AsyncSession, context: TokenContext) -> set[str]:
 
 
 def _owned(identities: set[str], context: TokenContext):
+    """Rows that belong to the caller.
+
+    Their own rows carry their tenant. Rows a Dev Box wrote for them carry the guest identity's tenant
+    (``__platform__`` on dev, 2026-10-27) with the owner's member id in ``owner_user_id`` — that id is a
+    tenant-scoped ``users.id``, so matching it needs no org predicate. Rows the proxy never labelled
+    (before the capture shipped) have no harness and are not conversations.
+    """
     ids = sorted(identities)
-    return (UsageLog.org_id == context.org_id, or_(UsageLog.user_id.in_(ids), UsageLog.owner_user_id.in_(ids)))
+    return (
+        UsageLog.harness.is_not(None),
+        or_(and_(UsageLog.org_id == context.org_id, UsageLog.user_id.in_(ids)), UsageLog.owner_user_id.in_(ids)),
+    )
 
 
 def _valid_harness(value: str | None) -> bool:

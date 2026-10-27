@@ -78,6 +78,7 @@ async def seeded(db_session):
             origin="dev_box",
             title="rank repos by commits",
             model="openai.gpt-6-astra",
+            org_id="__platform__",
         ),
         _row(
             5,
@@ -88,6 +89,7 @@ async def seeded(db_session):
             conversation_id="thread-9",
             origin="dev_box",
             model="openai.gpt-6-astra",
+            org_id="__platform__",
         ),
         # untracked Kiro turns on the box, same day
         _row(
@@ -98,7 +100,10 @@ async def seeded(db_session):
             harness="kiro_crew",
             conversation_id=None,
             origin="dev_box",
+            org_id="__platform__",
         ),
+        # a row from before the capture shipped: no harness, no origin — not a conversation
+        _row(9, at=T0 + timedelta(minutes=30), harness=None, conversation_id=None, origin=None),
         # someone else's conversation in the same org, and the same subject in another org
         _row(7, at=T0 + timedelta(minutes=20), user_id="other-user", conversation_id="sess-other"),
         _row(8, at=T0 + timedelta(minutes=21), org_id="org-b", conversation_id="sess-elsewhere"),
@@ -137,7 +142,7 @@ def test_lists_the_owners_conversations_newest_first_with_both_identities(client
         ("codex_cli", "thread-9", "dev_box", 2),
         ("claude_code", "sess-1", "direct", 3),
         ("kiro_crew", "untracked:2026-10-26", "dev_box", 1),
-    ], "newest activity first; the Dev Box rows count for the owner; other users and orgs are absent"
+    ], "newest first; Dev Box rows (platform tenant) count for the owner; other users/orgs and unlabelled rows absent"
     codex, claude, kiro = body["conversations"]
     assert codex["title"] == "rank repos by commits" and codex["models"] == ["openai.gpt-6-astra"] and codex["cost_usd"] == pytest.approx(0.02)
     assert (
