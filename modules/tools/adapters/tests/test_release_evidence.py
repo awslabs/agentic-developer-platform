@@ -18,10 +18,8 @@ ROOT = Path(__file__).parents[1]
 
 
 @pytest.fixture
-def cluster(configuration):
-    # The runtime fixture is parametrized indirectly; a request stub without a
-    # param selects its default foundation-mode cluster.
-    return runtime_fixtures.cluster.__wrapped__(configuration, SimpleNamespace())
+def cluster(configuration, request):
+    return runtime_fixtures.cluster.__wrapped__(configuration, request)
 
 
 @pytest.fixture
