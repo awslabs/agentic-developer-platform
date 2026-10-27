@@ -357,6 +357,7 @@ jobs:
         env:
           ADP_WORKFLOW_REVISION: ${{ github.workflow_sha }}
           ACCOUNT_ID: ${{ vars.ADP_TOOLS_ACCOUNT_ID }}
+          ENVIRONMENT: dev
           AWS_REGION: ${{ vars.ADP_TOOLS_REGION || 'us-east-1' }}
         run: python3 "$RUNNER_TEMP/adp-deployment-evidence/scripts/publish-deployment-evidence.py" context tools-platform-deploy.yml "$ADP_TOOLS_ADAPTER_HANDOFF_CONTEXT"
       - name: Select the protected cluster
@@ -377,6 +378,7 @@ jobs:
         env:
           ADP_WORKFLOW_REVISION: ${{ github.workflow_sha }}
           ACCOUNT_ID: ${{ vars.ADP_TOOLS_ACCOUNT_ID }}
+          ENVIRONMENT: dev
           AWS_REGION: ${{ vars.ADP_TOOLS_REGION || 'us-east-1' }}
         run: python3 "$RUNNER_TEMP/adp-deployment-evidence/scripts/publish-deployment-evidence.py" context tools-platform-deploy.yml "$ADP_TOOLS_ADAPTER_RELEASE_DIR/deployment-context.json"
       - name: Publish correlated generic handoff delivery evidence

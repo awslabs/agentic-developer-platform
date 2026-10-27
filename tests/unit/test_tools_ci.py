@@ -31,6 +31,27 @@ def _selected(paths: list[str], changed_file: str) -> bool:
     return selected
 
 
+def test_adapter_handoff_publishers_receive_the_deployment_environment():
+    workflow = yaml.load(
+        (WORKFLOWS / "tools-platform-deploy.yml").read_text(),
+        Loader=yaml.BaseLoader,
+    )
+    job = workflow["jobs"]["adapter-handoff"]
+    publishers = [
+        step for step in job["steps"]
+        if "publish-deployment-evidence.py\" context " in step.get("run", "")
+    ]
+    assert len(publishers) == 2
+    for step in publishers:
+        environment = {
+            **workflow.get("env", {}),
+            **job.get("env", {}),
+            **step.get("env", {}),
+        }
+        assert environment["ENVIRONMENT"] == environment["ADP_TOOLS_ENVIRONMENT"]
+        assert environment["ACCOUNT_ID"] == environment["ADP_TOOLS_ACCOUNT_ID"]
+
+
 @pytest.mark.parametrize(
     "changed_file",
     [
