@@ -853,3 +853,76 @@ def test_owning_terraform_readback_retains_prepared_or_active_routes(cloud, rete
     query["specification"] = json.dumps(specification)
     with pytest.raises(ValueError):
         retention.read_selection(query, call)
+
+
+def transport(value, request_id):
+    """Model a real boto3 response: the stage plus its per-call transport metadata.
+
+    The modeled AWS CLI responses elsewhere in this module carry no
+    ResponseMetadata, so these fixtures reproduce what boto3 actually returns
+    to preparation and to the fenced transition.
+    """
+    return {
+        **copy.deepcopy(value),
+        "ResponseMetadata": {
+            "RequestId": request_id,
+            "HTTPStatusCode": 200,
+            "HTTPHeaders": {"x-amzn-requestid": request_id, "content-type": "application/json"},
+            "RetryAttempts": 0,
+        },
+    }
+
+
+def varying_stage_reads(cloud, requests, *, redeploy=None):
+    """Return a get_stage that mirrors boto3 by issuing a fresh RequestId per call.
+
+    With redeploy set, the stage is actually redeployed after the first read so
+    the readback still has to refuse a changed deployment.
+    """
+    original = cloud.get_stage
+
+    def get_stage(stageName, **arguments):
+        request_id = f"{len(requests):08x}-7b2a-4f1e-9c3d-5e6f70819a2b"
+        value = transport(original(stageName=stageName, **arguments), request_id)
+        requests.append(request_id)
+        if redeploy is not None and len(requests) == 1:
+            cloud.stages[stageName]["deploymentId"] = redeploy
+        return value
+
+    return get_stage
+
+
+def stage_backend(cloud):
+    plan = {"api_id": cloud.config["api_id"], "stage": cloud.config["stage"]}
+    return cloud.backend({"selectors": configuration()["selectors"], "plan": plan}, cloud.env)
+
+
+@pytest.mark.parametrize("subject", ["preparation", "transition"])
+def test_stage_readback_confirms_an_unchanged_stage_across_fresh_request_ids(cloud, subject):
+    """Transport metadata alone must not look like a stage that changed under us."""
+    requests = []
+    cloud.get_stage = varying_stage_reads(cloud, requests)
+    if subject == "preparation":
+        selected, document = cloud.preparer().read(cloud.config["stage"])
+        assert set(document["paths"]) == {"/internal/v1/tools/knowledge/mcp"}
+        deployment = selected["deploymentId"]
+    else:
+        deployment, document = stage_backend(cloud).export(cloud.config["stage"])
+        assert type(document["paths"]) is dict
+    assert deployment == cloud.stages[cloud.config["stage"]]["deploymentId"] == "original"
+    assert len(requests) == 2 and len(set(requests)) == 2
+    assert cloud.calls == []
+
+
+@pytest.mark.parametrize("subject", ["preparation", "transition"])
+def test_stage_readback_still_refuses_an_actual_deployment_change_between_reads(cloud, subject):
+    """A real redeployment between the two reads must keep refusing the handoff."""
+    stage = cloud.config["stage"]
+    cloud.deployments["later"] = {"id": "later", "document": copy.deepcopy(cloud.document)}
+    requests = []
+    cloud.get_stage = varying_stage_reads(cloud, requests, redeploy="later")
+    read = cloud.preparer().read if subject == "preparation" else stage_backend(cloud).export
+    with pytest.raises(ValueError):
+        read(stage)
+    assert len(requests) == 2 and cloud.stages[stage]["deploymentId"] == "later"
+    assert cloud.calls == []
