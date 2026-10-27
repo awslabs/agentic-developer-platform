@@ -499,7 +499,7 @@ class TaskModel:
         error_code = "model_access_denied"
         context = policy.context
         try:
-            work_scope = task.get("input", {}).get("work_scope")
+            work_scope = grant["input"].get("work_scope")
             if work_scope is not None:
                 from src.products.work_scope import ProjectAttribution, authorize_project_selection, bind_run
 
