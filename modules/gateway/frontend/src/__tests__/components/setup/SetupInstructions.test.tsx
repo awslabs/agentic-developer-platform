@@ -326,7 +326,7 @@ describe('SetupInstructions', () => {
     expect(document.body.textContent ?? '').not.toContain('refresh-token-value');
   });
 
-  it.each(['Claude Code', 'Codex'])('distinguishes GitHub and native admin sign-in on %s', async (tab) => {
+  it.each(['Claude Code', 'Codex'])('distinguishes GitHub, native admin and native member sign-in on %s', async (tab) => {
     render(<SetupInstructions />);
     await userEvent.click(screen.getByRole('tab', { name: tab }));
     const text = document.body.textContent ?? '';
@@ -335,7 +335,10 @@ describe('SetupInstructions', () => {
     expect(text).toContain('Native platform administrators:');
     expect(primarySnippets()).toContain('adp admin login');
     expect(text).toContain('requires platform-administrator privileges');
-    expect(text).toContain('Other password-based accounts cannot use browser approval');
+    expect(text).toContain('Native members:');
+    expect(text).toContain('Sign in with Email');
+    expect(text).toContain('expand the token import fallback below and use Connect CLI');
+    expect(text).toContain('This fallback requires AWS CLI on the machine running ADP');
     expect(text).not.toContain('~/.adp/bin/bg-cognito-auth.sh login');
   });
 

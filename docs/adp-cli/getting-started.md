@@ -10,9 +10,10 @@
 - To use shared ADP tools, an administrator must enable the separate Tools
   backend for the deployment. Model access and local file or shell tools work
   independently.
-- AWS CLI v2 and an authorized AWS role session only when creating AWS roles
-  directly. Ordinary ADP browser login and tool use do not require local AWS
-  credentials.
+- AWS CLI for the [refresh-token import fallback](#refresh-token-import-fallback).
+  Creating AWS roles directly also requires AWS CLI v2 and an authorized AWS
+  role session. Ordinary ADP browser login and tool use do not require local
+  AWS credentials.
 
 For npm installations, install **Node.js 22 or newer with npm** from the
 [official Node.js download page](https://nodejs.org/en/download). Current Claude
@@ -173,9 +174,11 @@ credentials and checks that the account has platform-administrator privileges. I
 supports password-change and SMS/authenticator MFA challenges. If further
 enrollment is required, follow the browser action it reports and rerun login.
 
-Other native password-based accounts cannot use the GitHub browser-approval
-flow or `adp admin login`. Ask your administrator for a supported CLI sign-in
-method.
+Native members use **Sign in with Email** in the ADP dashboard, then open
+**CLI Setup → Browser approval unavailable? Advanced token import fallback →
+Connect CLI**. Follow the [refresh-token import fallback](#refresh-token-import-fallback),
+which requires AWS CLI on the machine running ADP. `adp admin login` remains
+limited to platform administrators.
 
 `admin setup` checks Bedrock and GitHub configuration and offers to resume
 pending setup. ADP administrator privileges do not grant AWS role-creation or
@@ -375,8 +378,11 @@ CLI. There is no `adp uninstall` command.
 
 ## Refresh-token import fallback
 
-When browser approval is unavailable, the compatibility import flow can seed
-the session from a refresh token supplied by the ADP browser setup flow:
+Native members and accounts without browser approval can seed the CLI session
+from a browser refresh token. Install AWS CLI on the machine running ADP first.
+Native members sign in to the dashboard with **Sign in with Email**. Open
+**CLI Setup**, expand **Browser approval unavailable? Advanced token import
+fallback**, and use **Connect CLI** to reveal the token and copy the import command:
 
 ```bash
 adp import --gateway-url https://adp.example.com/api

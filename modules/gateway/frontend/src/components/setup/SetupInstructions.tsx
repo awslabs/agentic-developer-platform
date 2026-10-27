@@ -21,8 +21,8 @@
  *
  * 3. **Sign-in matches the account.** GitHub users approve `adp login` in a
  *    browser (including on a separate computer for SSH). Native platform admins
- *    use `adp admin login`. One login serves every tool; token import remains a
- *    collapsed compatibility fallback when browser approval is unavailable.
+ *    use `adp admin login`. Native members use the browser's Email login and
+ *    import its refresh token. One login serves every tool.
  *
  * Invariants worth preserving on edit:
  * - The base URL is resolved at runtime from the real origin. Never a placeholder.
@@ -189,8 +189,8 @@ interface SetupStep {
 
 /**
  * Shared prerequisites for the `adp` flow. Deliberately does NOT list the `aws`
- * CLI: gateway users hold no AWS credentials, and gateway-routed refresh (#4846)
- * is what makes that true.
+ * CLI: browser approval and admin login use the gateway. The compatibility
+ * token-import fallback lists its AWS CLI prerequisite separately.
  */
 function AdpPrereqItems() {
   return (
@@ -367,8 +367,12 @@ function SignInStep() {
       </p>
       <CodeSnippet>{'adp admin login'}</CodeSnippet>
       <p className="text-gray-500 dark:text-gray-400">
-        This command requires platform-administrator privileges. Other password-based accounts
-        cannot use browser approval; ask your administrator for a supported CLI sign-in method.
+        This command requires platform-administrator privileges.
+      </p>
+      <p>
+        <strong>Native members:</strong> use <strong>Sign in with Email</strong> in this dashboard,
+        then expand the token import fallback below and use <strong>Connect CLI</strong>.
+        This fallback requires AWS CLI on the machine running ADP.
       </p>
       <p>Confirm it worked:</p>
       <CodeSnippet>{'adp status'}</CodeSnippet>
@@ -383,8 +387,8 @@ function SignInStep() {
         </summary>
         <div className="mt-2 space-y-2">
           <p>
-            For deployments without browser approval, seed the CLI from this browser session. This
-            compatibility flow requires AWS CLI. Run{' '}
+            For native members or deployments without browser approval, seed the CLI from this
+            browser session. This compatibility flow requires AWS CLI. Run{' '}
             <code className={CODE}>adp import</code> and paste the revealed refresh token when
             prompted.
           </p>

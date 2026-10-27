@@ -53,8 +53,10 @@ before starting a separate create with a different name.
 - A Cognito user account (ask your platform admin) — GitHub sign-in counts
 - Claude Code (`npm install -g @anthropic-ai/claude-code`) or the Codex CLI
 
-The `aws` CLI is **not** required. Refresh is routed through the gateway, so
-ordinary users need no AWS credentials of their own.
+The `aws` CLI is not required for browser approval or native administrator login.
+The [refresh-token import fallback](#browser-approval-unavailable-advanced-import-fallback)
+used by native members requires AWS CLI. Ordinary users need no AWS credentials
+of their own.
 
 ### Start to finish
 
@@ -347,11 +349,13 @@ That's it. Claude Code calls `bg-cognito-auth.sh token` automatically via `apiKe
 
 For SSH or containers, use `login --web --no-browser` and open the printed
 approval URL on your own computer. Token import is a compatibility fallback
-when the deployment has not enabled web CLI login. It requires AWS CLI and
+for native members and deployments without web CLI login. It requires AWS CLI and
 uses the browser session's refresh token; prefer browser approval when available:
 
-1. Sign in to the dashboard with GitHub.
-2. Open **Settings → Connect CLI**, click **Reveal token**, and copy the refresh token.
+1. Sign in to the dashboard with **Sign in with Email** for a native member, or
+   GitHub for a GitHub account.
+2. Open **CLI Setup**, expand **Browser approval unavailable? Advanced token
+   import fallback**, and use **Connect CLI → Reveal** to copy the refresh token.
 3. On your laptop:
 
 ```bash
