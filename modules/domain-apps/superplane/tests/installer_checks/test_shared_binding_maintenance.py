@@ -167,6 +167,126 @@ def test_accepts_observed_dependencies_without_rewriting_them(plan, before):
     maintenance.check_plan(plan, before, NEW)
 
 
+@pytest.fixture
+def targeted_plan(plan):
+    # Terraform 1.14 marks a successful -target plan incomplete globally.
+    plan.update(terraform_version="1.14.0", complete=False, applyable=True)
+    plan["resource_changes"].append(
+        {
+            "address": 'module.owner[0].terraform_data.registration["superplane"]',
+            "mode": "managed",
+            "change": {"actions": ["no-op"]},
+        }
+    )
+    plan["checks"] = [
+        {
+            "address": {
+                "kind": "resource",
+                "to_display": "kubernetes_config_map.worker_gateway",
+            },
+            "status": "pass",
+            "instances": [
+                {"address": {"to_display": maintenance.TARGET}, "status": "pass"}
+            ],
+        },
+        {
+            "address": {
+                "kind": "resource",
+                "to_display": "module.owner.terraform_data.registration",
+            },
+            "status": "pass",
+            "instances": [
+                {
+                    "address": {
+                        "to_display": 'module.owner[0].terraform_data.registration["superplane"]'
+                    },
+                    "status": "pass",
+                }
+            ],
+        },
+        {
+            "address": {
+                "kind": "resource",
+                "to_display": "aws_lambda_function.unselected",
+            },
+            "status": "unknown",
+        },
+        {
+            "address": {"kind": "var", "to_display": "var.unselected"},
+            "status": "unknown",
+        },
+    ]
+    return plan
+
+
+def test_applyable_targeted_plan_retains_native_apply_and_completion_rules(
+    tmp_path, targeted_plan, before
+):
+    operation = NativeOperation(tmp_path, before, targeted_plan)
+    assert operation.apply("c" * 64)["status"] == "binding-and-native-state-observed"
+    assert operation.native_calls == 1
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("applyable", False),
+        ("applyable", None),
+        ("applyable", "true"),
+        ("errored", True),
+        ("errored", None),
+        ("deferred_changes", [{"reason": "resource_config_unknown"}]),
+    ],
+)
+def test_incomplete_plan_requires_explicit_success_without_deferrals(
+    targeted_plan, before, field, value
+):
+    targeted_plan[field] = value
+    with pytest.raises(Refusal, match="incomplete"):
+        maintenance.check_plan(targeted_plan, before, NEW)
+
+
+@pytest.mark.parametrize("index", [0, 1])
+@pytest.mark.parametrize("status", ["unknown", "fail", "error"])
+@pytest.mark.parametrize("instance", [False, True])
+def test_targeted_plan_requires_passing_selected_resource_and_instance_checks(
+    targeted_plan, before, index, status, instance
+):
+    check = targeted_plan["checks"][index]
+    (check["instances"][0] if instance else check)["status"] = status
+    with pytest.raises(Refusal, match="selected check"):
+        maintenance.check_plan(targeted_plan, before, NEW)
+
+
+@pytest.mark.parametrize("status", ["fail", "error", "unexpected"])
+def test_targeting_does_not_hide_failed_checks(targeted_plan, before, status):
+    targeted_plan["checks"][2]["status"] = status
+    with pytest.raises(Refusal, match="selected check"):
+        maintenance.check_plan(targeted_plan, before, NEW)
+
+
+@pytest.mark.parametrize(
+    "fault",
+    ["unknown-target", "unrelated-change", "replace-target", "import", "drift-delete"],
+)
+def test_targeted_incomplete_plan_preserves_closed_mutation_guards(
+    targeted_plan, before, fault
+):
+    target = targeted_plan["resource_changes"][0]
+    if fault == "unknown-target":
+        target["change"]["after_unknown"] = {"data": True}
+    elif fault == "unrelated-change":
+        targeted_plan["resource_changes"][1]["change"]["actions"] = ["update"]
+    elif fault == "replace-target":
+        target["change"]["actions"] = ["delete", "create"]
+    elif fault == "import":
+        target["change"]["importing"] = {"id": "another-object"}
+    else:
+        targeted_plan["resource_drift"] = [{"change": {"actions": ["delete"]}}]
+    with pytest.raises(Refusal):
+        maintenance.check_plan(targeted_plan, before, NEW)
+
+
 @pytest.mark.parametrize("field", ["uid", "name", "namespace", "resource_version"])
 def test_refuses_changed_configmap_identity(plan, before, field):
     change = plan["resource_changes"][0]["change"]
@@ -377,6 +497,140 @@ def test_namespace_mismatch_refuses_before_cloud_inspection(
         maintenance.Maintenance(
             environment, release, {"gateway_namespace": "other-gateway"}, tmp_path
         )
+
+
+@pytest.fixture
+def source_reader(tmp_path, monkeypatch):
+    runtime, tooling = "a" * 40, "b" * 40
+    webhook = tmp_path / "webhook"
+    webhook.mkdir()
+    (webhook / "owner.tf").write_text("# retained Terraform source\n")
+    monkeypatch.setattr(maintenance, "ROOT", tmp_path)
+    monkeypatch.setattr(maintenance, "WEBHOOK", webhook)
+    monkeypatch.setattr(
+        maintenance, "preservation_sources", lambda: {"owner.tf": "unchanged"}
+    )
+    operation = object.__new__(maintenance.Maintenance)
+    operation.lock = {
+        "source_revision": runtime,
+        "images": {"superplane-paid-worker": OLD},
+    }
+    operation.maintenance_source_revision = tooling
+    state = {
+        "head": tooling,
+        "dirty": "",
+        "ancestor": runtime,
+        "changes": [
+            "modules/domain-apps/superplane/installation/shared_binding_maintenance.py"
+        ],
+        "merged": {runtime, tooling},
+        "merged_reads": [],
+    }
+
+    def run(args):
+        if args[:2] == ["git", "rev-parse"]:
+            return state["head"]
+        if args[:2] == ["git", "status"]:
+            return state["dirty"]
+        if args[:2] == ["git", "ls-files"]:
+            return "webhook/owner.tf\n"
+        if args[:2] == ["git", "merge-base"]:
+            assert args[2:] == [runtime, state["head"]]
+            return state["ancestor"]
+        if args[:2] == ["git", "diff"]:
+            assert args[2:4] == ["--no-renames", "--name-only"]
+            return "\n".join(state["changes"])
+        assert args[:2] == ["gh", "api"]
+        candidate = args[2].split("/")[-1].split("...")[0]
+        state["merged_reads"].append(candidate)
+        return json.dumps(
+            {
+                "status": "ahead" if candidate in state["merged"] else "diverged",
+                "merge_base_commit": {"sha": candidate},
+            }
+        )
+
+    operation.run = run
+    return operation, state, runtime, tooling, webhook
+
+
+def test_separately_pinned_merged_tooling_preserves_runtime_release(source_reader):
+    operation, state, runtime, tooling, _ = source_reader
+    original = copy.deepcopy(operation.lock)
+    result = operation.source()
+    assert result["revision"] == result["maintenance_source_revision"] == tooling
+    assert result["runtime_revision"] == runtime
+    assert result["maintenance_source_changes"] == state["changes"]
+    assert set(state["merged_reads"]) == {runtime, tooling}
+    assert operation.lock == original
+
+
+def test_without_explicit_tooling_pin_source_must_match_runtime(source_reader):
+    operation, state, runtime, _, _ = source_reader
+    operation.maintenance_source_revision = None
+    with pytest.raises(Refusal, match="exact clean release"):
+        operation.source()
+    state["head"] = runtime
+    assert operation.source() == {
+        "revision": runtime,
+        "preservation_sources": {"owner.tf": "unchanged"},
+    }
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "pin",
+        "head",
+        "dirty",
+        "ancestor",
+        "runtime-unmerged",
+        "tooling-unmerged",
+        "untracked-terraform",
+    ],
+)
+def test_tooling_source_refuses_unpinned_unmerged_or_changed_checkout(
+    source_reader, fault
+):
+    operation, state, runtime, tooling, webhook = source_reader
+    if fault == "pin":
+        operation.maintenance_source_revision = "main"
+    elif fault == "head":
+        state["head"] = "c" * 40
+    elif fault == "dirty":
+        state["dirty"] = " M installation/shared_binding_maintenance.py"
+    elif fault == "ancestor":
+        state["ancestor"] = "c" * 40
+    elif fault == "runtime-unmerged":
+        state["merged"].remove(runtime)
+    elif fault == "tooling-unmerged":
+        state["merged"].remove(tooling)
+    else:
+        (webhook / "unexpected.tf").write_text("# refuse untracked configuration\n")
+    with pytest.raises(Refusal):
+        operation.source()
+
+
+@pytest.mark.parametrize(
+    "changed",
+    [
+        "modules/domain-apps/superplane/installation/runner.py",
+        "modules/domain-apps/superplane/installation/config.py",
+        "modules/domain-apps/superplane/installation/new_module.py",
+        "modules/domain-apps/superplane/tests/installer_checks/test_other.py",
+        "modules/domain-apps/superplane/src/superplane-api/app/installation.py",
+        "modules/agent-factory/webhook-ingress/infra/main.tf",
+        "modules/domain-apps/superplane/releases/superplane.lock.yaml",
+        "unrelated.md",
+    ],
+)
+def test_tooling_source_allowlist_cannot_change_runtime_terraform_or_other_files(
+    source_reader, changed
+):
+    operation, state, *_ = source_reader
+    state["changes"].append(changed)
+    with pytest.raises(Refusal, match="runtime, Terraform or unrelated"):
+        operation.source()
 
 
 @pytest.fixture

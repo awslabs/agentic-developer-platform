@@ -14,6 +14,20 @@ The current shared input overlay must preserve the installed registration,
 provider authority and unrelated shared settings; reconstruction is current input,
 not historical installation evidence.
 
+If the maintenance tooling was repaired after the runtime release, select a clean
+checkout at the exact merged tooling commit and pass
+`--maintenance-source-revision "$MERGED_MAINTENANCE_REVISION"` to every plan,
+apply and observe invocation. Keep the original qualified runtime release lock.
+Both revisions must belong to `main`, and the tooling revision must descend from
+the original runtime revision. Their source diff may contain only
+`installation/runtime_maintenance.py`, `installation/shared_binding_maintenance.py`,
+their two named `tests/installer_checks/test_*_maintenance.py` files, this guide,
+and `installation/RUNTIME-MAINTENANCE.md`. Runtime code, Terraform, release files
+and all other files must remain identical. The new receipt binds both revisions
+and the exact allowed changed paths; existing release locks and receipts are not
+rewritten. Preserve any earlier refused plan and prepare a fresh plan in a new
+directory using the fixed tooling.
+
 From the Superplane directory, prepare a native Terraform plan:
 
 ```bash
@@ -54,6 +68,14 @@ backend locking remain enabled. Review the private receipt, `binding.tfplan`, an
 `desired-inputs.tfvars.json`; the latter must be retained for subsequent shared
 Terraform operations. It is not installed as a public or automatic repository
 override.
+
+Terraform 1.14 reports `complete: false` for targeted plans because they omit
+resources outside the target graph. Such a plan is accepted only with explicit
+`applyable: true`, `errored: false`, no deferred changes, and the same resolved
+target and closed-change checks above. Resource checks for the selected graph,
+including dependencies and their instances, must pass. Unevaluated checks outside
+that graph may remain unknown; failed/error checks are refused. This establishes
+the bounded binding change, not whole-configuration convergence.
 
 Apply the reviewed saved plan within the existing maintenance authorization:
 

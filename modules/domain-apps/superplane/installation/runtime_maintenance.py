@@ -583,7 +583,11 @@ def main(argv=None):
                 }
                 installer.save()
             else:
-                value = reviewed(installer, load(path), args.approved_plan_sha256)
+                value = load(path)
+                require(
+                    digest(value) == args.approved_plan_sha256,
+                    "Exact saved maintenance plan approval required",
+                )
                 previous = load(installer.receipt_path)
                 require(
                     previous.get("installation_id") == installer.owner
@@ -595,7 +599,10 @@ def main(argv=None):
                     "Maintenance receipt identity differs",
                 )
                 installer.receipt, installer.run_id = previous, previous["run_id"]
+                # Live schema review uses kube exec, whose identity check saves
+                # observations. Restore the genuine receipt before any such read.
                 installer.target()
+                value = reviewed(installer, value, args.approved_plan_sha256)
                 if args.recover_lock:
                     installer.recover_lock(args.confirm_stopped)
                 elif args.observe:
