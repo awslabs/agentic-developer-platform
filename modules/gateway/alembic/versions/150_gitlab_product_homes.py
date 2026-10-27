@@ -4,8 +4,8 @@ import sqlalchemy as sa
 
 from alembic import op
 
-revision = "147_gitlab_product_homes"
-down_revision = "146_project_budgets"
+revision = "150_gitlab_product_homes"
+down_revision = "149_merge_l5_project_budgets"
 branch_labels = None
 depends_on = None
 

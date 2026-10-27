@@ -10,6 +10,12 @@ set -euo pipefail
 
 export DEBIAN_FRONTEND=noninteractive
 
+# The package otherwise reconfigures immediately from EXTERNAL_URL, before the
+# ALB/TLS and relative-root settings below exist, and attempts ACME validation
+# against CloudFront. Configure once only after all serving settings are ready.
+install -d -m 0755 /etc/gitlab
+touch /etc/gitlab/skip-auto-reconfigure
+
 # -----------------------------------------------------------------------------
 # System updates and dependencies
 # -----------------------------------------------------------------------------
@@ -41,6 +47,7 @@ rm -f "$GITLAB_REPO_SCRIPT"
 # Install GitLab CE
 # -----------------------------------------------------------------------------
 EXTERNAL_URL="${gitlab_external_url}" apt-get install -y gitlab-ce='${gitlab_package_version}'
+rm -f /etc/gitlab/skip-auto-reconfigure
 
 # -----------------------------------------------------------------------------
 # Configure GitLab — ALB terminates TLS, GitLab listens on HTTP:80
@@ -50,6 +57,7 @@ cat >> /etc/gitlab/gitlab.rb <<'GITLAB_CONFIG'
 # ALB handles TLS termination; GitLab serves HTTP only
 nginx['listen_port'] = 80
 nginx['listen_https'] = false
+letsencrypt['enable'] = false
 
 # Trust the ALB's X-Forwarded headers
 nginx['proxy_set_headers'] = {

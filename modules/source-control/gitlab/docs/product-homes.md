@@ -51,7 +51,7 @@ plans, backups, and deployment receipts outside public source control.
    stores its token directly in the module's secret. It never prints the token.
    The token expires after 90 days; operators must renew it before expiry. The
    bootstrap helper deliberately preserves an existing credential.
-6. Deploy the gateway code and migration `147_gitlab_product_homes`. Render
+6. Deploy the gateway code and migration `150_gitlab_product_homes`. Render
    `infra/home-reconciler.yaml` with the reviewed gateway image digest and
    Terraform's `home_reconciler_role_arn`, then apply it to the existing EKS
    cluster. The worker uses the existing gateway ConfigMap for database

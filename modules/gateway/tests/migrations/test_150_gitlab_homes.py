@@ -10,7 +10,7 @@ from tests.migrations.conftest_postgres import downgrade, upgrade
 
 
 def test_tenant_binding_uniqueness_and_code_rollback(pg_url):
-    upgrade(pg_url, "147_gitlab_product_homes")
+    upgrade(pg_url, "150_gitlab_product_homes")
     engine = create_engine(pg_url)
     with Session(engine) as db:
         db.add(Organization(id="tenant-a", name="Example"))
@@ -32,8 +32,8 @@ def test_tenant_binding_uniqueness_and_code_rollback(pg_url):
         with pytest.raises(psycopg2.errors.ForeignKeyViolation):
             cursor.execute("""INSERT INTO product_gitlab_homes (tenant_id,product_id,instance_url)
                 VALUES ('tenant-b','product-a','https://gitlab.example.test')""")
-    downgrade(pg_url, "146_project_budgets")
-    upgrade(pg_url, "147_gitlab_product_homes")
+    downgrade(pg_url, "149_merge_l5_project_budgets")
+    upgrade(pg_url, "150_gitlab_product_homes")
     with psycopg2.connect(pg_url) as conn, conn.cursor() as cursor:
         cursor.execute("SELECT group_id FROM product_gitlab_homes")
         assert cursor.fetchall() == [(42,)]
