@@ -1,7 +1,7 @@
 {
   "version": 2,
   "issue": 8453,
-  "updated_at": "2026-10-27T21:12:06.758Z",
+  "updated_at": "2026-10-27T21:15:05.304Z",
   "node_address": "atlassian-adapters-8445-parallel/epic-8445/w09-release/handoff-preparation-repair-9131",
   "flow_id": "902b4409-f0a6-4b16-82ce-bd878cc45ad3",
   "plan": [
@@ -199,8 +199,10 @@
       "title": "Resume partial releases and verify the previous group before reopening traffic",
       "status": "done",
       "covers": [],
-      "files": [],
-      "note": "Prior reconciliation retained; PR #9131 supplies a narrow preparation recovery repair under review.",
+      "files": [
+        "modules/tools/adapters/prepare_handoff.py"
+      ],
+      "note": "Prior reconciliation retained; the narrow authorized preparation-recovery repair is published in ready PR #9131 at 6edc3e0bd. Physical rollback remains unverified.",
       "planStep": {
         "id": "recovery",
         "title": "Recover or reverse interrupted releases without losing existing authority"
@@ -214,7 +216,7 @@
       "finished_at": "2026-10-25T12:34:58.939Z",
       "run_id": "orch:eb3cf7c8-e7be-5b9e-b979-a701d84c69bb",
       "attempt": 1,
-      "checkpoint_note": "Prior reconciliation retained; PR #9131 supplies a narrow preparation recovery repair under review."
+      "checkpoint_note": "Prior reconciliation retained; the narrow authorized preparation-recovery repair is published in ready PR #9131 at 6edc3e0bd. Physical rollback remains unverified."
     },
     {
       "id": "AC-02-t1",
@@ -225,8 +227,10 @@
       "covers": [
         "AC-02-c1"
       ],
-      "files": [],
-      "note": "Prior local fixtures passed; PR #9131 focused checks will be independently rerun. Not deployed rollback.",
+      "files": [
+        "modules/tools/adapters/tests/test_prepare_handoff.py"
+      ],
+      "note": "At PR #9131 head, 63 preparation, 51 handoff release/delivery and 10 catalogue-binding tests passed locally; not a deployed rollback.",
       "planStep": {
         "id": "recovery",
         "title": "Recover or reverse interrupted releases without losing existing authority"
@@ -235,7 +239,7 @@
       "finished_at": "2026-10-25T12:34:58.939Z",
       "run_id": "orch:eb3cf7c8-e7be-5b9e-b979-a701d84c69bb",
       "attempt": 1,
-      "checkpoint_note": "Prior local fixtures passed; PR #9131 focused checks will be independently rerun. Not deployed rollback."
+      "checkpoint_note": "At PR #9131 head, 63 preparation, 51 handoff release/delivery and 10 catalogue-binding tests passed locally; not a deployed rollback."
     },
     {
       "id": "AC-02-t2",
@@ -246,8 +250,10 @@
       "covers": [
         "AC-02-c1"
       ],
-      "files": [],
-      "note": "Prior fault fixtures passed; no live Jira replay.",
+      "files": [
+        "modules/tools/adapters/tests/test_prepare_handoff.py"
+      ],
+      "note": "Interruption and new-attempt recovery fixtures passed within the preparation suite at PR #9131 head; no live Jira replay.",
       "planStep": {
         "id": "recovery",
         "title": "Recover or reverse interrupted releases without losing existing authority"
@@ -259,7 +265,7 @@
       "finished_at": "2026-10-25T12:37:56.028Z",
       "run_id": "orch:eb3cf7c8-e7be-5b9e-b979-a701d84c69bb",
       "attempt": 1,
-      "checkpoint_note": "Prior fault fixtures passed; no live Jira replay."
+      "checkpoint_note": "Interruption and new-attempt recovery fixtures passed within the preparation suite at PR #9131 head; no live Jira replay."
     },
     {
       "id": "AC-02-t3",
@@ -314,7 +320,7 @@
         "AC-03-c1"
       ],
       "files": [],
-      "note": "Prior source fixture and public-documentation checks passed.",
+      "note": "Prior source fixture and public-documentation checks passed; no documentation changed in this turn.",
       "planStep": {
         "id": "guidance",
         "title": "Give users and operators accurate, safe release instructions"
@@ -323,7 +329,7 @@
       "finished_at": "2026-10-25T12:41:04.281Z",
       "run_id": "orch:eb3cf7c8-e7be-5b9e-b979-a701d84c69bb",
       "attempt": 1,
-      "checkpoint_note": "Prior source fixture and public-documentation checks passed."
+      "checkpoint_note": "Prior source fixture and public-documentation checks passed; no documentation changed in this turn."
     },
     {
       "id": "AC-04-c1",
@@ -355,7 +361,7 @@
       "status": "blocked",
       "covers": [],
       "files": [],
-      "note": "Protected writer/readback exist and gateway-binding PR #9120 has merged. Connector execution issue #8449 remains open; release owner must confirm combined handoff.",
+      "note": "Protected writer/readback exist and gateway-binding PR #9120 is merged. Connector execution issue #8449 remains open; release owner must confirm combined handoff after integration.",
       "planStep": {
         "id": "isolation",
         "title": "Hand off four connectors together while leaving core and unrelated tools available"
@@ -367,7 +373,7 @@
       "finished_at": null,
       "run_id": "orch:b6fb489d-1bf2-5c58-98cd-471f1c641b37",
       "attempt": 2,
-      "checkpoint_note": "Protected writer/readback exist and gateway-binding PR #9120 has merged. Connector execution issue #8449 remains open; release owner must confirm combined handoff."
+      "checkpoint_note": "Protected writer/readback exist and gateway-binding PR #9120 is merged. Connector execution issue #8449 remains open; release owner must confirm combined handoff after integration."
     },
     {
       "id": "AC-04-t1",
@@ -380,7 +386,7 @@
         "AC-04-c-wire"
       ],
       "files": [],
-      "note": "Combined protected handoff, gateway redeploy persistence and rollback require connector execution integration; previous Docker qualification skipped.",
+      "note": "Combined protected handoff, gateway redeploy persistence and rollback require #8449 integration. Earlier Docker qualification was skipped; this turn’s focused tests do not close the integrated task.",
       "planStep": {
         "id": "isolation",
         "title": "Hand off four connectors together while leaving core and unrelated tools available"
@@ -389,7 +395,7 @@
       "finished_at": null,
       "run_id": null,
       "attempt": 0,
-      "checkpoint_note": "Combined protected handoff, gateway redeploy persistence and rollback require connector execution integration; previous Docker qualification skipped."
+      "checkpoint_note": "Combined protected handoff, gateway redeploy persistence and rollback require #8449 integration. Earlier Docker qualification was skipped; this turn’s focused tests do not close the integrated task."
     },
     {
       "id": "AC-04-t2",
@@ -488,7 +494,7 @@
         "SCN-03-c1"
       ],
       "files": [],
-      "note": "deployed-target: final combined campaign, independent operator and release owner; pinned target required.",
+      "note": "deployed-target: final combined campaign, independent operator and release owner; final pinned target required.",
       "planStep": {
         "id": "guidance",
         "title": "Give users and operators accurate, safe release instructions"
@@ -497,7 +503,7 @@
       "finished_at": null,
       "run_id": null,
       "attempt": 0,
-      "checkpoint_note": "deployed-target: final combined campaign, independent operator and release owner; pinned target required."
+      "checkpoint_note": "deployed-target: final combined campaign, independent operator and release owner; final pinned target required."
     },
     {
       "id": "SCN-04-c1",
