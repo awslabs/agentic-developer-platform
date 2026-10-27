@@ -22,7 +22,7 @@
     "branch/environment protections admit the actual automated actors; no bypass",
     "gateway, worker and scheduler have protected operations and durable continuation enabled",
     "future workflow definition resolved from verified predecessor, not a guessed future SHA",
-    "existing self-hosted runner job timeout >=3120 minutes, flow/execution authority window covers soak/recovery, expiry has >=56 hours left",
+    "existing runner pool supports four-hour measurement jobs capped at 300 minutes, fresh job credentials and >=56-hour workflow/execution/authority window; expiry has >=56 hours left",
     "finalizer authority and external ledger/schedule survive stopped worker and disabled feature"
   ],
   "automatic_implementation_checks": [

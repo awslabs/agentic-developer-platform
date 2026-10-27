@@ -66,8 +66,9 @@ with that list and checks fixture keys are a subset. Missing fields fail. Planne
 fields or mocks cannot establish a live contract.
 
 The ≥48-hour soak runs in the admitted workflow on an existing qualified
-self-hosted runner with at least a 52-hour job window. This reserves runner
-capacity/cost; it avoids depending on an interactive agent or inventing an
+self-hosted runner pool as twelve checkpointed four-hour jobs (300-minute job
+limits) and a short final qualification job. Fresh job credentials and a >=56-hour
+workflow/engine window are required. This reserves runner capacity/cost; it avoids depending on an interactive agent or inventing an
 unimplemented scheduler adapter. S07 writes durable checkpoints, supports
 reattachment/retry and qualifies worker/workflow loss. Final readback requires
 fresh authority and coherent artifacts. The [unattended contract](unattended-execution.md)

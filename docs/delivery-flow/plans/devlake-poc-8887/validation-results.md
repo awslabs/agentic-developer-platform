@@ -39,6 +39,7 @@ until implementation and the acceptance campaign.
 
 The unattended amendment follows the explicit owner request. It removes routine
 human checkpoints without claiming a live qualification. The existing self-hosted
-runner must support the 52-hour workflow window, and S07 must prove actual repair,
+runner pool must support bounded jobs with fresh credentials and the engine/workflow
+must support the 56-hour campaign window, and S07 must prove actual repair,
 continuation and closure paths before runtime dependence. The public plan remains
 unresolved and inactive; schema checks are not proof of those external facts.

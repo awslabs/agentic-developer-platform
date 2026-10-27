@@ -69,5 +69,5 @@
   },
   "execution_mode": "unattended_after_initial_acceptance",
   "routine_human_evaluations": 0,
-  "soak_execution": "Existing qualified self-hosted workflow runner, >=52-hour job window, durable checkpoint/reattachment and bounded retry; S07 qualifies actual actor path."
+  "soak_execution": "One campaign: twelve checkpointed four-hour jobs capped at 300 minutes, fresh job credentials, short final qualify job; existing runner pool and >=56-hour workflow/engine authority window. S07 qualifies actual actor recovery."
 }

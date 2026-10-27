@@ -115,24 +115,30 @@ authority refusal remains an explicit exception with the original evidence intac
 
 ## Forty-eight-hour soak without an interactive operator
 
-Use one admitted campaign workflow on an **existing qualified self-hosted runner**,
-with a job window of at least 3,120 minutes (52 hours) and compatible runner,
-execution, claim, credential and policy lifetimes. Qualify that configuration at
-launch; a normal short hosted job is insufficient. This deliberately reserves a
-runner during the soak, so its cost and capacity belong in the accepted budget.
-It adds no per-story deployment or new deployment engine.
+Use one admitted campaign workflow with a sequence of checkpointed jobs on
+existing qualified self-hosted runners. Plan twelve four-hour measurement blocks
+with each job capped at 300 minutes, followed by the short `qualify` job. All
+jobs use the same accepted source/configuration and durable campaign ID; each
+gets fresh job-scoped credentials and renews workload/provider credentials through
+the existing broker/IAM paths. Do not rely on one job token surviving the soak.
+Qualify the workflow/engine authority window for at least 56 hours, runner capacity
+and job deadlines before launch. This reserves runner capacity during measurement
+blocks; its cost belongs in the accepted budget. It adds no per-story deployment
+or new deployment engine.
 
 S07 checkpoints each bounded update/readback to the protected campaign ledger,
 keyed by accepted plan, campaign, source/configuration and component digests.
 The operations agent may exit/restart; scheduled continuation reattaches to the
 existing correlated workflow and reads its journal. Do not start a second release
-because a polling call or acknowledgement was lost. If the workflow/runner is
+because a polling call or acknowledgement was lost. If a job/workflow/runner is
 lost, an admitted retry uses the same compatible checkpoint ledger and proves the
 required elapsed time and all 20 observations; incompatible artifacts restart the
-affected measurement window. Never backdate or combine incompatible observations.
+affected measurement window. Never backdate, count unexecuted updates, or combine incompatible observations.
+A missed required observation remains failed; restart the affected measurement
+window when required instead of synthesizing a catch-up pass.
 
 S07 must qualify worker restart, workflow loss, queued CI, token refresh and
-checkpoint recovery before relying on them. A missing long-running runner or
+checkpoint recovery before relying on them. A missing qualified job/credential or
 continuation path is a launch blocker, not a promise of unattended execution.
 No workflow reports pilot acceptance before the soak completes. Verify the final
 runtime state and publish fresh evidence after measurements; a seven-day artifact

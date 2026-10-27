@@ -318,7 +318,7 @@ S09 supplies CI coverage for explicit version-3 repair paths. Operations retains
 ownership through diagnosis, checked repair merges, changed-component release
 and independent acceptance; it cannot finish on health alone. S07 qualifies the
 actual worker/controller repair and restart path, durable checkpoints and the
-existing self-hosted runner's >=52-hour campaign window before relying on them.
+short-job credential renewal and >=56-hour workflow/engine campaign window before relying on them.
 This reserves runner capacity/cost in the launch budget; it does not add a new
 deployment stage. Its completion consumer closes matching current issues only
 after final machine acceptance. Finalizer authority/ledger remains independent

@@ -106,7 +106,7 @@ connection, resource and private launch-manifest references. Both operations now
 carry complete contract templates and resolve future workflow definitions through
 verified predecessor receipts. Qualify the operations executor and durable
 continuation across gateway, worker and scheduler, and the existing self-hosted
-runner for the 52-hour campaign window. S07 delivers the runner/checker and proves
+runner pool for short jobs and the workflow/engine for the 56-hour campaign window. S07 delivers the runner/checker and proves
 repair/resumption before cloud effects; no human binding amendment is planned.
 
 S01 checks existing RDS IAM support/headroom, current #8373/#8374/#8375 capability
