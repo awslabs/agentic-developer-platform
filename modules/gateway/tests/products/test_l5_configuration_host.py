@@ -608,6 +608,9 @@ async def test_mounted_run_reads_and_queued_cancel_are_scoped(
     l5_owner,
     monkeypatch,
 ):
+    from l5_services.findings import normalize_result
+    from l5_services.models import AssessmentResult
+
     from src import l5_integration
 
     async with test_engine.begin() as connection:
@@ -714,6 +717,38 @@ async def test_mounted_run_reads_and_queued_cancel_are_scoped(
     assert read.status_code == 200, read.text
     assert read.json()["run_id"] == run_id
     assert read.headers["cache-control"] == "no-store"
+    run = await db_session.get(Run, (l5_owner.org_id, run_id))
+    native = {**source, "source_connection_id": "security-provider", "record_type": "threat_job", "record_id": "native-job"}
+    payload = {
+        "native_job_ref": native,
+        "coverage": "complete",
+        "findings": [
+            {
+                "native_id": "native-finding",
+                "kind": "candidate_threat",
+                "claim": "private host finding",
+                "provider_severity": "medium",
+                "source_refs": [source],
+            }
+        ],
+    }
+    result_id = str(uuid4())
+    detail, findings = normalize_result(run, result_id, 1, payload, datetime.now(UTC))
+    db_session.add(AssessmentResult(tenant_id=l5_owner.org_id, result_id=result_id, run_id=run_id, version=1, payload=payload))
+    db_session.add(detail)
+    db_session.add_all(findings)
+    await db_session.commit()
+    results_path = path.removesuffix("/runs") + "/results"
+    visible = await test_client.get(results_path, params={"limit": 1})
+    assert visible.status_code == 200, visible.text
+    assert [item["result_id"] for item in visible.json()["items"]] == [result_id]
+    artifact_id = visible.json()["items"][0]["findings_artifact"]["artifact_id"]
+    metadata_path = path.removesuffix("/runs") + f"/artifacts/{artifact_id}"
+    metadata = await test_client.get(metadata_path)
+    assert metadata.status_code == 200, metadata.text
+    content_path = metadata.json()["download_path"]
+    exported = await test_client.get(content_path)
+    assert exported.status_code == 200 and exported.json()["items"][0]["claim"] == "private host finding"
     listed = await test_client.get(path)
     assert listed.status_code == 200 and [item["run_id"] for item in listed.json()["items"]] == [run_id]
     db_session.expire_all()
@@ -721,6 +756,10 @@ async def test_mounted_run_reads_and_queued_cancel_are_scoped(
     assert (await db_session.get(Work, (l5_owner.org_id, work_id))).completed_at is None
 
     rights.clear()
+    assert (await test_client.get(results_path)).json() == {"items": []}
+    for location in (f"{results_path}/{result_id}", f"{results_path}/{result_id}/findings", metadata_path, content_path):
+        denied = await test_client.get(location)
+        assert denied.status_code == 404 and "private host finding" not in denied.text
     assert (await test_client.get(f"{path}/{run_id}")).status_code == 404
     assert (await test_client.get(path)).json()["items"] == []
     for operation in ("cancel", "reconcile", "retry"):

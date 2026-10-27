@@ -68,6 +68,23 @@ changes require a new contract version and explicit consumer compatibility tests
 This unshipped v1 proposal can be corrected before acceptance; these required-field
 changes supersede its earlier review draft, not a deployed v1 consumer contract.
 
+For Security results, `finding_count` counts normalized findings stored with the
+result. `findings_artifact` identifies a deterministic JSON export derived from
+the immutable finding rows when it fits the 8 MiB export bound; the artifact
+metadata and bytes routes check current Product, Project, owner and source rights
+on each request, including after a metadata link was issued. Provider-native
+artifact citations are retained as evidence references but cannot be fetched
+through this derived export route; callers do not receive an unverified raw S3
+URL. `manifest_ref` is present only when the sealed manifest itself has an
+artifact reference (an archive of source content is not that reference).
+Security results that declare `provider_outcome` retain the existing manifest
+requirement; a read projection without a manifest artifact omits that field.
+`publication_id` is omitted while Context publication is unavailable; it must
+never be fabricated to make an otherwise readable result pass schema validation.
+Comparison responses include each immutable result revision so callers can tie
+new, unchanged and resolved finding IDs to the exact scanned pair. Human triage
+revisions are independent and do not alter the scan comparison.
+
 ## DevOps extension (DA01)
 
 `service_id: devops` selects typed DevOps settings and run inputs; omitted

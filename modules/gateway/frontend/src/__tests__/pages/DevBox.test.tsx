@@ -7,7 +7,7 @@
  * block must work without it, and the assertions prove no credential-shaped text reaches the DOM.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import DevBoxPage from '@/pages/settings/DevBox';
 import { apiClient } from '@/services/api';
 import { resolveCrewDashboardDestination } from '@/services/crewDashboard';
@@ -252,7 +252,7 @@ describe('the one primary action', () => {
     ['running box', [running], 'Open my Dev Box'],
   ])('%s: the click opens the interstitial tab synchronously with a one-time intent and makes no call itself', async (_label, items, label) => {
     api.items = items;
-    renderPage();
+    await act(async () => { renderPage(); });
     const button = await screen.findByRole('button', { name: label });
     const callsBefore = vi.mocked(apiClient.get).mock.calls.length;
     fireEvent.click(button);

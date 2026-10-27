@@ -1,0 +1,111 @@
+"""Public result readback; the host authorizes runs before constructing the store."""
+
+from datetime import UTC, timedelta
+from urllib.parse import quote
+
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
+
+from l5_services.triage import append_triage, triage_history
+
+
+def create_results_router(backend_dependency):
+    router = APIRouter(tags=["l5-security"])
+
+    async def scoped(backend, product_id, project_id, service_id):
+        if service_id != "security":
+            raise HTTPException(404, detail={"code": "not_found"})
+        return await backend.result_store(product_id, project_id, service_id)
+
+    @router.get("/results", operation_id="listResults")
+    async def list_results(product_id: str, project_id: str, service_id: str, response: Response,
+                           limit: int = Query(25, ge=1, le=100),
+                           cursor: str | None = Query(None, min_length=1, max_length=2048),
+                           backend=Depends(backend_dependency)):
+        store = await scoped(backend, product_id, project_id, service_id)
+        records = await store.list(cursor)
+        page = records[:limit]
+        response.headers["Cache-Control"] = "no-store"
+        output = {"items": page}
+        if len(records) > limit:
+            output["next_cursor"] = page[-1]["result_id"]
+        return output
+
+    @router.get("/results/{result_id}", operation_id="getResult")
+    async def get_result(product_id: str, project_id: str, service_id: str, result_id: str,
+                         response: Response, backend=Depends(backend_dependency)):
+        store = await scoped(backend, product_id, project_id, service_id)
+        result = await store.get(result_id)
+        response.headers["ETag"] = f'"{result["revision"]}"'
+        response.headers["Cache-Control"] = "no-store"
+        return result
+
+    @router.get("/results/{result_id}/findings", operation_id="listFindings")
+    async def list_findings(product_id: str, project_id: str, service_id: str, result_id: str,
+                            response: Response, limit: int = Query(25, ge=1, le=100),
+                            cursor: str | None = Query(None, min_length=1, max_length=2048),
+                            backend=Depends(backend_dependency)):
+        store = await scoped(backend, product_id, project_id, service_id)
+        records = await store.findings(result_id, cursor)
+        page = records[:limit]
+        response.headers["Cache-Control"] = "no-store"
+        output = {"items": page}
+        if len(records) > limit:
+            output["next_cursor"] = page[-1]["finding_id"]
+        return output
+
+    @router.post("/comparisons", operation_id="compareResults")
+    async def compare_results(product_id: str, project_id: str, service_id: str, body: dict,
+                              response: Response, backend=Depends(backend_dependency)):
+        if (set(body) != {"baseline_result_id", "candidate_result_id"} or
+                any(not isinstance(value, str) or not value for value in body.values())):
+            raise HTTPException(422, detail={"code": "validation_error"})
+        store = await scoped(backend, product_id, project_id, service_id)
+        output = await store.compare(body["baseline_result_id"], body["candidate_result_id"])
+        response.headers["Cache-Control"] = "no-store"
+        return output
+
+    @router.get("/results/{result_id}/findings/{finding_id}/triage", operation_id="listTriage")
+    async def list_triage(product_id: str, project_id: str, service_id: str, result_id: str,
+                          finding_id: str, response: Response, backend=Depends(backend_dependency)):
+        store = await scoped(backend, product_id, project_id, service_id)
+        items, revision = await triage_history(store, result_id, finding_id)
+        response.headers["ETag"] = f'"{revision}"'
+        response.headers["Cache-Control"] = "no-store"
+        return {"items": items}
+
+    @router.put("/results/{result_id}/findings/{finding_id}/triage", operation_id="setTriage")
+    async def set_triage(product_id: str, project_id: str, service_id: str, result_id: str,
+                         finding_id: str, decision: dict, response: Response,
+                         if_match: str | None = Header(None, alias="If-Match"),
+                         backend=Depends(backend_dependency)):
+        if if_match is None:
+            raise HTTPException(428, detail={"code": "precondition_required"})
+        store = await scoped(backend, product_id, project_id, service_id)
+        item = await append_triage(store, result_id, finding_id, decision, if_match)
+        response.headers["ETag"] = f'"{item["revision"]}"'
+        response.headers["Cache-Control"] = "no-store"
+        return item
+
+    @router.get("/artifacts/{artifact_id}", operation_id="getArtifactAccess")
+    async def artifact_access(product_id: str, project_id: str, service_id: str, artifact_id: str,
+                              response: Response, backend=Depends(backend_dependency)):
+        store = await scoped(backend, product_id, project_id, service_id)
+        reference, _ = await store.artifact(artifact_id)
+        prefix = (f"/v1/products/{quote(product_id, safe='')}/projects/{quote(project_id, safe='')}"
+                  f"/services/{quote(service_id, safe='')}")
+        response.headers["Cache-Control"] = "no-store"
+        return {"artifact": reference, "download_path": f"{prefix}/artifacts/{quote(artifact_id, safe='')}/content",
+                "expires_at": (store.clock().astimezone(UTC) + timedelta(minutes=5)).isoformat().replace("+00:00", "Z")}
+
+    @router.get("/artifacts/{artifact_id}/content", operation_id="downloadArtifact")
+    async def download_artifact(product_id: str, project_id: str, service_id: str, artifact_id: str,
+                                backend=Depends(backend_dependency)):
+        store = await scoped(backend, product_id, project_id, service_id)
+        reference, contents = await store.artifact(artifact_id)
+        return Response(content=contents, media_type="application/json", headers={
+            "Cache-Control": "no-store", "Content-Disposition": "attachment",
+            "Content-Security-Policy": "sandbox; default-src 'none'",
+            "X-Content-Type-Options": "nosniff", "X-Adp-Content-Sha256": reference["sha256"],
+        })
+
+    return router

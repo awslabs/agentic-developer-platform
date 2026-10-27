@@ -14,6 +14,7 @@ from l5_services.configuration_population import authorized_connection_refs, con
 from l5_services.devops.access import authorize_browser_launch
 from l5_services.devops_configuration import integration_readiness
 from l5_services.dispatcher import dispatch_work
+from l5_services.findings import ResultStore
 from l5_services.models.configuration import ConfigurationVersion
 from l5_services.models.devops_space import DevopsSpaceIntent
 from l5_services.models.receipt import RunReceipt
@@ -278,6 +279,13 @@ class GatewayConfigurationBackend:
     async def list_runs(self, product_id, project_id, service_id, cursor=None):
         store = await self.run_store(product_id, project_id, service_id)
         return await self.run_source_rights(project_id, await store.list(cursor=cursor))
+
+    async def result_store(self, product_id, project_id, service_id):
+        return ResultStore(
+            self.db,
+            await self.list_runs(product_id, project_id, service_id),
+            actor_id=self.actor.user_id if self.actor.account_type == "human" else None,
+        )
 
     async def cancel_run(self, product_id, project_id, service_id, run_id, reason, idempotency_key):
         await self.get_run(product_id, project_id, service_id, run_id)

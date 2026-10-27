@@ -12,6 +12,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from src.pool.simple_pool import SDK_BEFORE_SEND, SimplePoolService
+from src.proxy.exceptions import BedrockInvocationError
 from src.proxy.schemas import BedrockInvokeRequest
 from src.proxy.service import ProxyService
 
@@ -208,7 +209,13 @@ async def test_reader_deadline_closes_stalled_body_without_blocking_other_reques
 
 
 @pytest.mark.asyncio
-async def test_continuous_chunks_cannot_extend_bedrock_deadline():
+@pytest.mark.parametrize("defer_close", [False, True])
+async def test_continuous_chunks_cannot_extend_bedrock_deadline(defer_close):
+    release_close = threading.Event()
+    close_completed = threading.Event()
+    if not defer_close:
+        release_close.set()
+
     class ContinuousBody:
         def __init__(self):
             self.closed = False
@@ -221,19 +228,26 @@ async def test_continuous_chunks_cannot_extend_bedrock_deadline():
                 yield {"chunk": {"bytes": b'{"type":"content_block_delta"}'}}
 
         def close(self):
+            release_close.wait(2)
             self.closed = True
+            close_completed.set()
 
     body = ContinuousBody()
     client = SimpleNamespace(_disposable=False, invoke_model_with_response_stream=AsyncMock(return_value={"body": body}))
     proxy = ProxyService.__new__(ProxyService)
     chunks = []
-    with pytest.raises(Exception):
-        async with asyncio.timeout(1):
-            async for chunk in proxy._invoke_bedrock_stream(
-                client, "local-model", BedrockInvokeRequest(max_tokens=10, messages=[]), operation_timeout=0.07
-            ):
-                chunks.append(chunk)
-    assert chunks and body.closed
+    try:
+        with pytest.raises(BedrockInvocationError) as failure:
+            async with asyncio.timeout(1):
+                async for chunk in proxy._invoke_bedrock_stream(
+                    client, "local-model", BedrockInvokeRequest(max_tokens=10, messages=[]), operation_timeout=0.07
+                ):
+                    chunks.append(chunk)
+    finally:
+        release_close.set()
+        cleanup_finished = await asyncio.to_thread(close_completed.wait, 1)
+    assert isinstance(failure.value.__cause__, TimeoutError)
+    assert chunks and cleanup_finished and body.closed
     assert body.reads < 20
     client.invoke_model_with_response_stream.assert_awaited_once()
 

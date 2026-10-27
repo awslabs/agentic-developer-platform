@@ -1,0 +1,562 @@
+{
+  "version": 2,
+  "issue": 8692,
+  "updated_at": "2026-10-27T12:40:59.292Z",
+  "node_address": "l5-security-8682/epic-8682/w02-lifecycle/sa10-build",
+  "flow_id": "53b84f8a-1d18-4432-a195-dbd1f148bc1a",
+  "plan": [
+    {
+      "id": "results",
+      "title": "Make attributable assessment findings readable without losing coverage or uncertainty",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "SCN-01-c1",
+        "SCN-01-t1"
+      ],
+      "completed": 5,
+      "total": 5
+    },
+    {
+      "id": "triage",
+      "title": "Compare trustworthy revisions and preserve an auditable human triage history",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-c2",
+        "AC-02-t1",
+        "AC-02-t2",
+        "SCN-02-c1",
+        "SCN-02-t1"
+      ],
+      "completed": 6,
+      "total": 6
+    },
+    {
+      "id": "visibility",
+      "title": "Prevent disclosure through results, pagination, and artifact references",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-c-wire",
+        "AC-03-t1",
+        "AC-03-t2",
+        "SCN-03-c1",
+        "SCN-03-t1"
+      ],
+      "completed": 6,
+      "total": 6
+    },
+    {
+      "id": "merge-repair",
+      "title": "Integrate current base changes without losing Security or DevOps behavior",
+      "status": "done",
+      "taskIds": [
+        "merge-repair-code",
+        "merge-repair-test"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "ci-lint",
+      "title": "Restore required gateway lint checks without changing Security behavior",
+      "status": "done",
+      "taskIds": [
+        "ci-lint-code",
+        "ci-lint-test"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "ci-shard",
+      "title": "Determine whether the failed gateway check requires an in-scope repair",
+      "status": "done",
+      "taskIds": [
+        "ci-shard-verification"
+      ],
+      "completed": 1,
+      "total": 1
+    },
+    {
+      "id": "ci-frontend",
+      "title": "Make the DevBox click check independent of startup timing",
+      "status": "done",
+      "taskIds": [
+        "ci-frontend-test"
+      ],
+      "completed": 1,
+      "total": 1
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Persist immutable scoped results and deduplicated native findings with coverage, provenance, and unknown costs",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; unchanged by this lifecycle-test repair.",
+      "planStep": {
+        "id": "results",
+        "title": "Make attributable assessment findings readable without losing coverage or uncertainty"
+      },
+      "started_at": "2026-10-27T12:40:59.292Z",
+      "finished_at": "2026-10-27T12:40:59.292Z",
+      "run_id": "58daf764-82d9-512a-8d3e-d2f3ed3f85a1",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; unchanged by this lifecycle-test repair."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Wire result ingestion and scoped read routes to the existing run and evidence path",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; unchanged in this batch.",
+      "planStep": {
+        "id": "results",
+        "title": "Make attributable assessment findings readable without losing coverage or uncertainty"
+      },
+      "started_at": "2026-10-27T12:40:59.292Z",
+      "finished_at": "2026-10-27T12:40:59.292Z",
+      "run_id": "58daf764-82d9-512a-8d3e-d2f3ed3f85a1",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; unchanged in this batch."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run isolated SQLite/FastAPI integration readback for deduplication, native identity, coverage, and unknown costs",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Prior passing L5 evidence retained; not rerun in this batch.",
+      "planStep": {
+        "id": "results",
+        "title": "Make attributable assessment findings readable without losing coverage or uncertainty"
+      },
+      "started_at": "2026-10-27T12:40:59.292Z",
+      "finished_at": "2026-10-27T12:40:59.292Z",
+      "run_id": "58daf764-82d9-512a-8d3e-d2f3ed3f85a1",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing L5 evidence retained; not rerun in this batch."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Keep repeated ingestion idempotent across fixed-clock multi-scope fixtures",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; ingestion implementation unchanged.",
+      "planStep": {
+        "id": "results",
+        "title": "Make attributable assessment findings readable without losing coverage or uncertainty"
+      },
+      "started_at": "2026-10-27T12:40:59.292Z",
+      "finished_at": "2026-10-27T12:40:59.292Z",
+      "run_id": "58daf764-82d9-512a-8d3e-d2f3ed3f85a1",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; ingestion implementation unchanged."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run test_normalization_and_readback with repeated ingestion and independent stored/read assertions",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [],
+      "note": "Prior passing evidence retained; not rerun in this batch.",
+      "planStep": {
+        "id": "results",
+        "title": "Make attributable assessment findings readable without losing coverage or uncertainty"
+      },
+      "started_at": "2026-10-27T12:40:59.292Z",
+      "finished_at": "2026-10-27T12:40:59.292Z",
+      "run_id": "58daf764-82d9-512a-8d3e-d2f3ed3f85a1",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing evidence retained; not rerun in this batch."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Compare only compatible completed source coverage and retain partial or incomparable outcomes",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; comparison implementation unchanged.",
+      "planStep": {
+        "id": "triage",
+        "title": "Compare trustworthy revisions and preserve an auditable human triage history"
+      },
+      "started_at": "2026-10-27T12:40:59.292Z",
+      "finished_at": "2026-10-27T12:40:59.292Z",
+      "run_id": "58daf764-82d9-512a-8d3e-d2f3ed3f85a1",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; comparison implementation unchanged."
+    },
+    {
+      "id": "AC-02-c2",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Append human triage using optimistic revision checks without changing provider claims",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; triage schema and behavior unchanged.",
+      "planStep": {
+        "id": "triage",
+        "title": "Compare trustworthy revisions and preserve an auditable human triage history"
+      },
+      "started_at": "2026-10-27T12:40:59.292Z",
+      "finished_at": "2026-10-27T12:40:59.292Z",
+      "run_id": "58daf764-82d9-512a-8d3e-d2f3ed3f85a1",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; triage schema and behavior unchanged."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run SQLite/FastAPI integration comparisons for matching scans and partial or different-scope scans",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c2"
+      ],
+      "files": [],
+      "note": "Prior passing evidence retained; not rerun in this batch.",
+      "planStep": {
+        "id": "triage",
+        "title": "Compare trustworthy revisions and preserve an auditable human triage history"
+      },
+      "started_at": "2026-10-27T12:40:59.292Z",
+      "finished_at": "2026-10-27T12:40:59.292Z",
+      "run_id": "58daf764-82d9-512a-8d3e-d2f3ed3f85a1",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing evidence retained; not rerun in this batch."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run stale-revision triage integration test proving 412 and unchanged audit history",
+      "status": "done",
+      "covers": [
+        "AC-02-c2"
+      ],
+      "files": [],
+      "note": "Prior passing evidence retained; not rerun in this batch.",
+      "planStep": {
+        "id": "triage",
+        "title": "Compare trustworthy revisions and preserve an auditable human triage history"
+      },
+      "started_at": "2026-10-27T12:40:59.292Z",
+      "finished_at": "2026-10-27T12:40:59.292Z",
+      "run_id": "58daf764-82d9-512a-8d3e-d2f3ed3f85a1",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing evidence retained; not rerun in this batch."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Return stable comparison and triage revisions through shared result endpoints",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; result endpoints unchanged.",
+      "planStep": {
+        "id": "triage",
+        "title": "Compare trustworthy revisions and preserve an auditable human triage history"
+      },
+      "started_at": "2026-10-27T12:40:59.292Z",
+      "finished_at": "2026-10-27T12:40:59.292Z",
+      "run_id": "58daf764-82d9-512a-8d3e-d2f3ed3f85a1",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; result endpoints unchanged."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run test_comparison_and_triage with fixed clock and independent revision/readback assertions",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [],
+      "note": "Prior passing evidence retained; not rerun in this batch.",
+      "planStep": {
+        "id": "triage",
+        "title": "Compare trustworthy revisions and preserve an auditable human triage history"
+      },
+      "started_at": "2026-10-27T12:40:59.292Z",
+      "finished_at": "2026-10-27T12:40:59.292Z",
+      "run_id": "58daf764-82d9-512a-8d3e-d2f3ed3f85a1",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing evidence retained; not rerun in this batch."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Apply current source and private-visibility authorization before listing, counting, or exporting findings",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; no authorization logic changed in this repair.",
+      "planStep": {
+        "id": "visibility",
+        "title": "Prevent disclosure through results, pagination, and artifact references"
+      },
+      "started_at": "2026-10-27T12:40:59.292Z",
+      "finished_at": "2026-10-27T12:40:59.292Z",
+      "run_id": "58daf764-82d9-512a-8d3e-d2f3ed3f85a1",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; no authorization logic changed in this repair."
+    },
+    {
+      "id": "AC-03-c-wire",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Gate artifact retrieval through existing scoped host authorization rather than exposing storage references",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; scoped artifact access unchanged.",
+      "planStep": {
+        "id": "visibility",
+        "title": "Prevent disclosure through results, pagination, and artifact references"
+      },
+      "started_at": "2026-10-27T12:40:59.292Z",
+      "finished_at": "2026-10-27T12:40:59.292Z",
+      "run_id": "58daf764-82d9-512a-8d3e-d2f3ed3f85a1",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; scoped artifact access unchanged."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run SQLite/FastAPI visibility integration readback with two tenants, two Products, and revoked sources",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [],
+      "note": "Prior L5 visibility and mounted gateway evidence retained; not rerun in this batch.",
+      "planStep": {
+        "id": "visibility",
+        "title": "Prevent disclosure through results, pagination, and artifact references"
+      },
+      "started_at": "2026-10-27T12:40:59.292Z",
+      "finished_at": "2026-10-27T12:40:59.292Z",
+      "run_id": "58daf764-82d9-512a-8d3e-d2f3ed3f85a1",
+      "attempt": 1,
+      "checkpoint_note": "Prior L5 visibility and mounted gateway evidence retained; not rerun in this batch."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run denied-list, pagination, export, and artifact integration checks for no text, counts, names, or bytes leaked",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [],
+      "note": "Prior passing evidence retained; not rerun in this batch.",
+      "planStep": {
+        "id": "visibility",
+        "title": "Prevent disclosure through results, pagination, and artifact references"
+      },
+      "started_at": "2026-10-27T12:40:59.292Z",
+      "finished_at": "2026-10-27T12:40:59.292Z",
+      "run_id": "58daf764-82d9-512a-8d3e-d2f3ed3f85a1",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing evidence retained; not rerun in this batch."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Preserve authorized results when optional Context publication is unavailable",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained. Real SA11 publication integration is not claimed.",
+      "planStep": {
+        "id": "visibility",
+        "title": "Prevent disclosure through results, pagination, and artifact references"
+      },
+      "started_at": "2026-10-27T12:40:59.292Z",
+      "finished_at": "2026-10-27T12:40:59.292Z",
+      "run_id": "58daf764-82d9-512a-8d3e-d2f3ed3f85a1",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained. Real SA11 publication integration is not claimed."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run test_result_visibility with transport fault injection and independent authorized and denied readback",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [],
+      "note": "Prior passing evidence retained; not rerun. Context outage evidence remains synthetic.",
+      "planStep": {
+        "id": "visibility",
+        "title": "Prevent disclosure through results, pagination, and artifact references"
+      },
+      "started_at": "2026-10-27T12:40:59.292Z",
+      "finished_at": "2026-10-27T12:40:59.292Z",
+      "run_id": "58daf764-82d9-512a-8d3e-d2f3ed3f85a1",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing evidence retained; not rerun. Context outage evidence remains synthetic."
+    },
+    {
+      "id": "merge-repair-code",
+      "kind": "code",
+      "criterion": "Preserve story and current base behavior",
+      "title": "Reconcile shared model registration and retain a single migration chain",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior migration repairs retained. The prepared d38b4a85 merge has no conflicts and does not alter L5 migration history.",
+      "planStep": {
+        "id": "merge-repair",
+        "title": "Integrate current base changes without losing Security or DevOps behavior"
+      },
+      "started_at": "2026-10-27T12:40:59.292Z",
+      "finished_at": "2026-10-27T12:40:59.292Z",
+      "run_id": "58daf764-82d9-512a-8d3e-d2f3ed3f85a1",
+      "attempt": 1,
+      "checkpoint_note": "Prior migration repairs retained. The prepared d38b4a85 merge has no conflicts and does not alter L5 migration history."
+    },
+    {
+      "id": "merge-repair-test",
+      "kind": "test",
+      "criterion": "Verify the repaired migration graph and affected behavior",
+      "title": "Reproduce the migration-head failure and verify both services after repair",
+      "status": "done",
+      "covers": [
+        "merge-repair-code"
+      ],
+      "files": [],
+      "note": "Prior L5 migration and integration evidence retained, not rerun. Current incoming-base checks passed: three backend/migration tests, including PostgreSQL migration 144, and four conversation-page tests. Staged diff checks passed.",
+      "planStep": {
+        "id": "merge-repair",
+        "title": "Integrate current base changes without losing Security or DevOps behavior"
+      },
+      "started_at": "2026-10-27T12:40:59.292Z",
+      "finished_at": "2026-10-27T12:40:59.292Z",
+      "run_id": "58daf764-82d9-512a-8d3e-d2f3ed3f85a1",
+      "attempt": 1,
+      "checkpoint_note": "Prior L5 migration and integration evidence retained, not rerun. Current incoming-base checks passed: three backend/migration tests, including PostgreSQL migration 144, and four conversation-page tests. Staged diff checks passed."
+    },
+    {
+      "id": "ci-lint-code",
+      "kind": "code",
+      "criterion": "Preserve required gateway lint compatibility",
+      "title": "Correct reported import grouping and formatting without changing behavior",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior repair retained; production gateway code is unchanged by this repair.",
+      "planStep": {
+        "id": "ci-lint",
+        "title": "Restore required gateway lint checks without changing Security behavior"
+      },
+      "started_at": "2026-10-27T12:40:59.292Z",
+      "finished_at": "2026-10-27T12:40:59.292Z",
+      "run_id": "58daf764-82d9-512a-8d3e-d2f3ed3f85a1",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair retained; production gateway code is unchanged by this repair."
+    },
+    {
+      "id": "ci-lint-test",
+      "kind": "test",
+      "criterion": "Verify gateway lint and mounted integration",
+      "title": "Run the exact CI Ruff commands and mounted gateway tests",
+      "status": "done",
+      "covers": [
+        "ci-lint-code"
+      ],
+      "files": [],
+      "note": "Prior whole-gateway Ruff and mounted integration evidence retained. Ruff 0.9.6 lint and format checks passed for the modified lifecycle test; the whole-gateway commands were not rerun.",
+      "planStep": {
+        "id": "ci-lint",
+        "title": "Restore required gateway lint checks without changing Security behavior"
+      },
+      "started_at": "2026-10-27T12:40:59.292Z",
+      "finished_at": "2026-10-27T12:40:59.292Z",
+      "run_id": "58daf764-82d9-512a-8d3e-d2f3ed3f85a1",
+      "attempt": 1,
+      "checkpoint_note": "Prior whole-gateway Ruff and mounted integration evidence retained. Ruff 0.9.6 lint and format checks passed for the modified lifecycle test; the whole-gateway commands were not rerun."
+    },
+    {
+      "id": "ci-shard-verification",
+      "kind": "test",
+      "criterion": "Required gateway Test shard 8 check",
+      "title": "Reproduce and classify the reported gateway shard failures",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/pool/test_simple_pool_lifecycle.py"
+      ],
+      "note": "Reproduced the reported body.closed failure with event-gated cleanup. Repaired the test to distinguish the operation deadline from eventual cleanup, retaining read-count and invocation checks and requiring the deadline-specific exception. Both immediate and delayed cleanup cases pass. All 14 lifecycle tests and all 122 pool/streaming-error tests passed. Full shard rerun remains controller-owned.",
+      "planStep": {
+        "id": "ci-shard",
+        "title": "Determine whether the failed gateway check requires an in-scope repair"
+      },
+      "started_at": "2026-10-27T12:40:59.292Z",
+      "finished_at": "2026-10-27T12:40:59.292Z",
+      "run_id": "58daf764-82d9-512a-8d3e-d2f3ed3f85a1",
+      "attempt": 1,
+      "checkpoint_note": "Reproduced the reported body.closed failure with event-gated cleanup. Repaired the test to distinguish the operation deadline from eventual cleanup, retaining read-count and invocation checks and requiring the deadline-specific exception. Both immediate and delayed cleanup cases pass. All 14 lifecycle tests and all 122 pool/streaming-error tests passed. Full shard rerun remains controller-owned."
+    },
+    {
+      "id": "ci-frontend-test",
+      "kind": "test",
+      "criterion": "Required Frontend Unit Tests check",
+      "title": "Synchronize DevBox startup before checking that the click makes no requests",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/pages/DevBox.test.tsx"
+      ],
+      "note": "Previous repair and its 3710-test local evidence retained. The controller supplied a successful Frontend Unit Tests result for 612e6ac5. This batch did not change DevBox or rerun the full frontend suite.",
+      "planStep": {
+        "id": "ci-frontend",
+        "title": "Make the DevBox click check independent of startup timing"
+      },
+      "started_at": "2026-10-27T12:40:59.292Z",
+      "finished_at": "2026-10-27T12:40:59.292Z",
+      "run_id": "58daf764-82d9-512a-8d3e-d2f3ed3f85a1",
+      "attempt": 1,
+      "checkpoint_note": "Previous repair and its 3710-test local evidence retained. The controller supplied a successful Frontend Unit Tests result for 612e6ac5. This batch did not change DevBox or rerun the full frontend suite."
+    }
+  ]
+}

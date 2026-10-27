@@ -169,8 +169,14 @@ async def finish_work(sessions, claim, *, state, provider_state=None, next_kind=
                                             run_id=claim.run_id, work_id=claim.work_id,
                                             observed_at=now, payload=observation))
         if result is not None:
-            session.add(AssessmentResult(tenant_id=claim.tenant_id, result_id=str(uuid4()),
+            from l5_services.findings import normalize_result
+
+            result_id = str(uuid4())
+            detail, findings = normalize_result(run, result_id, 1, result, now)
+            session.add(AssessmentResult(tenant_id=claim.tenant_id, result_id=result_id,
                                          run_id=claim.run_id, version=1, payload=result))
+            session.add(detail)
+            session.add_all(findings)
         successor = None
         if next_kind is not None:
             successor = Work(tenant_id=claim.tenant_id, work_id=str(uuid4()),

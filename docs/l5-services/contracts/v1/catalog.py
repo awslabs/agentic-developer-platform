@@ -293,7 +293,7 @@ def schemas():
          "then": {"required": ["service_id", "native_event_ref", "provider_outcome"],
                   "properties": {"service_id": {"const": "devops"}},
                   "not": {"anyOf": [{"required": ["manifest_ref"]}, {"required": ["admission"]}]}},
-         "else": {"required": ["findings_artifact", "finding_count", "publication_id"],
+         "else": {"required": ["finding_count"],
                   "not": {"required": ["native_event_ref"]},
                   "if": {"required": ["service_id"], "properties": {"service_id": {"const": "devops"}}},
                   "then": {"required": ["admission", "provider_outcome"],
@@ -301,7 +301,9 @@ def schemas():
                                                         "properties": {"service_id": {"const": "devops"}}}},
                            "if": {"properties": {"admission": {"properties": {"source_snapshots": {"minItems": 1}}}}},
                            "then": {"required": ["manifest_ref"]}},
-                  "else": {"required": ["manifest_ref"], "not": {"required": ["admission"]}}}},
+                  "else": {"not": {"required": ["admission"]},
+                           "if": {"required": ["provider_outcome"]},
+                           "then": {"required": ["manifest_ref"]}}}},
         {"if": {"properties": {"provider_outcome": {"enum": ["failed", "outcome_unknown"]}},
                 "required": ["provider_outcome"]},
          "then": {"properties": {"coverage": {"enum": ["partial", "unknown"]}}}},
@@ -317,7 +319,13 @@ def schemas():
     definitions["Publication"]["allOf"] = [{"if": {"properties": {"state": {"const": "published"}}}, "then": {"required": ["receipt_id", "consumer_revision"]}}]
     definitions["Contribution"] = obj({"schema_version": {"const": "1.0"}, "contribution_id": ref("Id"), "scope": ref("Scope"), "result_ref": ref("RecordRef"), "run_id": ref("Id"), "native_job_ref": ref("RecordRef"), "manifest_ref": ref("ArtifactRef"), "source_refs": array(ref("RecordRef")), "classification": enum("public", "internal", "confidential", "restricted"), "validation": enum("candidate", "supported", "contradicted", "unverified"), "observed_at": ref("Instant"), "causal_origin": ref("Id"), "evidence": array(ref("ArtifactRef")), "invalidation_watermark": {"type": "integer", "minimum": 0}})
     definitions["ComparisonInput"] = obj({"baseline_result_id": ref("Id"), "candidate_result_id": ref("Id")})
-    definitions["Comparison"] = obj({"comparability": enum("comparable", "partial", "incomparable"), "reasons": array(text(1000)), "artifact_ref": ref("ArtifactRef")}, optional=("artifact_ref",))
+    definitions["Comparison"] = obj({"comparability": enum("comparable", "partial", "incomparable"),
+                                      "reasons": array(text(1000)), "artifact_ref": ref("ArtifactRef"),
+                                      "baseline_revision": ref("Version"), "candidate_revision": ref("Version"),
+                                      "new_findings": array(ref("Id")), "unchanged_findings": array(ref("Id")),
+                                      "resolved_findings": array(ref("Id"))},
+                                     optional=("artifact_ref", "baseline_revision", "candidate_revision",
+                                               "new_findings", "unchanged_findings", "resolved_findings"))
     definitions["DevopsEvent"] = obj({"event_id": ref("Id"), "scope": ref("Scope"), "binding_id": ref("Id"),
                                        "origin": {"const": "native_event"}, "native_event_ref": ref("RecordRef"),
                                        "received_at": ref("Instant"),

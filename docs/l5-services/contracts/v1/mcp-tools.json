@@ -18152,9 +18152,7 @@
               },
               "else": {
                 "required": [
-                  "findings_artifact",
-                  "finding_count",
-                  "publication_id"
+                  "finding_count"
                 ],
                 "not": {
                   "required": [
@@ -18206,12 +18204,19 @@
                   }
                 },
                 "else": {
-                  "required": [
-                    "manifest_ref"
-                  ],
                   "not": {
                     "required": [
                       "admission"
+                    ]
+                  },
+                  "if": {
+                    "required": [
+                      "provider_outcome"
+                    ]
+                  },
+                  "then": {
+                    "required": [
+                      "manifest_ref"
                     ]
                   }
                 }
@@ -18934,9 +18939,7 @@
               },
               "else": {
                 "required": [
-                  "findings_artifact",
-                  "finding_count",
-                  "publication_id"
+                  "finding_count"
                 ],
                 "not": {
                   "required": [
@@ -18988,12 +18991,19 @@
                   }
                 },
                 "else": {
-                  "required": [
-                    "manifest_ref"
-                  ],
                   "not": {
                     "required": [
                       "admission"
+                    ]
+                  },
+                  "if": {
+                    "required": [
+                      "provider_outcome"
+                    ]
+                  },
+                  "then": {
+                    "required": [
+                      "manifest_ref"
                     ]
                   }
                 }
@@ -20256,12 +20266,48 @@
             },
             "artifact_ref": {
               "$ref": "#/$defs/ArtifactRef"
+            },
+            "baseline_revision": {
+              "$ref": "#/$defs/Version"
+            },
+            "candidate_revision": {
+              "$ref": "#/$defs/Version"
+            },
+            "new_findings": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Id"
+              },
+              "maxItems": 100
+            },
+            "unchanged_findings": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Id"
+              },
+              "maxItems": 100
+            },
+            "resolved_findings": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Id"
+              },
+              "maxItems": 100
             }
           },
           "required": [
             "comparability",
             "reasons"
           ]
+        },
+        "Id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "Version": {
+          "type": "integer",
+          "minimum": 1
         },
         "ArtifactRef": {
           "type": "object",
@@ -20309,11 +20355,6 @@
               "HEAD"
             ]
           }
-        },
-        "Id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 255
         }
       }
     },
