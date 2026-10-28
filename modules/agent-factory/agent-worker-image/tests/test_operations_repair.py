@@ -21,7 +21,7 @@ def test_repeated_edits_publish_only_new_changes_and_use_gateway_merge(tmp_path,
     monkeypatch.setenv('ADP_ENGINE_OPERATIONS_STORY', 'true')
     monkeypatch.setenv('AGENT_TYPE', 'agent-codex-operations')
     monkeypatch.setenv('WORK_DIR', str(tmp_path))
-    state = {'repository': 'example/service', 'default_branch_head': 'a'*40, 'branch_head': None}
+    state = {'repository': 'example/service', 'default_branch_head': git('rev-parse', 'HEAD'), 'branch_head': None}
     calls = []
     def request(body):
         calls.append(body)
