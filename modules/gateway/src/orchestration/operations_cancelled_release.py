@@ -179,10 +179,7 @@ async def _reconcile(session, *, node, flow, execution, report, contract, policy
     require(node.id == execution.node_id == report.node_id and node.attempts == execution.cycle == report.attempt)
     require(flow.state in {"pending", "running"} and not flow.execution_paused and flow.archived_at is None)
     require(policy.org_id == node.org_id and policy.expires_at > datetime.now(UTC))
-    require(
-        {Action.OPERATE, Action.REPAIR, Action.DEPLOY} <= set(policy.allowed_actions)
-        and not {Action.OPERATE, Action.REPAIR, Action.DEPLOY}.intersection(policy.human_gates)
-    )
+    require({Action.OPERATE, Action.DEPLOY} <= set(policy.allowed_actions) and not {Action.OPERATE, Action.DEPLOY}.intersection(policy.human_gates))
     require((report.terminal_receipt or {}).get("outcome") == "complete" and (report.terminal_receipt or {}).get("run_id") == report.run_id)
     await session.get(OrchestrationExecution, execution.id, with_for_update=True, populate_existing=True)
     actions = (
