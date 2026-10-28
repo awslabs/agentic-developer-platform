@@ -728,6 +728,38 @@ async def test_server_errors_are_retryable_and_auth_failures_are_not():
         assert not isinstance(exc.value, ProviderUnavailableError)
 
 
+@pytest.mark.parametrize("headers", [{"x-ratelimit-remaining": "0"}, {"retry-after": "60"}])
+@pytest.mark.parametrize("archive", [False, True])
+async def test_github_rate_limit_403_is_retryable(headers, archive):
+    path = f"/repos/acme/widgets/tarball/{HEAD}" if archive else "/repos/acme/widgets"
+    recorder = Recorder(overrides={f"GET {path}": httpx.Response(403, headers=headers, json={"message": "private-provider-detail"})})
+    async with provider(recorder) as gh:
+        with pytest.raises(ProviderUnavailableError) as exc:
+            if archive:
+                await gh.fetch_repository_archive(ref=BRANCH)
+            else:
+                await gh.read_repository()
+    assert "private-provider-detail" not in str(exc.value)
+    assert "test-token" not in str(exc.value)
+
+
+@pytest.mark.parametrize(
+    "status,headers",
+    [(401, {"x-ratelimit-remaining": "0"}), (403, {"x-ratelimit-remaining": "1"}), (403, {"retry-after": "invalid"})],
+)
+@pytest.mark.parametrize("archive", [False, True])
+async def test_provider_denial_without_rate_limit_evidence_remains_terminal(status, headers, archive):
+    path = f"/repos/acme/widgets/tarball/{HEAD}" if archive else "/repos/acme/widgets"
+    recorder = Recorder(overrides={f"GET {path}": httpx.Response(status, headers=headers)})
+    async with provider(recorder) as gh:
+        with pytest.raises(OperationRefusedError) as exc:
+            if archive:
+                await gh.fetch_repository_archive(ref=BRANCH)
+            else:
+                await gh.read_repository()
+    assert not isinstance(exc.value, ProviderUnavailableError)
+
+
 async def test_no_provider_body_or_token_appears_in_an_error():
     """Provider bodies echo request content and URLs, and this path holds a token."""
     recorder = Recorder(overrides={"GET /repos/acme/widgets": httpx.Response(404, json={"message": "secret-detail", "token": "leaked"})})

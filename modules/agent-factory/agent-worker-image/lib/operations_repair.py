@@ -23,11 +23,8 @@ def validate_edit(repository, path, encoded):
 def invoke(name, args):
     if os.getenv("ADP_ENGINE_OPERATIONS_STORY") != "true" or os.getenv("AGENT_TYPE") not in {"operations", "agent-codex-operations"}:
         raise github.MediatedRefused("not an operations story")
-    root = Path(os.environ["WORK_DIR"])
-    # Authorize through the live gateway before local tools too. Never mint tokens.
-    state = github.read_repository()["repository"]
-    workspace = CodexWorkspace(root, provider="github", repository=state["repository"],
-                               source_revision=state["default_branch_head"])
+    # These gateway operations already reauthorize the current run. An extra
+    # provider read spends quota and prevents progress reporting during outages.
     if name == "repair_tasks":
         return github._request({"operation": "read_repair_tasks"})
     if name == "repair_progress":
@@ -35,6 +32,15 @@ def invoke(name, args):
             raise WorkspaceError("diagnosis_code is only accepted for stage diagnose; omit it for other stages")
         return github._request({"operation": "record_repair_task", "task_stage": args["stage"],
                                 "task_state": args["state"], "task_cycle": args.get("cycle", 1), "diagnosis_code": args.get("diagnosis_code")})
+    if name == "repair_status":
+        return github._request({"operation": "read_repository", "pull_number": args["pull_number"]})
+    if name == "repair_merge":
+        return github._request({"operation": "merge_pull_request", **args})
+    root = Path(os.environ["WORK_DIR"])
+    # Local workspace access still requires a current, authorized repository read.
+    state = github.read_repository()["repository"]
+    workspace = CodexWorkspace(root, provider="github", repository=state["repository"],
+                               source_revision=state["default_branch_head"])
     if name == "repair_read":
         return read_window(workspace, **args)
     if name == "repair_replace":
@@ -59,10 +65,6 @@ def invoke(name, args):
                                        tree=github._git(str(root), "write-tree").strip())
         pull = github.upsert_pull_request(title=args["title"], body=args["body"])
         return {"pull_request": pull}
-    if name == "repair_status":
-        return github._request({"operation": "read_repository", "pull_number": args["pull_number"]})
-    if name == "repair_merge":
-        return github._request({"operation": "merge_pull_request", **args})
     raise github.MediatedRefused("unknown repair tool")
 
 

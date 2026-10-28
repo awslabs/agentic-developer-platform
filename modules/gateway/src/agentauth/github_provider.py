@@ -122,6 +122,16 @@ _SYMLINK_MODE = "120000"
 ALLOWED_FILE_MODES = frozenset({_BLOB_MODE, _EXECUTABLE_MODE, _SYMLINK_MODE})
 
 
+def _rate_limited(response: httpx.Response) -> bool:
+    """GitHub also uses 403 for exhausted primary and secondary rate limits."""
+    if response.status_code == 429:
+        return True
+    if response.status_code != 403:
+        return False
+    retry_after = response.headers.get("retry-after", "").strip()
+    return response.headers.get("x-ratelimit-remaining", "").strip() == "0" or (retry_after.isascii() and retry_after.isdecimal())
+
+
 class ProviderBranchRulesUnavailableError(OperationRefusedError):
     """GitHub explicitly says branch rules are unavailable on this repository plan."""
 
@@ -142,7 +152,7 @@ class ProviderConflictError(OperationRefusedError):
 class ProviderUnavailableError(OperationRefusedError):
     """The provider did not give us a usable answer. Safe to reconcile and retry.
 
-    Raised for timeouts and 5xx. A timeout specifically does NOT mean the effect
+    Raised for timeouts, rate limits and 5xx. A timeout specifically does NOT mean the effect
     did not happen, which is why the caller reconciles by looking the intended
     object up before retrying.
 
@@ -308,7 +318,7 @@ class GitHubProvider:
         if response.status_code in (409, 422):
             # 422 on a ref update is how GitHub reports "not a fast-forward".
             raise ProviderConflictError(f"provider reports a conflict for {method} {path}")
-        if response.status_code >= 500 or response.status_code == 429:
+        if response.status_code >= 500 or _rate_limited(response):
             raise ProviderUnavailableError(f"provider is unavailable for {method} {path}")
         if response.status_code in (401, 403):
             rules_path = f"/repos/{self.repo}/rules/branches/{quote(self.assignment.default_branch, safe='')}?per_page=100"
@@ -515,7 +525,7 @@ class GitHubProvider:
             raise ProviderUnavailableError("provider did not serve the repository archive") from exc
         if response.status_code == 404:
             raise ProviderNotFoundError("provider resource was not found")
-        if response.status_code >= 500 or response.status_code == 429:
+        if response.status_code >= 500 or _rate_limited(response):
             raise ProviderUnavailableError("provider is unavailable for the repository archive")
         raise OperationRefusedError("provider refused the repository archive")
 
