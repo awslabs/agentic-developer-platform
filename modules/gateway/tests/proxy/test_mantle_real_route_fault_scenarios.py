@@ -291,10 +291,12 @@ async def test_f04_cross_org_person_barrier_does_not_block_disjoint_person(meter
 
 @pytest.mark.parametrize("mark_unavailable", [False, True])
 @pytest.mark.parametrize("admission_delay_seconds", [0, 5.1])
+@pytest.mark.parametrize("metering_clock_lag_seconds", [0, 15])
 async def test_f05_known_final_failure_contains_unknown_or_retains_bounded_armed_hold(
-    metering_db, journal, context, monkeypatch, mark_unavailable, metering_clock, admission_delay_seconds
+    metering_db, journal, context, monkeypatch, mark_unavailable, metering_clock, admission_delay_seconds, metering_clock_lag_seconds
 ):
     """Allow 30 seconds for test admission; keep receipt containment and settlement bounds real."""
+    metering_clock["wall"] -= timedelta(seconds=metering_clock_lag_seconds)
     context._policy_quote = quote(BODY)
     client, store = journal
     store.write_final = AsyncMock(side_effect=TimeoutError("journal unavailable"))
@@ -329,9 +331,9 @@ async def test_f05_known_final_failure_contains_unknown_or_retains_bounded_armed
             assert admission_row[5] is None
             if mark_unavailable:
                 with psycopg2.connect(metering_db) as connection, connection.cursor() as cursor:
-                    cursor.execute("SELECT completion_deadline, created_at FROM metering_attempts WHERE request_id=%s", (attempts[0][1],))
-                    completion, created = cursor.fetchone()
-                    assert 720 < (completion - created).total_seconds() < 740
+                    cursor.execute("SELECT completion_deadline FROM metering_attempts WHERE request_id=%s", (attempts[0][1],))
+                    completion = cursor.fetchone()[0]
+                    assert completion == metering_clock["wall"] + timedelta(seconds=728)
                     cursor.execute(
                         "UPDATE metering_attempts SET completion_deadline=%s WHERE request_id=%s",
                         (metering_clock["wall"] - timedelta(seconds=1), attempts[0][1]),

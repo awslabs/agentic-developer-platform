@@ -1,0 +1,829 @@
+{
+  "version": 2,
+  "issue": 8699,
+  "updated_at": "2026-10-28T05:33:00.096Z",
+  "node_address": "l5-security-8682/epic-8682/w04-release-qualification/sa16-build",
+  "flow_id": "53b84f8a-1d18-4432-a195-dbd1f148bc1a",
+  "plan": [
+    {
+      "id": "setup",
+      "title": "Verify every Security entry point preserves the selected configuration",
+      "status": "blocked",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-i1",
+        "AC-01-t2"
+      ],
+      "completed": 4,
+      "total": 5
+    },
+    {
+      "id": "assess",
+      "title": "Independently verify real assessments and event deduplication",
+      "status": "blocked",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-c-wire",
+        "AC-02-t1",
+        "AC-02-t2"
+      ],
+      "completed": 3,
+      "total": 4
+    },
+    {
+      "id": "recover",
+      "title": "Prove isolation and safe recovery without losing retained work",
+      "status": "blocked",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-c-wire",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3",
+        "AC-03-t4",
+        "AC-03-t5",
+        "AC-03-t6"
+      ],
+      "completed": 7,
+      "total": 8
+    },
+    {
+      "id": "reuse",
+      "title": "Verify a later authorized agent reuses the exact Security evidence",
+      "status": "blocked",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-c-wire",
+        "AC-04-t1",
+        "AC-04-t2"
+      ],
+      "completed": 3,
+      "total": 4
+    },
+    {
+      "id": "scenarios",
+      "title": "Make the four independently checkable live scenarios runnable",
+      "status": "blocked",
+      "taskIds": [
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "SCN-01-t2",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "SCN-02-t2",
+        "SCN-03-c1",
+        "SCN-03-t1",
+        "SCN-03-t2",
+        "SCN-04-c1",
+        "SCN-04-t1",
+        "SCN-04-t2"
+      ],
+      "completed": 8,
+      "total": 12
+    },
+    {
+      "id": "ci-repair",
+      "title": "Repair the required-CI timing failure without changing production behavior",
+      "status": "done",
+      "taskIds": [
+        "CI-clock-regression"
+      ],
+      "completed": 1,
+      "total": 1
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Record bounded multi-client setup and readback",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing implementation preserved; live observations remain pending.",
+      "planStep": {
+        "id": "setup",
+        "title": "Verify every Security entry point preserves the selected configuration"
+      },
+      "started_at": "2026-10-28T03:43:14.950Z",
+      "finished_at": "2026-10-28T03:47:12.413Z",
+      "run_id": "orch:f199c409-0d16-5f99-8403-e740cb99ee98",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation preserved; live observations remain pending."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Connect CLI, served UI and MCP observations to independent API readback",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing implementation preserved; mocked transport coverage passed.",
+      "planStep": {
+        "id": "setup",
+        "title": "Verify every Security entry point preserves the selected configuration"
+      },
+      "started_at": "2026-10-28T03:47:12.413Z",
+      "finished_at": "2026-10-28T03:47:12.413Z",
+      "run_id": "orch:f199c409-0d16-5f99-8403-e740cb99ee98",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation preserved; mocked transport coverage passed."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run offline unit fixtures for client identity and revision comparisons",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Security offline tests passed on the current prepared merge.",
+      "planStep": {
+        "id": "setup",
+        "title": "Verify every Security entry point preserves the selected configuration"
+      },
+      "commits": [
+        "ffc3245"
+      ],
+      "started_at": "2026-10-28T03:47:12.413Z",
+      "finished_at": "2026-10-28T03:47:12.413Z",
+      "run_id": "orch:f199c409-0d16-5f99-8403-e740cb99ee98",
+      "attempt": 1,
+      "checkpoint_note": "Security offline tests passed on the current prepared merge."
+    },
+    {
+      "id": "AC-01-i1",
+      "kind": "infra",
+      "criterion": "AC-01",
+      "title": "Provide protected bounded live workflow for scenario execution",
+      "status": "done",
+      "covers": [
+        "AC-01-t2"
+      ],
+      "files": [
+        ".github/workflows/l5-security-live-acceptance.yml",
+        "modules/L5-services/tests/live/run_security_live.py",
+        "modules/L5-services/tests/live/test_live_workflow.py",
+        "modules/L5-services/tests/live/README.md"
+      ],
+      "note": "Workflow preserved; offline tests passed. Environment protection and live dispatch remain unverified.",
+      "planStep": {
+        "id": "setup",
+        "title": "Verify every Security entry point preserves the selected configuration"
+      },
+      "commits": [
+        "f209a9c"
+      ],
+      "started_at": "2026-10-28T04:23:00.319Z",
+      "finished_at": "2026-10-28T04:27:05.944Z",
+      "run_id": "orch:f199c409-0d16-5f99-8403-e740cb99ee98",
+      "attempt": 1,
+      "checkpoint_note": "Workflow preserved; offline tests passed. Environment protection and live dispatch remain unverified."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run live CLI/UI/MCP setup against deployed two-tenant fixtures",
+      "status": "blocked",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Unchanged: implementer/owner must supply an authorized release, private two-tenant fixtures, browser/MCP access and execution bounds.",
+      "planStep": {
+        "id": "setup",
+        "title": "Verify every Security entry point preserves the selected configuration"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: implementer/owner must supply an authorized release, private two-tenant fixtures, browser/MCP access and execution bounds."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Capture native assessment jobs, source revisions and claim-review evidence",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing implementation preserved; source, native-job and rubric assertions passed offline.",
+      "planStep": {
+        "id": "assess",
+        "title": "Independently verify real assessments and event deduplication"
+      },
+      "started_at": "2026-10-28T03:47:12.413Z",
+      "finished_at": "2026-10-28T03:50:08.280Z",
+      "run_id": "orch:f199c409-0d16-5f99-8403-e740cb99ee98",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation preserved; source, native-job and rubric assertions passed offline."
+    },
+    {
+      "id": "AC-02-c-wire",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Connect trigger events and provider observations to persisted result readback",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing implementation preserved; paging and duplicate-event coverage passed offline.",
+      "planStep": {
+        "id": "assess",
+        "title": "Independently verify real assessments and event deduplication"
+      },
+      "started_at": "2026-10-28T03:50:08.280Z",
+      "finished_at": "2026-10-28T03:50:08.280Z",
+      "run_id": "orch:f199c409-0d16-5f99-8403-e740cb99ee98",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation preserved; paging and duplicate-event coverage passed offline."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run offline unit fixtures for source/job/evidence comparisons",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "Security offline tests passed on the current prepared merge.",
+      "planStep": {
+        "id": "assess",
+        "title": "Independently verify real assessments and event deduplication"
+      },
+      "commits": [
+        "1aad8bc"
+      ],
+      "started_at": "2026-10-28T03:50:08.280Z",
+      "finished_at": "2026-10-28T03:50:08.280Z",
+      "run_id": "orch:f199c409-0d16-5f99-8403-e740cb99ee98",
+      "attempt": 1,
+      "checkpoint_note": "Security offline tests passed on the current prepared merge."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run live document and code assessments with native independent readback",
+      "status": "blocked",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "Unchanged: implementer/owner need authorized provider/source access, pinned revisions, an independent rubric and execution bounds.",
+      "planStep": {
+        "id": "assess",
+        "title": "Independently verify real assessments and event deduplication"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: implementer/owner need authorized provider/source access, pinned revisions, an independent rubric and execution bounds."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Retain attempts and reconcile uncertain submissions and publication",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing implementation preserved; journal and durable identity assertions passed offline.",
+      "planStep": {
+        "id": "recover",
+        "title": "Prove isolation and safe recovery without losing retained work"
+      },
+      "started_at": "2026-10-28T03:50:08.280Z",
+      "finished_at": "2026-10-28T03:52:30.164Z",
+      "run_id": "orch:f199c409-0d16-5f99-8403-e740cb99ee98",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation preserved; journal and durable identity assertions passed offline."
+    },
+    {
+      "id": "AC-03-c-wire",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Connect worker fault injection, scope checks and owned cleanup to readback",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing implementation preserved; denial and ownership-gated cleanup coverage passed offline.",
+      "planStep": {
+        "id": "recover",
+        "title": "Prove isolation and safe recovery without losing retained work"
+      },
+      "started_at": "2026-10-28T03:52:30.164Z",
+      "finished_at": "2026-10-28T03:52:30.164Z",
+      "run_id": "orch:f199c409-0d16-5f99-8403-e740cb99ee98",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation preserved; denial and ownership-gated cleanup coverage passed offline."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run offline unit fixtures for durable attempts and owned cleanup",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [],
+      "note": "Security offline tests passed on the current prepared merge.",
+      "planStep": {
+        "id": "recover",
+        "title": "Prove isolation and safe recovery without losing retained work"
+      },
+      "commits": [
+        "eba11e2"
+      ],
+      "started_at": "2026-10-28T03:52:30.164Z",
+      "finished_at": "2026-10-28T03:52:30.164Z",
+      "run_id": "orch:f199c409-0d16-5f99-8403-e740cb99ee98",
+      "attempt": 1,
+      "checkpoint_note": "Security offline tests passed on the current prepared merge."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Reject wrong-scope evidence in offline authorization fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c-wire"
+      ],
+      "files": [],
+      "note": "Foreign-scope disclosure fixtures passed offline.",
+      "planStep": {
+        "id": "recover",
+        "title": "Prove isolation and safe recovery without losing retained work"
+      },
+      "started_at": "2026-10-28T03:52:30.164Z",
+      "finished_at": "2026-10-28T03:52:30.164Z",
+      "run_id": "orch:f199c409-0d16-5f99-8403-e740cb99ee98",
+      "attempt": 1,
+      "checkpoint_note": "Foreign-scope disclosure fixtures passed offline."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Reject duplicate paid jobs in offline uncertain-submit fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Duplicate native-job rejection fixtures passed offline.",
+      "planStep": {
+        "id": "recover",
+        "title": "Prove isolation and safe recovery without losing retained work"
+      },
+      "started_at": "2026-10-28T03:52:30.164Z",
+      "finished_at": "2026-10-28T03:52:30.164Z",
+      "run_id": "orch:f199c409-0d16-5f99-8403-e740cb99ee98",
+      "attempt": 1,
+      "checkpoint_note": "Duplicate native-job rejection fixtures passed offline."
+    },
+    {
+      "id": "AC-03-t4",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Detect missing recovery attempts in offline restart fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Missing and duplicate worker-attempt rejection fixtures passed offline.",
+      "planStep": {
+        "id": "recover",
+        "title": "Prove isolation and safe recovery without losing retained work"
+      },
+      "started_at": "2026-10-28T03:52:30.164Z",
+      "finished_at": "2026-10-28T03:52:30.164Z",
+      "run_id": "orch:f199c409-0d16-5f99-8403-e740cb99ee98",
+      "attempt": 1,
+      "checkpoint_note": "Missing and duplicate worker-attempt rejection fixtures passed offline."
+    },
+    {
+      "id": "AC-03-t5",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Reject false completion in offline publication-failure fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Pending, missing and foreign receipt rejection fixtures passed offline.",
+      "planStep": {
+        "id": "recover",
+        "title": "Prove isolation and safe recovery without losing retained work"
+      },
+      "started_at": "2026-10-28T03:52:30.164Z",
+      "finished_at": "2026-10-28T03:52:30.164Z",
+      "run_id": "orch:f199c409-0d16-5f99-8403-e740cb99ee98",
+      "attempt": 1,
+      "checkpoint_note": "Pending, missing and foreign receipt rejection fixtures passed offline."
+    },
+    {
+      "id": "AC-03-t6",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run live denied-scope, worker-restart and owned-cleanup probes",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [],
+      "note": "Unchanged: implementer/owner need authorized fault boundaries, independent readbacks, effective policy and owned cleanup scope.",
+      "planStep": {
+        "id": "recover",
+        "title": "Prove isolation and safe recovery without losing retained work"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: implementer/owner need authorized fault boundaries, independent readbacks, effective policy and owned cleanup scope."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Track Security publication and later Context consumer evidence",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing implementation preserved; publication, receipt, consumer and causal-audit assertions passed offline.",
+      "planStep": {
+        "id": "reuse",
+        "title": "Verify a later authorized agent reuses the exact Security evidence"
+      },
+      "started_at": "2026-10-28T03:52:30.164Z",
+      "finished_at": "2026-10-28T03:54:44.419Z",
+      "run_id": "orch:f199c409-0d16-5f99-8403-e740cb99ee98",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation preserved; publication, receipt, consumer and causal-audit assertions passed offline."
+    },
+    {
+      "id": "AC-04-c-wire",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Connect Context receipt and later Product read to independent source revisions",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing implementation preserved; mocked scoped Product and Context readback tests passed.",
+      "planStep": {
+        "id": "reuse",
+        "title": "Verify a later authorized agent reuses the exact Security evidence"
+      },
+      "started_at": "2026-10-28T03:54:44.419Z",
+      "finished_at": "2026-10-28T03:54:44.419Z",
+      "run_id": "orch:f199c409-0d16-5f99-8403-e740cb99ee98",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation preserved; mocked scoped Product and Context readback tests passed."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run offline unit fixtures for receipt, revision and denied-scope assertions",
+      "status": "done",
+      "covers": [
+        "AC-04-c1",
+        "AC-04-c-wire"
+      ],
+      "files": [],
+      "note": "Security offline tests passed; no live consumer exercised.",
+      "planStep": {
+        "id": "reuse",
+        "title": "Verify a later authorized agent reuses the exact Security evidence"
+      },
+      "commits": [
+        "e616934"
+      ],
+      "started_at": "2026-10-28T03:54:44.419Z",
+      "finished_at": "2026-10-28T03:54:44.419Z",
+      "run_id": "orch:f199c409-0d16-5f99-8403-e740cb99ee98",
+      "attempt": 1,
+      "checkpoint_note": "Security offline tests passed; no live consumer exercised."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run live Context publication and later agent read with counterexample",
+      "status": "blocked",
+      "covers": [
+        "AC-04-c1",
+        "AC-04-c-wire"
+      ],
+      "files": [],
+      "note": "Unchanged: implementer/owner need live Context APIs, an authorized later agent and a verified private Security result.",
+      "planStep": {
+        "id": "reuse",
+        "title": "Verify a later authorized agent reuses the exact Security evidence"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: implementer/owner need live Context APIs, an authorized later agent and a verified private Security result."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Implement setup scenario entry point with version and identity controls",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing selector preserved; declared release pins are not runtime proof.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Make the four independently checkable live scenarios runnable"
+      },
+      "started_at": "2026-10-28T03:54:44.419Z",
+      "finished_at": "2026-10-28T04:05:45.742Z",
+      "run_id": "orch:f199c409-0d16-5f99-8403-e740cb99ee98",
+      "attempt": 1,
+      "checkpoint_note": "Existing selector preserved; declared release pins are not runtime proof."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run offline selector/fixture validation for setup scenario",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [],
+      "note": "Offline selector and fixture tests passed on the current prepared merge.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Make the four independently checkable live scenarios runnable"
+      },
+      "commits": [
+        "c05d488"
+      ],
+      "started_at": "2026-10-28T04:05:45.742Z",
+      "finished_at": "2026-10-28T04:05:45.742Z",
+      "run_id": "orch:f199c409-0d16-5f99-8403-e740cb99ee98",
+      "attempt": 1,
+      "checkpoint_note": "Offline selector and fixture tests passed on the current prepared merge."
+    },
+    {
+      "id": "SCN-01-t2",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run live test_clients_and_setup against served clients",
+      "status": "blocked",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [],
+      "note": "Live selector skipped; implementer/owner prerequisites remain those of AC-01-t2.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Make the four independently checkable live scenarios runnable"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Live selector skipped; implementer/owner prerequisites remain those of AC-01-t2."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Implement real-assessments scenario with independent claim rubric",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing selector preserved; source, native-job, rubric and deduplication checks passed offline.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Make the four independently checkable live scenarios runnable"
+      },
+      "started_at": "2026-10-28T04:05:45.742Z",
+      "finished_at": "2026-10-28T04:12:38.664Z",
+      "run_id": "orch:f199c409-0d16-5f99-8403-e740cb99ee98",
+      "attempt": 1,
+      "checkpoint_note": "Existing selector preserved; source, native-job, rubric and deduplication checks passed offline."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run offline selector/fixture validation for assessments scenario",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [],
+      "note": "Offline selector and fixture tests passed; no native provider queried.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Make the four independently checkable live scenarios runnable"
+      },
+      "commits": [
+        "58666b0"
+      ],
+      "started_at": "2026-10-28T04:12:38.664Z",
+      "finished_at": "2026-10-28T04:12:38.664Z",
+      "run_id": "orch:f199c409-0d16-5f99-8403-e740cb99ee98",
+      "attempt": 1,
+      "checkpoint_note": "Offline selector and fixture tests passed; no native provider queried."
+    },
+    {
+      "id": "SCN-02-t2",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run live test_real_security_assessments against native providers",
+      "status": "blocked",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [],
+      "note": "Live selector skipped; implementer/owner prerequisites remain those of AC-02-t2, including authorized event transport.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Make the four independently checkable live scenarios runnable"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Live selector skipped; implementer/owner prerequisites remain those of AC-02-t2, including authorized event transport."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Implement isolation, recovery and cleanup scenario with retained attempts",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing selector preserved; fault, restart, readback and cleanup checks passed offline.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Make the four independently checkable live scenarios runnable"
+      },
+      "started_at": "2026-10-28T04:12:38.664Z",
+      "finished_at": "2026-10-28T04:17:29.646Z",
+      "run_id": "orch:f199c409-0d16-5f99-8403-e740cb99ee98",
+      "attempt": 1,
+      "checkpoint_note": "Existing selector preserved; fault, restart, readback and cleanup checks passed offline."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run offline selector/fixture validation for recovery scenario",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [],
+      "note": "Offline selector and fixture tests passed; faults were simulated.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Make the four independently checkable live scenarios runnable"
+      },
+      "commits": [
+        "a6d64f3"
+      ],
+      "started_at": "2026-10-28T04:17:29.646Z",
+      "finished_at": "2026-10-28T04:17:29.646Z",
+      "run_id": "orch:f199c409-0d16-5f99-8403-e740cb99ee98",
+      "attempt": 1,
+      "checkpoint_note": "Offline selector and fixture tests passed; faults were simulated."
+    },
+    {
+      "id": "SCN-03-t2",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run live test_isolation_recovery_cleanup at authorized fault boundaries",
+      "status": "blocked",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [],
+      "note": "Live selector skipped; implementer/owner prerequisites remain those of AC-03-t6.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Make the four independently checkable live scenarios runnable"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Live selector skipped; implementer/owner prerequisites remain those of AC-03-t6."
+    },
+    {
+      "id": "SCN-04-c1",
+      "kind": "code",
+      "criterion": "SCN-04",
+      "title": "Implement Context reuse scenario with causal receipt and later read",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing selector preserved; verification, replay and later-agent readback checks passed offline.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Make the four independently checkable live scenarios runnable"
+      },
+      "started_at": "2026-10-28T04:17:29.646Z",
+      "finished_at": "2026-10-28T04:23:00.319Z",
+      "run_id": "orch:f199c409-0d16-5f99-8403-e740cb99ee98",
+      "attempt": 1,
+      "checkpoint_note": "Existing selector preserved; verification, replay and later-agent readback checks passed offline."
+    },
+    {
+      "id": "SCN-04-t1",
+      "kind": "test",
+      "criterion": "SCN-04",
+      "title": "Run offline selector/fixture validation for Context reuse scenario",
+      "status": "done",
+      "covers": [
+        "SCN-04-c1"
+      ],
+      "files": [],
+      "note": "Offline selector and fixture tests passed; evidence was synthetic or mocked.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Make the four independently checkable live scenarios runnable"
+      },
+      "commits": [
+        "dc99a73"
+      ],
+      "started_at": "2026-10-28T04:23:00.319Z",
+      "finished_at": "2026-10-28T04:23:00.319Z",
+      "run_id": "orch:f199c409-0d16-5f99-8403-e740cb99ee98",
+      "attempt": 1,
+      "checkpoint_note": "Offline selector and fixture tests passed; evidence was synthetic or mocked."
+    },
+    {
+      "id": "SCN-04-t2",
+      "kind": "test",
+      "criterion": "SCN-04",
+      "title": "Run live test_context_reuse with authorized later agent and denied scope",
+      "status": "blocked",
+      "covers": [
+        "SCN-04-c1"
+      ],
+      "files": [],
+      "note": "Live selector skipped; implementer/owner need Context APIs, an authorized later agent, independent audit and a verified private result.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Make the four independently checkable live scenarios runnable"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Live selector skipped; implementer/owner need Context APIs, an authorized later agent, independent audit and a verified private result."
+    },
+    {
+      "id": "CI-clock-regression",
+      "kind": "test",
+      "criterion": "Required CI",
+      "title": "Make bounded-hold timing checks independent of database clock drift",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/proxy/test_mantle_real_route_fault_scenarios.py"
+      ],
+      "note": "Mechanical, test-only repair. Reproduced the old assertion failure with controlled clock skew; all eight repaired cases passed against PostgreSQL. Remaining fault scenarios: 20 passed, one Redis-dependent skip. Controller publication and required CI remain pending.",
+      "planStep": {
+        "id": "ci-repair",
+        "title": "Repair the required-CI timing failure without changing production behavior"
+      },
+      "started_at": "2026-10-28T05:33:00.096Z",
+      "finished_at": "2026-10-28T05:33:00.096Z",
+      "run_id": "98cbd3af-0f78-590d-84d4-f70b06edd6d7",
+      "attempt": 1,
+      "checkpoint_note": "Mechanical, test-only repair. Reproduced the old assertion failure with controlled clock skew; all eight repaired cases passed against PostgreSQL. Remaining fault scenarios: 20 passed, one Redis-dependent skip. Controller publication and required CI remain pending."
+    }
+  ]
+}
