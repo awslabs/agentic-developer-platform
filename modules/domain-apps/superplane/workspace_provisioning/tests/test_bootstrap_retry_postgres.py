@@ -1,23 +1,124 @@
 """A real original bootstrap retry consumes its receipt and retains expired evidence."""
 
 # ruff: noqa: F811
-from datetime import UTC, datetime, timedelta
 import json
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
 from harness_jobs.execution_rpc import ExecutionGrant
 from harness_jobs.provider_retry import recover_uncredentialed
+from harness_jobs.recovery_grant import RecoveryGrant, lock_recovery_grant
+
 from workspace_provisioning import runtime
 from workspace_provisioning.artifacts import continuation_parameters, digest
+from workspace_provisioning.recovery import LifecycleRecovery
 from workspace_provisioning.runtime_config import LifecycleRefused
 
+from .postgres_bridge import requires_harness_postgres
 from .test_applied_recovery_postgres import interrupted_apply
+from .test_lifecycle_effects_postgres import effects_ddl
 from .test_lifecycle_runtime_postgres import harness as harness  # noqa: F401
 from .test_retirement_execution_postgres import _principal
-from .postgres_bridge import requires_harness_postgres
 
 pytestmark = requires_harness_postgres
+
+
+async def recover_failed_retry(scenario, operation, artifact):
+    """The real recovery reader must settle only the latest authorized call."""
+    harness = scenario.harness
+    oid = operation.grant.lease.operation_id
+    principal = replace(
+        operation.grant.principal,
+        subject="post-retry-recovery",
+        permissions=frozenset({"workspace:recover"}),
+    )
+
+    class Authority:
+        async def resolve_recovery(self, claim):
+            grant = RecoveryGrant(principal, claim)
+            async with harness.connect() as connection, connection.transaction():
+                assert await lock_recovery_grant(connection, grant)
+            return SimpleNamespace(**{**vars(operation), "grant": grant})
+
+    context = SimpleNamespace(
+        **{**vars(scenario.context), "authority": Authority()}
+    )
+    pool = SimpleNamespace(acquire=harness.connect)
+    recovery = LifecycleRecovery(
+        SimpleNamespace(domain_pool=pool, execution_pool=pool),
+        principal=principal,
+        operation_id=oid,
+        context=context,
+    )
+    async with harness.connect() as connection:
+        await connection.execute(
+            effects_ddl("017_add_workspace_bootstrap_reservations.py")
+        )
+        await connection.execute(
+            "UPDATE workspaces SET provisioning_operation_id=$1 WHERE id=$2",
+            oid,
+            principal.workspace_id,
+        )
+        before = await connection.fetch(
+            "SELECT * FROM harness_provider_call_intent WHERE operation_id=$1 ORDER BY fence_token",
+            oid,
+        )
+        retries = await connection.fetch(
+            "SELECT * FROM harness_provider_retries WHERE operation_id=$1 ORDER BY source_fence",
+            oid,
+        )
+    bootstrap_calls = len(scenario.bootstrap_calls)
+    for _ in range(3):
+        async with harness.connect() as connection:
+            await connection.execute(
+                "UPDATE harness_operation_leases SET expires_at=clock_timestamp()-interval '1 second' WHERE operation_id=$1",
+                oid,
+            )
+            await connection.execute(
+                "UPDATE harness_provider_call_intent SET reconcile_after=NULL WHERE operation_id=$1",
+                oid,
+            )
+        (result,) = await recovery.run(limit=1)
+        if result.action != "deferred":
+            break
+    assert result.action == "unknown", result
+    assert result.budget_disposition == "retain"
+    assert len(scenario.bootstrap_calls) == bootstrap_calls
+    async with harness.connect() as connection:
+        after = await connection.fetch(
+            "SELECT * FROM harness_provider_call_intent WHERE operation_id=$1 ORDER BY fence_token",
+            oid,
+        )
+        assert len(after) == len(before)
+        assert after[:-1] == before[:-1]
+        assert after[-1]["idempotency_key"] == retries[-1]["replacement_key"]
+        assert after[-1]["stage"] == "unresolved"
+        assert await connection.fetch(
+            "SELECT * FROM harness_provider_retries WHERE operation_id=$1 ORDER BY source_fence",
+            oid,
+        ) == retries
+        (receipt,) = await connection.fetch(
+            "SELECT accounting FROM harness_recovery_settlements WHERE operation_id=$1",
+            oid,
+        )
+        accounting = json.loads(receipt["accounting"])
+        assert accounting["budget"] == "retain"
+        assert accounting["call_dispositions"] == {
+            retries[-1]["replacement_key"]: "retain"
+        }
+        assert accounting["release_permitted"] is False
+        assert accounting["may_mark_released"] is False
+        partial = accounting["partial_lifecycle"]
+        assert partial["phase"] == "bootstrap-workspace"
+        assert partial["source_artifact_id"] == artifact["artifact_id"]
+        assert partial["workflow_complete"] is False
+        assert partial["cleanup_authorized"] is False
+        assert not await connection.fetchval(
+            "SELECT EXISTS(SELECT 1 FROM workspace_lifecycle_artifacts WHERE source_operation_id=$1)",
+            oid,
+        )
 
 
 @pytest.mark.parametrize("denied_first_grant", [False, True])
@@ -397,5 +498,7 @@ def test_retry_executes_original_bootstrap_after_apply_artifact_expires(
                     )
                     == 1
                 )
+
+        await recover_failed_retry(scenario, current, artifact)
 
     harness.run(run())
