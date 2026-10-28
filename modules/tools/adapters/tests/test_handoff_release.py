@@ -277,6 +277,7 @@ def test_concrete_stage_writer_changes_only_deployment_under_current_guard(hando
 def test_prepared_handoff_refuses_artifact_change_before_observation(handoff, monkeypatch, field):
     actual, cloud, config = backend(handoff, monkeypatch)
     plan = config["plan"]
+    plan["before"]["status"] = "active"
     plan["before"]["release"] = copy.deepcopy(plan["after"]["release"])
     plan["before"]["release"][field] = "f" * 40 if field == "source_revision" else "sha256:" + "f" * 64
     observations = []

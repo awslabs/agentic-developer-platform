@@ -198,6 +198,21 @@ AWS role. API Gateway forwards role credentials as an STS assumed-role ARN;
 the adapter checks its partition, account and role name before accepting the
 session. A session of another role or account is refused.
 
+If activation finished but evidence publication failed, recover it with the
+protected `rollback` job using the original image/source and retained journal.
+The current authorized job may take over a fully verified active transition
+within the same connection and mutation roles; it cannot take over an in-flight
+transition or another plan. The previous owner remains recorded. The handoff
+job runs controller code from its reviewed workflow commit while verifying the
+older artifact source independently.
+
+After rollback, publish the replacement adapter, then prepare a new handoff.
+Preparation reads the consistent disabled release from the runtime maps, retains
+the exact restored deployment as its baseline, and advances both generations by
+one. It refuses an active or inconsistent baseline. A rollback to legacy does
+not require the dormant adapter image, so a replacement image may differ from
+that retained legacy release; active-to-active image replacement remains refused.
+
 In the protected evaluation workflow, supply legacy
 fixtures through `ADP_TOOLS_ATLASSIAN_REGRESSION_JSON` and matching ordinary owner
 sessions through `ADP_TOOLS_ATLASSIAN_REGRESSION_SESSIONS_JSON`. The runner binds

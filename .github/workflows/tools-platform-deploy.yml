@@ -305,17 +305,18 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.adp_source_revision }}
+          ref: ${{ github.workflow_sha }}
           fetch-depth: 0
           persist-credentials: false
       - name: Bind handoff implementation to the reviewed workflow
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$ADP_SOURCE_REVISION"
-          git merge-base --is-ancestor HEAD refs/remotes/origin/main
-          for file in modules/tools/adapters/deploy.sh modules/tools/adapters/prepare_handoff.py modules/tools/adapters/handoff_release.py modules/tools/adapters/handoff_delivery.py modules/tools/adapters/guard_release.py modules/tools/adapters/pyproject.toml modules/tools/adapters/uv.lock modules/gateway/scripts/publish-deployment-evidence.py modules/gateway/deployment_evidence/store.py; do
-            git show "$ADP_DEFINITION_REVISION:$file" | cmp - "$file"
-          done
+          test "$(git rev-parse HEAD)" = "$ADP_DEFINITION_REVISION"
+          git merge-base --is-ancestor "$ADP_SOURCE_REVISION" refs/remotes/origin/main
+          git merge-base --is-ancestor "$ADP_SOURCE_REVISION" "$ADP_DEFINITION_REVISION"
+          # The protected workflow owns control code. The separately verified
+          # source/image tuple still identifies the adapter being transitioned,
+          # including rollback of an older image after a controller repair.
       - name: Verify current native deployment authority
         run: python3 modules/tools/adapters/guard_release.py
       - name: Assume protected workflow mutation role

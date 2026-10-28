@@ -1020,3 +1020,53 @@ def test_preparation_accepts_aws_escaped_policy_without_replacing_existing_denia
     calls = list(cloud.calls)
     assert cloud.preparer().prepare() == result
     assert cloud.calls[len(calls) :] == ["journal"]
+
+
+def restored_baseline(cloud):
+    original = cloud.preparer().prepare()
+    previous = {**original["plan"]["after"]["release"], "group_generation": 2, "backend_generation": 2}
+    baseline_id = original["plan"]["before"]["deployment_id"]
+    cloud.stages["dev"]["deploymentId"] = baseline_id
+    for values in cloud.catalogue_maps.values():
+        values.update(ADP_TOOL_ADAPTER_RELEASE=json.dumps(previous), ADP_TOOL_ADAPTER_LEGACY_ENABLED="false")
+    cloud.config["release"].update(
+        source_revision="e" * 40, image_digest="sha256:" + "f" * 64, group_generation=3, backend_generation=3
+    )
+    cloud.env["ADP_SOURCE_REVISION"] = "e" * 40
+    cloud.env["ADP_CORRELATION"] = "orch:22222222-2222-3333-4444-555555555555"
+    cloud.runtime_release.update(cloud.config["release"], group="atlassian-foundation")
+    cloud.runtime_settings = runtime_configuration(cloud.runtime_release)
+    cloud.calls.clear()
+    return previous, baseline_id
+
+
+def test_new_image_after_rollback_retains_exact_baseline_and_advances_generations(cloud):
+    previous, baseline_id = restored_baseline(cloud)
+    prepared = cloud.preparer().prepare()
+    assert prepared["plan"]["before"]["release"] == previous
+    assert prepared["plan"]["before"]["deployment_id"] == baseline_id
+    assert cloud.stages["dev"]["deploymentId"] == baseline_id
+    assert "select-baseline" not in cloud.calls
+    assert prepared["plan"]["after"]["release"] == cloud.config["release"]
+    assert prepared["plan"]["after"]["release"]["source_revision"] != previous["source_revision"]
+    cloud.backend(prepared, cloud.env).verify_prepared(prepared["plan"])
+    assert cloud.preparer().prepare() == prepared
+
+
+@pytest.mark.parametrize("fault", ["active", "mixed", "missing", "stale-generation"])
+def test_replacement_refuses_unrestored_or_inconsistent_baseline_before_route_mutation(cloud, fault):
+    restored_baseline(cloud)
+    values = next(iter(cloud.catalogue_maps.values()))
+    if fault == "active":
+        values["ADP_TOOL_ADAPTER_LEGACY_ENABLED"] = "true"
+    elif fault == "mixed":
+        prior = json.loads(values["ADP_TOOL_ADAPTER_RELEASE"])
+        prior["source_revision"] = "d" * 40
+        values["ADP_TOOL_ADAPTER_RELEASE"] = json.dumps(prior)
+    elif fault == "missing":
+        values.pop("ADP_TOOL_ADAPTER_RELEASE")
+    else:
+        cloud.config["release"]["group_generation"] = 1
+    with pytest.raises(ValueError):
+        cloud.preparer().prepare()
+    assert not set(cloud.calls) - {"journal"}
