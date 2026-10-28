@@ -127,10 +127,29 @@
                 }
               },
               "else": {
-                "properties": {
-                  "capabilities": {
-                    "items": {
-                      "$ref": "#/$defs/Capability"
+                "if": {
+                  "properties": {
+                    "service_id": {
+                      "const": "well_architected"
+                    }
+                  }
+                },
+                "then": {
+                  "properties": {
+                    "capabilities": {
+                      "items": {
+                        "$ref": "#/$defs/WellArchitectedCapability"
+                      },
+                      "maxItems": 1
+                    }
+                  }
+                },
+                "else": {
+                  "properties": {
+                    "capabilities": {
+                      "items": {
+                        "$ref": "#/$defs/Capability"
+                      }
                     }
                   }
                 }
@@ -143,6 +162,12 @@
           "enum": [
             "threat_model",
             "code_review"
+          ]
+        },
+        "WellArchitectedCapability": {
+          "type": "string",
+          "enum": [
+            "architecture_review"
           ]
         },
         "DevopsCapability": {
@@ -162,14 +187,16 @@
             "investigation",
             "release_readiness",
             "release_verification",
-            "prevention"
+            "prevention",
+            "architecture_review"
           ]
         },
         "ServiceId": {
           "type": "string",
           "enum": [
             "security",
-            "devops"
+            "devops",
+            "well_architected"
           ]
         }
       }
@@ -309,7 +336,8 @@
           "type": "string",
           "enum": [
             "security",
-            "devops"
+            "devops",
+            "well_architected"
           ]
         },
         "Hash": {
@@ -401,6 +429,9 @@
             },
             "devops": {
               "$ref": "#/$defs/DevopsSettings"
+            },
+            "well_architected": {
+              "$ref": "#/$defs/WellArchitectedSettings"
             }
           },
           "required": [
@@ -429,6 +460,11 @@
                 "required": [
                   "devops"
                 ],
+                "not": {
+                  "required": [
+                    "well_architected"
+                  ]
+                },
                 "properties": {
                   "capabilities": {
                     "items": {
@@ -447,22 +483,82 @@
                 }
               },
               "else": {
-                "not": {
+                "if": {
                   "required": [
-                    "devops"
-                  ]
-                },
-                "properties": {
-                  "capabilities": {
-                    "items": {
-                      "$ref": "#/$defs/Capability"
+                    "service_id"
+                  ],
+                  "properties": {
+                    "service_id": {
+                      "const": "well_architected"
                     }
+                  }
+                },
+                "then": {
+                  "required": [
+                    "well_architected"
+                  ],
+                  "not": {
+                    "required": [
+                      "devops"
+                    ]
                   },
-                  "triggers": {
-                    "items": {
-                      "properties": {
-                        "capability": {
-                          "$ref": "#/$defs/Capability"
+                  "properties": {
+                    "capabilities": {
+                      "items": {
+                        "$ref": "#/$defs/WellArchitectedCapability"
+                      },
+                      "maxItems": 1
+                    },
+                    "source_refs": {
+                      "items": {
+                        "$ref": "#/$defs/WellArchitectedSourceRef"
+                      },
+                      "minItems": 1
+                    },
+                    "triggers": {
+                      "items": {
+                        "properties": {
+                          "capability": {
+                            "$ref": "#/$defs/WellArchitectedCapability"
+                          },
+                          "source_refs": {
+                            "items": {
+                              "$ref": "#/$defs/WellArchitectedSourceRef"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "else": {
+                  "not": {
+                    "anyOf": [
+                      {
+                        "required": [
+                          "devops"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "well_architected"
+                        ]
+                      }
+                    ]
+                  },
+                  "properties": {
+                    "capabilities": {
+                      "items": {
+                        "$ref": "#/$defs/Capability"
+                      },
+                      "maxItems": 2
+                    },
+                    "triggers": {
+                      "items": {
+                        "properties": {
+                          "capability": {
+                            "$ref": "#/$defs/Capability"
+                          }
                         }
                       }
                     }
@@ -479,6 +575,103 @@
             "code_review"
           ]
         },
+        "WellArchitectedSourceRef": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/DocumentSourceRef"
+            },
+            {
+              "$ref": "#/$defs/RepositorySourceRef"
+            }
+          ]
+        },
+        "RepositorySourceRef": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "tenant_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "project_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "source_connection_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_type": {
+              "const": "repository_commit"
+            },
+            "record_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_revision": {
+              "$ref": "#/$defs/Revision"
+            }
+          },
+          "required": [
+            "tenant_id",
+            "project_id",
+            "source_connection_id",
+            "record_type",
+            "record_id",
+            "record_revision"
+          ]
+        },
+        "Revision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512,
+          "not": {
+            "enum": [
+              "latest",
+              "null",
+              "HEAD"
+            ]
+          }
+        },
+        "Id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "DocumentSourceRef": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "tenant_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "project_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "source_connection_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_type": {
+              "const": "document"
+            },
+            "record_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_revision": {
+              "$ref": "#/$defs/Revision"
+            }
+          },
+          "required": [
+            "tenant_id",
+            "project_id",
+            "source_connection_id",
+            "record_type",
+            "record_id",
+            "record_revision"
+          ]
+        },
+        "WellArchitectedCapability": {
+          "type": "string",
+          "enum": [
+            "architecture_review"
+          ]
+        },
         "DevopsCapability": {
           "type": "string",
           "enum": [
@@ -486,6 +679,80 @@
             "release_readiness",
             "release_verification",
             "prevention"
+          ]
+        },
+        "WellArchitectedSettings": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "review_mode": {
+              "const": "source_only"
+            },
+            "pillars": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "COST_OPTIMIZATION",
+                  "SECURITY",
+                  "RESILIENCE",
+                  "PERFORMANCE",
+                  "OPERATIONAL_EXCELLENCE"
+                ]
+              },
+              "minItems": 1,
+              "maxItems": 5,
+              "uniqueItems": true
+            },
+            "goal_refs": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/DocumentSourceRef"
+              },
+              "maxItems": 100
+            },
+            "execution_role_ref": {
+              "$ref": "#/$defs/RecordRef"
+            },
+            "source_store_ref": {
+              "$ref": "#/$defs/RecordRef"
+            }
+          },
+          "required": [
+            "review_mode",
+            "pillars"
+          ]
+        },
+        "RecordRef": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "tenant_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "project_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "source_connection_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_type": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_revision": {
+              "$ref": "#/$defs/Revision"
+            }
+          },
+          "required": [
+            "tenant_id",
+            "project_id",
+            "source_connection_id",
+            "record_type",
+            "record_id",
+            "record_revision"
           ]
         },
         "DevopsSettings": {
@@ -643,11 +910,6 @@
             "expression"
           ]
         },
-        "Id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 255
-        },
         "DevopsIncidentSource": {
           "type": "object",
           "additionalProperties": false,
@@ -677,50 +939,6 @@
             "environment_ref",
             "trigger_id"
           ]
-        },
-        "RecordRef": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "tenant_id": {
-              "$ref": "#/$defs/Id"
-            },
-            "project_id": {
-              "$ref": "#/$defs/Id"
-            },
-            "source_connection_id": {
-              "$ref": "#/$defs/Id"
-            },
-            "record_type": {
-              "$ref": "#/$defs/Id"
-            },
-            "record_id": {
-              "$ref": "#/$defs/Id"
-            },
-            "record_revision": {
-              "$ref": "#/$defs/Revision"
-            }
-          },
-          "required": [
-            "tenant_id",
-            "project_id",
-            "source_connection_id",
-            "record_type",
-            "record_id",
-            "record_revision"
-          ]
-        },
-        "Revision": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 512,
-          "not": {
-            "enum": [
-              "latest",
-              "null",
-              "HEAD"
-            ]
-          }
         },
         "DevopsTriggerPolicy": {
           "type": "object",
@@ -1247,7 +1465,8 @@
             "investigation",
             "release_readiness",
             "release_verification",
-            "prevention"
+            "prevention",
+            "architecture_review"
           ]
         },
         "Override": {
@@ -1611,7 +1830,8 @@
           "type": "string",
           "enum": [
             "security",
-            "devops"
+            "devops",
+            "well_architected"
           ]
         },
         "Hash": {
@@ -1703,6 +1923,9 @@
             },
             "devops": {
               "$ref": "#/$defs/DevopsSettings"
+            },
+            "well_architected": {
+              "$ref": "#/$defs/WellArchitectedSettings"
             }
           },
           "required": [
@@ -1731,6 +1954,11 @@
                 "required": [
                   "devops"
                 ],
+                "not": {
+                  "required": [
+                    "well_architected"
+                  ]
+                },
                 "properties": {
                   "capabilities": {
                     "items": {
@@ -1749,22 +1977,82 @@
                 }
               },
               "else": {
-                "not": {
+                "if": {
                   "required": [
-                    "devops"
-                  ]
-                },
-                "properties": {
-                  "capabilities": {
-                    "items": {
-                      "$ref": "#/$defs/Capability"
+                    "service_id"
+                  ],
+                  "properties": {
+                    "service_id": {
+                      "const": "well_architected"
                     }
+                  }
+                },
+                "then": {
+                  "required": [
+                    "well_architected"
+                  ],
+                  "not": {
+                    "required": [
+                      "devops"
+                    ]
                   },
-                  "triggers": {
-                    "items": {
-                      "properties": {
-                        "capability": {
-                          "$ref": "#/$defs/Capability"
+                  "properties": {
+                    "capabilities": {
+                      "items": {
+                        "$ref": "#/$defs/WellArchitectedCapability"
+                      },
+                      "maxItems": 1
+                    },
+                    "source_refs": {
+                      "items": {
+                        "$ref": "#/$defs/WellArchitectedSourceRef"
+                      },
+                      "minItems": 1
+                    },
+                    "triggers": {
+                      "items": {
+                        "properties": {
+                          "capability": {
+                            "$ref": "#/$defs/WellArchitectedCapability"
+                          },
+                          "source_refs": {
+                            "items": {
+                              "$ref": "#/$defs/WellArchitectedSourceRef"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "else": {
+                  "not": {
+                    "anyOf": [
+                      {
+                        "required": [
+                          "devops"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "well_architected"
+                        ]
+                      }
+                    ]
+                  },
+                  "properties": {
+                    "capabilities": {
+                      "items": {
+                        "$ref": "#/$defs/Capability"
+                      },
+                      "maxItems": 2
+                    },
+                    "triggers": {
+                      "items": {
+                        "properties": {
+                          "capability": {
+                            "$ref": "#/$defs/Capability"
+                          }
                         }
                       }
                     }
@@ -1781,6 +2069,103 @@
             "code_review"
           ]
         },
+        "WellArchitectedSourceRef": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/DocumentSourceRef"
+            },
+            {
+              "$ref": "#/$defs/RepositorySourceRef"
+            }
+          ]
+        },
+        "RepositorySourceRef": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "tenant_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "project_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "source_connection_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_type": {
+              "const": "repository_commit"
+            },
+            "record_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_revision": {
+              "$ref": "#/$defs/Revision"
+            }
+          },
+          "required": [
+            "tenant_id",
+            "project_id",
+            "source_connection_id",
+            "record_type",
+            "record_id",
+            "record_revision"
+          ]
+        },
+        "Revision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512,
+          "not": {
+            "enum": [
+              "latest",
+              "null",
+              "HEAD"
+            ]
+          }
+        },
+        "Id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "DocumentSourceRef": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "tenant_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "project_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "source_connection_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_type": {
+              "const": "document"
+            },
+            "record_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_revision": {
+              "$ref": "#/$defs/Revision"
+            }
+          },
+          "required": [
+            "tenant_id",
+            "project_id",
+            "source_connection_id",
+            "record_type",
+            "record_id",
+            "record_revision"
+          ]
+        },
+        "WellArchitectedCapability": {
+          "type": "string",
+          "enum": [
+            "architecture_review"
+          ]
+        },
         "DevopsCapability": {
           "type": "string",
           "enum": [
@@ -1788,6 +2173,80 @@
             "release_readiness",
             "release_verification",
             "prevention"
+          ]
+        },
+        "WellArchitectedSettings": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "review_mode": {
+              "const": "source_only"
+            },
+            "pillars": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "COST_OPTIMIZATION",
+                  "SECURITY",
+                  "RESILIENCE",
+                  "PERFORMANCE",
+                  "OPERATIONAL_EXCELLENCE"
+                ]
+              },
+              "minItems": 1,
+              "maxItems": 5,
+              "uniqueItems": true
+            },
+            "goal_refs": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/DocumentSourceRef"
+              },
+              "maxItems": 100
+            },
+            "execution_role_ref": {
+              "$ref": "#/$defs/RecordRef"
+            },
+            "source_store_ref": {
+              "$ref": "#/$defs/RecordRef"
+            }
+          },
+          "required": [
+            "review_mode",
+            "pillars"
+          ]
+        },
+        "RecordRef": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "tenant_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "project_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "source_connection_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_type": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_revision": {
+              "$ref": "#/$defs/Revision"
+            }
+          },
+          "required": [
+            "tenant_id",
+            "project_id",
+            "source_connection_id",
+            "record_type",
+            "record_id",
+            "record_revision"
           ]
         },
         "DevopsSettings": {
@@ -1945,11 +2404,6 @@
             "expression"
           ]
         },
-        "Id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 255
-        },
         "DevopsIncidentSource": {
           "type": "object",
           "additionalProperties": false,
@@ -1979,50 +2433,6 @@
             "environment_ref",
             "trigger_id"
           ]
-        },
-        "RecordRef": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "tenant_id": {
-              "$ref": "#/$defs/Id"
-            },
-            "project_id": {
-              "$ref": "#/$defs/Id"
-            },
-            "source_connection_id": {
-              "$ref": "#/$defs/Id"
-            },
-            "record_type": {
-              "$ref": "#/$defs/Id"
-            },
-            "record_id": {
-              "$ref": "#/$defs/Id"
-            },
-            "record_revision": {
-              "$ref": "#/$defs/Revision"
-            }
-          },
-          "required": [
-            "tenant_id",
-            "project_id",
-            "source_connection_id",
-            "record_type",
-            "record_id",
-            "record_revision"
-          ]
-        },
-        "Revision": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 512,
-          "not": {
-            "enum": [
-              "latest",
-              "null",
-              "HEAD"
-            ]
-          }
         },
         "DevopsTriggerPolicy": {
           "type": "object",
@@ -2549,7 +2959,8 @@
             "investigation",
             "release_readiness",
             "release_verification",
-            "prevention"
+            "prevention",
+            "architecture_review"
           ]
         },
         "Override": {
@@ -2889,7 +3300,8 @@
           "type": "string",
           "enum": [
             "security",
-            "devops"
+            "devops",
+            "well_architected"
           ]
         },
         "Hash": {
@@ -2981,6 +3393,9 @@
             },
             "devops": {
               "$ref": "#/$defs/DevopsSettings"
+            },
+            "well_architected": {
+              "$ref": "#/$defs/WellArchitectedSettings"
             }
           },
           "required": [
@@ -3009,6 +3424,11 @@
                 "required": [
                   "devops"
                 ],
+                "not": {
+                  "required": [
+                    "well_architected"
+                  ]
+                },
                 "properties": {
                   "capabilities": {
                     "items": {
@@ -3027,22 +3447,82 @@
                 }
               },
               "else": {
-                "not": {
+                "if": {
                   "required": [
-                    "devops"
-                  ]
-                },
-                "properties": {
-                  "capabilities": {
-                    "items": {
-                      "$ref": "#/$defs/Capability"
+                    "service_id"
+                  ],
+                  "properties": {
+                    "service_id": {
+                      "const": "well_architected"
                     }
+                  }
+                },
+                "then": {
+                  "required": [
+                    "well_architected"
+                  ],
+                  "not": {
+                    "required": [
+                      "devops"
+                    ]
                   },
-                  "triggers": {
-                    "items": {
-                      "properties": {
-                        "capability": {
-                          "$ref": "#/$defs/Capability"
+                  "properties": {
+                    "capabilities": {
+                      "items": {
+                        "$ref": "#/$defs/WellArchitectedCapability"
+                      },
+                      "maxItems": 1
+                    },
+                    "source_refs": {
+                      "items": {
+                        "$ref": "#/$defs/WellArchitectedSourceRef"
+                      },
+                      "minItems": 1
+                    },
+                    "triggers": {
+                      "items": {
+                        "properties": {
+                          "capability": {
+                            "$ref": "#/$defs/WellArchitectedCapability"
+                          },
+                          "source_refs": {
+                            "items": {
+                              "$ref": "#/$defs/WellArchitectedSourceRef"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "else": {
+                  "not": {
+                    "anyOf": [
+                      {
+                        "required": [
+                          "devops"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "well_architected"
+                        ]
+                      }
+                    ]
+                  },
+                  "properties": {
+                    "capabilities": {
+                      "items": {
+                        "$ref": "#/$defs/Capability"
+                      },
+                      "maxItems": 2
+                    },
+                    "triggers": {
+                      "items": {
+                        "properties": {
+                          "capability": {
+                            "$ref": "#/$defs/Capability"
+                          }
                         }
                       }
                     }
@@ -3059,6 +3539,103 @@
             "code_review"
           ]
         },
+        "WellArchitectedSourceRef": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/DocumentSourceRef"
+            },
+            {
+              "$ref": "#/$defs/RepositorySourceRef"
+            }
+          ]
+        },
+        "RepositorySourceRef": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "tenant_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "project_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "source_connection_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_type": {
+              "const": "repository_commit"
+            },
+            "record_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_revision": {
+              "$ref": "#/$defs/Revision"
+            }
+          },
+          "required": [
+            "tenant_id",
+            "project_id",
+            "source_connection_id",
+            "record_type",
+            "record_id",
+            "record_revision"
+          ]
+        },
+        "Revision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512,
+          "not": {
+            "enum": [
+              "latest",
+              "null",
+              "HEAD"
+            ]
+          }
+        },
+        "Id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "DocumentSourceRef": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "tenant_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "project_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "source_connection_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_type": {
+              "const": "document"
+            },
+            "record_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_revision": {
+              "$ref": "#/$defs/Revision"
+            }
+          },
+          "required": [
+            "tenant_id",
+            "project_id",
+            "source_connection_id",
+            "record_type",
+            "record_id",
+            "record_revision"
+          ]
+        },
+        "WellArchitectedCapability": {
+          "type": "string",
+          "enum": [
+            "architecture_review"
+          ]
+        },
         "DevopsCapability": {
           "type": "string",
           "enum": [
@@ -3066,6 +3643,80 @@
             "release_readiness",
             "release_verification",
             "prevention"
+          ]
+        },
+        "WellArchitectedSettings": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "review_mode": {
+              "const": "source_only"
+            },
+            "pillars": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "COST_OPTIMIZATION",
+                  "SECURITY",
+                  "RESILIENCE",
+                  "PERFORMANCE",
+                  "OPERATIONAL_EXCELLENCE"
+                ]
+              },
+              "minItems": 1,
+              "maxItems": 5,
+              "uniqueItems": true
+            },
+            "goal_refs": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/DocumentSourceRef"
+              },
+              "maxItems": 100
+            },
+            "execution_role_ref": {
+              "$ref": "#/$defs/RecordRef"
+            },
+            "source_store_ref": {
+              "$ref": "#/$defs/RecordRef"
+            }
+          },
+          "required": [
+            "review_mode",
+            "pillars"
+          ]
+        },
+        "RecordRef": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "tenant_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "project_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "source_connection_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_type": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_revision": {
+              "$ref": "#/$defs/Revision"
+            }
+          },
+          "required": [
+            "tenant_id",
+            "project_id",
+            "source_connection_id",
+            "record_type",
+            "record_id",
+            "record_revision"
           ]
         },
         "DevopsSettings": {
@@ -3223,11 +3874,6 @@
             "expression"
           ]
         },
-        "Id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 255
-        },
         "DevopsIncidentSource": {
           "type": "object",
           "additionalProperties": false,
@@ -3257,50 +3903,6 @@
             "environment_ref",
             "trigger_id"
           ]
-        },
-        "RecordRef": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "tenant_id": {
-              "$ref": "#/$defs/Id"
-            },
-            "project_id": {
-              "$ref": "#/$defs/Id"
-            },
-            "source_connection_id": {
-              "$ref": "#/$defs/Id"
-            },
-            "record_type": {
-              "$ref": "#/$defs/Id"
-            },
-            "record_id": {
-              "$ref": "#/$defs/Id"
-            },
-            "record_revision": {
-              "$ref": "#/$defs/Revision"
-            }
-          },
-          "required": [
-            "tenant_id",
-            "project_id",
-            "source_connection_id",
-            "record_type",
-            "record_id",
-            "record_revision"
-          ]
-        },
-        "Revision": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 512,
-          "not": {
-            "enum": [
-              "latest",
-              "null",
-              "HEAD"
-            ]
-          }
         },
         "DevopsTriggerPolicy": {
           "type": "object",
@@ -3827,7 +4429,8 @@
             "investigation",
             "release_readiness",
             "release_verification",
-            "prevention"
+            "prevention",
+            "architecture_review"
           ]
         },
         "Override": {
@@ -4167,6 +4770,9 @@
             },
             "devops": {
               "$ref": "#/$defs/DevopsSettings"
+            },
+            "well_architected": {
+              "$ref": "#/$defs/WellArchitectedSettings"
             }
           },
           "required": [
@@ -4195,6 +4801,11 @@
                 "required": [
                   "devops"
                 ],
+                "not": {
+                  "required": [
+                    "well_architected"
+                  ]
+                },
                 "properties": {
                   "capabilities": {
                     "items": {
@@ -4213,22 +4824,82 @@
                 }
               },
               "else": {
-                "not": {
+                "if": {
                   "required": [
-                    "devops"
-                  ]
-                },
-                "properties": {
-                  "capabilities": {
-                    "items": {
-                      "$ref": "#/$defs/Capability"
+                    "service_id"
+                  ],
+                  "properties": {
+                    "service_id": {
+                      "const": "well_architected"
                     }
+                  }
+                },
+                "then": {
+                  "required": [
+                    "well_architected"
+                  ],
+                  "not": {
+                    "required": [
+                      "devops"
+                    ]
                   },
-                  "triggers": {
-                    "items": {
-                      "properties": {
-                        "capability": {
-                          "$ref": "#/$defs/Capability"
+                  "properties": {
+                    "capabilities": {
+                      "items": {
+                        "$ref": "#/$defs/WellArchitectedCapability"
+                      },
+                      "maxItems": 1
+                    },
+                    "source_refs": {
+                      "items": {
+                        "$ref": "#/$defs/WellArchitectedSourceRef"
+                      },
+                      "minItems": 1
+                    },
+                    "triggers": {
+                      "items": {
+                        "properties": {
+                          "capability": {
+                            "$ref": "#/$defs/WellArchitectedCapability"
+                          },
+                          "source_refs": {
+                            "items": {
+                              "$ref": "#/$defs/WellArchitectedSourceRef"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "else": {
+                  "not": {
+                    "anyOf": [
+                      {
+                        "required": [
+                          "devops"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "well_architected"
+                        ]
+                      }
+                    ]
+                  },
+                  "properties": {
+                    "capabilities": {
+                      "items": {
+                        "$ref": "#/$defs/Capability"
+                      },
+                      "maxItems": 2
+                    },
+                    "triggers": {
+                      "items": {
+                        "properties": {
+                          "capability": {
+                            "$ref": "#/$defs/Capability"
+                          }
                         }
                       }
                     }
@@ -4245,6 +4916,103 @@
             "code_review"
           ]
         },
+        "WellArchitectedSourceRef": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/DocumentSourceRef"
+            },
+            {
+              "$ref": "#/$defs/RepositorySourceRef"
+            }
+          ]
+        },
+        "RepositorySourceRef": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "tenant_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "project_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "source_connection_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_type": {
+              "const": "repository_commit"
+            },
+            "record_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_revision": {
+              "$ref": "#/$defs/Revision"
+            }
+          },
+          "required": [
+            "tenant_id",
+            "project_id",
+            "source_connection_id",
+            "record_type",
+            "record_id",
+            "record_revision"
+          ]
+        },
+        "Revision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512,
+          "not": {
+            "enum": [
+              "latest",
+              "null",
+              "HEAD"
+            ]
+          }
+        },
+        "Id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "DocumentSourceRef": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "tenant_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "project_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "source_connection_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_type": {
+              "const": "document"
+            },
+            "record_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_revision": {
+              "$ref": "#/$defs/Revision"
+            }
+          },
+          "required": [
+            "tenant_id",
+            "project_id",
+            "source_connection_id",
+            "record_type",
+            "record_id",
+            "record_revision"
+          ]
+        },
+        "WellArchitectedCapability": {
+          "type": "string",
+          "enum": [
+            "architecture_review"
+          ]
+        },
         "DevopsCapability": {
           "type": "string",
           "enum": [
@@ -4252,6 +5020,80 @@
             "release_readiness",
             "release_verification",
             "prevention"
+          ]
+        },
+        "WellArchitectedSettings": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "review_mode": {
+              "const": "source_only"
+            },
+            "pillars": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "COST_OPTIMIZATION",
+                  "SECURITY",
+                  "RESILIENCE",
+                  "PERFORMANCE",
+                  "OPERATIONAL_EXCELLENCE"
+                ]
+              },
+              "minItems": 1,
+              "maxItems": 5,
+              "uniqueItems": true
+            },
+            "goal_refs": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/DocumentSourceRef"
+              },
+              "maxItems": 100
+            },
+            "execution_role_ref": {
+              "$ref": "#/$defs/RecordRef"
+            },
+            "source_store_ref": {
+              "$ref": "#/$defs/RecordRef"
+            }
+          },
+          "required": [
+            "review_mode",
+            "pillars"
+          ]
+        },
+        "RecordRef": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "tenant_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "project_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "source_connection_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_type": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_revision": {
+              "$ref": "#/$defs/Revision"
+            }
+          },
+          "required": [
+            "tenant_id",
+            "project_id",
+            "source_connection_id",
+            "record_type",
+            "record_id",
+            "record_revision"
           ]
         },
         "DevopsSettings": {
@@ -4409,11 +5251,6 @@
             "expression"
           ]
         },
-        "Id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 255
-        },
         "DevopsIncidentSource": {
           "type": "object",
           "additionalProperties": false,
@@ -4443,50 +5280,6 @@
             "environment_ref",
             "trigger_id"
           ]
-        },
-        "RecordRef": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "tenant_id": {
-              "$ref": "#/$defs/Id"
-            },
-            "project_id": {
-              "$ref": "#/$defs/Id"
-            },
-            "source_connection_id": {
-              "$ref": "#/$defs/Id"
-            },
-            "record_type": {
-              "$ref": "#/$defs/Id"
-            },
-            "record_id": {
-              "$ref": "#/$defs/Id"
-            },
-            "record_revision": {
-              "$ref": "#/$defs/Revision"
-            }
-          },
-          "required": [
-            "tenant_id",
-            "project_id",
-            "source_connection_id",
-            "record_type",
-            "record_id",
-            "record_revision"
-          ]
-        },
-        "Revision": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 512,
-          "not": {
-            "enum": [
-              "latest",
-              "null",
-              "HEAD"
-            ]
-          }
         },
         "DevopsTriggerPolicy": {
           "type": "object",
@@ -4835,7 +5628,8 @@
           "type": "string",
           "enum": [
             "security",
-            "devops"
+            "devops",
+            "well_architected"
           ]
         },
         "MonitoringPolicy": {
@@ -5020,7 +5814,8 @@
             "investigation",
             "release_readiness",
             "release_verification",
-            "prevention"
+            "prevention",
+            "architecture_review"
           ]
         },
         "Override": {
@@ -5286,7 +6081,8 @@
           "type": "string",
           "enum": [
             "security",
-            "devops"
+            "devops",
+            "well_architected"
           ]
         },
         "Hash": {
@@ -5378,6 +6174,9 @@
             },
             "devops": {
               "$ref": "#/$defs/DevopsSettings"
+            },
+            "well_architected": {
+              "$ref": "#/$defs/WellArchitectedSettings"
             }
           },
           "required": [
@@ -5406,6 +6205,11 @@
                 "required": [
                   "devops"
                 ],
+                "not": {
+                  "required": [
+                    "well_architected"
+                  ]
+                },
                 "properties": {
                   "capabilities": {
                     "items": {
@@ -5424,22 +6228,82 @@
                 }
               },
               "else": {
-                "not": {
+                "if": {
                   "required": [
-                    "devops"
-                  ]
-                },
-                "properties": {
-                  "capabilities": {
-                    "items": {
-                      "$ref": "#/$defs/Capability"
+                    "service_id"
+                  ],
+                  "properties": {
+                    "service_id": {
+                      "const": "well_architected"
                     }
+                  }
+                },
+                "then": {
+                  "required": [
+                    "well_architected"
+                  ],
+                  "not": {
+                    "required": [
+                      "devops"
+                    ]
                   },
-                  "triggers": {
-                    "items": {
-                      "properties": {
-                        "capability": {
-                          "$ref": "#/$defs/Capability"
+                  "properties": {
+                    "capabilities": {
+                      "items": {
+                        "$ref": "#/$defs/WellArchitectedCapability"
+                      },
+                      "maxItems": 1
+                    },
+                    "source_refs": {
+                      "items": {
+                        "$ref": "#/$defs/WellArchitectedSourceRef"
+                      },
+                      "minItems": 1
+                    },
+                    "triggers": {
+                      "items": {
+                        "properties": {
+                          "capability": {
+                            "$ref": "#/$defs/WellArchitectedCapability"
+                          },
+                          "source_refs": {
+                            "items": {
+                              "$ref": "#/$defs/WellArchitectedSourceRef"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "else": {
+                  "not": {
+                    "anyOf": [
+                      {
+                        "required": [
+                          "devops"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "well_architected"
+                        ]
+                      }
+                    ]
+                  },
+                  "properties": {
+                    "capabilities": {
+                      "items": {
+                        "$ref": "#/$defs/Capability"
+                      },
+                      "maxItems": 2
+                    },
+                    "triggers": {
+                      "items": {
+                        "properties": {
+                          "capability": {
+                            "$ref": "#/$defs/Capability"
+                          }
                         }
                       }
                     }
@@ -5456,6 +6320,103 @@
             "code_review"
           ]
         },
+        "WellArchitectedSourceRef": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/DocumentSourceRef"
+            },
+            {
+              "$ref": "#/$defs/RepositorySourceRef"
+            }
+          ]
+        },
+        "RepositorySourceRef": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "tenant_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "project_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "source_connection_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_type": {
+              "const": "repository_commit"
+            },
+            "record_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_revision": {
+              "$ref": "#/$defs/Revision"
+            }
+          },
+          "required": [
+            "tenant_id",
+            "project_id",
+            "source_connection_id",
+            "record_type",
+            "record_id",
+            "record_revision"
+          ]
+        },
+        "Revision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512,
+          "not": {
+            "enum": [
+              "latest",
+              "null",
+              "HEAD"
+            ]
+          }
+        },
+        "Id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "DocumentSourceRef": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "tenant_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "project_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "source_connection_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_type": {
+              "const": "document"
+            },
+            "record_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_revision": {
+              "$ref": "#/$defs/Revision"
+            }
+          },
+          "required": [
+            "tenant_id",
+            "project_id",
+            "source_connection_id",
+            "record_type",
+            "record_id",
+            "record_revision"
+          ]
+        },
+        "WellArchitectedCapability": {
+          "type": "string",
+          "enum": [
+            "architecture_review"
+          ]
+        },
         "DevopsCapability": {
           "type": "string",
           "enum": [
@@ -5463,6 +6424,80 @@
             "release_readiness",
             "release_verification",
             "prevention"
+          ]
+        },
+        "WellArchitectedSettings": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "review_mode": {
+              "const": "source_only"
+            },
+            "pillars": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "COST_OPTIMIZATION",
+                  "SECURITY",
+                  "RESILIENCE",
+                  "PERFORMANCE",
+                  "OPERATIONAL_EXCELLENCE"
+                ]
+              },
+              "minItems": 1,
+              "maxItems": 5,
+              "uniqueItems": true
+            },
+            "goal_refs": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/DocumentSourceRef"
+              },
+              "maxItems": 100
+            },
+            "execution_role_ref": {
+              "$ref": "#/$defs/RecordRef"
+            },
+            "source_store_ref": {
+              "$ref": "#/$defs/RecordRef"
+            }
+          },
+          "required": [
+            "review_mode",
+            "pillars"
+          ]
+        },
+        "RecordRef": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "tenant_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "project_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "source_connection_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_type": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_revision": {
+              "$ref": "#/$defs/Revision"
+            }
+          },
+          "required": [
+            "tenant_id",
+            "project_id",
+            "source_connection_id",
+            "record_type",
+            "record_id",
+            "record_revision"
           ]
         },
         "DevopsSettings": {
@@ -5620,11 +6655,6 @@
             "expression"
           ]
         },
-        "Id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 255
-        },
         "DevopsIncidentSource": {
           "type": "object",
           "additionalProperties": false,
@@ -5654,50 +6684,6 @@
             "environment_ref",
             "trigger_id"
           ]
-        },
-        "RecordRef": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "tenant_id": {
-              "$ref": "#/$defs/Id"
-            },
-            "project_id": {
-              "$ref": "#/$defs/Id"
-            },
-            "source_connection_id": {
-              "$ref": "#/$defs/Id"
-            },
-            "record_type": {
-              "$ref": "#/$defs/Id"
-            },
-            "record_id": {
-              "$ref": "#/$defs/Id"
-            },
-            "record_revision": {
-              "$ref": "#/$defs/Revision"
-            }
-          },
-          "required": [
-            "tenant_id",
-            "project_id",
-            "source_connection_id",
-            "record_type",
-            "record_id",
-            "record_revision"
-          ]
-        },
-        "Revision": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 512,
-          "not": {
-            "enum": [
-              "latest",
-              "null",
-              "HEAD"
-            ]
-          }
         },
         "DevopsTriggerPolicy": {
           "type": "object",
@@ -6224,7 +7210,8 @@
             "investigation",
             "release_readiness",
             "release_verification",
-            "prevention"
+            "prevention",
+            "architecture_review"
           ]
         },
         "Override": {
@@ -6560,12 +7547,34 @@
                     }
                   },
                   "else": {
-                    "properties": {
-                      "capabilities": {
-                        "items": {
-                          "$ref": "#/$defs/Capability"
-                        },
-                        "maxItems": 2
+                    "if": {
+                      "required": [
+                        "service_id"
+                      ],
+                      "properties": {
+                        "service_id": {
+                          "const": "well_architected"
+                        }
+                      }
+                    },
+                    "then": {
+                      "properties": {
+                        "capabilities": {
+                          "items": {
+                            "$ref": "#/$defs/WellArchitectedCapability"
+                          },
+                          "maxItems": 1
+                        }
+                      }
+                    },
+                    "else": {
+                      "properties": {
+                        "capabilities": {
+                          "items": {
+                            "$ref": "#/$defs/Capability"
+                          },
+                          "maxItems": 2
+                        }
                       }
                     }
                   }
@@ -6751,6 +7760,12 @@
             "code_review"
           ]
         },
+        "WellArchitectedCapability": {
+          "type": "string",
+          "enum": [
+            "architecture_review"
+          ]
+        },
         "DevopsCapability": {
           "type": "string",
           "enum": [
@@ -6764,7 +7779,8 @@
           "type": "string",
           "enum": [
             "security",
-            "devops"
+            "devops",
+            "well_architected"
           ]
         },
         "SharedCapability": {
@@ -6775,7 +7791,8 @@
             "investigation",
             "release_readiness",
             "release_verification",
-            "prevention"
+            "prevention",
+            "architecture_review"
           ]
         }
       }
@@ -6997,7 +8014,8 @@
           "type": "string",
           "enum": [
             "security",
-            "devops"
+            "devops",
+            "well_architected"
           ]
         },
         "Hash": {
@@ -7089,6 +8107,9 @@
             },
             "devops": {
               "$ref": "#/$defs/DevopsSettings"
+            },
+            "well_architected": {
+              "$ref": "#/$defs/WellArchitectedSettings"
             }
           },
           "required": [
@@ -7117,6 +8138,11 @@
                 "required": [
                   "devops"
                 ],
+                "not": {
+                  "required": [
+                    "well_architected"
+                  ]
+                },
                 "properties": {
                   "capabilities": {
                     "items": {
@@ -7135,22 +8161,82 @@
                 }
               },
               "else": {
-                "not": {
+                "if": {
                   "required": [
-                    "devops"
-                  ]
-                },
-                "properties": {
-                  "capabilities": {
-                    "items": {
-                      "$ref": "#/$defs/Capability"
+                    "service_id"
+                  ],
+                  "properties": {
+                    "service_id": {
+                      "const": "well_architected"
                     }
+                  }
+                },
+                "then": {
+                  "required": [
+                    "well_architected"
+                  ],
+                  "not": {
+                    "required": [
+                      "devops"
+                    ]
                   },
-                  "triggers": {
-                    "items": {
-                      "properties": {
-                        "capability": {
-                          "$ref": "#/$defs/Capability"
+                  "properties": {
+                    "capabilities": {
+                      "items": {
+                        "$ref": "#/$defs/WellArchitectedCapability"
+                      },
+                      "maxItems": 1
+                    },
+                    "source_refs": {
+                      "items": {
+                        "$ref": "#/$defs/WellArchitectedSourceRef"
+                      },
+                      "minItems": 1
+                    },
+                    "triggers": {
+                      "items": {
+                        "properties": {
+                          "capability": {
+                            "$ref": "#/$defs/WellArchitectedCapability"
+                          },
+                          "source_refs": {
+                            "items": {
+                              "$ref": "#/$defs/WellArchitectedSourceRef"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "else": {
+                  "not": {
+                    "anyOf": [
+                      {
+                        "required": [
+                          "devops"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "well_architected"
+                        ]
+                      }
+                    ]
+                  },
+                  "properties": {
+                    "capabilities": {
+                      "items": {
+                        "$ref": "#/$defs/Capability"
+                      },
+                      "maxItems": 2
+                    },
+                    "triggers": {
+                      "items": {
+                        "properties": {
+                          "capability": {
+                            "$ref": "#/$defs/Capability"
+                          }
                         }
                       }
                     }
@@ -7167,6 +8253,103 @@
             "code_review"
           ]
         },
+        "WellArchitectedSourceRef": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/DocumentSourceRef"
+            },
+            {
+              "$ref": "#/$defs/RepositorySourceRef"
+            }
+          ]
+        },
+        "RepositorySourceRef": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "tenant_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "project_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "source_connection_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_type": {
+              "const": "repository_commit"
+            },
+            "record_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_revision": {
+              "$ref": "#/$defs/Revision"
+            }
+          },
+          "required": [
+            "tenant_id",
+            "project_id",
+            "source_connection_id",
+            "record_type",
+            "record_id",
+            "record_revision"
+          ]
+        },
+        "Revision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512,
+          "not": {
+            "enum": [
+              "latest",
+              "null",
+              "HEAD"
+            ]
+          }
+        },
+        "Id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "DocumentSourceRef": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "tenant_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "project_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "source_connection_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_type": {
+              "const": "document"
+            },
+            "record_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_revision": {
+              "$ref": "#/$defs/Revision"
+            }
+          },
+          "required": [
+            "tenant_id",
+            "project_id",
+            "source_connection_id",
+            "record_type",
+            "record_id",
+            "record_revision"
+          ]
+        },
+        "WellArchitectedCapability": {
+          "type": "string",
+          "enum": [
+            "architecture_review"
+          ]
+        },
         "DevopsCapability": {
           "type": "string",
           "enum": [
@@ -7174,6 +8357,80 @@
             "release_readiness",
             "release_verification",
             "prevention"
+          ]
+        },
+        "WellArchitectedSettings": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "review_mode": {
+              "const": "source_only"
+            },
+            "pillars": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "COST_OPTIMIZATION",
+                  "SECURITY",
+                  "RESILIENCE",
+                  "PERFORMANCE",
+                  "OPERATIONAL_EXCELLENCE"
+                ]
+              },
+              "minItems": 1,
+              "maxItems": 5,
+              "uniqueItems": true
+            },
+            "goal_refs": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/DocumentSourceRef"
+              },
+              "maxItems": 100
+            },
+            "execution_role_ref": {
+              "$ref": "#/$defs/RecordRef"
+            },
+            "source_store_ref": {
+              "$ref": "#/$defs/RecordRef"
+            }
+          },
+          "required": [
+            "review_mode",
+            "pillars"
+          ]
+        },
+        "RecordRef": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "tenant_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "project_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "source_connection_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_type": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_revision": {
+              "$ref": "#/$defs/Revision"
+            }
+          },
+          "required": [
+            "tenant_id",
+            "project_id",
+            "source_connection_id",
+            "record_type",
+            "record_id",
+            "record_revision"
           ]
         },
         "DevopsSettings": {
@@ -7331,11 +8588,6 @@
             "expression"
           ]
         },
-        "Id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 255
-        },
         "DevopsIncidentSource": {
           "type": "object",
           "additionalProperties": false,
@@ -7365,50 +8617,6 @@
             "environment_ref",
             "trigger_id"
           ]
-        },
-        "RecordRef": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "tenant_id": {
-              "$ref": "#/$defs/Id"
-            },
-            "project_id": {
-              "$ref": "#/$defs/Id"
-            },
-            "source_connection_id": {
-              "$ref": "#/$defs/Id"
-            },
-            "record_type": {
-              "$ref": "#/$defs/Id"
-            },
-            "record_id": {
-              "$ref": "#/$defs/Id"
-            },
-            "record_revision": {
-              "$ref": "#/$defs/Revision"
-            }
-          },
-          "required": [
-            "tenant_id",
-            "project_id",
-            "source_connection_id",
-            "record_type",
-            "record_id",
-            "record_revision"
-          ]
-        },
-        "Revision": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 512,
-          "not": {
-            "enum": [
-              "latest",
-              "null",
-              "HEAD"
-            ]
-          }
         },
         "DevopsTriggerPolicy": {
           "type": "object",
@@ -7935,7 +9143,8 @@
             "investigation",
             "release_readiness",
             "release_verification",
-            "prevention"
+            "prevention",
+            "architecture_review"
           ]
         },
         "Override": {
@@ -8764,7 +9973,8 @@
           "type": "string",
           "enum": [
             "security",
-            "devops"
+            "devops",
+            "well_architected"
           ]
         }
       }
@@ -9288,7 +10498,8 @@
           "type": "string",
           "enum": [
             "security",
-            "devops"
+            "devops",
+            "well_architected"
           ]
         }
       }
@@ -10613,7 +11824,8 @@
           "type": "string",
           "enum": [
             "security",
-            "devops"
+            "devops",
+            "well_architected"
           ]
         },
         "Version": {
@@ -10843,7 +12055,8 @@
           "type": "string",
           "enum": [
             "security",
-            "devops"
+            "devops",
+            "well_architected"
           ]
         },
         "Version": {
@@ -11099,7 +12312,8 @@
           "type": "string",
           "enum": [
             "security",
-            "devops"
+            "devops",
+            "well_architected"
           ]
         },
         "Version": {
@@ -11267,12 +12481,37 @@
                         "devops_input"
                       ]
                     },
-                    "properties": {
-                      "capability": {
-                        "$ref": "#/$defs/Capability"
-                      },
-                      "sources": {
-                        "minItems": 1
+                    "if": {
+                      "required": [
+                        "service_id"
+                      ],
+                      "properties": {
+                        "service_id": {
+                          "const": "well_architected"
+                        }
+                      }
+                    },
+                    "then": {
+                      "properties": {
+                        "capability": {
+                          "$ref": "#/$defs/WellArchitectedCapability"
+                        },
+                        "sources": {
+                          "minItems": 1,
+                          "items": {
+                            "$ref": "#/$defs/WellArchitectedSourceRef"
+                          }
+                        }
+                      }
+                    },
+                    "else": {
+                      "properties": {
+                        "capability": {
+                          "$ref": "#/$defs/Capability"
+                        },
+                        "sources": {
+                          "minItems": 1
+                        }
                       }
                     }
                   }
@@ -11731,6 +12970,22 @@
             "code_review"
           ]
         },
+        "WellArchitectedSourceRef": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/DocumentSourceRef"
+            },
+            {
+              "$ref": "#/$defs/RepositorySourceRef"
+            }
+          ]
+        },
+        "WellArchitectedCapability": {
+          "type": "string",
+          "enum": [
+            "architecture_review"
+          ]
+        },
         "DevopsRunOptions": {
           "oneOf": [
             {
@@ -11748,7 +13003,8 @@
           "type": "string",
           "enum": [
             "security",
-            "devops"
+            "devops",
+            "well_architected"
           ]
         },
         "SharedCapability": {
@@ -11759,7 +13015,8 @@
             "investigation",
             "release_readiness",
             "release_verification",
-            "prevention"
+            "prevention",
+            "architecture_review"
           ]
         },
         "Version": {
@@ -12199,7 +13456,8 @@
           "type": "string",
           "enum": [
             "security",
-            "devops"
+            "devops",
+            "well_architected"
           ]
         },
         "SourceSnapshot": {
@@ -12796,12 +14054,37 @@
                         "devops_input"
                       ]
                     },
-                    "properties": {
-                      "capability": {
-                        "$ref": "#/$defs/Capability"
-                      },
-                      "sources": {
-                        "minItems": 1
+                    "if": {
+                      "required": [
+                        "service_id"
+                      ],
+                      "properties": {
+                        "service_id": {
+                          "const": "well_architected"
+                        }
+                      }
+                    },
+                    "then": {
+                      "properties": {
+                        "capability": {
+                          "$ref": "#/$defs/WellArchitectedCapability"
+                        },
+                        "sources": {
+                          "minItems": 1,
+                          "items": {
+                            "$ref": "#/$defs/WellArchitectedSourceRef"
+                          }
+                        }
+                      }
+                    },
+                    "else": {
+                      "properties": {
+                        "capability": {
+                          "$ref": "#/$defs/Capability"
+                        },
+                        "sources": {
+                          "minItems": 1
+                        }
                       }
                     }
                   }
@@ -13176,6 +14459,22 @@
             "code_review"
           ]
         },
+        "WellArchitectedSourceRef": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/DocumentSourceRef"
+            },
+            {
+              "$ref": "#/$defs/RepositorySourceRef"
+            }
+          ]
+        },
+        "WellArchitectedCapability": {
+          "type": "string",
+          "enum": [
+            "architecture_review"
+          ]
+        },
         "DevopsRunOptions": {
           "oneOf": [
             {
@@ -13197,7 +14496,8 @@
             "investigation",
             "release_readiness",
             "release_verification",
-            "prevention"
+            "prevention",
+            "architecture_review"
           ]
         }
       }
@@ -13699,7 +14999,8 @@
           "type": "string",
           "enum": [
             "security",
-            "devops"
+            "devops",
+            "well_architected"
           ]
         },
         "SourceSnapshot": {
@@ -14296,12 +15597,37 @@
                         "devops_input"
                       ]
                     },
-                    "properties": {
-                      "capability": {
-                        "$ref": "#/$defs/Capability"
-                      },
-                      "sources": {
-                        "minItems": 1
+                    "if": {
+                      "required": [
+                        "service_id"
+                      ],
+                      "properties": {
+                        "service_id": {
+                          "const": "well_architected"
+                        }
+                      }
+                    },
+                    "then": {
+                      "properties": {
+                        "capability": {
+                          "$ref": "#/$defs/WellArchitectedCapability"
+                        },
+                        "sources": {
+                          "minItems": 1,
+                          "items": {
+                            "$ref": "#/$defs/WellArchitectedSourceRef"
+                          }
+                        }
+                      }
+                    },
+                    "else": {
+                      "properties": {
+                        "capability": {
+                          "$ref": "#/$defs/Capability"
+                        },
+                        "sources": {
+                          "minItems": 1
+                        }
                       }
                     }
                   }
@@ -14676,6 +16002,22 @@
             "code_review"
           ]
         },
+        "WellArchitectedSourceRef": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/DocumentSourceRef"
+            },
+            {
+              "$ref": "#/$defs/RepositorySourceRef"
+            }
+          ]
+        },
+        "WellArchitectedCapability": {
+          "type": "string",
+          "enum": [
+            "architecture_review"
+          ]
+        },
         "DevopsRunOptions": {
           "oneOf": [
             {
@@ -14697,7 +16039,8 @@
             "investigation",
             "release_readiness",
             "release_verification",
-            "prevention"
+            "prevention",
+            "architecture_review"
           ]
         }
       }
@@ -15174,7 +16517,8 @@
           "type": "string",
           "enum": [
             "security",
-            "devops"
+            "devops",
+            "well_architected"
           ]
         },
         "SourceSnapshot": {
@@ -15771,12 +17115,37 @@
                         "devops_input"
                       ]
                     },
-                    "properties": {
-                      "capability": {
-                        "$ref": "#/$defs/Capability"
-                      },
-                      "sources": {
-                        "minItems": 1
+                    "if": {
+                      "required": [
+                        "service_id"
+                      ],
+                      "properties": {
+                        "service_id": {
+                          "const": "well_architected"
+                        }
+                      }
+                    },
+                    "then": {
+                      "properties": {
+                        "capability": {
+                          "$ref": "#/$defs/WellArchitectedCapability"
+                        },
+                        "sources": {
+                          "minItems": 1,
+                          "items": {
+                            "$ref": "#/$defs/WellArchitectedSourceRef"
+                          }
+                        }
+                      }
+                    },
+                    "else": {
+                      "properties": {
+                        "capability": {
+                          "$ref": "#/$defs/Capability"
+                        },
+                        "sources": {
+                          "minItems": 1
+                        }
                       }
                     }
                   }
@@ -16151,6 +17520,22 @@
             "code_review"
           ]
         },
+        "WellArchitectedSourceRef": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/DocumentSourceRef"
+            },
+            {
+              "$ref": "#/$defs/RepositorySourceRef"
+            }
+          ]
+        },
+        "WellArchitectedCapability": {
+          "type": "string",
+          "enum": [
+            "architecture_review"
+          ]
+        },
         "DevopsRunOptions": {
           "oneOf": [
             {
@@ -16172,7 +17557,8 @@
             "investigation",
             "release_readiness",
             "release_verification",
-            "prevention"
+            "prevention",
+            "architecture_review"
           ]
         }
       }
@@ -16675,7 +18061,8 @@
           "type": "string",
           "enum": [
             "security",
-            "devops"
+            "devops",
+            "well_architected"
           ]
         },
         "SourceSnapshot": {
@@ -17272,12 +18659,37 @@
                         "devops_input"
                       ]
                     },
-                    "properties": {
-                      "capability": {
-                        "$ref": "#/$defs/Capability"
-                      },
-                      "sources": {
-                        "minItems": 1
+                    "if": {
+                      "required": [
+                        "service_id"
+                      ],
+                      "properties": {
+                        "service_id": {
+                          "const": "well_architected"
+                        }
+                      }
+                    },
+                    "then": {
+                      "properties": {
+                        "capability": {
+                          "$ref": "#/$defs/WellArchitectedCapability"
+                        },
+                        "sources": {
+                          "minItems": 1,
+                          "items": {
+                            "$ref": "#/$defs/WellArchitectedSourceRef"
+                          }
+                        }
+                      }
+                    },
+                    "else": {
+                      "properties": {
+                        "capability": {
+                          "$ref": "#/$defs/Capability"
+                        },
+                        "sources": {
+                          "minItems": 1
+                        }
                       }
                     }
                   }
@@ -17652,6 +19064,22 @@
             "code_review"
           ]
         },
+        "WellArchitectedSourceRef": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/DocumentSourceRef"
+            },
+            {
+              "$ref": "#/$defs/RepositorySourceRef"
+            }
+          ]
+        },
+        "WellArchitectedCapability": {
+          "type": "string",
+          "enum": [
+            "architecture_review"
+          ]
+        },
         "DevopsRunOptions": {
           "oneOf": [
             {
@@ -17673,7 +19101,8 @@
             "investigation",
             "release_readiness",
             "release_verification",
-            "prevention"
+            "prevention",
+            "architecture_review"
           ]
         }
       }
@@ -18176,7 +19605,8 @@
           "type": "string",
           "enum": [
             "security",
-            "devops"
+            "devops",
+            "well_architected"
           ]
         },
         "SourceSnapshot": {
@@ -18773,12 +20203,37 @@
                         "devops_input"
                       ]
                     },
-                    "properties": {
-                      "capability": {
-                        "$ref": "#/$defs/Capability"
-                      },
-                      "sources": {
-                        "minItems": 1
+                    "if": {
+                      "required": [
+                        "service_id"
+                      ],
+                      "properties": {
+                        "service_id": {
+                          "const": "well_architected"
+                        }
+                      }
+                    },
+                    "then": {
+                      "properties": {
+                        "capability": {
+                          "$ref": "#/$defs/WellArchitectedCapability"
+                        },
+                        "sources": {
+                          "minItems": 1,
+                          "items": {
+                            "$ref": "#/$defs/WellArchitectedSourceRef"
+                          }
+                        }
+                      }
+                    },
+                    "else": {
+                      "properties": {
+                        "capability": {
+                          "$ref": "#/$defs/Capability"
+                        },
+                        "sources": {
+                          "minItems": 1
+                        }
                       }
                     }
                   }
@@ -19153,6 +20608,22 @@
             "code_review"
           ]
         },
+        "WellArchitectedSourceRef": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/DocumentSourceRef"
+            },
+            {
+              "$ref": "#/$defs/RepositorySourceRef"
+            }
+          ]
+        },
+        "WellArchitectedCapability": {
+          "type": "string",
+          "enum": [
+            "architecture_review"
+          ]
+        },
         "DevopsRunOptions": {
           "oneOf": [
             {
@@ -19174,7 +20645,8 @@
             "investigation",
             "release_readiness",
             "release_verification",
-            "prevention"
+            "prevention",
+            "architecture_review"
           ]
         }
       }
@@ -19677,7 +21149,8 @@
           "type": "string",
           "enum": [
             "security",
-            "devops"
+            "devops",
+            "well_architected"
           ]
         },
         "SourceSnapshot": {
@@ -20274,12 +21747,37 @@
                         "devops_input"
                       ]
                     },
-                    "properties": {
-                      "capability": {
-                        "$ref": "#/$defs/Capability"
-                      },
-                      "sources": {
-                        "minItems": 1
+                    "if": {
+                      "required": [
+                        "service_id"
+                      ],
+                      "properties": {
+                        "service_id": {
+                          "const": "well_architected"
+                        }
+                      }
+                    },
+                    "then": {
+                      "properties": {
+                        "capability": {
+                          "$ref": "#/$defs/WellArchitectedCapability"
+                        },
+                        "sources": {
+                          "minItems": 1,
+                          "items": {
+                            "$ref": "#/$defs/WellArchitectedSourceRef"
+                          }
+                        }
+                      }
+                    },
+                    "else": {
+                      "properties": {
+                        "capability": {
+                          "$ref": "#/$defs/Capability"
+                        },
+                        "sources": {
+                          "minItems": 1
+                        }
                       }
                     }
                   }
@@ -20654,6 +22152,22 @@
             "code_review"
           ]
         },
+        "WellArchitectedSourceRef": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/DocumentSourceRef"
+            },
+            {
+              "$ref": "#/$defs/RepositorySourceRef"
+            }
+          ]
+        },
+        "WellArchitectedCapability": {
+          "type": "string",
+          "enum": [
+            "architecture_review"
+          ]
+        },
         "DevopsRunOptions": {
           "oneOf": [
             {
@@ -20675,7 +22189,8 @@
             "investigation",
             "release_readiness",
             "release_verification",
-            "prevention"
+            "prevention",
+            "architecture_review"
           ]
         }
       }
@@ -21272,7 +22787,8 @@
           "type": "string",
           "enum": [
             "security",
-            "devops"
+            "devops",
+            "well_architected"
           ]
         },
         "SourceSnapshot": {
@@ -22095,7 +23611,8 @@
           "type": "string",
           "enum": [
             "security",
-            "devops"
+            "devops",
+            "well_architected"
           ]
         },
         "SourceSnapshot": {

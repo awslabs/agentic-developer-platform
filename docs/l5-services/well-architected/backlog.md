@@ -93,9 +93,9 @@ Teams can tell which architecture-review operations are supported, what input th
 
 | Scenario ID | Acceptance IDs | Case contract | Verification | Test reference | State |
 |---|---|---|---|---|---|
-| SCN-01 | AC-01 | Given/When/Then: acceptance row AC-01; Controls: C1, isolated scope and exact native/source identity | manual | `backlog.md#qualification-procedure` (planned) | manual |
-| SCN-02 | AC-02 | Given/When/Then: acceptance row AC-02; Controls: C1, isolated scope and exact native/source identity | automatic-integration | `modules/L5-services/tests/well_architected/test_wa01.py::test_ac_02` (planned) | planned |
-| SCN-03 | AC-03 | Given/When/Then: acceptance row AC-03; Controls: C1, isolated scope and exact native/source identity | automatic-integration | `modules/L5-services/tests/well_architected/test_wa01.py::test_ac_03` (planned) | planned |
+| SCN-01 | AC-01 | Given/When/Then: acceptance row AC-01; Controls: C1, isolated scope and exact native/source identity | manual | [versioned qualification and evidence procedure](qualification.md#manual-scn-01-evidence-and-disposition) | manual/not-run: private fixtures required |
+| SCN-02 | AC-02 | Given/When/Then: acceptance row AC-02; Controls: C1, isolated scope and exact native/source identity | automatic-integration | `modules/L5-services/tests/well_architected/test_wa01.py::test_scn_02` ([pinned scripted fixture](../../../modules/L5-services/tests/well_architected/fixtures/scn_02.json)) | offline adapter passed; installed-worker integration pending WA04/WA07 |
+| SCN-03 | AC-03 | Given/When/Then: acceptance row AC-03; Controls: C1, isolated scope and exact native/source identity | automatic-integration | `modules/L5-services/tests/well_architected/test_wa01.py::test_scn_03` ([pinned contract fixture](../../../modules/L5-services/tests/well_architected/fixtures/scn_03.json)) | offline schema/L5 validator passed; installed clients pending WA06/WA07 |
 
 ### WA02
 
@@ -269,7 +269,7 @@ acceptance cannot establish this service's native generation/results/reuse.
 
 ## Qualification procedure
 
-WA01's versioned manual procedure must start with the qualified SDK/model/docs
+WA01's [versioned manual procedure](qualification.md#model-and-documentation-baseline) must start with the qualified SDK/model/docs
 revision and admitted private fixture account/exact role/region. Through the
 selected broker connection, verify identity and read provider eligibility/profile
 settings without creation; distinguish denied/unknown/ineligible. For explicitly

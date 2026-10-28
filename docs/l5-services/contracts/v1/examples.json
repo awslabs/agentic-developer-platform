@@ -115,6 +115,54 @@
     "schema": "RunInput",
     "valid": true,
     "value": {
+      "configuration_revision": 1,
+      "binding_id": "binding-example",
+      "service_id": "well_architected",
+      "capability": "architecture_review",
+      "sources": [
+        {
+          "tenant_id": "example-team",
+          "project_id": "project-example",
+          "source_connection_id": "connection-example",
+          "record_type": "repository_commit",
+          "record_id": "repository-example",
+          "record_revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "tenant_id": "example-team",
+          "project_id": "project-example",
+          "source_connection_id": "connection-example",
+          "record_type": "document",
+          "record_id": "repository-example",
+          "record_revision": "document-version-1"
+        }
+      ]
+    }
+  },
+  {
+    "schema": "RunInput",
+    "valid": false,
+    "value": {
+      "configuration_revision": 1,
+      "binding_id": "binding-example",
+      "service_id": "well_architected",
+      "capability": "architecture_review",
+      "sources": [
+        {
+          "tenant_id": "example-team",
+          "project_id": "project-example",
+          "source_connection_id": "connection-example",
+          "record_type": "repository_commit",
+          "record_id": "repository-example",
+          "record_revision": "HEAD"
+        }
+      ]
+    }
+  },
+  {
+    "schema": "RunInput",
+    "valid": true,
+    "value": {
       "service_id": "finops",
       "capability": "cost_inquiry",
       "configuration_revision": 1,

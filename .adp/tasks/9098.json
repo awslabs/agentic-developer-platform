@@ -1,0 +1,722 @@
+{
+  "version": 2,
+  "issue": 9098,
+  "updated_at": "2026-10-28T02:45:45.831Z",
+  "node_address": "l5-well-architected-9078/epic-9078/w01-contracts-setup/wa01-build",
+  "flow_id": "b5ebabe6-5ffc-449c-9d06-229b459d2c29",
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Make eligibility and provider limits checkable without purchasing services",
+      "status": "blocked",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-t1",
+        "AC-01-t2"
+      ],
+      "completed": 2,
+      "total": 3
+    },
+    {
+      "id": "P2",
+      "title": "Avoid duplicate native starts and false cancellation claims",
+      "status": "blocked",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3"
+      ],
+      "completed": 3,
+      "total": 4
+    },
+    {
+      "id": "P3",
+      "title": "Validate architecture reviews across shared clients without weakening existing callers",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-c-wire",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3",
+        "AC-03-c2",
+        "AC-03-c3",
+        "AC-03-t4",
+        "AC-03-t5",
+        "MERGE-c1",
+        "MERGE-c2",
+        "AC-03-t6",
+        "MERGE-c3"
+      ],
+      "completed": 13,
+      "total": 13
+    },
+    {
+      "id": "P4",
+      "title": "Keep scenario evidence and live-only checks traceable",
+      "status": "blocked",
+      "taskIds": [
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "SCN-03-c1",
+        "SCN-03-t1",
+        "SCN-01-t2"
+      ],
+      "completed": 6,
+      "total": 7
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Record versioned, no-purchase AWS eligibility qualification and provider-model limits",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/l5-services/well-architected/qualification.md"
+      ],
+      "note": "Existing qualification record preserved; offline checks pass. Shared-operation count remains 33.",
+      "planStep": {
+        "id": "P1",
+        "title": "Make eligibility and provider limits checkable without purchasing services"
+      },
+      "commits": [
+        "315712d"
+      ],
+      "started_at": "2026-10-27T23:22:18.302Z",
+      "finished_at": "2026-10-27T23:25:08.381Z",
+      "run_id": "orch:ff61173a-3f59-5fe8-b576-8c58877ac1f5",
+      "attempt": 1,
+      "checkpoint_note": "Existing qualification record preserved; offline checks pass. Shared-operation count remains 33."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Validate qualification table and model fixture offline",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/well_architected/test_wa01.py"
+      ],
+      "note": "Revalidated in focused WA01 tests and the full L5 suite.",
+      "planStep": {
+        "id": "P1",
+        "title": "Make eligibility and provider limits checkable without purchasing services"
+      },
+      "started_at": "2026-10-27T23:25:08.381Z",
+      "finished_at": "2026-10-27T23:25:08.381Z",
+      "run_id": "orch:ff61173a-3f59-5fe8-b576-8c58877ac1f5",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated in focused WA01 tests and the full L5 suite."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Verify IAM denial is distinguished from Support in private live qualification",
+      "status": "blocked",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [],
+      "note": "Unchanged live-only dependency: WA01 with WA07 private eligible/ineligible fixtures and selected exact role. Not performed.",
+      "planStep": {
+        "id": "P1",
+        "title": "Make eligibility and provider limits checkable without purchasing services"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged live-only dependency: WA01 with WA07 private eligible/ineligible fixtures and selected exact role. Not performed."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Qualify safe Start reconciliation and unsupported cancellation decisions",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/adapters/well_architected/generation.py"
+      ],
+      "note": "Implementation preserved; scripted tests pass. Installed-worker integration remains WA04/WA07 work.",
+      "planStep": {
+        "id": "P2",
+        "title": "Avoid duplicate native starts and false cancellation claims"
+      },
+      "commits": [
+        "fef372a"
+      ],
+      "started_at": "2026-10-27T23:25:08.381Z",
+      "finished_at": "2026-10-27T23:27:31.924Z",
+      "run_id": "orch:ff61173a-3f59-5fe8-b576-8c58877ac1f5",
+      "attempt": 1,
+      "checkpoint_note": "Implementation preserved; scripted tests pass. Installed-worker integration remains WA04/WA07 work."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Exercise unique-match, missing, delayed and multiple-match Start outcomes with scripted provider fixtures",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/well_architected/test_wa01.py"
+      ],
+      "note": "Scripted reconciliation and independent call-count checks pass on the repaired merge.",
+      "planStep": {
+        "id": "P2",
+        "title": "Avoid duplicate native starts and false cancellation claims"
+      },
+      "started_at": "2026-10-27T23:27:31.924Z",
+      "finished_at": "2026-10-27T23:27:31.924Z",
+      "run_id": "orch:ff61173a-3f59-5fe8-b576-8c58877ac1f5",
+      "attempt": 1,
+      "checkpoint_note": "Scripted reconciliation and independent call-count checks pass on the repaired merge."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Assert no client token or unsupported stop and keep local expiry distinct from native state",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/well_architected/test_wa01.py"
+      ],
+      "note": "No-token, no-stop and disabled-SDK-retry assertions pass.",
+      "planStep": {
+        "id": "P2",
+        "title": "Avoid duplicate native starts and false cancellation claims"
+      },
+      "started_at": "2026-10-27T23:27:31.924Z",
+      "finished_at": "2026-10-27T23:27:31.924Z",
+      "run_id": "orch:ff61173a-3f59-5fe8-b576-8c58877ac1f5",
+      "attempt": 1,
+      "checkpoint_note": "No-token, no-stop and disabled-SDK-retry assertions pass."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Qualify native generation identity and read consistency on private eligible fixture",
+      "status": "blocked",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Unchanged live-only dependency: WA01 with WA07 eligible fixture and selected exact role. Native semantics remain unverified.",
+      "planStep": {
+        "id": "P2",
+        "title": "Avoid duplicate native starts and false cancellation claims"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged live-only dependency: WA01 with WA07 eligible fixture and selected exact role. Native semantics remain unverified."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Register typed architecture-review sources, pillars and source-only contracts",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/l5-services/contracts/v1/catalog.py",
+        "docs/l5-services/contracts/v1/schemas.json",
+        "docs/l5-services/contracts/v1/mcp-tools.json"
+      ],
+      "note": "Existing service contracts preserved; generated-artifact and compatibility validation pass.",
+      "planStep": {
+        "id": "P3",
+        "title": "Validate architecture reviews across shared clients without weakening existing callers"
+      },
+      "commits": [
+        "5d2954f"
+      ],
+      "started_at": "2026-10-27T23:27:31.924Z",
+      "finished_at": "2026-10-27T23:34:17.085Z",
+      "run_id": "orch:ff61173a-3f59-5fe8-b576-8c58877ac1f5",
+      "attempt": 1,
+      "checkpoint_note": "Existing service contracts preserved; generated-artifact and compatibility validation pass."
+    },
+    {
+      "id": "AC-03-c-wire",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Connect new variants to shared L5 configuration and run-input validation",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/run_input.py",
+        "modules/L5-services/src/l5_services/configuration_population.py",
+        "modules/L5-services/src/l5_services/configuration_readiness.py"
+      ],
+      "note": "WA01 registration preserved while combining DevOps capability dispatch. Input-model classes remain unchanged; live activation remains deferred.",
+      "planStep": {
+        "id": "P3",
+        "title": "Validate architecture reviews across shared clients without weakening existing callers"
+      },
+      "commits": [
+        "27aa5a6"
+      ],
+      "started_at": "2026-10-27T23:34:17.085Z",
+      "finished_at": "2026-10-27T23:34:17.085Z",
+      "run_id": "orch:ff61173a-3f59-5fe8-b576-8c58877ac1f5",
+      "attempt": 1,
+      "checkpoint_note": "WA01 registration preserved while combining DevOps capability dispatch. Input-model classes remain unchanged; live activation remains deferred."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Validate mixed immutable-source fixtures and existing Security and DevOps contract fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [
+        "modules/L5-services/tests/well_architected/test_wa01.py"
+      ],
+      "note": "Revalidated on the repaired merge: full L5 suite passed 610 tests and 153 subtests, with 12 skipped.",
+      "planStep": {
+        "id": "P3",
+        "title": "Validate architecture reviews across shared clients without weakening existing callers"
+      },
+      "started_at": "2026-10-27T23:34:17.085Z",
+      "finished_at": "2026-10-27T23:34:17.085Z",
+      "run_id": "orch:ff61173a-3f59-5fe8-b576-8c58877ac1f5",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated on the repaired merge: full L5 suite passed 610 tests and 153 subtests, with 12 skipped."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Reject unknown fields, resource inspection, unsupported pillars and authority overrides",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [
+        "modules/L5-services/tests/well_architected/test_wa01.py"
+      ],
+      "note": "Schema and L5 negative checks pass on the repaired merge.",
+      "planStep": {
+        "id": "P3",
+        "title": "Validate architecture reviews across shared clients without weakening existing callers"
+      },
+      "started_at": "2026-10-27T23:34:17.085Z",
+      "finished_at": "2026-10-27T23:34:17.085Z",
+      "run_id": "orch:ff61173a-3f59-5fe8-b576-8c58877ac1f5",
+      "attempt": 1,
+      "checkpoint_note": "Schema and L5 negative checks pass on the repaired merge."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Check operation parity and catalog references against available authoritative mapping",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "MERGE-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/well_architected/test_wa01.py",
+        "docs/l5-services/well-architected/qualification.md"
+      ],
+      "note": "33-operation parity and explicit prevention-operation assertions pass. Authoritative catalog IDs remain pending.",
+      "planStep": {
+        "id": "P3",
+        "title": "Validate architecture reviews across shared clients without weakening existing callers"
+      },
+      "commits": [
+        "c871fa4"
+      ],
+      "started_at": "2026-10-27T23:34:17.085Z",
+      "finished_at": "2026-10-27T23:35:58.910Z",
+      "run_id": "orch:ff61173a-3f59-5fe8-b576-8c58877ac1f5",
+      "attempt": 1,
+      "checkpoint_note": "33-operation parity and explicit prevention-operation assertions pass. Authoritative catalog IDs remain pending."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Link manual qualification scenario to the versioned safe procedure",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/l5-services/well-architected/backlog.md"
+      ],
+      "note": "Procedure linkage preserved and checked offline; native scenario remains not-run.",
+      "planStep": {
+        "id": "P4",
+        "title": "Keep scenario evidence and live-only checks traceable"
+      },
+      "commits": [
+        "5613807"
+      ],
+      "started_at": "2026-10-27T23:35:58.910Z",
+      "finished_at": "2026-10-27T23:37:13.024Z",
+      "run_id": "orch:ff61173a-3f59-5fe8-b576-8c58877ac1f5",
+      "attempt": 1,
+      "checkpoint_note": "Procedure linkage preserved and checked offline; native scenario remains not-run."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run manual positive and negative qualification with native readback",
+      "status": "blocked",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [],
+      "note": "Unchanged live-only dependency: WA01 with WA07 private eligible/ineligible fixtures. Manual scenario remains not-run.",
+      "planStep": {
+        "id": "P4",
+        "title": "Keep scenario evidence and live-only checks traceable"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged live-only dependency: WA01 with WA07 private eligible/ineligible fixtures. Manual scenario remains not-run."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Map scripted reconciliation scenario to the implementation",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/l5-services/well-architected/backlog.md",
+        "modules/L5-services/tests/well_architected/fixtures/scn_02.json"
+      ],
+      "note": "Existing mapping preserved; scripted scenario passes.",
+      "planStep": {
+        "id": "P4",
+        "title": "Keep scenario evidence and live-only checks traceable"
+      },
+      "commits": [
+        "c778a37"
+      ],
+      "started_at": "2026-10-27T23:37:13.024Z",
+      "finished_at": "2026-10-27T23:39:10.084Z",
+      "run_id": "orch:ff61173a-3f59-5fe8-b576-8c58877ac1f5",
+      "attempt": 1,
+      "checkpoint_note": "Existing mapping preserved; scripted scenario passes."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run automatic integration reconciliation scenario with pinned fixtures",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1",
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/well_architected/test_wa01.py",
+        "modules/L5-services/tests/well_architected/fixtures/scn_02.json"
+      ],
+      "note": "Pinned scripted scenario passes; installed-worker and native AWS behavior remain outside this evidence.",
+      "planStep": {
+        "id": "P4",
+        "title": "Keep scenario evidence and live-only checks traceable"
+      },
+      "started_at": "2026-10-27T23:39:10.084Z",
+      "finished_at": "2026-10-27T23:39:10.084Z",
+      "run_id": "orch:ff61173a-3f59-5fe8-b576-8c58877ac1f5",
+      "attempt": 1,
+      "checkpoint_note": "Pinned scripted scenario passes; installed-worker and native AWS behavior remain outside this evidence."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Map shared-contract scenario to the implementation",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/l5-services/well-architected/backlog.md",
+        "modules/L5-services/tests/well_architected/fixtures/scn_03.json"
+      ],
+      "note": "Existing mapping preserved; shared-contract scenario passes.",
+      "planStep": {
+        "id": "P4",
+        "title": "Keep scenario evidence and live-only checks traceable"
+      },
+      "commits": [
+        "9d7f0b3"
+      ],
+      "started_at": "2026-10-27T23:39:10.084Z",
+      "finished_at": "2026-10-27T23:54:43.312Z",
+      "run_id": "orch:ff61173a-3f59-5fe8-b576-8c58877ac1f5",
+      "attempt": 1,
+      "checkpoint_note": "Existing mapping preserved; shared-contract scenario passes."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run automatic integration contract scenario with pinned fixtures",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1",
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [
+        "modules/L5-services/tests/well_architected/test_wa01.py",
+        "modules/L5-services/tests/well_architected/fixtures/scn_03.json"
+      ],
+      "note": "Fictional-project, strict-schema, MCP and L5 checks pass; deployed client acceptance remains unverified.",
+      "planStep": {
+        "id": "P4",
+        "title": "Keep scenario evidence and live-only checks traceable"
+      },
+      "started_at": "2026-10-27T23:54:43.312Z",
+      "finished_at": "2026-10-27T23:54:43.312Z",
+      "run_id": "orch:ff61173a-3f59-5fe8-b576-8c58877ac1f5",
+      "attempt": 1,
+      "checkpoint_note": "Fictional-project, strict-schema, MCP and L5 checks pass; deployed client acceptance remains unverified."
+    },
+    {
+      "id": "SCN-01-t2",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Verify manual procedure link and explicit not-run state offline",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/well_architected/test_wa01.py"
+      ],
+      "note": "Offline procedure-link and explicit not-run-state checks pass.",
+      "planStep": {
+        "id": "P4",
+        "title": "Keep scenario evidence and live-only checks traceable"
+      },
+      "started_at": "2026-10-27T23:37:13.024Z",
+      "finished_at": "2026-10-27T23:37:13.024Z",
+      "run_id": "orch:ff61173a-3f59-5fe8-b576-8c58877ac1f5",
+      "attempt": 1,
+      "checkpoint_note": "Offline procedure-link and explicit not-run-state checks pass."
+    },
+    {
+      "id": "AC-03-c2",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Reject malformed service selectors without server errors",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/run_input.py"
+      ],
+      "note": "The string-type guard remains intact in combined dispatch; malformed-selector regressions pass.",
+      "planStep": {
+        "id": "P3",
+        "title": "Validate architecture reviews across shared clients without weakening existing callers"
+      },
+      "commits": [
+        "fe63f4d"
+      ],
+      "started_at": "2026-10-27T23:54:43.312Z",
+      "finished_at": "2026-10-27T23:54:43.312Z",
+      "run_id": "orch:ff61173a-3f59-5fe8-b576-8c58877ac1f5",
+      "attempt": 1,
+      "checkpoint_note": "The string-type guard remains intact in combined dispatch; malformed-selector regressions pass."
+    },
+    {
+      "id": "AC-03-c3",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Reject explicit null references consistently with the shared schema",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/run_input.py"
+      ],
+      "note": "Existing model validators preserved; null-reference parity checks pass.",
+      "planStep": {
+        "id": "P3",
+        "title": "Validate architecture reviews across shared clients without weakening existing callers"
+      },
+      "commits": [
+        "43c1cbc"
+      ],
+      "started_at": "2026-10-27T23:54:43.312Z",
+      "finished_at": "2026-10-27T23:54:43.312Z",
+      "run_id": "orch:ff61173a-3f59-5fe8-b576-8c58877ac1f5",
+      "attempt": 1,
+      "checkpoint_note": "Existing model validators preserved; null-reference parity checks pass."
+    },
+    {
+      "id": "AC-03-t4",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Regress dict/list service-selector rejection at the input and API boundaries",
+      "status": "done",
+      "covers": [
+        "AC-03-c2"
+      ],
+      "files": [
+        "modules/L5-services/tests/well_architected/test_wa01.py",
+        "modules/L5-services/tests/integration/test_execution_api.py"
+      ],
+      "note": "Input and API regressions pass, including malformed selectors applied to the added release-readiness fixture.",
+      "planStep": {
+        "id": "P3",
+        "title": "Validate architecture reviews across shared clients without weakening existing callers"
+      },
+      "started_at": "2026-10-27T23:54:43.312Z",
+      "finished_at": "2026-10-27T23:54:43.312Z",
+      "run_id": "orch:ff61173a-3f59-5fe8-b576-8c58877ac1f5",
+      "attempt": 1,
+      "checkpoint_note": "Input and API regressions pass, including malformed selectors applied to the added release-readiness fixture."
+    },
+    {
+      "id": "AC-03-t5",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Regress explicit null reference rejection across schema and L5 validation",
+      "status": "done",
+      "covers": [
+        "AC-03-c3"
+      ],
+      "files": [
+        "modules/L5-services/tests/well_architected/test_wa01.py",
+        "modules/L5-services/tests/well_architected/fixtures/scn_03.json"
+      ],
+      "note": "Schema and L5 null-reference regressions pass.",
+      "planStep": {
+        "id": "P3",
+        "title": "Validate architecture reviews across shared clients without weakening existing callers"
+      },
+      "started_at": "2026-10-27T23:54:43.312Z",
+      "finished_at": "2026-10-27T23:54:43.312Z",
+      "run_id": "orch:ff61173a-3f59-5fe8-b576-8c58877ac1f5",
+      "attempt": 1,
+      "checkpoint_note": "Schema and L5 null-reference regressions pass."
+    },
+    {
+      "id": "MERGE-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Resolve shared-contract merge conflicts while preserving WA01 and DevOps prevention",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/l5-services/contracts/v1/mcp-tools.json",
+        "docs/l5-services/well-architected/qualification.md",
+        "modules/L5-services/tests/well_architected/test_wa01.py"
+      ],
+      "note": "Previous repair retained; DevOps prevention contracts and 33-operation parity remain intact.",
+      "planStep": {
+        "id": "P3",
+        "title": "Validate architecture reviews across shared clients without weakening existing callers"
+      },
+      "started_at": "2026-10-28T01:23:08.970Z",
+      "finished_at": "2026-10-28T01:23:08.970Z",
+      "run_id": "0b177234-be2c-5edf-9e91-c007f1cac389",
+      "attempt": 1,
+      "checkpoint_note": "Previous repair retained; DevOps prevention contracts and 33-operation parity remain intact."
+    },
+    {
+      "id": "MERGE-c2",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Preserve WA01 and FinOps in shared contracts and input validation",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/l5-services/contracts/v1/catalog.py",
+        "docs/l5-services/contracts/v1/examples.json",
+        "docs/l5-services/contracts/v1/mcp-tools.json",
+        "docs/l5-services/contracts/v1/schemas.json",
+        "modules/L5-services/src/l5_services/run_input.py"
+      ],
+      "note": "Prior repair is present at 43a7426. WA01 and FinOps models and registrations remain preserved in the latest merge.",
+      "planStep": {
+        "id": "P3",
+        "title": "Validate architecture reviews across shared clients without weakening existing callers"
+      },
+      "started_at": "2026-10-28T01:55:12.209Z",
+      "finished_at": "2026-10-28T01:55:12.209Z",
+      "run_id": "0b177234-be2c-5edf-9e91-c007f1cac389",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair is present at 43a7426. WA01 and FinOps models and registrations remain preserved in the latest merge."
+    },
+    {
+      "id": "AC-03-t6",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Verify four-service schema and runtime separation after the base merge",
+      "status": "done",
+      "covers": [
+        "MERGE-c2",
+        "MERGE-c3",
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [
+        "modules/L5-services/tests/well_architected/test_wa01.py"
+      ],
+      "note": "Extended test_ac_03_all_service_variants_remain_disjoint to include DevOps release readiness alongside investigation. Five valid variants pass; relabeled and malformed selectors fail. Focused and full-suite checks pass.",
+      "planStep": {
+        "id": "P3",
+        "title": "Validate architecture reviews across shared clients without weakening existing callers"
+      },
+      "started_at": "2026-10-28T01:55:12.209Z",
+      "finished_at": "2026-10-28T01:55:12.209Z",
+      "run_id": "0b177234-be2c-5edf-9e91-c007f1cac389",
+      "attempt": 1,
+      "checkpoint_note": "Extended test_ac_03_all_service_variants_remain_disjoint to include DevOps release readiness alongside investigation. Five valid variants pass; relabeled and malformed selectors fail. Focused and full-suite checks pass."
+    },
+    {
+      "id": "MERGE-c3",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Preserve DevOps release-readiness alongside all existing service inputs",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/run_input.py",
+        "modules/L5-services/tests/well_architected/test_wa01.py"
+      ],
+      "note": "Mechanical merge repair combines the incoming DevOps capability branch with the existing four-service dispatcher and malformed-selector guard. Parent model classes are unchanged. Passed 33 focused L5 tests, 3 separately run gateway tests, and the full L5 suite. No unresolved conflicts remain; repair is uncommitted.",
+      "planStep": {
+        "id": "P3",
+        "title": "Validate architecture reviews across shared clients without weakening existing callers"
+      },
+      "started_at": "2026-10-28T02:45:45.831Z",
+      "finished_at": "2026-10-28T02:45:45.831Z",
+      "run_id": "0b177234-be2c-5edf-9e91-c007f1cac389",
+      "attempt": 1,
+      "checkpoint_note": "Mechanical merge repair combines the incoming DevOps capability branch with the existing four-service dispatcher and malformed-selector guard. Parent model classes are unchanged. Passed 33 focused L5 tests, 3 separately run gateway tests, and the full L5 suite. No unresolved conflicts remain; repair is uncommitted."
+    }
+  ]
+}

@@ -136,3 +136,16 @@ Product/project. The host must use verified scope at each API and worker boundar
 `validate.py` supplies an offline `references_in_scope` oracle used in the
 contract fixtures, not a replacement for runtime authorization. A valid schema
 is not evidence that AWS connector prerequisites or live qualification are met.
+
+## Well-Architected architecture-review input (WA01)
+
+`service_id: well_architected` selects `architecture_review`, an explicit
+`source_only` mode and a nonempty unique subset of the five Agent pillars.
+Document and repository-commit references can be mixed, but must carry pinned
+revisions; no resource inspection, credentials, account authority or arbitrary
+SDK arguments can be supplied by a public request. An absent service ID keeps
+the existing Security contract, and `devops` keeps its own typed variant.
+These v1 input schemas/operation and MCP descriptors are a proposal, not a
+deployed service or evidence of provider eligibility. See the
+[qualification procedure](../../well-architected/qualification.md) for the
+model revision, unverified native constraints and live evidence boundary.

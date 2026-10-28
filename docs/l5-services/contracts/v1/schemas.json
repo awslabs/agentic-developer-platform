@@ -60,6 +60,12 @@
         "prevention"
       ]
     },
+    "WellArchitectedCapability": {
+      "type": "string",
+      "enum": [
+        "architecture_review"
+      ]
+    },
     "SharedCapability": {
       "type": "string",
       "enum": [
@@ -68,14 +74,16 @@
         "investigation",
         "release_readiness",
         "release_verification",
-        "prevention"
+        "prevention",
+        "architecture_review"
       ]
     },
     "ServiceId": {
       "type": "string",
       "enum": [
         "security",
-        "devops"
+        "devops",
+        "well_architected"
       ]
     },
     "MonitoringPolicy": {
@@ -1238,6 +1246,58 @@
         }
       ]
     },
+    "WellArchitectedSourceRef": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/DocumentSourceRef"
+        },
+        {
+          "$ref": "#/$defs/RepositorySourceRef"
+        }
+      ]
+    },
+    "WellArchitectedSettings": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "review_mode": {
+          "const": "source_only"
+        },
+        "pillars": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "COST_OPTIMIZATION",
+              "SECURITY",
+              "RESILIENCE",
+              "PERFORMANCE",
+              "OPERATIONAL_EXCELLENCE"
+            ]
+          },
+          "minItems": 1,
+          "maxItems": 5,
+          "uniqueItems": true
+        },
+        "goal_refs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DocumentSourceRef"
+          },
+          "maxItems": 100
+        },
+        "execution_role_ref": {
+          "$ref": "#/$defs/RecordRef"
+        },
+        "source_store_ref": {
+          "$ref": "#/$defs/RecordRef"
+        }
+      },
+      "required": [
+        "review_mode",
+        "pillars"
+      ]
+    },
     "DevopsReadinessKey": {
       "type": "string",
       "enum": [
@@ -1451,6 +1511,9 @@
         },
         "devops": {
           "$ref": "#/$defs/DevopsSettings"
+        },
+        "well_architected": {
+          "$ref": "#/$defs/WellArchitectedSettings"
         }
       },
       "required": [
@@ -1479,6 +1542,11 @@
             "required": [
               "devops"
             ],
+            "not": {
+              "required": [
+                "well_architected"
+              ]
+            },
             "properties": {
               "capabilities": {
                 "items": {
@@ -1497,22 +1565,82 @@
             }
           },
           "else": {
-            "not": {
+            "if": {
               "required": [
-                "devops"
-              ]
-            },
-            "properties": {
-              "capabilities": {
-                "items": {
-                  "$ref": "#/$defs/Capability"
+                "service_id"
+              ],
+              "properties": {
+                "service_id": {
+                  "const": "well_architected"
                 }
+              }
+            },
+            "then": {
+              "required": [
+                "well_architected"
+              ],
+              "not": {
+                "required": [
+                  "devops"
+                ]
               },
-              "triggers": {
-                "items": {
-                  "properties": {
-                    "capability": {
-                      "$ref": "#/$defs/Capability"
+              "properties": {
+                "capabilities": {
+                  "items": {
+                    "$ref": "#/$defs/WellArchitectedCapability"
+                  },
+                  "maxItems": 1
+                },
+                "source_refs": {
+                  "items": {
+                    "$ref": "#/$defs/WellArchitectedSourceRef"
+                  },
+                  "minItems": 1
+                },
+                "triggers": {
+                  "items": {
+                    "properties": {
+                      "capability": {
+                        "$ref": "#/$defs/WellArchitectedCapability"
+                      },
+                      "source_refs": {
+                        "items": {
+                          "$ref": "#/$defs/WellArchitectedSourceRef"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "else": {
+              "not": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "devops"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "well_architected"
+                    ]
+                  }
+                ]
+              },
+              "properties": {
+                "capabilities": {
+                  "items": {
+                    "$ref": "#/$defs/Capability"
+                  },
+                  "maxItems": 2
+                },
+                "triggers": {
+                  "items": {
+                    "properties": {
+                      "capability": {
+                        "$ref": "#/$defs/Capability"
+                      }
                     }
                   }
                 }
@@ -1709,12 +1837,34 @@
                 }
               },
               "else": {
-                "properties": {
-                  "capabilities": {
-                    "items": {
-                      "$ref": "#/$defs/Capability"
-                    },
-                    "maxItems": 2
+                "if": {
+                  "required": [
+                    "service_id"
+                  ],
+                  "properties": {
+                    "service_id": {
+                      "const": "well_architected"
+                    }
+                  }
+                },
+                "then": {
+                  "properties": {
+                    "capabilities": {
+                      "items": {
+                        "$ref": "#/$defs/WellArchitectedCapability"
+                      },
+                      "maxItems": 1
+                    }
+                  }
+                },
+                "else": {
+                  "properties": {
+                    "capabilities": {
+                      "items": {
+                        "$ref": "#/$defs/Capability"
+                      },
+                      "maxItems": 2
+                    }
                   }
                 }
               }
@@ -2472,12 +2622,37 @@
                     "devops_input"
                   ]
                 },
-                "properties": {
-                  "capability": {
-                    "$ref": "#/$defs/Capability"
-                  },
-                  "sources": {
-                    "minItems": 1
+                "if": {
+                  "required": [
+                    "service_id"
+                  ],
+                  "properties": {
+                    "service_id": {
+                      "const": "well_architected"
+                    }
+                  }
+                },
+                "then": {
+                  "properties": {
+                    "capability": {
+                      "$ref": "#/$defs/WellArchitectedCapability"
+                    },
+                    "sources": {
+                      "minItems": 1,
+                      "items": {
+                        "$ref": "#/$defs/WellArchitectedSourceRef"
+                      }
+                    }
+                  }
+                },
+                "else": {
+                  "properties": {
+                    "capability": {
+                      "$ref": "#/$defs/Capability"
+                    },
+                    "sources": {
+                      "minItems": 1
+                    }
                   }
                 }
               }
@@ -4566,10 +4741,29 @@
             }
           },
           "else": {
-            "properties": {
-              "capabilities": {
-                "items": {
-                  "$ref": "#/$defs/Capability"
+            "if": {
+              "properties": {
+                "service_id": {
+                  "const": "well_architected"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "capabilities": {
+                  "items": {
+                    "$ref": "#/$defs/WellArchitectedCapability"
+                  },
+                  "maxItems": 1
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "capabilities": {
+                  "items": {
+                    "$ref": "#/$defs/Capability"
+                  }
                 }
               }
             }

@@ -3,6 +3,7 @@
 from copy import deepcopy
 
 from l5_services.devops_configuration import validate_devops_selection
+from l5_services.run_input import WellArchitectedSettings
 
 REFERENCE_FIELDS = frozenset({
     "tenant_id", "project_id", "source_connection_id",
@@ -12,7 +13,7 @@ SOURCE_TYPES = frozenset({"document", "repository_commit"})
 CHOICE_FIELDS = frozenset({
     "source_refs", "connection_ref", "region", "capabilities", "enabled",
     "visibility", "exclusions", "overrides", "triggers", "limits",
-    "purpose", "classification", "monitoring", "service_id", "devops",
+    "purpose", "classification", "monitoring", "service_id", "devops", "well_architected",
 })
 
 
@@ -94,11 +95,15 @@ def configuration_options(profile: dict, available_sources: dict, service_id: st
                        and selection.get("ownership_mode") != "not_applicable" for selection in selections)
         capabilities = (["investigation", "release_readiness", "release_verification", "prevention"]
                         if selected else [])
+    elif service_id == "well_architected":
+        capabilities = []
     else:
         capabilities = [capability for capability in ("threat_model", "code_review")
                         if any(isinstance(selection, dict) and selection.get("capability") == capability
                                for selection in selections)]
     reasons = []
+    if service_id == "well_architected":
+        reasons.extend(["catalog_mapping_unresolved", "provider_unqualified"])
     if not complete:
         reasons.append("source_coverage_incomplete")
     if not connections:
@@ -134,8 +139,13 @@ def populate_settings(
     if service_id == "devops":
         if choices.get("service_id") != "devops" or not isinstance(choices.get("devops"), dict):
             raise ValueError("DevOps settings and service_id are required")
-    elif "devops" in choices or "service_id" in choices:
-        raise ValueError("DevOps choices require the DevOps service")
+    elif service_id == "well_architected":
+        if choices.get("service_id") != "well_architected" or not isinstance(choices.get("well_architected"), dict):
+            raise ValueError("Well-Architected settings and service_id are required")
+        if "devops" in choices:
+            raise ValueError("DevOps choices require the DevOps service")
+    elif "devops" in choices or "well_architected" in choices or "service_id" in choices:
+        raise ValueError("service-specific choices require their selected service")
     overrides = choices.get("overrides", [])
     if not isinstance(overrides, list) or any(
         not isinstance(override, dict)
@@ -182,6 +192,20 @@ def populate_settings(
     if service_id == "devops":
         validate_devops_selection(choices["devops"], tenant_id, project_id, selected_sources,
                                   authorized_connection_refs(available_sources, tenant_id, project_id))
+    elif service_id == "well_architected":
+        if choices.get("capabilities") != ["architecture_review"] or not selected_sources:
+            raise ValueError("architecture_review requires pinned sources")
+        try:
+            well_architected = WellArchitectedSettings.model_validate(choices["well_architected"])
+        except ValueError as error:
+            raise ValueError("invalid source-only review settings") from error
+        authorized_refs = { _ref_key(reference) for item in available_sources.get("items", [])
+                            for reference in item.get("resources", [])
+                            if _scoped_ref(reference, tenant_id, project_id) }
+        for reference in (*well_architected.goal_refs, well_architected.execution_role_ref,
+                          well_architected.source_store_ref):
+            if reference is not None and _ref_key(reference.model_dump()) not in authorized_refs:
+                raise ValueError("review reference must be currently authorized")
 
     connection = choices.get("connection_ref")
     if connection is not None and (
@@ -219,4 +243,7 @@ def populate_settings(
     if service_id == "devops":
         settings["service_id"] = "devops"
         settings["devops"] = deepcopy(choices["devops"])
+    elif service_id == "well_architected":
+        settings["service_id"] = "well_architected"
+        settings["well_architected"] = deepcopy(choices["well_architected"])
     return settings, inherited_fields

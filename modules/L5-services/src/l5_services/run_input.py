@@ -59,6 +59,56 @@ class RunInput(BaseModel):
         return self
 
 
+class WellArchitectedRunInput(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+    service_id: Literal["well_architected"]
+    configuration_revision: Annotated[int, Field(ge=1)]
+    binding_id: Identifier
+    capability: Literal["architecture_review"]
+    sources: Annotated[list[RecordRef], Field(min_length=1, max_length=100)]
+    parent_task_ref: RecordRef | None = None
+
+    @field_validator("parent_task_ref", mode="before")
+    @classmethod
+    def non_null_parent(cls, value):
+        if value is None:
+            raise ValueError("parent task reference must be pinned")
+        return value
+
+    @model_validator(mode="after")
+    def source_types(self):
+        if any(source.record_type not in {"document", "repository_commit"} for source in self.sources):
+            raise ValueError("architecture review requires pinned document or repository commit")
+        return self
+
+
+class WellArchitectedSettings(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+    review_mode: Literal["source_only"]
+    pillars: Annotated[list[Literal["COST_OPTIMIZATION", "SECURITY", "RESILIENCE",
+                                   "PERFORMANCE", "OPERATIONAL_EXCELLENCE"]], Field(min_length=1, max_length=5)]
+    goal_refs: Annotated[list[RecordRef], Field(max_length=100)] = Field(default_factory=list)
+    execution_role_ref: RecordRef | None = None
+    source_store_ref: RecordRef | None = None
+
+    @field_validator("execution_role_ref", "source_store_ref", mode="before")
+    @classmethod
+    def non_null_provider_reference(cls, value):
+        if value is None:
+            raise ValueError("provider references must be pinned")
+        return value
+
+    @model_validator(mode="after")
+    def distinct_pillars(self):
+        if len(set(self.pillars)) != len(self.pillars):
+            raise ValueError("pillars must be distinct")
+        if any(goal.record_type != "document" for goal in self.goal_refs):
+            raise ValueError("goals must be pinned document references")
+        return self
+
+
 class NoEffectProof(BaseModel):
     """Worker-owned definitive classification with immutable readback evidence."""
 
@@ -198,13 +248,12 @@ def validate_run_input(value):
         if not isinstance(value, dict):
             raise ValueError("run input must be an object")
         service_id = value.get("service_id")
-        if service_id == "finops":
-            model = FinopsRunInput
-        elif service_id == "devops":
-            model = (DevOpsReleaseReadinessInput if value.get("capability") == "release_readiness"
-                     else DevOpsInvestigationInput)
-        else:
-            model = RunInput
-        model.model_validate(value)
+        validator = ({"devops": (DevOpsReleaseReadinessInput
+                                 if value.get("capability") == "release_readiness"
+                                 else DevOpsInvestigationInput),
+                      "finops": FinopsRunInput,
+                      "well_architected": WellArchitectedRunInput}.get(service_id, RunInput)
+                     if isinstance(service_id, str) else RunInput)
+        validator.model_validate(value)
     except (ValidationError, ValueError):
         raise HTTPException(422, detail={"code": "validation_error"}) from None

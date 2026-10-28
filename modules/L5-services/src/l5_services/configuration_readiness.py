@@ -35,6 +35,9 @@ def assess_readiness(
     policy = effective_monitoring(settings)
     if service_id == "devops":
         return "disabled", readiness_gaps(settings), policy
+    if service_id == "well_architected":
+        return ("needs_input" if settings.get("enabled") else "disabled",
+                ["catalog_mapping_unresolved", "provider_unqualified"], policy)
     if service_id != "security":
         raise ValueError("unsupported L5 service")
 
