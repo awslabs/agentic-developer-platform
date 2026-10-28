@@ -46,12 +46,19 @@ def read_artifacts(wheel, archive, context, environment, *, read=aws):
     prefix = f"l5/security/{context['source_revision']}/{hashes['wheel']}"
     with zipfile.ZipFile(wheel) as packaged:
         required = {"l5_services/workers/execution.py", "l5_services/workers/recovery.py"}
+        if context["service"] == "transform":
+            required |= {
+                "l5_services/adapters/transform/execution.py",
+                "l5_services/adapters/transform/retention.py",
+                "l5_services/migrations/versions/l5_transform_cleanup.py",
+                "l5_services/run_input.py",
+            }
         if context["service"] == "finops":
             required |= {"l5_services/adapters/finops/billing.py",
                          "l5_services/finops_reconciliation.py",
                          "l5_services/publication/contributions.py"}
         if not required <= set(packaged.namelist()):
-            raise ValueError("Release wheel lacks shared worker entry points")
+            raise ValueError("Release wheel lacks selected service entry points")
         runtime_modules = {name: packaged.read(name) for name in required}
     with zipfile.ZipFile(archive) as workers:
         if (workers.read(f"release/{wheel.name}") != wheel.read_bytes()

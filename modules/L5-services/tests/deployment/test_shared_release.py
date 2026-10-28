@@ -49,7 +49,7 @@ def environment():
     }
 
 
-@pytest.mark.parametrize("service", ["security", "devops", "finops"])
+@pytest.mark.parametrize("service", ["security", "devops", "finops", "transform"])
 def test_release_identity_accepts_shared_services_and_provider_retry(environment, service):
     environment["L5_SERVICE"] = service
     identity = context.release_identity(environment)
@@ -156,6 +156,10 @@ def published(tmp_path, environment, fault):
     with zipfile.ZipFile(wheel, "w") as package:
         package.writestr("l5_services/workers/execution.py", "# shared execution\n")
         package.writestr("l5_services/workers/recovery.py", "# shared recovery\n")
+        if environment["L5_SERVICE"] == "transform" and fault != "missing-transform":
+            for entry in ("adapters/transform/execution.py", "adapters/transform/retention.py",
+                          "migrations/versions/l5_transform_cleanup.py", "run_input.py"):
+                package.writestr(f"l5_services/{entry}", "# transform\n")
         for name in ("adapters/finops/billing.py", "finops_reconciliation.py",
                      "publication/contributions.py"):
             if fault != "missing-finops-wheel" or name != "finops_reconciliation.py":
@@ -196,7 +200,7 @@ def published(tmp_path, environment, fault):
     return wheel, archive, read, calls
 
 
-@pytest.mark.parametrize("service", ["security", "devops", "finops"])
+@pytest.mark.parametrize("service", ["security", "devops", "finops", "transform"])
 def test_readback_returns_pinned_shared_coordinates_without_live_success(tmp_path, environment, service):
     environment["L5_SERVICE"] = service
     wheel, archive, read, calls = published(tmp_path, environment, "")
@@ -210,7 +214,7 @@ def test_readback_returns_pinned_shared_coordinates_without_live_success(tmp_pat
 
 
 @pytest.mark.parametrize("fault,reason", [
-    ("missing-finops-wheel", "wheel lacks shared worker"),
+    ("missing-finops-wheel", "wheel lacks selected service entry points"),
     ("missing-finops-module", "archive lacks FinOps"),
     ("changed-finops-module", "differ from the selected shared wheel"),
 ])
@@ -237,4 +241,12 @@ def test_stale_attempt_and_wrong_embedded_wheel_fail_before_storage(tmp_path, en
         workers.writestr(f"release/{wheel.name}", b"wrong wheel")
     with pytest.raises(ValueError, match="selected shared wheel"):
         artifacts.read_artifacts(wheel, archive, identity, environment, read=read)
+    assert not calls
+
+
+def test_transform_release_refuses_wheel_without_runtime_before_storage(tmp_path, environment):
+    environment["L5_SERVICE"] = "transform"
+    wheel, archive, read, calls = published(tmp_path, environment, "missing-transform")
+    with pytest.raises(ValueError, match="selected service entry points"):
+        artifacts.read_artifacts(wheel, archive, context.release_identity(environment), environment, read=read)
     assert not calls

@@ -158,7 +158,7 @@ def test_worker_publication_is_explicit_protected_and_reviewed():
 def test_shared_publication_exposes_engine_inputs_without_claiming_qualification():
     release = workflow("l5-services-release")
     inputs = release["on"]["workflow_dispatch"]["inputs"]
-    assert inputs["service"]["options"] == ["security", "devops", "finops"]
+    assert inputs["service"]["options"] == ["security", "devops", "finops", "transform"]
     assert inputs["service"]["default"] == "security"
     assert {"adp_correlation", "adp_source_revision", "adp_definition_revision",
             "adp_contract_digest"} <= inputs.keys()

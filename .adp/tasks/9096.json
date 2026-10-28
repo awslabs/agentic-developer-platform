@@ -1,0 +1,1412 @@
+{
+  "version": 2,
+  "issue": 9096,
+  "updated_at": "2026-10-28T19:59:01.580Z",
+  "node_address": "l5-transform-9077/epic-9077/w03-release-qualification/tf07-build",
+  "flow_id": "ad77ae4d-1a03-4466-a500-cc2a82ee77f5",
+  "plan": [
+    {
+      "id": "release",
+      "title": "Install one compatible, traceable Transform release",
+      "status": "blocked",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-t-live",
+        "AC-01-t-wire"
+      ],
+      "completed": 4,
+      "total": 5
+    },
+    {
+      "id": "boundaries",
+      "title": "Reject unsafe access and prove real provider work",
+      "status": "blocked",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t-live"
+      ],
+      "completed": 4,
+      "total": 6
+    },
+    {
+      "id": "recovery",
+      "title": "Recover once, retain results, and clean up only owned work",
+      "status": "blocked",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-t1",
+        "AC-04-t2",
+        "AC-04-t-live",
+        "AC-05-c1",
+        "AC-05-t1",
+        "AC-05-t2",
+        "AC-05-t-live"
+      ],
+      "completed": 6,
+      "total": 8
+    },
+    {
+      "id": "clients",
+      "title": "Use the same scoped result across clients, schedules, and later tasks",
+      "status": "blocked",
+      "taskIds": [
+        "AC-06-c1",
+        "AC-06-c-wire",
+        "AC-06-t1",
+        "AC-06-t-live",
+        "AC-07-c1",
+        "AC-07-c-wire",
+        "AC-07-t1",
+        "AC-07-t-live",
+        "AC-06-t-wire",
+        "AC-07-t-wire"
+      ],
+      "completed": 6,
+      "total": 10
+    },
+    {
+      "id": "report",
+      "title": "Verify portability on two projects and report every outcome honestly",
+      "status": "blocked",
+      "taskIds": [
+        "AC-08-c1",
+        "AC-08-t1",
+        "AC-08-t2",
+        "AC-08-t-live"
+      ],
+      "completed": 3,
+      "total": 4
+    },
+    {
+      "id": "scenarios",
+      "title": "Make each release claim independently reproducible",
+      "status": "done",
+      "taskIds": [
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "SCN-03-c1",
+        "SCN-03-t1",
+        "SCN-04-c1",
+        "SCN-04-t1",
+        "SCN-05-c1",
+        "SCN-05-t1",
+        "SCN-06-c1",
+        "SCN-06-t1",
+        "SCN-07-c1",
+        "SCN-07-t1",
+        "SCN-08-c1",
+        "SCN-08-t1"
+      ],
+      "completed": 16,
+      "total": 16
+    },
+    {
+      "id": "review-repair",
+      "title": "Preserve release compatibility through the prepared base merge",
+      "status": "done",
+      "taskIds": [
+        "REVIEW-merge-c1",
+        "REVIEW-merge-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "ci-repair",
+      "title": "Restore the required gateway lint gate while preserving behavior",
+      "status": "done",
+      "taskIds": [
+        "REVIEW-lint-c1",
+        "REVIEW-lint-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "frontend-ci-repair",
+      "title": "Verify optional connectors without racing Financials loading",
+      "status": "done",
+      "taskIds": [
+        "REVIEW-onboarding-t1"
+      ],
+      "completed": 1,
+      "total": 1
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Assemble pinned release artifacts and compatible migration/configuration checks",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion and evidence retained.",
+      "planStep": {
+        "id": "release",
+        "title": "Install one compatible, traceable Transform release"
+      },
+      "commits": [
+        "d37e056"
+      ],
+      "started_at": "2026-10-28T18:04:50.406Z",
+      "finished_at": "2026-10-28T18:08:13.172Z",
+      "run_id": "orch:6a2c53b5-315a-531f-8638-b03ea049fe24",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion and evidence retained."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Wire the executor publisher and installed artifact digest readback to the protected release",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; deployment remains unverified.",
+      "planStep": {
+        "id": "release",
+        "title": "Install one compatible, traceable Transform release"
+      },
+      "commits": [
+        "1b280b7"
+      ],
+      "started_at": "2026-10-28T18:08:13.172Z",
+      "finished_at": "2026-10-28T18:14:34.685Z",
+      "run_id": "orch:6a2c53b5-315a-531f-8638-b03ea049fe24",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; deployment remains unverified."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run offline artifact, migration, old-row and missing-input compatibility checks",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [],
+      "note": "Prior offline evidence retained; not rerun this batch.",
+      "planStep": {
+        "id": "release",
+        "title": "Install one compatible, traceable Transform release"
+      },
+      "commits": [
+        "cbe6f7b"
+      ],
+      "started_at": "2026-10-28T18:08:13.172Z",
+      "finished_at": "2026-10-28T18:08:13.172Z",
+      "run_id": "orch:6a2c53b5-315a-531f-8638-b03ea049fe24",
+      "attempt": 1,
+      "checkpoint_note": "Prior offline evidence retained; not rerun this batch."
+    },
+    {
+      "id": "AC-01-t-live",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Read installed digests, migrated old rows and ready/missing-input profiles",
+      "status": "blocked",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "TF07: authorized target, protected deployment and profiles remain unverified.",
+      "planStep": {
+        "id": "release",
+        "title": "Install one compatible, traceable Transform release"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "TF07: authorized target, protected deployment and profiles remain unverified."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Build scoped boundary and isolated workload evidence probes",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; synthetic probes are not live evidence.",
+      "planStep": {
+        "id": "boundaries",
+        "title": "Reject unsafe access and prove real provider work"
+      },
+      "commits": [
+        "e9dfed8"
+      ],
+      "started_at": "2026-10-28T18:14:34.685Z",
+      "finished_at": "2026-10-28T18:17:08.423Z",
+      "run_id": "orch:6a2c53b5-315a-531f-8638-b03ea049fe24",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; synthetic probes are not live evidence."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run deterministic client, broker and executor boundary probe controls",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Prior passing offline evidence retained.",
+      "planStep": {
+        "id": "boundaries",
+        "title": "Reject unsafe access and prove real provider work"
+      },
+      "commits": [
+        "2ff649d"
+      ],
+      "started_at": "2026-10-28T18:17:08.423Z",
+      "finished_at": "2026-10-28T18:17:08.423Z",
+      "run_id": "orch:6a2c53b5-315a-531f-8638-b03ea049fe24",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing offline evidence retained."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Deny foreign actors, credential access and source or host escape",
+      "status": "blocked",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "TF07: actual denial traces and Pod probes require an authorized installed target.",
+      "planStep": {
+        "id": "boundaries",
+        "title": "Reject unsafe access and prove real provider work"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "TF07: actual denial traces and Pod probes require an authorized installed target."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Collect native session, original diff and detached before/after check evidence",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion and evidence retained.",
+      "planStep": {
+        "id": "boundaries",
+        "title": "Reject unsafe access and prove real provider work"
+      },
+      "commits": [
+        "dc7dac8"
+      ],
+      "started_at": "2026-10-28T18:17:08.423Z",
+      "finished_at": "2026-10-28T18:20:18.357Z",
+      "run_id": "orch:6a2c53b5-315a-531f-8638-b03ea049fe24",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion and evidence retained."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Check deterministic revision, diff and independent verification oracles",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Prior passing offline evidence retained.",
+      "planStep": {
+        "id": "boundaries",
+        "title": "Reject unsafe access and prove real provider work"
+      },
+      "commits": [
+        "937b0e7"
+      ],
+      "started_at": "2026-10-28T18:20:18.357Z",
+      "finished_at": "2026-10-28T18:20:18.357Z",
+      "run_id": "orch:6a2c53b5-315a-531f-8638-b03ea049fe24",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing offline evidence retained."
+    },
+    {
+      "id": "AC-03-t-live",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Prove native refactor and dependency upgrade on distinct private projects",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "TF07: requires authorized private fixtures and an installed native provider.",
+      "planStep": {
+        "id": "boundaries",
+        "title": "Reject unsafe access and prove real provider work"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "TF07: requires authorized private fixtures and an installed native provider."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Capture native identity, effect count and bounded recovery fault traces",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion and evidence retained.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Recover once, retain results, and clean up only owned work"
+      },
+      "commits": [
+        "7df5526"
+      ],
+      "started_at": "2026-10-28T18:20:18.357Z",
+      "finished_at": "2026-10-28T18:22:54.941Z",
+      "run_id": "orch:6a2c53b5-315a-531f-8638-b03ea049fe24",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion and evidence retained."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Check deterministic lost-ack, replay, restart, stale and cancel recovery",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [],
+      "note": "Prior passing offline evidence retained.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Recover once, retain results, and clean up only owned work"
+      },
+      "commits": [
+        "91ad8fe"
+      ],
+      "started_at": "2026-10-28T18:22:54.941Z",
+      "finished_at": "2026-10-28T18:22:54.941Z",
+      "run_id": "orch:6a2c53b5-315a-531f-8638-b03ea049fe24",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing offline evidence retained."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Reject duplicate paid work and unknown or unsupported success",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [],
+      "note": "Prior passing offline negative-control evidence retained.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Recover once, retain results, and clean up only owned work"
+      },
+      "commits": [
+        "6d9db2c"
+      ],
+      "started_at": "2026-10-28T18:22:54.941Z",
+      "finished_at": "2026-10-28T18:22:54.941Z",
+      "run_id": "orch:6a2c53b5-315a-531f-8638-b03ea049fe24",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing offline negative-control evidence retained."
+    },
+    {
+      "id": "AC-04-t-live",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Reconcile injected faults against native readback and actual effect count",
+      "status": "blocked",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [],
+      "note": "TF07: requires authorized fault injection and native readback.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Recover once, retain results, and clean up only owned work"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "TF07: requires authorized fault injection and native readback."
+    },
+    {
+      "id": "AC-05-c1",
+      "kind": "code",
+      "criterion": "AC-05",
+      "title": "Record retained artifact hashes, owned cleanup receipts and adopted-resource inventory",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion and evidence retained.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Recover once, retain results, and clean up only owned work"
+      },
+      "commits": [
+        "3dac794"
+      ],
+      "started_at": "2026-10-28T18:22:54.941Z",
+      "finished_at": "2026-10-28T18:25:15.792Z",
+      "run_id": "orch:6a2c53b5-315a-531f-8638-b03ea049fe24",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion and evidence retained."
+    },
+    {
+      "id": "AC-05-t1",
+      "kind": "test",
+      "criterion": "AC-05",
+      "title": "Check offline retention, ownership and SCM readback evidence controls",
+      "status": "done",
+      "covers": [
+        "AC-05-c1"
+      ],
+      "files": [],
+      "note": "Prior passing offline evidence retained.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Recover once, retain results, and clean up only owned work"
+      },
+      "commits": [
+        "e42f013"
+      ],
+      "started_at": "2026-10-28T18:25:15.792Z",
+      "finished_at": "2026-10-28T18:25:15.792Z",
+      "run_id": "orch:6a2c53b5-315a-531f-8638-b03ea049fe24",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing offline evidence retained."
+    },
+    {
+      "id": "AC-05-t2",
+      "kind": "test",
+      "criterion": "AC-05",
+      "title": "Reject cleanup of adopted or unproven resources",
+      "status": "done",
+      "covers": [
+        "AC-05-c1"
+      ],
+      "files": [],
+      "note": "Prior passing offline ownership controls retained.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Recover once, retain results, and clean up only owned work"
+      },
+      "commits": [
+        "2eb4839"
+      ],
+      "started_at": "2026-10-28T18:25:15.792Z",
+      "finished_at": "2026-10-28T18:25:15.792Z",
+      "run_id": "orch:6a2c53b5-315a-531f-8638-b03ea049fe24",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing offline ownership controls retained."
+    },
+    {
+      "id": "AC-05-t-live",
+      "kind": "test",
+      "criterion": "AC-05",
+      "title": "Read retained patches and prove owned absence, adopted retention and no SCM effect",
+      "status": "blocked",
+      "covers": [
+        "AC-05-c1"
+      ],
+      "files": [],
+      "note": "TF07: requires observed termination and independent resource receipts.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Recover once, retain results, and clean up only owned work"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "TF07: requires observed termination and independent resource receipts."
+    },
+    {
+      "id": "AC-06-c1",
+      "kind": "code",
+      "criterion": "AC-06",
+      "title": "Compare scoped UI, CLI and MCP actions with recurring event receipts",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion and evidence retained.",
+      "planStep": {
+        "id": "clients",
+        "title": "Use the same scoped result across clients, schedules, and later tasks"
+      },
+      "commits": [
+        "438166e"
+      ],
+      "started_at": "2026-10-28T18:25:15.792Z",
+      "finished_at": "2026-10-28T18:29:34.597Z",
+      "run_id": "orch:6a2c53b5-315a-531f-8638-b03ea049fe24",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion and evidence retained."
+    },
+    {
+      "id": "AC-06-c-wire",
+      "kind": "code",
+      "criterion": "AC-06",
+      "title": "Connect client and scheduler probes to the actual gateway contract",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation and formatting repair retained.",
+      "planStep": {
+        "id": "clients",
+        "title": "Use the same scoped result across clients, schedules, and later tasks"
+      },
+      "commits": [
+        "ba7230f"
+      ],
+      "started_at": "2026-10-28T18:29:34.597Z",
+      "finished_at": "2026-10-28T18:33:25.226Z",
+      "run_id": "orch:6a2c53b5-315a-531f-8638-b03ea049fe24",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation and formatting repair retained."
+    },
+    {
+      "id": "AC-06-t1",
+      "kind": "test",
+      "criterion": "AC-06",
+      "title": "Check offline client parity, replay deduplication and no implicit SCM action",
+      "status": "done",
+      "covers": [
+        "AC-06-c1"
+      ],
+      "files": [],
+      "note": "Prior passing offline comparator evidence retained.",
+      "planStep": {
+        "id": "clients",
+        "title": "Use the same scoped result across clients, schedules, and later tasks"
+      },
+      "commits": [
+        "cbfe13e"
+      ],
+      "started_at": "2026-10-28T18:29:34.597Z",
+      "finished_at": "2026-10-28T18:29:34.597Z",
+      "run_id": "orch:6a2c53b5-315a-531f-8638-b03ea049fe24",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing offline comparator evidence retained."
+    },
+    {
+      "id": "AC-06-t-live",
+      "kind": "test",
+      "criterion": "AC-06",
+      "title": "Read installed client traces, one event occurrence and independent SCM authorization",
+      "status": "blocked",
+      "covers": [
+        "AC-06-c1",
+        "AC-06-c-wire"
+      ],
+      "files": [],
+      "note": "TF07: requires installed clients, authorized opt-in and separate SCM authorization.",
+      "planStep": {
+        "id": "clients",
+        "title": "Use the same scoped result across clients, schedules, and later tasks"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "TF07: requires installed clients, authorized opt-in and separate SCM authorization."
+    },
+    {
+      "id": "AC-07-c1",
+      "kind": "code",
+      "criterion": "AC-07",
+      "title": "Collect consumer receipt, digest, projection and later-task citation evidence",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; synthetic readback does not enable delivery.",
+      "planStep": {
+        "id": "clients",
+        "title": "Use the same scoped result across clients, schedules, and later tasks"
+      },
+      "commits": [
+        "f67df8d"
+      ],
+      "started_at": "2026-10-28T18:33:25.226Z",
+      "finished_at": "2026-10-28T18:37:05.739Z",
+      "run_id": "orch:6a2c53b5-315a-531f-8638-b03ea049fe24",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; synthetic readback does not enable delivery."
+    },
+    {
+      "id": "AC-07-c-wire",
+      "kind": "code",
+      "criterion": "AC-07",
+      "title": "Qualify actual Context and Insights consumer bindings before enabling publication",
+      "status": "blocked",
+      "covers": [],
+      "files": [],
+      "note": "Consumer owners must establish qualified routes, scoped durable receipts, projections and entitlement/invalidation fencing.",
+      "planStep": {
+        "id": "clients",
+        "title": "Use the same scoped result across clients, schedules, and later tasks"
+      },
+      "started_at": "2026-10-28T18:37:05.739Z",
+      "finished_at": null,
+      "run_id": "orch:6a2c53b5-315a-531f-8638-b03ea049fe24",
+      "attempt": 1,
+      "checkpoint_note": "Consumer owners must establish qualified routes, scoped durable receipts, projections and entitlement/invalidation fencing."
+    },
+    {
+      "id": "AC-07-t1",
+      "kind": "test",
+      "criterion": "AC-07",
+      "title": "Check synthetic digest readback, later use and revoked or foreign denial",
+      "status": "done",
+      "covers": [
+        "AC-07-c1"
+      ],
+      "files": [],
+      "note": "Prior passing synthetic reuse evidence retained.",
+      "planStep": {
+        "id": "clients",
+        "title": "Use the same scoped result across clients, schedules, and later tasks"
+      },
+      "commits": [
+        "3bc8c84",
+        "00c241a"
+      ],
+      "started_at": "2026-10-28T18:37:05.739Z",
+      "finished_at": "2026-10-28T18:37:05.739Z",
+      "run_id": "orch:6a2c53b5-315a-531f-8638-b03ea049fe24",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing synthetic reuse evidence retained."
+    },
+    {
+      "id": "AC-07-t-live",
+      "kind": "test",
+      "criterion": "AC-07",
+      "title": "Read installed consumer acknowledgements and prove later entitled use and foreign denial",
+      "status": "blocked",
+      "covers": [
+        "AC-07-c1",
+        "AC-07-c-wire"
+      ],
+      "files": [],
+      "note": "TF07 and consumer owners: installed routes, projections and entitlement fencing remain unqualified.",
+      "planStep": {
+        "id": "clients",
+        "title": "Use the same scoped result across clients, schedules, and later tasks"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "TF07 and consumer owners: installed routes, projections and entitlement fencing remain unqualified."
+    },
+    {
+      "id": "AC-08-c1",
+      "kind": "code",
+      "criterion": "AC-08",
+      "title": "Produce private two-fixture release, cleanup, retention and cost report",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; no live acceptance report produced.",
+      "planStep": {
+        "id": "report",
+        "title": "Verify portability on two projects and report every outcome honestly"
+      },
+      "commits": [
+        "b1c0b3d"
+      ],
+      "started_at": "2026-10-28T18:41:04.421Z",
+      "finished_at": "2026-10-28T18:41:04.421Z",
+      "run_id": "orch:6a2c53b5-315a-531f-8638-b03ea049fe24",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; no live acceptance report produced."
+    },
+    {
+      "id": "AC-08-t1",
+      "kind": "test",
+      "criterion": "AC-08",
+      "title": "Check matching immutable digests, distinct fixture manifests and honest unknown costs",
+      "status": "done",
+      "covers": [
+        "AC-08-c1"
+      ],
+      "files": [],
+      "note": "Prior passing offline portability evidence retained.",
+      "planStep": {
+        "id": "report",
+        "title": "Verify portability on two projects and report every outcome honestly"
+      },
+      "commits": [
+        "3e59a1b"
+      ],
+      "started_at": "2026-10-28T18:41:04.421Z",
+      "finished_at": "2026-10-28T18:41:04.421Z",
+      "run_id": "orch:6a2c53b5-315a-531f-8638-b03ea049fe24",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing offline portability evidence retained."
+    },
+    {
+      "id": "AC-08-t2",
+      "kind": "test",
+      "criterion": "AC-08",
+      "title": "Reject missing evidence, changed release digests and unknown cost recorded as zero",
+      "status": "done",
+      "covers": [
+        "AC-08-c1"
+      ],
+      "files": [],
+      "note": "Prior passing offline negative-control evidence retained.",
+      "planStep": {
+        "id": "report",
+        "title": "Verify portability on two projects and report every outcome honestly"
+      },
+      "commits": [
+        "3e59a1b"
+      ],
+      "started_at": "2026-10-28T18:41:04.421Z",
+      "finished_at": "2026-10-28T18:41:04.421Z",
+      "run_id": "orch:6a2c53b5-315a-531f-8638-b03ea049fe24",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing offline negative-control evidence retained."
+    },
+    {
+      "id": "AC-08-t-live",
+      "kind": "test",
+      "criterion": "AC-08",
+      "title": "Prove the same installed release on two private non-ADP projects without redeploy",
+      "status": "blocked",
+      "covers": [
+        "AC-08-c1"
+      ],
+      "files": [],
+      "note": "TF07: requires authorized projects, provider/cost evidence and protected deployment.",
+      "planStep": {
+        "id": "report",
+        "title": "Verify portability on two projects and report every outcome honestly"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "TF07: requires authorized projects, provider/cost evidence and protected deployment."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Encode isolated pinned install and configuration scenario",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/transform_release_scenario.py"
+      ],
+      "note": "Prior completion retained.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Make each release claim independently reproducible"
+      },
+      "commits": [
+        "b8c861a"
+      ],
+      "started_at": "2026-10-28T18:41:04.421Z",
+      "finished_at": "2026-10-28T18:46:22.905Z",
+      "run_id": "orch:6a2c53b5-315a-531f-8638-b03ea049fe24",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run test_ec01 with independent compatibility readback",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/test_tf07.py"
+      ],
+      "note": "Prior passing offline evidence retained; not rerun this batch.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Make each release claim independently reproducible"
+      },
+      "commits": [
+        "a7893f7"
+      ],
+      "started_at": "2026-10-28T18:46:22.905Z",
+      "finished_at": "2026-10-28T18:46:22.905Z",
+      "run_id": "orch:6a2c53b5-315a-531f-8638-b03ea049fe24",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing offline evidence retained; not rerun this batch."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Encode isolated foreign-actor and hostile-source scenario",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/transform_boundary_scenario.py"
+      ],
+      "note": "Prior completion retained.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Make each release claim independently reproducible"
+      },
+      "commits": [
+        "0a79fc6"
+      ],
+      "started_at": "2026-10-28T18:46:22.905Z",
+      "finished_at": "2026-10-28T18:51:30.857Z",
+      "run_id": "orch:6a2c53b5-315a-531f-8638-b03ea049fe24",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run test_ec02 with independent denial oracle",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/test_tf07.py"
+      ],
+      "note": "Prior passing offline evidence retained; not rerun this batch.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Make each release claim independently reproducible"
+      },
+      "commits": [
+        "a5fe629"
+      ],
+      "started_at": "2026-10-28T18:51:30.857Z",
+      "finished_at": "2026-10-28T18:51:30.857Z",
+      "run_id": "orch:6a2c53b5-315a-531f-8638-b03ea049fe24",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing offline evidence retained; not rerun this batch."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Encode separate native refactor and upgrade fixture checks",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/transform_native_scenario.py"
+      ],
+      "note": "Prior implementation and fixture import repair retained.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Make each release claim independently reproducible"
+      },
+      "commits": [
+        "7bfaf0e"
+      ],
+      "started_at": "2026-10-28T18:51:30.857Z",
+      "finished_at": "2026-10-28T18:55:39.151Z",
+      "run_id": "orch:6a2c53b5-315a-531f-8638-b03ea049fe24",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation and fixture import repair retained."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run test_ec03 against raw patch and detached before/after assertions",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/test_tf07.py"
+      ],
+      "note": "Prior 9 passing native-scenario controls retained; not rerun this batch.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Make each release claim independently reproducible"
+      },
+      "commits": [
+        "129d435"
+      ],
+      "started_at": "2026-10-28T18:55:39.151Z",
+      "finished_at": "2026-10-28T18:55:39.151Z",
+      "run_id": "orch:6a2c53b5-315a-531f-8638-b03ea049fe24",
+      "attempt": 1,
+      "checkpoint_note": "Prior 9 passing native-scenario controls retained; not rerun this batch."
+    },
+    {
+      "id": "SCN-04-c1",
+      "kind": "code",
+      "criterion": "SCN-04",
+      "title": "Encode bounded fault and native effect-count scenario",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/transform_recovery_scenario.py"
+      ],
+      "note": "Prior completion retained.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Make each release claim independently reproducible"
+      },
+      "commits": [
+        "1a42fbf"
+      ],
+      "started_at": "2026-10-28T18:55:39.151Z",
+      "finished_at": "2026-10-28T18:58:47.067Z",
+      "run_id": "orch:6a2c53b5-315a-531f-8638-b03ea049fe24",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained."
+    },
+    {
+      "id": "SCN-04-t1",
+      "kind": "test",
+      "criterion": "SCN-04",
+      "title": "Run test_ec04 against continuous native identity and no duplicate effects",
+      "status": "done",
+      "covers": [
+        "SCN-04-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/test_tf07.py"
+      ],
+      "note": "Prior passing offline evidence retained; not rerun this batch.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Make each release claim independently reproducible"
+      },
+      "commits": [
+        "9242db5"
+      ],
+      "started_at": "2026-10-28T18:58:47.067Z",
+      "finished_at": "2026-10-28T18:58:47.067Z",
+      "run_id": "orch:6a2c53b5-315a-531f-8638-b03ea049fe24",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing offline evidence retained; not rerun this batch."
+    },
+    {
+      "id": "SCN-05-c1",
+      "kind": "code",
+      "criterion": "SCN-05",
+      "title": "Encode receipt-backed owned/adopted cleanup scenario",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/transform_cleanup_scenario.py"
+      ],
+      "note": "Prior completion retained.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Make each release claim independently reproducible"
+      },
+      "commits": [
+        "3714259"
+      ],
+      "started_at": "2026-10-28T18:58:47.067Z",
+      "finished_at": "2026-10-28T19:01:59.266Z",
+      "run_id": "orch:6a2c53b5-315a-531f-8638-b03ea049fe24",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained."
+    },
+    {
+      "id": "SCN-05-t1",
+      "kind": "test",
+      "criterion": "SCN-05",
+      "title": "Run test_ec05 against artifact hash and independent cleanup inventory",
+      "status": "done",
+      "covers": [
+        "SCN-05-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/test_tf07.py"
+      ],
+      "note": "Prior passing offline evidence retained; not rerun this batch.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Make each release claim independently reproducible"
+      },
+      "commits": [
+        "4ec61de"
+      ],
+      "started_at": "2026-10-28T19:01:59.266Z",
+      "finished_at": "2026-10-28T19:01:59.266Z",
+      "run_id": "orch:6a2c53b5-315a-531f-8638-b03ea049fe24",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing offline evidence retained; not rerun this batch."
+    },
+    {
+      "id": "SCN-06-c1",
+      "kind": "code",
+      "criterion": "SCN-06",
+      "title": "Encode three-client, recurring-event and SCM isolation scenario",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/transform_client_scenario.py"
+      ],
+      "note": "Prior completion retained.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Make each release claim independently reproducible"
+      },
+      "commits": [
+        "0a61b04"
+      ],
+      "started_at": "2026-10-28T19:01:59.266Z",
+      "finished_at": "2026-10-28T19:05:46.817Z",
+      "run_id": "orch:6a2c53b5-315a-531f-8638-b03ea049fe24",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained."
+    },
+    {
+      "id": "SCN-06-t1",
+      "kind": "test",
+      "criterion": "SCN-06",
+      "title": "Run test_ec06 against scoped parity and occurrence receipt",
+      "status": "done",
+      "covers": [
+        "SCN-06-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/test_tf07.py"
+      ],
+      "note": "Prior scenario and gateway transport evidence retained.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Make each release claim independently reproducible"
+      },
+      "commits": [
+        "07669dd"
+      ],
+      "started_at": "2026-10-28T19:05:46.817Z",
+      "finished_at": "2026-10-28T19:05:46.817Z",
+      "run_id": "orch:6a2c53b5-315a-531f-8638-b03ea049fe24",
+      "attempt": 1,
+      "checkpoint_note": "Prior scenario and gateway transport evidence retained."
+    },
+    {
+      "id": "SCN-07-c1",
+      "kind": "code",
+      "criterion": "SCN-07",
+      "title": "Encode consumer receipt and entitled later-task scenario",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/transform_reuse_scenario.py"
+      ],
+      "note": "Prior completion retained.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Make each release claim independently reproducible"
+      },
+      "commits": [
+        "0bdae09"
+      ],
+      "started_at": "2026-10-28T19:05:46.817Z",
+      "finished_at": "2026-10-28T19:09:56.804Z",
+      "run_id": "orch:6a2c53b5-315a-531f-8638-b03ea049fe24",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained."
+    },
+    {
+      "id": "SCN-07-t1",
+      "kind": "test",
+      "criterion": "SCN-07",
+      "title": "Run test_ec07 against receipt readback and denied foreign reuse",
+      "status": "done",
+      "covers": [
+        "SCN-07-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/test_tf07.py"
+      ],
+      "note": "Prior synthetic evidence retained; installed consumer bindings remain unverified.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Make each release claim independently reproducible"
+      },
+      "commits": [
+        "fc32d05"
+      ],
+      "started_at": "2026-10-28T19:09:56.804Z",
+      "finished_at": "2026-10-28T19:09:56.804Z",
+      "run_id": "orch:6a2c53b5-315a-531f-8638-b03ea049fe24",
+      "attempt": 1,
+      "checkpoint_note": "Prior synthetic evidence retained; installed consumer bindings remain unverified."
+    },
+    {
+      "id": "SCN-08-c1",
+      "kind": "code",
+      "criterion": "SCN-08",
+      "title": "Encode two distinct fixture and immutable release comparison scenario",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/transform_portability_scenario.py"
+      ],
+      "note": "Prior completion retained.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Make each release claim independently reproducible"
+      },
+      "commits": [
+        "6d0c388"
+      ],
+      "started_at": "2026-10-28T19:09:56.804Z",
+      "finished_at": "2026-10-28T19:13:15.804Z",
+      "run_id": "orch:6a2c53b5-315a-531f-8638-b03ea049fe24",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained."
+    },
+    {
+      "id": "SCN-08-t1",
+      "kind": "test",
+      "criterion": "SCN-08",
+      "title": "Run test_ec08 against matching digests and honest cost/cleanup evidence",
+      "status": "done",
+      "covers": [
+        "SCN-08-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/test_tf07.py"
+      ],
+      "note": "Prior fictional-fixture evidence retained; no live portability or billing acceptance claimed.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Make each release claim independently reproducible"
+      },
+      "commits": [
+        "64bc66a"
+      ],
+      "started_at": "2026-10-28T19:13:15.804Z",
+      "finished_at": "2026-10-28T19:13:15.804Z",
+      "run_id": "orch:6a2c53b5-315a-531f-8638-b03ea049fe24",
+      "attempt": 1,
+      "checkpoint_note": "Prior fictional-fixture evidence retained; no live portability or billing acceptance claimed."
+    },
+    {
+      "id": "AC-01-t-wire",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run offline executor publication and installed digest wiring checks",
+      "status": "done",
+      "covers": [
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Prior passing release-wiring evidence retained.",
+      "planStep": {
+        "id": "release",
+        "title": "Install one compatible, traceable Transform release"
+      },
+      "commits": [
+        "3332255"
+      ],
+      "started_at": "2026-10-28T18:14:34.685Z",
+      "finished_at": "2026-10-28T18:14:34.685Z",
+      "run_id": "orch:6a2c53b5-315a-531f-8638-b03ea049fe24",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing release-wiring evidence retained."
+    },
+    {
+      "id": "AC-06-t-wire",
+      "kind": "test",
+      "criterion": "AC-06",
+      "title": "Check actual gateway routes, schedule replay and refusal of unbound PR actions offline",
+      "status": "done",
+      "covers": [
+        "AC-06-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/l5/test_tf07_gateway_wire.py"
+      ],
+      "note": "Prior 3 passing gateway transport tests retained; not rerun this batch.",
+      "planStep": {
+        "id": "clients",
+        "title": "Use the same scoped result across clients, schedules, and later tasks"
+      },
+      "commits": [
+        "b0c39eb"
+      ],
+      "started_at": "2026-10-28T18:33:25.226Z",
+      "finished_at": "2026-10-28T18:33:25.226Z",
+      "run_id": "orch:6a2c53b5-315a-531f-8638-b03ea049fe24",
+      "attempt": 1,
+      "checkpoint_note": "Prior 3 passing gateway transport tests retained; not rerun this batch."
+    },
+    {
+      "id": "AC-07-t-wire",
+      "kind": "test",
+      "criterion": "AC-07",
+      "title": "Check actual consumer binding routes and entitlement fencing offline",
+      "status": "blocked",
+      "covers": [
+        "AC-07-c-wire"
+      ],
+      "files": [],
+      "note": "No qualified Context/Insights binding was supplied or exercised; synthetic peers do not satisfy this task.",
+      "planStep": {
+        "id": "clients",
+        "title": "Use the same scoped result across clients, schedules, and later tasks"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "No qualified Context/Insights binding was supplied or exercised; synthetic peers do not satisfy this task."
+    },
+    {
+      "id": "REVIEW-merge-c1",
+      "kind": "code",
+      "criterion": "AC-01 / SCN-03",
+      "title": "Preserve both release paths and isolate the refactor fixture while resolving the base merge",
+      "status": "done",
+      "covers": [],
+      "files": [
+        ".github/workflows/l5-services-release.yml",
+        "modules/L5-services/scripts/release-artifacts.py",
+        "modules/L5-services/scripts/release_context.py",
+        "modules/L5-services/tests/deployment/test_release_wiring.py",
+        "modules/L5-services/tests/deployment/test_shared_release.py",
+        "modules/L5-services/tests/test_tf07.py"
+      ],
+      "note": "Prior merge repair remains in the current head; unchanged this batch.",
+      "planStep": {
+        "id": "review-repair",
+        "title": "Preserve release compatibility through the prepared base merge"
+      },
+      "started_at": "2026-10-28T19:38:38.434Z",
+      "finished_at": "2026-10-28T19:38:38.434Z",
+      "run_id": "4b32641b-fd83-5086-84b0-77477868121b",
+      "attempt": 1,
+      "checkpoint_note": "Prior merge repair remains in the current head; unchanged this batch."
+    },
+    {
+      "id": "REVIEW-merge-t1",
+      "kind": "test",
+      "criterion": "AC-01 / SCN-03",
+      "title": "Verify combined release behavior and the installed-package fixture regression",
+      "status": "done",
+      "covers": [
+        "REVIEW-merge-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/deployment/test_shared_release.py",
+        "modules/L5-services/tests/deployment/test_release_wiring.py",
+        "modules/L5-services/tests/deployment/test_validation_images.py",
+        "modules/L5-services/tests/deployment/test_worker_lifecycle.py",
+        "modules/L5-services/tests/test_tf07.py"
+      ],
+      "note": "Prior 323-passed, 2-skipped suite and 9-passed native regression retained; not rerun this batch.",
+      "planStep": {
+        "id": "review-repair",
+        "title": "Preserve release compatibility through the prepared base merge"
+      },
+      "started_at": "2026-10-28T19:38:38.434Z",
+      "finished_at": "2026-10-28T19:38:38.434Z",
+      "run_id": "4b32641b-fd83-5086-84b0-77477868121b",
+      "attempt": 1,
+      "checkpoint_note": "Prior 323-passed, 2-skipped suite and 9-passed native regression retained; not rerun this batch."
+    },
+    {
+      "id": "REVIEW-lint-c1",
+      "kind": "code",
+      "criterion": "required-checks",
+      "title": "Correct the gateway formatting failure without changing client behavior or weakening checks",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/l5/test_tf07_gateway_wire.py",
+        "modules/gateway/tests/l5/tf07_gateway_driver.py"
+      ],
+      "note": "Prior formatting repair is preserved in current head 11e9513444502ab3f03bd2c1b28ef123d7d1388d; unchanged this batch.",
+      "planStep": {
+        "id": "ci-repair",
+        "title": "Restore the required gateway lint gate while preserving behavior"
+      },
+      "started_at": "2026-10-28T19:44:48.006Z",
+      "finished_at": "2026-10-28T19:44:48.006Z",
+      "run_id": "4b32641b-fd83-5086-84b0-77477868121b",
+      "attempt": 1,
+      "checkpoint_note": "Prior formatting repair is preserved in current head 11e9513444502ab3f03bd2c1b28ef123d7d1388d; unchanged this batch."
+    },
+    {
+      "id": "REVIEW-lint-t1",
+      "kind": "test",
+      "criterion": "required-checks",
+      "title": "Verify the exact gateway lint commands and affected TF07 transport tests",
+      "status": "done",
+      "covers": [
+        "REVIEW-lint-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/l5/test_tf07_gateway_wire.py",
+        "modules/gateway/tests/l5/tf07_gateway_driver.py"
+      ],
+      "note": "Prior local verification retained. Controller-supplied CI observation reports gateway lint success on 11e9513444502ab3f03bd2c1b28ef123d7d1388d.",
+      "planStep": {
+        "id": "ci-repair",
+        "title": "Restore the required gateway lint gate while preserving behavior"
+      },
+      "started_at": "2026-10-28T19:44:48.006Z",
+      "finished_at": "2026-10-28T19:44:48.006Z",
+      "run_id": "4b32641b-fd83-5086-84b0-77477868121b",
+      "attempt": 1,
+      "checkpoint_note": "Prior local verification retained. Controller-supplied CI observation reports gateway lint success on 11e9513444502ab3f03bd2c1b28ef123d7d1388d."
+    },
+    {
+      "id": "REVIEW-onboarding-t1",
+      "kind": "test",
+      "criterion": "required-checks",
+      "title": "Make optional-connector assertions wait for independent Financials readback",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/pages/products/ProductOnboarding.test.tsx"
+      ],
+      "note": "Mechanical test repair: controlled delayed read reproduced 4 failures before correction. Awaiting the form preserves retry and editing assertions. Verification: 26 onboarding tests pass; broader Product run passes 208 tests across 22 files; changed-file ESLint, frontend TypeScript check, and whitespace checks pass. Local and uncommitted; fresh controller CI remains pending.",
+      "planStep": {
+        "id": "frontend-ci-repair",
+        "title": "Verify optional connectors without racing Financials loading"
+      },
+      "started_at": "2026-10-28T19:59:01.580Z",
+      "finished_at": "2026-10-28T19:59:01.580Z",
+      "run_id": "4b32641b-fd83-5086-84b0-77477868121b",
+      "attempt": 1,
+      "checkpoint_note": "Mechanical test repair: controlled delayed read reproduced 4 failures before correction. Awaiting the form preserves retry and editing assertions. Verification: 26 onboarding tests pass; broader Product run passes 208 tests across 22 files; changed-file ESLint, frontend TypeScript check, and whitespace checks pass. Local and uncommitted; fresh controller CI remains pending."
+    }
+  ]
+}

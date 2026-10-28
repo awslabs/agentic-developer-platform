@@ -446,11 +446,18 @@ describe('Optional connector discovery', () => {
   ])('withholds retry on off, missing or failed feature discovery while retaining Profile editing: %j', async (flags) => {
     vi.mocked(useFeaturesQuery).mockReturnValue(flags as ReturnType<typeof useFeaturesQuery>);
     vi.mocked(getOnboarding).mockResolvedValue(connector);
+    let resolveChanges!: (value: Awaited<ReturnType<typeof listProductChanges>>) => void;
+    const changesRead = new Promise<Awaited<ReturnType<typeof listProductChanges>>>((resolve) => {
+      resolveChanges = resolve;
+    });
+    vi.mocked(listProductChanges).mockReturnValue(changesRead);
     sessionStorage.setItem('product-onboarding:org-1:actor-1:product-1:project-1', saved.id);
     render(<ProductOnboarding {...props} />);
     expect(await screen.findByText(/Discovery connector-page: partial · failed · Incomplete/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Retry discovery connector-page/ })).not.toBeInTheDocument();
-    expect(screen.getByRole('form', { name: 'Financials' })).toBeInTheDocument();
+    expect(screen.queryByRole('form', { name: 'Financials' })).not.toBeInTheDocument();
+    resolveChanges({ items: [{ event_id: 'change-1', revision: 1 }] });
+    expect(await screen.findByRole('form', { name: 'Financials' })).toBeInTheDocument();
     expect(retryOnboardingDiscovery).not.toHaveBeenCalled();
   });
 
@@ -463,6 +470,6 @@ describe('Optional connector discovery', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Retry discovery connector-page' }));
     await waitFor(() => expect(retryOnboardingDiscovery).toHaveBeenCalledWith(
       'product-1', 'project-1', saved.id, 1, ['binding-1'], 'devlake', 'connector-page', 'browser_receipt_12345'));
-    expect(screen.getByRole('form', { name: 'Financials' })).toBeInTheDocument();
+    expect(await screen.findByRole('form', { name: 'Financials' })).toBeInTheDocument();
   });
 });
