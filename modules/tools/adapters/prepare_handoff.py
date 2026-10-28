@@ -50,6 +50,20 @@ def private_write(path, value):
         stream.write(encoded(value))
 
 
+def restored_release(snapshot):
+    """Read the consistent, disabled release retained by a completed rollback."""
+    from adp_tools.adapter_contracts import AdapterRelease
+
+    maps = list(snapshot["maps"].values())
+    require(bool(maps))
+    if all("ADP_TOOL_ADAPTER_RELEASE" not in values for values in maps):
+        return None
+    require(all(values.get("ADP_TOOL_ADAPTER_LEGACY_ENABLED") == "false" for values in maps))
+    releases = [AdapterRelease.model_validate_json(values.get("ADP_TOOL_ADAPTER_RELEASE", "null")) for values in maps]
+    require(all(value == releases[0] and value.group == "tool-connectors" for value in releases))
+    return releases[0].model_dump(mode="json")
+
+
 def configuration(value, environment):
     require(
         type(value) is dict
@@ -332,10 +346,12 @@ class Preparer:
             == policy
         )
 
-    def ensure_stage(self, name, document):
+    def ensure_stage(self, name, document, *, retained_deployment=None):
         marker = "adp-adapter-preparation-" + hashlib.sha256(encoded(document)).hexdigest()
-        deployments, token = [], None
+        deployments, token = ([retained_deployment] if retained_deployment else []), None
         for _ in range(10):
+            if retained_deployment:
+                break
             page = self.api.get_deployments(
                 restApiId=self.config["api_id"], limit=500, **({"position": token} if token else {})
             )
@@ -485,6 +501,13 @@ class Preparer:
             self.journal["runtime_before"] = snapshot(backend)
             self.save()
         selectors["runtime_before"] = self.journal["runtime_before"]
+        # A completed rollback keeps its generations in the runtime maps. Use
+        # that exact legacy baseline for the next image, rather than pretending
+        # this is the first activation. An active adapter must first be restored
+        # through the protected rollback path before replacing its container.
+        previous_release = restored_release(selectors["runtime_before"])
+        for field in ("group_generation", "backend_generation"):
+            require(self.config["release"][field] == (previous_release[field] if previous_release else 0) + 1)
         self.network(inputs)
         self.permissions(inputs)
         targets = self.ensure_targets(inputs)
@@ -500,7 +523,11 @@ class Preparer:
                 method["x-amazon-apigateway-integration"]["uri"] = f"http://{selectors['legacy_host']}{path}"
                 baseline["paths"][path] = {"post": method}
         require("/internal/v1/tools/atlassian/mcp" not in baseline["paths"])
-        before_id = self.ensure_stage(selectors["baseline_stage"], baseline)
+        before_id = self.ensure_stage(
+            selectors["baseline_stage"],
+            baseline,
+            retained_deployment=inputs["original_stage"]["deploymentId"] if previous_release else None,
+        )
         candidate = copy.deepcopy(baseline)
         for name in sorted(CONNECTORS):
             path = f"/internal/v1/tools/{name}/mcp"
@@ -518,7 +545,7 @@ class Preparer:
             }
             for name, identifier in targets.items()
         }
-        before = {"status": "legacy", "release": None, "deployment_id": before_id, "routes": routes}
+        before = {"status": "legacy", "release": previous_release, "deployment_id": before_id, "routes": routes}
         after = {
             "status": "active",
             "release": self.config["release"],

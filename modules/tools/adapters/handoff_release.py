@@ -291,7 +291,7 @@ class Backend:
         require(set(saved["maps"]) == {value["namespace"] for value in self.selectors["workloads"].values()})
         require(set(saved["workloads"]) == set(self.selectors["workloads"]))
         previous = plan["before"]["release"]
-        if previous is not None:
+        if previous is not None and plan["before"]["status"] == "active":
             require(
                 all(previous[field] == plan["after"]["release"][field] for field in ("source_revision", "image_digest"))
             )

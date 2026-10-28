@@ -160,6 +160,22 @@ async def transition(db, body, *, now=None, configured_release=None):
         }
     else:
         saved = row.transition if row is not None else None
+        if body.action == "rollback" and saved is not None and saved.get("owner") != owner:
+            # The route deployment can finish before its workflow fails while
+            # publishing evidence. A newly authorized rollback job may recover
+            # that completed activation, never an in-flight or different plan.
+            # The endpoint has already verified the current exclusive job lease.
+            previous_owner = saved.get("owner", {})
+            require(
+                saved.get("phase") == "active"
+                and saved.get("plan_sha256") == digest
+                and row.status == "active"
+                and row.release == plan["after"]["release"]
+                and saved.get("verified_routes") == plan["after"]["routes"]
+                and saved.get("verified_deployment_id") == plan["after"]["deployment_id"]
+                and all(previous_owner.get(key) == owner[key] for key in owner if key != "correlation")
+            )
+            saved = {**saved, "owner": owner, "recovered_from_owner": previous_owner}
         require(saved is not None and saved.get("owner") == owner and saved.get("plan_sha256") == digest)
         if body.action == "rollback":
             require(saved["phase"] in {"fenced", "active", "rollback", "restored"})

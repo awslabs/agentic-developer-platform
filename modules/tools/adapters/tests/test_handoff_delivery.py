@@ -132,6 +132,24 @@ def test_completed_transition_binds_all_documents_without_certifying_live_accept
     assert output["deployment-context.json"]["inputs"]["adp_contract_digest"] == inputs["adp_contract_digest"]
 
 
+def test_delivery_keeps_prior_image_identity_after_restored_legacy_replacement(reporter, fixture):
+    result, env, inputs = fixture
+    plan = result["config"]["plan"]
+    plan["before"]["release"] = {
+        **plan["after"]["release"],
+        "source_revision": "d" * 40,
+        "image_digest": "sha256:" + "9" * 64,
+        "group_generation": 2,
+        "backend_generation": 2,
+    }
+    plan["after"]["release"].update(group_generation=3, backend_generation=3)
+    result["observed"] = copy.deepcopy(plan["after"])
+    result["state"]["release"] = copy.deepcopy(plan["after"]["release"])
+    result["state"]["transition"].update(plan=copy.deepcopy(plan), plan_sha256=reporter.fingerprint(plan))
+    output = reporter.documents(result, env, inputs, now=200)
+    assert output["delivery.json"]["actual_revision"] == env["ADP_SOURCE_REVISION"]
+
+
 @pytest.mark.parametrize(
     "path,value",
     [
@@ -233,7 +251,7 @@ def entrypoint(reporter, fixture, tmp_path):
     git("commit", "--allow-empty", "-m", "unrelated main change")
     definition = git("rev-parse", "HEAD")
     git("update-ref", "refs/remotes/origin/main", definition)
-    git("checkout", "--detach", source)
+    git("checkout", "--detach", definition)
     env.update(
         ADP_SOURCE_REVISION=source,
         ADP_DEFINITION_REVISION=definition,
@@ -290,7 +308,7 @@ def test_actual_entrypoint_refuses_before_publishing(entrypoint, failure):
     elif failure == "public":
         private.chmod(0o644)
     elif failure == "checkout":
-        git("checkout", "--detach", env["GITHUB_SHA"])
+        git("checkout", "--detach", env["ADP_SOURCE_REVISION"])
     elif failure == "definition":
         inputs["adp_definition_revision"] = "f" * 40
     else:
