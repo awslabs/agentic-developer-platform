@@ -479,58 +479,84 @@ class BootstrapGrantBackend:
         self.clients.verify()
 
     def verify_worker_permissions(self):
+        from concurrent.futures import ThreadPoolExecutor
+
         self.verify_worker_binding()
         r, access = self.release, self.clients.installer_access
-        verify_install_permissions(
-            access, r.namespace, r.service_account, r.controller, r.crds
-        )
-        if getattr(access, "controller_mode", None) == "management":
-            for verb, name in (("create", None), ("patch", r.controller)):
-                if (
-                    access.bootstrap_permission(
-                        verb=verb,
-                        resource="deployments.apps",
-                        namespace=r.namespace,
-                        name=name,
-                    )
-                    is not False
-                ):
-                    raise BootstrapRefused(
-                        "management bootstrap installer can write workspace deployments"
-                    )
-        for actor in ("installer", "supervisor"):
-            access = getattr(self.clients, actor + "_access")
-            for verb, resource, namespace, name in (
-                ("patch", "namespaces", None, r.namespace),
-                ("create", "namespaces", None, None),
-                ("get", "secrets", r.namespace, None),
-                ("create", "pods/exec", r.namespace, None),
-                ("impersonate", "users", None, None),
-                (
-                    "bind",
-                    "clusterroles.rbac.authorization.k8s.io",
-                    None,
-                    "cluster-admin",
-                ),
-                (
-                    "escalate",
-                    "clusterroles.rbac.authorization.k8s.io",
-                    None,
-                    "cluster-admin",
-                ),
-            ):
-                if (
-                    access.bootstrap_permission(
-                        verb=verb, resource=resource, namespace=namespace, name=name
-                    )
-                    is not False
-                ):
-                    raise BootstrapRefused(
-                        "bootstrap actor has forbidden or unanswered permissions"
-                    )
-        self.verify_supervisor_permissions()
 
-    def verify_supervisor_permissions(self):
+        def require_denied(access, verb, resource, namespace, name, message):
+            if (
+                access.bootstrap_permission(
+                    verb=verb, resource=resource, namespace=namespace, name=name
+                )
+                is not False
+            ):
+                raise BootstrapRefused(message)
+
+        # Only independent permission reads overlap. Each keeps its transport's
+        # fresh authority checks and token lock; journal/identity checks stay on
+        # the owning thread. Exiting the pool joins every read even on failure.
+        with ThreadPoolExecutor(max_workers=4) as executor:
+            reads = []
+
+            def submit(check, *args):
+                reads.append(executor.submit(check, *args))
+
+            verify_install_permissions(
+                access,
+                r.namespace,
+                r.service_account,
+                r.controller,
+                r.crds,
+                submit=submit,
+            )
+            if getattr(access, "controller_mode", None) == "management":
+                for verb, name in (("create", None), ("patch", r.controller)):
+                    submit(
+                        require_denied,
+                        access,
+                        verb,
+                        "deployments.apps",
+                        r.namespace,
+                        name,
+                        "management bootstrap installer can write workspace deployments",
+                    )
+            for actor in ("installer", "supervisor"):
+                access = getattr(self.clients, actor + "_access")
+                for verb, resource, namespace, name in (
+                    ("patch", "namespaces", None, r.namespace),
+                    ("create", "namespaces", None, None),
+                    ("get", "secrets", r.namespace, None),
+                    ("create", "pods/exec", r.namespace, None),
+                    ("impersonate", "users", None, None),
+                    (
+                        "bind",
+                        "clusterroles.rbac.authorization.k8s.io",
+                        None,
+                        "cluster-admin",
+                    ),
+                    (
+                        "escalate",
+                        "clusterroles.rbac.authorization.k8s.io",
+                        None,
+                        "cluster-admin",
+                    ),
+                ):
+                    submit(
+                        require_denied,
+                        access,
+                        verb,
+                        resource,
+                        namespace,
+                        name,
+                        "bootstrap actor has forbidden or unanswered permissions",
+                    )
+            self.verify_supervisor_permissions(submit=submit)
+            for read in reads:
+                read.result()
+        self.clients.verify()
+
+    def verify_supervisor_permissions(self, *, submit=None):
         access = self.clients.supervisor_access
         policies = _pages(
             self.clients.eks,
@@ -543,6 +569,21 @@ class BootstrapGrantBackend:
             raise BootstrapRefused(
                 "workspace supervisor has unplanned EKS policy authority"
             )
+
+        def require(verb, resource, namespace, expected, message):
+            if (
+                access.bootstrap_permission(
+                    verb=verb, resource=resource, namespace=namespace
+                )
+                is not expected
+            ):
+                raise BootstrapRefused(message)
+
+        if submit is None:
+
+            def submit(check, *args):
+                check(*args)
+
         for verb, resource, namespace in (
             ("list", "clusterrolebindings.rbac.authorization.k8s.io", None),
             ("list", "clusterroles.rbac.authorization.k8s.io", None),
@@ -551,30 +592,28 @@ class BootstrapGrantBackend:
             ("list", "serviceaccounts", self.release.namespace),
             ("patch", "nodes", None),
         ):
-            if (
-                access.bootstrap_permission(
-                    verb=verb, resource=resource, namespace=namespace
-                )
-                is not True
-            ):
-                raise BootstrapRefused(
-                    "workspace supervisor permissions were not verified"
-                )
+            submit(
+                require,
+                verb,
+                resource,
+                namespace,
+                True,
+                "workspace supervisor permissions were not verified",
+            )
         for verb, resource in (
             ("create", "pods"),
             ("create", "roles.rbac.authorization.k8s.io"),
             ("get", "secrets"),
             ("patch", "deployments.apps"),
         ):
-            if (
-                access.bootstrap_permission(
-                    verb=verb, resource=resource, namespace=self.release.namespace
-                )
-                is not False
-            ):
-                raise BootstrapRefused(
-                    "workspace supervisor retains installation authority"
-                )
+            submit(
+                require,
+                verb,
+                resource,
+                self.release.namespace,
+                False,
+                "workspace supervisor retains installation authority",
+            )
 
     def verify_revoked(self, plan, progress):
         self.clients.verify(recovery=True)
