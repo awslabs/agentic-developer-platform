@@ -1,13 +1,64 @@
 """Native paid workers select only admitted, supported lifecycle phases."""
 
 import asyncio
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
 from harness_jobs.identity import OperationRefused
 from superplane_executor import task_worker
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("runtime_seconds", [3600, 10800])
+async def test_worker_renews_after_original_hour_only_with_extended_deadline(
+    monkeypatch, tmp_path, runtime_seconds
+):
+    started = datetime.now(UTC)
+    elapsed = 0
+
+    class Clock:
+        @staticmethod
+        def now(zone):
+            return started + timedelta(seconds=elapsed)
+
+    class Stop:
+        def is_set(self):
+            return False
+
+        async def wait(self):
+            nonlocal elapsed
+            elapsed = 3700 if elapsed == 0 else 10801
+
+    async def wait_for(awaitable, *, timeout):
+        await awaitable
+
+    calls = []
+
+    async def post(path, body):
+        calls.append((path, elapsed))
+        return {"credential": "renewed-after-original-hour"}
+
+    monkeypatch.setattr(task_worker, "datetime", Clock)
+    monkeypatch.setattr(
+        task_worker,
+        "asyncio",
+        SimpleNamespace(
+            get_running_loop=lambda: SimpleNamespace(time=lambda: elapsed),
+            wait_for=wait_for,
+        ),
+    )
+    transport = SimpleNamespace(post=post, run_file=tmp_path / "credential")
+    with pytest.raises(OperationRefused, match="paid task approval expired"):
+        await task_worker.maintain(
+            transport, Stop(), started + timedelta(seconds=runtime_seconds)
+        )
+    renewals = [time for path, time in calls if path.endswith("/renew")]
+    assert renewals == ([3700] if runtime_seconds == 10800 else [])
+    if renewals:
+        assert transport.run_file.read_text() == "renewed-after-original-hour"
+    assert all(time < runtime_seconds for _, time in calls)
 
 
 @pytest.mark.asyncio

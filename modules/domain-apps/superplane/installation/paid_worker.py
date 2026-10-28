@@ -162,7 +162,11 @@ def validate(env, lock):
         ),
         "paid_worker scheduling must select explicit reviewed nodes",
     )
-    for key, maximum in (("max_replica_count", 4), ("active_deadline_seconds", 3600)):
+    deadline_ceiling = 10800 if lifecycle else 3600
+    for key, maximum in (
+        ("max_replica_count", 4),
+        ("active_deadline_seconds", deadline_ceiling),
+    ):
         require(
             type(config[key]) is int and 1 <= config[key] <= maximum,
             "paid_worker concurrency and deadline must be bounded",

@@ -214,6 +214,26 @@ def lifecycle_config(env):
     )
 
 
+def test_three_hour_worker_requires_lifecycle_mode_and_preserves_explicit_deadline(
+    native,
+):
+    env, lock = native
+    env["paid_worker"]["active_deadline_seconds"] = 10800
+    with pytest.raises(Refusal):
+        paid_worker.validate(env, lock)
+    lifecycle_config(env)
+    paid_worker.validate(env, lock)
+    docs = [{"metadata": {"labels": {LABEL: "owned"}}}]
+    paid_worker.project(env, lock, docs)
+    scaled = next(doc for doc in docs if doc.get("kind") == "ScaledJob")
+    assert scaled["spec"]["jobTargetRef"]["activeDeadlineSeconds"] == 10800
+    assert scaled["metadata"]["annotations"]["autoscaling.keda.sh/paused"] == "true"
+    for invalid in (10801, True, "10800"):
+        env["paid_worker"]["active_deadline_seconds"] = invalid
+        with pytest.raises(Refusal):
+            paid_worker.validate(env, lock)
+
+
 def test_lifecycle_projection_preserves_reviewed_mounts_and_separates_schemas(native):
     env, lock = native
     lifecycle_config(env)
