@@ -1,5 +1,6 @@
 """Public result readback; the host authorizes runs before constructing the store."""
 
+import re
 from datetime import UTC, timedelta
 from urllib.parse import quote
 
@@ -109,5 +110,30 @@ def create_results_router(backend_dependency):
             "Content-Security-Policy": "sandbox; default-src 'none'",
             "X-Content-Type-Options": "nosniff", "X-Adp-Content-Sha256": reference["sha256"],
         })
+
+    @router.get("/publications/{publication_id}", operation_id="getPublication")
+    async def get_publication(product_id: str, project_id: str, service_id: str, publication_id: str,
+                              response: Response, backend=Depends(backend_dependency)):
+        store = await scoped(backend, product_id, project_id, service_id)
+        publication, result = await store.publication(publication_id)
+        response.headers["ETag"] = f'"{publication.revision}"'
+        response.headers["Cache-Control"] = "no-store"
+        return result
+
+    @router.post("/publications/{publication_id}/retry", operation_id="retryPublication", status_code=202)
+    async def retry_publication(product_id: str, project_id: str, service_id: str, publication_id: str,
+                                body: dict, response: Response,
+                                idempotency_key: str | None = Header(None, alias="Idempotency-Key"),
+                                backend=Depends(backend_dependency)):
+        if not idempotency_key:
+            raise HTTPException(428, detail={"code": "precondition_required"})
+        if (re.fullmatch(r"[A-Za-z0-9_-]{16,128}", idempotency_key) is None
+                or set(body) != {"reason"} or not isinstance(body["reason"], str)
+                or not 1 <= len(body["reason"].strip()) <= 1000):
+            raise HTTPException(422, detail={"code": "validation_error"})
+        store = await scoped(backend, product_id, project_id, service_id)
+        result = await store.retry_publication(publication_id, body, idempotency_key)
+        response.headers["Cache-Control"] = "no-store"
+        return result
 
     return router

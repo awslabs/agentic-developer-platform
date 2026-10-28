@@ -99,9 +99,8 @@ async def verify():
                         arguments.update(input={"configuration_revision": 1, "action": "enable"},
                                          idempotency_key="prevention-example-key", if_match="opaque-etag")
                     response = await client.post("/v1/l5/mcp/tools/call", json={"tool": tool, "arguments": arguments})
-                    assert response.status_code == (503 if service_id == "security" else 404), response.text
-                    assert response.json()["detail"] == (
-                        "L5 tool operation unavailable" if service_id == "security" else {"code": "not_found"})
+                    assert response.status_code == 503, response.text
+                    assert response.json()["detail"] == "L5 tool operation unavailable"
         backend.assert_not_called()
 
 asyncio.run(verify())

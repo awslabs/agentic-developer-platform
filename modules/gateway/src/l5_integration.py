@@ -1295,7 +1295,7 @@ async def call_l5_mcp_tool(
     db: AsyncSession = Depends(get_db),
 ):
     arguments = body.arguments
-    if arguments.get("service_id") != "security":
+    if arguments.get("service_id") not in {"security", "devops"}:
         raise HTTPException(404, detail={"code": "not_found"})
     if body.tool not in {tool["name"].replace(".", "___", 1) for tool in available_l5_catalogue()["tools"]}:
         raise HTTPException(503, "L5 tool operation unavailable")
@@ -1319,7 +1319,7 @@ async def call_l5_mcp_tool(
         if len(grants) != 1:
             raise HTTPException(404, detail={"code": "not_found"})
         delegation_id = grants[0]
-    selected_backend = backend("security", request=request, db=db, actor=actor, x_l5_delegation_id=delegation_id)
+    selected_backend = backend(arguments["service_id"], request=request, db=db, actor=actor, x_l5_delegation_id=delegation_id)
     return await dispatch_l5(body.tool, arguments, selected_backend)
 
 

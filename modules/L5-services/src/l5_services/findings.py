@@ -6,9 +6,12 @@ from hashlib import sha256
 from uuid import uuid4
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import select, update
+from sqlalchemy.exc import IntegrityError
 
 from l5_services.models.finding import Finding
+from l5_services.models.publication import Publication
+from l5_services.models.publication_retry import PublicationRetryReceipt
 from l5_services.models.result import ResultDetail
 
 
@@ -104,6 +107,72 @@ class ResultStore:
         self.runs = {run.run_id: run for run in runs}
         self.actor_id = actor_id
         self.clock = clock or (lambda: datetime.now(UTC))
+
+    async def publication(self, publication_id):
+        if not self.runs:
+            raise HTTPException(404, detail={"code": "not_found"})
+        tenant_id = next(iter(self.runs.values())).tenant_id
+        publication = await self.session.get(Publication, (tenant_id, publication_id))
+        if publication is None:
+            raise HTTPException(404, detail={"code": "not_found"})
+        await self.get(publication.result_id)
+        receipt = publication.receipt or {}
+        result = {"publication_id": publication.publication_id, "result_id": publication.result_id,
+                  "state": publication.state, "contribution_hash": publication.contribution_hash,
+                  "invalidation_watermark": publication.invalidation_watermark}
+        if publication.state == "published":
+            result["receipt_id"] = receipt["receipt_id"]
+            result["consumer_revision"] = receipt["consumer_revision"]
+        return publication, result
+
+    async def retry_publication(self, publication_id, request, idempotency_key):
+        publication, _ = await self.publication(publication_id)
+        if self.actor_id is None:
+            raise HTTPException(404, detail={"code": "not_found"})
+        run = next(iter(self.runs.values()))
+        receipt_key = (publication.tenant_id, run.product_id, run.project_id, run.service_id,
+                       self.actor_id, idempotency_key)
+        request_hash = sha256(json.dumps({"publication_id": publication_id, "body": request},
+                                         sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()).hexdigest()
+        original = await self.session.get(PublicationRetryReceipt, receipt_key)
+        if original is not None:
+            if original.request_hash != request_hash:
+                raise HTTPException(409, detail={"code": "idempotency_conflict"})
+            return original.response
+        if publication.state not in {"retry_wait", "pending", "published"}:
+            raise HTTPException(409, detail={"code": "publication_not_retryable"})
+        if publication.state == "retry_wait":
+            changed = await self.session.execute(update(Publication).where(
+                Publication.tenant_id == publication.tenant_id,
+                Publication.publication_id == publication_id,
+                Publication.state == "retry_wait",
+                Publication.revision == publication.revision,
+            ).values(state="pending", next_due_at=self.clock(), revision=Publication.revision + 1),
+                execution_options={"synchronize_session": False})
+            if changed.rowcount != 1:
+                await self.session.rollback()
+                publication, _ = await self.publication(publication_id)
+                if publication.state not in {"pending", "published"}:
+                    raise HTTPException(409, detail={"code": "publication_not_retryable"})
+            await self.session.refresh(publication)
+        result = (await self.publication(publication_id))[1]
+        self.session.add(PublicationRetryReceipt(
+            tenant_id=receipt_key[0], product_id=receipt_key[1], project_id=receipt_key[2],
+            service_id=receipt_key[3], actor_id=receipt_key[4], idempotency_key=idempotency_key,
+            publication_id=publication_id, request_hash=request_hash, response=result,
+        ))
+        try:
+            await self.session.commit()
+        except IntegrityError:
+            await self.session.rollback()
+            await self.publication(publication_id)
+            original = await self.session.get(PublicationRetryReceipt, receipt_key)
+            if original is None:
+                raise
+            if original.request_hash != request_hash:
+                raise HTTPException(409, detail={"code": "idempotency_conflict"}) from None
+            return original.response
+        return result
 
     async def list(self, cursor=None):
         if not self.runs:

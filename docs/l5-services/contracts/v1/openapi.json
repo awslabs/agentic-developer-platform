@@ -2405,7 +2405,7 @@
     "/v1/products/{product_id}/projects/{project_id}/services/{service_id}/binding-operations": {
       "post": {
         "operationId": "startBindingOperation",
-        "summary": "Create / link / verify / update / suspend / resume / unlink / owned cleanup",
+        "summary": "Create / link / verify / update / suspend / resume / unlink / owned cleanup; may provision billable resources",
         "parameters": [
           {
             "name": "product_id",
@@ -2929,7 +2929,7 @@
     "/v1/products/{product_id}/projects/{project_id}/services/{service_id}/runs": {
       "post": {
         "operationId": "submitRun",
-        "summary": "Run selected revision",
+        "summary": "Submit selected revision; may incur paid provider work. Reuse the idempotency key to recover the original run",
         "parameters": [
           {
             "name": "product_id",
@@ -3791,7 +3791,7 @@
     "/v1/products/{product_id}/projects/{project_id}/services/{service_id}/runs/{run_id}/retry": {
       "post": {
         "operationId": "retryRun",
-        "summary": "New retry only after no-effect proof",
+        "summary": "Security-only retry after definitive no-effect proof; DevOps run retry is unavailable",
         "parameters": [
           {
             "name": "product_id",
@@ -5376,7 +5376,7 @@
     "/v1/products/{product_id}/projects/{project_id}/services/{service_id}/artifacts/{artifact_id}": {
       "get": {
         "operationId": "getArtifactAccess",
-        "summary": "Authorized artifact download",
+        "summary": "Authorized artifact download path and expiry; no bearer session URL",
         "parameters": [
           {
             "name": "product_id",
@@ -5537,7 +5537,7 @@
     "/v1/products/{product_id}/projects/{project_id}/services/{service_id}/artifacts/{artifact_id}/content": {
       "get": {
         "operationId": "downloadArtifact",
-        "summary": "Download with current authorization",
+        "summary": "Return an authorized artifact reference; download bytes through the scoped HTTP path",
         "parameters": [
           {
             "name": "product_id",

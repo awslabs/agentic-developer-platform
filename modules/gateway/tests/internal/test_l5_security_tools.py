@@ -747,7 +747,7 @@ async def test_tool_unsupported_version_is_not_advertised_or_dispatched(monkeypa
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
             for contract_root, unavailable in (
                 (tmp_path, "l5___get_configuration"),
-                (CONTRACT.parents[4] / "docs/l5-services", "l5___get_publication"),
+                (CONTRACT.parents[4] / "docs/l5-services", "l5___get_devops_prevention"),
             ):
                 active_contract["root"] = contract_root
                 tools_l5.l5_tool_catalogue.cache_clear()
@@ -761,7 +761,7 @@ async def test_tool_unsupported_version_is_not_advertised_or_dispatched(monkeypa
                     "/v1/l5/mcp/tools/call",
                     json={
                         "tool": unavailable,
-                        "arguments": {**arguments, **({"publication_id": "opaque"} if unavailable == "l5___get_publication" else {})},
+                        "arguments": {**arguments, **({"binding_id": "opaque"} if unavailable == "l5___get_devops_prevention" else {})},
                     },
                 )
                 assert response.status_code == 503

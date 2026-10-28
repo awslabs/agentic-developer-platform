@@ -76,7 +76,7 @@ def test_join_retains_project_attribution_and_unattributed_history(pg_url, previ
         assert refused.returncode != 0
         assert "The L5 release retains work history and cannot safely be reversed" in refused.stderr
         with engine.connect() as connection:
-            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "154_l5_finops_ownership"
+            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "155_l5_publication_retry"
             assert dict(connection.execute(select(UsageLog)).mappings().one()) == usage_after
             if attributed:
                 assert dict(connection.execute(select(ProjectRun)).mappings().one()) == run_before

@@ -182,7 +182,7 @@ async def dispatch_l5(tool: str, arguments: dict, backend) -> dict:
             "error": {
                 "code": code,
                 "message": "Resource not found" if response.status_code == 404 else "Request failed",
-                "retryable": detail.get("retryable") is True,
+                "retryable": response.status_code not in {403, 404, 410, 412} and detail.get("retryable") is True,
                 "request_id": str(uuid4()),
             },
         }

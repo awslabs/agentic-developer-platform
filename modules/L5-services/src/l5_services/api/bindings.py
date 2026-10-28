@@ -704,7 +704,7 @@ def create_bindings_router(backend_dependency):
                             idempotency_key: str | None = Header(None, alias="Idempotency-Key"),
                             if_match: str | None = Header(None, alias="If-Match"),
                             backend=Depends(backend_dependency)):
-        if service_id not in {"security", "finops"}:
+        if service_id not in {"security", "devops", "finops"}:
             raise HTTPException(404, detail={"code": "not_found"})
         if not idempotency_key or re.fullmatch(r"[A-Za-z0-9_-]{16,128}", idempotency_key) is None:
             raise HTTPException(428 if not idempotency_key else 422, detail={"code": "precondition_required" if not idempotency_key else "validation_error"})
@@ -724,7 +724,7 @@ def create_bindings_router(backend_dependency):
     @router.get("/binding-operations/{operation_id}", operation_id="getBindingOperation")
     async def get_operation(product_id: str, project_id: str, service_id: str, operation_id: str,
                             backend=Depends(backend_dependency)):
-        if service_id not in {"security", "finops"}:
+        if service_id not in {"security", "devops", "finops"}:
             raise HTTPException(404, detail={"code": "not_found"})
         return view_operation(await backend.get_binding_operation(product_id, project_id, service_id, operation_id))
 
@@ -733,7 +733,7 @@ def create_bindings_router(backend_dependency):
                                 body: dict, response: Response,
                                 idempotency_key: str | None = Header(None, alias="Idempotency-Key"),
                                 backend=Depends(backend_dependency)):
-        if service_id not in {"security", "finops"}:
+        if service_id not in {"security", "devops", "finops"}:
             raise HTTPException(404, detail={"code": "not_found"})
         if not idempotency_key or re.fullmatch(r"[A-Za-z0-9_-]{16,128}", idempotency_key) is None:
             raise HTTPException(428 if not idempotency_key else 422,
@@ -749,7 +749,7 @@ def create_bindings_router(backend_dependency):
     @router.get("/bindings", operation_id="listBindings")
     async def list_bindings(product_id: str, project_id: str, service_id: str, response: Response,
                             backend=Depends(backend_dependency)):
-        if service_id not in {"security", "finops"}:
+        if service_id not in {"security", "devops", "finops"}:
             raise HTTPException(404, detail={"code": "not_found"})
         bindings = await backend.list_bindings(product_id, project_id, service_id)
         response.headers["ETag"] = f'"{_digest([(item.binding_id, item.revision) for item in bindings])}"'
@@ -759,7 +759,7 @@ def create_bindings_router(backend_dependency):
     @router.get("/bindings/{binding_id}", operation_id="getBinding")
     async def get_binding(product_id: str, project_id: str, service_id: str, binding_id: str, response: Response,
                           backend=Depends(backend_dependency)):
-        if service_id not in {"security", "finops"}:
+        if service_id not in {"security", "devops", "finops"}:
             raise HTTPException(404, detail={"code": "not_found"})
         binding = await backend.get_binding(product_id, project_id, service_id, binding_id)
         response.headers["ETag"] = f'"{binding.revision}"'

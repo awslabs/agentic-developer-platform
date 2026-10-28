@@ -1299,6 +1299,35 @@ async def test_finops_scoped_intents_stop_before_unqualified_native_setup(uncert
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("service_id", ("security", "devops", "finops"))
+@pytest.mark.parametrize(("method", "suffix", "body", "backend_method", "arguments"), [
+    ("POST", "/binding-operations", {"action": "create", "configuration_revision": 1}, "start_binding",
+     ({"action": "create", "configuration_revision": 1}, "binding_scope_key_0001", "opaque-etag")),
+    ("GET", "/binding-operations/operation-one", None, "get_binding_operation", ("operation-one",)),
+    ("POST", "/binding-operations/operation-one/reconcile", {"reason": "recover"}, "reconcile_binding",
+     ("operation-one", "recover", "binding_scope_key_0001")),
+    ("GET", "/bindings", None, "list_bindings", ()),
+    ("GET", "/bindings/binding-one", None, "get_binding", ("binding-one",)),
+])
+async def test_binding_routes_preserve_supported_service_scope(service_id, method, suffix, body, backend_method, arguments):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    operation = AsyncMock(side_effect=HTTPException(403, detail={"code": "forbidden"}))
+    backend = SimpleNamespace(**{backend_method: operation})
+    app = FastAPI()
+    app.include_router(create_router(lambda: backend))
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.request(
+            method, f"/v1/products/product-one/projects/project-one/services/{service_id}{suffix}",
+            json=body, headers={"Idempotency-Key": "binding_scope_key_0001", "If-Match": "opaque-etag"},
+        )
+    assert response.status_code == 403
+    assert response.json() == {"detail": {"code": "forbidden"}}
+    operation.assert_awaited_once_with("product-one", "project-one", service_id, *arguments)
+
+
+@pytest.mark.asyncio
 async def test_finops_binding_route_exposes_intent_without_security_controls():
     from types import SimpleNamespace
 

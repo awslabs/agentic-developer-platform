@@ -12712,7 +12712,7 @@
   },
   {
     "name": "l5___start_binding_operation",
-    "description": "Create / link / verify / update / suspend / resume / unlink / owned cleanup",
+    "description": "Create / link / verify / update / suspend / resume / unlink / owned cleanup; may provision billable resources",
     "inputSchema": {
       "type": "object",
       "additionalProperties": false,
@@ -13590,7 +13590,7 @@
   },
   {
     "name": "l5___submit_run",
-    "description": "Run selected revision",
+    "description": "Submit selected revision; may incur paid provider work. Reuse the idempotency key to recover the original run",
     "inputSchema": {
       "type": "object",
       "additionalProperties": false,
@@ -23658,7 +23658,7 @@
   },
   {
     "name": "l5___retry_run",
-    "description": "New retry only after no-effect proof",
+    "description": "Security-only retry after definitive no-effect proof; DevOps run retry is unavailable",
     "inputSchema": {
       "type": "object",
       "additionalProperties": false,
@@ -29356,7 +29356,7 @@
   },
   {
     "name": "l5___get_artifact_access",
-    "description": "Authorized artifact download",
+    "description": "Authorized artifact download path and expiry; no bearer session URL",
     "inputSchema": {
       "type": "object",
       "additionalProperties": false,
@@ -29503,7 +29503,7 @@
   },
   {
     "name": "l5___download_artifact",
-    "description": "Download with current authorization",
+    "description": "Return an authorized artifact reference; download bytes through the scoped HTTP path",
     "inputSchema": {
       "type": "object",
       "additionalProperties": false,

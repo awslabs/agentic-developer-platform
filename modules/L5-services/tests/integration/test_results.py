@@ -18,16 +18,24 @@ from l5_services.models import AssessmentResult, Configuration, ConfigurationVer
 from l5_services.models.base import Base
 from l5_services.run_access import RunStore
 from l5_services.work_store import claim_work, finish_work
+from tests.migrations.conftest_postgres import to_async_url, upgrade
+from tests.migrations.l5_schema import upgrade_l5_gateway_schema
 
 
 NOW = datetime(2026, 1, 1, tzinfo=UTC)
 
 
 @pytest.fixture
-async def results_scenario(tmp_path):
-    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'results.db'}")
-    async with engine.begin() as connection:
-        await connection.run_sync(Base.metadata.create_all)
+async def results_scenario(tmp_path, request):
+    schema_source = getattr(request, "param", "orm")
+    if schema_source == "gateway_postgres":
+        database_url = request.getfixturevalue("pg_url")
+        upgrade(database_url)
+        engine = create_async_engine(to_async_url(database_url))
+    else:
+        engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'results.db'}")
+        async with engine.begin() as connection:
+            await connection.run_sync(upgrade_l5_gateway_schema if schema_source == "gateway_sqlite" else Base.metadata.create_all)
     sessions = async_sessionmaker(engine, expire_on_commit=False)
     source = {"tenant_id": "tenant-one", "project_id": "project-one", "source_connection_id": "connector-one",
               "record_type": "repository", "record_id": "repository-one", "record_revision": "rev-one"}
