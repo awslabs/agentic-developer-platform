@@ -896,7 +896,13 @@ def test_restarted_adapter_apply_reconciles_existing_runtime_without_duplicate_m
 
     def existing_run(args, **kwargs):
         if args[0] == "kubectl" and "--ignore-not-found" in args and "deployment/tool-adapters" in args:
-            return json.dumps({"kind": "Other" if state == "invalid" else "Deployment"})
+            if state == "invalid":
+                return json.dumps({"kind": "Other"})
+            # A real restarted runtime, already free of the stale handoff
+            # variable, so reconciliation neither patches nor duplicates.
+            live = handoff_owned_deployment()
+            live["spec"]["template"]["spec"]["containers"][0]["env"].pop(1)
+            return json.dumps(live)
         return original_run(args, **kwargs)
 
     monkeypatch.setattr(backend.deployment, "run", existing_run)

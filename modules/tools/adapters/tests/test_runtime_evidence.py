@@ -177,6 +177,38 @@ def test_readback_binds_running_image_config_owners_and_routes(cluster):
     assert "10.0.1.1" not in json.dumps(evidence)
 
 
+LEGACY_ENTRY = {"name": "ADP_TOOL_ADAPTER_LEGACY_ENABLED", "value": "true"}
+
+
+def live_container_specs(cluster):
+    """Every live pod spec that a server-side apply leftover would appear in."""
+    return [
+        cluster.resources["Deployment"]["spec"]["template"]["spec"],
+        cluster.replica["spec"]["template"]["spec"],
+        *(pod["spec"] for pod in cluster.pods),
+    ]
+
+
+def test_stale_handoff_variable_alone_is_a_real_deployment_mismatch(cluster):
+    """Drive the unmocked verifier: the leftover env entry is the whole defect.
+
+    Server-side apply merges container env by `name` and keeps an entry owned by
+    another field manager, so a ready, correctly imaged runtime still fails. This
+    is the exact code observed in the tools-platform-deploy foundation stage, and
+    removing only that entry is what makes the strict comparison hold again.
+    """
+    specs = live_container_specs(cluster)
+    for spec in specs:
+        spec["containers"][0]["env"].append(dict(LEGACY_ENTRY))
+    with pytest.raises(observer.ObservationError, match="adapter_deployment_mismatch"):
+        observe(cluster)
+    for spec in specs:
+        spec["containers"][0]["env"] = [item for item in spec["containers"][0]["env"] if item != LEGACY_ENTRY]
+    evidence = observe(cluster)
+    assert evidence["ready_replicas"] == evidence["routed_replicas"] == 2
+    assert evidence["release"]["image_digest"] == "sha256:" + "b" * 64
+
+
 @pytest.mark.parametrize("cluster", ["foundation", "observation"], indirect=True)
 @pytest.mark.parametrize("fault", [None, "mode", "execution", "status", "extra"])
 def test_readiness_matches_configured_mode_and_actual_server(cluster, fault):
