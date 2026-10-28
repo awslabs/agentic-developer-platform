@@ -362,3 +362,23 @@ def test_both_lambda_archives_receive_identical_package_content(tmp_path):
 def _ensure_build_dirs(tmp_path):
     for sub in ("a", "b"):
         (tmp_path / sub).mkdir(exist_ok=True)
+
+
+def test_archive_is_identical_across_checkout_timestamps_and_modes(tmp_path):
+    import os
+    import shutil
+
+    spec = importlib.util.spec_from_file_location("stable_archive_builder", GATEWAY / "scripts/build-budget-lambda-archives.py")
+    builder = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(builder)
+    module = tmp_path / "module"
+    for directory in ("lambda", "pricing_policy"):
+        shutil.copytree(GATEWAY / directory, module / directory)
+    builder.build(module, tmp_path / "before")
+    for path in module.rglob("*"):
+        if path.is_file():
+            os.utime(path, (1700000000, 1700000000))
+            path.chmod(0o600)
+    builder.build(module, tmp_path / "after")
+    for name in LAMBDA_NAMES:
+        assert (tmp_path / "before" / f"{name}.zip").read_bytes() == (tmp_path / "after" / f"{name}.zip").read_bytes()

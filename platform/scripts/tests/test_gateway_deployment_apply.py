@@ -46,7 +46,7 @@ def rendered(tmp_path_factory):
     aws.write_text('#!/bin/sh\necho "ParameterNotFound" >&2\nexit 255\n')
     aws.chmod(0o755)
     result = subprocess.run(
-        ["bash", "-c", "set -euo pipefail\naws() { return 1; }\n" + block],
+        ["bash", "-c", "set -euo pipefail\naws() { return 1; }\ndeclare -A ADP_SSM_VALUES=()\n" + block],
         cwd=ROOT,
         env=dict(os.environ, ENVIRONMENT="test", RELEASE_IMAGE=IMAGE, RENDERED_DEPLOYMENT=str(manifest),
                  CAPACITY_BUNDLE=str(capacity), RUNNER_TEMP=str(control), GITHUB_OUTPUT=os.devnull,

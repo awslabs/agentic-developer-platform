@@ -277,7 +277,8 @@ jobs:
           # since "no tests ran" and "tests passed" share an exit code.
           if find modules/domain-apps/superplane -name 'test_*.py' -print -quit | grep -q .; then
             # Real-environment acceptance runs separately with explicit target/evidence inputs.
-            python3 -m pytest modules/domain-apps/superplane/ -m "not superplane_live" -v --tb=short \
+            python3 -m pytest modules/domain-apps/superplane/ -m "not superplane_live" -q --tb=short \
+              -n 4 --dist loadfile --durations=25 \
               --junitxml="$RUNNER_TEMP/superplane-domain.xml"
           else
             echo "No tests in modules/domain-apps/superplane/ yet — nothing to run."
@@ -286,6 +287,13 @@ jobs:
       - name: Require retirement PostgreSQL evidence
         if: ${{ matrix.component == 'domain' }}
         run: python3 .github/scripts/superplane_postgres_gate.py "$RUNNER_TEMP/superplane-domain.xml"
+
+      - name: Retain domain test timing and selection evidence
+        if: ${{ always() && matrix.component == 'domain' }}
+        uses: ./.github/actions/upload-ci-evidence-s3
+        with:
+          name: superplane-domain-tests
+          path: ${{ runner.temp }}/superplane-domain.xml
 
       - name: Run migration, placement and handover tests with coverage
         if: ${{ matrix.component == 'domain' }}

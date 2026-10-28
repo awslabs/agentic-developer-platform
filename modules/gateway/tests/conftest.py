@@ -22,6 +22,7 @@ from sqlalchemy.pool import StaticPool
 
 from src.shared.models.base import Base
 from src.shared.schemas.auth import TokenContext
+from tests.migrations.conftest_postgres import pg_head_url as pg_head_url
 from tests.sqlite_schema import SQLiteSchemas
 
 pytest_plugins = ["tests.ci_sharding"]

@@ -12,12 +12,15 @@ import pytest
 from tests.ci_sharding import partition_files
 
 
-def test_balancing_is_complete_deterministic_and_keeps_cli_together():
+@pytest.mark.parametrize("shards", [3, 8, 16])
+def test_balancing_is_complete_deterministic_and_keeps_cli_together(shards):
     files = ["tests/cli/test_a.py", "tests/cli/test_b.py", "tests/test_heavy.py", "tests/test_new.py", "tests/test_light.py"]
+    files += [f"tests/test_new_{index}.py" for index in range(30)]
     durations = {"tests/test_heavy.py::test_slow": 100, "tests/test_light.py::test_quick": 1}
-    plan = partition_files(files, durations, 3)
+    plan = partition_files(files, durations, shards)
+    assert all(plan)
     assert Counter(file for shard in plan for file in shard) == Counter(files)
-    assert plan == partition_files(list(reversed(files)), durations, 3)
+    assert plan == partition_files(list(reversed(files)), durations, shards)
     assert any({"tests/cli/test_a.py", "tests/cli/test_b.py"} <= set(shard) for shard in plan)
 
 

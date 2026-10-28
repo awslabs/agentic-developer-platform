@@ -26,8 +26,8 @@ pytest_plugins = ("tests.budget.test_metering_scope_admission",)
 
 
 @pytest.fixture
-def metering_db(pg_url):
-    return scope_fixtures.metering_db.__wrapped__(pg_url)
+def metering_db(pg_head_url):
+    return scope_fixtures.metering_db.__wrapped__(pg_head_url)
 
 
 @pytest.fixture

@@ -24,6 +24,7 @@ import os
 import subprocess
 import sys
 import uuid
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
@@ -38,6 +39,7 @@ GATEWAY_ROOT = Path(__file__).resolve().parents[2]
 # the tests that actually need a PostgreSQL server, and nothing else.
 _UNAVAILABLE = "real-PostgreSQL migration tests require the pgserver package (Python <= 3.12); see tests/migrations/README-postgres.md"
 _SESSION_SERVERS = pytest.StashKey[dict]()
+_SESSION_SCHEMAS = pytest.StashKey[dict]()
 
 
 def _require_pgserver():
@@ -160,14 +162,9 @@ def pg_server(request, tmp_path_factory):
     return servers[external]
 
 
-@pytest.fixture
-def pg_url(pg_server):
-    """A fresh empty database, dropped afterwards.
-
-    Each test gets its own database so trigger state, sequences and identity
-    counters cannot leak between tests — identity values in particular are part of
-    what the generation-id tests assert on.
-    """
+@contextmanager
+def postgres_database(pg_server, *, template=None):
+    """An owned database; never drop or terminate connections to its template."""
     psycopg2 = _require_psycopg2()
     name = f"t{uuid.uuid4().hex[:16]}"
     admin = pg_server.get_uri()
@@ -176,25 +173,55 @@ def pg_url(pg_server):
     connection.autocommit = True
     try:
         with connection.cursor() as cursor:
-            cursor.execute(f'CREATE DATABASE "{name}"')
+            from psycopg2 import sql
+
+            statement = sql.SQL("CREATE DATABASE {}").format(sql.Identifier(name))
+            if template:
+                statement += sql.SQL(" TEMPLATE {}").format(sql.Identifier(template))
+            cursor.execute(statement)
     finally:
         connection.close()
 
-    yield pg_server.get_uri(database=name)
-
-    connection = psycopg2.connect(admin)
-    connection.autocommit = True
     try:
-        with connection.cursor() as cursor:
-            # Terminate stragglers so DROP cannot hang the suite on a leaked
-            # connection from a failed test.
-            cursor.execute(
-                "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = %s AND pid <> pg_backend_pid()",
-                (name,),
-            )
-            cursor.execute(f'DROP DATABASE IF EXISTS "{name}"')
+        yield pg_server.get_uri(database=name)
     finally:
-        connection.close()
+        connection = psycopg2.connect(admin)
+        connection.autocommit = True
+        try:
+            with connection.cursor() as cursor:
+                # Terminate stragglers before dropping only this owned database.
+                cursor.execute(
+                    "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = %s AND pid <> pg_backend_pid()",
+                    (name,),
+                )
+                cursor.execute(f'DROP DATABASE IF EXISTS "{name}"')
+        finally:
+            connection.close()
+
+
+@pytest.fixture
+def pg_url(pg_server):
+    """Fresh empty database for tests which exercise migrations or custom DDL."""
+    with postgres_database(pg_server) as url:
+        yield url
+
+
+@pytest.fixture
+def pg_head_url(request, pg_server):
+    """Fresh clone of a migrated schema for business tests, with no shared data.
+
+    Migration tests keep using pg_url and the real upgrade/downgrade helpers.
+    Template ownership follows the actual pytest Session, including fixture aliases.
+    """
+    from tests.postgres_schema import PostgresSchemas
+
+    schemas = request.session.stash.setdefault(_SESSION_SCHEMAS, {})
+    key = pg_server.get_uri()
+    if key not in schemas:
+        schemas[key] = PostgresSchemas(pg_server, GATEWAY_ROOT, postgres_database, upgrade)
+        request.session.addfinalizer(schemas[key].close)
+    with schemas[key].database() as url:
+        yield url
 
 
 def to_async_url(url: str) -> str:

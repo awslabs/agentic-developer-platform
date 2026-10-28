@@ -28,7 +28,7 @@ from src.budget.metering_admission import MeteringAccountingUnresolvedError, Met
 from src.orchestration.provider_quotes import request_digest
 from src.shared.schemas.auth import TokenContext
 from src.usage.metering_journal import ImmutableMeteringJournal
-from tests.migrations.conftest_postgres import to_async_url, upgrade
+from tests.migrations.conftest_postgres import to_async_url
 from tests.proxy.test_mantle_metering_admission import MODEL, quote
 
 pytest_plugins = ("tests.migrations.conftest_postgres",)
@@ -49,11 +49,10 @@ def add_gates(cursor, tenant_id, user_id):
 
 
 @pytest.fixture
-def metering_db(pg_url):
-    upgrade(pg_url)
-    with psycopg2.connect(pg_url) as connection, connection.cursor() as cursor:
+def metering_db(pg_head_url):
+    with psycopg2.connect(pg_head_url) as connection, connection.cursor() as cursor:
         add_gates(cursor, "tenant-1", "owner-1")
-    return pg_url
+    return pg_head_url
 
 
 @pytest.fixture

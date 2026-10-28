@@ -55,12 +55,26 @@ def test_agent_control_keeps_the_full_authorization_test_selection():
     assert "tests/agentauth/" in command
     assert "tests/orchestration/test_dispatch_pass.py" in command
     assert "-m" not in command
-    # The gate may exclude exactly one thing: the chat data-path suites, which are
-    # gateway storage tests the single-runner job cannot carry (~500 moto-backed
-    # tests; the runner died at 30%). Nothing else may be ignored, and the
-    # exclusion is only acceptable because Gateway CI runs them (checked below).
-    ignored = [token for token in command if token.startswith("--ignore")]
-    assert ignored == ["--ignore-glob=tests/agentauth/test_chat_*.py"]
+    # Chat data-path suites run in Gateway CI. Four authority files run once
+    # under the mandatory control coverage job; they must not disappear when
+    # avoiding duplicate execution in the authority shards.
+    covered_elsewhere = {
+        "tests/agentauth/test_exit_retention.py",
+        "tests/agentauth/test_retained_abort_recovery.py",
+        "tests/agentauth/test_abort_reconciliation.py",
+        "tests/agentauth/test_human_control.py",
+    }
+    ignored = {token for token in command if token.startswith("--ignore")}
+    assert ignored == {"--ignore-glob=tests/agentauth/test_chat_*.py", *(f"--ignore={path}" for path in covered_elsewhere)}
+    coverage_commands = []
+    for step in job_steps("agent-control-ci.yml", "control-contract-tests"):
+        for line in step.get("run", "").replace(chr(92) + chr(10), "").splitlines():
+            if line.strip().startswith("pytest ") and "--cov-branch" in line:
+                coverage_commands.append(shlex.split(line))
+    for path in covered_elsewhere:
+        matching = [args for args in coverage_commands if path in args]
+        assert len(matching) == 1, f"{path} must execute once under the mandatory coverage gate"
+        assert not any(arg.startswith(("--ignore", "-k", "-m")) for arg in matching[0])
     shard = next(step for step in job_steps("gateway-ci.yml", "test-shard") if "pytest" in str(step.get("run", "")))
     shard_command = shlex.split(shard["run"].replace("\\\n", ""), comments=True)
     assert "tests/" in shard_command, "Gateway CI shards must run the whole tree, including tests/agentauth/test_chat_*.py"

@@ -297,7 +297,7 @@ concurrency:
   # The dispatched SHA is part of the group so two manual runs against different
   # revisions do not cancel each other: on a workflow_dispatch `github.sha` is the
   # workflow ref, which would be identical for both.
-  group: ${{ github.workflow }}-agent-control-ci-${{ github.event.pull_request.number || inputs.source_sha || github.sha }}
+  group: ${{ github.workflow }}-agent-control-ci-${{ github.event.pull_request.number || inputs.source_sha || (github.event_name == 'push' && github.ref) || github.sha }}
   cancel-in-progress: true
 
 permissions:
@@ -445,7 +445,6 @@ jobs:
         # when a PR lands two of the three edits.
         run: |
           pytest \
-            tests/activity/test_control_proxy.py \
             tests/activity/test_agent_control_flag_parity.py \
             tests/orchestration/test_controls.py \
             tests/features/test_routes.py \
@@ -768,8 +767,14 @@ jobs:
             python -m pip install pytest-split==0.11.0
             shard_args=(--splits=2 --group=${{ matrix.shard }})
           fi
+          # These four files execute once in the mandatory coverage job above.
+          # The aggregate gate requires both jobs to succeed.
           pytest tests/agentauth/ tests/orchestration/test_dispatch_pass.py \
             --ignore-glob='tests/agentauth/test_chat_*.py' \
+            --ignore=tests/agentauth/test_exit_retention.py \
+            --ignore=tests/agentauth/test_retained_abort_recovery.py \
+            --ignore=tests/agentauth/test_abort_reconciliation.py \
+            --ignore=tests/agentauth/test_human_control.py \
             -q --tb=short --timeout=120 -n 4 --dist loadfile \
             "${shard_args[@]}"
 

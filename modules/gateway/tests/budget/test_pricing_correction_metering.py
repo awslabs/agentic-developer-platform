@@ -20,7 +20,7 @@ from src.shared.models.vault import UserIdentity
 from tests.budget import test_pricing_correction as incident
 from tests.budget.test_metering_person_scopes import person_key, seed_person
 from tests.budget.test_metering_scope_admission import add_gates, admission_for, context, prepare, scope_key
-from tests.migrations.conftest_postgres import to_async_url, upgrade
+from tests.migrations.conftest_postgres import to_async_url
 from tests.proxy.test_mantle_metering_admission import journal as base_journal
 
 pytest_plugins = ("tests.migrations.conftest_postgres",)
@@ -37,9 +37,8 @@ def journal():
 
 
 @pytest.fixture
-async def ledger(pg_url, log):
-    upgrade(pg_url)
-    engine = create_async_engine(to_async_url(pg_url), poolclass=NullPool)
+async def ledger(pg_head_url, log):
+    engine = create_async_engine(to_async_url(pg_head_url), poolclass=NullPool)
     factory = async_sessionmaker(engine, expire_on_commit=False)
     async with factory() as db, db.begin():
         await settle_usage(
@@ -70,7 +69,7 @@ async def ledger(pg_url, log):
                 pricing_decision=log["pricing_decision"],
             )
         )
-    yield pg_url, factory
+    yield pg_head_url, factory
     await engine.dispose()
 
 

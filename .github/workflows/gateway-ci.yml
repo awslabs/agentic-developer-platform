@@ -11,6 +11,11 @@ on:
   # This runs the existing tests and no-push smoke build, never a deployment.
   workflow_dispatch:
     inputs:
+      coverage:
+        description: Exercise the main-branch coverage configuration on this revision
+        required: false
+        type: boolean
+        default: false
       flow_read_browser:
         description: Run mocked Delivery Flow browser checks (not live latency acceptance)
         required: false
@@ -19,6 +24,7 @@ on:
   pull_request:
     paths:
       - '.github/actions/upload-ci-evidence-s3/**'
+      - '.github/actions/setup-gateway-python/**'
       - '.github/scripts/upload_ci_evidence_s3.py'
       - 'platform/scripts/adversarial-test-assert.py'
       - 'platform/scripts/adversarial-e2e-config.json'
@@ -160,6 +166,7 @@ on:
       - main
   push:
     paths:
+      - '.github/actions/setup-gateway-python/**'
       - 'contracts/**'
       - 'tests/e2e/new_ui/product_fixture_provider.py'
       - 'tests/unit/test_product_browser_provider.py'
@@ -257,17 +264,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Setup Python
-        uses: actions/setup-python@v7
-        with:
-          python-version: '3.12'
-          cache: 'pip'
-          cache-dependency-path: modules/gateway/pyproject.toml
-
-      - name: Install dependencies
-        working-directory: modules/gateway
-        run: |
-          pip install -e ".[dev]" -e "../L5-services[dev]"
+      - name: Prepare Gateway test environment
+        uses: ./.github/actions/setup-gateway-python
 
       - name: Run Ruff
         working-directory: modules/gateway
@@ -338,7 +336,8 @@ jobs:
   # PR runner. Every discovered file, including unmeasured new files, is assigned.
   # CLI files stay together; loadfile retains within-file order. Timings and test
   # IDs are retained per shard so balancing and coverage can be audited/refreshed.
-  # Main retains coverage and its lower worker count for memory headroom.
+  # Main uses sixteen smaller coverage shards with two workers each: the same
+  # total worker count as PR validation, within the measured per-runner memory limit.
   test-shard:
     name: Test shard ${{ matrix.shard }}
     runs-on: arc-runner-org
@@ -357,20 +356,12 @@ jobs:
       # the others, or a single failure hides the state of 10k other tests.
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+        shard: ${{ fromJSON((github.ref == 'refs/heads/main' || inputs.coverage) && '[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16]' || '[1,2,3,4,5,6,7,8]') }}
     steps:
       - uses: actions/checkout@v7
 
-      - name: Setup Python
-        uses: actions/setup-python@v7
-        with:
-          python-version: '3.12'
-          cache: 'pip'
-          cache-dependency-path: modules/gateway/pyproject.toml
-
-      - name: Install dependencies
-        working-directory: modules/gateway
-        run: pip install -e ".[dev]" -e "../L5-services[dev]"
+      - name: Prepare Gateway test environment
+        uses: ./.github/actions/setup-gateway-python
 
       - name: Stage canonical Insights read contract
         run: bash modules/gateway/scripts/stage-contracts.sh
@@ -378,11 +369,11 @@ jobs:
       - name: Run Tests
         working-directory: modules/gateway
         env:
-          SHARD_ARGS: --ci-file-shards 8 --ci-file-shard ${{ matrix.shard }}
+          SHARD_ARGS: --ci-file-shards ${{ strategy.job-total }} --ci-file-shard ${{ matrix.shard }}
           # PR runs use four workers within the runner's 4-CPU limit. Main also
           # collects coverage; four coverage workers exceeded its 8-GiB memory
-          # limit and killed the runner (run 39686708419). Keep all eight shards
-          # and coverage, but use two workers per shard for that heavier mode.
+          # limit and killed the runner (run 39686708419). Use sixteen smaller
+          # shards with two workers, retaining coverage and greenlet tracing.
           # Do NOT use `-n auto`: nproc reports the node's CPUs, not pod limits.
           #
           # `--dist loadfile` is REQUIRED, not a tuning choice. It keeps every
@@ -394,8 +385,8 @@ jobs:
           # tests/cli at -n 4: default dist = 9 failures, loadfile = 6 (the same
           # 6 that fail serially, i.e. no parallelism-induced failures).
           # Removing loadfile silently reintroduces ~9 phantom failures.
-          XDIST_ARGS: ${{ github.ref == 'refs/heads/main' && '-n 2 --dist loadfile' || '-n 4 --dist loadfile' }}
-          COV_ARGS: ${{ github.ref == 'refs/heads/main' && '--cov=src --cov-report=xml' || '' }}
+          XDIST_ARGS: ${{ (github.ref == 'refs/heads/main' || inputs.coverage) && '-n 2 --dist loadfile' || '-n 4 --dist loadfile' }}
+          COV_ARGS: ${{ (github.ref == 'refs/heads/main' || inputs.coverage) && '--cov=src --cov-report=xml' || '' }}
         run: |
           # -q, not -v: at 13.9k tests, per-test output was ~14k log lines per
           # run and made failures harder to find, not easier. --tb=short still
@@ -422,7 +413,7 @@ jobs:
         # Per-shard artifact: each shard measures only the code its own slice
         # touched, so these are partial by construction and must be combined
         # (coverage combine) before the total means anything.
-        if: github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/main' || inputs.coverage
         continue-on-error: true
         uses: ./.github/actions/upload-ci-evidence-s3
         with:
