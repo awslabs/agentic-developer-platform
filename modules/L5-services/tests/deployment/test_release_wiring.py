@@ -262,3 +262,70 @@ def test_publication_requires_versioned_verified_bytes(tmp_path, fault):
             manifest["archive_sha256"]
             == hashlib.sha256(archive.read_bytes()).hexdigest()
         )
+
+
+@pytest.mark.parametrize("tampered", [False, True])
+def test_publication_resumes_a_lost_attempt_and_rejects_stored_drift(
+    tmp_path, tampered
+):
+    wheel = tmp_path / "wheel.whl"
+    archive = tmp_path / "workers.zip"
+    for artifact in (wheel, archive):
+        artifact.write_bytes(artifact.name.encode())
+        artifact.with_name(artifact.name + ".sha256").write_text(
+            f"{hashlib.sha256(artifact.read_bytes()).hexdigest()}  {artifact.name}\n"
+        )
+    binary = tmp_path / "bin"
+    binary.mkdir()
+    aws = binary / "aws"
+    aws.write_text(
+        "#!/usr/bin/env python3\nimport os, pathlib, sys\n"
+        "args = sys.argv\nkey = args[args.index('--key') + 1]\n"
+        "object_path = pathlib.Path(os.environ['FAKE_S3']) / key\n"
+        "if 'put-object' in args:\n"
+        "    if object_path.exists():\n"
+        "        sys.stderr.write('An error occurred (PreconditionFailed) when "
+        "calling the PutObject operation: At least one of the pre-conditions you "
+        "specified did not hold\\n')\n"
+        "        sys.exit(1)\n"
+        "    object_path.parent.mkdir(parents=True, exist_ok=True)\n"
+        "    object_path.write_bytes("
+        "pathlib.Path(args[args.index('--body') + 1]).read_bytes())\n"
+        "    print('version-1')\n"
+        "elif 'head-object' in args:\n"
+        "    object_path.read_bytes()\n"
+        "    print('version-1')\n"
+        "elif 'get-object' in args:\n"
+        "    pathlib.Path(args[-1]).write_bytes(object_path.read_bytes())\n"
+        "else:\n    sys.exit(2)\n"
+    )
+    aws.chmod(0o755)
+    env = {
+        **os.environ,
+        "PATH": f"{binary}:{os.environ['PATH']}",
+        "FAKE_S3": str(tmp_path / "s3"),
+    }
+    command = [
+        str(MODULE / "scripts/publish-workers.sh"),
+        str(wheel),
+        str(archive),
+        "private-artifacts",
+        "a" * 40,
+    ]
+    first = subprocess.run(command, env=env, capture_output=True, text=True)
+    assert first.returncode == 0, first.stdout + first.stderr
+    prefix = (
+        tmp_path
+        / "s3/l5/security"
+        / ("a" * 40)
+        / hashlib.sha256(wheel.read_bytes()).hexdigest()
+    )
+    published = json.loads((prefix / "manifest.json").read_text())
+    if tampered:
+        (prefix / "workers.zip").write_bytes(b"replaced in storage")
+    resumed = subprocess.run(command, env=env, capture_output=True, text=True)
+    assert (resumed.returncode == 0) != tampered, resumed.stdout + resumed.stderr
+    if tampered:
+        assert "differs from local bytes" in resumed.stderr
+    else:
+        assert json.loads((prefix / "manifest.json").read_text()) == published
