@@ -100,9 +100,19 @@ class RunStore:
             return previous
         if run.state in {"cancelled", "cancel_requested"}:
             return await self._commit_mutation("cancel", idempotency_key, request, request_hash, run)
-        if run.state in {"running", "collecting", "outcome_unknown"}:
+        uncertain_transform = False
+        if self.service_id == "transform" and run.state in {"admitted", "queued"}:
+            from l5_services.models.attempt import WorkerAttempt
+            from l5_services.work_store import TRANSFORM_SUBMIT_OPERATION
+
+            uncertain_transform = await self.session.scalar(select(WorkerAttempt.attempt_id).where(
+                WorkerAttempt.tenant_id == self.tenant_id, WorkerAttempt.run_id == run_id,
+                WorkerAttempt.operation == TRANSFORM_SUBMIT_OPERATION)) is not None
+        if run.state in {"running", "collecting", "outcome_unknown"} or uncertain_transform:
             now = now or datetime.now(UTC)
             run.state = "cancel_requested"
+            if uncertain_transform:
+                run.provider_state = "unknown"
             run.cancel_reason = reason
             run.revision += 1
             await self.session.execute(update(Work).where(

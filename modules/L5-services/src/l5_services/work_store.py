@@ -12,6 +12,9 @@ from l5_services.models.run import Run
 from l5_services.models.work import Work
 
 
+TRANSFORM_SUBMIT_OPERATION = "transform_provider_submit"
+
+
 @dataclass(frozen=True)
 class WorkClaim:
     tenant_id: str
@@ -92,7 +95,7 @@ async def finish_work(sessions, claim, *, state, provider_state=None, next_kind=
             return None
         values = {"state": state, "revision": Run.revision + 1}
         if observation is not None or poll_error is not None or next_kind == "poll" or (
-                run.service_id == "finops" and next_kind in {"reconcile", "collect"}) or (run.monitoring and state in {
+                run.service_id in {"finops", "transform"} and next_kind in {"reconcile", "collect"}) or (run.monitoring and state in {
                 "succeeded", "partial", "failed", "cancelled", "expired", "blocked", "outcome_unknown"}):
             monitoring = dict(run.monitoring or {})
             monitoring.setdefault("state", "not_started")
@@ -139,7 +142,7 @@ async def finish_work(sessions, claim, *, state, provider_state=None, next_kind=
                 monitoring["next_poll_at"] = due_at.isoformat().replace("+00:00", "Z")
             else:
                 monitoring.pop("next_poll_at", None)
-            if run.service_id == "finops" and state in {"cancelled", "expired"} and next_kind is not None:
+            if run.service_id in {"finops", "transform"} and state in {"cancelled", "expired"} and next_kind is not None:
                 monitoring["state"] = "recovery_pending"
             elif state in {"succeeded", "partial", "failed", "cancelled", "expired", "blocked", "outcome_unknown"} and poll_error is None:
                 monitoring["state"] = "finished"
@@ -260,17 +263,20 @@ async def prepare_submit_attempt(sessions, claim, *, now=None):
                     or run.manifest.get("native_agent_ref") != run.admission["native_agent_ref"]
                     or run.manifest.get("billing_scope") != run.admission["billing_scope"]):
                 raise ValueError("frozen FinOps inquiry changed")
+        operation = TRANSFORM_SUBMIT_OPERATION if run.service_id == "transform" else "submit"
         existing = await session.scalar(select(WorkerAttempt).where(
             WorkerAttempt.tenant_id == claim.tenant_id, WorkerAttempt.run_id == claim.run_id,
-            WorkerAttempt.operation == "submit",
+            WorkerAttempt.operation == operation,
         ).with_for_update())
         created = existing is None
         if created:
             if claim.kind != "submit" or run.state != "queued":
                 raise ValueError("provider attempt cannot be recreated")
-            token = sha256(f"{claim.tenant_id}:{claim.run_id}:{manifest_hash}".encode()).hexdigest()
+            identity = (f"{claim.tenant_id}:{claim.run_id}:{operation}:{manifest_hash}"
+                        if run.service_id == "transform" else f"{claim.tenant_id}:{claim.run_id}:{manifest_hash}")
+            token = sha256(identity.encode()).hexdigest()
             existing = WorkerAttempt(tenant_id=claim.tenant_id, attempt_id=str(uuid4()),
-                                     run_id=claim.run_id, operation="submit", first_work_id=claim.work_id,
+                                     run_id=claim.run_id, operation=operation, first_work_id=claim.work_id,
                                      first_fence=claim.fence, idempotency_token=token,
                                      input_hash=manifest_hash, question_hash=question_hash,
                                      started_at=now, status="prepared")
@@ -317,3 +323,16 @@ async def record_poll_attempt(sessions, claim, *, now=None):
         ).values(monitoring=monitoring), execution_options={"synchronize_session": False})
         await session.commit()
         return True
+
+
+async def current_work_fence(sessions, claim, *, now=None):
+    now = now or datetime.now(UTC)
+    async with sessions() as session:
+        work = await session.get(Work, (claim.tenant_id, claim.work_id))
+        run = await session.get(Run, (claim.tenant_id, claim.run_id))
+        return (work is not None and run is not None and run.revision == claim.run_revision
+                and work.run_id == claim.run_id and work.generation == claim.generation
+                and work.fence == claim.fence and work.lease_owner == claim.owner
+                and work.completed_at is None and work.blocked_at is None
+                and work.lease_until is not None
+                and work.lease_until.replace(tzinfo=work.lease_until.tzinfo or UTC) > now)

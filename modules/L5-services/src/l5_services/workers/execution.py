@@ -47,7 +47,8 @@ class ExecutionService:
 
     def __init__(self, sessions, source_client, adapter, publish, authorize,
                  *, archive_store=None, clock=None, binding_authorize=None, verify_event_target=None,
-                 context_client=None, verify_source_revocation=None, finops_adapter=None):
+                 context_client=None, verify_source_revocation=None, finops_adapter=None,
+                 transform_adapter=None):
         self.sessions = sessions
         self.source_client = source_client
         self.adapter = adapter
@@ -60,6 +61,7 @@ class ExecutionService:
         self.context_client = context_client
         self.verify_source_revocation = verify_source_revocation
         self.finops_adapter = finops_adapter
+        self.transform_adapter = transform_adapter
 
     async def _collect_billing_page(self, run, claim, now):
         from l5_services.adapters.finops.billing import normalize_pages
@@ -141,11 +143,11 @@ class ExecutionService:
 
         try:
             session = await self.authorize(run, claim, operation)
-            if run.service_id == "finops" and session is None:
+            if run.service_id in {"finops", "transform"} and session is None:
                 raise AuthorityRevoked("delegated authority unavailable")
             return session
         except HTTPException as error:
-            if run.service_id == "finops" and error.status_code in {401, 403, 409, 410}:
+            if run.service_id in {"finops", "transform"} and error.status_code in {401, 403, 409, 410}:
                 raise AuthorityRevoked("delegated authority unavailable") from None
             raise
         except httpx.HTTPStatusError as error:
@@ -183,14 +185,33 @@ class ExecutionService:
             from l5_services.models.run import Run
             from l5_services.source_manifest import SourceIntegrityError, materialize_inputs
             from l5_services.models.attempt import WorkerAttempt
-            from l5_services.work_store import prepare_submit_attempt, record_poll_attempt
+            from l5_services.work_store import current_work_fence, prepare_submit_attempt, record_poll_attempt
 
             async with self.sessions() as session:
                 initial = await session.get(Run, (claim.tenant_id, claim.run_id))
                 if initial is None or initial.revision != claim.run_revision:
                     raise ValueError("stale run identity")
                 if initial.service_id == "transform":
-                    return {"state": "blocked", "provider_state": initial.provider_state}
+                    from l5_services.work_store import TRANSFORM_SUBMIT_OPERATION
+
+                    deadline = getattr(initial, "deadline_at", None)
+                    expiring = deadline is not None and deadline.replace(tzinfo=deadline.tzinfo or UTC) <= now
+                    recovering = claim.kind in {"poll", "collect"} or (
+                        claim.kind == "reconcile" and initial.state in {"cancelled", "expired"})
+                    if claim.kind != "cancel" and not expiring and not recovering:
+                        if claim.kind not in {"submit", "reconcile"}:
+                            raise RuntimeError("Transform observation stage is not qualified")
+                        has_attempt = await session.scalar(select(WorkerAttempt.attempt_id).where(
+                            WorkerAttempt.tenant_id == claim.tenant_id,
+                            WorkerAttempt.run_id == claim.run_id,
+                            WorkerAttempt.operation == TRANSFORM_SUBMIT_OPERATION))
+                        if has_attempt is None:
+                            return {"state": "outcome_unknown" if claim.kind == "reconcile" else "blocked",
+                                    "provider_state": "unknown" if claim.kind == "reconcile"
+                                    else initial.provider_state}
+                        if self.transform_adapter is None:
+                            raise RuntimeError("Transform recovery bridge is unavailable")
+                        self.transform_adapter._qualification(initial)
                 if initial.service_id == "finops" and self.finops_adapter is None:
                     return {"state": "blocked", "provider_state": "not_started"}
                 if initial.service_id == "finops" and initial.provider_readback_ref is not None and claim.kind != "billing":
@@ -228,7 +249,7 @@ class ExecutionService:
                                 and initial.service_id == "devops" and initial.input.get("capability") == "release_readiness")
             if not guarded and not already_accepted and not finops_native_reconcile and claim.kind in {"submit", "reconcile"}:
                 attempt, created = await prepare_submit_attempt(self.sessions, claim, now=now)
-            if not guarded and (claim.kind == "poll" or finops_native_reconcile
+            if not guarded and initial.service_id != "transform" and (claim.kind == "poll" or finops_native_reconcile
                                 or finops_late and claim.kind == "collect"):
                 can_poll = await record_poll_attempt(self.sessions, claim, now=now)
             else:
@@ -237,6 +258,9 @@ class ExecutionService:
                 run = await session.get(Run, (claim.tenant_id, claim.run_id))
                 if run is None or run.revision != claim.run_revision:
                     raise ValueError("stale run identity")
+                if run.service_id == "transform" and (claim.kind in {"poll", "collect"} or (
+                        claim.kind == "reconcile" and run.state in {"cancelled", "expired"})):
+                    return await self._recover_transform(run, claim, now)
                 if run.state in {"cancelled", "expired", "blocked", "failed", "succeeded"} and not (
                         finops_unknown_reconcile or finops_late):
                     return {"state": run.state}
@@ -340,12 +364,16 @@ class ExecutionService:
                     return {"state": "queued", "manifest": manifest,
                             "next_kind": "submit", "due_at": now}
                 if claim.kind in {"submit", "reconcile"} and not finops_native_reconcile:
-                    adapter = self.finops_adapter if run.service_id == "finops" else self.adapter
+                    adapter = (self.transform_adapter if run.service_id == "transform" else
+                               self.finops_adapter if run.service_id == "finops" else self.adapter)
                     if not created and not attempt.can_reconcile:
                         return {"state": run.state if finops_late else "outcome_unknown",
                                 "provider_state": "unknown",
                                 "attempt_id": attempt.attempt_id, "attempt_status": "outcome_unknown"}
                     provider_session = await self._authorize(run, claim, "submit" if created else "reconcile")
+                    if run.service_id == "transform" and not await current_work_fence(
+                            self.sessions, claim, now=self.clock()):
+                        raise AuthorityRevoked("Transform provider lease changed")
                     try:
                         if created:
                             outcome = await adapter.submit(run, run.manifest, attempt, provider_session)
@@ -358,6 +386,11 @@ class ExecutionService:
                                 "attempt_id": attempt.attempt_id, "attempt_status": "definitive_failure"}
                     except (TimeoutError, ConnectionError, httpx.TransportError, HTTPClientError):
                         outcome = None
+                    except (HTTPException, httpx.HTTPStatusError) as error:
+                        status = error.status_code if isinstance(error, HTTPException) else error.response.status_code
+                        if run.service_id == "transform" and status in {401, 403, 409, 410}:
+                            raise AuthorityRevoked("native recovery access revoked") from None
+                        raise
                     if outcome is not None and outcome.classification == "accepted":
                         native = outcome.native_job_ref
                         if run.service_id == "finops" and (not isinstance(native, dict)
@@ -396,11 +429,14 @@ class ExecutionService:
                                     "attempt_id": attempt.attempt_id, "attempt_status": "definitive_failure"}
                         return {"state": "failed", "provider_state": "failed",
                                 "attempt_id": attempt.attempt_id, "attempt_status": "definitive_failure"}
+                    retry_seconds = (run.admission["monitoring_policy"]["poll_interval_seconds"]
+                                     if run.service_id == "transform" else 600)
+                    due_at = now + timedelta(seconds=retry_seconds)
                     return {"state": run.state if finops_late else "outcome_unknown",
                             "provider_state": "unknown",
                             "attempt_id": attempt.attempt_id, "attempt_status": "outcome_unknown",
-                            "next_kind": "reconcile" if not finops_late or now + timedelta(seconds=600) < recovery_until else None,
-                            "due_at": now + timedelta(seconds=600)}
+                            "next_kind": "reconcile" if not finops_late or due_at < recovery_until else None,
+                            "due_at": due_at}
                 if claim.native_job_ref is None:
                     raise ValueError("missing persisted native job identity")
                 if claim.kind == "poll" or finops_native_reconcile:
@@ -543,6 +579,12 @@ class ExecutionService:
             async with self.sessions() as session:
                 run = await session.get(Run, (active_claim.tenant_id, active_claim.run_id))
             expired = run.deadline_at.replace(tzinfo=run.deadline_at.tzinfo or UTC) <= now
+            if run.service_id == "transform":
+                return await finish_work(self.sessions, active_claim,
+                                         state=run.state if run.state in {"cancelled", "expired"} else (
+                                             "expired" if expired else "outcome_unknown"),
+                                         provider_state=run.provider_state if run.native_job_ref else "unknown",
+                                         poll_error={"code": "recovery_authority_unavailable"}, now=now) is not None
             if run.service_id == "finops" and run.state in {"cancelled", "expired"}:
                 return await finish_work(self.sessions, active_claim, state=run.state,
                                          provider_state=run.provider_state if active_claim.native_job_ref else "unknown",
@@ -552,9 +594,141 @@ class ExecutionService:
             return await finish_work(self.sessions, active_claim, state=state,
                                      provider_state=provider, now=now) is not None
 
+    async def _recover_transform(self, run, claim, now):
+        from datetime import timedelta
+
+        import httpx
+        from fastapi import HTTPException
+        from sqlalchemy import select
+
+        from l5_services.models.attempt import WorkerAttempt
+        from l5_services.work_store import (
+            AttemptContext, TRANSFORM_SUBMIT_OPERATION, current_work_fence,
+            prepare_submit_attempt, record_poll_attempt,
+        )
+
+        terminal = run.state in {"cancelled", "expired"}
+        deadline = run.deadline_at.replace(tzinfo=run.deadline_at.tzinfo or UTC)
+        if not terminal and now >= deadline:
+            return await self._stop_remote(run, claim, now, "expired")
+        policy = run.admission["monitoring_policy"]
+        recovery_until = deadline + timedelta(seconds=policy["poll_grace_seconds"])
+        if terminal and now >= recovery_until:
+            return {"state": run.state, "provider_state": run.provider_state,
+                    "poll_error": {"code": "recovery_window_exhausted"}}
+        if self.transform_adapter is None:
+            raise RuntimeError("Transform recovery bridge is unavailable")
+        self.transform_adapter._qualification(run)
+        if claim.kind == "reconcile" and claim.native_job_ref is None:
+            attempt, created = await prepare_submit_attempt(self.sessions, claim, now=now)
+            if created:
+                raise ValueError("recovery cannot create a provider submission")
+            if not attempt.can_reconcile:
+                return {"state": run.state, "provider_state": run.provider_state,
+                        "poll_error": {"code": "reconcile_limit_reached"}}
+            session = await self._authorize(run, claim, "recover_reconcile" if terminal else "reconcile")
+            if not await current_work_fence(self.sessions, claim, now=self.clock()):
+                raise AuthorityRevoked("Transform recovery lease changed")
+            try:
+                outcome = await self.transform_adapter.reconcile_submit(run, attempt, session)
+            except (TimeoutError, ConnectionError):
+                outcome = None
+            except (HTTPException, httpx.HTTPStatusError) as error:
+                status = error.status_code if isinstance(error, HTTPException) else error.response.status_code
+                if status in {401, 403, 409, 410}:
+                    raise AuthorityRevoked("native recovery access revoked") from None
+                raise
+            if outcome is not None and outcome.classification == "accepted":
+                native = outcome.native_job_ref
+                if native is None or native.get("tenant_id") != run.tenant_id or native.get("project_id") != run.project_id:
+                    raise ValueError("recovered provider identity differs from run")
+                return {"state": run.state, "provider_state": run.provider_state,
+                        "native_job_ref": native, "attempt_id": attempt.attempt_id,
+                        "attempt_status": "accepted", "next_kind": "poll", "due_at": now}
+            due_at = now + timedelta(seconds=policy["poll_interval_seconds"])
+            return {"state": run.state, "provider_state": run.provider_state,
+                    "poll_error": {"code": "native_readback_unavailable"},
+                    "next_kind": "reconcile" if due_at < (recovery_until if terminal else deadline) else None,
+                    "due_at": due_at}
+        if claim.native_job_ref is None or claim.kind not in {"poll", "collect"}:
+            raise ValueError("recovery needs the original native identity")
+        if not await record_poll_attempt(self.sessions, claim, now=now):
+            return {"state": run.state, "provider_state": run.provider_state,
+                    "poll_error": {"code": "poll_limit_reached"},
+                    "next_kind": claim.kind if not terminal else None, "due_at": deadline}
+        async with self.sessions() as session:
+            saved = await session.scalar(select(WorkerAttempt).where(
+                WorkerAttempt.tenant_id == claim.tenant_id, WorkerAttempt.run_id == claim.run_id,
+                WorkerAttempt.operation == TRANSFORM_SUBMIT_OPERATION))
+        if saved is None or saved.native_job_ref != claim.native_job_ref:
+            raise ValueError("recovery does not match committed native attempt")
+        attempt = AttemptContext(saved.attempt_id, saved.run_id, claim.work_id, claim.fence,
+                                 saved.idempotency_token, saved.input_hash, saved.started_at, True)
+        operation = ("recover_collect" if claim.kind == "collect" else "recover_observe") if terminal else claim.kind
+        authority = await self._authorize(run, claim, operation)
+        if not await current_work_fence(self.sessions, claim, now=self.clock()):
+            raise AuthorityRevoked("Transform recovery lease changed")
+        try:
+            if claim.kind == "collect":
+                outcome = await self.transform_adapter.collect(run, claim.native_job_ref, attempt, authority)
+            else:
+                outcome = await self.transform_adapter.observe(run, claim.native_job_ref, attempt, authority)
+        except (TimeoutError, ConnectionError):
+            outcome = None
+        except (HTTPException, httpx.HTTPStatusError) as error:
+            status = error.status_code if isinstance(error, HTTPException) else error.response.status_code
+            if status in {401, 403, 409, 410}:
+                raise AuthorityRevoked("native recovery access revoked") from None
+            raise
+        if outcome is not None and outcome.classification == "completed":
+            observed = {"native_job_ref": claim.native_job_ref, "outcome": "completed",
+                        "observed_at": now.isoformat().replace("+00:00", "Z")}
+            if claim.kind == "collect":
+                if outcome.result is None:
+                    raise ValueError("collection has no native artifacts")
+                observed["artifact_refs"] = outcome.result
+                return {"state": run.state, "provider_state": "completed", "observation": observed}
+            return {"state": run.state if terminal else "collecting", "provider_state": "completed",
+                    "observation": observed, "next_kind": "collect", "due_at": now}
+        if outcome is not None and outcome.classification in {"stopped", "failed"}:
+            observed = {"native_job_ref": claim.native_job_ref, "outcome": outcome.classification,
+                        "observed_at": now.isoformat().replace("+00:00", "Z")}
+            return {"state": run.state if terminal else "failed", "provider_state": outcome.classification,
+                    "observation": observed}
+        due_at = now + timedelta(seconds=policy["poll_interval_seconds"])
+        if not terminal:
+            due_at = min(due_at, deadline)
+        observed = ({"native_job_ref": claim.native_job_ref, "outcome": "running",
+                     "observed_at": now.isoformat().replace("+00:00", "Z")}
+                    if outcome is not None and outcome.classification == "running" else None)
+        return {"state": run.state, "provider_state": "running" if observed else run.provider_state,
+                "observation": observed, "poll_error": None if observed else {"code": "native_readback_unavailable"},
+                "next_kind": claim.kind if not terminal or due_at < recovery_until else None,
+                "due_at": due_at}
+
     async def _stop_remote(self, run, claim, now, reason):
         from datetime import timedelta
 
+        if run.service_id == "transform":
+            from sqlalchemy import select
+
+            from l5_services.models.attempt import WorkerAttempt
+            from l5_services.work_store import TRANSFORM_SUBMIT_OPERATION
+
+            async with self.sessions() as session:
+                has_attempt = await session.scalar(select(WorkerAttempt.attempt_id).where(
+                    WorkerAttempt.tenant_id == claim.tenant_id,
+                    WorkerAttempt.run_id == claim.run_id,
+                    WorkerAttempt.operation == TRANSFORM_SUBMIT_OPERATION))
+            recovery_until = (run.deadline_at.replace(tzinfo=run.deadline_at.tzinfo or UTC)
+                              + timedelta(seconds=run.admission["monitoring_policy"]["poll_grace_seconds"]))
+            native_known = claim.native_job_ref is not None
+            recoverable = now < recovery_until and (native_known or has_attempt is not None)
+            native_kind = "collect" if claim.kind == "collect" else "poll"
+            return {"state": reason, "provider_state": run.provider_state if native_known else (
+                "unknown" if has_attempt is not None else "not_started"),
+                "next_kind": native_kind if recoverable and native_known else (
+                    "reconcile" if recoverable else None), "due_at": now}
         if run.service_id == "finops":
             from sqlalchemy import select
 

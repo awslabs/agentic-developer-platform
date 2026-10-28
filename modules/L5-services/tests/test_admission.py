@@ -7,7 +7,7 @@ from uuid import uuid4
 
 import httpx
 from fastapi import HTTPException
-from l5_services.admission import admit_run, persist_admission
+from l5_services.admission import admit_run, persist_admission, submit_and_dispatch
 from l5_services.models.base import Base
 from l5_services.models.configuration import Configuration, ConfigurationVersion
 from l5_services.models.receipt import RunReceipt
@@ -139,6 +139,83 @@ class AtomicAdmissionTests(unittest.IsolatedAsyncioTestCase):
                                                            "poll_grace_seconds": 300},
         }
         return run_input, verified
+
+    async def test_transform_admits_pinned_inputs_and_dispatches_only_committed_work(self):
+        async with self.sessions() as session:
+            configuration = await session.get(Configuration, ("tenant-a", "configuration-a"))
+            configuration.service_id = "transform"
+            await session.commit()
+        source = {**self.submission()[0]["sources"][0], "record_type": "repository_commit"}
+        connection = self.submission()[1]["connection_ref"]
+        executor = {**source, "source_connection_id": "executor-control", "record_type": "executor_binding"}
+        policy = {**source, "record_type": "test_policy"}
+        qualification = {
+            "schema_version": "1.0", "interface": "synthetic", "cli_version": "test-only",
+            "binary_sha256": "a" * 64, "image_digest": "sha256:" + "b" * 64,
+            "definition_revision": "test-only", "region_qualification": "qualified",
+            "executor_qualification": "qualified",
+            **{name: {"status": "supported", "reason": "synthetic fixture",
+                      "receipt_sha256": "c" * 64}
+               for name in ("tool_isolation", "submit", "read", "resume")},
+            "cancel": {"status": "unsupported", "reason": "no remote cancel"},
+        }
+        captures, messages = [], []
+
+        class Capturer:
+            async def pin_source(self, product_id, project_id, request, *, idempotency_key):
+                captures.append(request)
+                return {"snapshot_id": "pinned", "source_ref": request["source_ref"],
+                        "exclusions": request["exclusions"], "expires_at": request["retain_until"],
+                        "content": {"artifact_id": "sealed", "version": "1", "sha256": "a" * 64,
+                                    "media_type": "application/octet-stream", "bytes": 2},
+                        "file_manifest": {"artifact_id": "manifest", "version": "1", "sha256": "b" * 64,
+                                          "media_type": "application/json", "bytes": 3},
+                        "file_count": 1}
+
+        async def publish(envelope, delay):
+            async with self.sessions() as session:
+                work = await session.get(Work, ("tenant-a", envelope["work_id"]))
+                self.assertIsNotNone(work)
+                self.assertIsNotNone(await session.get(Run, ("tenant-a", work.run_id)))
+            messages.append(envelope)
+
+        async def budget_guard(session, limits, scope, now, replay):
+            self.assertEqual(scope["tenant_id"], "tenant-a")
+            return None
+
+        for capability in ("refactor", "dependency_upgrade"):
+            with self.subTest(capability=capability):
+                goal = {"kind": capability, "summary": "Pinned goal"}
+                if capability == "dependency_upgrade":
+                    goal["target"] = {"kind": "dependency", "name": "example", "version": "2.0"}
+                run_input = {"service_id": "transform", "configuration_revision": 1,
+                             "binding_id": "binding-a", "capability": capability,
+                             "sources": [source], "transform_input": {"goal": goal}}
+                _, verified = self.submission()
+                verified.update(service_id="transform", source_refs=[source], capabilities=[capability],
+                                transform_qualification=qualification, qualified_executor_ref=executor,
+                                transform_settings={"connection_ref": connection,
+                                                    "executor_binding_ref": executor, "test_policy_ref": policy,
+                                                    "region": "example-region", "read_paths": ["src"],
+                                                    "write_paths": ["src/app.py"], "excluded_paths": [".git"],
+                                                    "goal_defaults": goal})
+                verified["trigger"] = {**verified["trigger"], "capability": capability, "source_refs": [source]}
+                key = "transform-" + capability
+                async with self.sessions() as session:
+                    run = await submit_and_dispatch(session, self.sessions, Capturer(), publish,
+                        run_input, verified, key, now=self.now, budget_guard=budget_guard)
+                self.assertEqual(run.admission["source_snapshots"][0]["source_ref"], source)
+                self.assertEqual(run.admission["transform_settings"]["goal_defaults"], goal)
+                self.assertEqual(run.input, run_input)
+                self.assertEqual(messages[-1]["schema_version"], "1.0")
+                self.assertEqual(set(messages[-1]), {"schema_version", "work_id", "generation"})
+                async with self.sessions() as session:
+                    replay = await submit_and_dispatch(session, self.sessions, Capturer(), publish,
+                        run_input, verified, key, now=self.now, budget_guard=budget_guard)
+                self.assertEqual(replay.run_id, run.run_id)
+        self.assertEqual(len(captures), 2)
+        self.assertEqual(len(messages), 2)
+        self.assertEqual(await self.counts(), [2, 2, 2])
 
     async def test_exact_capture_preserves_source_order_and_replay_never_recaptures(self):
         inputs, verified = self.submission()

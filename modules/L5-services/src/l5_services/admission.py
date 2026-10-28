@@ -80,6 +80,8 @@ def _exact_sources(run_input, scope):
     sources = run_input.get("sources")
     capability = run_input.get("capability")
     source_type = {"threat_model": "document", "code_review": "repository_commit"}.get(capability)
+    if run_input.get("service_id") == "transform":
+        source_type = "repository_commit"
     finops_context = run_input.get("service_id") == "finops" and capability == "cost_inquiry"
     if (source_type is None and not finops_context
             or not isinstance(sources, list) or not 1 <= len(sources) <= 100):
@@ -152,6 +154,25 @@ def _validate_target(run_input, verified):
                 or agent.get("project_id") != scope.get("project_id")
                 or not agent.get("record_id")):
             raise HTTPException(409, detail={"code": "native_unqualified"})
+    elif verified.get("service_id") == "transform":
+        from pydantic import ValidationError
+
+        from l5_services.adapters.transform.qualification import ProviderQualification
+        from l5_services.transform_contract import TransformSettings
+
+        try:
+            qualification = ProviderQualification.model_validate(verified.get("transform_qualification"))
+            settings = TransformSettings.model_validate(verified.get("transform_settings"))
+        except (ValidationError, TypeError, ValueError):
+            raise HTTPException(409, detail={"code": "native_unqualified"}) from None
+        if not qualification.ready_for_submission:
+            raise HTTPException(409, detail={"code": "native_unqualified"})
+        if (run_input["sources"][0] not in verified.get("source_refs", [])
+                or settings.connection_ref.model_dump() != verified.get("connection_ref")
+                or settings.executor_binding_ref.model_dump() != verified.get("qualified_executor_ref")
+                or run_input["capability"] not in verified.get("capabilities", [])
+                or trigger.get("source_refs") != run_input["sources"]):
+            raise HTTPException(409, detail={"code": "transform_readiness_unavailable"})
     elif verified.get("service_id") != "security" or run_input.get("service_id", "security") != "security":
         raise HTTPException(404, detail={"code": "not_found"})
     if verified.get("configuration_enabled") is not True:
@@ -303,7 +324,7 @@ async def admit_run(
         raise HTTPException(409, detail={"code": "idempotency_conflict"})
     if preparation.verified != verified:
         raise HTTPException(409, detail={"code": "stale_revision"})
-    if service_id in {"devops", "finops"}:
+    if service_id in {"devops", "finops", "transform"}:
         if budget_guard is None:
             raise HTTPException(503, detail={"code": "budget_authority_unavailable"})
         previous = await budget_guard(session, verified["limits"], scope, now, replay)
@@ -347,6 +368,10 @@ async def admit_run(
         admission["service_id"] = "finops"
         admission["native_agent_ref"] = verified["native_agent_ref"]
         admission["billing_scope"] = verified["billing_scope"]
+    elif service_id == "transform":
+        admission["service_id"] = "transform"
+        admission["transform_settings"] = verified["transform_settings"]
+        admission["transform_qualification"] = verified["transform_qualification"]
     elif run_input.get("capability") == "code_review":
         admission["native_space_ref"] = verified["native_space_ref"]
         admission["provider_identity"] = verified["provider_identity"]
