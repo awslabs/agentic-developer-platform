@@ -24,7 +24,7 @@ def parser():
         leaf = group.add_parser(name)
         leaf.add_argument("--product", required=True)
         leaf.add_argument("--project", required=True)
-        leaf.add_argument("--service", choices=("security", "devops", "finops"), default="security")
+        leaf.add_argument("--service", choices=("security", "devops", "finops", "transform"), default="security")
         if target:
             leaf.add_argument("--" + target.replace("_", "-"), required=True)
         if input_file:
@@ -63,7 +63,7 @@ def parser():
     wait = groups.add_parser("wait")
     wait.add_argument("--product", required=True)
     wait.add_argument("--project", required=True)
-    wait.add_argument("--service", choices=("security", "devops", "finops"), default="security")
+    wait.add_argument("--service", choices=("security", "devops", "finops", "transform"), default="security")
     wait.add_argument("--run-id", required=True)
     wait.add_argument("--wait-seconds", type=int, required=True)
     wait.add_argument("--poll-seconds", type=int, default=5)
@@ -151,6 +151,62 @@ FINOPS_RUN_STATES = {
 }
 
 
+def transform_verification(args, client, remaining):
+    base = ("/v1/products/" + identifier(args.product) + "/projects/" + identifier(args.project)
+            + "/services/transform/results")
+    cursor = None
+    deadline = time.monotonic() + remaining
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return None
+        page_path = base + "?" + urlencode({"limit": 100, **({"cursor": cursor} if cursor else {})})
+        page = client.request("GET", page_path, timeout=min(remaining, 10))
+        if not isinstance(page, dict) or not isinstance(page.get("items"), list):
+            raise common.CliError("The server returned an invalid result page.", "invalid_response", 5)
+        for item in page["items"]:
+            if not isinstance(item, dict):
+                raise common.CliError("The server returned an invalid result page.", "invalid_response", 5)
+            if item.get("run_id") != args.run_id:
+                continue
+            result_id = item.get("result_id")
+            if not isinstance(result_id, str):
+                raise common.CliError("The server returned an invalid result reference.", "invalid_response", 5)
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return None
+            result = client.request("GET", base + "/" + identifier(result_id), timeout=min(remaining, 10))
+            if not isinstance(result, dict) or result.get("run_id") != args.run_id or result.get("result_id") != result_id:
+                raise common.CliError("The server returned a mismatched result.", "invalid_response", 5)
+            return result
+        cursor = page.get("next_cursor")
+        if cursor is None:
+            return None
+        if not isinstance(cursor, str) or not 1 <= len(cursor) <= 2048:
+            raise common.CliError("The server returned an invalid result cursor.", "invalid_response", 5)
+
+
+def transform_outcome(receipt, result, args):
+    scope = result.get("scope")
+    run_scope = receipt["scope"]
+    if (result.get("service_id") != "transform" or not isinstance(scope, dict)
+            or scope.get("product_id") != args.product or scope.get("project_id") != args.project
+            or scope.get("tenant_id") != run_scope.get("tenant_id")
+            or scope.get("relationship_revision") != run_scope.get("relationship_revision")):
+        raise common.CliError("The server returned a mismatched scoped result.", "invalid_response", 5)
+    before, after = result.get("tests_before"), result.get("tests_after")
+    if (result.get("verification_status") == "succeeded"
+            and result.get("scope_status") == "passed"
+            and isinstance(before, list) and before and isinstance(after, list) and after
+            and all(isinstance(check, dict) and check.get("status") == "passed" for check in before + after)):
+        return "ok"
+    if result.get("verification_status") in {"partial", "failed"} or any(
+            isinstance(check, dict) and check.get("status") == "failed"
+            for checks in (before, after) if isinstance(checks, list) for check in checks):
+        return "failed"
+    return "unknown"
+
+
 def wait_for_run(args, client, path):
     if not 1 <= args.wait_seconds <= 3600 or not 1 <= args.poll_seconds <= 60:
         raise common.CliError("Wait must be 1–3600 seconds; poll interval must be 1–60 seconds.", "usage_error", 2)
@@ -165,13 +221,29 @@ def wait_for_run(args, client, path):
             if not isinstance(receipt, dict) or receipt.get("run_id") != args.run_id or not isinstance(receipt.get("state"), str):
                 raise common.CliError("The server returned an invalid run receipt.", "invalid_response", 5)
             state = receipt["state"]
-            if args.service == "finops":
+            if args.service in {"finops", "transform"}:
                 scope = receipt.get("scope")
                 if (state not in FINOPS_RUN_STATES or not isinstance(scope, dict)
                         or scope.get("product_id") != args.product or scope.get("project_id") != args.project):
-                    raise common.CliError("The server returned an invalid scoped FinOps run receipt.", "invalid_response", 5)
+                    raise common.CliError("The server returned an invalid scoped run receipt.", "invalid_response", 5)
+            if args.service == "transform" and (state == "outcome_unknown" or receipt.get("provider_state") == "unknown"):
+                response = common.envelope("unknown", "service wait", receipt,
+                                           "Read status or reconcile the same run ID; do not submit again.")
+                response["error"] = {"code": "run_outcome_unknown", "message": "The run outcome is unknown."}
+                return response
             if state == "succeeded":
-                return common.envelope("ok", "service wait", receipt)
+                if args.service == "transform":
+                    result = transform_verification(args, client, max(0, deadline - time.monotonic()))
+                    if result is not None:
+                        outcome = transform_outcome(receipt, result, args)
+                        response = common.envelope(outcome, "service wait", receipt)
+                        response["verification"] = result
+                        if outcome != "ok":
+                            response["error"] = {"code": "verification_" + outcome,
+                                                 "message": "Independent patch verification did not pass."}
+                        return response
+                else:
+                    return common.envelope("ok", "service wait", receipt)
             if state in {"partial", "failed", "blocked", "cancelled", "expired"}:
                 response = common.envelope("failed", "service wait", receipt)
                 response["error"] = {"code": "run_" + state, "message": "The run ended without a complete success."}
@@ -259,13 +331,20 @@ def execute(args, client):
                            "results", "result", "findings", "triage", "compare", "publication", "artifact"}:
         if args.service == "finops" and args.category in {"findings", "triage", "compare", "artifact"}:
             raise common.CliError("This operation is unavailable for FinOps.", "unsupported_operation", 5)
+        if args.service == "transform" and args.category == "publication":
+            raise common.CliError(
+                "Transform PR publication is unavailable: no separately authorized SCM handoff. Inspection never publishes.",
+                "capability_unavailable", 5,
+            )
+        if args.service == "transform" and args.category in {"findings", "triage", "compare"}:
+            raise common.CliError("This operation is unavailable for Transform.", "unsupported_operation", 5)
         if args.category == "retry" and args.service != "security":
             raise common.CliError("Run retry is unavailable for this service; reconcile the original run.",
                                   "unsupported_operation", 5)
         if args.category == "run":
             path += "/runs"
             method, body = "POST", input_json(args.input)
-            if args.service in {"devops", "finops"} and body.get("service_id") != args.service:
+            if args.service in {"devops", "finops", "transform"} and body.get("service_id") != args.service:
                 raise common.CliError("Run input service_id must match --service.", "usage_error", 2)
         elif args.category == "runs":
             path += "/runs" + page(args)
@@ -329,7 +408,15 @@ def execute(args, client):
         or args.category == "triage"
     ) and not etag:
         raise common.CliError("The server omitted the required resource ETag.", "invalid_response", 5)
-    response = common.envelope("ok", "service " + args.category + (" " + args.verb if hasattr(args, "verb") else ""), result)
+    if args.service == "transform" and args.category == "run":
+        scope = result.get("scope")
+        if (not isinstance(result.get("run_id"), str) or not isinstance(scope, dict)
+                or scope.get("product_id") != args.product or scope.get("project_id") != args.project):
+            raise common.CliError("The server returned an invalid scoped run receipt.", "invalid_response", 5)
+    response = common.envelope("accepted" if args.service == "transform" and args.category == "run" else "ok",
+                               "service " + args.category + (" " + args.verb if hasattr(args, "verb") else ""), result,
+                               "Run accepted, not verified. Use service wait for independent checks."
+                               if args.service == "transform" and args.category == "run" else None)
     if etag:
         response["etag"] = etag
     return response
@@ -343,8 +430,8 @@ def main(argv=None):
         emitted = common.emit(response, args.json)
         if not args.json and response.get("etag"):
             print("ETag:", response["etag"])
-        if args.category == "wait" and response["status"] in {"pending", "failed"}:
-            return 7 if response["status"] == "pending" else 6
+        if args.category == "wait" and response["status"] in {"pending", "failed", "unknown"}:
+            return {"pending": 7, "failed": 6, "unknown": 8}[response["status"]]
         return emitted
     except common.CliError as error:
         common.report_error(error, "service", "--json" in argv, include_http_status=True)

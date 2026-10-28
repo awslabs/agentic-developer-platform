@@ -1,5 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import parity from '@/__tests__/fixtures/transform-client-parity.json';
 import { listFinOpsRuns, listFinOpsResults } from '@/services/l5Services';
+import { checkTransformConfiguration, getTransformConfiguration, getTransformConfigurationVersion, getTransformOptions, saveTransformConfiguration } from '@/services/l5Services';
+import { getTransformArtifact, getTransformResult, getTransformRun, listTransformResults, listTransformRuns, mutateTransformRun, readTransformPatch, submitTransformRun } from '@/services/l5Services';
 import { getFinOpsConfiguration, saveFinOpsConfiguration, startFinOpsBinding, submitFinOpsRun, getFinOpsRun, getFinOpsResult, getSecurityBinding, getSecurityConfiguration, getSecurityOptions, saveSecurityConfiguration, startSecurityBindingOperation, listSecurityRuns, getSecurityRun, submitSecurityRun, mutateSecurityRun, listSecurityResults, getSecurityResult, listSecurityFindings, listSecurityTriage, setSecurityTriage, compareSecurityResults, getSecurityPublication, retrySecurityPublication } from '@/services/l5Services';
 
 const fetchMock = vi.fn();
@@ -179,5 +182,97 @@ describe('FinOps scoped Product transport', () => {
     expect(fetchMock.mock.calls[2][1]).toMatchObject({ method: 'POST', headers: expect.objectContaining({ 'Idempotency-Key': 'setup-key-example-123456' }) });
     expect(fetchMock.mock.calls[3][1]).toMatchObject({ method: 'POST', headers: expect.objectContaining({ 'Idempotency-Key': 'inquiry-key-example-123456' }), body: JSON.stringify(input) });
     expect(fetchMock).toHaveBeenCalledTimes(6);
+  });
+});
+
+
+describe('Transform configuration transport', () => {
+  beforeEach(() => { vi.resetAllMocks(); globalThis.fetch = fetchMock; });
+  it('checks current readiness through the scoped server without submitting work', async () => {
+    fetchMock.mockResolvedValueOnce(new Response('{"ready":true,"gaps":[]}'));
+    expect(await checkTransformConfiguration('product/a', 'project/b')).toEqual({ ready: true, gaps: [] });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0][0]).toContain('/products/product%2Fa/projects/project%2Fb/services/transform/configuration/check');
+    expect(fetchMock.mock.calls[0][1]).toMatchObject({ method: 'POST' });
+  });
+  it('retains the quoted ETag for scoped options, history and conditional save', async () => {
+    fetchMock.mockResolvedValueOnce(new Response('{"service_id":"transform"}'))
+      .mockResolvedValueOnce(new Response('{"revision":2}', { headers: { ETag: '"revision-two"' } }))
+      .mockResolvedValueOnce(new Response('{"revision":1}', { headers: { ETag: '"revision-one"' } }))
+      .mockResolvedValueOnce(new Response('{"revision":3}', { headers: { ETag: '"revision-three"' } }));
+    await getTransformOptions('product/a', 'project/b');
+    const current = await getTransformConfiguration('product/a', 'project/b');
+    const previous = await getTransformConfigurationVersion('product/a', 'project/b', 1);
+    await saveTransformConfiguration('product/a', 'project/b', { service_id: 'transform', capabilities: ['refactor'], enabled: false, transform: {} as never }, current.etag, 'receipt-example-123456');
+    expect(previous.etag).toBe('"revision-one"');
+    expect(fetchMock.mock.calls.map(call => call[0])).toEqual([
+      expect.stringContaining('/products/product%2Fa/projects/project%2Fb/services/transform/configuration/options'),
+      expect.stringContaining('/products/product%2Fa/projects/project%2Fb/services/transform/configuration'),
+      expect.stringContaining('/products/product%2Fa/projects/project%2Fb/services/transform/configuration/versions/1'),
+      expect.stringContaining('/products/product%2Fa/projects/project%2Fb/services/transform/configuration'),
+    ]);
+    expect(fetchMock.mock.calls[3][1]).toMatchObject({ method: 'PUT', headers: expect.objectContaining({ 'If-Match': '"revision-two"', 'Idempotency-Key': 'receipt-example-123456' }) });
+  });
+});
+
+
+describe('Transform run and evidence transport', () => {
+  beforeEach(() => { vi.resetAllMocks(); globalThis.fetch = fetchMock; });
+  it('keeps each opaque page cursor scoped and encoded', async () => {
+    fetchMock.mockResolvedValueOnce(new Response('{"items":[],"next_cursor":"runs-next"}'))
+      .mockResolvedValueOnce(new Response('{"items":[],"next_cursor":"results-next"}'));
+    expect(await listTransformRuns('product/a', 'project/b', 'run/next+page')).toEqual({ items: [], next_cursor: 'runs-next' });
+    expect(await listTransformResults('product/a', 'project/b', 'result/next+page')).toEqual({ items: [], next_cursor: 'results-next' });
+    expect(fetchMock.mock.calls[0][0]).toContain('/products/product%2Fa/projects/project%2Fb/services/transform/runs?cursor=run%2Fnext%2Bpage');
+    expect(fetchMock.mock.calls[1][0]).toContain('/products/product%2Fa/projects/project%2Fb/services/transform/results?cursor=result%2Fnext%2Bpage');
+  });
+  it('reads the shared pinned run and independent failing test evidence without promoting unknown to passed', async () => {
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify(parity.run), { headers: { ETag: '"2"' } }))
+      .mockResolvedValueOnce(new Response(JSON.stringify(parity.result), { headers: { ETag: '"3"' } }));
+    const run = await getTransformRun('product-example', 'project-example', parity.run.run_id);
+    const result = await getTransformResult('product-example', 'project-example', parity.result.result_id);
+    expect(run).toEqual({ value: parity.run, etag: '"2"' });
+    expect(result).toEqual({ value: parity.result, etag: '"3"' });
+    expect(result.value.tests_after[0].status).toBe('failed');
+    expect(run.value.provider_state).toBe('unknown');
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+      expect.stringContaining('/products/product-example/projects/project-example/services/transform/runs/run-one'),
+      expect.stringContaining('/products/product-example/projects/project-example/services/transform/results/result-example'),
+    ]);
+  });
+  it('preserves status, ETag and idempotency for accepted runs and read-only results', async () => {
+    fetchMock.mockResolvedValueOnce(new Response('{"run_id":"run-one"}', { status: 202, headers: { ETag: '"run-one"' } }))
+      .mockResolvedValueOnce(new Response('{"run_id":"run-one"}', { headers: { ETag: '"run-two"' } }))
+      .mockResolvedValueOnce(new Response('{"run_id":"run-one"}', { status: 202, headers: { ETag: '"run-three"' } }))
+      .mockResolvedValueOnce(new Response('{"items":[]}'))
+      .mockResolvedValueOnce(new Response('{"items":[]}'))
+      .mockResolvedValueOnce(new Response('{"result_id":"result-one"}', { headers: { ETag: '"result-one"' } }));
+    const input = { service_id: 'transform' as const, configuration_revision: 3, binding_id: 'binding-one', capability: 'refactor' as const, sources: [], transform_input: { goal: { kind: 'refactor' as const, summary: 'Improve structure' } } };
+    const accepted = await submitTransformRun('product/a', 'project/b', input, 'submit-receipt-123456');
+    const read = await getTransformRun('product/a', 'project/b', accepted.value.run_id);
+    const cancelled = await mutateTransformRun('product/a', 'project/b', read.value.run_id, 'cancel', 'stop', 'cancel-receipt-123456');
+    await listTransformRuns('product/a', 'project/b');
+    await listTransformResults('product/a', 'project/b');
+    const result = await getTransformResult('product/a', 'project/b', 'result-one');
+    expect([accepted.etag, read.etag, cancelled.etag, result.etag]).toEqual(['"run-one"', '"run-two"', '"run-three"', '"result-one"']);
+    expect(fetchMock.mock.calls[0][1]).toMatchObject({ method: 'POST', headers: expect.objectContaining({ 'Idempotency-Key': 'submit-receipt-123456' }), body: JSON.stringify(input) });
+    expect(fetchMock.mock.calls[2][1]).toMatchObject({ method: 'POST', headers: expect.objectContaining({ 'Idempotency-Key': 'cancel-receipt-123456' }), body: '{"reason":"stop"}' });
+    expect(fetchMock.mock.calls[5][0]).toContain('/products/product%2Fa/projects/project%2Fb/services/transform/results/result-one');
+  });
+  it('does not turn unavailable readback into a passed result', async () => {
+    fetchMock.mockResolvedValueOnce(new Response('{"detail":{"code":"transform_unavailable"}}', { status: 503 }));
+    await expect(listTransformResults('product', 'project')).rejects.toMatchObject({ status: 503, detail: { code: 'transform_unavailable' } });
+  });
+  it('requires matching artifact identity and a browser-verified SHA-256 before showing patch bytes', async () => {
+    const digest = 'a'.repeat(64);
+    const artifact = { artifact_id: 'artifact-one', sha256: digest };
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ artifact }), { headers: { 'Content-Type': 'application/json' } }))
+      .mockResolvedValueOnce(new Response('original patch', { headers: { 'Content-Type': 'text/x-diff', 'X-Adp-Content-Sha256': digest } }));
+    await getTransformArtifact('product', 'project', 'artifact-one');
+    vi.stubGlobal('crypto', { subtle: { digest: vi.fn().mockResolvedValue(Uint8Array.from(Array(32).fill(170)).buffer) } });
+    expect(await readTransformPatch('product', 'project', 'artifact-one', digest)).toBe('original patch');
+    vi.unstubAllGlobals();
+    fetchMock.mockResolvedValueOnce(new Response('forged patch', { headers: { 'Content-Type': 'text/x-diff', 'X-Adp-Content-Sha256': 'b'.repeat(64) } }));
+    await expect(readTransformPatch('product', 'project', 'artifact-one', digest)).rejects.toThrow('metadata');
   });
 });

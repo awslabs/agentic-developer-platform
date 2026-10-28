@@ -742,9 +742,17 @@ def artifacts():
             arguments.update({"limit": {"type": "integer", "minimum": 1, "maximum": 100}, "cursor": text(2048)})
             optional.extend(["limit", "cursor"])
         input_schema = with_definitions(obj(arguments, optional), schema["$defs"])
-        output_schema = with_definitions(obj({"data": ref(response), "http_status": {"enum": [200, 201]} if name == "saveConfiguration" else {"const": int(status)}, "etag": ref("ETag")}, optional=() if response in {"Configuration", "Binding", "Triage", "TriageList"} else ("etag",)), schema["$defs"])
+        output_definitions = schema["$defs"]
+        description = ui
+        if name == "downloadArtifact":
+            output_definitions = {**output_definitions, "ArtifactRef": obj({
+                **output_definitions["ArtifactRef"]["properties"],
+                "content_base64": {"type": "string", "contentEncoding": "base64", "maxLength": 349528},
+            }, optional=("content_base64",))}
+            description = "Return an authorized artifact reference; Transform also returns at most 256 KiB of verified original patch bytes as base64. Larger artifacts require scoped CLI download"
+        output_schema = with_definitions(obj({"data": ref(response), "http_status": {"enum": [200, 201]} if name == "saveConfiguration" else {"const": int(status)}, "etag": ref("ETag")}, optional=() if response in {"Configuration", "Binding", "Triage", "TriageList"} else ("etag",)), output_definitions)
         if effect != "launch":
-            tools.append({"name": tool_name, "description": ui, "inputSchema": input_schema, "outputSchema": output_schema, "annotations": {"readOnlyHint": effect == "read", "destructiveHint": name in {"startBindingOperation", "cancelRun"}}, "x-http-operation": name})
+            tools.append({"name": tool_name, "description": description, "inputSchema": input_schema, "outputSchema": output_schema, "annotations": {"readOnlyHint": effect == "read", "destructiveHint": name in {"startBindingOperation", "cancelRun"}}, "x-http-operation": name})
         matrix.append([name, method.upper(), suffix or "../services", request or "-", "binary" if name == "downloadArtifact" else response, effect, ui, cli, tool_name])
     openapi = {"openapi": "3.1.0", "info": {"title": "Proposed ADP L5 API", "version": "1.0.0"}, "servers": [{"url": "https://api.example.org"}], "security": [{"platformAuth": []}], "components": {"securitySchemes": {"platformAuth": {"type": "http", "scheme": "bearer", "description": "Existing gateway identity middleware; verified internal IAM transport is separately enforced for service callers."}}}, "paths": paths}
     record = {"tenant_id": "example-team", "project_id": "project-example", "source_connection_id": "connection-example", "record_type": "repository_commit", "record_id": "repository-example", "record_revision": "a" * 40}

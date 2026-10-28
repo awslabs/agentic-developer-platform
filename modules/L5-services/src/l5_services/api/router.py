@@ -30,6 +30,13 @@ def create_router(backend_dependency):
         response.headers["Cache-Control"] = "no-store"
         return configuration
 
+    @router.get("/configuration/versions", operation_id="listConfigurationVersions")
+    async def list_configuration_versions(product_id: str, project_id: str, service_id: str,
+                                          response: Response, backend=Depends(backend_dependency)):
+        _check_service(service_id)
+        response.headers["Cache-Control"] = "no-store"
+        return {"items": await backend.versions(product_id, project_id, service_id)}
+
     @router.get("/configuration/versions/{revision}", operation_id="getConfigurationVersion")
     async def get_configuration_version(
         product_id: str, project_id: str, service_id: str, revision: int,

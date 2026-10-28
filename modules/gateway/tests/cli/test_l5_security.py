@@ -1507,3 +1507,19 @@ def test_installed_finops_result_keeps_native_and_billing_outcomes_separate(
     assert code == 0 and recovered["detail"] == run
     assert CrossClientInstalledGateway.provider_runs == 0
     assert all(method == "GET" for method, _, _ in CrossClientInstalledGateway.requests)
+
+
+def test_installed_product_cli_offers_transform_without_provider_setup(installed_cross_client_gateway):
+    import subprocess
+
+    _gateway, _address, binary, environment, _authorization, _other_authorization = installed_cross_client_gateway
+    for arguments in (("run", "--help"), ("wait", "--help"), ("result", "show", "--help")):
+        completed = subprocess.run(
+            [str(binary / "adp"), "service", *arguments],
+            env=environment,
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        assert completed.returncode == 0, completed.stderr
+        assert "transform" in completed.stdout

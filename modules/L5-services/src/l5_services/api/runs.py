@@ -9,10 +9,12 @@ from l5_services.models.run import view_run
 from l5_services.run_input import validate_run_input
 
 
-def validate_mutation(service_id, body, idempotency_key, *, allow_devops=False, allow_finops=False):
-    reject_unqualified_transform(service_id)
+def validate_mutation(service_id, body, idempotency_key, *, allow_devops=False, allow_finops=False, backend=None):
+    if service_id == "transform" and getattr(backend, "transform_submission_ready", False) is not True:
+        reject_unqualified_transform(service_id)
     if (service_id != "security" and not (allow_devops and service_id == "devops")
-            and not (allow_finops and service_id == "finops")):
+            and not (allow_finops and service_id == "finops")
+            and not (backend is not None and service_id == "transform")):
         raise HTTPException(404, detail={"code": "not_found"})
     if idempotency_key is None:
         raise HTTPException(428, detail={"code": "precondition_required"})
@@ -40,8 +42,11 @@ def create_runs_router(backend_dependency):
         idempotency_key: str | None = Header(None, alias="Idempotency-Key"),
         backend=Depends(backend_dependency),
     ):
-        reject_unqualified_transform(service_id)
-        if service_id not in {"security", "devops", "finops", "well_architected"}:
+        if service_id == "transform" and getattr(backend, "transform_submission_ready", False) is not True:
+            if callable(getattr(backend, "current", None)):
+                await backend.current(product_id, project_id, service_id)
+            reject_unqualified_transform(service_id)
+        if service_id not in {"security", "devops", "finops", "well_architected", "transform"}:
             raise HTTPException(404, detail={"code": "not_found"})
         if idempotency_key is None:
             raise HTTPException(428, detail={"code": "precondition_required"})
@@ -61,8 +66,7 @@ def create_runs_router(backend_dependency):
         limit: int = Query(25, ge=1, le=100), cursor: str | None = Query(None, min_length=1, max_length=2048),
         backend=Depends(backend_dependency),
     ):
-        reject_unqualified_transform(service_id)
-        if service_id not in {"security", "devops", "finops"}:
+        if service_id not in {"security", "devops", "finops", "transform"}:
             raise HTTPException(404, detail={"code": "not_found"})
         if service_id == "finops" and cursor is not None:
             await backend.get_run(product_id, project_id, service_id, cursor)
@@ -77,8 +81,7 @@ def create_runs_router(backend_dependency):
     @router.get("/runs/{run_id}", operation_id="getRun")
     async def get_run(product_id: str, project_id: str, service_id: str, run_id: str,
                       response: Response, backend=Depends(backend_dependency)):
-        reject_unqualified_transform(service_id)
-        if service_id not in {"security", "devops", "finops"}:
+        if service_id not in {"security", "devops", "finops", "transform"}:
             raise HTTPException(404, detail={"code": "not_found"})
         run = await backend.get_run(product_id, project_id, service_id, run_id)
         response.headers["ETag"] = f'"{run.revision}"'
@@ -91,7 +94,10 @@ def create_runs_router(backend_dependency):
         idempotency_key: str | None = Header(None, alias="Idempotency-Key"),
         backend=Depends(backend_dependency),
     ):
-        reason = validate_mutation(service_id, body, idempotency_key, allow_devops=True, allow_finops=True)
+        if service_id == "transform" and getattr(backend, "transform_submission_ready", False) is not True:
+            if callable(getattr(backend, "current", None)):
+                await backend.current(product_id, project_id, service_id)
+        reason = validate_mutation(service_id, body, idempotency_key, allow_devops=True, allow_finops=True, backend=backend)
         run = await backend.cancel_run(product_id, project_id, service_id, run_id, reason, idempotency_key)
         return mutation_response(run, response)
 
@@ -101,7 +107,10 @@ def create_runs_router(backend_dependency):
         idempotency_key: str | None = Header(None, alias="Idempotency-Key"),
         backend=Depends(backend_dependency),
     ):
-        reason = validate_mutation(service_id, body, idempotency_key, allow_devops=True, allow_finops=True)
+        if service_id == "transform" and getattr(backend, "transform_submission_ready", False) is not True:
+            if callable(getattr(backend, "current", None)):
+                await backend.current(product_id, project_id, service_id)
+        reason = validate_mutation(service_id, body, idempotency_key, allow_devops=True, allow_finops=True, backend=backend)
         run = await backend.reconcile_run(product_id, project_id, service_id, run_id, reason, idempotency_key)
         return mutation_response(run, response)
 

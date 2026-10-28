@@ -43,6 +43,86 @@ export interface SecurityConfiguration {
 
 export interface Versioned<T> { value: T; etag: string }
 
+export interface TransformOptions extends Omit<SecurityOptions, 'capabilities'> {
+  service_id: 'transform';
+  capabilities: ('refactor' | 'dependency_upgrade')[];
+  readiness: { capability: string; status: string; gaps: { code: string; field: string }[] }[];
+}
+export interface TransformSettings {
+  connection_ref: RecordReference;
+  executor_binding_ref?: RecordReference;
+  test_policy_ref?: RecordReference;
+  definition_ref?: RecordReference;
+  region: string;
+  read_paths: string[];
+  write_paths: string[];
+  excluded_paths: string[];
+  goal_defaults: { kind: 'refactor' | 'dependency_upgrade'; summary: string; target?: unknown };
+}
+export type TransformConfiguration = Omit<SecurityConfiguration, 'settings'> & {
+  settings: Omit<SecuritySettings, 'capabilities'> & {
+    service_id: 'transform';
+    capabilities: TransformOptions['capabilities'];
+    transform: TransformSettings;
+  };
+};
+export const transformPath = (productId: string, projectId: string) =>
+  `/v1/products/${encodeURIComponent(productId)}/projects/${encodeURIComponent(projectId)}/services/transform`;
+export const getTransformOptions = (productId: string, projectId: string) =>
+  apiClient.get<TransformOptions>(`${transformPath(productId, projectId)}/configuration/options`);
+export const getTransformConfiguration = (productId: string, projectId: string) =>
+  apiClient.requestWithEtag<TransformConfiguration>(`${transformPath(productId, projectId)}/configuration`);
+export const checkTransformConfiguration = (productId: string, projectId: string) =>
+  apiClient.post<{ ready: boolean; gaps: string[] }>(`${transformPath(productId, projectId)}/configuration/check`);
+export const getTransformConfigurationVersion = (productId: string, projectId: string, revision: number) =>
+  apiClient.requestWithEtag<TransformConfiguration>(`${transformPath(productId, projectId)}/configuration/versions/${revision}`);
+export const saveTransformConfiguration = (
+  productId: string, projectId: string, choices: { service_id: 'transform'; capabilities: TransformOptions['capabilities'];
+    enabled: boolean; transform: TransformSettings; source_refs?: RecordReference[]; overrides?: SecuritySettings['overrides'] },
+  etag?: string, receipt = productReceipt(),
+) => apiClient.requestWithEtag<TransformConfiguration>(`${transformPath(productId, projectId)}/configuration`, {
+  method: 'PUT', headers: { 'Idempotency-Key': receipt, ...(etag ? { 'If-Match': etag } : { 'If-None-Match': '*' }) }, body: choices,
+});
+
+export interface TransformRunInput {
+  service_id: 'transform'; configuration_revision: number; binding_id: string;
+  capability: TransformOptions['capabilities'][number];
+  sources: RecordReference[]; transform_input: { goal: TransformSettings['goal_defaults'] };
+}
+export type TransformRun = SecurityRun & { input?: TransformRunInput };
+export interface TransformCheck { name?: string; status: string; reason?: string; receipt?: { [key: string]: unknown } }
+export interface TransformArtifact { artifact_id: string; version: string; sha256: string; media_type: string; bytes: number; tenant_id: string; project_id: string; expires_at: string }
+export interface TransformResult {
+  service_id: 'transform'; scope: SecurityScope; result_id: string; run_id: string; revision: number;
+  observed_at: string; verification_status: string; provider_attribution?: { [key: string]: unknown };
+  original_patch: { sha256: string; bytes: number }; retained_artifacts: { original_patch?: TransformArtifact };
+  tests_before: TransformCheck[]; tests_after: TransformCheck[];
+  scope_status: string; dependency_comparison?: { status: string }; limitations: string[];
+  cost_status: 'observed' | 'unknown'; retention_expires_at: string;
+}
+export const listTransformBindings = (productId: string, projectId: string) =>
+  apiClient.get<{ items: SecurityBinding[] }>(`${transformPath(productId, projectId)}/bindings`);
+export const listTransformRuns = (productId: string, projectId: string, cursor?: string) =>
+  apiClient.get<{ items: TransformRun[]; next_cursor?: string }>(`${transformPath(productId, projectId)}/runs${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`);
+export const getTransformRun = (productId: string, projectId: string, runId: string) =>
+  apiClient.requestWithEtag<TransformRun>(`${transformPath(productId, projectId)}/runs/${encodeURIComponent(runId)}`);
+export const submitTransformRun = (productId: string, projectId: string, input: TransformRunInput, receipt = productReceipt()) =>
+  apiClient.requestWithEtag<TransformRun>(`${transformPath(productId, projectId)}/runs`, {
+    method: 'POST', headers: { 'Idempotency-Key': receipt }, body: input,
+  });
+export const mutateTransformRun = (productId: string, projectId: string, runId: string, action: 'cancel' | 'reconcile', reason: string, receipt = productReceipt()) =>
+  apiClient.requestWithEtag<TransformRun>(`${transformPath(productId, projectId)}/runs/${encodeURIComponent(runId)}/${action}`, {
+    method: 'POST', headers: { 'Idempotency-Key': receipt }, body: { reason },
+  });
+export const listTransformResults = (productId: string, projectId: string, cursor?: string) =>
+  apiClient.get<{ items: TransformResult[]; next_cursor?: string }>(`${transformPath(productId, projectId)}/results${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`);
+export const getTransformResult = (productId: string, projectId: string, resultId: string) =>
+  apiClient.requestWithEtag<TransformResult>(`${transformPath(productId, projectId)}/results/${encodeURIComponent(resultId)}`);
+export const getTransformArtifact = (productId: string, projectId: string, artifactId: string) =>
+  apiClient.get<{ artifact: TransformArtifact; download_path: string; expires_at: string }>(`${transformPath(productId, projectId)}/artifacts/${encodeURIComponent(artifactId)}`);
+export const readTransformPatch = (productId: string, projectId: string, artifactId: string, sha256: string) =>
+  apiClient.requestVerifiedText(`${transformPath(productId, projectId)}/artifacts/${encodeURIComponent(artifactId)}/content`, sha256);
+
 export type DevOpsCapability = 'investigation' | 'release_readiness' | 'release_verification' | 'prevention';
 export interface DevOpsOptions {
   connections: RecordReference[];

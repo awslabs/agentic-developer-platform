@@ -93,6 +93,19 @@ export class ApiClient {
     return fetch(`${this.baseUrl}${endpoint}`, config);
   }
 
+  async requestVerifiedText(endpoint: string, sha256: string): Promise<string> {
+    const response = await this.send(endpoint);
+    if (!response.ok) return this.handleResponse<string>(response);
+    if (!['text/x-diff', 'text/plain'].includes(response.headers.get('Content-Type')?.split(';')[0] ?? '')
+      || response.headers.get('X-Adp-Content-Sha256') !== sha256) throw new Error('Artifact metadata does not match the retained patch.');
+    const contents = await response.arrayBuffer();
+    if (contents.byteLength > 1024 * 1024) throw new Error('Patch exceeds the in-browser inspection limit.');
+    const digest = await crypto.subtle.digest('SHA-256', contents);
+    const observed = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+    if (observed !== sha256) throw new Error('Artifact digest does not match the retained patch.');
+    return new TextDecoder('utf-8', { fatal: true }).decode(contents);
+  }
+
   async request<T>(endpoint: string, options: RequestOptions = {}): Promise<T> {
     const response = await this.send(endpoint, options);
     return this.handleResponse<T>(response, options.preserveSessionOnUnauthorized);

@@ -104,13 +104,14 @@ def normalize_result(run, result_id, version, collected, now):
 
 class ResultStore:
     def __init__(self, session, runs, *, actor_id=None, clock=None,
-                 transform_artifact_store=None, artifact_authority=None):
+                 transform_artifact_store=None, artifact_authority=None, service_id=None):
         self.session = session
         self.runs = {run.run_id: run for run in runs}
         self.actor_id = actor_id
         self.clock = clock or (lambda: datetime.now(UTC))
         self.transform_artifact_store = transform_artifact_store
         self.artifact_authority = artifact_authority
+        self.service_id = service_id
 
     @property
     def transform_reader_ready(self):
@@ -383,7 +384,7 @@ class ResultStore:
         return reference, contents
 
     async def artifact(self, artifact_id):
-        if self.runs and all(run.service_id == "transform" for run in self.runs.values()):
+        if self.service_id == "transform" or (self.runs and all(run.service_id == "transform" for run in self.runs.values())):
             return await self._transform_artifact(artifact_id)
         if artifact_id.startswith("readback-"):
             from l5_services.models.evidence import AssessmentResult

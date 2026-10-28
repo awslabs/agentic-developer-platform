@@ -33459,7 +33459,7 @@
   },
   {
     "name": "l5___download_artifact",
-    "description": "Return an authorized artifact reference; download bytes through the scoped HTTP path",
+    "description": "Return an authorized artifact reference; Transform also returns at most 256 KiB of verified original patch bytes as base64. Larger artifacts require scoped CLI download",
     "inputSchema": {
       "type": "object",
       "additionalProperties": false,
@@ -33537,6 +33537,11 @@
             "bytes": {
               "type": "integer",
               "minimum": 0
+            },
+            "content_base64": {
+              "type": "string",
+              "contentEncoding": "base64",
+              "maxLength": 349528
             }
           },
           "required": [

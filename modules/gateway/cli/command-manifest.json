@@ -12264,7 +12264,9 @@
           "GET"
         ],
         "paths": [
-          "/v1/products/{product_id}/projects/{project_id}/services/{service_id}/runs/{run_id}"
+          "/v1/products/{product_id}/projects/{project_id}/services/{service_id}/runs/{run_id}",
+          "/v1/products/{product_id}/projects/{project_id}/services/transform/results",
+          "/v1/products/{product_id}/projects/{project_id}/services/transform/results/{result_id}"
         ],
         "schema": "Scoped L5 service v1; keyed mutation and bounded readback"
       },

@@ -1,0 +1,721 @@
+{
+  "version": 2,
+  "issue": 9094,
+  "updated_at": "2026-10-28T17:20:41.024Z",
+  "node_address": "l5-transform-9077/epic-9077/w02-execution-clients/tf05-build",
+  "flow_id": "ad77ae4d-1a03-4466-a500-cc2a82ee77f5",
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Show Transform settings and progress consistently across clients",
+      "status": "blocked",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c2",
+        "AC-01-c3",
+        "AC-01-c4",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-t-live",
+        "AC-01-t2",
+        "AC-01-t3",
+        "AC-01-t4",
+        "AC-01-t5"
+      ],
+      "completed": 10,
+      "total": 11
+    },
+    {
+      "id": "P2",
+      "title": "Keep denied requests and conflicts free of side effects",
+      "status": "blocked",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t-live"
+      ],
+      "completed": 3,
+      "total": 4
+    },
+    {
+      "id": "P3",
+      "title": "Keep patch inspection separate from authorized publication",
+      "status": "blocked",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t-live"
+      ],
+      "completed": 3,
+      "total": 4
+    },
+    {
+      "id": "P4",
+      "title": "Prove scenarios against independent records",
+      "status": "done",
+      "taskIds": [
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "SCN-03-c1",
+        "SCN-03-t1"
+      ],
+      "completed": 6,
+      "total": 6
+    },
+    {
+      "id": "P5",
+      "title": "Match the required gateway formatting rules",
+      "status": "done",
+      "taskIds": [
+        "CI-c1",
+        "CI-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Expose Transform configuration, history and readiness in the Product workspace",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; unchanged by this formatting repair.",
+      "planStep": {
+        "id": "P1",
+        "title": "Show Transform settings and progress consistently across clients"
+      },
+      "commits": [
+        "56377b1"
+      ],
+      "started_at": "2026-10-28T15:31:55.884Z",
+      "finished_at": "2026-10-28T15:36:56.935Z",
+      "run_id": "orch:93659dbd-05ad-51bb-815b-1209195d85d3",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; unchanged by this formatting repair."
+    },
+    {
+      "id": "AC-01-c2",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Expose Transform runs, freshness, original diff, checks and limitations in the Product workspace",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/pages/products/services/TransformRunsResults.tsx"
+      ],
+      "note": "Prior F2/F5 repairs retained; frontend unchanged in this batch.",
+      "planStep": {
+        "id": "P1",
+        "title": "Show Transform settings and progress consistently across clients"
+      },
+      "commits": [
+        "81633a7"
+      ],
+      "started_at": "2026-10-28T15:36:56.935Z",
+      "finished_at": "2026-10-28T15:40:57.046Z",
+      "run_id": "orch:93659dbd-05ad-51bb-815b-1209195d85d3",
+      "attempt": 1,
+      "checkpoint_note": "Prior F2/F5 repairs retained; frontend unchanged in this batch."
+    },
+    {
+      "id": "AC-01-c3",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Add Transform selection and accepted-versus-passed wait behavior to the installed CLI",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/cli/adp-service.py"
+      ],
+      "note": "Prior F4 repair retained; affected CLI tests pass.",
+      "planStep": {
+        "id": "P1",
+        "title": "Show Transform settings and progress consistently across clients"
+      },
+      "commits": [
+        "3386297"
+      ],
+      "started_at": "2026-10-28T15:40:57.046Z",
+      "finished_at": "2026-10-28T15:47:34.712Z",
+      "run_id": "orch:93659dbd-05ad-51bb-815b-1209195d85d3",
+      "attempt": 1,
+      "checkpoint_note": "Prior F4 repair retained; affected CLI tests pass."
+    },
+    {
+      "id": "AC-01-c4",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Expose Transform typed operations and result envelopes through installed MCP",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/l5-services/contracts/v1/catalog.py"
+      ],
+      "note": "Prior F3 generator repair retained; this batch only formats the MCP implementation and tests.",
+      "planStep": {
+        "id": "P1",
+        "title": "Show Transform settings and progress consistently across clients"
+      },
+      "commits": [
+        "ea86900"
+      ],
+      "started_at": "2026-10-28T15:47:34.712Z",
+      "finished_at": "2026-10-28T15:52:32.053Z",
+      "run_id": "orch:93659dbd-05ad-51bb-815b-1209195d85d3",
+      "attempt": 1,
+      "checkpoint_note": "Prior F3 generator repair retained; this batch only formats the MCP implementation and tests."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Connect all clients to the same Product-scoped Transform routes",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/l5_integration.py",
+        "modules/gateway/frontend/src/services/l5Services.ts"
+      ],
+      "note": "Prior F1 readiness repair retained. Gateway syntax tree is unchanged by formatting; route regressions pass.",
+      "planStep": {
+        "id": "P1",
+        "title": "Show Transform settings and progress consistently across clients"
+      },
+      "commits": [
+        "2abb9bf"
+      ],
+      "started_at": "2026-10-28T15:52:32.053Z",
+      "finished_at": "2026-10-28T16:02:25.080Z",
+      "run_id": "orch:93659dbd-05ad-51bb-815b-1209195d85d3",
+      "attempt": 1,
+      "checkpoint_note": "Prior F1 readiness repair retained. Gateway syntax tree is unchanged by formatting; route regressions pass."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run scoped configuration UI and transport tests with independent response fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/pages/products/services/TransformServiceTab.test.tsx",
+        "modules/gateway/frontend/src/__tests__/services/l5Services.test.ts"
+      ],
+      "note": "Prior frontend verification retained; not rerun for this Python-only formatting batch.",
+      "planStep": {
+        "id": "P1",
+        "title": "Show Transform settings and progress consistently across clients"
+      },
+      "started_at": "2026-10-28T15:36:56.935Z",
+      "finished_at": "2026-10-28T15:36:56.935Z",
+      "run_id": "orch:93659dbd-05ad-51bb-815b-1209195d85d3",
+      "attempt": 1,
+      "checkpoint_note": "Prior frontend verification retained; not rerun for this Python-only formatting batch."
+    },
+    {
+      "id": "AC-01-t-live",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Verify one installed journey per client against live independent records",
+      "status": "blocked",
+      "covers": [
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Unchanged: TF07 owns installed-entry live verification after integration. Not performed here.",
+      "planStep": {
+        "id": "P1",
+        "title": "Show Transform settings and progress consistently across clients"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: TF07 owns installed-entry live verification after integration. Not performed here."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Preserve scoped authorization and optimistic mutation preconditions across clients",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained. Formatting preserves executable authorization and mutation logic.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep denied requests and conflicts free of side effects"
+      },
+      "commits": [
+        "542479f"
+      ],
+      "started_at": "2026-10-28T16:02:25.080Z",
+      "finished_at": "2026-10-28T16:10:17.325Z",
+      "run_id": "orch:93659dbd-05ad-51bb-815b-1209195d85d3",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained. Formatting preserves executable authorization and mutation logic."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run route/client negative tests for foreign and revoked actors with unchanged effect counts",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Existing SQL-backed authorization and unchanged-effect tests pass after formatting.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep denied requests and conflicts free of side effects"
+      },
+      "commits": [
+        "6953dcb"
+      ],
+      "started_at": "2026-10-28T16:10:17.325Z",
+      "finished_at": "2026-10-28T16:10:17.325Z",
+      "run_id": "orch:93659dbd-05ad-51bb-815b-1209195d85d3",
+      "attempt": 1,
+      "checkpoint_note": "Existing SQL-backed authorization and unchanged-effect tests pass after formatting."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run route/client negative tests for stale ETag and changed idempotent payload",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Existing stale-ETag and idempotency-conflict tests pass after formatting.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep denied requests and conflicts free of side effects"
+      },
+      "commits": [
+        "8fae305"
+      ],
+      "started_at": "2026-10-28T16:10:17.325Z",
+      "finished_at": "2026-10-28T16:10:17.325Z",
+      "run_id": "orch:93659dbd-05ad-51bb-815b-1209195d85d3",
+      "attempt": 1,
+      "checkpoint_note": "Existing stale-ETag and idempotency-conflict tests pass after formatting."
+    },
+    {
+      "id": "AC-02-t-live",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Verify installed-client denials and conflicts on the integrated target",
+      "status": "blocked",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: TF07 owns integrated live denial and effect verification. Not performed here.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep denied requests and conflicts free of side effects"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: TF07 owns integrated live denial and effect verification. Not performed here."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Qualify existing SCM writer and expose only a separately authorized PR action",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained: Transform publication remains explicitly unavailable.",
+      "planStep": {
+        "id": "P3",
+        "title": "Keep patch inspection separate from authorized publication"
+      },
+      "commits": [
+        "4f5a6e1"
+      ],
+      "started_at": "2026-10-28T16:10:17.325Z",
+      "finished_at": "2026-10-28T16:14:32.425Z",
+      "run_id": "orch:93659dbd-05ad-51bb-815b-1209195d85d3",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained: Transform publication remains explicitly unavailable."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run inspection and denied-handoff tests against independent SCM state",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Existing synthetic SCM-state and writer-spy tests pass; no live SCM evidence is claimed.",
+      "planStep": {
+        "id": "P3",
+        "title": "Keep patch inspection separate from authorized publication"
+      },
+      "commits": [
+        "fd37ac1"
+      ],
+      "started_at": "2026-10-28T16:14:32.425Z",
+      "finished_at": "2026-10-28T16:14:32.425Z",
+      "run_id": "orch:93659dbd-05ad-51bb-815b-1209195d85d3",
+      "attempt": 1,
+      "checkpoint_note": "Existing synthetic SCM-state and writer-spy tests pass; no live SCM evidence is claimed."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run authorized replay identity or explicitly unavailable capability test",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Existing unavailable CLI/MCP publication tests pass after formatting.",
+      "planStep": {
+        "id": "P3",
+        "title": "Keep patch inspection separate from authorized publication"
+      },
+      "commits": [
+        "d4f2cfa"
+      ],
+      "started_at": "2026-10-28T16:14:32.425Z",
+      "finished_at": "2026-10-28T16:14:32.425Z",
+      "run_id": "orch:93659dbd-05ad-51bb-815b-1209195d85d3",
+      "attempt": 1,
+      "checkpoint_note": "Existing unavailable CLI/MCP publication tests pass after formatting."
+    },
+    {
+      "id": "AC-03-t-live",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Read back branch and PR identity after integrated authorized handoff if supported",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: TF07 must confirm integrated unavailability or perform live SCM readback if qualified handoff becomes supported.",
+      "planStep": {
+        "id": "P3",
+        "title": "Keep patch inspection separate from authorized publication"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: TF07 must confirm integrated unavailability or perform live SCM readback if qualified handoff becomes supported."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Wire a pinned scoped fixture through all three real client entry points",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completed fixture work retained.",
+      "planStep": {
+        "id": "P4",
+        "title": "Prove scenarios against independent records"
+      },
+      "commits": [
+        "b42aa7f"
+      ],
+      "started_at": "2026-10-28T16:14:32.425Z",
+      "finished_at": "2026-10-28T16:23:48.048Z",
+      "run_id": "orch:93659dbd-05ad-51bb-815b-1209195d85d3",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed fixture work retained."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run test_client_parity integration fixture with independent API/result assertions",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/l5/test_transform_boundaries.py"
+      ],
+      "note": "Existing SQL-backed parity selector passes after formatting; prior frontend evidence retained.",
+      "planStep": {
+        "id": "P4",
+        "title": "Prove scenarios against independent records"
+      },
+      "commits": [
+        "280e160"
+      ],
+      "started_at": "2026-10-28T16:23:48.048Z",
+      "finished_at": "2026-10-28T16:23:48.048Z",
+      "run_id": "orch:93659dbd-05ad-51bb-815b-1209195d85d3",
+      "attempt": 1,
+      "checkpoint_note": "Existing SQL-backed parity selector passes after formatting; prior frontend evidence retained."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Wire denied/revoked and conflicting calls through each client entry point",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/l5/test_transform_boundaries.py"
+      ],
+      "note": "Prior completed fixture work retained; formatting only.",
+      "planStep": {
+        "id": "P4",
+        "title": "Prove scenarios against independent records"
+      },
+      "commits": [
+        "f1b5ef8"
+      ],
+      "started_at": "2026-10-28T16:23:48.048Z",
+      "finished_at": "2026-10-28T16:29:12.456Z",
+      "run_id": "orch:93659dbd-05ad-51bb-815b-1209195d85d3",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed fixture work retained; formatting only."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run test_client_boundary_errors integration fixture with unchanged-effect assertions",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/l5/test_transform_boundaries.py",
+        "modules/gateway/frontend/src/__tests__/pages/products/services/TransformRunsResults.test.tsx"
+      ],
+      "note": "Existing SQL-backed boundary selector passes after formatting; prior frontend evidence retained.",
+      "planStep": {
+        "id": "P4",
+        "title": "Prove scenarios against independent records"
+      },
+      "commits": [
+        "ea70f85"
+      ],
+      "started_at": "2026-10-28T16:29:12.456Z",
+      "finished_at": "2026-10-28T16:29:12.456Z",
+      "run_id": "orch:93659dbd-05ad-51bb-815b-1209195d85d3",
+      "attempt": 1,
+      "checkpoint_note": "Existing SQL-backed boundary selector passes after formatting; prior frontend evidence retained."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Wire inspection and separate handoff into a pinned result fixture",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/l5/test_transform_boundaries.py"
+      ],
+      "note": "Prior completed fixture work retained; formatting only.",
+      "planStep": {
+        "id": "P4",
+        "title": "Prove scenarios against independent records"
+      },
+      "commits": [
+        "4f69af0"
+      ],
+      "started_at": "2026-10-28T16:29:12.456Z",
+      "finished_at": "2026-10-28T16:38:11.240Z",
+      "run_id": "orch:93659dbd-05ad-51bb-815b-1209195d85d3",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed fixture work retained; formatting only."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run test_separate_scm_handoff with independent SCM readback or unavailable assertion",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/l5/test_transform_boundaries.py",
+        "modules/gateway/frontend/src/__tests__/pages/products/services/TransformRunsResults.test.tsx",
+        "modules/L5-services/tests/transform/test_tf01.py"
+      ],
+      "note": "Existing unavailable-handoff Python scenario passes after formatting. Live SCM acceptance remains pending with TF07.",
+      "planStep": {
+        "id": "P4",
+        "title": "Prove scenarios against independent records"
+      },
+      "commits": [
+        "ef65939"
+      ],
+      "started_at": "2026-10-28T16:38:11.240Z",
+      "finished_at": "2026-10-28T16:38:11.240Z",
+      "run_id": "orch:93659dbd-05ad-51bb-815b-1209195d85d3",
+      "attempt": 1,
+      "checkpoint_note": "Existing unavailable-handoff Python scenario passes after formatting. Live SCM acceptance remains pending with TF07."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run pinned-response cross-client route parity tests against independent API/result fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/l5/test_transform_route_wiring.py"
+      ],
+      "note": "Real-store create/edit/refresh and qualified-admission regressions pass in the 242-test run.",
+      "planStep": {
+        "id": "P1",
+        "title": "Show Transform settings and progress consistently across clients"
+      },
+      "commits": [
+        "256a901"
+      ],
+      "started_at": "2026-10-28T16:02:25.080Z",
+      "finished_at": "2026-10-28T16:02:25.080Z",
+      "run_id": "orch:93659dbd-05ad-51bb-815b-1209195d85d3",
+      "attempt": 1,
+      "checkpoint_note": "Real-store create/edit/refresh and qualified-admission regressions pass in the 242-test run."
+    },
+    {
+      "id": "AC-01-t3",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run scoped Transform run, result and original-artifact frontend tests",
+      "status": "done",
+      "covers": [
+        "AC-01-c2"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/pages/products/services/TransformRunsResults.test.tsx"
+      ],
+      "note": "Prior frontend verification retained; frontend unchanged and not rerun in this batch.",
+      "planStep": {
+        "id": "P1",
+        "title": "Show Transform settings and progress consistently across clients"
+      },
+      "started_at": "2026-10-28T15:40:57.046Z",
+      "finished_at": "2026-10-28T15:40:57.046Z",
+      "run_id": "orch:93659dbd-05ad-51bb-815b-1209195d85d3",
+      "attempt": 1,
+      "checkpoint_note": "Prior frontend verification retained; frontend unchanged and not rerun in this batch."
+    },
+    {
+      "id": "AC-01-t4",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run scoped CLI wait, installed-command and legacy compatibility tests",
+      "status": "done",
+      "covers": [
+        "AC-01-c3"
+      ],
+      "files": [
+        "modules/gateway/tests/cli/test_transform_service.py"
+      ],
+      "note": "Transform wait/pagination and legacy security CLI tests pass after formatting.",
+      "planStep": {
+        "id": "P1",
+        "title": "Show Transform settings and progress consistently across clients"
+      },
+      "started_at": "2026-10-28T15:47:34.712Z",
+      "finished_at": "2026-10-28T15:47:34.712Z",
+      "run_id": "orch:93659dbd-05ad-51bb-815b-1209195d85d3",
+      "attempt": 1,
+      "checkpoint_note": "Transform wait/pagination and legacy security CLI tests pass after formatting."
+    },
+    {
+      "id": "AC-01-t5",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run typed MCP envelope, original-artifact and transport compatibility tests",
+      "status": "done",
+      "covers": [
+        "AC-01-c4"
+      ],
+      "files": [],
+      "note": "Prior completion retained; focused Transform MCP tests pass after formatting.",
+      "planStep": {
+        "id": "P1",
+        "title": "Show Transform settings and progress consistently across clients"
+      },
+      "started_at": "2026-10-28T15:52:32.053Z",
+      "finished_at": "2026-10-28T15:52:32.053Z",
+      "run_id": "orch:93659dbd-05ad-51bb-815b-1209195d85d3",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; focused Transform MCP tests pass after formatting."
+    },
+    {
+      "id": "CI-c1",
+      "kind": "code",
+      "criterion": "Required CI",
+      "title": "Apply the required Ruff formatting without changing behavior",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/internal/tools_l5.py",
+        "modules/gateway/src/l5_integration.py",
+        "modules/gateway/tests/cli/test_l5_security.py",
+        "modules/gateway/tests/cli/test_transform_service.py",
+        "modules/gateway/tests/internal/test_transform_mcp.py",
+        "modules/gateway/tests/l5/test_transform_boundaries.py",
+        "modules/gateway/tests/l5/test_transform_route_wiring.py"
+      ],
+      "note": "Mechanical repair of the reproduced current-head CI failure using pinned Ruff 0.9.6. No check exemptions or workflow changes.",
+      "planStep": {
+        "id": "P5",
+        "title": "Match the required gateway formatting rules"
+      },
+      "started_at": "2026-10-28T17:20:41.024Z",
+      "finished_at": "2026-10-28T17:20:41.024Z",
+      "run_id": "cc5b1748-6841-541d-b96e-b809f7d651b6",
+      "attempt": 1,
+      "checkpoint_note": "Mechanical repair of the reproduced current-head CI failure using pinned Ruff 0.9.6. No check exemptions or workflow changes."
+    },
+    {
+      "id": "CI-t1",
+      "kind": "test",
+      "criterion": "Required CI",
+      "title": "Verify exact CI lint commands and unchanged affected behavior",
+      "status": "done",
+      "covers": [
+        "CI-c1"
+      ],
+      "files": [],
+      "note": "Both workflow Ruff commands pass across 2,665 files. All seven changed Python syntax trees match HEAD. Affected suites: 242 tests and 47 subtests passed, 11 warnings. Diff check passed. Controller CI reruns remain required.",
+      "planStep": {
+        "id": "P5",
+        "title": "Match the required gateway formatting rules"
+      },
+      "started_at": "2026-10-28T17:20:41.024Z",
+      "finished_at": "2026-10-28T17:20:41.024Z",
+      "run_id": "cc5b1748-6841-541d-b96e-b809f7d651b6",
+      "attempt": 1,
+      "checkpoint_note": "Both workflow Ruff commands pass across 2,665 files. All seven changed Python syntax trees match HEAD. Affected suites: 242 tests and 47 subtests passed, 11 warnings. Diff check passed. Controller CI reruns remain required."
+    }
+  ]
+}

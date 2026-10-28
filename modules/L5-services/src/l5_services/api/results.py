@@ -22,6 +22,8 @@ def create_results_router(backend_dependency):
                     raise HTTPException(404, detail={"code": "not_found"})
                 return store
             if not (cost_read or artifact_read) or getattr(backend, "transform_result_reader_ready", False) is not True:
+                if callable(getattr(backend, "current", None)):
+                    await backend.current(product_id, project_id, service_id)
                 reject_unqualified_transform(service_id)
             store = await backend.result_store(product_id, project_id, service_id)
             if getattr(store, "transform_reader_ready", False) is not True:

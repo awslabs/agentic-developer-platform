@@ -33,7 +33,7 @@ export default function ProductOverview() {
   const { productId, projectId } = useParams();
   const navigate = useNavigate();
   const location = useLocation();
-  const securityRoute = location.pathname.endsWith('/services/security') || location.pathname.endsWith('/services/devops') || location.pathname.endsWith('/services/finops');
+  const securityRoute = location.pathname.endsWith('/services/security') || location.pathname.endsWith('/services/devops') || location.pathname.endsWith('/services/finops') || location.pathname.endsWith('/services/transform');
   const flowsRoute = location.pathname.endsWith('/flows');
   const { user } = useAuth();
   const key = productDraftKey(user?.id, user?.orgId, `${productId}:${projectId}`);
@@ -545,7 +545,7 @@ export default function ProductOverview() {
                 <h3 className="font-semibold">{peer === 'context' ? 'Product Context' : 'L5 services'}: {server.peer_availability![peer].status}</h3><p className="product-muted">{server.peer_availability![peer].message}</p>
               </div>) : <p className="product-muted">Context and service availability has not been reported. Your saved product remains available.</p>}
             </section>
-            {tab === 'services' && productId && projectId && <ProductServices key={`${productId}:${projectId}`} productId={productId} projectId={projectId} tenantId={server.tenant_id} activeService={location.pathname.endsWith('/services/finops') ? 'finops' : location.pathname.endsWith('/services/devops') ? 'devops' : 'security'} onServiceChange={service => navigate(`${productPath(productId, projectId)}/services/${service}`)} />}
+            {tab === 'services' && productId && projectId && <ProductServices key={`${productId}:${projectId}`} productId={productId} projectId={projectId} tenantId={server.tenant_id} activeService={location.pathname.endsWith('/services/transform') ? 'transform' : location.pathname.endsWith('/services/finops') ? 'finops' : location.pathname.endsWith('/services/devops') ? 'devops' : 'security'} onServiceChange={service => navigate(`${productPath(productId, projectId)}/services/${service}`)} />}
           </div>
           <div hidden={tab === 'services' || (tab === 'setup' && section !== 'basic')}>
             {productId && projectId && user?.id && user?.orgId && <ProductPeople key={`${key}:people`} productId={productId} projectId={projectId} orgId={user.orgId} userId={user.id} revision={server.revision} onSaved={refresh} onPeople={setPeople} />}
