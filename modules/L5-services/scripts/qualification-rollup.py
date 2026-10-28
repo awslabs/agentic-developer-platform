@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Assemble the Security qualification report from independent live observations.
 
+Use --service devops for the DevOps report. Existing DevOps --release invocations
+and Security invocations retain their original evidence contracts.
+
 The protected release workflow publishes one pinned release, runs the real SA16
 journeys and then calls this rollup. Nothing here produces a result on its own:
 every required epic criterion, story criterion, scenario and live check must
@@ -14,6 +17,7 @@ fabricated, stale, wrong-source, incomplete or cleanup-failed bundle stays in
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import os
 import re
@@ -261,7 +265,7 @@ def default_observations():
     return ""
 
 
-def main(argv=None):
+def security_main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--observations", "--observation-bundle", default=default_observations())
     parser.add_argument("--source-revision", "--source-sha",
@@ -316,6 +320,28 @@ def main(argv=None):
         return 1
     print("qualification complete: every required record is independently verified")
     return 0
+
+
+def main(argv=None):
+    """Select a service without changing either service's evidence contract."""
+    arguments = list(sys.argv[1:] if argv is None else argv)
+    selector = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
+    selector.add_argument("--service", choices=("security", "devops"))
+    selection, remaining = selector.parse_known_args(arguments)
+    service = selection.service or os.environ.get("L5_SERVICE")
+    if not service:
+        # DevOps callers already require --release; Security has no such flag.
+        service = "devops" if any(arg == "--release" or arg.startswith("--release=")
+                                  for arg in remaining) else "security"
+    if service == "security":
+        return security_main(remaining)
+    if service == "devops":
+        specification = importlib.util.spec_from_file_location(
+            "l5_devops_qualification", Path(__file__).with_name("qualification_devops.py"))
+        module = importlib.util.module_from_spec(specification)
+        specification.loader.exec_module(module)
+        return module.main(remaining)
+    selector.error("L5_SERVICE must be security or devops")
 
 
 if __name__ == "__main__":

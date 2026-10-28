@@ -75,7 +75,7 @@ def complete_bundle():
     return bundle
 
 
-def run_rollup(tmp_path, bundle):
+def run_rollup(tmp_path, bundle, selection=()):
     observations = tmp_path / "independent-observations.json"
     observations.write_text("{ not json" if bundle is None else json.dumps(bundle))
     qualification = tmp_path / "l5-security-qualification/qualification.json"
@@ -83,6 +83,7 @@ def run_rollup(tmp_path, bundle):
     completed = subprocess.run(
         [
             sys.executable, str(SCRIPT),
+            *selection,
             "--observations", str(observations),
             "--source-revision", SOURCE,
             "--definition-revision", "d" * 40,
@@ -107,6 +108,14 @@ def test_required_record_sets_come_from_the_registered_proposal():
     assert expected["scenarios"][-1] == "SA16/SCN-04"
     assert "owned-cleanup" in expected["live_checks"]
     assert len(expected["live_checks"]) == 14
+
+
+def test_shared_entrypoint_preserves_explicit_security_contract(tmp_path):
+    completed, report, delivery = run_rollup(tmp_path, complete_bundle(), ("--service", "security"))
+    assert completed.returncode == 0, completed.stderr
+    assert report["component"] == "l5-security"
+    assert report["unresolved"] == []
+    assert delivery["qualification_artifact"] == "l5-security-qualification/qualification.json"
 
 
 def test_complete_independent_evidence_satisfies_every_required_record(tmp_path):
