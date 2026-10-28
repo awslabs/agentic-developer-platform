@@ -70,6 +70,18 @@ def validate(value):
             for journal in value["revoked_bootstrap"]["journals"]:
                 if "acquisition_prefix" in journal:
                     validate_source_prefix(source, journal)
+        if "settled_bootstrap" in value:
+            from src.internal.domain_operation_store import harness
+
+            closure = harness("settled_bootstrap").validate(value["settled_bootstrap"])
+            if (
+                value["evidence_kind"] != ACQUISITION_KIND
+                or any(closure["operation"][k] != value[k] for k in ("operation_id", "org_id", "workspace_id", "plan_digest"))
+                or closure["call"]["idempotency_key"] != value["source_key"]
+                or closure["call"]["fence_token"] != value["source_fence"]
+                or closure["source_audit"]["recorded_at"] != value["source_acquired_at"]
+            ):
+                raise ValueError("settled bootstrap source differs from closure")
     elif "revoked_bootstrap" in value:
         raise ValueError("revoked bootstrap grants require their distinct boundary")
     elif value["evidence_kind"] == RETAINED_KIND:

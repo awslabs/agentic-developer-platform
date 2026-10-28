@@ -70,6 +70,7 @@ def expired(descriptor, value):
             for k in ("operation_id", "source_principal", "source_key", "source_fence")
         )
     )
+    require(descriptor.get("settled_bootstrap") == value.get("settled_bootstrap"))
 
 
 def collect_revoked(
@@ -130,6 +131,11 @@ def collect_revoked(
             if "acquisition_prefix" in identity:
                 acquisition_contract().validate_source_prefix(source, identity)
     rows = before["journals"]
+    if "settled_bootstrap" in evidence:
+        from harness_jobs.settled_bootstrap import journal_bound
+
+        require(len(rows) == 1)
+        journal_bound(evidence["settled_bootstrap"], rows[0])
     require(
         {r["generation"] for r in rows}
         == {j["generation"] for j in evidence["revoked_bootstrap"]["journals"]}
@@ -174,6 +180,10 @@ def qualify_cleanup(
         is True
     )
     row = before["journal"]
+    if "settled_bootstrap" in evidence:
+        from harness_jobs.settled_bootstrap import journal_bound
+
+        journal_bound(evidence["settled_bootstrap"], row)
     schema = acquisition_contract() if acquisition else revoked_contract()
     if acquisition:
         require(

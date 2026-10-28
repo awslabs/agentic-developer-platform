@@ -620,6 +620,19 @@ async def complete_saved_plan(body: DispatchRecoveryRequest, request: Request, d
     return result
 
 
+@router.post("/recover-settled-bootstrap")
+async def recover_settled_bootstrap(body: DispatchRecoveryRequest, request: Request, db=Depends(get_db)):
+    from src.internal.domain_provider_recovery import recover
+
+    binding = producer(request, body)
+    try:
+        result = await recover(binding, body, bootstrap_store(), db, authorize_producer=lambda: producer(request, body), bootstrap=True, settled=True)
+    except (harness("identity").OperationRefused, ValueError, KeyError, TypeError):
+        raise HTTPException(409, "settled bootstrap source boundary unavailable") from None
+    producer(request, body)
+    return result
+
+
 @router.post("/partial-apply-observation")
 async def partial_apply_observation(body: PartialApplyObservation, request: Request, db=Depends(get_db)):
     from src.internal.domain_partial_apply import observe

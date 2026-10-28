@@ -10,6 +10,7 @@ from app.routers.dispatch_recovery import Decision, Resume, Review, call
 from app.routers.onboarding import _composition
 from app.services.provider_recovery import (
     ProviderRecoveryService,
+    SettledBootstrapRecoveryService,
     UnstartedBootstrapRecoveryService,
     SavedPlanCompletionService,
     UnstartedPlanningRecoveryService,
@@ -178,6 +179,52 @@ async def bootstrap_decide(workspace_id: uuid.UUID, body: Decision, request: Req
 async def bootstrap_resume(workspace_id: uuid.UUID, body: Resume, request: Request):
     return await call(
         bootstrap_service(request).resume(
+            str(workspace_id), str(body.reauthorization_id)
+        )
+    )
+
+
+settled_bootstrap_router = APIRouter(
+    prefix="/workspaces/{workspace_id}/settled-bootstrap-recovery",
+    tags=["workspace-recovery"],
+)
+
+
+def settled_bootstrap_service(request):
+    return SettledBootstrapRecoveryService(async_session_factory, _composition(request))
+
+
+@settled_bootstrap_router.post("/review")
+async def settled_bootstrap_review(
+    workspace_id: uuid.UUID, body: BootstrapReview, request: Request
+):
+    return await call(
+        settled_bootstrap_service(request).request(
+            str(workspace_id),
+            expected_version=body.expected_version,
+            idempotency_key=str(body.idempotency_key),
+            max_runtime_seconds=body.max_runtime_seconds,
+        )
+    )
+
+
+@settled_bootstrap_router.post("/decision")
+async def settled_bootstrap_decide(
+    workspace_id: uuid.UUID, body: Decision, request: Request
+):
+    return await call(
+        settled_bootstrap_service(request).decide(
+            str(workspace_id), str(body.reauthorization_id), body.result
+        )
+    )
+
+
+@settled_bootstrap_router.post("/resume")
+async def settled_bootstrap_resume(
+    workspace_id: uuid.UUID, body: Resume, request: Request
+):
+    return await call(
+        settled_bootstrap_service(request).resume(
             str(workspace_id), str(body.reauthorization_id)
         )
     )
