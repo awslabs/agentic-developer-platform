@@ -125,7 +125,9 @@ class Deployment:
         self.registry = f"{self.account}.dkr.ecr.{self.region}.amazonaws.com"
 
     def run(self, args, *, env=None, **kwargs):
-        if args and args[0] == "kubectl" and "apply" in args:
+        # A kubectl patch mutates the live contract exactly like an apply, so it
+        # rechecks the native release owner under the same guard.
+        if args and args[0] == "kubectl" and ("apply" in args or "patch" in args):
             self.guard()
         return command(args, env=env or self.env, **kwargs)
 
@@ -727,6 +729,47 @@ class Deployment:
                         "cluster": cluster,
                         "publication": reference,
                     }
+            # The fenced handoff patches /data/config.json on the contract
+            # ConfigMap, so that one field can be owned by another field
+            # manager and a plain server-side apply of it would be refused with
+            # a conflict. Adopt exactly that field first, under this release's
+            # own manager, with a resourceVersion-tested JSON patch: never
+            # --force-conflicts, and no other field, key or resource is read or
+            # written. A ConfigMap (or contract field) that does not exist yet
+            # has no other owner and follows the ordinary apply below.
+            contract = kubectl(
+                "get", "configmap/tool-adapters-contract", "-n", namespace, "--ignore-not-found", "-o", "json"
+            )
+            if contract:
+                current = json.loads(contract)
+                require(isinstance(current, dict) and current.get("kind") == "ConfigMap", "existing_contract_invalid")
+                metadata = current.get("metadata") if isinstance(current.get("metadata"), dict) else {}
+                data = current.get("data") if isinstance(current.get("data"), dict) else {}
+                version = metadata.get("resourceVersion")
+                require(metadata.get("name") == "tool-adapters-contract", "existing_contract_invalid")
+                if isinstance(data.get("config.json"), str):
+                    require(isinstance(version, str) and version, "existing_contract_invalid")
+                    rendered = [item for item in expected["items"] if item.get("kind") == "ConfigMap"]
+                    require(len(rendered) == 1, "rendered_contract_invalid")
+                    kubectl(
+                        "patch",
+                        "configmap/tool-adapters-contract",
+                        "-n",
+                        namespace,
+                        "--type=json",
+                        "--field-manager=adp-tool-adapters",
+                        "--patch="
+                        + json.dumps(
+                            [
+                                {"op": "test", "path": "/metadata/resourceVersion", "value": version},
+                                {
+                                    "op": "replace",
+                                    "path": "/data/config.json",
+                                    "value": rendered[0]["data"]["config.json"],
+                                },
+                            ]
+                        ),
+                    )
             # No namespace, IAM, Secret, pruning or recursive manifest directory.
             kubectl(
                 "apply",
