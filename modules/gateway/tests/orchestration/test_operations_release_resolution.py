@@ -379,8 +379,28 @@ async def test_preserved_execution_resolves_its_repairs_after_plan_amendment(ses
     assert actual == {**pins, "source_revision": "f" * 40, "definition_revision": "f" * 40}
 
 
-@pytest.mark.parametrize("invalid", [None, "missing_action", "changed_target", "changed_claim", "advanced_claim"])
-async def test_restart_reconciles_same_release(session, engine, monkeypatch, governed_work_ownership, invalid):  # noqa: F811
+@pytest.mark.parametrize("provisioned", [False, True])
+@pytest.mark.parametrize(
+    "invalid",
+    [
+        None,
+        "missing_action",
+        "changed_target",
+        "changed_claim",
+        "advanced_claim",
+        "report_metadata",
+        "report_scope",
+        "report_hash",
+        "report_expired",
+        "report_started",
+        "report_terminal",
+        "digest",
+    ],
+)
+async def test_restart_reconciles_same_release(session, engine, monkeypatch, governed_work_ownership, invalid, provisioned):  # noqa: F811
+    from src.agentauth.bootstrap import envelope_digest
+    from src.orchestration.run_reports import OrchestrationRunReport
+
     fixture = await _dispatched_release(session, monkeypatch)
     flow, node, provider, first_pass = fixture.flow, fixture.node, fixture.provider, fixture.first_pass
     envelope = first_pass.pending[0].envelope
@@ -393,7 +413,8 @@ async def test_restart_reconciles_same_release(session, engine, monkeypatch, gov
     initial_leases = {lease.id for lease in (await session.scalars(select(OrchestrationEnvironmentLease))).all()}
     assert action.detail == envelope["orchestration"]["release_binding"]
     await session.commit()
-    store = SimpleNamespace(_read=Mock(return_value=None))
+    raw = {"status": {"S": "pending"}, "envelope_digest": {"S": envelope_digest(envelope)}} if provisioned else None
+    store = SimpleNamespace(_read=Mock(return_value=raw))
     writer = SimpleNamespace(store=store, provision=lambda pending: pending.envelope)
     monkeypatch.setattr("src.agentauth.engine.get_engine_authority_writer", lambda: writer)
     client = SimpleNamespace(send_message=Mock(side_effect=TimeoutError("queue response lost")))
@@ -412,13 +433,30 @@ async def test_restart_reconciles_same_release(session, engine, monkeypatch, gov
             execution.claim_generation += 1
         elif invalid == "advanced_claim":
             (await restarted.get(OrchestrationWorkClaim, claim.id)).generation += 1
+        elif invalid and invalid.startswith("report_"):
+            assignment = await restarted.get(OrchestrationRunReport, envelope["message_id"])
+            if invalid == "report_metadata":
+                assignment.dispatch_metadata = {**assignment.dispatch_metadata, "persona": "developer"}
+            elif invalid == "report_scope":
+                assignment.repo = "another/repository"
+            elif invalid == "report_hash":
+                assignment.credential_hash = "0" * 64
+            elif invalid == "report_expired":
+                assignment.expires_at = datetime.now(UTC) - timedelta(seconds=1)
+            elif invalid == "report_started":
+                assignment.worker_receipt = {"started": True}
+            elif invalid == "report_terminal":
+                assignment.terminal_receipt = {"state": "failed"}
+        elif invalid == "digest" and raw:
+            raw["envelope_digest"] = {"S": "0" * 64}
         await restarted.commit()
     async with async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)() as restarted:
         recovered = await run_dispatch_pass(restarted, _config())
         assert recovered.dispatched == 0
-        assert (len(recovered.pending) == 1) == (invalid is None)
-        if invalid is None:
-            assert recovered.pending[0].envelope == {key: value for key, value in envelope.items() if key != "run_report"}
+        expected_replay = invalid is None or (invalid == "digest" and not provisioned)
+        assert (len(recovered.pending) == 1) == expected_replay
+        if expected_replay:
+            assert recovered.pending[0].envelope == envelope
             assert recovered.pending[0].deduplication_id == deduplication_id
             concurrent = await run_dispatch_pass(restarted, _config())
             assert len(concurrent.pending) == 1 and concurrent.pending[0].envelope == recovered.pending[0].envelope
@@ -442,6 +480,11 @@ async def test_restart_reconciles_same_release(session, engine, monkeypatch, gov
         assert (await restarted.get(OrchestrationWorkClaim, claim.id)).generation == initial_claim_generation + (invalid == "advanced_claim")
         assert {lease.id for lease in (await restarted.scalars(select(OrchestrationEnvironmentLease))).all()} == initial_leases
         assert (await restarted.get(OrchestrationNode, node_id)).attempts == 1
+        decisions = (await restarted.scalars(select(OrchestrationDecision).where(OrchestrationDecision.kind == "node_dispatched"))).all()
+        assert len(decisions) == 1
+        assert "run_report" not in json.loads(decisions[0].reason)["dispatch_envelope"]
+        assignment = await restarted.get(OrchestrationRunReport, envelope["message_id"])
+        assert "run_report" not in assignment.dispatch_metadata
         assert (await restarted.scalars(select(OrchestrationExecution).where(OrchestrationExecution.node_id == node_id))).all() == [
             await restarted.get(OrchestrationExecution, execution.id)
         ]

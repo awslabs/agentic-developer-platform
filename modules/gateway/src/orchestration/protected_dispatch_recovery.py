@@ -302,8 +302,13 @@ async def recover_one(session, *, node, dispatch, envelope, config, store):
         # terminal, revoked or cancelled invocation, even if queue ack was lost.
         if raw.get("status") != {"S": "pending"} or raw.get("workload_binding"):
             return None
-        if raw.get("envelope_digest") != {"S": envelope_digest(envelope)}:
-            raise ValueError("protected_dispatch_digest_changed")
+    from .protected_report_replay import restore_report_envelope
+
+    envelope = await restore_report_envelope(session, envelope)
+    if envelope is None:
+        return None
+    if raw and raw.get("envelope_digest") != {"S": envelope_digest(envelope)}:
+        raise ValueError("protected_dispatch_digest_changed")
     if _unsatisfied(await _predecessor_states(session, org_id=node.org_id, node_id=node.id)):
         return None
     genesis = await resolve_engine_genesis(session, org_id=node.org_id, decision_id=root)

@@ -188,6 +188,9 @@ async def test_external_completion_successor_dispatch_survives_restart(session, 
     )
     dispatch = json.loads(decision.reason)
     original = copy.deepcopy(dispatch["dispatch_envelope"])
+    original_transport = copy.deepcopy(first.pending[0].envelope)
+    assert "run_report" in original_transport
+    assert original == {key: value for key, value in original_transport.items() if key != "run_report"}
     await session.commit()
     monkeypatch.setattr(
         "src.agentauth.engine.get_engine_authority_writer", lambda: SimpleNamespace(store=SimpleNamespace(_read=Mock(return_value=None)))
@@ -196,7 +199,7 @@ async def test_external_completion_successor_dispatch_survives_restart(session, 
     fixture.provider.contains.side_effect = AssertionError("Replay must retain the admitted ancestry")
     recovered = await run_dispatch_pass(session, fixtures._config())
     assert recovered.publish_failed == 0 and len(recovered.pending) == 1
-    assert recovered.pending[0].envelope == original
+    assert recovered.pending[0].envelope == original_transport
     assert recovered.pending[0].deduplication_id == first.pending[0].deduplication_id
     assert child.attempts == 1
     assert json.loads(decision.reason)["dispatch_envelope"] == original
