@@ -1,7 +1,7 @@
 {
   "version": 2,
   "issue": 8453,
-  "updated_at": "2026-10-28T20:49:37.145Z",
+  "updated_at": "2026-10-28T20:50:39.608Z",
   "node_address": "atlassian-adapters-8445-parallel/epic-8445/w09-release/jira-mcp-handshake-repair-9252",
   "flow_id": "902b4409-f0a6-4b16-82ce-bd878cc45ad3",
   "plan": [
@@ -181,7 +181,7 @@
         "AC-01-c-wire"
       ],
       "files": [],
-      "note": "deployed-target: final combined campaign, release owner; independent served-state and provider observations outstanding.",
+      "note": "deployed-target: final combined campaign, release owner; independent served-state and managed provider observations remain outstanding.",
       "planStep": {
         "id": "compatible",
         "title": "Deliver and verify one compatible release across all served components"
@@ -190,7 +190,7 @@
       "finished_at": null,
       "run_id": null,
       "attempt": 0,
-      "checkpoint_note": "deployed-target: final combined campaign, release owner; independent served-state and provider observations outstanding."
+      "checkpoint_note": "deployed-target: final combined campaign, release owner; independent served-state and managed provider observations remain outstanding."
     },
     {
       "id": "AC-02-c1",
@@ -355,7 +355,7 @@
       "status": "blocked",
       "covers": [],
       "files": [],
-      "note": "Merged gateway-binding and handoff repairs need integration checks against connector execution; issue #8449 remains open.",
+      "note": "Issue #8449 still blocks GitHub App execution and independent grant-parity proof; merged handoff repairs cannot establish the combined transition alone.",
       "planStep": {
         "id": "isolation",
         "title": "Hand off four connectors together while leaving core and unrelated tools available"
@@ -367,7 +367,7 @@
       "finished_at": null,
       "run_id": "orch:b6fb489d-1bf2-5c58-98cd-471f1c641b37",
       "attempt": 2,
-      "checkpoint_note": "Merged gateway-binding and handoff repairs need integration checks against connector execution; issue #8449 remains open."
+      "checkpoint_note": "Issue #8449 still blocks GitHub App execution and independent grant-parity proof; merged handoff repairs cannot establish the combined transition alone."
     },
     {
       "id": "AC-04-t1",
@@ -380,7 +380,7 @@
         "AC-04-c-wire"
       ],
       "files": [],
-      "note": "Combined handoff and rollback coverage remains unconfirmed; local Docker qualification was previously skipped.",
+      "note": "Covering integrated handoff and rollback qualification awaits #8449 parity; local Docker qualification was previously skipped.",
       "planStep": {
         "id": "isolation",
         "title": "Hand off four connectors together while leaving core and unrelated tools available"
@@ -389,7 +389,7 @@
       "finished_at": null,
       "run_id": null,
       "attempt": 0,
-      "checkpoint_note": "Combined handoff and rollback coverage remains unconfirmed; local Docker qualification was previously skipped."
+      "checkpoint_note": "Covering integrated handoff and rollback qualification awaits #8449 parity; local Docker qualification was previously skipped."
     },
     {
       "id": "AC-04-t2",
