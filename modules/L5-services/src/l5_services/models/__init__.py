@@ -23,5 +23,6 @@ from .setup import BindingOperation, SetupIntent, SetupResourceReceipt, SetupWor
 from .source_retention import SourceRetention
 from .triage import Triage
 from .work import Work
+from .wa_usage import WellArchitectedUsage
 
-__all__ = ("AdmissionPreparation", "AssessmentResult", "ProviderObservation", "Binding", "BindingOperation", "Configuration", "ConfigurationReceipt", "ConfigurationVersion", "CostCollection", "DevopsSpaceIntent", "DevopsKnowledgePublication", "EventReceipt", "Finding", "GenerationCollection", "Publication", "PublicationRetryReceipt", "ProfileClaim", "ResultDetail", "Run", "RunReceipt", "RetainedAgentScope", "SetupIntent", "SetupResourceReceipt", "SetupWork", "SourceRetention", "Triage", "Work", "WorkerAttempt")
+__all__ = ("AdmissionPreparation", "AssessmentResult", "ProviderObservation", "Binding", "BindingOperation", "Configuration", "ConfigurationReceipt", "ConfigurationVersion", "CostCollection", "DevopsSpaceIntent", "DevopsKnowledgePublication", "EventReceipt", "Finding", "GenerationCollection", "Publication", "PublicationRetryReceipt", "ProfileClaim", "ResultDetail", "Run", "RunReceipt", "RetainedAgentScope", "SetupIntent", "SetupResourceReceipt", "SetupWork", "SourceRetention", "Triage", "WellArchitectedUsage", "Work", "WorkerAttempt")

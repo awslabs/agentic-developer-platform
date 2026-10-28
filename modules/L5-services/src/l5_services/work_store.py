@@ -230,7 +230,9 @@ async def finish_work(sessions, claim, *, state, provider_state=None, next_kind=
                             "billing_pages": cost["oracle"]["pages"]}
                 findings = []
             elif run.service_id == "well_architected":
-                from l5_services.models.result import ResultDetail
+                from l5_services.adapters.well_architected.results import (
+                    normalize_wa_result, wa_recommendation_findings,
+                )
 
                 if (result.get("native_job_ref") != run.native_job_ref
                         or not isinstance(result.get("recommendations"), list)):
@@ -248,12 +250,8 @@ async def finish_work(sessions, claim, *, state, provider_state=None, next_kind=
                         or collection.recommendations != result["recommendations"]):
                     raise ValueError("result does not match completed generation collection")
                 collection.result_id = result_id
-                detail = ResultDetail(tenant_id=claim.tenant_id, result_id=result_id,
-                                      payload={"result_id": result_id, "revision": 1,
-                                               "scope": run.admission["scope"],
-                                               "native_job_ref": run.native_job_ref,
-                                               "recommendation_count": len(result["recommendations"])})
-                findings = []
+                detail = normalize_wa_result(run, result_id, 1, result, now)
+                findings = wa_recommendation_findings(detail)
                 evidence = result
             elif run.service_id == "transform":
                 from l5_services.adapters.transform.retention import normalize_transform_result
@@ -275,6 +273,10 @@ async def finish_work(sessions, claim, *, state, provider_state=None, next_kind=
                 from l5_services.publication.contributions import create_publication
 
                 session.add(create_publication(run, assessment, detail, findings, now=now))
+            elif run.service_id == "well_architected":
+                from l5_services.publication.contributions import create_wa_publications
+
+                session.add_all(create_wa_publications(run, assessment, detail, now=now))
             elif run.service_id == "transform":
                 from l5_services.publication.contributions import create_transform_publications
 
@@ -303,7 +305,8 @@ async def generation_collection(sessions, claim):
             raise ValueError("collection belongs to another generation")
         return {"next_token": collection.next_token, "page_count": collection.page_count,
                 "recommendations": collection.recommendations, "result_id": collection.result_id,
-                "pending_recommendations": collection.pending_recommendations}
+                "pending_recommendations": collection.pending_recommendations,
+                "excluded": collection.excluded}
 
 
 async def _fenced_generation_collection(session, claim, now):
@@ -322,13 +325,15 @@ async def _fenced_generation_collection(session, claim, now):
 
 
 async def checkpoint_generation_page(sessions, claim, requested_token, next_token, recommendations, *,
-                                     pending_recommendations=None, now=None):
+                                     pending_recommendations=None, excluded=None, now=None):
     """Atomically retain one validated page and cursor while the original work is fenced."""
     now = now or datetime.now(UTC)
     async with sessions() as session:
         collection = await _fenced_generation_collection(session, claim, now)
         pending_recommendations = [] if pending_recommendations is None else pending_recommendations
+        excluded = [] if excluded is None else excluded
         if (not isinstance(recommendations, list) or not isinstance(pending_recommendations, list)
+                or not isinstance(excluded, list)
                 or not isinstance(next_token, (str, type(None)))
                 or next_token == "" or next_token is not None and next_token == requested_token
                 or not isinstance(requested_token, (str, type(None)))
@@ -342,7 +347,7 @@ async def checkpoint_generation_page(sessions, claim, requested_token, next_toke
             collection = GenerationCollection(tenant_id=claim.tenant_id, run_id=claim.run_id,
                                                native_job_ref=claim.native_job_ref, next_token=next_token,
                                                page_count=1, recommendations=recommendations,
-                                               pending_recommendations=pending_recommendations)
+                                               pending_recommendations=pending_recommendations, excluded=excluded)
             session.add(collection)
         else:
             if (collection.native_job_ref != claim.native_job_ref or collection.result_id is not None
@@ -352,6 +357,7 @@ async def checkpoint_generation_page(sessions, claim, requested_token, next_toke
             collection.recommendations = [*collection.recommendations, *recommendations]
             collection.next_token = next_token
             collection.pending_recommendations = pending_recommendations
+            collection.excluded = [*collection.excluded, *excluded]
             collection.page_count += 1
         arns = [item["recommendationArn"] for item in [*collection.recommendations, *pending_recommendations]]
         if len(arns) != len(set(arns)):
@@ -359,7 +365,8 @@ async def checkpoint_generation_page(sessions, claim, requested_token, next_toke
         await session.commit()
         return {"next_token": collection.next_token, "page_count": collection.page_count,
                 "recommendations": collection.recommendations, "result_id": collection.result_id,
-                "pending_recommendations": collection.pending_recommendations}
+                "pending_recommendations": collection.pending_recommendations,
+                "excluded": collection.excluded}
 
 
 async def checkpoint_generation_detail(sessions, claim, recommendation, *, now=None):
@@ -379,7 +386,8 @@ async def checkpoint_generation_detail(sessions, claim, recommendation, *, now=N
         await session.commit()
         return {"next_token": collection.next_token, "page_count": collection.page_count,
                 "recommendations": collection.recommendations, "result_id": collection.result_id,
-                "pending_recommendations": collection.pending_recommendations}
+                "pending_recommendations": collection.pending_recommendations,
+                "excluded": collection.excluded}
 
 
 async def transform_baseline(sessions, claim):

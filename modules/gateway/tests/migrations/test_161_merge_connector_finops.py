@@ -10,7 +10,7 @@ from tests.migrations.conftest_postgres import GATEWAY_ROOT, upgrade
 
 def test_connector_and_finops_histories_converge_without_reparenting():
     scripts = ScriptDirectory(str(GATEWAY_ROOT / "alembic"))
-    assert scripts.get_heads() == ["166_l5_wa_generation"]
+    assert scripts.get_heads() == ["167_l5_wa_results"]
     assert scripts.get_revision("161_merge_connector_finops").down_revision == (
         "160_connector_cell_replay",
         "156_l5_finops_inquiry",
@@ -76,7 +76,7 @@ def test_upgrade_joins_both_schemas_and_preserves_receipts(pg_url, previous_head
         upgrade(pg_url)
         upgrade(pg_url)
         with engine.connect() as connection:
-            assert connection.execute(text("SELECT version_num FROM alembic_version")).scalars().all() == ["166_l5_wa_generation"]
+            assert connection.execute(text("SELECT version_num FROM alembic_version")).scalars().all() == ["167_l5_wa_results"]
             inspector = inspect(connection)
             assert {
                 "connector_policy_realms",

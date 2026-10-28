@@ -15,6 +15,16 @@ def create_results_router(backend_dependency):
 
     async def scoped(backend, product_id, project_id, service_id, *, cost_read=False,
                      artifact_read=False, contribution_read=False):
+        if service_id == "well_architected":
+            store = await backend.result_store(product_id, project_id, service_id)
+            runs = getattr(store, "runs", {})
+            if (getattr(store, "wa_reader_ready", False) is not True or not runs
+                    or getattr(store, "service_id", None) != service_id
+                    or len({run.tenant_id for run in runs.values()}) != 1
+                    or any((run.product_id, run.project_id, run.service_id) != (
+                        product_id, project_id, service_id) for run in runs.values())):
+                raise HTTPException(404, detail={"code": "not_found"})
+            return store
         if service_id == "transform":
             if contribution_read:
                 store = await backend.result_store(product_id, project_id, service_id)
@@ -55,6 +65,20 @@ def create_results_router(backend_dependency):
         store = await scoped(backend, product_id, project_id, service_id, cost_read=True)
         result = await store.get(result_id)
         response.headers["ETag"] = f'"{result["revision"]}"'
+        response.headers["Cache-Control"] = "no-store"
+        return result
+
+    @router.post("/results/{result_id}/design-usage", operation_id="useWellArchitectedResult")
+    async def use_well_architected_result(product_id: str, project_id: str, service_id: str,
+                                          result_id: str, body: dict, response: Response,
+                                          backend=Depends(backend_dependency)):
+        if service_id != "well_architected":
+            raise HTTPException(404, detail={"code": "not_found"})
+        if (set(body) != {"task_id"} or not isinstance(body["task_id"], str)
+                or re.fullmatch(r"[A-Za-z0-9_-]{1,128}", body["task_id"]) is None):
+            raise HTTPException(422, detail={"code": "validation_error"})
+        store = await scoped(backend, product_id, project_id, service_id)
+        result = await store.use_wa_result(result_id, body["task_id"])
         response.headers["Cache-Control"] = "no-store"
         return result
 

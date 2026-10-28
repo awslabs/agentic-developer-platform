@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 from hashlib import sha256
 from uuid import uuid4
 
+import httpx
 from fastapi import HTTPException
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
@@ -14,6 +15,7 @@ from l5_services.models.finding import Finding
 from l5_services.models.publication import Publication
 from l5_services.models.publication_retry import PublicationRetryReceipt
 from l5_services.models.result import ResultDetail
+from l5_services.models.wa_usage import WellArchitectedUsage
 
 
 def _source_identity(source):
@@ -104,7 +106,8 @@ def normalize_result(run, result_id, version, collected, now):
 
 class ResultStore:
     def __init__(self, session, runs, *, actor_id=None, clock=None,
-                 transform_artifact_store=None, artifact_authority=None, service_id=None):
+                 transform_artifact_store=None, artifact_authority=None, service_id=None,
+                 wa_source_authority=None, wa_context_client=None, wa_insights_client=None):
         self.session = session
         self.runs = {run.run_id: run for run in runs}
         self.actor_id = actor_id
@@ -112,6 +115,40 @@ class ResultStore:
         self.transform_artifact_store = transform_artifact_store
         self.artifact_authority = artifact_authority
         self.service_id = service_id
+        self.wa_source_authority = wa_source_authority
+        self.wa_context_client = wa_context_client
+        self.wa_insights_client = wa_insights_client
+
+    @property
+    def wa_reader_ready(self):
+        return callable(self.wa_source_authority)
+
+    async def _wa_authorize(self, run):
+        if run.service_id != "well_architected":
+            return
+        if (not self.wa_reader_ready
+                or run.tenant_id != (run.admission or {}).get("scope", {}).get("tenant_id")
+                or run.product_id != (run.admission or {}).get("scope", {}).get("product_id")
+                or run.project_id != (run.admission or {}).get("scope", {}).get("project_id")
+                or not (run.input or {}).get("sources")
+                or await self.wa_source_authority(run) is not True):
+            raise HTTPException(404, detail={"code": "not_found"})
+        from l5_services.models.source_retention import SourceRetention
+        from l5_services.models.evidence import AssessmentResult
+
+        revoked = await self.session.scalar(select(SourceRetention.artifact_id).where(
+            SourceRetention.tenant_id == run.tenant_id,
+            SourceRetention.run_id == run.run_id,
+            SourceRetention.revoked_at.is_not(None)).limit(1))
+        watermark = await self.session.scalar(select(Publication.publication_id).join(
+            AssessmentResult,
+            (Publication.tenant_id == AssessmentResult.tenant_id)
+            & (Publication.result_id == AssessmentResult.result_id),
+        ).where(AssessmentResult.tenant_id == run.tenant_id,
+                AssessmentResult.run_id == run.run_id,
+                Publication.invalidation_watermark > 0).limit(1))
+        if revoked is not None or watermark is not None:
+            raise HTTPException(404, detail={"code": "not_found"})
 
     @property
     def transform_reader_ready(self):
@@ -134,6 +171,64 @@ class ResultStore:
             result["receipt_id"] = receipt["receipt_id"]
             result["consumer_revision"] = receipt["consumer_revision"]
         return publication, result
+
+    async def use_wa_result(self, result_id, task_id):
+        result = await self.get(result_id)
+        run = self.runs[result["run_id"]]
+        if (run.service_id != "well_architected" or not isinstance(self.actor_id, str)
+                or not self.actor_id
+                or task_id == run.run_id or not task_id
+                or not all(getattr(client, "well_architected", False)
+                           and getattr(client, "reuse_path", None) is not None for client in (
+                               self.wa_context_client, self.wa_insights_client))):
+            raise HTTPException(404, detail={"code": "not_found"})
+        publications = (await self.session.scalars(select(Publication).where(
+            Publication.tenant_id == run.tenant_id,
+            Publication.result_id == result_id,
+            Publication.result_version == result["revision"],
+            Publication.destination.in_(("product-context", "engineering-insights")),
+        ))).all()
+        by_destination = {row.destination: row for row in publications}
+        context = by_destination.get("product-context")
+        insights = by_destination.get("engineering-insights")
+        if any(row is None or row.state != "published" or row.receipt is None
+               or row.invalidation_watermark != 0 or row.payload.get("kind") != "well_architected_result"
+               or row.payload.get("scope") != run.admission["scope"]
+               or row.payload["result_ref"]["record_id"] != result_id
+               or row.payload["result_ref"]["record_revision"] != str(result["revision"])
+               for row in (context, insights)):
+            raise HTTPException(404, detail={"code": "not_found"})
+        citation = f"well_architected_result:{result_id}@{result['revision']}"
+        key = (run.tenant_id, context.publication_id, task_id)
+        existing = await self.session.get(WellArchitectedUsage, key)
+        if existing is not None:
+            if existing.actor_id != self.actor_id or existing.result_id != result_id:
+                raise HTTPException(404, detail={"code": "not_found"})
+            await self._wa_authorize(run)
+            return {"result": result, "citation": citation,
+                    "retrieval_receipt": existing.retrieval_receipt,
+                    "usage_receipt": existing.usage_receipt}
+        try:
+            retrieval = await self.wa_context_client.reuse_receipt(
+                context, task_id=task_id, actor_id=self.actor_id, citation=citation)
+            usage = await self.wa_insights_client.reuse_receipt(
+                insights, task_id=task_id, actor_id=self.actor_id, citation=citation,
+                retrieval_receipt_id=retrieval["receipt_id"])
+        except (ValueError, httpx.HTTPError) as error:
+            raise HTTPException(503, detail={"code": "consumer_reuse_unavailable"}) from error
+        await self._wa_authorize(run)
+        self.session.add(WellArchitectedUsage(
+            tenant_id=run.tenant_id, publication_id=context.publication_id,
+            task_id=task_id, result_id=result_id, actor_id=self.actor_id,
+            retrieval_receipt=retrieval, usage_receipt=usage, observed_at=self.clock()))
+        try:
+            await self.session.commit()
+        except IntegrityError:
+            await self.session.rollback()
+            raise HTTPException(409, detail={"code": "usage_conflict"}) from None
+        await self._wa_authorize(run)
+        return {"result": result, "citation": citation,
+                "retrieval_receipt": retrieval, "usage_receipt": usage}
 
     async def retry_publication(self, publication_id, request, idempotency_key):
         publication, _ = await self.publication(publication_id)
@@ -186,15 +281,31 @@ class ResultStore:
 
     async def list(self, cursor=None):
         if not self.runs:
+            if self.service_id == "well_architected":
+                raise HTTPException(404, detail={"code": "not_found"})
             return []
+        if self.service_id == "well_architected" and cursor is not None:
+            await self.get(cursor)
         from l5_services.models.evidence import AssessmentResult
+
+        visible = []
+        for run in self.runs.values():
+            try:
+                await self._wa_authorize(run)
+            except HTTPException as error:
+                if run.service_id != "well_architected" or error.status_code != 404:
+                    raise
+            else:
+                visible.append(run.run_id)
+        if not visible and self.service_id == "well_architected":
+            raise HTTPException(404, detail={"code": "not_found"})
 
         records = (await self.session.execute(
             select(ResultDetail, AssessmentResult.run_id).join(
                 AssessmentResult,
                 (ResultDetail.tenant_id == AssessmentResult.tenant_id)
                 & (ResultDetail.result_id == AssessmentResult.result_id),
-            ).where(AssessmentResult.run_id.in_(self.runs),
+            ).where(AssessmentResult.run_id.in_(visible),
                     AssessmentResult.tenant_id == next(iter(self.runs.values())).tenant_id)
             .order_by(ResultDetail.result_id)
         )).all()
@@ -215,6 +326,7 @@ class ResultStore:
         )).first()
         if record is None:
             raise HTTPException(404, detail={"code": "not_found"})
+        await self._wa_authorize(self.runs[record[1]])
         return record[0].payload
 
     async def finops_publication_status(self, result_id):
@@ -332,6 +444,10 @@ class ResultStore:
 
     async def findings(self, result_id, cursor=None):
         await self.get(result_id)
+        if self.service_id == "well_architected" and cursor is not None:
+            finding = await self.session.get(Finding, (next(iter(self.runs.values())).tenant_id, cursor))
+            if finding is None or finding.result_id != result_id:
+                raise HTTPException(404, detail={"code": "not_found"})
         query = select(Finding).where(Finding.result_id == result_id,
                                       Finding.tenant_id == next(iter(self.runs.values())).tenant_id)
         if cursor is not None:
@@ -384,6 +500,8 @@ class ResultStore:
         return reference, contents
 
     async def artifact(self, artifact_id):
+        if self.service_id == "well_architected":
+            raise HTTPException(404, detail={"code": "not_found"})
         if self.service_id == "transform" or (self.runs and all(run.service_id == "transform" for run in self.runs.values())):
             return await self._transform_artifact(artifact_id)
         if artifact_id.startswith("readback-"):
@@ -416,6 +534,123 @@ class ResultStore:
             raise HTTPException(503, detail={"code": "artifact_unavailable"})
         return reference, contents
 
+    def _compare_wa(self, baseline, candidate, base_run, next_run):
+        outcome = {
+            "comparability": "not_comparable", "reasons": [],
+            "baseline_result_id": baseline["result_id"],
+            "candidate_result_id": candidate["result_id"],
+            "baseline_revision": baseline["revision"],
+            "candidate_revision": candidate["revision"],
+            "added": [], "removed": [], "changed": [], "unchanged_count": 0,
+        }
+        reasons = outcome["reasons"]
+        if (base_run.tenant_id, base_run.product_id, base_run.project_id) != (
+                next_run.tenant_id, next_run.product_id, next_run.project_id):
+            reasons.append("assessment_scope_changed")
+        scope = base_run.admission.get("scope")
+        if (not scope or scope != next_run.admission.get("scope")
+                or any(detail.get("scope") != scope for detail in (baseline, candidate))):
+            reasons.append("review_visibility_scope_changed")
+
+        sources = [run.input.get("sources") or [] for run in (base_run, next_run)]
+        if (not sources[0] or sorted(map(_source_identity, sources[0]), key=str)
+                != sorted(map(_source_identity, sources[1]), key=str)):
+            reasons.append("source_selection_changed")
+        for field, reason in (("pillars", "pillar_coverage_changed"), ("goals", "goal_coverage_changed")):
+            selected = [detail.get(field) for detail in (baseline, candidate)]
+            pinned = [run.admission.get("generation_scope", {}).get(
+                "pillars" if field == "pillars" else "goalIds") for run in (base_run, next_run)]
+            if (not selected[0] or not selected[1] or not pinned[0] or not pinned[1]
+                    or any(sorted(coverage) != sorted(expected) for coverage, expected in zip(selected, pinned))
+                    or sorted(selected[0]) != sorted(selected[1])):
+                reasons.append(reason)
+
+        coverage = []
+        for run, detail, selected_sources in zip((base_run, next_run), (baseline, candidate), sources):
+            manifest = run.manifest or {}
+            architecture = manifest.get("architecture") or {}
+            files = architecture.get("files") or []
+            selected = architecture.get("sources") or []
+            archive = manifest.get("archive") or {}
+            if (manifest.get("provider_coverage") != "verified" or not files or not selected
+                    or not archive.get("sha256") or detail.get("manifest_ref") != archive
+                    or detail.get("coverage") != files
+                    or sorted((_source_identity(entry.get("source_ref", {})) for entry in selected), key=str)
+                    != sorted((_source_identity(source) for source in selected_sources), key=str)):
+                reasons.append("manifest_coverage_unavailable")
+            coverage.append({
+                "sources": sorted(json.dumps({key: item.get(key) for key in (
+                    "source_ref", "selected_paths", "selected_hashes", "unresolved")}, sort_keys=True)
+                    for item in selected),
+                "files": sorted(json.dumps({key: item.get(key) for key in (
+                    "source_ref", "path", "sha256", "component", "exclusion", "entry_point")}, sort_keys=True)
+                    for item in files),
+            })
+        if coverage[0] != coverage[1]:
+            reasons.append("manifest_coverage_changed")
+
+        def recommendation_index(detail, run):
+            files = ((run.manifest or {}).get("architecture") or {}).get("files") or []
+            if (detail.get("kind") != "well_architected_result" or detail.get("review_mode") != "source_only"
+                    or detail.get("revision", 0) < 2 or not detail.get("based_on_result_id")
+                    or not isinstance(detail.get("comparison"), list)
+                    or not isinstance(detail.get("recommendations"), list)
+                    or not detail["recommendations"]
+                    or len(detail["comparison"]) != len(detail.get("recommendations") or [])):
+                return None
+            indexed = {}
+            for item, verdict in zip(detail["recommendations"], detail["comparison"]):
+                if not isinstance(item, dict) or not isinstance(verdict, dict):
+                    return None
+                status = verdict.get("status")
+                if (not item.get("native_id") or not item.get("title") or item.get("comparison") != verdict
+                        or verdict.get("native_id") != item["native_id"]
+                        or status not in {"supported", "contradicted", "not_verifiable"}
+                        or not isinstance(verdict.get("citations"), list)
+                        or any(not isinstance(citation, dict) for citation in verdict["citations"])
+                        or (status in {"supported", "contradicted"} and
+                            (not verdict.get("citations") or not verdict.get("verifier_ref")))
+                        or any(not any(entry.get("source_ref") == citation.get("source_ref")
+                                       and entry.get("path") == citation.get("path")
+                                       and entry.get("sha256") == citation.get("sha256")
+                                       for entry in files)
+                               for citation in verdict.get("citations", []))):
+                    return None
+                fingerprint = sha256(json.dumps({
+                    "scope": {field: scope.get(field) for field in (
+                        "tenant_id", "product_id", "project_id")} if scope else None,
+                    "pillar": item.get("pillar"), "title": item["title"],
+                    "description": item.get("description"),
+                }, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+                if fingerprint in indexed:
+                    return None
+                indexed[fingerprint] = item
+            return indexed
+
+        base_items = recommendation_index(baseline, base_run)
+        next_items = recommendation_index(candidate, next_run)
+        if base_items is None or next_items is None:
+            reasons.append("independent_comparison_unavailable")
+        if reasons:
+            outcome["reasons"] = sorted(set(reasons))
+            return outcome
+        outcome["comparability"] = "comparable"
+        for fingerprint in sorted(base_items.keys() | next_items.keys()):
+            previous, current = base_items.get(fingerprint), next_items.get(fingerprint)
+            if previous is None:
+                outcome["added"].append({"fingerprint": fingerprint, "candidate": current})
+            elif current is None:
+                outcome["removed"].append({"fingerprint": fingerprint, "baseline": previous})
+            elif ({key: previous.get(key) for key in ("priority", "effort", "impact", "tradeoffs")}
+                  != {key: current.get(key) for key in ("priority", "effort", "impact", "tradeoffs")}
+                  or {key: value for key, value in previous["comparison"].items() if key != "native_id"}
+                  != {key: value for key, value in current["comparison"].items() if key != "native_id"}):
+                outcome["changed"].append({"fingerprint": fingerprint,
+                                           "baseline": previous, "candidate": current})
+            else:
+                outcome["unchanged_count"] += 1
+        return outcome
+
     async def compare(self, baseline_result_id, candidate_result_id):
         from l5_services.models.evidence import AssessmentResult
 
@@ -423,6 +658,10 @@ class ResultStore:
         candidate = await self.get(candidate_result_id)
         base_run = self.runs[baseline["run_id"]]
         next_run = self.runs[candidate["run_id"]]
+        if base_run.service_id == "well_architected" or next_run.service_id == "well_architected":
+            if base_run.service_id != next_run.service_id:
+                raise HTTPException(404, detail={"code": "not_found"})
+            return self._compare_wa(baseline, candidate, base_run, next_run)
         base_raw = (await self.session.get(AssessmentResult, (base_run.tenant_id, baseline_result_id))).payload
         next_raw = (await self.session.get(AssessmentResult, (next_run.tenant_id, candidate_result_id))).payload
         outcome = {"comparability": "incomparable", "reasons": [],

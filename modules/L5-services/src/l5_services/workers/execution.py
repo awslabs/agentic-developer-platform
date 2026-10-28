@@ -51,7 +51,8 @@ class ExecutionService:
                  context_client=None, verify_source_revocation=None, finops_adapter=None,
                  finops_context_client=None, finops_insights_client=None, budget_guard=None,
                  transform_adapter=None, transform_context_client=None, transform_insights_client=None,
-                 well_architected_adapter=None):
+                 well_architected_adapter=None, well_architected_verifier=None,
+                 well_architected_context_client=None, well_architected_insights_client=None):
         self.sessions = sessions
         self.source_client = source_client
         self.adapter = adapter
@@ -71,6 +72,9 @@ class ExecutionService:
         self.finops_adapter = finops_adapter
         self.transform_adapter = transform_adapter
         self.well_architected_adapter = well_architected_adapter
+        self.well_architected_verifier = well_architected_verifier
+        self.well_architected_context_client = well_architected_context_client
+        self.well_architected_insights_client = well_architected_insights_client
 
     async def _collect_billing_page(self, run, claim, now):
         from l5_services.adapters.finops.billing import normalize_pages
@@ -707,7 +711,32 @@ class ExecutionService:
             return await asyncio.wait_for(transition(claim), timeout=timeout_seconds)
 
         try:
-            return await execute_once(self.sessions, envelope, leased_transition, self.publish, now=now, clock=self.clock)
+            completed = await execute_once(self.sessions, envelope, leased_transition,
+                                           self.publish, now=now, clock=self.clock)
+            if (completed and active_claim is not None and active_claim.kind == "collect"
+                    and isinstance(active_claim.admission, dict)
+                    and active_claim.admission.get("native_profile_ref") is not None
+                    and self.well_architected_verifier is not None):
+                from l5_services.adapters.well_architected.results import persist_wa_comparison
+                from l5_services.models.evidence import AssessmentResult
+
+                async with self.sessions() as session:
+                    original = await session.scalar(select(AssessmentResult.result_id).where(
+                        AssessmentResult.tenant_id == active_claim.tenant_id,
+                        AssessmentResult.run_id == active_claim.run_id,
+                        AssessmentResult.version == 1))
+                if original is None:
+                    return completed
+
+                clients = {"product-context": self.well_architected_context_client,
+                           "engineering-insights": self.well_architected_insights_client}
+                try:
+                    await persist_wa_comparison(
+                        self.sessions, active_claim.tenant_id, active_claim.run_id, self.archive_store,
+                        self.well_architected_verifier, now=self.clock(), clients=clients)
+                except (ValueError, TimeoutError, ConnectionError):
+                    LOGGER.exception("Post-commit WA comparison failed; original result remains durable")
+            return completed
         except AuthorityRevoked:
             from l5_services.models.run import Run
 
@@ -971,7 +1000,8 @@ class ExecutionService:
                     page = outcome.result
                     checkpoint = await checkpoint_generation_page(
                         self.sessions, claim, request_token, page.get("next_token"), page.get("recommendations"),
-                        pending_recommendations=page.get("pending_recommendations"), now=self.clock())
+                        pending_recommendations=page.get("pending_recommendations"),
+                        excluded=page.get("excluded"), now=self.clock())
                 if checkpoint["pending_recommendations"] or checkpoint["next_token"] is not None:
                     return {"state": run.state, "provider_state": "completed",
                             "next_kind": "collect", "due_at": self.clock()}
@@ -981,6 +1011,8 @@ class ExecutionService:
                     "provider_state": "completed", "result": {
                         "native_job_ref": claim.native_job_ref,
                         "recommendations": checkpoint["recommendations"],
+                        "excluded": checkpoint["excluded"],
+                        "page_count": checkpoint["page_count"],
                         "observed_at": self.clock().isoformat()}}
         if claim.kind not in {"poll", "reconcile"}:
             raise ValueError("unsupported native recovery kind")

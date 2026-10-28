@@ -156,6 +156,53 @@ def create_transform_publications(run, result, detail, *, now):
     return publications
 
 
+def create_wa_publications(run, result, detail, *, now, clients=None):
+    if (run.service_id != "well_architected" or run.tenant_id != result.tenant_id
+            or run.run_id != result.run_id or detail.tenant_id != result.tenant_id
+            or detail.result_id != result.result_id
+            or detail.payload.get("revision") != result.version
+            or detail.payload.get("review_mode") != "source_only"):
+        raise ValueError("architecture publication requires a matching source-only result")
+    scope = detail.payload["scope"]
+    if any(scope.get(field) != getattr(run, field) for field in (
+            "tenant_id", "product_id", "project_id")):
+        raise ValueError("architecture publication scope differs from original run")
+    sources = run.input.get("sources") or []
+    if (result.version > 1 and detail.payload.get("based_on_result_id") is None
+            or detail.payload.get("manifest_ref") != (run.manifest or {}).get("archive")):
+        raise ValueError("architecture publication lacks pinned result lineage")
+    publications = []
+    for destination in ("product-context", "engineering-insights"):
+        identity = (f"{run.tenant_id}/{result.result_id}/{result.version}/{destination}/1.0")
+        publication_id = str(uuid5(NAMESPACE_URL, identity))
+        payload = {
+            "schema_version": "1.0", "kind": "well_architected_result",
+            "contribution_id": publication_id, "scope": deepcopy(scope),
+            "result_ref": {"tenant_id": run.tenant_id, "project_id": run.project_id,
+                           "source_connection_id": "l5-well-architected",
+                           "record_type": "well_architected_result",
+                           "record_id": result.result_id, "record_revision": str(result.version)},
+            "run_id": run.run_id, "result": deepcopy(detail.payload),
+            "source_refs": deepcopy(sources), "evidence_refs": [deepcopy(run.manifest["archive"])],
+            "invalidation_watermark": 0,
+        }
+        digest = sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        publication = Publication(tenant_id=run.tenant_id, publication_id=publication_id,
+                                  result_id=result.result_id, result_version=result.version,
+                                  destination=destination, schema_version="1.0", contribution_hash=digest,
+                                  payload=payload, state="unavailable", last_error="consumer_schema_unadmitted",
+                                  next_due_at=now, attempts=0, revision=1,
+                                  invalidation_watermark=0, applied_watermark=0)
+        client = (clients or {}).get(destination)
+        if (result.version > 1 and client is not None and client.can_publish(publication)
+                and all(item["comparison"]["status"] != "not_checked"
+                        for item in detail.payload["recommendations"])):
+            publication.state = "pending"
+            publication.last_error = None
+        publications.append(publication)
+    return publications
+
+
 def contribution_pages(publication):
     groups = [[]]
     evidence_count = 0
@@ -180,7 +227,8 @@ def validate_receipt(publication, receipt):
             not isinstance(receipt.get(field), str) or not receipt[field]
             for field in ("receipt_id", "contribution_id", "admitted_schema", "consumer_revision")):
         raise ValueError("Context did not return a durable receipt")
-    result_contribution = publication.payload.get("kind") in {"finops_cost_result", "transform_result"}
+    result_contribution = publication.payload.get("kind") in {
+        "finops_cost_result", "transform_result", "well_architected_result"}
     if (receipt["contribution_id"] != publication.publication_id
             or receipt["admitted_schema"] != publication.schema_version
             or not isinstance(receipt.get("record_refs"), list) or len(receipt["record_refs"]) > 100

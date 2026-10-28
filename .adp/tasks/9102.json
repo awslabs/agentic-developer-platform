@@ -1,0 +1,992 @@
+{
+  "version": 2,
+  "issue": 9102,
+  "updated_at": "2026-10-28T23:11:48.908Z",
+  "node_address": "l5-well-architected-9078/epic-9078/w02-execution-clients/wa05-build",
+  "flow_id": "b5ebabe6-5ffc-449c-9d06-229b459d2c29",
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Make recommendations attributable and honest about their sources",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c2",
+        "AC-01-t1",
+        "AC-01-t2",
+        "AC-01-t3"
+      ],
+      "completed": 5,
+      "total": 5
+    },
+    {
+      "id": "P2",
+      "title": "Keep results durable and recover publication without rerunning the provider",
+      "status": "blocked",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-c-wire",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3",
+        "AC-02-t4"
+      ],
+      "completed": 5,
+      "total": 6
+    },
+    {
+      "id": "P3",
+      "title": "Allow later entitled design reuse while denying revoked and foreign readers",
+      "status": "blocked",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-c-wire",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3"
+      ],
+      "completed": 4,
+      "total": 5
+    },
+    {
+      "id": "P4",
+      "title": "Compare like-for-like reviews and isolate Product triage",
+      "status": "blocked",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-c-wire",
+        "AC-04-t1",
+        "AC-04-t2",
+        "AC-04-t3"
+      ],
+      "completed": 4,
+      "total": 5
+    },
+    {
+      "id": "P5",
+      "title": "Exercise the four reproducible acceptance scenarios",
+      "status": "done",
+      "taskIds": [
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "SCN-03-c1",
+        "SCN-03-t1",
+        "SCN-04-c1",
+        "SCN-04-t1"
+      ],
+      "completed": 8,
+      "total": 8
+    },
+    {
+      "id": "RP1",
+      "title": "Deliver scoped revocation acknowledgements without reopening publication or reuse",
+      "status": "done",
+      "taskIds": [
+        "R1-code",
+        "R1-test"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "RP2",
+      "title": "Prevent native publication debts from starving eligible compared revisions",
+      "status": "done",
+      "taskIds": [
+        "R2-code",
+        "R2-test"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "RP3",
+      "title": "Restore the required Gateway lint check",
+      "status": "done",
+      "taskIds": [
+        "CI-lint-code",
+        "CI-lint-test"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "RP4",
+      "title": "Verify the current WA schema upgrades and downgrades safely",
+      "status": "done",
+      "taskIds": [
+        "CI-migrations-test"
+      ],
+      "completed": 1,
+      "total": 1
+    },
+    {
+      "id": "RP5",
+      "title": "Install WA05 storage on fresh and existing Gateway databases",
+      "status": "done",
+      "taskIds": [
+        "CI-gateway-schema-code",
+        "CI-gateway-schema-tests"
+      ],
+      "completed": 2,
+      "total": 2
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Collect exact-generation paginated native recommendation details and preserve private raw evidence",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/adapters/well_architected/generation.py"
+      ],
+      "note": "Prior completion preserved.",
+      "planStep": {
+        "id": "P1",
+        "title": "Make recommendations attributable and honest about their sources"
+      },
+      "started_at": "2026-10-28T23:11:48.908Z",
+      "finished_at": "2026-10-28T23:11:48.908Z",
+      "run_id": "dc228ae4-f6be-50b9-aff7-40167cf94448",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved."
+    },
+    {
+      "id": "AC-01-c2",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Normalize source-only results and independently classify claims against pinned sources and goals",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/adapters/well_architected/results.py"
+      ],
+      "note": "Prior completion preserved; installed verifier remains unconfirmed.",
+      "planStep": {
+        "id": "P1",
+        "title": "Make recommendations attributable and honest about their sources"
+      },
+      "started_at": "2026-10-28T23:11:48.908Z",
+      "finished_at": "2026-10-28T23:11:48.908Z",
+      "run_id": "dc228ae4-f6be-50b9-aff7-40167cf94448",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; installed verifier remains unconfirmed."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run unit fixtures for generation filtering and supported/contradicted source comparisons",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c2"
+      ],
+      "files": [
+        "modules/L5-services/tests/well_architected/test_wa05.py"
+      ],
+      "note": "Prior passing evidence preserved; not rerun in this Gateway migration repair.",
+      "planStep": {
+        "id": "P1",
+        "title": "Make recommendations attributable and honest about their sources"
+      },
+      "started_at": "2026-10-28T23:11:48.908Z",
+      "finished_at": "2026-10-28T23:11:48.908Z",
+      "run_id": "dc228ae4-f6be-50b9-aff7-40167cf94448",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing evidence preserved; not rerun in this Gateway migration repair."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run unit fixtures rejecting fabricated citations and unsupported or missing source claims",
+      "status": "done",
+      "covers": [
+        "AC-01-c2"
+      ],
+      "files": [
+        "modules/L5-services/tests/well_architected/test_wa05.py"
+      ],
+      "note": "Prior passing evidence preserved.",
+      "planStep": {
+        "id": "P1",
+        "title": "Make recommendations attributable and honest about their sources"
+      },
+      "started_at": "2026-10-28T23:11:48.908Z",
+      "finished_at": "2026-10-28T23:11:48.908Z",
+      "run_id": "dc228ae4-f6be-50b9-aff7-40167cf94448",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing evidence preserved."
+    },
+    {
+      "id": "AC-01-t3",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run integration fixtures for mixed-generation pagination, native detail retention, and wrong-generation rejection",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/well_architected/test_wa05.py"
+      ],
+      "note": "Prior passing evidence preserved.",
+      "planStep": {
+        "id": "P1",
+        "title": "Make recommendations attributable and honest about their sources"
+      },
+      "started_at": "2026-10-28T23:11:48.908Z",
+      "finished_at": "2026-10-28T23:11:48.908Z",
+      "run_id": "dc228ae4-f6be-50b9-aff7-40167cf94448",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing evidence preserved."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Persist versioned results before owned cleanup and retain post-cleanup readback",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/adapters/well_architected/results.py"
+      ],
+      "note": "Prior completion preserved; cleanup proof remains simulated.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep results durable and recover publication without rerunning the provider"
+      },
+      "started_at": "2026-10-28T23:11:48.908Z",
+      "finished_at": "2026-10-28T23:11:48.908Z",
+      "run_id": "dc228ae4-f6be-50b9-aff7-40167cf94448",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; cleanup proof remains simulated."
+    },
+    {
+      "id": "AC-02-c-wire",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Connect versioned results to separate Context and Insights publication receipts",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/publication/client.py"
+      ],
+      "note": "Prior completion preserved; installed schemas remain unverified.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep results durable and recover publication without rerunning the provider"
+      },
+      "started_at": "2026-10-28T23:11:48.908Z",
+      "finished_at": "2026-10-28T23:11:48.908Z",
+      "run_id": "dc228ae4-f6be-50b9-aff7-40167cf94448",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; installed schemas remain unverified."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run integration fixtures for cleanup readback and per-destination durable receipts",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [
+        "modules/L5-services/tests/well_architected/test_wa05.py"
+      ],
+      "note": "Prior passing evidence preserved.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep results durable and recover publication without rerunning the provider"
+      },
+      "started_at": "2026-10-28T23:11:48.908Z",
+      "finished_at": "2026-10-28T23:11:48.908Z",
+      "run_id": "dc228ae4-f6be-50b9-aff7-40167cf94448",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing evidence preserved."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run injected-loss integration fixtures proving admission readback and zero provider restarts",
+      "status": "done",
+      "covers": [
+        "AC-02-c-wire"
+      ],
+      "files": [
+        "modules/L5-services/tests/well_architected/test_wa05.py"
+      ],
+      "note": "Prior passing evidence preserved.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep results durable and recover publication without rerunning the provider"
+      },
+      "started_at": "2026-10-28T23:11:48.908Z",
+      "finished_at": "2026-10-28T23:11:48.908Z",
+      "run_id": "dc228ae4-f6be-50b9-aff7-40167cf94448",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing evidence preserved."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Verify installed Context and Insights consumer receipts after cleanup",
+      "status": "blocked",
+      "covers": [
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "Unchanged deferred live task: WA07 and Context/Insights owners must supply admitted installed WA schemas, consumer readback, and an authorized live target. No validation service was provisioned.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep results durable and recover publication without rerunning the provider"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged deferred live task: WA07 and Context/Insights owners must supply admitted installed WA schemas, consumer readback, and an authorized live target. No validation service was provisioned."
+    },
+    {
+      "id": "AC-02-t4",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run integration fixtures for durable compared revision, archive failure, and post-cleanup readback",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/well_architected/test_wa05.py"
+      ],
+      "note": "Prior passing evidence preserved; archive removal remains simulated.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep results durable and recover publication without rerunning the provider"
+      },
+      "started_at": "2026-10-28T23:11:48.908Z",
+      "finished_at": "2026-10-28T23:11:48.908Z",
+      "run_id": "dc228ae4-f6be-50b9-aff7-40167cf94448",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing evidence preserved; archive removal remains simulated."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Authorize versioned result and artifact reads against current source visibility and revocation",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/findings.py",
+        "modules/L5-services/src/l5_services/api/results.py"
+      ],
+      "note": "Prior completion preserved.",
+      "planStep": {
+        "id": "P3",
+        "title": "Allow later entitled design reuse while denying revoked and foreign readers"
+      },
+      "started_at": "2026-10-28T23:11:48.908Z",
+      "finished_at": "2026-10-28T23:11:48.908Z",
+      "run_id": "dc228ae4-f6be-50b9-aff7-40167cf94448",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved."
+    },
+    {
+      "id": "AC-03-c-wire",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Connect entitled later-task retrieval and usage receipts to published result revisions",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/publication/client.py",
+        "modules/L5-services/src/l5_services/findings.py",
+        "modules/L5-services/src/l5_services/api/results.py",
+        "modules/L5-services/src/l5_services/models/wa_usage.py",
+        "modules/L5-services/src/l5_services/migrations/versions/l5_wa_usage.py"
+      ],
+      "note": "Prior completion preserved; installed task-fenced peers remain unverified.",
+      "planStep": {
+        "id": "P3",
+        "title": "Allow later entitled design reuse while denying revoked and foreign readers"
+      },
+      "started_at": "2026-10-28T23:11:48.908Z",
+      "finished_at": "2026-10-28T23:11:48.908Z",
+      "run_id": "dc228ae4-f6be-50b9-aff7-40167cf94448",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; installed task-fenced peers remain unverified."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run scoped API integration fixtures for entitled use and denied result, artifact, query, and count reads",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [
+        "modules/L5-services/tests/well_architected/test_wa05.py"
+      ],
+      "note": "Prior passing evidence preserved.",
+      "planStep": {
+        "id": "P3",
+        "title": "Allow later entitled design reuse while denying revoked and foreign readers"
+      },
+      "started_at": "2026-10-28T23:11:48.908Z",
+      "finished_at": "2026-10-28T23:11:48.908Z",
+      "run_id": "dc228ae4-f6be-50b9-aff7-40167cf94448",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing evidence preserved."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Verify live later-task retrieval, citation, usage receipt, and revocation denial",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [],
+      "note": "Unchanged deferred live task: WA07 owns installed-client reuse and revocation proof; PranavSharma1000 accepts. Local mocks do not satisfy this task.",
+      "planStep": {
+        "id": "P3",
+        "title": "Allow later entitled design reuse while denying revoked and foreign readers"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged deferred live task: WA07 owns installed-client reuse and revocation proof; PranavSharma1000 accepts. Local mocks do not satisfy this task."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run WA API fixtures for current source denial, revocation watermark and fail-closed artifacts",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/well_architected/test_wa05.py"
+      ],
+      "note": "Prior passing evidence preserved.",
+      "planStep": {
+        "id": "P3",
+        "title": "Allow later entitled design reuse while denying revoked and foreign readers"
+      },
+      "started_at": "2026-10-28T23:11:48.908Z",
+      "finished_at": "2026-10-28T23:11:48.908Z",
+      "run_id": "dc228ae4-f6be-50b9-aff7-40167cf94448",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing evidence preserved."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Return attributable diffs only for compatible source, pillar, goal, and manifest coverage",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/findings.py"
+      ],
+      "note": "Prior completion preserved.",
+      "planStep": {
+        "id": "P4",
+        "title": "Compare like-for-like reviews and isolate Product triage"
+      },
+      "started_at": "2026-10-28T23:11:48.908Z",
+      "finished_at": "2026-10-28T23:11:48.908Z",
+      "run_id": "dc228ae4-f6be-50b9-aff7-40167cf94448",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved."
+    },
+    {
+      "id": "AC-04-c-wire",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Apply Product and source scope to comparison, triage, and paginated result paths",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/adapters/well_architected/results.py",
+        "modules/L5-services/src/l5_services/work_store.py",
+        "modules/L5-services/src/l5_services/findings.py",
+        "modules/L5-services/src/l5_services/api/results.py"
+      ],
+      "note": "Prior completion preserved.",
+      "planStep": {
+        "id": "P4",
+        "title": "Compare like-for-like reviews and isolate Product triage"
+      },
+      "started_at": "2026-10-28T23:11:48.908Z",
+      "finished_at": "2026-10-28T23:11:48.908Z",
+      "run_id": "dc228ae4-f6be-50b9-aff7-40167cf94448",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run API integration fixtures for compatible diffs and changed-scope not_comparable reasons",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/well_architected/test_wa05.py"
+      ],
+      "note": "Prior passing evidence preserved.",
+      "planStep": {
+        "id": "P4",
+        "title": "Compare like-for-like reviews and isolate Product triage"
+      },
+      "started_at": "2026-10-28T23:11:48.908Z",
+      "finished_at": "2026-10-28T23:11:48.908Z",
+      "run_id": "dc228ae4-f6be-50b9-aff7-40167cf94448",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing evidence preserved."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run API denial fixtures for foreign triage, results, pagination, and counts",
+      "status": "done",
+      "covers": [
+        "AC-04-c-wire"
+      ],
+      "files": [
+        "modules/L5-services/tests/well_architected/test_wa05.py"
+      ],
+      "note": "Prior passing evidence preserved.",
+      "planStep": {
+        "id": "P4",
+        "title": "Compare like-for-like reviews and isolate Product triage"
+      },
+      "started_at": "2026-10-28T23:11:48.908Z",
+      "finished_at": "2026-10-28T23:11:48.908Z",
+      "run_id": "dc228ae4-f6be-50b9-aff7-40167cf94448",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing evidence preserved."
+    },
+    {
+      "id": "AC-04-t3",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Verify deployed comparison and foreign-Product denial through the installed API",
+      "status": "blocked",
+      "covers": [
+        "AC-04-c1",
+        "AC-04-c-wire"
+      ],
+      "files": [],
+      "note": "Unchanged deferred live task: WA07 owns installed API verification after integration. No validation infrastructure was created.",
+      "planStep": {
+        "id": "P4",
+        "title": "Compare like-for-like reviews and isolate Product triage"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged deferred live task: WA07 owns installed API verification after integration. No validation infrastructure was created."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Connect deterministic generation and claim fixtures to the WA05 collection scenario",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/tests/well_architected/test_wa05.py"
+      ],
+      "note": "Prior completion preserved.",
+      "planStep": {
+        "id": "P5",
+        "title": "Exercise the four reproducible acceptance scenarios"
+      },
+      "started_at": "2026-10-28T23:11:48.908Z",
+      "finished_at": "2026-10-28T23:11:48.908Z",
+      "run_id": "dc228ae4-f6be-50b9-aff7-40167cf94448",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run test_wa05.py::test_ac_01 against pinned mixed-generation integration fixtures",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/well_architected/test_wa05.py"
+      ],
+      "note": "Prior passing evidence preserved.",
+      "planStep": {
+        "id": "P5",
+        "title": "Exercise the four reproducible acceptance scenarios"
+      },
+      "started_at": "2026-10-28T23:11:48.908Z",
+      "finished_at": "2026-10-28T23:11:48.908Z",
+      "run_id": "dc228ae4-f6be-50b9-aff7-40167cf94448",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing evidence preserved."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Connect deterministic cleanup and lost-acknowledgement fixtures to publication replay",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/tests/well_architected/test_wa05.py"
+      ],
+      "note": "Prior completion preserved.",
+      "planStep": {
+        "id": "P5",
+        "title": "Exercise the four reproducible acceptance scenarios"
+      },
+      "started_at": "2026-10-28T23:11:48.908Z",
+      "finished_at": "2026-10-28T23:11:48.908Z",
+      "run_id": "dc228ae4-f6be-50b9-aff7-40167cf94448",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run test_wa05.py::test_ac_02 with injected write-boundary faults and call-count oracle",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/well_architected/test_wa05.py"
+      ],
+      "note": "Prior passing evidence preserved; cleanup and consumers remain synthetic.",
+      "planStep": {
+        "id": "P5",
+        "title": "Exercise the four reproducible acceptance scenarios"
+      },
+      "started_at": "2026-10-28T23:11:48.908Z",
+      "finished_at": "2026-10-28T23:11:48.908Z",
+      "run_id": "dc228ae4-f6be-50b9-aff7-40167cf94448",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing evidence preserved; cleanup and consumers remain synthetic."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Connect separate task identities and revoked-source fixtures to retrieval checks",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/tests/well_architected/test_wa05.py"
+      ],
+      "note": "Prior completion preserved.",
+      "planStep": {
+        "id": "P5",
+        "title": "Exercise the four reproducible acceptance scenarios"
+      },
+      "started_at": "2026-10-28T23:11:48.908Z",
+      "finished_at": "2026-10-28T23:11:48.908Z",
+      "run_id": "dc228ae4-f6be-50b9-aff7-40167cf94448",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run test_wa05.py::test_ac_03 for local entitlement and revocation paths",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/well_architected/test_wa05.py"
+      ],
+      "note": "Prior passing evidence preserved. Installed proof remains AC-03-t2.",
+      "planStep": {
+        "id": "P5",
+        "title": "Exercise the four reproducible acceptance scenarios"
+      },
+      "started_at": "2026-10-28T23:11:48.908Z",
+      "finished_at": "2026-10-28T23:11:48.908Z",
+      "run_id": "dc228ae4-f6be-50b9-aff7-40167cf94448",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing evidence preserved. Installed proof remains AC-03-t2."
+    },
+    {
+      "id": "SCN-04-c1",
+      "kind": "code",
+      "criterion": "SCN-04",
+      "title": "Connect independently defined scope and foreign-Product fixtures to API comparison",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/tests/well_architected/test_wa05.py"
+      ],
+      "note": "Prior completion preserved.",
+      "planStep": {
+        "id": "P5",
+        "title": "Exercise the four reproducible acceptance scenarios"
+      },
+      "started_at": "2026-10-28T23:11:48.908Z",
+      "finished_at": "2026-10-28T23:11:48.908Z",
+      "run_id": "dc228ae4-f6be-50b9-aff7-40167cf94448",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved."
+    },
+    {
+      "id": "SCN-04-t1",
+      "kind": "test",
+      "criterion": "SCN-04",
+      "title": "Run test_wa05.py::test_ac_04 for compatible/incompatible scope and denied triage",
+      "status": "done",
+      "covers": [
+        "SCN-04-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/well_architected/test_wa05.py"
+      ],
+      "note": "Prior passing evidence preserved. Deployed proof remains AC-04-t3.",
+      "planStep": {
+        "id": "P5",
+        "title": "Exercise the four reproducible acceptance scenarios"
+      },
+      "started_at": "2026-10-28T23:11:48.908Z",
+      "finished_at": "2026-10-28T23:11:48.908Z",
+      "run_id": "dc228ae4-f6be-50b9-aff7-40167cf94448",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing evidence preserved. Deployed proof remains AC-04-t3."
+    },
+    {
+      "id": "R1-code",
+      "kind": "code",
+      "criterion": "R1",
+      "title": "Authorize downstream invalidation independently of publication eligibility",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/publication/client.py"
+      ],
+      "note": "Repair at a446941 preserved without modification.",
+      "planStep": {
+        "id": "RP1",
+        "title": "Deliver scoped revocation acknowledgements without reopening publication or reuse"
+      },
+      "started_at": "2026-10-28T23:11:48.908Z",
+      "finished_at": "2026-10-28T23:11:48.908Z",
+      "run_id": "dc228ae4-f6be-50b9-aff7-40167cf94448",
+      "attempt": 1,
+      "checkpoint_note": "Repair at a446941 preserved without modification."
+    },
+    {
+      "id": "R1-test",
+      "kind": "test",
+      "criterion": "R1",
+      "title": "Verify both consumers acknowledge revocation through the shared repair worker",
+      "status": "done",
+      "covers": [
+        "R1-code"
+      ],
+      "files": [
+        "modules/L5-services/tests/well_architected/test_wa05.py"
+      ],
+      "note": "Prior regression evidence preserved.",
+      "planStep": {
+        "id": "RP1",
+        "title": "Deliver scoped revocation acknowledgements without reopening publication or reuse"
+      },
+      "started_at": "2026-10-28T23:11:48.908Z",
+      "finished_at": "2026-10-28T23:11:48.908Z",
+      "run_id": "dc228ae4-f6be-50b9-aff7-40167cf94448",
+      "attempt": 1,
+      "checkpoint_note": "Prior regression evidence preserved."
+    },
+    {
+      "id": "R2-code",
+      "kind": "code",
+      "criterion": "R2",
+      "title": "Exclude native revisions before limiting publication activation candidates",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/publication/recovery.py"
+      ],
+      "note": "Repair at a446941 preserved without modification.",
+      "planStep": {
+        "id": "RP2",
+        "title": "Prevent native publication debts from starving eligible compared revisions"
+      },
+      "started_at": "2026-10-28T23:11:48.908Z",
+      "finished_at": "2026-10-28T23:11:48.908Z",
+      "run_id": "dc228ae4-f6be-50b9-aff7-40167cf94448",
+      "attempt": 1,
+      "checkpoint_note": "Repair at a446941 preserved without modification."
+    },
+    {
+      "id": "R2-test",
+      "kind": "test",
+      "criterion": "R2",
+      "title": "Verify eligible activation behind a full batch of older native debts",
+      "status": "done",
+      "covers": [
+        "R2-code"
+      ],
+      "files": [
+        "modules/L5-services/tests/well_architected/test_wa05.py"
+      ],
+      "note": "Prior regression evidence preserved.",
+      "planStep": {
+        "id": "RP2",
+        "title": "Prevent native publication debts from starving eligible compared revisions"
+      },
+      "started_at": "2026-10-28T23:11:48.908Z",
+      "finished_at": "2026-10-28T23:11:48.908Z",
+      "run_id": "dc228ae4-f6be-50b9-aff7-40167cf94448",
+      "attempt": 1,
+      "checkpoint_note": "Prior regression evidence preserved."
+    },
+    {
+      "id": "CI-lint-code",
+      "kind": "code",
+      "criterion": "required-checks",
+      "title": "Correct the Gateway formatting failure without changing behavior",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/l5_integration.py"
+      ],
+      "note": "Repair at 0d58605 preserved.",
+      "planStep": {
+        "id": "RP3",
+        "title": "Restore the required Gateway lint check"
+      },
+      "started_at": "2026-10-28T23:11:48.908Z",
+      "finished_at": "2026-10-28T23:11:48.908Z",
+      "run_id": "dc228ae4-f6be-50b9-aff7-40167cf94448",
+      "attempt": 1,
+      "checkpoint_note": "Repair at 0d58605 preserved."
+    },
+    {
+      "id": "CI-lint-test",
+      "kind": "test",
+      "criterion": "required-checks",
+      "title": "Reproduce and verify the pinned CI lint commands",
+      "status": "done",
+      "covers": [
+        "CI-lint-code"
+      ],
+      "files": [
+        "modules/gateway/src/l5_integration.py"
+      ],
+      "note": "Both pinned Gateway Ruff commands pass on the current working tree; 2,674 files pass formatting.",
+      "planStep": {
+        "id": "RP3",
+        "title": "Restore the required Gateway lint check"
+      },
+      "started_at": "2026-10-28T23:11:48.908Z",
+      "finished_at": "2026-10-28T23:11:48.908Z",
+      "run_id": "dc228ae4-f6be-50b9-aff7-40167cf94448",
+      "attempt": 1,
+      "checkpoint_note": "Both pinned Gateway Ruff commands pass on the current working tree; 2,674 files pass formatting."
+    },
+    {
+      "id": "CI-migrations-test",
+      "kind": "test",
+      "criterion": "required-checks",
+      "title": "Align migration tests with both WA05 revisions and verify upgrade and downgrade behavior",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/tests/test_execution_migrations.py"
+      ],
+      "note": "Repair at 7703dad preserved. Controller-supplied observation reports the L5 contract and module check successful at that head; prior local test limitations remain recorded.",
+      "planStep": {
+        "id": "RP4",
+        "title": "Verify the current WA schema upgrades and downgrades safely"
+      },
+      "started_at": "2026-10-28T23:11:48.908Z",
+      "finished_at": "2026-10-28T23:11:48.908Z",
+      "run_id": "dc228ae4-f6be-50b9-aff7-40167cf94448",
+      "attempt": 1,
+      "checkpoint_note": "Repair at 7703dad preserved. Controller-supplied observation reports the L5 contract and module check successful at that head; prior local test limitations remain recorded."
+    },
+    {
+      "id": "CI-gateway-schema-code",
+      "kind": "code",
+      "criterion": "required-checks",
+      "title": "Install WA05 storage through a forward Gateway migration",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/alembic/versions/167_l5_wa_results.py"
+      ],
+      "note": "Mechanical repair: new successor invokes the existing exclusions and usage migrations, preserving earlier migration history and the established downgrade refusal.",
+      "planStep": {
+        "id": "RP5",
+        "title": "Install WA05 storage on fresh and existing Gateway databases"
+      },
+      "started_at": "2026-10-28T23:11:48.908Z",
+      "finished_at": "2026-10-28T23:11:48.908Z",
+      "run_id": "dc228ae4-f6be-50b9-aff7-40167cf94448",
+      "attempt": 1,
+      "checkpoint_note": "Mechanical repair: new successor invokes the existing exclusions and usage migrations, preserving earlier migration history and the established downgrade refusal."
+    },
+    {
+      "id": "CI-gateway-schema-tests",
+      "kind": "test",
+      "criterion": "required-checks",
+      "title": "Verify Gateway schema installation, retained data, usage constraints, and migration lineage",
+      "status": "done",
+      "covers": [
+        "CI-gateway-schema-code"
+      ],
+      "files": [
+        "modules/gateway/tests/migrations/test_167_l5_wa_results.py",
+        "modules/gateway/tests/migrations/l5_schema.py",
+        "modules/gateway/tests/migrations/test_142_l5_security_release.py",
+        "modules/gateway/tests/migrations/test_143_merge_l5_conversations.py",
+        "modules/gateway/tests/migrations/test_158_l5_cost_collections.py",
+        "modules/gateway/tests/migrations/test_163_merge_connector_cost.py",
+        "modules/gateway/tests/migrations/test_166_l5_wa_generation.py"
+      ],
+      "note": "Reproduced both SQLite missing-schema failures before repair. Added SQLite/PostgreSQL upgrade regression coverage and updated explicit head assertions across affected migration tests. Local affected run: 42 passed, 106 PostgreSQL skips, 4 warnings. SQLite verifies retained data, default exclusions, duplicate/foreign/missing-publication rejection, separate task receipts, and downgrade refusal. Post",
+      "planStep": {
+        "id": "RP5",
+        "title": "Install WA05 storage on fresh and existing Gateway databases"
+      },
+      "started_at": "2026-10-28T23:11:48.908Z",
+      "finished_at": "2026-10-28T23:11:48.908Z",
+      "run_id": "dc228ae4-f6be-50b9-aff7-40167cf94448",
+      "attempt": 1,
+      "checkpoint_note": "Reproduced both SQLite missing-schema failures before repair. Added SQLite/PostgreSQL upgrade regression coverage and updated explicit head assertions across affected migration tests. Local affected run: 42 passed, 106 PostgreSQL skips, 4 warnings. SQLite verifies retained data, default exclusions, duplicate/foreign/missing-publication rejection, separate task receipts, and downgrade refusal. Post"
+    }
+  ]
+}

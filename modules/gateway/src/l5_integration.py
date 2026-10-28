@@ -1176,12 +1176,17 @@ class GatewayConfigurationBackend:
     async def result_store(self, product_id, project_id, service_id):
         if service_id == "transform" and not self.transform_result_reader_ready:
             raise HTTPException(503, detail={"code": "capability_unavailable"})
+
+        async def wa_source_authority(run):
+            return run in await self.run_source_rights(project_id, [run])
+
         return ResultStore(
             self.db,
             await self.list_runs(product_id, project_id, service_id),
             actor_id=self.actor.user_id if self.actor.account_type == "human" else None,
             transform_artifact_store=self.transform_artifact_store if service_id == "transform" else None,
             service_id=service_id,
+            wa_source_authority=wa_source_authority if service_id == "well_architected" else None,
             artifact_authority={"tenant_id": self.actor.org_id, "actor_id": self.actor.user_id, "product_id": product_id, "project_id": project_id}
             if service_id == "transform"
             else None,

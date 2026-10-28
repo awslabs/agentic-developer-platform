@@ -91,6 +91,12 @@ def _native(prepared, generation_id):
             "profile_arn": prepared.profile_arn, "generation_id": generation_id}
 
 
+def _native_json(value):
+    if isinstance(value, datetime):
+        return value.isoformat()
+    raise TypeError(f"unsupported native recommendation field: {type(value).__name__}")
+
+
 def start_generation(client, prepared):
     """Submit one pre-admitted intent; caller persists intent before this call."""
     if client.meta.config.retries.get("total_max_attempts") != 1:
@@ -215,14 +221,20 @@ class GenerationAdapter:
         if not isinstance(response.get("items"), list):
             raise ValueError("native recommendation page is incomplete")
         pending = []
+        excluded = []
         for item in response["items"]:
             if (item.get("profileArn") != native_job_ref["profile_arn"]
-                    or item.get("generationId") != native_job_ref["generation_id"]
-                    or not item.get("recommendationArn")):
-                raise ValueError("recommendation belongs to another generation")
+                    or item.get("generationId") != native_job_ref["generation_id"]):
+                excluded.append({"recommendationArn": item.get("recommendationArn"),
+                                 "generationId": item.get("generationId"),
+                                 "reason": "unattributed" if not item.get("generationId") else "different_generation"})
+                continue
+            if not item.get("recommendationArn"):
+                raise ValueError("attributable recommendation has no native ID")
             pending.append({key: item[key] for key in ("recommendationArn", "generationId", "profileArn")})
         return AdapterOutcome("completed", result={"native_job_ref": native_job_ref,
                                                    "recommendations": [], "pending_recommendations": pending,
+                                                   "excluded": excluded,
                                                    "request_token": next_token,
                                                    "next_token": response.get("nextToken"),
                                                    "observed_at": datetime.now(UTC).isoformat()})
@@ -238,6 +250,5 @@ class GenerationAdapter:
                 or detail.get("profileArn") != native_job_ref["profile_arn"]
                 or detail.get("generationId") != native_job_ref["generation_id"]):
             raise ValueError("recommendation detail belongs to another generation")
-        return {"recommendationArn": detail["recommendationArn"], "generationId": detail["generationId"],
-                "profileArn": detail["profileArn"], "title": detail.get("title"),
-                "description": detail.get("description"), "pillar": detail.get("pillar")}
+        return json.loads(json.dumps({key: value for key, value in detail.items()
+                                      if key != "ResponseMetadata"}, default=_native_json))
