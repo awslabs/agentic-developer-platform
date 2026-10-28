@@ -332,6 +332,42 @@ async def test_failed_apply_retries_without_claiming_runtime_acceptance(session,
     assert len(recovery.FAILURE_KIND) <= OrchestrationDecision.__table__.c.kind.type.length
 
 
+@pytest.mark.parametrize("authority", ["human_gate", "not_granted"])
+async def test_terminal_failure_settles_before_repair_approval_without_retrying(session, cancelled, authority):  # noqa: F811
+    from src.orchestration.shared_amendment import history, quiescence_failures
+
+    failed_apply(cancelled)
+    if authority == "human_gate":
+        cancelled.work.policy.human_gates.add(Action.REPAIR)
+    else:
+        cancelled.work.policy.allowed_actions.remove(Action.REPAIR)
+    original = deepcopy(cancelled.action.detail)
+    terminal = deepcopy(cancelled.report.terminal_receipt)
+    assert "unsettled_action" in quiescence_failures(await history(session, flow=cancelled.work.flow))
+
+    assert await recover(session, cancelled) == "repair_requires_approval"
+    await session.commit()
+    assert cancelled.work.node.state == "failed" and cancelled.work.node.attempts == 1
+    assert cancelled.execution.status == "concluded" and cancelled.claim.state == "released"
+    assert cancelled.action.status == "failed" and cancelled.lease.state == "free"
+    assert cancelled.action.detail["failure_recovery"]["runtime_acceptance"] is False
+    assert {key: cancelled.action.detail[key] for key in original} == original
+    assert cancelled.report.terminal_receipt == terminal
+    assert "unsettled_action" not in quiescence_failures(await history(session, flow=cancelled.work.flow))
+    assert await recover(session, cancelled) == "repair_requires_approval"
+    assert cancelled.work.node.state == "failed"
+    assert await session.scalar(select(OrchestrationDecision.id).where(OrchestrationDecision.kind == "operations_retry_scheduled")) is None
+
+    # The owner can approve repair after the old effect has settled. Only then
+    # does ordinary retry admission make this node eligible, preserving history.
+    cancelled.work.policy.human_gates.clear()
+    cancelled.work.policy.allowed_actions.add(Action.REPAIR)
+    assert await recover(session, cancelled) == "scheduled"
+    assert cancelled.work.node.state == "ready" and cancelled.work.node.attempts == 1
+    receipts = (await session.scalars(select(OrchestrationDecision).where(OrchestrationDecision.kind == recovery.FAILURE_KIND))).all()
+    assert len(receipts) == 1
+
+
 @pytest.mark.parametrize("stage", [1, 2, 3, 5])
 async def test_terminal_failure_at_any_stage_can_retry_without_runtime_acceptance(session, cancelled, stage):  # noqa: F811
     failed_apply(cancelled)
@@ -343,8 +379,11 @@ async def test_terminal_failure_at_any_stage_can_retry_without_runtime_acceptanc
 
 
 @pytest.mark.parametrize("case", ["unsettled_publication", "active_build", "outcome_changed", "successful_run"])
-async def test_failed_release_with_uncertain_effects_keeps_lease(session, cancelled, case):  # noqa: F811
+@pytest.mark.parametrize("repair_gated", [False, True])
+async def test_failed_release_with_uncertain_effects_keeps_lease(session, cancelled, case, repair_gated):  # noqa: F811
     failed_apply(cancelled)
+    if repair_gated:
+        cancelled.work.policy.human_gates.add(Action.REPAIR)
     if case == "unsettled_publication":
         cancelled.lease.publication_pending_digest = "sha256:" + "d" * 64
     elif case == "active_build":
