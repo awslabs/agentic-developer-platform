@@ -127,7 +127,10 @@ resource "helm_release" "arc_runner_set" {
       # headroom keeps deploys from starving behind test shards.
       # Shared CI can fill all 60 runners and leave short release guards queued.
       # Allow more burst capacity while retaining one warm runner below.
-      maxRunners = 80
+      # A busy shared pool can fill all 80 runners while the next CI stage is
+      # queued. Allow headroom for overlapping shard fan-outs; minRunners
+      # and each runner's reserved CPU/memory remain unchanged.
+      maxRunners = 128
       minRunners = 1
       # Pod template. Always supply the full container spec (image, command,
       # resources) — the chart has no image-only override and overriding
