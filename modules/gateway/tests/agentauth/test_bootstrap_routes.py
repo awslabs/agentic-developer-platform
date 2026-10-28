@@ -204,6 +204,9 @@ def http_client(store, kubernetes, monkeypatch, *, posture="report_only", postur
 
     async def _provision():
         async with engine.begin() as conn:
+            # SQLite's legacy mode doesn't begin a transaction for DDL. Without
+            # this, each table/index creation commits separately to disk.
+            await conn.exec_driver_sql("BEGIN")
             await conn.run_sync(Base.metadata.create_all)
         if posture is None:
             return

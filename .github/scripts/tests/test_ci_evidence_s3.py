@@ -295,11 +295,22 @@ def test_required_workflows_keep_arc_and_mandatory_s3_evidence():
             if step.get('name') != 'Upload Coverage':
                 assert not step.get('continue-on-error')
         if name == 'agent-control-ci.yml':
-            assert len(uploads) == 3
-            for step in uploads:
+            checkouts = [step for step in uploads if step.get('name') == 'Retain checkout evidence in S3']
+            assert {step['env']['CI_EVIDENCE_NAME'] for step in checkouts} == {
+                'checked-out-revision-agent-control-tests',
+                'checked-out-revision-agent-authority-${{ matrix.shard }}',
+                'checked-out-revision-worker-control-tests',
+                'checked-out-revision-control-evaluation-harness-tests',
+            }
+            assert len(checkouts) == 4
+            for step in checkouts:
                 assert 'git show "$GITHUB_WORKFLOW_SHA:' in step['run']
                 assert 'git checkout' not in step['run']
                 assert step['env']['CI_EVIDENCE_NAME'].startswith('checked-out-revision-')
+            timings = [step for step in uploads if step not in checkouts]
+            assert len(timings) == 1
+            assert timings[0]['with']['name'] == 'authority-test-timing-${{ matrix.shard }}'
+            assert timings[0]['if'] == "${{ always() && hashFiles('modules/gateway/tests/ci_sharding.py') != '' }}"
 
 
 def test_atlassian_native_handoff_uses_only_exact_sanitized_summary(tmp_path):

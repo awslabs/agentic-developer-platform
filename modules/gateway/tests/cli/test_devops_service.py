@@ -544,7 +544,7 @@ def test_cli_errors(installed_devops, tmp_path):
     previous_requests = len(DevopsGateway.requests)
     watch_path = f"/api/v1/products/{product}/projects/{project}/services/devops/runs/{run['run_id']}"
     process = subprocess.Popen(
-        [sys.executable, str(binary / "adp-service.py"), "wait", "--run-id", run["run_id"], "--wait-seconds", "30", "--poll-seconds", "5", *scope],
+        [sys.executable, str(binary / "adp-service.py"), "wait", "--run-id", run["run_id"], "--wait-seconds", "30", "--poll-seconds", "1", *scope],
         env=environment,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -552,7 +552,9 @@ def test_cli_errors(installed_devops, tmp_path):
     )
     try:
         deadline = time.monotonic() + 5
-        while not any(method == "GET" and path == watch_path for method, path, _, _ in DevopsGateway.requests):
+        # Arrival at the server does not prove the CLI has read the receipt.
+        # A second poll does: the first receipt was parsed before that poll began.
+        while sum(method == "GET" and path == watch_path for method, path, _, _ in DevopsGateway.requests[previous_requests:]) < 2:
             assert process.poll() is None and time.monotonic() < deadline
             time.sleep(0.05)
         process.send_signal(signal.SIGINT)
