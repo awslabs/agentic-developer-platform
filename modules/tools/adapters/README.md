@@ -188,7 +188,17 @@ to the dedicated handoff role and requires exact reviewed network selectors.
 
 The job publishes signed dispatch context before mutation and a generic delivery
 receipt only after final route and core-transition readback. That receipt is not
-provider/client acceptance. In the protected evaluation workflow, supply legacy
+provider/client acceptance. Both context and generic delivery receipts use the
+existing `s3-oidc-v1` transport; GitHub artifact storage is not required for the
+handoff receipt. The staged delivery publisher includes its schema and isolated
+Pydantic dependency from the reviewed workflow definition.
+
+Private adapter routes require the protected edge proof and the exact configured
+AWS role. API Gateway forwards role credentials as an STS assumed-role ARN;
+the adapter checks its partition, account and role name before accepting the
+session. A session of another role or account is refused.
+
+In the protected evaluation workflow, supply legacy
 fixtures through `ADP_TOOLS_ATLASSIAN_REGRESSION_JSON` and matching ordinary owner
 sessions through `ADP_TOOLS_ATLASSIAN_REGRESSION_SESSIONS_JSON`. The runner binds
 them to the selected release and uses independent provider readers. Unavailable

@@ -43,6 +43,7 @@ ADAPTER_FILES = [
     "tool_adapters/server.py",
     "tool_adapters/config.py",
     "tool_adapters/observation.py",
+    "tool_adapters/caller_identity.py",
     "tool_adapters/atlassian_observe.py",
     "tool_adapters/identity_access.py",
 ]

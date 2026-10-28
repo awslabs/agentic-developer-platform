@@ -115,7 +115,11 @@ def test_private_legacy_route_requires_core_admission_before_provider(
             },
         }
     )
-    headers = {"x-adp-edge-provenance": "fixture-edge", "x-caller-identity": gateway_role}
+    headers = {
+        "x-adp-edge-provenance": "fixture-edge",
+        "x-caller-identity": gateway_role.replace(":iam:", ":sts:").replace(":role/", ":assumed-role/")
+        + "/gateway-session",
+    }
     connection = {"connection_id": "connection-1", "revision": "revision-1"}
     now = int(time.time() * 1000)
     binding = {

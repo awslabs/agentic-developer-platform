@@ -11,6 +11,7 @@ from fastapi import HTTPException
 
 from tool_adapters.atlassian import READ_TOOLS, ReadMCPTransport, discover_reads
 from tool_adapters.atlassian_observe import _observation_value, canonical, collect_observation
+from tool_adapters.caller_identity import matches_role
 from tool_adapters.identity_access import retrieve_access_token
 from tool_adapters.observation import authorize_observation, decode
 
@@ -112,7 +113,7 @@ async def observe_policy(body, request, configuration):
                 hashlib.sha256(request.headers["x-adp-edge-provenance"].encode()).hexdigest(),
                 settings.edge_provenance_sha256,
             )
-            or request.headers["x-caller-identity"] != settings.core_role_arn
+            or not matches_role(request.headers["x-caller-identity"], settings.core_role_arn)
             or body.config_revision != settings.config_revision
             or body.binding.release != configuration.release
             or not now < body.deadline_at_ms <= now + 20_000

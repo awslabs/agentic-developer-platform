@@ -73,6 +73,7 @@ concurrency:
   cancel-in-progress: false
 env:
   ADP_DEPLOYMENT_EVIDENCE_STORE: s3-oidc-v1
+  ADP_DELIVERY_EVIDENCE_STORE: s3-oidc-v1
 
 jobs:
   guard:
@@ -355,10 +356,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for file in scripts/publish-deployment-evidence.py deployment_evidence/__init__.py deployment_evidence/store.py; do
+          for file in scripts/publish-deployment-evidence.py deployment_evidence/__init__.py deployment_evidence/store.py src/__init__.py src/orchestration/__init__.py src/orchestration/delivery_contract.py; do
             mkdir -p "$RUNNER_TEMP/adp-deployment-evidence/$(dirname "$file")"
             git show "$ADP_DEFINITION_REVISION:modules/gateway/$file" > "$RUNNER_TEMP/adp-deployment-evidence/$file"
           done
+          python3 -m venv "$RUNNER_TEMP/adp-deployment-evidence/runtime"
+          "$RUNNER_TEMP/adp-deployment-evidence/runtime/bin/python" -m pip install --quiet pydantic==2.14.1
       - name: Publish signed pre-mutation handoff context
         env:
           ADP_WORKFLOW_REVISION: ${{ github.workflow_sha }}
@@ -391,12 +394,12 @@ jobs:
               raise SystemExit("Completed handoff context differs from signed dispatch")
           PY
       - name: Publish correlated generic handoff delivery evidence
-        uses: actions/upload-artifact@v4
-        with:
-          name: delivery-evidence-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/adp-adapter-handoff/release/delivery.json
-          if-no-files-found: error
-          retention-days: 7
+        env:
+          ADP_WORKFLOW_REVISION: ${{ github.workflow_sha }}
+          ACCOUNT_ID: ${{ vars.ADP_TOOLS_ACCOUNT_ID }}
+          ENVIRONMENT: dev
+          AWS_REGION: ${{ vars.ADP_TOOLS_REGION || 'us-east-1' }}
+        run: '"$RUNNER_TEMP/adp-deployment-evidence/runtime/bin/python" "$RUNNER_TEMP/adp-deployment-evidence/scripts/publish-deployment-evidence.py" delivery delivery-evidence "$RUNNER_TEMP/adp-adapter-handoff/release/delivery.json"'
       - name: Publish sanitized handoff readback
         uses: ./.github/actions/upload-ci-evidence-s3
         with:
@@ -603,10 +606,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for file in scripts/publish-deployment-evidence.py deployment_evidence/__init__.py deployment_evidence/store.py; do
+          for file in scripts/publish-deployment-evidence.py deployment_evidence/__init__.py deployment_evidence/store.py src/__init__.py src/orchestration/__init__.py src/orchestration/delivery_contract.py; do
             mkdir -p "$RUNNER_TEMP/adp-deployment-evidence/$(dirname "$file")"
             git show "$ADP_DEFINITION_REVISION:modules/gateway/$file" > "$RUNNER_TEMP/adp-deployment-evidence/$file"
           done
+          python3 -m venv "$RUNNER_TEMP/adp-deployment-evidence/runtime"
+          "$RUNNER_TEMP/adp-deployment-evidence/runtime/bin/python" -m pip install --quiet pydantic==2.14.1
       - name: Record original dispatch context before any release mutation
         run: bash modules/tools/adapters/deploy.sh dispatch-context
       - name: Publish signed original dispatch context
@@ -660,12 +665,12 @@ jobs:
           if-no-files-found: error
           retention-days: 7
       - name: Publish correlated generic delivery evidence
-        uses: actions/upload-artifact@v4
-        with:
-          name: delivery-evidence-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/adp-adapter-stage/delivery.json
-          if-no-files-found: error
-          retention-days: 7
+        env:
+          ADP_WORKFLOW_REVISION: ${{ github.workflow_sha }}
+          ACCOUNT_ID: ${{ vars.ADP_TOOLS_ACCOUNT_ID }}
+          ENVIRONMENT: dev
+          AWS_REGION: ${{ vars.ADP_TOOLS_REGION || 'us-east-1' }}
+        run: '"$RUNNER_TEMP/adp-deployment-evidence/runtime/bin/python" "$RUNNER_TEMP/adp-deployment-evidence/scripts/publish-deployment-evidence.py" delivery delivery-evidence "$RUNNER_TEMP/adp-adapter-stage/delivery.json"'
       - name: Remove private stage inputs
         if: always()
         shell: bash

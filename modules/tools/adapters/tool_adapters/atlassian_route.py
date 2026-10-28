@@ -14,6 +14,7 @@ from starlette.responses import JSONResponse, Response
 
 from tool_adapters.atlassian import READ_TOOLS, WRITE_TOOLS, read_tool, write_tool
 from tool_adapters.atlassian_observe import ProviderResponseError, canonical
+from tool_adapters.caller_identity import matches_role
 from tool_adapters.dispatch import _sign_dispatch, consume_dispatch
 from tool_adapters.identity_access import retrieve_access_token
 from tool_adapters.legacy_identity import legacy_identity
@@ -35,7 +36,8 @@ def require_gateway(request, configuration, *, require_reads=True):
             or not secrets.compare_digest(
                 hashlib.sha256(proof[0].encode()).hexdigest(), settings.edge_provenance_sha256
             )
-            or caller != [settings.gateway_role_arn]
+            or len(caller) != 1
+            or not matches_role(caller[0], settings.gateway_role_arn)
         ):
             raise ValueError("untrusted gateway")
     except Exception:
@@ -119,7 +121,8 @@ async def reconcile_readback(request: Request, body: ReadbackRequest, configurat
             or not settings.write_enabled
             or settings.read_schemas is None
             or settings.reconciler_role_arn is None
-            or caller != [settings.reconciler_role_arn]
+            or len(caller) != 1
+            or not matches_role(caller[0], settings.reconciler_role_arn)
             or len(proof) != 1
             or not secrets.compare_digest(
                 hashlib.sha256(proof[0].encode()).hexdigest(),

@@ -350,15 +350,15 @@ def test_workflow_keeps_handoff_out_of_evaluation_and_uses_native_guard():
         < section.index('deploy.sh "$ADAPTER_ACTION"')
     )
     assert "deploy.sh handoff-receipt" in section
-    assert (
-        "uses: actions/upload-artifact@v4\n        with:\n          name: delivery-evidence-${{ github.run_attempt }}"
-        in section
-    )
+    assert "ADP_DELIVERY_EVIDENCE_STORE: s3-oidc-v1" in workflow
+    assert 'delivery delivery-evidence "$RUNNER_TEMP/adp-adapter-handoff/release/delivery.json"' in section
+    assert "actions/upload-artifact" not in section
+    assert "src/orchestration/delivery_contract.py" in section
+    assert '"$RUNNER_TEMP/adp-deployment-evidence/runtime/bin/python" -m pip install --quiet pydantic==' in section
     assert (
         "uses: ./.github/actions/upload-ci-evidence-s3\n        with:\n"
         "          name: handoff-readback-${{ github.run_attempt }}" in section
     )
-    assert "path: ${{ runner.temp }}/adp-adapter-handoff/release/delivery.json" in section
     assert "path: ${{ runner.temp }}/adp-adapter-handoff/release/handoff-readback.json" in section
     assert "./.github/actions/trusted-deployment" in section
     evaluation = (ROOT.parents[2] / ".github/workflows/tools-live-evaluation.yml").read_text()

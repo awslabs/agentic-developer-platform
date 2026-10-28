@@ -437,7 +437,8 @@ def test_approved_jira_writes_private_route_bind_dispatch_and_receipt(release, m
     assert len(effects) == dispatch.await_count == len(WRITE_TOOLS)
 
 
-def test_authenticated_private_route_uses_pinned_catalogue_and_core_receipt(release, monkeypatch):
+@pytest.mark.parametrize("assumed_role", [False, True])
+def test_authenticated_private_route_uses_pinned_catalogue_and_core_receipt(release, monkeypatch, assumed_role):
     import base64
     import json
     from unittest.mock import AsyncMock
@@ -478,6 +479,8 @@ def test_authenticated_private_route_uses_pinned_catalogue_and_core_receipt(rele
         }
     )
     headers = {"x-adp-edge-provenance": "fixture-edge", "x-caller-identity": gateway_role}
+    if assumed_role:
+        headers["x-caller-identity"] = "arn:aws:sts::123456789012:assumed-role/fixture-gateway/gateway-session-live"
     now = int(time.time() * 1000)
     binding = {"operation_id": "relay-7", "receipt_id": "receipt-1", "payload_sha256": "", "release": release}
     arguments = {"cloudId": "site-one", "id": "fixture-id"}
@@ -1073,7 +1076,10 @@ def test_jira_uncertain_readback_is_core_authorized_on_original_backend_only(rel
         return {"structuredContent": {"id": "ISSUE-42"}}
 
     monkeypatch.setattr(atlassian_route, "read_tool", read)
-    headers = {"x-adp-edge-provenance": "fixture-edge", "x-caller-identity": role}
+    headers = {
+        "x-adp-edge-provenance": "fixture-edge",
+        "x-caller-identity": role.replace(":iam:", ":sts:").replace(":role/", ":assumed-role/") + "/reconciler-session",
+    }
     body = {
         "schema_version": "1.0",
         "purpose": "reconcile",
