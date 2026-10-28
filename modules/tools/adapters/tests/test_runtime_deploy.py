@@ -896,7 +896,13 @@ def test_restarted_adapter_apply_reconciles_existing_runtime_without_duplicate_m
 
     def existing_run(args, **kwargs):
         if args[0] == "kubectl" and "--ignore-not-found" in args and "deployment/tool-adapters" in args:
-            return json.dumps({"kind": "Other" if state == "invalid" else "Deployment"})
+            if state == "invalid":
+                return json.dumps({"kind": "Other"})
+            # A real restarted runtime, already free of the stale handoff
+            # variable, so reconciliation neither patches nor duplicates.
+            live = handoff_owned_deployment()
+            live["spec"]["template"]["spec"]["containers"][0]["env"].pop(1)
+            return json.dumps(live)
         return original_run(args, **kwargs)
 
     monkeypatch.setattr(backend.deployment, "run", existing_run)
@@ -1130,6 +1136,211 @@ def test_contract_patch_rechecks_native_release_owner_before_mutation(deploy_mod
     assert not calls
     assert deployment.run(["kubectl", "get", "configmap/tool-adapters-contract", "-o", "json"]) == ""
     assert len(calls) == 1
+
+
+def handoff_owned_deployment():
+    """A live Deployment still carrying the handoff-owned legacy variable.
+
+    Server-side apply merges container env by `name` and keeps entries owned by
+    another field manager, so this leftover survives the replacement apply and
+    the runtime verifier rejects the live spec as adapter_deployment_mismatch.
+    """
+    return {
+        "kind": "Deployment",
+        "metadata": {
+            "name": "tool-adapters",
+            "namespace": "adp-tools",
+            "resourceVersion": "8150",
+            "managedFields": [
+                {"manager": "adp-tool-adapters", "operation": "Apply"},
+                {"manager": "kubectl-patch", "operation": "Update"},
+            ],
+        },
+        "spec": {
+            "replicas": 2,
+            "template": {
+                "spec": {
+                    "serviceAccountName": "tool-adapters",
+                    "containers": [
+                        {
+                            "name": "tool-adapters",
+                            "env": [
+                                {"name": "ADP_TOOL_ADAPTER_CONFIG", "value": "/etc/adp-adapters/config.json"},
+                                {"name": "ADP_TOOL_ADAPTER_LEGACY_ENABLED", "value": "true"},
+                            ],
+                        }
+                    ],
+                }
+            },
+        },
+    }
+
+
+def retire(state, changes):
+    """Enforce the tested JSON patch against the fixture's live Deployment."""
+    live = copy.deepcopy(state["live"])
+    variables = live["spec"]["template"]["spec"]["containers"][0]["env"]
+    for change in changes:
+        if change["op"] == "test" and change["path"] == "/metadata/resourceVersion":
+            assert change["value"] == live["metadata"]["resourceVersion"]
+        elif change["op"] == "test":
+            assert variables[int(change["path"].split("/")[-2])]["name"] == change["value"]
+        else:
+            assert change["op"] == "remove"
+            variables.pop(int(change["path"].split("/")[-1]))
+    live["metadata"]["resourceVersion"] = str(int(live["metadata"]["resourceVersion"]) + 1)
+    state["live"] = live
+
+
+def runtime_runner(deploy_module, deployment, state, calls, monkeypatch):
+    """Serve the live Deployment, enforce its patch and observe only the result."""
+    original_run = deployment.run
+
+    def variables():
+        if not state["live"]:
+            return set()
+        container = state["live"]["spec"]["template"]["spec"]["containers"][0]
+        return {item.get("name") for item in container.get("env", [])}
+
+    def observe(_get, expected, _metadata):
+        assert expected["items"][1]["data"]["config.json"]
+        if deploy_module.LEGACY_ENVIRONMENT in variables():
+            raise deploy_module.ObservationError("adapter_deployment_mismatch")
+        return {"observation_kind": "adapter_foundation", "execution_enabled": False}
+
+    def run(args, **kwargs):
+        if args[0] == "kubectl" and "--ignore-not-found" in args:
+            if "deployment/tool-adapters" in args:
+                calls.append(("get", tuple(args)))
+                return json.dumps(state["live"]) if state["live"] else ""
+            return ""
+        if args[0] == "kubectl" and "patch" in args:
+            calls.append(("patch", tuple(args)))
+            retire(state, operations(args))
+            return ""
+        if args[0] == "kubectl" and "apply" in args:
+            calls.append(("apply", json.loads(kwargs["input"])))
+        return original_run(args, **kwargs)
+
+    monkeypatch.setattr(deploy_module, "observe", observe)
+    monkeypatch.setattr(deployment, "run", run)
+    return state
+
+
+def test_stale_handoff_environment_is_retired_before_replacement_apply(backend, deploy_module, monkeypatch, tmp_path):
+    """The leftover handoff variable is removed, so the rendered spec can hold."""
+    calls = []
+    state = runtime_runner(deploy_module, backend.deployment, {"live": handoff_owned_deployment()}, calls, monkeypatch)
+    evidence = backend.deployment.runtime(tmp_path, apply=True)
+    assert evidence["observation_kind"] == "adapter_foundation"
+    assert [kind for kind, _ in calls] == ["get", "get", "patch", "apply"]
+    patch_args = calls[2][1]
+    assert "deployment/tool-adapters" in patch_args
+    assert "--type=json" in patch_args
+    assert "--field-manager=adp-tool-adapters" in patch_args
+    assert "--force-conflicts" not in patch_args and "--prune" not in patch_args
+    assert operations(patch_args) == [
+        {"op": "test", "path": "/metadata/resourceVersion", "value": "8150"},
+        {
+            "op": "test",
+            "path": "/spec/template/spec/containers/0/env/1/name",
+            "value": "ADP_TOOL_ADAPTER_LEGACY_ENABLED",
+        },
+        {"op": "remove", "path": "/spec/template/spec/containers/0/env/1"},
+    ]
+    container = state["live"]["spec"]["template"]["spec"]["containers"][0]
+    assert container["env"] == [{"name": "ADP_TOOL_ADAPTER_CONFIG", "value": "/etc/adp-adapters/config.json"}]
+    assert container["name"] == "tool-adapters"
+    assert state["live"]["spec"]["replicas"] == 2
+    assert state["live"]["spec"]["template"]["spec"]["serviceAccountName"] == "tool-adapters"
+
+
+def test_stale_environment_retirement_touches_no_other_field(backend, deploy_module, monkeypatch, tmp_path):
+    """Exactly one env entry is removed; nothing else is read, sent or forced."""
+    calls = []
+    runtime_runner(deploy_module, backend.deployment, {"live": handoff_owned_deployment()}, calls, monkeypatch)
+    backend.deployment.runtime(tmp_path, apply=True)
+    patch_args = calls[2][1]
+    body = "".join(patch_args)
+    changes = [item for item in operations(patch_args) if item["op"] != "test"]
+    assert [item["op"] for item in changes] == ["remove"]
+    assert "managedFields" not in body
+    assert "configmap" not in body
+    assert "ADP_TOOL_ADAPTER_CONFIG" not in body
+    assert "replicas" not in body
+
+
+def test_live_deployment_without_the_stale_variable_is_never_patched(backend, deploy_module, monkeypatch, tmp_path):
+    """Absence is the settled state: no patch, and legacy stays disabled."""
+    live = handoff_owned_deployment()
+    live["spec"]["template"]["spec"]["containers"][0]["env"].pop(1)
+    calls = []
+    runtime_runner(deploy_module, backend.deployment, {"live": live}, calls, monkeypatch)
+    backend.deployment.runtime(tmp_path, apply=True)
+    assert "patch" not in [kind for kind, _ in calls]
+
+
+@pytest.mark.parametrize("fault", ["duplicate", "value_from", "foreign_container", "missing_resource_version"])
+def test_unexpected_stale_environment_is_refused_before_any_mutation(
+    backend, deploy_module, monkeypatch, tmp_path, fault
+):
+    """An ambiguous or unexpected live structure refuses instead of guessing."""
+    live = handoff_owned_deployment()
+    container = live["spec"]["template"]["spec"]["containers"][0]
+    reason = "existing_deployment_invalid"
+    if fault == "duplicate":
+        container["env"].append({"name": "ADP_TOOL_ADAPTER_LEGACY_ENABLED", "value": "false"})
+        reason = "stale_legacy_environment_ambiguous"
+    elif fault == "value_from":
+        container["env"][1] = {
+            "name": "ADP_TOOL_ADAPTER_LEGACY_ENABLED",
+            "valueFrom": {"configMapKeyRef": {"name": "other", "key": "legacy"}},
+        }
+        reason = "stale_legacy_environment_unexpected"
+    elif fault == "foreign_container":
+        container["name"] = "other-adapter"
+    else:
+        live["metadata"].pop("resourceVersion")
+    calls = []
+    runtime_runner(deploy_module, backend.deployment, {"live": live}, calls, monkeypatch)
+    with pytest.raises(deploy_module.DeploymentError, match=reason):
+        backend.deployment.runtime(tmp_path, apply=True)
+    assert [kind for kind, _ in calls] == ["get", "get"]
+
+
+def test_stale_environment_patch_rechecks_native_release_owner(deploy_module, environment, monkeypatch):
+    """The Deployment patch is a live mutation, so it reproves native ownership."""
+    deployment = deploy_module.Deployment(environment)
+    calls = []
+
+    def refuse(_environment, **_kwargs):
+        raise deploy_module.guard_release.GuardRefused("native_release_guard_refused")
+
+    monkeypatch.setattr(deploy_module.guard_release, "authorize", refuse)
+    monkeypatch.setattr(deploy_module, "command", lambda args, **kwargs: calls.append(args) or "")
+    with pytest.raises(deploy_module.DeploymentError, match="native_release_guard_refused"):
+        deployment.run(["kubectl", "patch", "deployment/tool-adapters", "--type=json", "--patch=[]"])
+    assert not calls
+
+
+def test_release_declaring_the_variable_is_never_retired(backend, deploy_module, monkeypatch, tmp_path):
+    """Only a stale entry is retired; a release-owned one refuses the stage."""
+    calls = []
+    runtime_runner(deploy_module, backend.deployment, {"live": handoff_owned_deployment()}, calls, monkeypatch)
+    original = deploy_module.render
+
+    def render(**kwargs):
+        value = original(**kwargs)
+        deployment = next(item for item in value["items"] if item["kind"] == "Deployment")
+        deployment["spec"]["template"]["spec"]["containers"][0]["env"].append(
+            {"name": deploy_module.LEGACY_ENVIRONMENT, "value": "true"}
+        )
+        return value
+
+    monkeypatch.setattr(deploy_module, "render", render)
+    with pytest.raises(deploy_module.DeploymentError, match="rendered_deployment_invalid"):
+        backend.deployment.runtime(tmp_path, apply=True)
+    assert "patch" not in [kind for kind, _ in calls]
 
 
 def test_private_artifacts_do_not_overwrite_existing_evidence(deploy_module, tmp_path):
