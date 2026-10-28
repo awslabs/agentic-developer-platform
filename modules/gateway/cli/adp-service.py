@@ -83,6 +83,9 @@ def parser():
     publication = groups.add_parser("publication").add_subparsers(dest="verb", required=True, parser_class=common.Parser)
     command(publication, "show", target="publication_id")
     command(publication, "retry", target="publication_id", input_file=True, key=True)
+    prevention = groups.add_parser("prevention").add_subparsers(dest="verb", required=True, parser_class=common.Parser)
+    command(prevention, "status", target="binding_id")
+    command(prevention, "configure", target="binding_id", input_file=True, key=True, match=True)
     artifact = groups.add_parser("artifact").add_subparsers(dest="verb", required=True, parser_class=common.Parser)
     command(artifact, "show", target="artifact_id")
     command(artifact, "download", target="artifact_id")
@@ -118,10 +121,12 @@ def headers(args):
         result["Idempotency-Key"] = key
     match = getattr(args, "if_match", None)
     if getattr(args, "if_none_match", False):
-        if match:
+        if match is not None:
             raise common.CliError("Use --if-match or --if-none-match, not both.", "usage_error", 1)
         result["If-None-Match"] = "*"
     elif match is not None:
+        if not match.strip():
+            raise common.CliError("--if-match requires a nonempty resource ETag.", "usage_error", 1)
         result["If-Match"] = match
     elif hasattr(args, "if_match"):
         raise common.CliError("An update requires --if-match or --if-none-match.", "usage_error", 1)
@@ -143,21 +148,26 @@ def wait_for_run(args, client, path):
     if not 1 <= args.wait_seconds <= 3600 or not 1 <= args.poll_seconds <= 60:
         raise common.CliError("Wait must be 1–3600 seconds; poll interval must be 1–60 seconds.", "usage_error", 2)
     deadline = time.monotonic() + args.wait_seconds
-    while True:
-        receipt = client.request("GET", path)
-        if not isinstance(receipt, dict) or receipt.get("run_id") != args.run_id or not isinstance(receipt.get("state"), str):
-            raise common.CliError("The server returned an invalid run receipt.", "invalid_response", 5)
-        state = receipt["state"]
-        if state == "succeeded":
-            return common.envelope("ok", "service wait", receipt)
-        if state in {"partial", "failed", "blocked", "cancelled", "expired"}:
-            response = common.envelope("failed", "service wait", receipt)
-            response["error"] = {"code": "run_" + state, "message": "The run ended without a complete success."}
-            return response
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            return common.envelope("pending", "service wait", receipt, "Read status using the same run ID; do not submit again.")
-        time.sleep(min(args.poll_seconds, remaining))
+    receipt = {"run_id": args.run_id}
+    try:
+        while True:
+            receipt = client.request("GET", path)
+            if not isinstance(receipt, dict) or receipt.get("run_id") != args.run_id or not isinstance(receipt.get("state"), str):
+                raise common.CliError("The server returned an invalid run receipt.", "invalid_response", 5)
+            state = receipt["state"]
+            if state == "succeeded":
+                return common.envelope("ok", "service wait", receipt)
+            if state in {"partial", "failed", "blocked", "cancelled", "expired"}:
+                response = common.envelope("failed", "service wait", receipt)
+                response["error"] = {"code": "run_" + state, "message": "The run ended without a complete success."}
+                return response
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return common.envelope("pending", "service wait", receipt, "Read status using the same run ID; do not submit again.")
+            time.sleep(min(args.poll_seconds, remaining))
+    except KeyboardInterrupt:
+        return common.envelope("pending", "service wait", receipt,
+                               "Watch stopped; hosted work continues. Read status using the same run ID; do not submit again.")
 
 
 def download_artifact(args, client, path):
@@ -224,13 +234,22 @@ def execute(args, client):
         elif args.verb == "refresh":
             method, body = "POST", input_json(args.input)
             path += "/refresh"
+    elif args.category == "prevention":
+        if args.service != "devops":
+            raise common.CliError("Prevention requires --service devops.", "usage_error", 2)
+        path += "/bindings/" + identifier(args.binding_id) + "/prevention"
+        if args.verb == "configure":
+            method, body = "POST", input_json(args.input)
     elif args.category in {"run", "runs", "status", "wait", "cancel", "reconcile", "retry",
                            "results", "result", "findings", "triage", "compare", "publication", "artifact"}:
-        if args.service != "security":
-            raise common.CliError("This execution command requires --service security.", "usage_error", 2)
+        if args.category == "retry" and args.service != "security":
+            raise common.CliError("Run retry is unavailable for DevOps; reconcile the original run.",
+                                  "unsupported_operation", 5)
         if args.category == "run":
             path += "/runs"
             method, body = "POST", input_json(args.input)
+            if args.service == "devops" and body.get("service_id") != "devops":
+                raise common.CliError("DevOps run input must select service_id devops.", "usage_error", 2)
         elif args.category == "runs":
             path += "/runs" + page(args)
         elif args.category in {"status", "wait", "cancel", "reconcile", "retry"}:
@@ -263,8 +282,6 @@ def execute(args, client):
             if args.verb == "download":
                 return common.envelope("ok", "service artifact download", download_artifact(args, client, path))
     elif args.category == "binding":
-        if args.verb != "events" and args.service != "security":
-            raise common.CliError("Binding operations require --service security.", "usage_error", 2)
         if args.verb == "events":
             path += "/bindings/" + identifier(args.binding_id) + "/events"
         elif args.verb in ("list", "show"):

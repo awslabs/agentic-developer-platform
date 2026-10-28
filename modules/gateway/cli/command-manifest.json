@@ -11735,7 +11735,8 @@
         "service.mutate"
       ],
       "tests": [
-        "tests/cli/test_l5_security.py"
+        "tests/cli/test_l5_security.py",
+        "tests/cli/test_devops_service.py"
       ]
     },
     {
@@ -12570,7 +12571,8 @@
         "service.read"
       ],
       "tests": [
-        "tests/cli/test_l5_security.py"
+        "tests/cli/test_l5_security.py",
+        "tests/cli/test_devops_service.py"
       ]
     },
     {
@@ -12609,6 +12611,42 @@
       "tests": [
         "tests/cli/test_l5_security.py"
       ]
+    },
+    {
+      "command": "adp service prevention status",
+      "helper": "adp-service.py",
+      "status": "shipped",
+      "mutates": false,
+      "operation": "service.read",
+      "flags": ["--binding-id", "--json", "--product", "--project", "--service"],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": ["GET"],
+        "paths": ["/v1/products/{product_id}/projects/{project_id}/services/{service_id}/bindings/{binding_id}/prevention"],
+        "schema": "Scoped DevOps prevention status"
+      },
+      "response": {"stream": "single-json", "schema": "Prevention status in CLI JSON envelope"},
+      "required_capabilities": ["service.read"],
+      "tests": ["tests/cli/test_devops_service.py"]
+    },
+    {
+      "command": "adp service prevention configure",
+      "helper": "adp-service.py",
+      "status": "shipped",
+      "mutates": true,
+      "operation": "service.mutate",
+      "flags": ["--binding-id", "--idempotency-key", "--if-match", "--input", "--json", "--product", "--project", "--service"],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": ["POST"],
+        "paths": ["/v1/products/{product_id}/projects/{project_id}/services/{service_id}/bindings/{binding_id}/prevention"],
+        "schema": "Scoped DevOps prevention input with conditional headers"
+      },
+      "response": {"stream": "single-json", "schema": "Prevention status in CLI JSON envelope"},
+      "required_capabilities": ["service.mutate"],
+      "tests": ["tests/cli/test_devops_service.py"]
     },
     {
       "command": "adp service artifact show",
