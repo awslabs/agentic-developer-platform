@@ -69,6 +69,8 @@ resource "aws_iam_role_policy" "facade" {
       { Sid = "InvokeGatewayToolsAuthorize", Effect = "Allow", Action = "execute-api:Invoke", Resource = [
         "${var.gateway_internal_api_execution_arn}/POST/internal/v1/tools/authorize",
         "${var.gateway_internal_api_execution_arn}/POST/internal/v1/tools/native-dispatch",
+        "${var.gateway_internal_api_execution_arn}/POST/internal/v1/tools/l5-list",
+        "${var.gateway_internal_api_execution_arn}/POST/internal/v1/tools/l5-call",
       ] },
       { Sid = "SignPrincipalAssertions", Effect = "Allow", Action = "kms:Sign", Resource = aws_kms_key.assertion[0].arn },
       { Sid = "OwnExecutionRecords", Effect = "Allow", Action = [
