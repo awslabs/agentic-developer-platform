@@ -102,6 +102,8 @@ async def test_lost_ack_recovery(work_db):
             Work.tenant_id == "tenant-a", Work.run_id == "run-a"))).all()
         observations = (await session.scalars(select(ProviderObservation).where(
             ProviderObservation.tenant_id == "tenant-a", ProviderObservation.run_id == "run-a"))).all()
+        observations = [observation for observation in observations
+                        if observation.payload.get("kind") != "transform_pre_submit_baseline"]
         results = (await session.scalars(select(AssessmentResult).where(
             AssessmentResult.tenant_id == "tenant-a", AssessmentResult.run_id == "run-a"))).all()
         assert (run.state, run.provider_state) == ("running", "running")
@@ -205,6 +207,8 @@ async def test_truthful_cancellation(work_db):
         observations = (await session.scalars(select(ProviderObservation).where(
             ProviderObservation.tenant_id == "tenant-a", ProviderObservation.run_id == "run-a"
         ).order_by(ProviderObservation.observed_at))).all()
+        observations = [observation for observation in observations
+                        if observation.payload.get("kind") != "transform_pre_submit_baseline"]
         results = (await session.scalars(select(AssessmentResult).where(
             AssessmentResult.tenant_id == "tenant-a", AssessmentResult.run_id == "run-a"))).all()
         works = (await session.scalars(select(Work).where(
@@ -230,6 +234,10 @@ async def test_cancelled_queued_attempt_reconciles_ambiguous_native_effect(work_
         admission["scope"] = {**admission["scope"], "owner_id": "owner-a"}
         run.admission = admission
         run.manifest = {**run.manifest, "scope": admission["scope"]}
+        from l5_services.adapters.transform.baseline import manifest_digest
+
+        baseline = await session.get(ProviderObservation, ("tenant-a", "baseline-fixture"))
+        baseline.payload = {**baseline.payload, "manifest_sha256": manifest_digest(run.manifest)}
         await session.commit()
     original = await claim_work(work_db, "submit-a", 1, now=NOW)
     attempt, created = await prepare_submit_attempt(work_db, original, now=NOW)
@@ -293,6 +301,8 @@ async def test_cancelled_queued_attempt_reconciles_ambiguous_native_effect(work_
         saved = await session.get(WorkerAttempt, ("tenant-a", attempt.attempt_id))
         observations = (await session.scalars(select(ProviderObservation).where(
             ProviderObservation.tenant_id == "tenant-a", ProviderObservation.run_id == "run-a"))).all()
+        observations = [observation for observation in observations
+                        if observation.payload.get("kind") != "transform_pre_submit_baseline"]
         assert run.state == "cancelled" and run.provider_state == "running"
         assert run.native_job_ref == saved.native_job_ref
         assert run.native_job_ref["native_id"] == bridge.receipt["readback"]["native_id"]
@@ -380,6 +390,8 @@ async def test_authority_budget_fences(work_db, case):
         work = await session.get(Work, ("tenant-a", poll_id))
         observations = (await session.scalars(select(ProviderObservation).where(
             ProviderObservation.tenant_id == "tenant-a", ProviderObservation.run_id == "run-a"))).all()
+        observations = [observation for observation in observations
+                        if observation.payload.get("kind") != "transform_pre_submit_baseline"]
         results = (await session.scalars(select(AssessmentResult).where(
             AssessmentResult.tenant_id == "tenant-a", AssessmentResult.run_id == "run-a"))).all()
         assert run.state == "cancelled" and run.native_job_ref == native

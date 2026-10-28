@@ -1,5 +1,6 @@
 """Normalize sealed provider findings without changing native evidence."""
 
+import asyncio
 import json
 from datetime import UTC, datetime
 from hashlib import sha256
@@ -102,11 +103,19 @@ def normalize_result(run, result_id, version, collected, now):
 
 
 class ResultStore:
-    def __init__(self, session, runs, *, actor_id=None, clock=None):
+    def __init__(self, session, runs, *, actor_id=None, clock=None,
+                 transform_artifact_store=None, artifact_authority=None):
         self.session = session
         self.runs = {run.run_id: run for run in runs}
         self.actor_id = actor_id
         self.clock = clock or (lambda: datetime.now(UTC))
+        self.transform_artifact_store = transform_artifact_store
+        self.artifact_authority = artifact_authority
+
+    @property
+    def transform_reader_ready(self):
+        return (self.actor_id is not None and self.transform_artifact_store is not None
+                and self.artifact_authority is not None)
 
     async def publication(self, publication_id):
         if not self.runs:
@@ -274,7 +283,53 @@ class ResultStore:
         findings = (await self.session.scalars(query.order_by(Finding.finding_id))).all()
         return [{"finding_id": finding.finding_id, **finding.payload} for finding in findings]
 
+    async def _transform_artifact(self, artifact_id):
+        if not self.transform_reader_ready:
+            raise HTTPException(503, detail={"code": "artifact_unavailable"})
+        matches = []
+        for result in await self.list():
+            if result.get("service_id") != "transform":
+                continue
+            run = self.runs[result["run_id"]]
+            for reference in result.get("retained_artifacts", {}).values():
+                if reference.get("artifact_id") == artifact_id:
+                    matches.append((run, reference))
+        if not matches:
+            raise HTTPException(404, detail={"code": "not_found"})
+        if len(matches) != 1:
+            raise HTTPException(503, detail={"code": "artifact_unavailable"})
+        run, reference = matches[0]
+        if (reference.get("tenant_id") != run.tenant_id
+                or reference.get("project_id") != run.project_id
+                or reference.get("media_type") not in {"text/x-diff", "text/plain"}
+                or not isinstance(reference.get("version"), str)
+                or not reference["version"] or type(reference.get("bytes")) is not int
+                or reference["bytes"] < 0 or not isinstance(reference.get("sha256"), str)
+                or len(reference["sha256"]) != 64):
+            raise HTTPException(503, detail={"code": "artifact_unavailable"})
+        try:
+            expiration = datetime.fromisoformat(reference["expires_at"].replace("Z", "+00:00"))
+        except (KeyError, AttributeError, ValueError):
+            raise HTTPException(503, detail={"code": "artifact_unavailable"}) from None
+        if expiration.tzinfo is None:
+            raise HTTPException(503, detail={"code": "artifact_unavailable"})
+        if reference.get("revoked_at") or expiration <= self.clock():
+            raise HTTPException(404, detail={"code": "not_found"})
+        try:
+            contents = await asyncio.wait_for(self.transform_artifact_store.read(
+                reference=reference, authority=self.artifact_authority), timeout=5)
+        except PermissionError:
+            raise HTTPException(404, detail={"code": "not_found"}) from None
+        except (FileNotFoundError, TimeoutError):
+            raise HTTPException(503, detail={"code": "artifact_unavailable"}) from None
+        if (not isinstance(contents, bytes) or len(contents) != reference["bytes"]
+                or sha256(contents).hexdigest() != reference["sha256"]):
+            raise HTTPException(503, detail={"code": "artifact_unavailable"})
+        return reference, contents
+
     async def artifact(self, artifact_id):
+        if self.runs and all(run.service_id == "transform" for run in self.runs.values()):
+            return await self._transform_artifact(artifact_id)
         if artifact_id.startswith("readback-"):
             from l5_services.models.evidence import AssessmentResult
 

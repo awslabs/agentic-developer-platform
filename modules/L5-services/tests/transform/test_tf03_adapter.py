@@ -13,8 +13,14 @@ from l5_services.work_store import AttemptContext, TRANSFORM_SUBMIT_OPERATION
 
 SOURCE = {"tenant_id": "tenant-a", "project_id": "project-a", "source_connection_id": "repo",
           "record_type": "repository_commit", "record_id": "example/widget", "record_revision": "a" * 40}
+TEST_POLICY_REF = {"record_id": "policy-a"}
+TEST_POLICY = {"test_policy_ref": TEST_POLICY_REF, "image_digest": "sha256:" + "b" * 64,
+               "bundle_sha256": "c" * 64, "lock_sha256": "d" * 64, "oracle_version": "oracle-1",
+               "commands": [{"argv": ["/oracle/check"], "cwd": ".", "environment": {},
+                             "timeout_seconds": 10, "minimum_test_count": 1}]}
 SETTINGS = {"executor_binding_ref": {**SOURCE, "record_type": "executor_binding"},
-            "read_paths": ["src"], "write_paths": ["src/app.py"], "excluded_paths": [".git"]}
+            "read_paths": ["src"], "write_paths": ["src/app.py"], "excluded_paths": [".git"],
+            "test_policy_ref": TEST_POLICY_REF}
 SCOPE = {"tenant_id": "tenant-a", "product_id": "product-a", "project_id": "project-a"}
 VERDICT = {"schema_version": "1.0", "interface": "synthetic", "cli_version": "synthetic",
            "binary_sha256": "a" * 64, "image_digest": "sha256:" + "b" * 64,
@@ -59,11 +65,16 @@ def pinned():
                           run_id="run-a", input={"sources": [SOURCE], "transform_input": {
                               "goal": {"kind": "refactor", "summary": "Simplify"}}},
                           admission={"scope": SCOPE, "source_snapshots": [{"snapshot_id": "seal-a"}],
-                                     "transform_settings": SETTINGS, "transform_qualification": VERDICT})
+                                     "transform_settings": SETTINGS, "transform_test_policy": TEST_POLICY,
+                                     "transform_qualification": VERDICT})
     manifest = {"scope": SCOPE, "sources": [SOURCE], "run_id": "run-a", "source_snapshot_ids": ["seal-a"]}
     input_hash = sha256(json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     token = sha256(f"tenant-a:run-a:{TRANSFORM_SUBMIT_OPERATION}:{input_hash}".encode()).hexdigest()
-    attempt = AttemptContext("attempt-a", "run-a", "work-a", 1, token, input_hash, None, True)
+    from l5_services.adapters.transform.baseline import pinned_test_policy
+
+    _, policy_sha256 = pinned_test_policy(run.admission)
+    attempt = AttemptContext("attempt-a", "run-a", "work-a", 1, token, input_hash, None, True,
+                             baseline_policy_sha256=policy_sha256, baseline_receipts=[{}])
     return run, manifest, attempt
 
 

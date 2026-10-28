@@ -67,6 +67,22 @@ async def claim_work(sessions, work_id, generation, *, now=None, lease_seconds=6
         return claim
 
 
+async def renew_work_lease(sessions, claim, *, now, lease_seconds):
+    async with sessions() as session:
+        run = await session.get(Run, (claim.tenant_id, claim.run_id), with_for_update=True)
+        if run is None or run.revision != claim.run_revision:
+            return False
+        renewed = await session.execute(update(Work).where(
+            Work.tenant_id == claim.tenant_id, Work.work_id == claim.work_id,
+            Work.generation == claim.generation, Work.fence == claim.fence,
+            Work.lease_owner == claim.owner, Work.lease_until > now,
+            Work.completed_at.is_(None), Work.blocked_at.is_(None),
+        ).values(lease_until=now + timedelta(seconds=lease_seconds)),
+            execution_options={"synchronize_session": False})
+        await session.commit()
+        return renewed.rowcount == 1
+
+
 async def finish_work(sessions, claim, *, state, provider_state=None, next_kind=None,
                       due_at=None, now=None, manifest=None, observation=None, result=None,
                       native_job_ref=None, attempt_id=None, attempt_status=None, poll_error=None,
@@ -197,6 +213,12 @@ async def finish_work(sessions, claim, *, state, provider_state=None, next_kind=
                             "native_artifact": cost["native"]["answer_artifact"],
                             "billing_pages": cost["oracle"]["pages"]}
                 findings = []
+            elif run.service_id == "transform":
+                from l5_services.adapters.transform.retention import normalize_transform_result
+
+                detail = normalize_transform_result(run, result_id, 1, result, now)
+                findings = []
+                evidence = result
             else:
                 from l5_services.findings import normalize_result
 
@@ -226,6 +248,41 @@ async def finish_work(sessions, claim, *, state, provider_state=None, next_kind=
         return successor.work_id if successor is not None else "completed"
 
 
+async def transform_baseline(sessions, claim):
+    async with sessions() as session:
+        record = await session.scalar(select(ProviderObservation).where(
+            ProviderObservation.tenant_id == claim.tenant_id,
+            ProviderObservation.run_id == claim.run_id,
+            ProviderObservation.work_id == claim.work_id))
+        return record.payload if record is not None else None
+
+
+async def record_transform_baseline(sessions, claim, receipt, *, now=None):
+    now = now or datetime.now(UTC)
+    async with sessions() as session:
+        run = await session.get(Run, (claim.tenant_id, claim.run_id), with_for_update=True)
+        work = await session.get(Work, (claim.tenant_id, claim.work_id), with_for_update=True)
+        if (run is None or work is None or run.service_id != "transform" or run.revision != claim.run_revision
+                or run.state != "queued" or work.kind != "submit" or work.fence != claim.fence
+                or work.lease_owner != claim.owner or work.completed_at is not None
+                or work.lease_until is None
+                or work.lease_until.replace(tzinfo=work.lease_until.tzinfo or UTC) <= now):
+            raise ValueError("stale Transform baseline work")
+        existing = await session.scalar(select(ProviderObservation).where(
+            ProviderObservation.tenant_id == claim.tenant_id,
+            ProviderObservation.run_id == claim.run_id,
+            ProviderObservation.work_id == claim.work_id))
+        if existing is not None:
+            if existing.payload != receipt:
+                raise ValueError("Transform baseline changed after capture")
+            return existing.payload
+        session.add(ProviderObservation(tenant_id=claim.tenant_id, observation_id=str(uuid4()),
+                                        run_id=claim.run_id, work_id=claim.work_id,
+                                        observed_at=now, payload=receipt))
+        await session.commit()
+    return receipt
+
+
 @dataclass(frozen=True)
 class AttemptContext:
     attempt_id: str
@@ -237,6 +294,8 @@ class AttemptContext:
     started_at: datetime
     can_reconcile: bool
     question_hash: str | None = None
+    baseline_policy_sha256: str | None = None
+    baseline_receipts: list[dict] | None = None
 
 
 async def prepare_submit_attempt(sessions, claim, *, now=None):
@@ -273,6 +332,27 @@ async def prepare_submit_attempt(sessions, claim, *, now=None):
             WorkerAttempt.operation == operation,
         ).with_for_update())
         created = existing is None
+        baseline = None
+        if run.service_id == "transform":
+            from l5_services.adapters.transform.baseline import manifest_digest, pinned_test_policy
+
+            if run.admission.get("transform_test_policy") is not None:
+                policy, policy_sha256 = pinned_test_policy(run.admission)
+                record = await session.scalar(select(ProviderObservation).where(
+                    ProviderObservation.tenant_id == claim.tenant_id,
+                    ProviderObservation.run_id == claim.run_id,
+                    ProviderObservation.work_id == (claim.work_id if created else existing.first_work_id)))
+                if record is not None:
+                    baseline = record.payload
+                    if (baseline.get("kind") != "transform_pre_submit_baseline"
+                            or baseline.get("manifest_sha256") != manifest_digest(run.manifest)
+                            or baseline.get("policy_sha256") != policy_sha256
+                            or len(baseline.get("checks", [])) != len(policy["commands"])):
+                        raise ValueError("pinned Transform baseline differs from paid attempt")
+            if created and (baseline is None or baseline.get("status") != "passed"
+                            or any(check.get("status") != "passed" or not isinstance(check.get("receipt"), dict)
+                                   for check in baseline["checks"])):
+                raise ValueError("Transform baseline must pass before paid attempt")
         if created:
             if claim.kind != "submit" or run.state != "queued":
                 raise ValueError("provider attempt cannot be recreated")
@@ -292,8 +372,11 @@ async def prepare_submit_attempt(sessions, claim, *, now=None):
         if not created and can_reconcile:
             existing.reconcile_checks += 1
         attempt = AttemptContext(existing.attempt_id, existing.run_id, claim.work_id, claim.fence,
-                                 existing.idempotency_token, existing.input_hash, existing.started_at,
-                                 can_reconcile, existing.question_hash)
+                                 existing.idempotency_token, existing.input_hash,
+                                 existing.started_at.replace(tzinfo=existing.started_at.tzinfo or UTC),
+                                 can_reconcile, existing.question_hash,
+                                 baseline["policy_sha256"] if baseline is not None and baseline.get("status") == "passed" else None,
+                                 [check["receipt"] for check in baseline["checks"]] if baseline is not None and baseline.get("status") == "passed" else None)
         await session.commit()
         return attempt, created
 

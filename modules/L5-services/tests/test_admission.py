@@ -282,8 +282,25 @@ class AtomicAdmissionTests(unittest.IsolatedAsyncioTestCase):
                                                     "region": "example-region", "read_paths": ["src"],
                                                     "write_paths": ["src/app.py"], "excluded_paths": [".git"],
                                                     "goal_defaults": goal})
+                verified["transform_test_policy"] = {
+                    "test_policy_ref": policy, "image_digest": "sha256:" + "b" * 64,
+                    "bundle_sha256": "c" * 64, "lock_sha256": "d" * 64, "oracle_version": "oracle-1",
+                    "commands": [{"argv": ["/oracle/check"], "cwd": ".", "environment": {},
+                                  "timeout_seconds": 10, "minimum_test_count": 1}]}
+                if capability == "dependency_upgrade":
+                    verified["transform_artifact_hashes"] = ["sha256:" + "b" * 64]
+                    verified["transform_settings"]["write_paths"] = ["pyproject.toml", "uv.lock"]
                 verified["trigger"] = {**verified["trigger"], "capability": capability, "source_refs": [source]}
                 key = "transform-" + capability
+                for unavailable in (None, {**verified["transform_test_policy"],
+                                           "test_policy_ref": {"record_id": "other"}}):
+                    incomplete = {**verified, "transform_test_policy": unavailable}
+                    async with self.sessions() as session:
+                        with self.assertRaises(HTTPException) as error:
+                            await admit_run(session, Capturer(), run_input, incomplete,
+                                            key + "-invalid", now=self.now)
+                    self.assertEqual(error.exception.detail["code"], "transform_test_policy_unavailable")
+                    self.assertEqual(len(captures), 0 if capability == "refactor" else 1)
                 async with self.sessions() as session:
                     run = await submit_and_dispatch(session, self.sessions, Capturer(), publish,
                         run_input, verified, key, now=self.now, budget_guard=budget_guard)
@@ -292,13 +309,76 @@ class AtomicAdmissionTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(run.input, run_input)
                 self.assertEqual(messages[-1]["schema_version"], "1.0")
                 self.assertEqual(set(messages[-1]), {"schema_version", "work_id", "generation"})
+                if capability == "dependency_upgrade":
+                    async with self.sessions() as session:
+                        stored = await session.get(Run, (run.tenant_id, run.run_id))
+                    self.assertEqual(stored.admission["transform_artifact_hashes"],
+                                     verified["transform_artifact_hashes"])
+                    await self.assert_admitted_dependency_collection(stored)
+                    verified["transform_artifact_hashes"] = ["sha256:" + "f" * 64]
                 async with self.sessions() as session:
                     replay = await submit_and_dispatch(session, self.sessions, Capturer(), publish,
                         run_input, verified, key, now=self.now, budget_guard=budget_guard)
                 self.assertEqual(replay.run_id, run.run_id)
+                if capability == "dependency_upgrade":
+                    self.assertEqual(replay.admission["transform_artifact_hashes"], ["sha256:" + "b" * 64])
         self.assertEqual(len(captures), 2)
         self.assertEqual(len(messages), 2)
         self.assertEqual(await self.counts(), [2, 2, 2])
+
+    async def assert_admitted_dependency_collection(self, run):
+        import difflib
+        from hashlib import sha256
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        from l5_services.adapters.transform.dependency_oracle import compare_dependency_upgrade
+        from l5_services.adapters.transform.execution import TransformAdapter
+        from l5_services.work_store import AttemptContext, TRANSFORM_SUBMIT_OPERATION
+
+        def files(version, digest):
+            return {"pyproject.toml": f'[project]\ndependencies = ["example=={version}"]\n'.encode(),
+                    "uv.lock": (f'version = 1\n[[package]]\nname = "example"\nversion = "{version}"\n'
+                                f'sdist = {{hash = "{digest}"}}\n').encode()}
+
+        base = files("1.0", "sha256:" + "a" * 64)
+        candidate = files("2.0", "sha256:" + "b" * 64)
+        raw_patch = "".join("".join(difflib.unified_diff(
+            base[path].decode().splitlines(True), candidate[path].decode().splitlines(True),
+            fromfile=f"a/{path}", tofile=f"b/{path}")) for path in base).encode()
+        run.manifest = {"run_id": run.run_id, "sources": run.input["sources"],
+                        "source_snapshot_ids": [entry["snapshot_id"] for entry in run.admission["source_snapshots"]],
+                        "files": [{"path": path, "sha256": sha256(contents).hexdigest(), "bytes": len(contents)}
+                                  for path, contents in base.items()]}
+        input_hash = sha256(json.dumps(run.manifest, sort_keys=True).encode()).hexdigest()
+        token = sha256(f"{run.tenant_id}:{run.run_id}:{TRANSFORM_SUBMIT_OPERATION}:{input_hash}".encode()).hexdigest()
+        attempt = AttemptContext("attempt", run.run_id, "work", 1, token, input_hash, self.now, True)
+        reference = {"tenant_id": run.tenant_id, "project_id": run.project_id, "artifact_id": "patch",
+                     "version": "1", "media_type": "text/x-diff", "sha256": sha256(raw_patch).hexdigest(),
+                     "bytes": len(raw_patch)}
+
+        async def collect_provider(**kwargs):
+            return {"native_job_ref": native, "state": "completed", "artifacts": {"original_patch": reference}}
+
+        async def read_original_patch(**kwargs):
+            return raw_patch
+
+        async def read_verified_trees(**kwargs):
+            return {"base_files": base, "candidate_files": candidate,
+                    "base_modes": {path: "100644" for path in base},
+                    "candidate_modes": {path: "100644" for path in candidate}}
+
+        adapter = TransformAdapter(SimpleNamespace(collect_provider=collect_provider,
+                                   read_original_patch=read_original_patch, read_verified_trees=read_verified_trees))
+        intent = adapter._intent(run, attempt)
+        native = {key: intent[key] for key in ("tenant_id", "project_id", "executor_name", "attempt_token", "input_hash")}
+        native.update(executor_uid="executor", native_id="session")
+        with patch("l5_services.adapters.transform.execution.compare_dependency_upgrade",
+                   wraps=compare_dependency_upgrade) as parser:
+            result = (await adapter.collect(run, native, attempt, object())).result
+        parser.assert_called_once_with(base, candidate, run.input["transform_input"]["goal"]["target"],
+                                       ["sha256:" + "b" * 64])
+        self.assertEqual(result["dependency_comparison"]["status"], "passed")
 
     async def test_exact_capture_preserves_source_order_and_replay_never_recaptures(self):
         inputs, verified = self.submission()

@@ -193,6 +193,12 @@ def _validate_target(run_input, verified):
             raise HTTPException(409, detail={"code": "native_unqualified"}) from None
         if not qualification.ready_for_submission:
             raise HTTPException(409, detail={"code": "native_unqualified"})
+        from l5_services.adapters.transform.baseline import pinned_test_policy
+
+        try:
+            pinned_test_policy(verified)
+        except (ValueError, TypeError):
+            raise HTTPException(409, detail={"code": "transform_test_policy_unavailable"}) from None
         if (run_input["sources"][0] not in verified.get("source_refs", [])
                 or settings.connection_ref.model_dump() != verified.get("connection_ref")
                 or settings.executor_binding_ref.model_dump() != verified.get("qualified_executor_ref")
@@ -398,6 +404,9 @@ async def admit_run(
         admission["service_id"] = "transform"
         admission["transform_settings"] = verified["transform_settings"]
         admission["transform_qualification"] = verified["transform_qualification"]
+        admission["transform_test_policy"] = verified["transform_test_policy"]
+        if run_input["transform_input"]["goal"]["kind"] == "dependency_upgrade":
+            admission["transform_artifact_hashes"] = verified.get("transform_artifact_hashes")
     elif run_input.get("capability") == "code_review":
         admission["native_space_ref"] = verified["native_space_ref"]
         admission["provider_identity"] = verified["provider_identity"]

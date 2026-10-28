@@ -91,8 +91,10 @@ async def materialize_inputs(run, attempt, source_client, *, archive_store=None,
             if len(entries) != 1:
                 raise SourceIntegrityError("document must have one file")
             contents = {entries[0]["path"]: source_bytes}
+            modes = {entries[0]["path"]: "100644"}
         elif source["record_type"] == "repository_commit":
             contents = {}
+            modes = {}
             try:
                 with zipfile.ZipFile(io.BytesIO(source_bytes)) as archive:
                     items = archive.infolist()
@@ -116,6 +118,7 @@ async def materialize_inputs(run, attempt, source_client, *, archive_store=None,
                         if len(data) != item.file_size or len(data) > max_bytes - total_bytes:
                             raise SourceIntegrityError("expanded content exceeds byte limit")
                         contents[path] = data
+                        modes[path] = "100755" if (item.external_attr >> 16) & 0o111 else "100644"
                         total_bytes += len(data)
             except (zipfile.BadZipFile, RuntimeError) as error:
                 raise SourceIntegrityError("invalid source archive") from error
@@ -135,7 +138,7 @@ async def materialize_inputs(run, attempt, source_client, *, archive_store=None,
             archive_entries.append((len(content_by_source), path, contents[path]))
             if source["record_type"] == "document":
                 total_bytes += len(contents[path])
-            files.append(entry)
+            files.append({**entry, "mode": modes[path]} if run.service_id == "transform" else entry)
         if set(contents) != entry_paths or total_bytes > max_bytes:
             raise SourceIntegrityError("source file coverage mismatch")
         content_by_source.append(source_bytes)

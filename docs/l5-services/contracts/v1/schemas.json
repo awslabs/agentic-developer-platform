@@ -3541,6 +3541,13 @@
         "bytes": {
           "type": "integer",
           "minimum": 0
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "100644",
+            "100755"
+          ]
         }
       },
       "required": [

@@ -1,5 +1,6 @@
 """SQL-owned Transform attempt identity under synthetic lost acknowledgements."""
 
+import json
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 
@@ -24,6 +25,11 @@ NOW = datetime(2026, 1, 1, tzinfo=UTC)
 SOURCE = {"tenant_id": "tenant-a", "project_id": "project-a", "source_connection_id": "repo",
           "record_type": "repository_commit", "record_id": "example/widget", "record_revision": "a" * 40}
 SCOPE = {"tenant_id": "tenant-a", "project_id": "project-a", "product_id": "product-a"}
+TEST_POLICY_REF = {"record_id": "policy-a"}
+TEST_POLICY = {"test_policy_ref": TEST_POLICY_REF, "image_digest": "sha256:" + "b" * 64,
+               "bundle_sha256": "c" * 64, "lock_sha256": "d" * 64, "oracle_version": "oracle-1",
+               "commands": [{"argv": ["/oracle/check"], "cwd": ".", "environment": {},
+                             "timeout_seconds": 10, "minimum_test_count": 1}]}
 QUALIFIED = {"schema_version": "1.0", "interface": "synthetic", "cli_version": "synthetic",
              "binary_sha256": "a" * 64, "image_digest": "sha256:" + "b" * 64,
              "definition_revision": "synthetic", "region_qualification": "qualified",
@@ -52,7 +58,9 @@ async def work_db(tmp_path):
                             "kind": "refactor", "summary": "Simplify"}}},
                         admission={"scope": SCOPE, "source_snapshots": [{"snapshot_id": "seal-a"}],
                                    "transform_settings": {"executor_binding_ref": SOURCE, "read_paths": ["src"],
-                                                          "write_paths": ["src/app.py"], "excluded_paths": [".git"]},
+                                                          "write_paths": ["src/app.py"], "excluded_paths": [".git"],
+                                                          "test_policy_ref": TEST_POLICY_REF},
+                                   "transform_test_policy": TEST_POLICY,
                                    "transform_qualification": QUALIFIED, "limits": {"max_polls": 2},
                                    "monitoring_policy": {"poll_interval_seconds": 60,
                                                          "poll_grace_seconds": 60}},
@@ -61,6 +69,17 @@ async def work_db(tmp_path):
                         state="queued", deadline_at=NOW + timedelta(hours=1)))
         session.add(Work(tenant_id="tenant-a", work_id="submit-a", run_id="run-a", kind="submit",
                          generation=1, step=1, due_at=NOW))
+        from l5_services.adapters.transform.baseline import manifest_digest, pinned_test_policy
+
+        run = next(row for row in session.new if isinstance(row, Run))
+        _, policy_sha256 = pinned_test_policy(run.admission)
+        session.add(ProviderObservation(tenant_id="tenant-a", observation_id="baseline-fixture",
+                                        run_id="run-a", work_id="submit-a", observed_at=NOW,
+                                        payload={"kind": "transform_pre_submit_baseline", "schema_version": "1.0",
+                                                 "manifest_sha256": manifest_digest(run.manifest),
+                                                 "policy_sha256": policy_sha256, "source_tree": "fixture-tree",
+                                                 "status": "passed", "checks": [{"stage": "before",
+                                                                                 "status": "passed", "receipt": {}}]}))
         await session.commit()
     yield sessions
     await engine.dispose()
@@ -315,6 +334,15 @@ async def test_expiry_keeps_unknown_native_state_and_same_recovery_attempt(work_
 
 
 async def accepted_poll(work_db):
+    from l5_services.adapters.transform.baseline import manifest_digest, pinned_test_policy
+
+    async with work_db() as session:
+        run = await session.get(Run, ("tenant-a", "run-a"))
+        baseline = await session.get(ProviderObservation, ("tenant-a", "baseline-fixture"))
+        _, policy_sha256 = pinned_test_policy(run.admission)
+        baseline.payload = {**baseline.payload, "manifest_sha256": manifest_digest(run.manifest),
+                            "policy_sha256": policy_sha256}
+        await session.commit()
     original = await claim_work(work_db, "submit-a", 1, now=NOW)
     attempt, _ = await prepare_submit_attempt(work_db, original, now=NOW)
     native = {"tenant_id": "tenant-a", "project_id": "project-a", "native_id": "session-a",
@@ -617,7 +645,8 @@ async def test_late_completion_is_observed_and_collected_after_local_cancel(work
             AssessmentResult.tenant_id == "tenant-a", AssessmentResult.run_id == "run-a"))).all()
         assert run.state == "cancelled" and run.provider_state == "completed"
         assert run.native_job_ref == native and run.monitoring["poll_attempts"] == 2
-        assert [observation.payload["outcome"] for observation in observations] == ["completed", "completed"]
+        assert [observation.payload["outcome"] for observation in observations
+                if observation.payload.get("kind") != "transform_pre_submit_baseline"] == ["completed", "completed"]
         assert observations[-1].payload["artifact_refs"] == {"patch_ref": "private-artifact-a"}
         assert not results and not published
     assert operations == ["recover_observe", "recover_collect"]
@@ -740,7 +769,8 @@ async def test_recovery_denial_preserves_native_and_local_state(work_db, denial)
             ProviderObservation.tenant_id == "tenant-a", ProviderObservation.run_id == "run-a"))).all()
         assert (run.state, run.provider_state, run.native_job_ref) == ("cancelled", "running", native)
         assert run.monitoring["last_poll_error"] == {"code": "recovery_authority_unavailable"}
-        assert work.completed_at is not None and not observations
+        assert work.completed_at is not None and not [observation for observation in observations
+                                                     if observation.payload.get("kind") != "transform_pre_submit_baseline"]
     assert bridge.reads == bridge.collections == 0
 
 
@@ -776,7 +806,8 @@ async def test_stale_lease_after_authorization_cannot_read_or_settle(work_db):
             ProviderObservation.tenant_id == "tenant-a", ProviderObservation.run_id == "run-a"))).all()
         assert (run.state, run.provider_state, run.native_job_ref) == ("cancelled", "running", native)
         assert work.lease_owner == "successor-owner" and work.completed_at is None
-        assert run.monitoring["poll_attempts"] == 1 and not observations
+        assert run.monitoring["poll_attempts"] == 1 and not [observation for observation in observations
+                                                             if observation.payload.get("kind") != "transform_pre_submit_baseline"]
     assert bridge.reads == bridge.collections == 0
 
 
@@ -811,7 +842,8 @@ async def test_provider_denial_does_not_erase_native_status(work_db):
             ProviderObservation.tenant_id == "tenant-a", ProviderObservation.run_id == "run-a"))).all()
         assert (run.state, run.provider_state, run.native_job_ref) == ("expired", "running", native)
         assert run.monitoring["last_poll_error"] == {"code": "recovery_authority_unavailable"}
-        assert not observations
+        assert not [observation for observation in observations
+                    if observation.payload.get("kind") != "transform_pre_submit_baseline"]
     assert bridge.collections == 0
 
 

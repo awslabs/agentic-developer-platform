@@ -13,8 +13,15 @@ from l5_services.triage import append_triage, triage_history
 def create_results_router(backend_dependency):
     router = APIRouter(tags=["l5-security"])
 
-    async def scoped(backend, product_id, project_id, service_id, *, cost_read=False):
-        reject_unqualified_transform(service_id)
+    async def scoped(backend, product_id, project_id, service_id, *, cost_read=False,
+                     artifact_read=False):
+        if service_id == "transform":
+            if not (cost_read or artifact_read) or getattr(backend, "transform_result_reader_ready", False) is not True:
+                reject_unqualified_transform(service_id)
+            store = await backend.result_store(product_id, project_id, service_id)
+            if getattr(store, "transform_reader_ready", False) is not True:
+                reject_unqualified_transform(service_id)
+            return store
         if service_id not in ({"security", "devops", "finops"} if cost_read else {"security", "devops"}):
             raise HTTPException(404, detail={"code": "not_found"})
         return await backend.result_store(product_id, project_id, service_id)
@@ -116,20 +123,27 @@ def create_results_router(backend_dependency):
     @router.get("/artifacts/{artifact_id}", operation_id="getArtifactAccess")
     async def artifact_access(product_id: str, project_id: str, service_id: str, artifact_id: str,
                               response: Response, backend=Depends(backend_dependency)):
-        store = await scoped(backend, product_id, project_id, service_id)
+        store = await scoped(backend, product_id, project_id, service_id, artifact_read=True)
         reference, _ = await store.artifact(artifact_id)
         prefix = (f"/v1/products/{quote(product_id, safe='')}/projects/{quote(project_id, safe='')}"
                   f"/services/{quote(service_id, safe='')}")
         response.headers["Cache-Control"] = "no-store"
+        access_expires = store.clock().astimezone(UTC) + timedelta(minutes=5)
+        if service_id == "transform":
+            from datetime import datetime
+
+            access_expires = min(access_expires, datetime.fromisoformat(
+                reference["expires_at"].replace("Z", "+00:00")))
         return {"artifact": reference, "download_path": f"{prefix}/artifacts/{quote(artifact_id, safe='')}/content",
-                "expires_at": (store.clock().astimezone(UTC) + timedelta(minutes=5)).isoformat().replace("+00:00", "Z")}
+                "expires_at": access_expires.isoformat().replace("+00:00", "Z")}
 
     @router.get("/artifacts/{artifact_id}/content", operation_id="downloadArtifact")
     async def download_artifact(product_id: str, project_id: str, service_id: str, artifact_id: str,
                                 backend=Depends(backend_dependency)):
-        store = await scoped(backend, product_id, project_id, service_id)
+        store = await scoped(backend, product_id, project_id, service_id, artifact_read=True)
         reference, contents = await store.artifact(artifact_id)
-        return Response(content=contents, media_type="application/json", headers={
+        return Response(content=contents, media_type=(reference["media_type"] if service_id == "transform"
+                                                      else "application/json"), headers={
             "Cache-Control": "no-store", "Content-Disposition": "attachment",
             "Content-Security-Policy": "sandbox; default-src 'none'",
             "X-Content-Type-Options": "nosniff", "X-Adp-Content-Sha256": reference["sha256"],

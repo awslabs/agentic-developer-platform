@@ -1,5 +1,6 @@
 """One invocation processes at most one durable work transition."""
 
+import asyncio
 import difflib
 import io
 import logging
@@ -178,7 +179,7 @@ class ExecutionService:
         active_claim = None
 
         async def transition(claim):
-            nonlocal active_claim
+            nonlocal active_claim, now
             active_claim = claim
             from datetime import timedelta
 
@@ -209,10 +210,39 @@ class ExecutionService:
                             WorkerAttempt.tenant_id == claim.tenant_id,
                             WorkerAttempt.run_id == claim.run_id,
                             WorkerAttempt.operation == TRANSFORM_SUBMIT_OPERATION))
-                        if has_attempt is None:
-                            return {"state": "outcome_unknown" if claim.kind == "reconcile" else "blocked",
-                                    "provider_state": "unknown" if claim.kind == "reconcile"
-                                    else initial.provider_state}
+                        if has_attempt is None and claim.kind == "submit":
+                            if (getattr(initial, "state", None) != "queued"
+                                    or getattr(initial, "native_job_ref", None) is not None):
+                                return {"state": "blocked", "provider_state": initial.provider_state}
+                            from l5_services.adapters.transform.baseline import (
+                                pinned_test_policy, verify_pre_submit_baseline,
+                            )
+                            from l5_services.work_store import record_transform_baseline, transform_baseline
+
+                            try:
+                                pinned_test_policy(initial.admission)
+                            except (ValueError, TypeError):
+                                return {"state": "blocked", "provider_state": "not_started"}
+                            if (self.transform_adapter is None or self.transform_adapter.detached_runner is None
+                                    or not callable(getattr(self.transform_adapter.bridge, "read_sealed_source", None))):
+                                return {"state": "blocked", "provider_state": "not_started"}
+                            baseline = await transform_baseline(self.sessions, claim)
+                            if baseline is None:
+                                authority = await self._authorize(initial, claim, "verify_baseline")
+                                if not await current_work_fence(self.sessions, claim, now=self.clock()):
+                                    raise AuthorityRevoked("Transform baseline lease changed")
+                                try:
+                                    baseline = await verify_pre_submit_baseline(
+                                        initial, self.transform_adapter.bridge,
+                                        self.transform_adapter.detached_runner, authority, clock=self.clock)
+                                except (ValueError, TimeoutError, FileNotFoundError):
+                                    return {"state": "blocked", "provider_state": "not_started"}
+                                await record_transform_baseline(self.sessions, claim, baseline, now=self.clock())
+                            if baseline.get("status") != "passed":
+                                return {"state": "blocked", "provider_state": "not_started"}
+                            now = self.clock()
+                        if has_attempt is None and claim.kind == "reconcile":
+                            return {"state": "outcome_unknown", "provider_state": "unknown"}
                         if self.transform_adapter is None:
                             raise RuntimeError("Transform recovery bridge is unavailable")
                         self.transform_adapter._qualification(initial)
@@ -252,7 +282,8 @@ class ExecutionService:
             already_accepted = (claim.kind == "reconcile" and initial.native_job_ref is not None
                                 and initial.service_id == "devops" and initial.input.get("capability") == "release_readiness")
             if not guarded and not already_accepted and not finops_native_reconcile and claim.kind in {"submit", "reconcile"}:
-                attempt, created = await prepare_submit_attempt(self.sessions, claim, now=now)
+                attempt, created = await prepare_submit_attempt(
+                    self.sessions, claim, now=self.clock() if initial.service_id == "transform" else now)
             if not guarded and initial.service_id != "transform" and (claim.kind == "poll" or finops_native_reconcile
                                 or finops_late and claim.kind == "collect"):
                 can_poll = await record_poll_attempt(self.sessions, claim, now=now)
@@ -526,7 +557,8 @@ class ExecutionService:
                     return await self._collect_billing_page(run, claim, now)
                 if claim.kind == "collect":
                     provider_session = await self._authorize(run, claim, "collect")
-                    adapter = self.finops_adapter if run.service_id == "finops" else self.adapter
+                    adapter = (self.transform_adapter if run.service_id == "transform" else
+                               self.finops_adapter if run.service_id == "finops" else self.adapter)
                     outcome = await adapter.collect(run, claim.native_job_ref, claim, provider_session)
                     if run.service_id == "finops":
                         answer = outcome.result or {}
@@ -563,6 +595,13 @@ class ExecutionService:
                             or outcome.observation is not None
                             and outcome.observation.get("native_job_ref") != claim.native_job_ref):
                         raise ValueError("result does not match pinned job")
+                    if run.service_id == "transform":
+                        if "original_patch" not in outcome.result:
+                            return {"state": "partial", "provider_state": "completed",
+                                    "observation": {"native_job_ref": claim.native_job_ref,
+                                                    "artifact_refs": outcome.result,
+                                                    "observed_at": now.isoformat().replace("+00:00", "Z")}}
+                        return await self._retain_transform_result(run, outcome.result, provider_session, now)
                     verification = (run.service_id == "devops"
                                     and run.input.get("capability") == "release_verification")
                     native_failed = verification and run.provider_state == "failed"
@@ -572,8 +611,34 @@ class ExecutionService:
                             "result": outcome.result}
                 raise ValueError("unsupported work kind")
 
+        async def leased_transition(claim):
+            nonlocal active_claim
+            from l5_services.adapters.transform.baseline import pinned_test_policy
+            from l5_services.models.run import Run
+            from l5_services.work_store import renew_work_lease
+
+            if self.transform_adapter is None or claim.kind not in {"submit", "collect"}:
+                return await transition(claim)
+            async with self.sessions() as session:
+                service_id = await session.scalar(select(Run.service_id).where(
+                    Run.tenant_id == claim.tenant_id, Run.run_id == claim.run_id))
+            if service_id != "transform":
+                return await transition(claim)
+            try:
+                policy, _ = pinned_test_policy(claim.admission)
+            except (ValueError, TypeError):
+                return await transition(claim)
+            command_seconds = sum(command["timeout_seconds"] + 25 for command in policy["commands"])
+            retention_seconds = 15 * (1 + 4 * len(policy["commands"])) if claim.kind == "collect" else 0
+            timeout_seconds = 60 + 4 * self.transform_adapter.call_seconds + command_seconds + retention_seconds
+            active_claim = claim
+            if not await renew_work_lease(self.sessions, claim, now=self.clock(),
+                                          lease_seconds=timeout_seconds + 60):
+                raise AuthorityRevoked("Transform work lease changed")
+            return await asyncio.wait_for(transition(claim), timeout=timeout_seconds)
+
         try:
-            return await execute_once(self.sessions, envelope, transition, self.publish, now=now, clock=self.clock)
+            return await execute_once(self.sessions, envelope, leased_transition, self.publish, now=now, clock=self.clock)
         except AuthorityRevoked:
             from l5_services.models.run import Run
 
@@ -597,6 +662,19 @@ class ExecutionService:
             provider = run.provider_state if active_claim.native_job_ref else "unknown"
             return await finish_work(self.sessions, active_claim, state=state,
                                      provider_state=provider, now=now) is not None
+
+    async def _retain_transform_result(self, run, result, authority, now):
+        from l5_services.adapters.transform.retention import normalize_transform_result, retain_transform_artifacts
+
+        adapter = self.transform_adapter
+        if adapter.retention_store is None:
+            raise ValueError("durable Transform artifact store is unavailable")
+        retained = await retain_transform_artifacts(run, result, adapter.bridge, adapter.detached_runner,
+                                                    adapter.retention_store, authority, now=now)
+        collected = {**result, "retained_artifacts": retained}
+        verdict = normalize_transform_result(run, "precommit", 1, collected, now)
+        return {"state": verdict.payload["verification_status"],
+                "provider_state": "completed", "result": collected}
 
     async def _recover_transform(self, run, claim, now):
         from datetime import timedelta
@@ -666,8 +744,19 @@ class ExecutionService:
                 WorkerAttempt.operation == TRANSFORM_SUBMIT_OPERATION))
         if saved is None or saved.native_job_ref != claim.native_job_ref:
             raise ValueError("recovery does not match committed native attempt")
+        from l5_services.work_store import transform_baseline
+
+        from types import SimpleNamespace
+
+        original_claim = SimpleNamespace(tenant_id=claim.tenant_id, run_id=claim.run_id,
+                                         work_id=saved.first_work_id)
+        baseline = await transform_baseline(self.sessions, original_claim)
         attempt = AttemptContext(saved.attempt_id, saved.run_id, claim.work_id, claim.fence,
-                                 saved.idempotency_token, saved.input_hash, saved.started_at, True)
+                                 saved.idempotency_token, saved.input_hash,
+                                 saved.started_at.replace(tzinfo=saved.started_at.tzinfo or UTC), True,
+                                 baseline_policy_sha256=baseline.get("policy_sha256") if baseline else None,
+                                 baseline_receipts=[check["receipt"] for check in baseline["checks"]]
+                                 if baseline and baseline.get("status") == "passed" else None)
         operation = ("recover_collect" if claim.kind == "collect" else "recover_observe") if terminal else claim.kind
         authority = await self._authorize(run, claim, operation)
         if not await current_work_fence(self.sessions, claim, now=self.clock()):
@@ -690,6 +779,11 @@ class ExecutionService:
             if claim.kind == "collect":
                 if outcome.result is None:
                     raise ValueError("collection has no native artifacts")
+                if "original_patch" in outcome.result:
+                    collected = await self._retain_transform_result(run, outcome.result, authority, now)
+                    if terminal:
+                        collected["state"] = run.state
+                    return {**collected, "observation": observed}
                 observed["artifact_refs"] = outcome.result
                 return {"state": run.state, "provider_state": "completed", "observation": observed}
             return {"state": run.state if terminal else "collecting", "provider_state": "completed",
