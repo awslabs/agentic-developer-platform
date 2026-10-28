@@ -14,6 +14,7 @@ acceptance remain outstanding.
 | Start here | Purpose |
 |---|---|
 | [Architecture](architecture.md) | Shared design for Go connector reuse, Profile integration, tenant/Project isolation, normalization and evidence lineage. |
+| [S01 evaluation contract](evaluation-contract.md) | Proposed pilot boundaries, two-provider candidate field map, independent measurement plan and private-binding readiness inventory; source-owner verification is pending. |
 | [Optional deployment](optional-deployment.md) | Default-off feature flags and separate connector/collection infrastructure. Connector-only onboarding needs no Insights database; collection uses separate cell databases and roles on the existing PostgreSQL instance with renewable IAM-only authentication. |
 | [Story designs and dependencies](backlog.md) | The 13 feature stories, their individual design contracts and implementation prerequisites. |
 | [Traceability](traceability.md) | Epic criteria and story acceptance/scenario mappings. |
