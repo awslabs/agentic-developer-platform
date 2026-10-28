@@ -96,7 +96,13 @@ jobs:
           SOURCE_SHA: ${{ inputs.adp_source_revision || inputs.reviewed_source_sha }}
         run: |
           set -euo pipefail
-          python3 -m pip install uv==0.13.5
+          # The runner image ships an externally managed (PEP 668) system
+          # Python, so the pinned build tool goes into a scoped user install.
+          PYTHONUSERBASE="$RUNNER_TEMP/l5-release-tools"
+          export PYTHONUSERBASE
+          python3 -m pip install --user --break-system-packages uv==0.13.5
+          export PATH="$PYTHONUSERBASE/bin:$PATH"
+          uv --version
           wheel="$(modules/L5-services/scripts/build-package.sh "$RUNNER_TEMP/l5-services-release" | tail -1)"
           modules/L5-services/scripts/build-workers.sh "$wheel" "$RUNNER_TEMP/l5-services-release/l5-workers.zip"
           # Recheck engine ownership after the build and before publication.

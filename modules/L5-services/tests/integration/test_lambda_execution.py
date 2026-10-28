@@ -1783,6 +1783,94 @@ async def test_expired_poll_lease_does_not_spend_an_attempt(work_db):
         assert (await readback.get(Run, ("tenant-one", "run-one"))).monitoring["poll_attempts"] == 1
 
 
+@pytest.mark.parametrize("elapsed", [30, 61])
+async def test_provider_reply_uses_completion_time_for_lease_and_dispatch(work_db, elapsed):
+    from l5_services.adapters.protocol import AdapterOutcome
+    from l5_services.models import ProviderObservation
+    from l5_services.workers.execution import ExecutionService
+
+    native = {"tenant_id": "tenant-one", "project_id": "project-one", "source_connection_id": "conn",
+              "record_type": "native_job", "record_id": "job-one", "record_revision": "rev-1"}
+    async with work_db() as session:
+        run = await session.get(Run, ("tenant-one", "run-one"))
+        run.native_job_ref, run.state, run.provider_state = native, "running", "running"
+        run.admission = {"limits": {"max_polls": 3},
+                         "monitoring_policy": {"poll_interval_seconds": 600, "poll_grace_seconds": 300}}
+        work = await session.get(Work, ("tenant-one", "work-one"))
+        work.kind = "poll"
+        await session.commit()
+
+    clock = {"now": NOW}
+    replies, sent = [], []
+
+    class Adapter:
+        async def observe(self, run, native_job_ref, claim, provider_session):
+            # Advance a real service clock while the provider request is outstanding.
+            # No replacement worker is needed for the original lease to expire.
+            if not replies:
+                clock["now"] += timedelta(seconds=elapsed)
+            replies.append(claim.fence)
+            return AdapterOutcome("running", observation={
+                "native_job_ref": native, "observed_at": clock["now"].isoformat(),
+                "outcome": "running", "progress_coverage": "unavailable"})
+
+    async def authorize(run, claim, operation):
+        return "current-grant"
+
+    async def publish(envelope, delay):
+        sent.append((envelope, delay))
+
+    service = ExecutionService(work_db, None, Adapter(), publish, authorize, clock=lambda: clock["now"])
+    envelope = {"schema_version": "1.0", "work_id": "work-one", "generation": 1}
+    assert await service.execute(envelope) is (elapsed < 60)
+    async with work_db() as readback:
+        original = await readback.get(Work, ("tenant-one", "work-one"))
+        run = await readback.get(Run, ("tenant-one", "run-one"))
+        observations = (await readback.scalars(select(ProviderObservation))).all()
+        if elapsed < 60:
+            assert original.completed_at.replace(tzinfo=UTC) == clock["now"]
+            assert run.revision == 2 and len(observations) == 1
+            # Queue delay is relative to completion, not the old invocation start.
+            assert sent[0][1] == 600 - elapsed
+        else:
+            assert original.completed_at is None and run.revision == 1
+            assert observations == [] and sent == []
+    if elapsed >= 60:
+        assert await service.execute(envelope)
+        assert replies == [1, 2] and len(sent) == 1
+        async with work_db() as readback:
+            assert (await readback.get(Run, ("tenant-one", "run-one"))).revision == 2
+            assert len((await readback.scalars(select(ProviderObservation))).all()) == 1
+
+
+async def test_delayed_revocation_cannot_commit_after_its_work_lease(work_db):
+    from l5_services.workers.execution import AuthorityRevoked, ExecutionService
+
+    native = {"tenant_id": "tenant-one", "project_id": "project-one", "source_connection_id": "conn",
+              "record_type": "native_job", "record_id": "job-one", "record_revision": "rev-1"}
+    async with work_db() as session:
+        run = await session.get(Run, ("tenant-one", "run-one"))
+        run.native_job_ref, run.state, run.provider_state = native, "running", "running"
+        run.admission = {"limits": {"max_polls": 3}, "monitoring_policy": {"poll_interval_seconds": 600}}
+        work = await session.get(Work, ("tenant-one", "work-one"))
+        work.kind = "poll"
+        await session.commit()
+
+    clock = {"now": NOW}
+
+    async def authorize(run, claim, operation):
+        clock["now"] += timedelta(seconds=61)
+        raise AuthorityRevoked("delegation revoked while checking authority")
+
+    service = ExecutionService(work_db, None, None, None, authorize, clock=lambda: clock["now"])
+    assert await service.execute({"schema_version": "1.0", "work_id": "work-one", "generation": 1}) is False
+    async with work_db() as readback:
+        run = await readback.get(Run, ("tenant-one", "run-one"))
+        work = await readback.get(Work, ("tenant-one", "work-one"))
+        assert (run.state, run.provider_state, run.revision) == ("running", "running", 1)
+        assert work.completed_at is None
+
+
 async def test_minute_repair_recovers_lost_send_without_early_poll_or_repeat_effect(work_db):
     import asyncio
     from types import SimpleNamespace

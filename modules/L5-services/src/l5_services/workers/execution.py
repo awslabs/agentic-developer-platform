@@ -17,22 +17,26 @@ class AuthorityRevoked(PermissionError):
     """Current delegated authority no longer permits this effect."""
 
 
-async def execute_once(sessions, envelope, transition, publish=None, *, now=None):
-    now = now or datetime.now(UTC)
+async def execute_once(sessions, envelope, transition, publish=None, *, now=None, clock=None):
+    # An explicit instant remains a frozen clock for callers testing one step.
+    # The service supplies its clock so provider latency cannot extend a lease.
+    if clock is None:
+        clock = (lambda: now) if now is not None else (lambda: datetime.now(UTC))
+    claimed_at = now if now is not None else clock()
     if not isinstance(envelope, dict) or envelope.get("schema_version") != "1.0":
         return False
-    claim = await claim_work(sessions, envelope.get("work_id"), envelope.get("generation"), now=now)
+    claim = await claim_work(sessions, envelope.get("work_id"), envelope.get("generation"), now=claimed_at)
     if claim is None:
         return False
     outcome = await transition(claim)
-    next_id = await finish_work(sessions, claim, now=now, **outcome)
+    next_id = await finish_work(sessions, claim, now=clock(), **outcome)
     if next_id is None:
         return False
     if next_id != "completed" and publish is not None:
         from l5_services.dispatcher import dispatch_work
 
         try:
-            await dispatch_work(sessions, claim.tenant_id, next_id, publish, now=now)
+            await dispatch_work(sessions, claim.tenant_id, next_id, publish, now=clock())
         except Exception:
             LOGGER.exception("Post-commit publication failed; SQL work remains owed")
     return True
@@ -529,12 +533,13 @@ class ExecutionService:
                 raise ValueError("unsupported work kind")
 
         try:
-            return await execute_once(self.sessions, envelope, transition, self.publish, now=now)
+            return await execute_once(self.sessions, envelope, transition, self.publish, now=now, clock=self.clock)
         except AuthorityRevoked:
             from l5_services.models.run import Run
 
             if active_claim is None:
                 raise
+            now = self.clock()
             async with self.sessions() as session:
                 run = await session.get(Run, (active_claim.tenant_id, active_claim.run_id))
             expired = run.deadline_at.replace(tzinfo=run.deadline_at.tzinfo or UTC) <= now
