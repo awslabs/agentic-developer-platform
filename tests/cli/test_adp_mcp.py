@@ -194,8 +194,9 @@ def test_initialize_and_list_via_existing_token(client):
     assert len(messages) == 2
     assert messages[0]["result"]["serverInfo"]["name"] == "adp-tools"
     assert messages[1]["result"]["tools"][0]["name"] == "websearch___search"
-    assert Gateway.requests == [("/api/agent/tools", Gateway.requests[0][1], None)]
-    assert Gateway.requests[0][1]["Authorization"] == "Bearer example-token"
+    assert [(path, body) for path, _, body in Gateway.requests] == [
+        ("/api/v1/l5/mcp/tools/list", {}), ("/api/agent/tools", None)]
+    assert all(headers["Authorization"] == "Bearer example-token" for _, headers, _ in Gateway.requests)
 
 
 def test_next_mcp_session_sees_added_and_removed_tools_without_cli_update(client):
@@ -612,7 +613,7 @@ def test_cli_discovery_uses_real_stdio_without_model_setup(client, tmp_path, mon
     with pytest.raises(ValueError, match="required public operation inventory"):
         runner.harness_ac01("cli", gateway_url="https://example.invalid",
                            gateway_revision="a" * 40, refresh_file="offline-only")
-    assert [request[0] for request in Gateway.requests] == ["/api/agent/tools"]
+    assert [request[0] for request in Gateway.requests] == ["/api/v1/l5/mcp/tools/list", "/api/agent/tools"]
     assert Gateway.provider_calls == 0
 
 
@@ -774,14 +775,16 @@ def test_mid_session_uses_fresh_token_for_each_request(client, tmp_path):
     messages = invoke(packet("tools/list", 1), packet("tools/call", 2, {"name": "websearch___search", "arguments": {"query": "example"}}))
     assert all("result" in message for message in messages)
     assert [request[1]["Authorization"] for request in Gateway.requests] == [
-        "Bearer old-token", "Bearer refreshed-token"]
+        "Bearer old-token", "Bearer refreshed-token", "Bearer refreshed-token"]
 
 
 def test_dead_refresh_token_returns_login_error_without_replaying_call(client, tmp_path):
     invoke, _, _ = client
     (tmp_path / "bin/adp").write_text(
-        '#!/bin/sh\nif [ -f "$HOME/token-used" ]; then exit 1; fi\n'
-        'touch "$HOME/token-used"\nprintf "first-token\\n"\n'
+        '#!/bin/sh\ncount=$(cat "$HOME/token-count" 2>/dev/null || printf 0)\n'
+        'if [ "$count" -ge 2 ]; then exit 1; fi\n'
+        'count=$((count + 1))\nprintf "%s" "$count" > "$HOME/token-count"\n'
+        'printf "first-token\\n"\n'
     )
     result = invoke(packet("tools/list", 1), packet("tools/call", 2, {"name": "websearch___search", "arguments": {"query": "example"}}))
     assert result[0]["result"]["tools"]
@@ -790,7 +793,7 @@ def test_dead_refresh_token_returns_login_error_without_replaying_call(client, t
     assert "run adp login" in error_text["message"]
     assert "401" not in error_text["message"]
     assert error_text["operation_ref"]
-    assert [request[0] for request in Gateway.requests] == ["/api/agent/tools"]
+    assert [request[0] for request in Gateway.requests] == ["/api/v1/l5/mcp/tools/list", "/api/agent/tools"]
 
 
 def test_expired_gateway_bearer_reports_login(client):
@@ -843,7 +846,7 @@ def test_normalized_installer_gateway_is_not_double_prefixed(client):
     config.write_text(json.dumps({"gateway_url": f"http://127.0.0.1:{server.server_port}/api"}))
     result = invoke(packet("tools/list", 1))[0]
     assert result["result"]["tools"]
-    assert Gateway.requests[0][0] == "/api/agent/tools"
+    assert [request[0] for request in Gateway.requests] == ["/api/v1/l5/mcp/tools/list", "/api/agent/tools"]
 
 
 def test_tools_logout_revokes_then_removes_only_own_entries(client, tmp_path):
