@@ -66,7 +66,8 @@ async def claim_work(sessions, work_id, generation, *, now=None, lease_seconds=6
 
 async def finish_work(sessions, claim, *, state, provider_state=None, next_kind=None,
                       due_at=None, now=None, manifest=None, observation=None, result=None,
-                      native_job_ref=None, attempt_id=None, attempt_status=None, poll_error=None):
+                      native_job_ref=None, attempt_id=None, attempt_status=None, poll_error=None,
+                      provider_readback_ref=None):
     """A stale worker cannot commit a result or a successor message."""
     now = now or datetime.now(UTC)
     async with sessions() as session:
@@ -74,6 +75,9 @@ async def finish_work(sessions, claim, *, state, provider_state=None, next_kind=
         if run is None or run.revision != claim.run_revision:
             return None
         if native_job_ref is not None and run.native_job_ref is not None:
+            await session.rollback()
+            return None
+        if provider_readback_ref is not None and run.provider_readback_ref is not None:
             await session.rollback()
             return None
         finished = await session.execute(update(Work).where(
@@ -87,7 +91,8 @@ async def finish_work(sessions, claim, *, state, provider_state=None, next_kind=
             await session.rollback()
             return None
         values = {"state": state, "revision": Run.revision + 1}
-        if observation is not None or poll_error is not None or next_kind == "poll" or (run.monitoring and state in {
+        if observation is not None or poll_error is not None or next_kind == "poll" or (
+                run.service_id == "finops" and next_kind in {"reconcile", "collect"}) or (run.monitoring and state in {
                 "succeeded", "partial", "failed", "cancelled", "expired", "blocked", "outcome_unknown"}):
             monitoring = dict(run.monitoring or {})
             monitoring.setdefault("state", "not_started")
@@ -134,7 +139,9 @@ async def finish_work(sessions, claim, *, state, provider_state=None, next_kind=
                 monitoring["next_poll_at"] = due_at.isoformat().replace("+00:00", "Z")
             else:
                 monitoring.pop("next_poll_at", None)
-            if state in {"succeeded", "partial", "failed", "cancelled", "expired", "blocked", "outcome_unknown"} and poll_error is None:
+            if run.service_id == "finops" and state in {"cancelled", "expired"} and next_kind is not None:
+                monitoring["state"] = "recovery_pending"
+            elif state in {"succeeded", "partial", "failed", "cancelled", "expired", "blocked", "outcome_unknown"} and poll_error is None:
                 monitoring["state"] = "finished"
             values["monitoring"] = monitoring
         if provider_state is not None:
@@ -144,6 +151,8 @@ async def finish_work(sessions, claim, *, state, provider_state=None, next_kind=
             values["provider_state"] = provider_state
         if native_job_ref is not None:
             values["native_job_ref"] = native_job_ref
+        if provider_readback_ref is not None:
+            values["provider_readback_ref"] = provider_readback_ref
         if manifest is not None:
             values["manifest"] = manifest
         changed = await session.execute(update(Run).where(
@@ -202,6 +211,7 @@ class AttemptContext:
     input_hash: str
     started_at: datetime
     can_reconcile: bool
+    question_hash: str | None = None
 
 
 async def prepare_submit_attempt(sessions, claim, *, now=None):
@@ -219,6 +229,19 @@ async def prepare_submit_attempt(sessions, claim, *, now=None):
                 or run.manifest is None or run.native_job_ref is not None):
             raise ValueError("stale provider attempt")
         manifest_hash = sha256(json.dumps(run.manifest, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        question_hash = None
+        if run.service_id == "finops":
+            question_hash = sha256(run.input["question"].encode()).hexdigest()
+            if (run.manifest.get("question_hash") != question_hash
+                    or run.manifest.get("scope") != run.admission["scope"]
+                    or run.manifest.get("query") != run.input["query"]
+                    or run.manifest.get("run_id") != run.run_id
+                    or run.manifest.get("binding_id") != run.binding_id
+                    or run.manifest.get("binding_generation") != run.binding_generation
+                    or run.manifest.get("configuration_revision") != run.configuration_revision
+                    or run.manifest.get("native_agent_ref") != run.admission["native_agent_ref"]
+                    or run.manifest.get("billing_scope") != run.admission["billing_scope"]):
+                raise ValueError("frozen FinOps inquiry changed")
         existing = await session.scalar(select(WorkerAttempt).where(
             WorkerAttempt.tenant_id == claim.tenant_id, WorkerAttempt.run_id == claim.run_id,
             WorkerAttempt.operation == "submit",
@@ -231,9 +254,10 @@ async def prepare_submit_attempt(sessions, claim, *, now=None):
             existing = WorkerAttempt(tenant_id=claim.tenant_id, attempt_id=str(uuid4()),
                                      run_id=claim.run_id, operation="submit", first_work_id=claim.work_id,
                                      first_fence=claim.fence, idempotency_token=token,
-                                     input_hash=manifest_hash, started_at=now, status="prepared")
+                                     input_hash=manifest_hash, question_hash=question_hash,
+                                     started_at=now, status="prepared")
             session.add(existing)
-        elif existing.input_hash != manifest_hash:
+        elif existing.input_hash != manifest_hash or existing.question_hash != question_hash:
             raise ValueError("provider attempt input changed")
         max_checks = run.admission.get("limits", {}).get("max_polls", 2880)
         can_reconcile = created or existing.reconcile_checks < max_checks
@@ -241,7 +265,7 @@ async def prepare_submit_attempt(sessions, claim, *, now=None):
             existing.reconcile_checks += 1
         attempt = AttemptContext(existing.attempt_id, existing.run_id, claim.work_id, claim.fence,
                                  existing.idempotency_token, existing.input_hash, existing.started_at,
-                                 can_reconcile)
+                                 can_reconcile, existing.question_hash)
         await session.commit()
         return attempt, created
 

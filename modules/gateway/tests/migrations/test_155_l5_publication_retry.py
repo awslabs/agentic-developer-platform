@@ -12,7 +12,7 @@ from tests.migrations.conftest_postgres import GATEWAY_ROOT, run_alembic, upgrad
 
 def test_publication_retry_bridge_extends_finops_history():
     scripts = ScriptDirectory(str(GATEWAY_ROOT / "alembic"))
-    assert scripts.get_heads() == ["155_l5_publication_retry"]
+    assert scripts.get_heads() == ["156_l5_finops_inquiry"]
     assert scripts.get_revision("155_l5_publication_retry").down_revision == "154_l5_finops_ownership"
 
 
@@ -57,7 +57,7 @@ def test_gateway_upgrade_preserves_scoped_retry_receipts(pg_url):
         assert refused.returncode != 0
         assert "retains work history" in refused.stderr
         with engine.connect() as connection:
-            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "155_l5_publication_retry"
+            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "156_l5_finops_inquiry"
             assert connection.execute(select(PublicationRetryReceipt).order_by(PublicationRetryReceipt.actor_id)).mappings().all() == before
     finally:
         engine.dispose()

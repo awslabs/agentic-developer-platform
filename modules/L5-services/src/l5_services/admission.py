@@ -24,6 +24,16 @@ from l5_services.run_access import RunStore
 from l5_services.run_input import validate_run_input
 
 
+FINOPS_AUTHORITY_FIELDS = frozenset({
+    "scope", "service_id", "actor_id", "actor_type", "configuration_id", "configuration_revision",
+    "configuration_hash", "configuration_enabled", "binding_id", "binding_generation",
+    "binding_state", "connection_ref", "binding_connection_ref", "delegation_id",
+    "delegation_version", "delegation_active", "native_qualified", "native_agent_ref",
+    "billing_scope", "profile_ref", "trigger", "adapter_revision", "visibility", "classification",
+    "causal_origin", "exclusions", "max_bytes", "max_files", "monitoring_policy", "limits",
+})
+
+
 async def persist_admission(session: AsyncSession, run: Run, receipt: RunReceipt, work: Work) -> None:
     if not (run.tenant_id == receipt.tenant_id == work.tenant_id
             and run.run_id == receipt.run_id == work.run_id):
@@ -65,17 +75,21 @@ def _exact_sources(run_input, scope):
         return [base, head]
     if run_input.get("service_id") == "devops":
         return []
+    if run_input.get("service_id") == "finops" and not run_input.get("sources"):
+        return []
     sources = run_input.get("sources")
     capability = run_input.get("capability")
     source_type = {"threat_model": "document", "code_review": "repository_commit"}.get(capability)
-    if source_type is None or not isinstance(sources, list) or not 1 <= len(sources) <= 100:
+    finops_context = run_input.get("service_id") == "finops" and capability == "cost_inquiry"
+    if (source_type is None and not finops_context
+            or not isinstance(sources, list) or not 1 <= len(sources) <= 100):
         _reject_source()
     keys = ("tenant_id", "project_id", "source_connection_id", "record_type", "record_id", "record_revision")
     for source in sources:
         if (not isinstance(source, dict) or set(source) != set(keys)
                 or any(not isinstance(source[key], str) or not source[key].strip() for key in keys)
                 or source["tenant_id"] != scope["tenant_id"] or source["project_id"] != scope["project_id"]
-                or source["record_type"] != source_type
+                or source["record_type"] not in ({"document", "repository_commit"} if finops_context else {source_type})
                 or source["record_revision"].lower() in {"head", "latest", "null"}):
             _reject_source()
     if len({json.dumps(source, sort_keys=True) for source in sources}) != len(sources):
@@ -129,6 +143,15 @@ def _validate_target(run_input, verified):
                 or (run_input.get("capability") in {"investigation", "release_verification"}
                     and trigger.get("telemetry_refs") != telemetry)):
             raise HTTPException(404, detail={"code": "not_found"})
+    elif verified.get("service_id") == "finops":
+        agent = verified.get("native_agent_ref") or {}
+        if (run_input.get("service_id") != "finops" or run_input.get("capability") != "cost_inquiry"
+                or verified.get("native_qualified") is not True
+                or agent.get("record_type") != "finops_agent"
+                or agent.get("tenant_id") != scope.get("tenant_id")
+                or agent.get("project_id") != scope.get("project_id")
+                or not agent.get("record_id")):
+            raise HTTPException(409, detail={"code": "native_unqualified"})
     elif verified.get("service_id") != "security" or run_input.get("service_id", "security") != "security":
         raise HTTPException(404, detail={"code": "not_found"})
     if verified.get("configuration_enabled") is not True:
@@ -179,6 +202,23 @@ async def admit_run(
     """Admit a request after the caller has verified scope, binding and delegation."""
     now = now or datetime.now(UTC)
     validate_run_input(run_input)
+    if run_input.get("service_id") == "finops":
+        agent = verified.get("native_agent_ref") or {}
+        billing = verified.get("billing_scope") or {}
+        if (set(verified) - FINOPS_AUTHORITY_FIELDS
+                or not isinstance(agent, dict)
+                or set(agent) - {"tenant_id", "project_id", "source_connection_id",
+                                 "record_type", "record_id", "record_revision"}
+                or any(not isinstance(value, str) or not value for value in agent.values())
+                or not isinstance(billing, dict)
+                or set(billing) - {"account_ids", "view_ref", "filter_digest", "role_policy_digest",
+                                   "observed_at", "scope_generation", "scope_digest"}
+                or type(billing.get("scope_generation")) is not int
+                or any(not isinstance(value, str) or not value for key, value in billing.items()
+                       if key not in {"scope_generation", "account_ids"})
+                or ("account_ids" in billing and (not isinstance(billing["account_ids"], list)
+                    or any(not isinstance(account, str) or not account for account in billing["account_ids"])))):
+            raise HTTPException(409, detail={"code": "native_unqualified"})
     scope = verified["scope"]
     tenant_id, product_id, project_id = (scope[field] for field in ("tenant_id", "product_id", "project_id"))
     service_id, actor_id = verified["service_id"], verified["actor_id"]
@@ -255,7 +295,7 @@ async def admit_run(
         raise HTTPException(409, detail={"code": "idempotency_conflict"})
     if preparation.verified != verified:
         raise HTTPException(409, detail={"code": "stale_revision"})
-    if service_id == "devops":
+    if service_id in {"devops", "finops"}:
         if budget_guard is None:
             raise HTTPException(503, detail={"code": "budget_authority_unavailable"})
         previous = await budget_guard(session, verified["limits"], scope, now, replay)
@@ -295,6 +335,10 @@ async def admit_run(
             admission["verification"] = verification
         if run_input["capability"] == "release_readiness":
             admission["release_eligibility"] = verified["release_eligibility"]
+    elif service_id == "finops":
+        admission["service_id"] = "finops"
+        admission["native_agent_ref"] = verified["native_agent_ref"]
+        admission["billing_scope"] = verified["billing_scope"]
     elif run_input.get("capability") == "code_review":
         admission["native_space_ref"] = verified["native_space_ref"]
         admission["provider_identity"] = verified["provider_identity"]

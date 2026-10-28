@@ -100,6 +100,7 @@ class GatewayConfigurationBackend:
         verification_reader=None,
         release_authority=None,
         prevention_provider=None,
+        finops_authority=None,
     ):
         self.db = db
         self.actor = actor
@@ -112,6 +113,7 @@ class GatewayConfigurationBackend:
         self.verification_reader = verification_reader
         self.release_authority = release_authority
         self.prevention_provider = prevention_provider
+        self.finops_authority = finops_authority
 
     async def _prevention_target(self, product_id, project_id, binding_id):
         configuration, version = await self.current(product_id, project_id, "devops")
@@ -458,6 +460,19 @@ class GatewayConfigurationBackend:
 
     async def admission_authority(self, product_id, project_id, service_id, run_input=None):
         configuration, version = await self.current(product_id, project_id, service_id)
+        if service_id == "finops" and getattr(self, "finops_authority", None) is not None:
+            if self.actor.account_type != "human" or configuration.owner_id != self.actor.user_id or configuration.handoff_state != "linked":
+                raise HTTPException(404, detail={"code": "not_found"})
+            if version.state != "ready" or version.gaps or version.settings.get("enabled") is not True:
+                raise HTTPException(409, detail={"code": "configuration_disabled"})
+            if not callable(self.publish):
+                raise HTTPException(503, detail={"code": "work_queue_unavailable"})
+            verified, source_client = await self.finops_authority(configuration, version, run_input, self.actor)
+            if not isinstance(verified, dict) or verified.get("native_qualified") is not True:
+                raise HTTPException(409, detail={"code": "native_unqualified"})
+            if (run_input or {}).get("sources") and not callable(getattr(source_client, "pin_source", None)):
+                raise HTTPException(503, detail={"code": "source_authority_unavailable"})
+            return verified, source_client
         if service_id != "devops":
             raise HTTPException(503, detail={"code": "work_authority_unavailable"})
         if self.actor.account_type != "human" or configuration.owner_id != self.actor.user_id or configuration.handoff_state != "linked":
@@ -760,7 +775,7 @@ class GatewayConfigurationBackend:
         return None
 
     async def submit(self, product_id, project_id, service_id, run_input, idempotency_key):
-        if service_id == "finops":
+        if service_id == "finops" and getattr(self, "finops_authority", None) is None:
             raise HTTPException(409, detail={"code": "native_unqualified"})
         if service_id == "devops" and self.actor.account_type == "human":
             receipt = await self.db.get(

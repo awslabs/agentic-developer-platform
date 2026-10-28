@@ -19,5 +19,6 @@ def upgrade_l5_gateway_schema(connection):
             "153_l5_publications",
             "154_l5_finops_ownership",
             "155_l5_publication_retry",
+            "156_l5_finops_inquiry",
         ):
             scripts.get_revision(revision).module.upgrade()

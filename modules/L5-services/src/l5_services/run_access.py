@@ -90,6 +90,8 @@ class RunStore:
         return response
 
     async def cancel_queued(self, run_id, reason, idempotency_key, *, now=None):
+        if self.service_id == "finops":
+            return await self.cancel_finops(run_id, reason, idempotency_key, now=now)
         run = await self.owned(run_id)
         request = {"run_id": run_id, "reason": reason}
         request_hash = sha256(json.dumps(request, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
@@ -134,6 +136,36 @@ class RunStore:
         ).values(completed_at=now, fence=Work.fence + 1, dispatch_owner=None, dispatch_until=None,
                  lease_owner=None, lease_until=None), execution_options={"synchronize_session": False})
         await self.session.refresh(run)
+        return await self._commit_mutation("cancel", idempotency_key, request, request_hash, run)
+
+    async def cancel_finops(self, run_id, reason, idempotency_key, *, now=None):
+        run = await self.owned(run_id)
+        request = {"run_id": run_id, "reason": reason}
+        request_hash = sha256(json.dumps(request, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        previous = await self.replay("cancel", idempotency_key, request_hash)
+        if previous is not None:
+            return previous
+        if run.state in {"succeeded", "partial", "failed", "expired"}:
+            raise HTTPException(409, detail={"code": "not_cancellable"})
+        if run.state != "cancelled":
+            from l5_services.models.attempt import WorkerAttempt
+
+            now = now or datetime.now(UTC)
+            existing = await self.session.scalar(select(WorkerAttempt.attempt_id).where(
+                WorkerAttempt.tenant_id == self.tenant_id, WorkerAttempt.run_id == run_id,
+                WorkerAttempt.operation == "submit"))
+            run.state = "cancelled"
+            run.cancel_reason = reason
+            run.revision += 1
+            await self.session.execute(update(Work).where(
+                Work.tenant_id == self.tenant_id, Work.run_id == run_id,
+                Work.completed_at.is_(None),
+            ).values(completed_at=now, fence=Work.fence + 1, lease_owner=None,
+                     lease_until=None), execution_options={"synchronize_session": False})
+            if run.native_job_ref is not None or existing is not None:
+                self.session.add(Work(tenant_id=self.tenant_id, work_id=str(uuid4()),
+                                      run_id=run_id, kind="poll" if run.native_job_ref else "reconcile",
+                                      generation=1, step=run.revision, due_at=now))
         return await self._commit_mutation("cancel", idempotency_key, request, request_hash, run)
 
     async def cancel_native(self, run_id, reason, idempotency_key, *, now=None):
