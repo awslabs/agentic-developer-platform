@@ -1,0 +1,738 @@
+{
+  "version": 2,
+  "issue": 8884,
+  "updated_at": "2026-10-28T08:27:36.279Z",
+  "node_address": "l5-devops-8865/epic-8865/w04-release-qualification/da19-build",
+  "flow_id": "06fb767a-31dc-4546-abf0-e5b632930fe7",
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Prove one release and every committed journey with independent readbacks",
+      "status": "blocked",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-t2",
+        "AC-01-t3",
+        "AC-01-t4",
+        "AC-01-c2",
+        "AC-01-t5"
+      ],
+      "completed": 5,
+      "total": 8
+    },
+    {
+      "id": "P2",
+      "title": "Prove isolation, recovery and cleanup under real failures",
+      "status": "blocked",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3"
+      ],
+      "completed": 3,
+      "total": 4
+    },
+    {
+      "id": "P3",
+      "title": "Trust only relevant reusable Context and complete acceptance evidence",
+      "status": "blocked",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3"
+      ],
+      "completed": 3,
+      "total": 4
+    },
+    {
+      "id": "P4",
+      "title": "Prove portability without a platform rebuild or foreign access",
+      "status": "blocked",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-t1",
+        "AC-04-t2",
+        "AC-04-t3"
+      ],
+      "completed": 3,
+      "total": 4
+    },
+    {
+      "id": "P5",
+      "title": "Make the four scenarios reproducible and safe to execute",
+      "status": "done",
+      "taskIds": [
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "SCN-03-c1",
+        "SCN-03-t1",
+        "SCN-04-c1",
+        "SCN-04-t1",
+        "SCN-01-c2",
+        "SCN-01-t2"
+      ],
+      "completed": 10,
+      "total": 10
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Capture pinned release, native capability and gateway-ingress evidence from the accepted private manifest",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; implementation unchanged by the prepared merge.",
+      "planStep": {
+        "id": "P1",
+        "title": "Prove one release and every committed journey with independent readbacks"
+      },
+      "commits": [
+        "6a0e542"
+      ],
+      "started_at": "2026-10-28T07:27:23.434Z",
+      "finished_at": "2026-10-28T07:31:11.048Z",
+      "run_id": "orch:3ccebcf8-08f2-5107-96cd-4ad46183ca45",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; implementation unchanged by the prepared merge."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Wire qualification to the grouped release without allowing an unmerged harness to claim readiness",
+      "status": "blocked",
+      "covers": [],
+      "files": [
+        ".github/workflows/l5-services-release.yml"
+      ],
+      "note": "Unchanged: grouped-release interface remains pending; the release workflow remains Security-only. Outside this repair batch.",
+      "planStep": {
+        "id": "P1",
+        "title": "Prove one release and every committed journey with independent readbacks"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: grouped-release interface remains pending; the release workflow remains Security-only. Outside this repair batch."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run offline unit tests of release, capability and SSO-ingress evidence validation",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [],
+      "note": "Offline harness tests passed in the 167-test combined run.",
+      "planStep": {
+        "id": "P1",
+        "title": "Prove one release and every committed journey with independent readbacks"
+      },
+      "started_at": "2026-10-28T07:31:11.048Z",
+      "finished_at": "2026-10-28T07:31:11.048Z",
+      "run_id": "orch:3ccebcf8-08f2-5107-96cd-4ad46183ca45",
+      "attempt": 1,
+      "checkpoint_note": "Offline harness tests passed in the 167-test combined run."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Reject incomplete capability and wrong-release evidence with offline adversarial fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [],
+      "note": "Offline harness tests passed in the 167-test combined run.",
+      "planStep": {
+        "id": "P1",
+        "title": "Prove one release and every committed journey with independent readbacks"
+      },
+      "started_at": "2026-10-28T07:31:11.048Z",
+      "finished_at": "2026-10-28T07:31:11.048Z",
+      "run_id": "orch:3ccebcf8-08f2-5107-96cd-4ad46183ca45",
+      "attempt": 1,
+      "checkpoint_note": "Offline harness tests passed in the 167-test combined run."
+    },
+    {
+      "id": "AC-01-t3",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Independently verify deployed artifact digests and every native Product/UI/CLI/MCP journey",
+      "status": "blocked",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c2",
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Unchanged: DA19 owns deployed verification after harness merge, authorized grouped release, and private fixture preparation.",
+      "planStep": {
+        "id": "P1",
+        "title": "Prove one release and every committed journey with independent readbacks"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: DA19 owns deployed verification after harness merge, authorized grouped release, and private fixture preparation."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Drive two-user denial, revocation, uncertain submissions, restart and owned cleanup",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; implementation unchanged by the prepared merge.",
+      "planStep": {
+        "id": "P2",
+        "title": "Prove isolation, recovery and cleanup under real failures"
+      },
+      "commits": [
+        "d6a288f"
+      ],
+      "started_at": "2026-10-28T07:31:11.048Z",
+      "finished_at": "2026-10-28T07:33:39.783Z",
+      "run_id": "orch:3ccebcf8-08f2-5107-96cd-4ad46183ca45",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; implementation unchanged by the prepared merge."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run offline unit tests for recovery and owned-cleanup evidence",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Offline harness tests passed in the 167-test combined run.",
+      "planStep": {
+        "id": "P2",
+        "title": "Prove isolation, recovery and cleanup under real failures"
+      },
+      "started_at": "2026-10-28T07:33:39.783Z",
+      "finished_at": "2026-10-28T07:33:39.783Z",
+      "run_id": "orch:3ccebcf8-08f2-5107-96cd-4ad46183ca45",
+      "attempt": 1,
+      "checkpoint_note": "Offline harness tests passed in the 167-test combined run."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Reject denied-session calls, foreign disclosure, duplicate jobs and cleanup omissions",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Offline harness tests passed in the 167-test combined run.",
+      "planStep": {
+        "id": "P2",
+        "title": "Prove isolation, recovery and cleanup under real failures"
+      },
+      "started_at": "2026-10-28T07:33:39.783Z",
+      "finished_at": "2026-10-28T07:33:39.783Z",
+      "run_id": "orch:3ccebcf8-08f2-5107-96cd-4ad46183ca45",
+      "attempt": 1,
+      "checkpoint_note": "Offline harness tests passed in the 167-test combined run."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Read back two-user security, injected failure recovery and superseded POC cleanup on deployed target",
+      "status": "blocked",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: DA19 owns deployed verification with authorized users, failure controls, and cleanup scope.",
+      "planStep": {
+        "id": "P2",
+        "title": "Prove isolation, recovery and cleanup under real failures"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: DA19 owns deployed verification with authorized users, failure controls, and cleanup scope."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Verify source-backed knowledge actually influences a later authorized decision",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; implementation unchanged by the prepared merge.",
+      "planStep": {
+        "id": "P3",
+        "title": "Trust only relevant reusable Context and complete acceptance evidence"
+      },
+      "commits": [
+        "d0ce330"
+      ],
+      "started_at": "2026-10-28T07:33:39.783Z",
+      "finished_at": "2026-10-28T07:37:19.122Z",
+      "run_id": "orch:3ccebcf8-08f2-5107-96cd-4ad46183ca45",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; implementation unchanged by the prepared merge."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run offline unit tests for independent citations and later-use evidence",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Offline harness tests passed in the 167-test combined run.",
+      "planStep": {
+        "id": "P3",
+        "title": "Trust only relevant reusable Context and complete acceptance evidence"
+      },
+      "started_at": "2026-10-28T07:37:19.122Z",
+      "finished_at": "2026-10-28T07:37:19.122Z",
+      "run_id": "orch:3ccebcf8-08f2-5107-96cd-4ad46183ca45",
+      "attempt": 1,
+      "checkpoint_note": "Offline harness tests passed in the 167-test combined run."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Reject stale, fabricated, wrong-source, revoked, irrelevant and cleanup-failed evidence",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Offline harness tests passed in the 167-test combined run.",
+      "planStep": {
+        "id": "P3",
+        "title": "Trust only relevant reusable Context and complete acceptance evidence"
+      },
+      "started_at": "2026-10-28T07:37:19.122Z",
+      "finished_at": "2026-10-28T07:37:19.122Z",
+      "run_id": "orch:3ccebcf8-08f2-5107-96cd-4ad46183ca45",
+      "attempt": 1,
+      "checkpoint_note": "Offline harness tests passed in the 167-test combined run."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Verify real later Context reuse and acceptance readbacks on deployed target",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: DA19 owns deployed verification after grouped release with an authorized native knowledge source.",
+      "planStep": {
+        "id": "P3",
+        "title": "Trust only relevant reusable Context and complete acceptance evidence"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: DA19 owns deployed verification after grouped release with an authorized native knowledge source."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Require two separate non-ADP projects, one non-EKS, using one artifact set and config-only onboarding",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; implementation unchanged by the prepared merge.",
+      "planStep": {
+        "id": "P4",
+        "title": "Prove portability without a platform rebuild or foreign access"
+      },
+      "commits": [
+        "7f31e30"
+      ],
+      "started_at": "2026-10-28T07:37:19.122Z",
+      "finished_at": "2026-10-28T07:39:48.838Z",
+      "run_id": "orch:3ccebcf8-08f2-5107-96cd-4ad46183ca45",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; implementation unchanged by the prepared merge."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run offline unit tests of manifest separation, non-EKS coverage and shared-artifact checks",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [],
+      "note": "Offline harness tests passed in the 167-test combined run.",
+      "planStep": {
+        "id": "P4",
+        "title": "Prove portability without a platform rebuild or foreign access"
+      },
+      "started_at": "2026-10-28T07:39:48.838Z",
+      "finished_at": "2026-10-28T07:39:48.838Z",
+      "run_id": "orch:3ccebcf8-08f2-5107-96cd-4ad46183ca45",
+      "attempt": 1,
+      "checkpoint_note": "Offline harness tests passed in the 167-test combined run."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Reject ADP-only, reused-scope, cross-account-mismatch and redeployed-platform evidence",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [],
+      "note": "Offline harness tests passed in the 167-test combined run.",
+      "planStep": {
+        "id": "P4",
+        "title": "Prove portability without a platform rebuild or foreign access"
+      },
+      "started_at": "2026-10-28T07:39:48.838Z",
+      "finished_at": "2026-10-28T07:39:48.838Z",
+      "run_id": "orch:3ccebcf8-08f2-5107-96cd-4ad46183ca45",
+      "attempt": 1,
+      "checkpoint_note": "Offline harness tests passed in the 167-test combined run."
+    },
+    {
+      "id": "AC-04-t3",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Read back two real native operations, Context reuse and foreign denial on deployed target",
+      "status": "blocked",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: DA19 owns deployed verification with two authorized non-ADP projects and selected cross-account access.",
+      "planStep": {
+        "id": "P4",
+        "title": "Prove portability without a platform rebuild or foreign access"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: DA19 owns deployed verification with two authorized non-ADP projects and selected cross-account access."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Expose a bounded live entry point for release, capability and ingress qualification",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; implementation unchanged by the prepared merge.",
+      "planStep": {
+        "id": "P5",
+        "title": "Make the four scenarios reproducible and safe to execute"
+      },
+      "commits": [
+        "99135d9"
+      ],
+      "started_at": "2026-10-28T07:39:48.838Z",
+      "finished_at": "2026-10-28T07:42:55.335Z",
+      "run_id": "orch:3ccebcf8-08f2-5107-96cd-4ad46183ca45",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; implementation unchanged by the prepared merge."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run offline fixture test for the bounded release and capability scenario",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [],
+      "note": "Offline harness tests passed in the 167-test combined run.",
+      "planStep": {
+        "id": "P5",
+        "title": "Make the four scenarios reproducible and safe to execute"
+      },
+      "started_at": "2026-10-28T07:42:55.335Z",
+      "finished_at": "2026-10-28T07:42:55.335Z",
+      "run_id": "orch:3ccebcf8-08f2-5107-96cd-4ad46183ca45",
+      "attempt": 1,
+      "checkpoint_note": "Offline harness tests passed in the 167-test combined run."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Expose a bounded live entry point for failure, two-user and cleanup qualification",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; implementation unchanged by the prepared merge.",
+      "planStep": {
+        "id": "P5",
+        "title": "Make the four scenarios reproducible and safe to execute"
+      },
+      "commits": [
+        "8438e85"
+      ],
+      "started_at": "2026-10-28T07:42:55.335Z",
+      "finished_at": "2026-10-28T07:47:10.059Z",
+      "run_id": "orch:3ccebcf8-08f2-5107-96cd-4ad46183ca45",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; implementation unchanged by the prepared merge."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run offline fixture test for denial, retry and cleanup scenario",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [],
+      "note": "Offline harness tests passed in the 167-test combined run.",
+      "planStep": {
+        "id": "P5",
+        "title": "Make the four scenarios reproducible and safe to execute"
+      },
+      "started_at": "2026-10-28T07:47:10.059Z",
+      "finished_at": "2026-10-28T07:47:10.059Z",
+      "run_id": "orch:3ccebcf8-08f2-5107-96cd-4ad46183ca45",
+      "attempt": 1,
+      "checkpoint_note": "Offline harness tests passed in the 167-test combined run."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Expose a bounded live entry point for later Context reuse and acceptance rejection",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; implementation unchanged by the prepared merge.",
+      "planStep": {
+        "id": "P5",
+        "title": "Make the four scenarios reproducible and safe to execute"
+      },
+      "commits": [
+        "f6644df"
+      ],
+      "started_at": "2026-10-28T07:47:10.059Z",
+      "finished_at": "2026-10-28T07:51:10.780Z",
+      "run_id": "orch:3ccebcf8-08f2-5107-96cd-4ad46183ca45",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; implementation unchanged by the prepared merge."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run offline fixture test for valid and tampered acceptance evidence",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [],
+      "note": "Offline harness tests passed in the 167-test combined run.",
+      "planStep": {
+        "id": "P5",
+        "title": "Make the four scenarios reproducible and safe to execute"
+      },
+      "started_at": "2026-10-28T07:51:10.780Z",
+      "finished_at": "2026-10-28T07:51:10.780Z",
+      "run_id": "orch:3ccebcf8-08f2-5107-96cd-4ad46183ca45",
+      "attempt": 1,
+      "checkpoint_note": "Offline harness tests passed in the 167-test combined run."
+    },
+    {
+      "id": "SCN-04-c1",
+      "kind": "code",
+      "criterion": "SCN-04",
+      "title": "Expose a bounded live entry point for distinct project and workload portability",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; implementation unchanged by the prepared merge.",
+      "planStep": {
+        "id": "P5",
+        "title": "Make the four scenarios reproducible and safe to execute"
+      },
+      "commits": [
+        "bcff179"
+      ],
+      "started_at": "2026-10-28T07:51:10.780Z",
+      "finished_at": "2026-10-28T07:53:56.298Z",
+      "run_id": "orch:3ccebcf8-08f2-5107-96cd-4ad46183ca45",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; implementation unchanged by the prepared merge."
+    },
+    {
+      "id": "SCN-04-t1",
+      "kind": "test",
+      "criterion": "SCN-04",
+      "title": "Run offline fixture test for dual-project, non-EKS and foreign-denial scenario",
+      "status": "done",
+      "covers": [
+        "SCN-04-c1"
+      ],
+      "files": [],
+      "note": "Offline harness tests passed in the 167-test combined run.",
+      "planStep": {
+        "id": "P5",
+        "title": "Make the four scenarios reproducible and safe to execute"
+      },
+      "started_at": "2026-10-28T07:53:56.298Z",
+      "finished_at": "2026-10-28T07:53:56.298Z",
+      "run_id": "orch:3ccebcf8-08f2-5107-96cd-4ad46183ca45",
+      "attempt": 1,
+      "checkpoint_note": "Offline harness tests passed in the 167-test combined run."
+    },
+    {
+      "id": "AC-01-t4",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Check grouped-release qualification wiring with offline workflow tests",
+      "status": "blocked",
+      "covers": [
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Unchanged: awaits grouped-release integration. Passing existing release-wiring tests does not complete this task.",
+      "planStep": {
+        "id": "P1",
+        "title": "Prove one release and every committed journey with independent readbacks"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: awaits grouped-release integration. Passing existing release-wiring tests does not complete this task."
+    },
+    {
+      "id": "AC-01-c2",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Read effective deployed gateway and Lambda ingress policies independently of submitted HTTP observations",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/tests/live/devops/ingress_policy.py"
+      ],
+      "note": "Prior completion retained; deployed execution remains unverified.",
+      "planStep": {
+        "id": "P1",
+        "title": "Prove one release and every committed journey with independent readbacks"
+      },
+      "commits": [
+        "d8dd841"
+      ],
+      "started_at": "2026-10-28T07:53:56.298Z",
+      "finished_at": "2026-10-28T08:02:52.400Z",
+      "run_id": "orch:3ccebcf8-08f2-5107-96cd-4ad46183ca45",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; deployed execution remains unverified."
+    },
+    {
+      "id": "AC-01-t5",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Reject deployed Function URLs, public launcher routes and unexpected invoke grants with offline policy fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c2"
+      ],
+      "files": [
+        "modules/L5-services/tests/live/devops/test_ingress.py"
+      ],
+      "note": "Synthetic policy tests passed in the 167-test combined run.",
+      "planStep": {
+        "id": "P1",
+        "title": "Prove one release and every committed journey with independent readbacks"
+      },
+      "started_at": "2026-10-28T08:02:52.400Z",
+      "finished_at": "2026-10-28T08:02:52.400Z",
+      "run_id": "orch:3ccebcf8-08f2-5107-96cd-4ad46183ca45",
+      "attempt": 1,
+      "checkpoint_note": "Synthetic policy tests passed in the 167-test combined run."
+    },
+    {
+      "id": "SCN-01-c2",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Drive real first-party browser, installed CLI, MCP and native operations before accepting their readbacks",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/tests/live/devops/journey_driver.py",
+        "modules/L5-services/tests/live/devops/browser.mjs",
+        "modules/L5-services/tests/live/devops/selector.py"
+      ],
+      "note": "Prior completion retained; actual target and browser execution remain unverified.",
+      "planStep": {
+        "id": "P5",
+        "title": "Make the four scenarios reproducible and safe to execute"
+      },
+      "commits": [
+        "01cecc4"
+      ],
+      "started_at": "2026-10-28T08:02:52.400Z",
+      "finished_at": "2026-10-28T08:12:44.406Z",
+      "run_id": "orch:3ccebcf8-08f2-5107-96cd-4ad46183ca45",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; actual target and browser execution remain unverified."
+    },
+    {
+      "id": "SCN-01-t2",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Reject selector success when real entry-point invocations or native results are absent",
+      "status": "done",
+      "covers": [
+        "SCN-01-c2"
+      ],
+      "files": [
+        "modules/L5-services/tests/live/devops/test_journey_driver.py"
+      ],
+      "note": "Offline driver tests passed in the 167-test combined run; browser syntax check passed. No live browser execution.",
+      "planStep": {
+        "id": "P5",
+        "title": "Make the four scenarios reproducible and safe to execute"
+      },
+      "started_at": "2026-10-28T08:12:44.406Z",
+      "finished_at": "2026-10-28T08:12:44.406Z",
+      "run_id": "orch:3ccebcf8-08f2-5107-96cd-4ad46183ca45",
+      "attempt": 1,
+      "checkpoint_note": "Offline driver tests passed in the 167-test combined run; browser syntax check passed. No live browser execution."
+    }
+  ]
+}
