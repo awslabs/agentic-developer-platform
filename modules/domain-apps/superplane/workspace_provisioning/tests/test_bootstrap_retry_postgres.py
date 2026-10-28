@@ -42,9 +42,7 @@ async def recover_failed_retry(scenario, operation, artifact):
                 assert await lock_recovery_grant(connection, grant)
             return SimpleNamespace(**{**vars(operation), "grant": grant})
 
-    context = SimpleNamespace(
-        **{**vars(scenario.context), "authority": Authority()}
-    )
+    context = SimpleNamespace(**{**vars(scenario.context), "authority": Authority()})
     pool = SimpleNamespace(acquire=harness.connect)
     recovery = LifecycleRecovery(
         SimpleNamespace(domain_pool=pool, execution_pool=pool),
@@ -95,10 +93,13 @@ async def recover_failed_retry(scenario, operation, artifact):
         assert after[:-1] == before[:-1]
         assert after[-1]["idempotency_key"] == retries[-1]["replacement_key"]
         assert after[-1]["stage"] == "unresolved"
-        assert await connection.fetch(
-            "SELECT * FROM harness_provider_retries WHERE operation_id=$1 ORDER BY source_fence",
-            oid,
-        ) == retries
+        assert (
+            await connection.fetch(
+                "SELECT * FROM harness_provider_retries WHERE operation_id=$1 ORDER BY source_fence",
+                oid,
+            )
+            == retries
+        )
         (receipt,) = await connection.fetch(
             "SELECT accounting FROM harness_recovery_settlements WHERE operation_id=$1",
             oid,
