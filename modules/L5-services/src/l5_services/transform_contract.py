@@ -55,6 +55,15 @@ class TransformConfigurationInput(BaseModel):
         return self
 
 
+class TransformDraftSettings(TransformSettings):
+    executor_binding_ref: RecordRef | None = None
+    test_policy_ref: RecordRef | None = None
+
+
+class TransformConfigurationDraftInput(TransformConfigurationInput):
+    transform: TransformDraftSettings
+
+
 class TransformCheck(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid")
 

@@ -20,7 +20,7 @@ def test_116_is_additive_single_head_and_refuses_downgrade(monkeypatch):
     config = Config(str(root / "alembic.ini"))
     config.set_main_option("script_location", str(root / "alembic"))
     scripts = ScriptDirectory.from_config(config)
-    assert scripts.get_heads() == ["156_l5_finops_inquiry"]
+    assert scripts.get_heads() == ["157_merge_transform_inquiry"]
     assert scripts.get_revision("116_catalog_initiatives").down_revision == "115_product_onboarding_sessions"
     spec = importlib.util.spec_from_file_location("catalog_initiative_migration", MIGRATION)
     module = importlib.util.module_from_spec(spec)

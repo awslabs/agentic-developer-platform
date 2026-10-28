@@ -445,6 +445,170 @@ async def test_revoked_saved_source_hides_configuration(test_client, test_engine
 
 
 @pytest.mark.asyncio
+async def test_transform_gateway_rejects_foreign_and_revoked_sources(test_client, test_engine, db_session, l5_owner, monkeypatch):
+    from src import l5_integration
+
+    async with test_engine.begin() as connection:
+        await connection.run_sync(L5Base.metadata.create_all)
+    created = await test_client.post("/v1/products", json=REQUEST, headers={"Idempotency-Key": "transform-product-00001"})
+    assert created.status_code == 201, created.text
+    product_id, project_id = created.json()["product_id"], created.json()["project_id"]
+    repository = {
+        "tenant_id": l5_owner.org_id,
+        "project_id": project_id,
+        "source_connection_id": "example-connection",
+        "record_type": "repository_commit",
+        "record_id": "example/repository",
+        "record_revision": "a" * 40,
+    }
+    connection_ref = {**repository, "record_type": "connection", "record_id": "example-connection", "record_revision": "version-1"}
+    rights = {("example-connection", "example/repository"), ("example-connection", "example-connection")}
+
+    async def permitted(*args):
+        return rights
+
+    async def connections(*args):
+        return [({"provider": "aws", "connection_ref": {"kind": "credential", "id": "example-connection"}, "record_ref": connection_ref}, None)]
+
+    monkeypatch.setattr(l5_integration, "permitted_source_refs", permitted)
+    monkeypatch.setattr(l5_integration, "authorized_connections", connections)
+    publish = AsyncMock()
+    monkeypatch.setattr(l5_integration, "publish_l5_work", publish)
+    patched = await test_client.patch(
+        f"/v1/products/{product_id}/projects/{project_id}/configuration",
+        json={
+            "configuration": {
+                "basic": {"repositories": [repository]},
+                "selected_capabilities": [{"capability": "refactor", "ownership_mode": "managed"}],
+            }
+        },
+        headers={"Idempotency-Key": "transform-profile-00001", "If-Profile-Revision": "1"},
+    )
+    assert patched.status_code == 200, patched.text
+    path = f"/v1/products/{product_id}/projects/{project_id}/services/transform/configuration"
+    choices = {
+        "service_id": "transform",
+        "source_refs": [repository],
+        "capabilities": ["refactor"],
+        "enabled": False,
+        "overrides": [{"field": "source_refs", "value": [repository], "reason": "Pin source"}],
+        "transform": {
+            "connection_ref": connection_ref,
+            "executor_binding_ref": {**repository, "record_type": "executor_binding"},
+            "test_policy_ref": {**repository, "record_type": "test_policy"},
+            "region": "example-region",
+            "read_paths": ["src"],
+            "write_paths": ["src/module.py"],
+            "excluded_paths": [],
+            "goal_defaults": {"kind": "refactor", "summary": "Improve module"},
+        },
+    }
+    for field, value in (
+        ("source_refs", [{**repository, "tenant_id": "foreign-tenant"}]),
+        ("source_refs", [{**repository, "record_id": "example/foreign"}]),
+        (
+            "transform",
+            {**choices["transform"], "executor_binding_ref": {**choices["transform"]["executor_binding_ref"], "project_id": "foreign-project"}},
+        ),
+    ):
+        attempt = {**choices, field: value}
+        if field == "source_refs":
+            attempt["overrides"] = [{"field": "source_refs", "value": value, "reason": "Not a grant"}]
+        denied = await test_client.put(path, json=attempt, headers={"Idempotency-Key": "transform-denied-00001", "If-None-Match": "*"})
+        assert denied.status_code == 404, denied.text
+        assert "example/foreign" not in denied.text
+    assert await db_session.scalar(select(func.count()).select_from(ConfigurationVersion)) == 0
+    backend = l5_integration.GatewayConfigurationBackend(db_session, l5_owner)
+    profile = await backend.profile(product_id, project_id)
+    relation, profile_ref, available = await backend.profile_inputs(profile, product_id, project_id, "transform")
+    await backend.store.create(product_id, project_id, "transform", relation.relationship_revision, profile, profile_ref, available, choices)
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    original_get = AsyncSession.get
+    credential = SimpleNamespace(
+        id="example-connection",
+        user_id=l5_owner.user_id,
+        org_id=l5_owner.org_id,
+        service="aws",
+        credential_type="aws_role",
+        aws_verified_version_id="version-1",
+        scopes={"account_id": "123456789012", "role_arn": "wrong-role"},
+    )
+
+    async def selected_credential(session, model, identity, **kwargs):
+        if model is l5_integration.UserCredential:
+            return credential
+        return await original_get(session, model, identity, **kwargs)
+
+    monkeypatch.setattr(AsyncSession, "get", selected_credential)
+    monkeypatch.setattr(l5_integration, "verified_connection_evidence", lambda observed: True)
+    wrong_role = await test_client.get(path)
+    assert wrong_role.status_code == 503, wrong_role.text
+    assert "example/repository" not in wrong_role.text
+    rights.clear()
+    for response in (
+        await test_client.get(path),
+        await test_client.get(path + "/versions/1"),
+        await test_client.put(path, json=choices, headers={"Idempotency-Key": "transform-denied-replay", "If-None-Match": "*"}),
+    ):
+        assert response.status_code == 404, response.text
+        assert "example/repository" not in response.text
+    db_session.expire_all()
+    assert await db_session.scalar(select(func.count()).select_from(ConfigurationVersion)) == 1
+    publish.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_transform_selected_role_and_revoked_reference_deny_before_effect(db_session, l5_owner, monkeypatch):
+    from src import l5_integration
+
+    connection = {
+        "tenant_id": l5_owner.org_id,
+        "project_id": "example-project",
+        "source_connection_id": "example-connection",
+        "record_type": "connection",
+        "record_id": "example-connection",
+        "record_revision": "version-1",
+    }
+    repository = {**connection, "record_type": "repository_commit", "record_id": "example/repository"}
+    settings = {"source_refs": [repository], "transform": {"connection_ref": connection, "region": "example-region"}}
+    backend = l5_integration.GatewayConfigurationBackend(db_session, l5_owner)
+    backend.source_rights = AsyncMock(return_value={("example-connection", "example/repository"), ("example-connection", "example-connection")})
+
+    async def connections(*args):
+        return [({"provider": "aws", "connection_ref": {"id": "example-connection"}, "record_ref": connection}, None)]
+
+    monkeypatch.setattr(l5_integration, "authorized_connections", connections)
+    credential = SimpleNamespace(
+        id="example-connection",
+        user_id=l5_owner.user_id,
+        org_id=l5_owner.org_id,
+        service="aws",
+        credential_type="aws_role",
+        aws_verified_version_id="version-1",
+        scopes={"account_id": "123456789012", "role_arn": "wrong-role"},
+    )
+    get_credential = AsyncMock(return_value=credential)
+    monkeypatch.setattr(db_session, "get", get_credential)
+    monkeypatch.setattr(l5_integration, "verified_connection_evidence", lambda observed: True)
+    with pytest.raises(HTTPException) as wrong_role_read:
+        await backend.authorize_settings(settings, "example-project")
+    assert wrong_role_read.value.status_code == 503
+    configuration = SimpleNamespace(configuration_id="example-configuration", owner_id=l5_owner.user_id)
+    version = SimpleNamespace(revision=1, settings=settings)
+    backend.current = AsyncMock(return_value=(configuration, version))
+    with pytest.raises(HTTPException) as wrong_role:
+        await backend.binding_authority("example-product", "example-project", "transform")
+    assert wrong_role.value.status_code == 503
+    backend.source_rights = AsyncMock(return_value=set())
+    get_credential.reset_mock()
+    with pytest.raises(HTTPException) as revoked:
+        await backend.authorize_settings(settings, "example-project")
+    assert revoked.value.status_code == 404
+    get_credential.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_product_outage_preserves_saved_version_and_recovers(
     test_client,
     test_engine,

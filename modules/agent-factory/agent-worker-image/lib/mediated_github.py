@@ -230,6 +230,7 @@ def _request(
     path: str = MEDIATED_OPERATION_PATH,
     timeout: int = _TIMEOUT,
     max_response_bytes: int = _MAX_RESPONSE_BYTES,
+    conflict_codes: frozenset[str] = frozenset(),
 ) -> dict:
     """One mediated call: SigV4 plus both worker proofs, no redirects.
 
@@ -278,11 +279,20 @@ def _request(
             raise MediatedError("mediated response exceeded the accepted size")
         return json.loads(body.decode("utf-8"))
     except HTTPError as exc:
-        # The gateway's status codes carry the only distinction that matters here:
-        # 409 means reconcile, 503 means retry, everything else means stop. The
-        # body is deliberately not read or logged — it is not needed to decide,
-        # and this path handles content that may be sensitive.
+        # GitHub callers need only transport categories. Actions callers can
+        # opt into an explicit vocabulary of gateway-owned 409 codes so a
+        # missing repair merge is not misreported as a moved branch. Never
+        # return arbitrary provider text, even if it looks like a code.
         if exc.code == 409:
+            if conflict_codes:
+                try:
+                    body = exc.read(1025)
+                    detail = json.loads(body).get("detail") if len(body) <= 1024 else None
+                except (ValueError, AttributeError, OSError):
+                    detail = None
+                if isinstance(detail, str) and detail in conflict_codes:
+                    raise MediatedConflict(detail) from None
+                raise MediatedConflict("the Actions operation conflicted; inspect current repair and workflow state") from None
             raise MediatedConflict("the assigned branch or pull request moved") from None
         if exc.code == 503:
             raise MediatedUnavailable("the mediated operation service is unavailable") from None

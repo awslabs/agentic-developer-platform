@@ -3,7 +3,9 @@
 from copy import deepcopy
 
 from l5_services.devops_configuration import validate_devops_selection
+from l5_services.configuration_readiness import transform_capability_readiness
 from l5_services.run_input import WellArchitectedSettings
+from l5_services.transform_contract import TransformConfigurationDraftInput
 
 REFERENCE_FIELDS = frozenset({
     "tenant_id", "project_id", "source_connection_id",
@@ -13,7 +15,7 @@ SOURCE_TYPES = frozenset({"document", "repository_commit"})
 CHOICE_FIELDS = frozenset({
     "source_refs", "connection_ref", "region", "capabilities", "enabled",
     "visibility", "exclusions", "overrides", "triggers", "limits",
-    "purpose", "classification", "monitoring", "service_id", "devops", "finops", "well_architected",
+    "purpose", "classification", "monitoring", "service_id", "devops", "finops", "well_architected", "transform",
 })
 
 
@@ -79,7 +81,8 @@ def configuration_options(profile: dict, available_sources: dict, service_id: st
     if service_id == "finops":
         return finops_configuration_options(profile, available_sources)
     tenant_id, project_id = profile["tenant_id"], profile["project_id"]
-    source_types = {"environment"} if service_id == "devops" else SOURCE_TYPES
+    source_types = ({"environment"} if service_id == "devops" else
+                    {"repository_commit"} if service_id == "transform" else SOURCE_TYPES)
     complete = available_sources.get("coverage") == "complete" and available_sources.get("next_cursor") is None
     connections = authorized_connection_refs(available_sources, tenant_id, project_id)
     sources = []
@@ -97,6 +100,10 @@ def configuration_options(profile: dict, available_sources: dict, service_id: st
                         if selected else [])
     elif service_id == "well_architected":
         capabilities = []
+    elif service_id == "transform":
+        capabilities = [capability for capability in ("refactor", "dependency_upgrade")
+                        if any(isinstance(selection, dict) and selection.get("capability") == capability
+                               and selection.get("ownership_mode") != "not_applicable" for selection in selections)]
     else:
         capabilities = [capability for capability in ("threat_model", "code_review")
                         if any(isinstance(selection, dict) and selection.get("capability") == capability
@@ -106,13 +113,21 @@ def configuration_options(profile: dict, available_sources: dict, service_id: st
         reasons.extend(["catalog_mapping_unresolved", "provider_unqualified"])
     if not complete:
         reasons.append("source_coverage_incomplete")
-    if not connections:
+    if not connections and service_id != "transform":
         reasons.append("connection_revision_unavailable")
     if not sources:
         reasons.append("source_options_unavailable")
-    reasons.append("region_options_unavailable")
-    return {"connections": connections, "sources": sources, "regions": [],
-            "capabilities": capabilities, "unavailable_reasons": reasons}
+    if service_id == "transform":
+        readiness = transform_capability_readiness({"capabilities": capabilities})
+        reasons.extend(dict.fromkeys(gap["code"] for item in readiness for gap in item["gaps"]))
+    else:
+        reasons.append("region_options_unavailable")
+    options = {"connections": connections, "sources": sources, "regions": [],
+               "capabilities": capabilities, "unavailable_reasons": reasons}
+    if service_id == "transform":
+        options["service_id"] = "transform"
+        options["readiness"] = readiness
+    return options
 
 
 def populate_settings(
@@ -120,7 +135,8 @@ def populate_settings(
     *, refreshing: bool = False,
 ) -> tuple[dict, list[str]]:
     """Inherit only currently authorized Profile references; never guess a connection."""
-    source_types = {"environment"} if service_id == "devops" else SOURCE_TYPES
+    source_types = ({"environment"} if service_id == "devops" else
+                    {"repository_commit"} if service_id == "transform" else SOURCE_TYPES)
     if service_id == "devops" and not any(
         choice.get("capability") == "devops" and choice.get("ownership_mode") != "not_applicable"
         for choice in (profile.get("configuration") or {}).get("selected_capabilities") or []
@@ -145,6 +161,8 @@ def populate_settings(
     if service_id == "finops":
         if choices.get("service_id") != "finops" or not isinstance(choices.get("finops"), dict):
             raise ValueError("FinOps settings and service_id are required")
+        if "transform" in choices:
+            raise ValueError("Transform choices require the Transform service")
         if "devops" in choices:
             raise ValueError("DevOps choices require the DevOps service")
         if "well_architected" in choices:
@@ -183,7 +201,12 @@ def populate_settings(
             raise ValueError("DevOps choices require the DevOps service")
         if "finops" in choices:
             raise ValueError("FinOps choices require the FinOps service")
-    elif "devops" in choices or "finops" in choices or "well_architected" in choices or "service_id" in choices:
+    elif service_id == "transform":
+        if choices.get("service_id") != "transform" or not isinstance(choices.get("transform"), dict):
+            raise ValueError("Transform settings and service_id are required")
+        if "devops" in choices or "finops" in choices or "well_architected" in choices:
+            raise ValueError("other service settings are not Transform choices")
+    elif "devops" in choices or "finops" in choices or "well_architected" in choices or "transform" in choices or "service_id" in choices:
         raise ValueError("service-specific choices require their selected service")
     overrides = choices.get("overrides", [])
     if not isinstance(overrides, list) or any(
@@ -228,6 +251,31 @@ def populate_settings(
         raise ValueError("source_refs must be currently authorized")
     if len(selected_sources) != len({_ref_key(reference) for reference in selected_sources}):
         raise ValueError("duplicate source_ref")
+    if service_id == "transform":
+        if len(selected_sources) != 1 or selected_sources[0]["record_type"] != "repository_commit":
+            raise ValueError("Transform requires exactly one authorized repository commit")
+        selected_capabilities = {item.get("capability") for item in configuration.get("selected_capabilities") or []
+                                 if isinstance(item, dict) and item.get("ownership_mode") != "not_applicable"}
+        if not set(choices.get("capabilities", [])).issubset(selected_capabilities):
+            raise ValueError("Transform capability must be selected on the Product")
+        try:
+            TransformConfigurationDraftInput.model_validate({
+                "service_id": "transform", "profile_ref": profile_ref, "source_refs": selected_sources,
+                "capabilities": choices.get("capabilities"), "enabled": choices.get("enabled", False),
+                "transform": choices["transform"],
+            })
+        except ValueError as error:
+            raise ValueError("invalid Transform settings") from error
+        transform = choices["transform"]
+        for field, kind in (("connection_ref", "connection"),
+                            ("executor_binding_ref", "executor_binding"),
+                            ("test_policy_ref", "test_policy"), ("definition_ref", "transform_definition")):
+            reference = transform.get(field)
+            if reference is not None and (not _scoped_ref(reference, tenant_id, project_id)
+                                          or reference["record_type"] != kind):
+                raise ValueError(f"{field} must be a scoped {kind} reference")
+        if transform["connection_ref"] not in authorized_connection_refs(available_sources, tenant_id, project_id):
+            raise ValueError("Transform connection_ref must be currently authorized")
     if service_id == "devops":
         validate_devops_selection(choices["devops"], tenant_id, project_id, selected_sources,
                                   authorized_connection_refs(available_sources, tenant_id, project_id))
@@ -288,4 +336,7 @@ def populate_settings(
     elif service_id == "well_architected":
         settings["service_id"] = "well_architected"
         settings["well_architected"] = deepcopy(choices["well_architected"])
+    elif service_id == "transform":
+        settings["service_id"] = "transform"
+        settings["transform"] = deepcopy(choices["transform"])
     return settings, inherited_fields

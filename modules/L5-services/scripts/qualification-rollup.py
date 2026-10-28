@@ -1,351 +1,347 @@
 #!/usr/bin/env python3
-"""Roll DA19 private selector readbacks into one public delivery-evidence/v2 record.
+"""Assemble the Security qualification report from independent live observations.
 
-The rollup publishes no private evidence and no target identities. It keeps only
-what an independent verifier holding the private evidence can re-derive: the
-reviewed source/definition/runtime revisions, the run identity, the exact
-accepted EC and AC/SCN sets, the two R3 live checks, salt-free SHA-256
-references for every private identity and readback, and the selected
-two-project scope expressed as digests, counts and distinctness.
+Use --service devops for the DevOps report. Existing DevOps --release invocations
+and Security invocations retain their original evidence contracts.
 
-Success booleans alone never qualify. Every selector summary must carry a
-run-bound private evidence digest, artifact digests equal to the published
-release, independent readback references and a current observation time; a
-missing, stale or self-referential summary becomes a blocker, and blockers fail
-the job unless --report-only is requested.
+The protected release workflow publishes one pinned release, runs the real SA16
+journeys and then calls this rollup. Nothing here produces a result on its own:
+every required epic criterion, story criterion, scenario and live check must
+appear in the independent reader's private observation bundle, bound to this
+workflow run, the qualified revisions and a private evidence reference. The
+required identifier sets are read from the registered delivery proposal, so a
+fabricated, stale, wrong-source, incomplete or cleanup-failed bundle stays in
+``unresolved`` and fails the run instead of claiming acceptance.
 """
 
+from __future__ import annotations
+
 import argparse
-import hashlib
+import importlib.util
 import json
 import os
 import re
 import sys
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
-PLAN = ROOT / "docs/l5-services/devopsagnent/delivery-plan.json"
-SCHEMA = "delivery-evidence/v2"
-EVIDENCE_NAME = "l5-devops-qualification"
+PROPOSAL = ROOT / "docs/l5-services/flow/proposal.authored.json"
+WORKFLOW_PATH = ".github/workflows/l5-services-release.yml"
 REQUIRED_JOB = "L5 release and live qualification"
-REVISION = "R3-secure-native-ui-ingress"
-ARTIFACTS = ("api", "ui", "cli", "mcp", "worker")
-SELECTORS = ("journeys", "recovery", "context", "portability", "acceptance")
-LIVE_CHECKS = ("sso-gateway-only-ingress", "sso-denial-before-federation")
-IDENTITY_FIELDS = ("product", "project", "repository", "team", "policy", "environment", "source_sha")
-EXPECTED_PAIRS = 63
-EXPECTED_EPIC = 10
+COMPONENT = "l5-security"
+SHA = re.compile(r"^[0-9a-f]{40}$")
+SECTIONS = {
+    "epic-coverage": "epic_criteria",
+    "story-coverage": "story_criteria",
+    "scenario-coverage": "scenarios",
+    "live-observations": "live_checks",
+}
+RECORD_FIELDS = (
+    "requirement_revision",
+    "source_revision",
+    "runtime_revision",
+    "run_id",
+    "run_attempt",
+    "verification_layer",
+    "evidence_ref",
+    "observed_at",
+)
+TARGET_FIELDS = ("connection_id", "resource_kind", "resource_id")
 
 
-def digest(value, size=64):
-    return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{%d}" % size, value) is not None
+def expected_records(proposal_path=PROPOSAL):
+    """Return the required identifier list for each report section."""
+    proposal = json.loads(Path(proposal_path).read_text())
+    for node in proposal.get("nodes", []):
+        evaluation = node.get("evaluation") or {}
+        for workflow in evaluation.get("workflows", []):
+            if workflow.get("path") != WORKFLOW_PATH:
+                continue
+            if REQUIRED_JOB not in workflow.get("required_jobs", []):
+                continue
+            for artifact in workflow.get("artifacts", []):
+                sections = {}
+                for predicate in artifact.get("predicates", []):
+                    section = SECTIONS.get(predicate.get("criterion_id"))
+                    if section and predicate.get("operation") == "records":
+                        sections[section] = list(predicate["expected"])
+                if len(sections) == len(SECTIONS):
+                    return sections
+    raise SystemExit("the proposal does not describe this workflow's qualification records")
 
 
-def reference(value):
-    """Publish a re-derivable digest instead of a private identity or address."""
-    if value in (None, ""):
-        return None
-    return "sha256:" + hashlib.sha256(str(value).encode()).hexdigest()
-
-
-def moment(value):
+def fresh(value, now, max_age_seconds):
     try:
-        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        observed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
     except (TypeError, ValueError):
-        return None
-    return parsed.astimezone(UTC) if parsed.tzinfo is not None else None
+        return False
+    if observed.tzinfo is None:
+        return False
+    return now - timedelta(seconds=max_age_seconds) <= observed <= now + timedelta(seconds=60)
 
 
-def accepted_contract():
-    """Read the accepted plan; a changed contract must be reviewed, not rolled up."""
-    plan = json.loads(PLAN.read_text())
-    pairs = sorted({(story["alias"], acceptance, scenario)
-                    for story in plan["stories"]
-                    for acceptance, scenario in zip(story["acceptance_ids"],
-                                                    story["scenario_ids"], strict=True)})
-    epic = sorted({criterion for story in plan["stories"] for criterion in story["epic_criteria"]})
-    if (plan.get("requirements_revision") != REVISION or len(pairs) != EXPECTED_PAIRS
-            or len(epic) != EXPECTED_EPIC):
-        raise SystemExit("accepted R3 story or epic contract changed; review requirements first")
-    return pairs, epic
+def check_record(record, identifier, section, context, now, max_age_seconds):
+    """Return the reasons this observation is not independently verified."""
+    reasons = []
+    if not isinstance(record, dict):
+        return ["malformed"]
+    if record.get("outcome") != "passed":
+        reasons.append("outcome:%s" % record.get("outcome"))
+    if record.get("evidence_verified") is not True:
+        reasons.append("reader-unverified")
+    for field in RECORD_FIELDS:
+        value = record.get(field)
+        if not isinstance(value, str) or not value:
+            reasons.append("missing:%s" % field)
+    if record.get("source_revision") != context["source_revision"]:
+        reasons.append("wrong-source")
+    if record.get("run_id") != context["run_id"] or record.get("run_attempt") != context["run_attempt"]:
+        reasons.append("wrong-run")
+    if not fresh(record.get("observed_at"), now, max_age_seconds):
+        reasons.append("stale")
+    if section == "live_checks" and record.get("observation") != "independent-live":
+        reasons.append("observation:%s" % record.get("observation"))
+    if record.get("id") != identifier:
+        reasons.append("identity")
+    return reasons
 
 
-def summary_path(directory, name):
-    """Accept the selector's private file name or a prepared per-selector summary."""
-    direct = Path(directory) / f"{name}.json"
-    if direct.is_file():
-        return direct
-    candidates = sorted(Path(directory).glob(f"devops-*-{name}.json"))
-    return candidates[-1] if candidates else None
+def emit_record(record, identifier, section, reasons):
+    published = {
+        "id": identifier,
+        "outcome": record.get("outcome") if isinstance(record, dict) else None,
+        "evidence_verified": not reasons,
+    }
+    if isinstance(record, dict):
+        for field in RECORD_FIELDS:
+            published[field] = record.get(field)
+        if section == "live_checks":
+            published["observation"] = record.get("observation")
+    if reasons:
+        published["outcome"] = published.get("outcome") or "incomplete"
+        published["unresolved_reasons"] = reasons
+    return published
 
 
-def load(path):
-    if path is None:
-        return None
+def roll_up(bundle, context, expected, now, max_age_seconds):
+    unresolved = []
+    report = {
+        "schema_version": 1,
+        "source_revision": context["source_revision"],
+        "definition_revision": context["definition_revision"],
+        "gateway_revision": bundle.get("gateway_revision") if isinstance(bundle, dict) else None,
+        "run_id": context["run_id"],
+        "run_attempt": context["run_attempt"],
+        "correlation_id": context["correlation_id"],
+        "contract_digest": context["contract_digest"],
+        "workflow_path": WORKFLOW_PATH,
+        "job": REQUIRED_JOB,
+        "component": COMPONENT,
+    }
+    if not isinstance(bundle, dict):
+        unresolved.append("observations:unreadable")
+        bundle = {}
+    if bundle.get("schema_version") != 1:
+        unresolved.append("observations:schema_version")
+    if bundle.get("run_id") != context["run_id"] or bundle.get("run_attempt") != context["run_attempt"]:
+        unresolved.append("observations:wrong-run")
+    if bundle.get("source_revision") != context["source_revision"]:
+        unresolved.append("observations:wrong-source")
+    gateway = bundle.get("gateway_revision")
+    if not isinstance(gateway, str) or not SHA.match(gateway or ""):
+        unresolved.append("gateway_revision:missing")
+    elif gateway != context["source_revision"]:
+        unresolved.append("gateway_revision:not-the-qualified-candidate")
+    reader = bundle.get("reader")
+    if not isinstance(reader, dict) or not reader.get("identity") or not reader.get("revision"):
+        unresolved.append("independent-reader:missing")
+    else:
+        report["independent_reader"] = {"identity": reader["identity"], "revision": reader["revision"]}
+    target = bundle.get("target")
+    if not isinstance(target, dict) or any(not target.get(field) for field in TARGET_FIELDS):
+        unresolved.append("target-identity:missing")
+    else:
+        report["target"] = {field: target[field] for field in TARGET_FIELDS}
+
+    for section, identifiers in expected.items():
+        observed = {}
+        for record in bundle.get(section) or []:
+            if isinstance(record, dict) and isinstance(record.get("id"), str):
+                observed.setdefault(record["id"], record)
+        published = []
+        for identifier in identifiers:
+            record = observed.get(identifier)
+            if record is None:
+                published.append({"id": identifier, "outcome": "incomplete", "evidence_verified": False,
+                                  "unresolved_reasons": ["not-observed"]})
+                unresolved.append("%s/%s:not-observed" % (section, identifier))
+                continue
+            reasons = check_record(record, identifier, section, context, now, max_age_seconds)
+            published.append(emit_record(record, identifier, section, reasons))
+            for reason in reasons:
+                unresolved.append("%s/%s:%s" % (section, identifier, reason))
+        extra = sorted(set(observed) - set(identifiers))
+        for identifier in extra:
+            unresolved.append("%s/%s:not-required" % (section, identifier))
+        report[section] = published
+
+    cleanup = bundle.get("cleanup")
+    if not isinstance(cleanup, dict):
+        report["cleanup"] = {"outcome": "incomplete"}
+        unresolved.append("cleanup:not-observed")
+    else:
+        readback = cleanup.get("readback")
+        published = {"outcome": cleanup.get("outcome"), "readback": readback,
+                     "observed_at": cleanup.get("observed_at")}
+        if cleanup.get("outcome") != "passed":
+            unresolved.append("cleanup:outcome:%s" % cleanup.get("outcome"))
+        if not isinstance(readback, list) or not readback or any(not item for item in readback):
+            unresolved.append("cleanup:readback:missing")
+        if not fresh(cleanup.get("observed_at"), now, max_age_seconds):
+            unresolved.append("cleanup:stale")
+        report["cleanup"] = published
+
+    report["unresolved"] = sorted(set(unresolved))
+    return report
+
+
+def delivery_evidence(report):
+    evidence = {
+        "schema_version": 2,
+        "component": COMPONENT,
+        "workflow_path": WORKFLOW_PATH,
+        "job": REQUIRED_JOB,
+        "run_id": report["run_id"],
+        "run_attempt": report["run_attempt"],
+        "correlation_id": report["correlation_id"],
+        "contract_digest": report["contract_digest"],
+        "source_revision": report["source_revision"],
+        "definition_revision": report["definition_revision"],
+        "gateway_revision": report["gateway_revision"],
+        "qualification_artifact": "l5-security-qualification/qualification.json",
+        "required_checks": [
+            {"name": record["id"], "outcome": record["outcome"],
+             "observation": record.get("observation"),
+             "evidence_verified": record["evidence_verified"]}
+            for record in report.get("live_checks", [])
+        ],
+        "cleanup": report.get("cleanup"),
+        "unresolved": report["unresolved"],
+    }
+    for field in ("target", "independent_reader"):
+        if field in report:
+            evidence[field] = report[field]
+    return evidence
+
+
+def write_private(path, document):
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    descriptor = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(descriptor, "w") as output:
+        json.dump(document, output, indent=2, sort_keys=True)
+        output.write("\n")
+        output.flush()
+        os.fsync(output.fileno())
+
+
+def default_path(name, fallback):
+    """Resolve an output location from the protected workflow's environment."""
+    runner_temp = os.environ.get("RUNNER_TEMP")
+    if runner_temp:
+        return str(Path(runner_temp) / fallback)
+    return str(Path.cwd() / name)
+
+
+def default_observations():
+    explicit = os.environ.get("ADP_L5_SECURITY_OBSERVATIONS")
+    if explicit:
+        return explicit
+    private = os.environ.get("PRIVATE_EVIDENCE_DIR") or os.environ.get(
+        "ADP_L5_SECURITY_PRIVATE_EVIDENCE_DIR")
+    if private:
+        return str(Path(private) / "independent-observations.json")
+    return ""
+
+
+def security_main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--observations", "--observation-bundle", default=default_observations())
+    parser.add_argument("--source-revision", "--source-sha",
+                        default=os.environ.get("SOURCE_SHA") or os.environ.get("GITHUB_SHA", ""))
+    parser.add_argument("--definition-revision", default=os.environ.get("DEFINITION_REVISION", ""))
+    parser.add_argument("--qualification", "--output",
+                        default=default_path("qualification.json",
+                                             "l5-security-qualification/qualification.json"))
+    parser.add_argument("--delivery-evidence", "--evidence",
+                        default=default_path("delivery-evidence.json",
+                                             "delivery-evidence/delivery-evidence.json"))
+    parser.add_argument("--contract-digest", default=os.environ.get("CONTRACT_DIGEST", ""))
+    parser.add_argument("--correlation-id", default=os.environ.get("CORRELATION_ID", ""))
+    parser.add_argument("--run-id", default=os.environ.get("GITHUB_RUN_ID", ""))
+    parser.add_argument("--run-attempt", default=os.environ.get("GITHUB_RUN_ATTEMPT", ""))
+    parser.add_argument("--max-age-seconds", type=int, default=3600)
+    parser.add_argument("--proposal", default=str(PROPOSAL))
+    arguments, unknown = parser.parse_known_args(argv)
+    if unknown:
+        sys.stderr.write("ignoring unrecognised rollup arguments: %s\n" % " ".join(unknown))
+
+    if not SHA.match(arguments.source_revision or ""):
+        raise SystemExit("the qualified source revision must be a full commit hash")
+    if not arguments.observations:
+        raise SystemExit("the independent observation bundle must be supplied from private storage")
+    context = {
+        "source_revision": arguments.source_revision,
+        "definition_revision": arguments.definition_revision or arguments.source_revision,
+        "contract_digest": arguments.contract_digest,
+        "correlation_id": arguments.correlation_id,
+        "run_id": arguments.run_id,
+        "run_attempt": arguments.run_attempt,
+    }
+    if not context["run_id"] or not context["run_attempt"]:
+        raise SystemExit("the rollup must run inside the protected workflow run")
+
+    expected = expected_records(arguments.proposal)
     try:
-        return json.loads(Path(path).read_text())
+        bundle = json.loads(Path(arguments.observations).read_text())
     except (OSError, ValueError):
-        return None
+        bundle = None
 
+    report = roll_up(bundle, context, expected, datetime.now(UTC), arguments.max_age_seconds)
+    write_private(arguments.qualification, report)
+    write_private(arguments.delivery_evidence, delivery_evidence(report))
 
-def selector_document(directory, name):
-    return load(summary_path(directory, name)) or {}
-
-
-def release_record(path, blockers):
-    release = load(path) or {}
-    artifacts = release.get("artifacts")
-    if (not digest(release.get("source_sha"), 40) or not release.get("deployment_id")
-            or not isinstance(artifacts, dict) or set(artifacts) != set(ARTIFACTS)
-            or not all(digest(value) for value in artifacts.values())
-            or moment(release.get("deployed_at")) is None):
-        blockers.append("release identity must pin the source SHA, deployment ID, deployed "
-                        "time and all five artifact digests")
-        return release, None
-    return release, moment(release["deployed_at"])
-
-
-def selector_summary(directory, name, release, deployed_at, blockers):
-    """Keep one selector's attested references; never trust a bare status flag."""
-    summary = load(summary_path(directory, name))
-    if summary is None:
-        blockers.append(f"{name} selector produced no run-bound summary")
-        return None
-    observed_at = moment(summary.get("observed_at"))
-    readbacks = sorted({reference(value) for value in (summary.get("readback_refs") or []) if value})
-    record = {
-        "selector": name,
-        "status": summary.get("status"),
-        "qualification_run_id": reference(summary.get("run_id")),
-        "evidence_ref": reference(summary.get("evidence_ref")),
-        "evidence_sha256": summary.get("evidence_sha256"),
-        "observed_at": summary.get("observed_at"),
-        "readback_count": len(readbacks),
-        "readback_refs": readbacks,
-        "artifacts_match_release": summary.get("artifacts") == release.get("artifacts"),
-        "deployment_match": summary.get("deployment_id") == release.get("deployment_id"),
-    }
-    if summary.get("status") != "passed":
-        blockers.append(f"{name} selector did not pass against the deployed target")
-    if not summary.get("run_id"):
-        blockers.append(f"{name} selector summary has no qualification run ID")
-    if not digest(summary.get("evidence_sha256")) or not summary.get("evidence_ref"):
-        blockers.append(f"{name} selector summary lacks a private evidence digest reference")
-    if not readbacks:
-        blockers.append(f"{name} selector cites no independent readback")
-    if observed_at is None or (deployed_at is not None and not deployed_at <= observed_at):
-        blockers.append(f"{name} selector observation is missing, naive or older than the release")
-    if not record["artifacts_match_release"]:
-        blockers.append(f"{name} selector observed different artifact digests than the release")
-    if not record["deployment_match"]:
-        blockers.append(f"{name} selector observed another deployment")
-    return record
-
-
-def native_results(directory, blockers):
-    """Native provider results must come from real completed jobs, not claims."""
-    observed = []
-    for name in ("journeys", "context", "portability"):
-        results = selector_document(directory, name).get("native_results")
-        if not isinstance(results, list) or not results or any(
-                not isinstance(item, dict) or not item.get("native_id")
-                or not item.get("readback_ref") or item.get("status") != "completed"
-                for item in results):
-            blockers.append(f"{name} selector reported no completed native provider results")
-            continue
-        observed.extend({"selector": name, "capability": item.get("capability"),
-                         "native_id": reference(item["native_id"]),
-                         "readback_ref": reference(item["readback_ref"])}
-                        for item in results)
-    return observed
-
-
-def live_checks(directory, release, blockers):
-    checks = selector_document(directory, "acceptance").get("live_checks")
-    if not isinstance(checks, dict) or set(checks) != set(LIVE_CHECKS):
-        blockers.append("both R3 gateway-only SSO live checks are required")
-        return {}
-    kept = {}
-    seen = set()
-    for name, check in sorted(checks.items()):
-        if (not isinstance(check, dict) or check.get("status") != "passed"
-                or not check.get("readback_ref") or check["readback_ref"] in seen
-                or check.get("source_sha") != release.get("source_sha")
-                or check.get("deployment_id") != release.get("deployment_id")):
-            blockers.append(f"live check {name} needs its own passing current readback")
-            continue
-        seen.add(check["readback_ref"])
-        kept[name] = {"status": "passed", "readback_ref": reference(check["readback_ref"]),
-                      "source_sha": check["source_sha"],
-                      "deployment_id": reference(check["deployment_id"]),
-                      "observed_at": check.get("observed_at")}
-    return kept
-
-
-def covered_cases(directory, pairs, epic, blockers):
-    summary = selector_document(directory, "acceptance")
-    cases = summary.get("cases")
-    reported = {}
-    if isinstance(cases, list):
-        for case in cases:
-            if (isinstance(case, dict) and case.get("status") == "passed"
-                    and digest(case.get("readback_sha256")) and case.get("native_id")
-                    and case.get("scope")):
-                reported[(case.get("story"), case.get("acceptance"),
-                          case.get("scenario"))] = case["readback_sha256"]
-    missing = [list(pair) for pair in pairs if pair not in reported]
-    if missing:
-        blockers.append(f"{len(missing)} of {len(pairs)} AC/SCN pairs have no passing native evidence")
-    if len(set(reported.values())) != len(reported):
-        blockers.append("AC/SCN evidence reuses the same readback digest")
-    if set(summary.get("epic_criteria") or []) != set(epic):
-        blockers.append("the ten epic criteria need independent current observations")
-    cleanup = summary.get("cleanup")
-    if cleanup != {"status": "confirmed", "owned_absent": True, "retained_unchanged": True}:
-        blockers.append("owned cleanup was not independently confirmed")
-    return missing, reported, cleanup
-
-
-def selected_scope(directory, blockers):
-    """Two authorized non-ADP projects qualify DA19; the hosting namespace does not."""
-    summary = selector_document(directory, "portability")
-    projects = summary.get("projects")
-    scope = {"project_count": 0, "projects": [], "distinct_fields": [],
-             "non_eks_workloads": 0, "workloads": [],
-             "cross_account_role": reference(summary.get("cross_account_role")),
-             "retained_unchanged": summary.get("retained_unchanged") is True}
-    if not isinstance(projects, list) or len(projects) != 2 or any(
-            not isinstance(project, dict) for project in projects):
-        blockers.append("exactly two selected non-ADP projects are required")
-        return scope
-    scope["project_count"] = len(projects)
-    scope["projects"] = [{field: reference(project.get(field)) for field in IDENTITY_FIELDS}
-                         for project in projects]
-    scope["workloads"] = sorted({project.get("workload") for project in projects
-                                 if project.get("workload")})
-    scope["non_eks_workloads"] = len([workload for workload in scope["workloads"]
-                                      if workload != "eks"])
-    for field in IDENTITY_FIELDS:
-        values = [project.get(field) for project in projects]
-        if any(value in (None, "", "adp") for value in values) or values[0] == values[1]:
-            blockers.append(f"the two selected projects need distinct non-ADP {field} values")
-        else:
-            scope["distinct_fields"].append(field)
-    if not scope["non_eks_workloads"]:
-        blockers.append("at least one selected workload must be non-EKS")
-    if not scope["cross_account_role"]:
-        blockers.append("the selected cross-account resource role is missing")
-    if not scope["retained_unchanged"]:
-        blockers.append("retained assets were not confirmed unchanged")
-    return scope
-
-
-def context_reuse(directory, blockers):
-    reuse = selector_document(directory, "context").get("reuse")
-    required = ("result_ref", "publication_ref", "source_ref", "later_decision_ref", "denial_ref")
-    if not isinstance(reuse, dict) or any(not reuse.get(field) for field in required):
-        blockers.append("later Context reuse needs independent result, publication, source, "
-                        "later-decision and denial readbacks")
-        return {}
-    if len({reuse[field] for field in required}) != len(required):
-        blockers.append("later Context reuse cites the same readback more than once")
-    return {field: reference(reuse[field]) for field in required}
-
-
-def two_real_users(directory, blockers):
-    summary = selector_document(directory, "recovery")
-    users = [user for user in (summary.get("users") or []) if user]
-    denied = summary.get("denied_provider_calls")
-    if len(set(users)) != 2:
-        blockers.append("two real authorized users are required for recovery qualification")
-    if not isinstance(denied, int) or denied <= 0:
-        blockers.append("denied launches before provider federation were not observed")
-    cleanup = summary.get("cleanup")
-    if cleanup != {"status": "confirmed", "owned_absent": True, "retained_unchanged": True}:
-        blockers.append("recovery cleanup of owned POC routes was not independently confirmed")
-    return {"users": len(set(users)), "user_refs": sorted({reference(user) for user in set(users)}),
-            "denied_provider_calls": denied, "cleanup": cleanup}
-
-
-def build(arguments):
-    pairs, epic = accepted_contract()
-    blockers = []
-    release, deployed_at = release_record(arguments.release, blockers)
-    summaries = {}
-    for name in SELECTORS:
-        record = selector_summary(arguments.evidence, name, release, deployed_at, blockers)
-        if record is not None:
-            summaries[name] = record
-    run_ids = {record["qualification_run_id"] for record in summaries.values()
-               if record.get("qualification_run_id")}
-    if len(run_ids) > 1:
-        blockers.append("selectors used different qualification run IDs")
-    missing, reported, cleanup = covered_cases(arguments.evidence, pairs, epic, blockers)
-    document = {
-        "schema": SCHEMA,
-        "evidence": EVIDENCE_NAME,
-        "story": "DA19",
-        "epic": "8865",
-        "requirements_revision": REVISION,
-        "architecture_revision": "R2",
-        "revisions": {
-            "source": release.get("source_sha") or os.environ.get("SOURCE_SHA"),
-            "definition": os.environ.get("DEFINITION_SHA"),
-            "runtime": {"deployment_id": release.get("deployment_id"),
-                        "deployed_at": release.get("deployed_at"),
-                        "artifacts": release.get("artifacts")},
-        },
-        "run": {
-            "run_id": os.environ.get("GITHUB_RUN_ID"),
-            "run_attempt": os.environ.get("GITHUB_RUN_ATTEMPT"),
-            "workflow": os.environ.get("GITHUB_WORKFLOW"),
-            "workflow_ref": os.environ.get("GITHUB_WORKFLOW_REF"),
-            "repository": os.environ.get("GITHUB_REPOSITORY"),
-            "job": REQUIRED_JOB,
-            "environment": os.environ.get("TARGET_ENVIRONMENT"),
-            "qualification_run_id": sorted(run_ids)[0] if len(run_ids) == 1 else None,
-        },
-        "release_owner": os.environ.get("RELEASE_OWNER") or "DA19",
-        "grouped_releases": 1,
-        "criteria": {
-            "epic": epic,
-            "cases": [list(pair) for pair in pairs],
-            "case_count": len(pairs),
-            "case_evidence": {"/".join(pair): reported[pair] for pair in pairs if pair in reported},
-            "missing_cases": missing,
-        },
-        "live_checks": live_checks(arguments.evidence, release, blockers),
-        "scope": selected_scope(arguments.evidence, blockers),
-        "context_reuse": context_reuse(arguments.evidence, blockers),
-        "recovery": two_real_users(arguments.evidence, blockers),
-        "native_results": native_results(arguments.evidence, blockers),
-        "cleanup": cleanup,
-        "selectors": summaries,
-    }
-    document["blockers"] = blockers
-    document["qualified"] = not blockers
-    return document
+    if report["unresolved"]:
+        sys.stderr.write(
+            "qualification incomplete: %d unresolved entries; the private report retains the detail\n"
+            % len(report["unresolved"])
+        )
+        return 1
+    print("qualification complete: every required record is independently verified")
+    return 0
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="Emit the DA19 delivery-evidence/v2 record")
-    parser.add_argument("--release", required=True, help="published release identity JSON")
-    parser.add_argument("--evidence", required=True,
-                        help="directory of run-bound private selector summaries")
-    parser.add_argument("--output", required=True, help="qualification.json to write")
-    parser.add_argument("--report-only", action="store_true",
-                        help="write the record and keep blockers open without failing")
-    arguments = parser.parse_args(argv)
-    document = build(arguments)
-    output = Path(arguments.output)
-    output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_text(json.dumps(document, indent=2, sort_keys=True) + "\n")
-    for blocker in document["blockers"]:
-        print(f"blocker: {blocker}", file=sys.stderr)
-    print(f"{EVIDENCE_NAME} {SCHEMA} qualified={document['qualified']} "
-          f"cases={document['criteria']['case_count']} blockers={len(document['blockers'])}")
-    return 0 if document["qualified"] or arguments.report_only else 1
+    """Select a service without changing either service's evidence contract."""
+    arguments = list(sys.argv[1:] if argv is None else argv)
+    selector = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
+    selector.add_argument("--service", choices=("security", "devops"))
+    selection, remaining = selector.parse_known_args(arguments)
+    service = selection.service or os.environ.get("L5_SERVICE")
+    if not service:
+        # DevOps callers already require --release; Security has no such flag.
+        service = "devops" if any(arg == "--release" or arg.startswith("--release=")
+                                  for arg in remaining) else "security"
+    if service == "security":
+        return security_main(remaining)
+    if service == "devops":
+        specification = importlib.util.spec_from_file_location(
+            "l5_devops_qualification", Path(__file__).with_name("qualification_devops.py"))
+        module = importlib.util.module_from_spec(specification)
+        specification.loader.exec_module(module)
+        return module.main(remaining)
+    selector.error("L5_SERVICE must be security or devops")
 
 
 if __name__ == "__main__":

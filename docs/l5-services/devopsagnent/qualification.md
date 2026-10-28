@@ -231,6 +231,7 @@ verifier reads:
 
 ```bash
 python3 modules/L5-services/scripts/qualification-rollup.py \
+  --service devops \
   --release "$PRIVATE_RELEASE_IDENTITY" --evidence "$PRIVATE_DEVOPS_EVIDENCE_DIR" \
   --output qualification.json
 ```

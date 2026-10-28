@@ -918,11 +918,30 @@ async def test_refused_ancestry_drains_sibling_reads():
     ],
 )
 async def test_settled_release_retries_with_identical_pins(  # noqa: F811
-    session, monkeypatch, governed_work_ownership, invalid, recovery_mode, terminal_outcome, initial_state="running"
+    session, monkeypatch, governed_work_ownership, invalid, recovery_mode, terminal_outcome, initial_state="running", generic_role_change=None
 ):
     from src.orchestration.developer_recovery import recover_developer, recovery_id
     from src.orchestration.results import observe_results
     from src.orchestration.run_reports import OrchestrationRunReport, record_terminal
+
+    async def configure_generic(flow, node, plan, manifest, provider):
+        from src.orchestration.delivery_contract import DeliveryContract
+
+        entry = manifest.entries[0]
+        delivery = DeliveryContract(
+            schema_version=2,
+            connection_id=entry.connection_id,
+            resource_kind=entry.resource_kind,
+            resource_id=entry.resource_id,
+            baseline_revision=entry.artifact_revision,
+            definition_revision=entry.workflow.definition_revision,
+            required_checks=["runtime"],
+            cleanup_required=True,
+            job_mutation_role_arn="arn:aws:iam::123456789012:role/original-publisher" if generic_role_change in {"replace", "remove"} else None,
+        )
+        document = copy.deepcopy(plan.plan_document)
+        document["nodes"][-1]["operational_release_binding"]["delivery_contract"] = delivery.model_dump(mode="json")
+        plan.plan_document = document
 
     fixture = await _dispatched_release(
         session,
@@ -931,6 +950,7 @@ async def test_settled_release_retries_with_identical_pins(  # noqa: F811
         repair_authority="repository"
         if invalid == "workflow_drift_repository_repair"
         else bool(invalid and invalid.startswith("workflow_drift_") and invalid != "workflow_drift_no_repair"),
+        **({"prepare_release": configure_generic} if generic_role_change is not None else {}),
     )
     node = fixture.node
     node.state = initial_state
@@ -1090,6 +1110,17 @@ async def test_settled_release_retries_with_identical_pins(  # noqa: F811
         await session.flush()
         document = copy.deepcopy(fixture.plan.plan_document)
         document["nodes"][-1]["title"] = "Retitled operations story"
+        if generic_role_change is not None:
+            delivery = document["nodes"][-1]["operational_release_binding"]["delivery_contract"]
+            delivery["job_mutation_role_arn"] = "arn:aws:iam::123456789012:role/reviewed-publisher"
+            if generic_role_change == "target":
+                delivery["resource_id"] = "other-cluster/other-service"
+            elif generic_role_change == "checks":
+                delivery["required_checks"] = ["different-check"]
+            elif generic_role_change == "cleanup":
+                delivery["cleanup_required"] = False
+            elif generic_role_change == "remove":
+                del delivery["job_mutation_role_arn"]
         session.add(
             OrchestrationAcceptedPlan(
                 org_id=node.org_id,
@@ -1143,6 +1174,11 @@ async def test_settled_release_retries_with_identical_pins(  # noqa: F811
             fixture.provider.contains.side_effect = contains
     await session.commit()
     retried = await run_dispatch_pass(session, _config())
+    if generic_role_change not in {None, "add"}:
+        assert retried.dispatched == 0 and retried.pending == [], retried.per_org
+        assert node.attempts == 1 and node.state == "ready"
+        assert released.detail == first["orchestration"]["release_binding"]
+        return
     if invalid and invalid not in {"preserved_plan", "workflow_drift_repair", "workflow_drift_repository_repair"}:
         assert retried.dispatched == 0 and retried.pending == [], retried.per_org
         assert node.state == ("halted" if invalid == "later_halt" else "ready") and node.attempts == 1
@@ -1155,6 +1191,10 @@ async def test_settled_release_retries_with_identical_pins(  # noqa: F811
     expected_release = copy.deepcopy(first["orchestration"]["release_binding"])
     if invalid == "preserved_plan":
         expected_release.update(accepted_plan_version=2, accepted_plan_hash="hash-v2")
+        if generic_role_change == "add":
+            current_contract = await accepted_node_contract(session, node)
+            expected_release["delivery_contract_digest"] = current_contract.node.operational_release_binding.delivery_contract.digest
+            assert expected_release["delivery_contract_digest"] != first["orchestration"]["release_binding"]["delivery_contract_digest"]
     assert second["orchestration"]["release_binding"] == expected_release
     assert second["message_id"] != first["message_id"]
     assert second["handoff_expect"]["execution_id"] != first["handoff_expect"]["execution_id"]
@@ -1169,7 +1209,6 @@ async def test_settled_release_retries_with_identical_pins(  # noqa: F811
         with pytest.raises(CycleBlockedError, match="deployment_workflow_revision_mismatch"):
             await reader.definition(binding, fixture.manifest.entries[0].workflow, SOURCE)
         assert any(call.kwargs.get("for_dispatch") is False for call in fixture.provider.definition.await_args_list)
-    from src.orchestration.accepted_node import accepted_node_contract
     from src.orchestration.operations_release_resolution import operational_execution_pins
 
     current = await session.get(OrchestrationExecution, second["handoff_expect"]["execution_id"])
@@ -1178,6 +1217,13 @@ async def test_settled_release_retries_with_identical_pins(  # noqa: F811
             session, node=node, execution=current, contract=await accepted_node_contract(session, node), run_id=second["message_id"]
         )
         == second["orchestration"]["deployment_revisions"]
+    )
+
+
+@pytest.mark.parametrize("change", ["add", "replace", "remove", "target", "checks", "cleanup"])
+async def test_settled_generic_release_role_amendment(session, monkeypatch, governed_work_ownership, change):  # noqa: F811
+    await test_settled_release_retries_with_identical_pins(
+        session, monkeypatch, governed_work_ownership, "preserved_plan", "automatic", "failed", generic_role_change=change
     )
 
 

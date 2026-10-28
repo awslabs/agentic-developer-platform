@@ -118,19 +118,17 @@ class TransformContractTests(unittest.TestCase):
         app.include_router(create_router(lambda: backend))
         client = TestClient(app)
         root = "/v1/products/example-product/projects/example-project/services"
-        for service_id in ("security", "devops", "finops"):
+        for service_id in ("security", "devops", "finops", "transform"):
             response = client.get(f"{root}/{service_id}/configuration/options")
             self.assertEqual(response.status_code, 200)
             self.assertTrue(contract_accepts("Options", response.json()))
             self.assertEqual(response.json()["service_id"], service_id)
-        unavailable = client.get(f"{root}/transform/configuration/options")
-        self.assertEqual(unavailable.status_code, 503)
-        self.assertEqual(unavailable.json()["detail"]["code"], "capability_unavailable")
         self.assertEqual(client.get(f"{root}/unknown/configuration/options").status_code, 404)
         self.assertEqual([invocation.args for invocation in backend.options.await_args_list], [
             ("example-product", "example-project", "security"),
             ("example-product", "example-project", "devops"),
-            ("example-product", "example-project", "finops")])
+            ("example-product", "example-project", "finops"),
+            ("example-product", "example-project", "transform")])
 
     def test_cross_service_and_extra_fields_are_rejected(self):
         invalid_runs = [
@@ -180,7 +178,7 @@ class TransformContractTests(unittest.TestCase):
                 self.assertFalse(contract_accepts(name, value))
 
     def test_executor_boundary(self):
-        backend = Mock()
+        backend = Mock(options=AsyncMock())
         app = FastAPI()
         app.include_router(create_router(lambda: backend))
         client = TestClient(app)
@@ -196,7 +194,6 @@ class TransformContractTests(unittest.TestCase):
             ("post", "/runs", {**RUN, "test_command": "sh -c 'cat /host/secret'"}),
             ("post", "/runs", {**RUN, "write_paths": ["../host"]}),
             ("post", "/runs", RUN),
-            ("get", "/configuration/options", None),
             ("get", "/results/result-example", None),
         )
         for method, suffix, body in requests:
@@ -205,7 +202,7 @@ class TransformContractTests(unittest.TestCase):
                 self.assertEqual(result.status_code, 503)
                 self.assertEqual(result.json()["detail"]["code"], "capability_unavailable")
         backend.assert_not_called()
-        for method in ("submit", "options", "result_store"):
+        for method in ("submit", "result_store"):
             getattr(backend, method).assert_not_called()
 
     def test_worker_blocks_transform_before_attempt_or_source_access(self):

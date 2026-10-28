@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
@@ -38,6 +38,17 @@ function renderApp() {
 }
 
 describe('production Product routes', () => {
+  beforeAll(async () => {
+    // Load the real route chunks before the interaction assertions. Vite's cold
+    // transforms can exceed findByRole's timeout under concurrent CI workers.
+    // App still exercises its production lazy routes and feature gates.
+    await Promise.all([
+      import('@/pages/products/ProductsList'),
+      import('@/pages/products/ProductCreate'),
+      import('@/pages/products/ProductOverview'),
+    ]);
+  });
+
   beforeEach(() => {
     vi.resetAllMocks();
     sessionStorage.clear();

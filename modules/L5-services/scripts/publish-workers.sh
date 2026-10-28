@@ -35,5 +35,6 @@ archive_version="$(publish_object "$archive" "$prefix/workers.zip")"
 jq -n --arg source_sha "$reviewed_sha" --arg wheel_sha256 "$wheel_hash" --arg archive_sha256 "$archive_hash" \
     --arg wheel_version "$wheel_version" --arg archive_version "$archive_version" \
     '{source_sha:$source_sha,wheel_sha256:$wheel_sha256,archive_sha256:$archive_sha256,wheel_version:$wheel_version,archive_version:$archive_version}' > "$stage/manifest.json"
-publish_object "$stage/manifest.json" "$prefix/manifest.json" >/dev/null
+manifest_version="$(publish_object "$stage/manifest.json" "$prefix/manifest.json")"
+printf 'release %s wheel=%s archive=%s manifest=%s\n' "$prefix" "$wheel_version" "$archive_version" "$manifest_version"
 echo 'Pinned Security wheel and worker archive published together; Lambda rollout remains a separate explicit action.'

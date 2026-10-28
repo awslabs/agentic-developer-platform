@@ -7,6 +7,29 @@ SOURCE_TYPE = {"threat_model": "document", "code_review": "repository_commit"}
 MONITORING_DEFAULTS = {"poll_interval_seconds": 600, "poll_grace_seconds": 300}
 
 
+def transform_capability_readiness(settings: dict, *, qualified_executor_ref: dict | None = None) -> list[dict]:
+    """Report selected capabilities; a saved reference alone is not qualification."""
+    transform = settings.get("transform") or {}
+    gaps = []
+    if not transform.get("test_policy_ref"):
+        gaps.append({"code": "test_policy_ref_missing", "field": "transform.test_policy_ref",
+                     "owner": "product", "affected_step": "test"})
+    if not transform.get("executor_binding_ref"):
+        gaps.append({"code": "executor_binding_ref_missing", "field": "transform.executor_binding_ref",
+                     "owner": "executor", "affected_step": "execute"})
+    elif qualified_executor_ref is None:
+        gaps.append({"code": "executor_unqualified", "field": "transform.executor_binding_ref",
+                     "owner": "executor", "affected_step": "execute"})
+    elif qualified_executor_ref != transform["executor_binding_ref"]:
+        gaps.append({"code": "executor_qualification_stale", "field": "transform.executor_binding_ref",
+                     "owner": "executor", "affected_step": "execute"})
+    status = ("missing_input" if any(gap["code"].endswith("_missing") for gap in gaps)
+              else "stale" if any(gap["code"] == "executor_qualification_stale" for gap in gaps)
+              else "unqualified" if gaps else "ready")
+    return [{"capability": capability, "status": status, "gaps": gaps}
+            for capability in settings.get("capabilities") or []]
+
+
 def effective_monitoring(settings: dict) -> dict:
     supplied = settings.get("monitoring") or {}
     if not isinstance(supplied, dict) or set(supplied) - {
@@ -57,6 +80,10 @@ def assess_readiness(
     if service_id == "well_architected":
         return ("needs_input" if settings.get("enabled") else "disabled",
                 ["catalog_mapping_unresolved", "provider_unqualified"], policy)
+    if service_id == "transform":
+        gaps = list(dict.fromkeys(gap["code"] for item in transform_capability_readiness(settings)
+                                  for gap in item["gaps"]))
+        return ("needs_input" if settings.get("enabled") else "disabled", gaps, policy)
     if service_id != "security":
         raise ValueError("unsupported L5 service")
 
