@@ -26,6 +26,10 @@ Follow the repository's [deployment guide](../../../../docs/adp-platform-deploym
 and confirm the target account before applying. Keep account-specific values,
 plans, backups, and deployment receipts outside public source control.
 
+For package maintenance on an existing host, follow the
+[GitLab upgrade procedure](upgrades.md), including required version stops and
+preservation of the ADP sign-in handlers.
+
 1. Inventory the existing GitLab module's state, live instance, volumes, and
    backups. A restore must start on the backup's exact GitLab version. Keep the
    portal route disabled until restoration and authentication are verified.

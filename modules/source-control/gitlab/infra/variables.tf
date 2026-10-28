@@ -20,8 +20,8 @@ variable "portal_sso_enabled" {
 
 variable "gitlab_package_version" {
   type        = string
-  default     = "19.1.*"
-  description = "GitLab CE package version. A restore must use the backup's exact version."
+  default     = "19.5.1-ce.0"
+  description = "GitLab CE package version for new installations. Upgrade existing hosts through GitLab's required stops; a restore must use the backup's exact version."
   validation {
     condition     = can(regex("^[0-9][0-9A-Za-z.*+-]*$", var.gitlab_package_version))
     error_message = "Use a package version, without shell metacharacters."
