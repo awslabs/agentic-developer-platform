@@ -10,6 +10,11 @@ ROOT = Path(__file__).resolve().parents[4]
 L5_TESTS = ROOT / "modules/L5-services/tests"
 GATEWAY_TESTS = ROOT / "modules/gateway/tests"
 
+# The selected release files now include the full shared migration matrix, so a
+# complete offline pass runs past five minutes on CI runners. Bound the nested
+# run well above an observed pass instead of failing the release check on time.
+OFFLINE_TIMEOUT_SECONDS = 1500
+
 
 def run_offline(selectors):
     environment = {**os.environ, "AWS_CONFIG_FILE": "/dev/null",
@@ -19,7 +24,8 @@ def run_offline(selectors):
                                                    str(ROOT / "modules/gateway/src")))}
     result = subprocess.run([sys.executable, "-m", "pytest", "-q", "-n", "2",
                              "--dist", "loadfile", *map(str, selectors)],
-                            cwd=ROOT, env=environment, capture_output=True, text=True, timeout=300)
+                            cwd=ROOT, env=environment, capture_output=True, text=True,
+                            timeout=OFFLINE_TIMEOUT_SECONDS)
     assert result.returncode == 0, result.stdout + result.stderr
     assert "passed" in result.stdout
     print(result.stdout.splitlines()[-1])
