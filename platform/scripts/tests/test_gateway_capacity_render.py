@@ -17,6 +17,19 @@ BASE = ROOT / "modules/gateway/k8s/deployment.yaml"
 
 
 class GatewayCapacityRenderTests(unittest.TestCase):
+    def test_local_render_ignores_malformed_ambient_kubeconfig(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config = Path(directory) / "config"
+            invalid = "clusters: [not-valid-yaml\n"
+            config.write_text(invalid)
+            with patch.dict(os.environ, {"KUBECONFIG": str(config)}):
+                for profile, budget in (("default", (None,) * 4), ("llm-proxy", (402, 3, 80, 1))):
+                    with self.subTest(profile=profile):
+                        bundle = renderer.checked_bundle(BASE, profile, budget)
+                        self.assertEqual(set(bundle), {"deployment", "hpa", "pdb"})
+                        self.assertEqual(bundle["deployment"]["spec"]["replicas"], 2)
+            self.assertEqual(config.read_text(), invalid)
+
     def test_profiles_render_without_cluster_configuration_or_discovery_cache(self):
         with tempfile.TemporaryDirectory() as directory, patch.dict(
             os.environ, {"KUBECONFIG": os.devnull, "HOME": directory}

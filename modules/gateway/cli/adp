@@ -778,7 +778,10 @@ cmd_codex_launch() {
     export ADP_GATEWAY_DUMMY="${capability}"
 
     local pinned=()
-    if [ -n "${ADP_DEPLOYMENT_ID:-}" ] && [ "${ADP_DEPLOYMENT_SOURCE:-}" != "legacy" ]; then
+    # Tenant selection uses its own proxy port even on a first installation,
+    # whose deployment source is still legacy. Offline setup may have saved
+    # 9191 before a tenant was selected; this launch must use the verified port.
+    if { [ -n "${ADP_DEPLOYMENT_ID:-}" ] && [ "${ADP_DEPLOYMENT_SOURCE:-}" != "legacy" ]; } || [ -n "${ADP_TENANT_ID:-}" ]; then
         pinned=(-c "model_provider=\"${CODEX_PROVIDER}\""
             -c "model_providers.${CODEX_PROVIDER}.base_url=\"http://127.0.0.1:${ADP_ACTIVE_PROXY_PORT}/openai/v1\""
             -c "model_providers.${CODEX_PROVIDER}.name=\"${CODEX_PROVIDER}\""
@@ -1241,9 +1244,12 @@ cmd_codex_setup() {
     echo "  adp codex"
     echo ""
     echo "That starts the local auth proxy if it is not already up, then hands you"
-    echo "into Codex. To make the bare 'codex' command work too, run:"
-    echo ""
-    echo "  adp daemon install"
+    echo "into Codex."
+    if [ "$(uname -s)" = "Darwin" ]; then
+        echo "To make the bare 'codex' command work too on macOS, run:"
+        echo ""
+        echo "  adp daemon install"
+    fi
     echo ""
 }
 

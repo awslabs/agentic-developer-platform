@@ -112,9 +112,27 @@ export function ScriptDownloadList({ files }: { files?: string[] }) {
     {
       scriptName: 'install.sh',
       description:
-        'Installer for the adp CLI. Places adp and the two scripts above side by side in ~/.adp/bin and remembers this gateway URL. Run: sh install.sh --gateway-url <this gateway>.',
+        'Installer for the complete adp CLI package and its helper dependencies in ~/.adp/bin. Remembers this gateway URL. Run: sh install.sh --gateway-url <this gateway>.',
       platform: 'unix',
       downloadUrl: '/api/cli/install.sh',
+    },
+    {
+      scriptName: 'adp_deployments.py',
+      description: 'Deployment and proxy ownership helper. Save next to bg-cognito-auth.sh.',
+      platform: 'unix',
+      downloadUrl: '/api/cli/adp_deployments.py',
+    },
+    {
+      scriptName: 'adp_native_test.py',
+      description: 'Transport support imported by the Codex auth proxy. Save next to bg-gateway-proxy.py.',
+      platform: 'unix',
+      downloadUrl: '/api/cli/adp_native_test.py',
+    },
+    {
+      scriptName: 'adp_common.py',
+      description: 'Shared Python support required by the proxy transport. Save next to adp_native_test.py.',
+      platform: 'unix',
+      downloadUrl: '/api/cli/adp_common.py',
     },
   ];
 

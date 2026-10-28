@@ -12,7 +12,7 @@ def test_admin_and_source_branches_have_one_merged_head():
     config = Config(str(GATEWAY_ROOT / "alembic.ini"))
     config.set_main_option("script_location", str(GATEWAY_ROOT / "alembic"))
     scripts = ScriptDirectory.from_config(config)
-    assert scripts.get_heads() == ["155_l5_publication_retry"]
+    assert scripts.get_heads() == ["156_join_integration_rc"]
     assert set(scripts.get_revision("139_merge_admin_sources").down_revision) == {
         "137_platform_admin_grants",
         "138_product_source_snapshots",

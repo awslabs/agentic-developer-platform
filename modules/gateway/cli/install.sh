@@ -28,7 +28,7 @@
 #   ./install.sh --prefix /path/to/bin                  # custom install dir
 #   ./install.sh --uninstall
 #
-# Requirements: curl, jq, python3. Deliberately NOT the aws CLI — ordinary gateway users
+# Requirements: curl, jq, Python 3.11+ available as python3. Deliberately NOT the aws CLI — ordinary gateway users
 # hold no AWS credentials, and the point of the gateway-routed refresh (#4846) is
 # that they need none. The previous version of this script installed the
 # deprecated bg-auth.sh and hard-required `aws`.
@@ -131,6 +131,16 @@ check_dependencies() {
     if [ -n "${missing}" ]; then
         log_error "Missing required dependencies: ${missing}"
         log_info "Install them with your package manager (e.g. 'brew install ${missing}' or 'sudo apt install ${missing}')."
+        exit 1
+    fi
+}
+
+# The CLI uses Python 3.11's standard library (including tomllib). Check the
+# interpreter before staging files, persisting a gateway, or editing shell rc.
+check_python_version() {
+    if ! python_version=$(python3 -I -c 'import sys; print(".".join(map(str, sys.version_info[:3]))); sys.exit(sys.version_info < (3, 11))' 2>/dev/null); then
+        log_error "Python 3.11 or newer is required; python3 on PATH reports ${python_version:-unavailable}. Nothing was installed."
+        log_info "Install Python 3.11 or newer and make it available as python3, then rerun the installer."
         exit 1
     fi
 }
@@ -455,7 +465,7 @@ print_next_steps() {
     "${INSTALL_DIR}/adp" login    # works immediately, before reloading PATH
     adp status         # confirm you are signed in
     adp codex setup    # or: adp claude setup
-    codex              # or: claude
+    adp codex          # or: adp claude
 
   First-time platform administrator (before GitHub is configured):
     "${INSTALL_DIR}/adp" admin setup
@@ -474,6 +484,7 @@ main() {
         exit 0
     fi
 
+    check_python_version
     do_install
     ensure_on_path
     print_next_steps

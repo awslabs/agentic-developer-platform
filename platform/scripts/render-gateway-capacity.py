@@ -6,6 +6,7 @@ from decimal import Decimal, InvalidOperation
 import hashlib
 import json
 import math
+import os
 import re
 from pathlib import Path
 import subprocess
@@ -37,7 +38,10 @@ def default_memory_headroom(resources):
 
 
 def render(arguments):
-    result = subprocess.run(["kubectl", *arguments], capture_output=True, text=True, check=False)
+    # kubectl loads its ambient kubeconfig even for --local patches. Rendering
+    # must also work before cluster access exists or when that config is invalid.
+    result = subprocess.run(["kubectl", "--kubeconfig", os.devnull, *arguments],
+                            capture_output=True, text=True, check=False)
     if result.returncode:
         raise ValueError("Cannot render gateway manifests locally; no cluster mutation attempted")
     return json.loads(result.stdout)
