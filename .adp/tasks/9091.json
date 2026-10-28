@@ -1,0 +1,666 @@
+{
+  "version": 2,
+  "issue": 9091,
+  "updated_at": "2026-10-28T09:36:51.918Z",
+  "node_address": "l5-transform-9077/epic-9077/w01-contracts-setup/tf02-build",
+  "flow_id": "ad77ae4d-1a03-4466-a500-cc2a82ee77f5",
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Keep repository and test choices across configuration versions",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c2",
+        "AC-01-t1"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "P2",
+      "title": "Deny unauthorized access before revealing or changing resources",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-c-wire",
+        "AC-02-t1",
+        "AC-02-t2"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "P3",
+      "title": "Recover setup safely and clean up only owned resources",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-c2",
+        "AC-03-t1",
+        "AC-03-t2"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "P4",
+      "title": "Show only the readiness gaps that matter for each capability",
+      "status": "done",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "P5",
+      "title": "Prove each scenario through real entry points and independent checks",
+      "status": "done",
+      "taskIds": [
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "SCN-03-c1",
+        "SCN-03-t1",
+        "SCN-04-c1",
+        "SCN-04-t1"
+      ],
+      "completed": 8,
+      "total": 8
+    },
+    {
+      "id": "REPAIR",
+      "title": "Preserve both services when updating the PR to the current base",
+      "status": "done",
+      "taskIds": [
+        "REPAIR-c1",
+        "REPAIR-c2",
+        "REPAIR-t1"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "CI-REPAIR",
+      "title": "Clear the required gateway lint failure and verify affected behavior",
+      "status": "done",
+      "taskIds": [
+        "CI-REPAIR-c1",
+        "CI-REPAIR-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Save scoped Transform selections as immutable revisions without launching work",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation retained; this repair does not change configuration-save behavior.",
+      "planStep": {
+        "id": "P1",
+        "title": "Keep repository and test choices across configuration versions"
+      },
+      "commits": [
+        "775bdef"
+      ],
+      "started_at": "2026-10-28T05:08:29.997Z",
+      "finished_at": "2026-10-28T05:13:18.305Z",
+      "run_id": "orch:79bfe6ff-2db9-5ae5-b0a0-d9d3af4becac",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation retained; this repair does not change configuration-save behavior."
+    },
+    {
+      "id": "AC-01-c2",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Refresh Product suggestions while preserving explicit overrides and ETags",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation status and evidence retained.",
+      "planStep": {
+        "id": "P1",
+        "title": "Keep repository and test choices across configuration versions"
+      },
+      "started_at": "2026-10-28T05:13:18.305Z",
+      "finished_at": "2026-10-28T05:13:18.305Z",
+      "run_id": "orch:79bfe6ff-2db9-5ae5-b0a0-d9d3af4becac",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation status and evidence retained."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Exercise versioned configuration API and independent SQL readback with pinned Product fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c2"
+      ],
+      "files": [],
+      "note": "Prior evidence retained; Transform roundtrip and mounted gateway configuration tests passed in this repair batch.",
+      "planStep": {
+        "id": "P1",
+        "title": "Keep repository and test choices across configuration versions"
+      },
+      "started_at": "2026-10-28T05:13:18.305Z",
+      "finished_at": "2026-10-28T05:13:18.305Z",
+      "run_id": "orch:79bfe6ff-2db9-5ae5-b0a0-d9d3af4becac",
+      "attempt": 1,
+      "checkpoint_note": "Prior evidence retained; Transform roundtrip and mounted gateway configuration tests passed in this repair batch."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Reject foreign tenant, project, repository and selected-role access before disclosure",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation retained; no authorization changes were made by this repair.",
+      "planStep": {
+        "id": "P2",
+        "title": "Deny unauthorized access before revealing or changing resources"
+      },
+      "commits": [
+        "ae2d97e"
+      ],
+      "started_at": "2026-10-28T05:13:18.305Z",
+      "finished_at": "2026-10-28T05:21:49.953Z",
+      "run_id": "orch:79bfe6ff-2db9-5ae5-b0a0-d9d3af4becac",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation retained; no authorization changes were made by this repair."
+    },
+    {
+      "id": "AC-02-c-wire",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Apply scope checks through existing gateway, source and broker entry points",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation and evidence retained; no reviewer changes to source or credential authority.",
+      "planStep": {
+        "id": "P2",
+        "title": "Deny unauthorized access before revealing or changing resources"
+      },
+      "started_at": "2026-10-28T05:21:49.953Z",
+      "finished_at": "2026-10-28T05:21:49.953Z",
+      "run_id": "orch:79bfe6ff-2db9-5ae5-b0a0-d9d3af4becac",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation and evidence retained; no reviewer changes to source or credential authority."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run authenticated negative API tests for tenant, project, repository and role mismatches",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "Prior evidence retained; focused L5 scope-denial and mounted gateway foreign-source and selected-role tests passed.",
+      "planStep": {
+        "id": "P2",
+        "title": "Deny unauthorized access before revealing or changing resources"
+      },
+      "started_at": "2026-10-28T05:21:49.953Z",
+      "finished_at": "2026-10-28T05:21:49.953Z",
+      "run_id": "orch:79bfe6ff-2db9-5ae5-b0a0-d9d3af4becac",
+      "attempt": 1,
+      "checkpoint_note": "Prior evidence retained; focused L5 scope-denial and mounted gateway foreign-source and selected-role tests passed."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run revocation-and-replay denial tests at existing entry points",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "Prior evidence retained; mounted gateway configuration tests, including revoked-source denials, passed.",
+      "planStep": {
+        "id": "P2",
+        "title": "Deny unauthorized access before revealing or changing resources"
+      },
+      "started_at": "2026-10-28T05:21:49.953Z",
+      "finished_at": "2026-10-28T05:21:49.953Z",
+      "run_id": "orch:79bfe6ff-2db9-5ae5-b0a0-d9d3af4becac",
+      "attempt": 1,
+      "checkpoint_note": "Prior evidence retained; mounted gateway configuration tests, including revoked-source denials, passed."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Reconcile saved setup intent before retrying a provider create",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation retained; provider-create qualification remains unchanged.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover setup safely and clean up only owned resources"
+      },
+      "commits": [
+        "3a810a4"
+      ],
+      "started_at": "2026-10-28T05:21:49.953Z",
+      "finished_at": "2026-10-28T05:26:04.600Z",
+      "run_id": "orch:79bfe6ff-2db9-5ae5-b0a0-d9d3af4becac",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation retained; provider-create qualification remains unchanged."
+    },
+    {
+      "id": "AC-03-c2",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Retain ownership receipts and delete only receipt-proven owned resources",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior cleanup implementation retained. New migration joins preserve both histories without rewriting existing migration parents.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover setup safely and clean up only owned resources"
+      },
+      "commits": [
+        "cfbfffe"
+      ],
+      "started_at": "2026-10-28T05:26:04.600Z",
+      "finished_at": "2026-10-28T05:34:19.772Z",
+      "run_id": "orch:79bfe6ff-2db9-5ae5-b0a0-d9d3af4becac",
+      "attempt": 1,
+      "checkpoint_note": "Prior cleanup implementation retained. New migration joins preserve both histories without rewriting existing migration parents."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Exercise create, adopt and lost-acknowledgement reconciliation with pinned provider fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Prior evidence retained; lost-create-acknowledgement reconciliation passed in the Transform suite.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover setup safely and clean up only owned resources"
+      },
+      "started_at": "2026-10-28T05:26:04.600Z",
+      "finished_at": "2026-10-28T05:26:04.600Z",
+      "run_id": "orch:79bfe6ff-2db9-5ae5-b0a0-d9d3af4becac",
+      "attempt": 1,
+      "checkpoint_note": "Prior evidence retained; lost-create-acknowledgement reconciliation passed in the Transform suite."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Exercise owned cleanup and independently inspect retained receipts and resources",
+      "status": "done",
+      "covers": [
+        "AC-03-c2"
+      ],
+      "files": [],
+      "note": "Fixture-backed cleanup passed. Expanded PostgreSQL upgrade tests preserve cleanup and publication retry receipts from either migration history. No live verification performed.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover setup safely and clean up only owned resources"
+      },
+      "started_at": "2026-10-28T05:34:19.772Z",
+      "finished_at": "2026-10-28T05:34:19.772Z",
+      "run_id": "orch:79bfe6ff-2db9-5ae5-b0a0-d9d3af4becac",
+      "attempt": 1,
+      "checkpoint_note": "Fixture-backed cleanup passed. Expanded PostgreSQL upgrade tests preserve cleanup and publication retry receipts from either migration history. No live verification performed."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Report capability-specific test-policy and executor-qualification gaps",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation retained; readiness logic is unchanged by this repair.",
+      "planStep": {
+        "id": "P4",
+        "title": "Show only the readiness gaps that matter for each capability"
+      },
+      "commits": [
+        "bde09f5"
+      ],
+      "started_at": "2026-10-28T05:34:19.772Z",
+      "finished_at": "2026-10-28T05:40:50.436Z",
+      "run_id": "orch:79bfe6ff-2db9-5ae5-b0a0-d9d3af4becac",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation retained; readiness logic is unchanged by this repair."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Check options and readiness API gap codes using pinned missing-policy and stale-executor fixtures",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [],
+      "note": "Prior evidence retained; Transform readiness-gap tests passed.",
+      "planStep": {
+        "id": "P4",
+        "title": "Show only the readiness gaps that matter for each capability"
+      },
+      "started_at": "2026-10-28T05:40:50.436Z",
+      "finished_at": "2026-10-28T05:40:50.436Z",
+      "run_id": "orch:79bfe6ff-2db9-5ae5-b0a0-d9d3af4becac",
+      "attempt": 1,
+      "checkpoint_note": "Prior evidence retained; Transform readiness-gap tests passed."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Wire Product-specific configuration roundtrip into the installed API path",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation status and evidence retained.",
+      "planStep": {
+        "id": "P5",
+        "title": "Prove each scenario through real entry points and independent checks"
+      },
+      "started_at": "2026-10-28T05:40:50.436Z",
+      "finished_at": "2026-10-28T05:45:07.100Z",
+      "run_id": "orch:79bfe6ff-2db9-5ae5-b0a0-d9d3af4becac",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation status and evidence retained."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run test_configuration_roundtrip with isolated Product fixtures and API/SQL assertions",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [],
+      "note": "Prior scenario evidence retained; the L5 roundtrip and mounted gateway configuration suites passed.",
+      "planStep": {
+        "id": "P5",
+        "title": "Prove each scenario through real entry points and independent checks"
+      },
+      "commits": [
+        "23202fc"
+      ],
+      "started_at": "2026-10-28T05:45:07.100Z",
+      "finished_at": "2026-10-28T05:45:07.100Z",
+      "run_id": "orch:79bfe6ff-2db9-5ae5-b0a0-d9d3af4becac",
+      "attempt": 1,
+      "checkpoint_note": "Prior scenario evidence retained; the L5 roundtrip and mounted gateway configuration suites passed."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Wire scope denial through actual configuration and binding routes",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation retained; the repair does not alter Transform route authorization.",
+      "planStep": {
+        "id": "P5",
+        "title": "Prove each scenario through real entry points and independent checks"
+      },
+      "commits": [
+        "24f1f83"
+      ],
+      "started_at": "2026-10-28T05:45:07.100Z",
+      "finished_at": "2026-10-28T05:52:51.665Z",
+      "run_id": "orch:79bfe6ff-2db9-5ae5-b0a0-d9d3af4becac",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation retained; the repair does not alter Transform route authorization."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run test_scope_denial with isolated authenticated callers and effect assertions",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [],
+      "note": "Prior evidence retained; focused L5 and gateway configuration authorization tests passed.",
+      "planStep": {
+        "id": "P5",
+        "title": "Prove each scenario through real entry points and independent checks"
+      },
+      "started_at": "2026-10-28T05:52:51.665Z",
+      "finished_at": "2026-10-28T05:52:51.665Z",
+      "run_id": "orch:79bfe6ff-2db9-5ae5-b0a0-d9d3af4becac",
+      "attempt": 1,
+      "checkpoint_note": "Prior evidence retained; focused L5 and gateway configuration authorization tests passed."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Wire setup and cleanup recovery through the existing binding operation route",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation and evidence retained.",
+      "planStep": {
+        "id": "P5",
+        "title": "Prove each scenario through real entry points and independent checks"
+      },
+      "started_at": "2026-10-28T05:52:51.665Z",
+      "finished_at": "2026-10-28T05:56:16.460Z",
+      "run_id": "orch:79bfe6ff-2db9-5ae5-b0a0-d9d3af4becac",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation and evidence retained."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run test_owned_setup_cleanup with pinned provider inventory and receipt readback",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [],
+      "note": "The named fixture-backed cleanup test passed. Prior evidence retained; no live verification performed.",
+      "planStep": {
+        "id": "P5",
+        "title": "Prove each scenario through real entry points and independent checks"
+      },
+      "commits": [
+        "cc01d50"
+      ],
+      "started_at": "2026-10-28T05:56:16.460Z",
+      "finished_at": "2026-10-28T05:56:16.460Z",
+      "run_id": "orch:79bfe6ff-2db9-5ae5-b0a0-d9d3af4becac",
+      "attempt": 1,
+      "checkpoint_note": "The named fixture-backed cleanup test passed. Prior evidence retained; no live verification performed."
+    },
+    {
+      "id": "SCN-04-c1",
+      "kind": "code",
+      "criterion": "SCN-04",
+      "title": "Wire capability-specific readiness into the configuration check route",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/l5_integration.py"
+      ],
+      "note": "Prior implementation retained; Transform qualification and readiness logic remain unchanged.",
+      "planStep": {
+        "id": "P5",
+        "title": "Prove each scenario through real entry points and independent checks"
+      },
+      "commits": [
+        "828fd9f"
+      ],
+      "started_at": "2026-10-28T05:56:16.460Z",
+      "finished_at": "2026-10-28T06:12:41.450Z",
+      "run_id": "orch:79bfe6ff-2db9-5ae5-b0a0-d9d3af4becac",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation retained; Transform qualification and readiness logic remain unchanged."
+    },
+    {
+      "id": "SCN-04-t1",
+      "kind": "test",
+      "criterion": "SCN-04",
+      "title": "Run test_capability_readiness with independent expected gap codes",
+      "status": "done",
+      "covers": [
+        "SCN-04-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_configuration.py"
+      ],
+      "note": "Prior completed status and evidence retained; this integration file was not rerun. Separate Transform readiness-gap tests passed.",
+      "planStep": {
+        "id": "P5",
+        "title": "Prove each scenario through real entry points and independent checks"
+      },
+      "started_at": "2026-10-28T06:12:41.450Z",
+      "finished_at": "2026-10-28T06:12:41.450Z",
+      "run_id": "orch:79bfe6ff-2db9-5ae5-b0a0-d9d3af4becac",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status and evidence retained; this integration file was not rerun. Separate Transform readiness-gap tests passed."
+    },
+    {
+      "id": "REPAIR-c1",
+      "kind": "code",
+      "criterion": "Preserve story and current base behavior",
+      "title": "Resolve all merge conflicts while preserving both service paths and migration histories",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/migrations/versions/l5_transform_inquiry_merge.py",
+        "modules/gateway/alembic/versions/157_merge_transform_inquiry.py",
+        "modules/L5-services/tests/test_execution_migrations.py",
+        "modules/gateway/tests/migrations"
+      ],
+      "note": "Resolved all 24 working-file conflicts for prepared base 64d2875f0b39fbce02034a0f5f68d33b07131ddc. Added one no-op join per service; both graphs now have one head and no existing migration file was modified. Conflict markers are absent and all resolved files parse. Controller staging remains pending.",
+      "planStep": {
+        "id": "REPAIR",
+        "title": "Preserve both services when updating the PR to the current base"
+      },
+      "started_at": "2026-10-28T06:35:43.368Z",
+      "finished_at": "2026-10-28T06:35:43.368Z",
+      "run_id": "642297de-c162-50b4-bee1-959346322789",
+      "attempt": 1,
+      "checkpoint_note": "Resolved all 24 working-file conflicts for prepared base 64d2875f0b39fbce02034a0f5f68d33b07131ddc. Added one no-op join per service; both graphs now have one head and no existing migration file was modified. Conflict markers are absent and all resolved files parse. Controller staging remains pending."
+    },
+    {
+      "id": "REPAIR-c2",
+      "kind": "code",
+      "criterion": "Preserve service-specific validation and test compatibility",
+      "title": "Reject mixed FinOps and Transform settings and align the binding fixture with cleanup receipts",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior correction and evidence retained; no changes to these validations were needed.",
+      "planStep": {
+        "id": "REPAIR",
+        "title": "Preserve both services when updating the PR to the current base"
+      },
+      "started_at": "2026-10-28T06:35:43.368Z",
+      "finished_at": "2026-10-28T06:35:43.368Z",
+      "run_id": "642297de-c162-50b4-bee1-959346322789",
+      "attempt": 1,
+      "checkpoint_note": "Prior correction and evidence retained; no changes to these validations were needed."
+    },
+    {
+      "id": "REPAIR-t1",
+      "kind": "test",
+      "criterion": "Verify merged behavior and retained database evidence",
+      "title": "Verify both service paths and upgrades from either migration history",
+      "status": "done",
+      "covers": [
+        "REPAIR-c1",
+        "REPAIR-c2"
+      ],
+      "files": [
+        "modules/L5-services/tests/test_execution_migrations.py",
+        "modules/L5-services/tests/test_admission.py",
+        "modules/L5-services/tests/transform/test_tf02.py",
+        "modules/L5-services/tests/finops/test_fo03.py",
+        "modules/gateway/tests/migrations/test_155_merge_finops_transform.py",
+        "modules/gateway/tests/migrations/test_156_l5_finops_inquiry.py",
+        "modules/gateway/tests/products/test_l5_configuration_host.py"
+      ],
+      "note": "Passed 90 gateway migration tests, 102 L5 tests with 16 subtests, and 23 mounted gateway configuration tests. SQLite/PostgreSQL checks cover both migration histories; PostgreSQL readback preserves cleanup receipts, publication retry receipts, worker attempts, native references, and inquiry digests.",
+      "planStep": {
+        "id": "REPAIR",
+        "title": "Preserve both services when updating the PR to the current base"
+      },
+      "started_at": "2026-10-28T06:35:43.368Z",
+      "finished_at": "2026-10-28T06:35:43.368Z",
+      "run_id": "642297de-c162-50b4-bee1-959346322789",
+      "attempt": 1,
+      "checkpoint_note": "Passed 90 gateway migration tests, 102 L5 tests with 16 subtests, and 23 mounted gateway configuration tests. SQLite/PostgreSQL checks cover both migration histories; PostgreSQL readback preserves cleanup receipts, publication retry receipts, worker attempts, native references, and inquiry digests."
+    },
+    {
+      "id": "CI-REPAIR-c1",
+      "kind": "code",
+      "criterion": "Clear the demonstrated required Ruff failure",
+      "title": "Correct gateway formatting without changing executable behavior",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior formatting correction retained; the migration repair required no unrelated formatting changes.",
+      "planStep": {
+        "id": "CI-REPAIR",
+        "title": "Clear the required gateway lint failure and verify affected behavior"
+      },
+      "started_at": "2026-10-28T06:43:31.064Z",
+      "finished_at": "2026-10-28T06:43:31.064Z",
+      "run_id": "642297de-c162-50b4-bee1-959346322789",
+      "attempt": 1,
+      "checkpoint_note": "Prior formatting correction retained; the migration repair required no unrelated formatting changes."
+    },
+    {
+      "id": "CI-REPAIR-t1",
+      "kind": "test",
+      "criterion": "Verify the exact CI commands and affected tests",
+      "title": "Pass gateway lint, formatting, configuration, and migration checks",
+      "status": "done",
+      "covers": [
+        "CI-REPAIR-c1"
+      ],
+      "files": [],
+      "note": "Exact gateway Ruff commands passed across 2,632 files; the new gateway migration also passed lint/format checks. Diff checks and affected migration/configuration suites passed. Prior shard evidence retained; required remote CI for the repaired revision remains pending with the controller.",
+      "planStep": {
+        "id": "CI-REPAIR",
+        "title": "Clear the required gateway lint failure and verify affected behavior"
+      },
+      "started_at": "2026-10-28T06:43:31.064Z",
+      "finished_at": "2026-10-28T06:43:31.064Z",
+      "run_id": "642297de-c162-50b4-bee1-959346322789",
+      "attempt": 1,
+      "checkpoint_note": "Exact gateway Ruff commands passed across 2,632 files; the new gateway migration also passed lint/format checks. Diff checks and affected migration/configuration suites passed. Prior shard evidence retained; required remote CI for the repaired revision remains pending with the controller."
+    }
+  ]
+}

@@ -18,7 +18,7 @@ from l5_services.api.bindings import BindingStore
 from l5_services.api.configuration import ConfigurationStore, view
 from l5_services.api.router import create_router
 from l5_services.configuration_population import authorized_connection_refs, configuration_options
-from l5_services.configuration_readiness import effective_monitoring
+from l5_services.configuration_readiness import effective_monitoring, transform_capability_readiness
 from l5_services.devops.access import authorize_browser_launch
 from l5_services.devops.incident_events import receive_incident_event
 from l5_services.devops.lifecycle import SpaceLifecycle
@@ -98,6 +98,7 @@ class GatewayConfigurationBackend:
         delegation_id=None,
         devops_integration_observer=None,
         verification_reader=None,
+        transform_qualification_reader=None,
         release_authority=None,
         prevention_provider=None,
         finops_authority=None,
@@ -111,6 +112,7 @@ class GatewayConfigurationBackend:
         self.publish = publish
         self.devops_integration_observer = devops_integration_observer
         self.verification_reader = verification_reader
+        self.transform_qualification_reader = transform_qualification_reader
         self.release_authority = release_authority
         self.prevention_provider = prevention_provider
         self.finops_authority = finops_authority
@@ -290,6 +292,9 @@ class GatewayConfigurationBackend:
             raise HTTPException(409, detail={"code": "prevention_outcome_unverified"}) from None
 
     async def binding_store(self, product_id, project_id, service_id):
+        if service_id == "transform" and self.actor.account_type == "human":
+            store, _ = await self.binding_authority(product_id, project_id, service_id)
+            return store
         await self.current(product_id, project_id, service_id)
         return BindingStore(self.db, self.store.tenant_id, product_id, project_id, service_id)
 
@@ -304,10 +309,15 @@ class GatewayConfigurationBackend:
 
     async def binding_authority(self, product_id, project_id, service_id):
         configuration, version = await self.current(product_id, project_id, service_id)
-        if service_id not in {"security", "finops"} or self.actor.account_type != "human" or configuration.owner_id != self.actor.user_id:
+        if (
+            service_id not in {"security", "finops", "transform"}
+            or self.actor.account_type != "human"
+            or configuration.owner_id != self.actor.user_id
+        ):
             raise HTTPException(404, detail={"code": "not_found"})
-        connection = version.settings.get("connection_ref")
-        region = version.settings.get("region")
+        selected = version.settings.get("transform", {}) if service_id == "transform" else version.settings
+        connection = selected.get("connection_ref")
+        region = selected.get("region")
         if not isinstance(connection, dict) or not isinstance(region, str) or not region:
             raise HTTPException(409, detail={"code": "connection_not_selected"})
         credential = await self.db.get(UserCredential, connection.get("record_id"))
@@ -357,6 +367,8 @@ class GatewayConfigurationBackend:
             "configuration_revision": version.revision,
             "scope": view(configuration, version)["scope"],
             "connection_ref": connection,
+            "executor_binding_ref": selected.get("executor_binding_ref"),
+            "definition_ref": selected.get("definition_ref"),
             "account_id": selected_account,
             "region": region,
             "role_arn": selected_role,
@@ -957,9 +969,10 @@ class GatewayConfigurationBackend:
 
     async def authorize_settings(self, settings, project_id):
         allowed = await self.source_rights(project_id)
-        for reference in settings.get("source_refs", []):
+        for reference in settings.get("source_refs") or []:
             if (
-                reference.get("tenant_id") != self.store.tenant_id
+                not isinstance(reference, dict)
+                or reference.get("tenant_id") != self.store.tenant_id
                 or reference.get("project_id") != project_id
                 or (reference.get("source_connection_id"), reference.get("record_id")) not in allowed
             ):
@@ -979,6 +992,52 @@ class GatewayConfigurationBackend:
             }
             if connection not in authorized_connection_refs(available, self.store.tenant_id, project_id):
                 raise HTTPException(404, detail={"code": "not_found"})
+        transform = settings.get("transform")
+        if transform is not None:
+            if not isinstance(transform, dict):
+                raise HTTPException(422, detail={"code": "validation_error"})
+            selected = transform.get("connection_ref")
+            if not isinstance(selected, dict):
+                raise HTTPException(404, detail={"code": "not_found"})
+            for field in ("connection_ref", "executor_binding_ref", "test_policy_ref", "definition_ref"):
+                reference = transform.get(field)
+                if reference is not None and (
+                    not isinstance(reference, dict) or reference.get("tenant_id") != self.store.tenant_id or reference.get("project_id") != project_id
+                ):
+                    raise HTTPException(404, detail={"code": "not_found"})
+            if self.actor.account_type == "human":
+                connections = await _product_call(authorized_connections(self.db, self.actor))
+                allowed_connections = {connection_id for connection_id, _ in allowed}
+                if selected not in [
+                    item.get("record_ref")
+                    for item, _ in connections
+                    if item.get("provider") == "aws" and item.get("connection_ref", {}).get("id") in allowed_connections
+                ]:
+                    raise HTTPException(404, detail={"code": "not_found"})
+                credential = await self.db.get(UserCredential, selected.get("record_id"))
+                if (
+                    credential is None
+                    or credential.user_id != self.actor.user_id
+                    or credential.org_id != self.store.tenant_id
+                    or credential.service != "aws"
+                    or credential.credential_type != "aws_role"
+                    or credential.id != selected.get("source_connection_id")
+                    or credential.aws_verified_version_id != selected.get("record_revision")
+                ):
+                    raise HTTPException(404, detail={"code": "not_found"})
+                try:
+                    verified_connection_evidence(credential)
+                except HTTPException:
+                    raise HTTPException(503, detail={"code": "selected_connection_unavailable"}) from None
+                account = (credential.scopes or {}).get("account_id")
+                role = (credential.scopes or {}).get("role_arn")
+                if (
+                    not isinstance(account, str)
+                    or re.fullmatch(r"[0-9]{12}", account) is None
+                    or not isinstance(role, str)
+                    or re.fullmatch(rf"arn:aws:iam::{account}:role/.+", role) is None
+                ):
+                    raise HTTPException(503, detail={"code": "selected_connection_unavailable"})
         devops = settings.get("devops")
         if devops is not None:
             connections = await _product_call(authorized_connections(self.db, self.actor)) if self.actor.account_type == "human" else []
@@ -1019,9 +1078,56 @@ class GatewayConfigurationBackend:
         await self.authorize_sources(historical, project_id)
         return view(configuration, historical)
 
+    async def transform_readiness(self, settings, product_id, project_id):
+        selected = (settings.get("transform") or {}).get("executor_binding_ref")
+        qualified = None
+        if selected is not None and self.transform_qualification_reader is not None:
+            try:
+                observation = await self.transform_qualification_reader(self.store.tenant_id, product_id, project_id, selected)
+            except (TimeoutError, httpx.TransportError):
+                observation = None
+            if isinstance(observation, dict) and observation.get("status") == "qualified":
+                reference = observation.get("executor_binding_ref")
+                if (
+                    isinstance(reference, dict)
+                    and set(reference) == {"tenant_id", "project_id", "source_connection_id", "record_type", "record_id", "record_revision"}
+                    and all(
+                        reference[field] == selected[field]
+                        for field in ("tenant_id", "project_id", "source_connection_id", "record_type", "record_id")
+                    )
+                    and isinstance(reference["record_revision"], str)
+                    and reference["record_revision"] not in {"", "HEAD", "latest", "null"}
+                ):
+                    qualified = reference
+        readiness = transform_capability_readiness(settings, qualified_executor_ref=qualified)
+        for item in readiness:
+            if item["status"] == "ready":
+                item["status"] = "unqualified"
+                item["gaps"] = [{"code": "submission_unavailable", "field": "transform", "owner": "executor", "affected_step": "execute"}]
+        return readiness
+
     async def check(self, product_id, project_id, service_id):
         configuration, version = await self.current(product_id, project_id, service_id)
         result = {"ready": version.state == "ready" and configuration.handoff_state == "linked", "gaps": version.gaps, "provider_contacted": False}
+        if service_id == "transform":
+            result["readiness"] = await self.transform_readiness(version.settings, product_id, project_id)
+            current_gaps = [gap["code"] for item in result["readiness"] for gap in item["gaps"]]
+            result["gaps"] = list(
+                dict.fromkeys(
+                    [
+                        gap
+                        for gap in version.gaps
+                        if gap
+                        not in {
+                            "test_policy_ref_missing",
+                            "executor_binding_ref_missing",
+                            "executor_unqualified",
+                        }
+                    ]
+                    + current_gaps
+                )
+            )
+            result["ready"] = False
         if service_id == "devops":
             observations = []
             if self.devops_integration_observer is not None:
@@ -1038,7 +1144,31 @@ class GatewayConfigurationBackend:
     async def options(self, product_id, project_id, service_id):
         profile = await self.profile(product_id, project_id)
         _, _, available = await self.profile_inputs(profile, product_id, project_id, service_id)
-        return configuration_options(profile, available, service_id)
+        options = configuration_options(profile, available, service_id)
+        if service_id == "transform":
+            try:
+                _, version = await self.current(product_id, project_id, service_id)
+            except HTTPException as error:
+                if error.status_code != 404:
+                    raise
+            else:
+                options["readiness"] = await self.transform_readiness(version.settings, product_id, project_id)
+                options["unavailable_reasons"] = list(
+                    dict.fromkeys(
+                        [
+                            reason
+                            for reason in options["unavailable_reasons"]
+                            if reason
+                            not in {
+                                "test_policy_ref_missing",
+                                "executor_binding_ref_missing",
+                                "executor_unqualified",
+                            }
+                        ]
+                        + [gap["code"] for item in options["readiness"] for gap in item["gaps"]]
+                    )
+                )
+        return options
 
     async def handoff(self, configuration, version, product_id, project_id, idempotency_key):
         product_capabilities = [configuration.service_id] if configuration.service_id in {"devops", "finops"} else version.settings["capabilities"]
@@ -1176,7 +1306,7 @@ class GatewayConfigurationBackend:
                 return view(*replay)
             if "profile_ref" in settings and settings["profile_ref"] != profile_ref:
                 raise HTTPException(422, detail={"code": "invalid_profile_ref"})
-            if service_id in {"devops", "finops"}:
+            if service_id in {"devops", "finops", "transform"}:
                 await self.authorize_settings(settings, project_id)
             configuration, version = await self.store.create(
                 product_id,
@@ -1206,7 +1336,7 @@ class GatewayConfigurationBackend:
             _, pinned_ref, available = await self.profile_inputs(profile, product_id, project_id, service_id)
             if pinned_ref != previous.settings["profile_ref"]:
                 raise HTTPException(409, detail={"code": "refresh_required"})
-            if service_id in {"devops", "finops"}:
+            if service_id in {"devops", "finops", "transform"}:
                 await self.authorize_settings(settings, project_id)
             configuration, version = await self.store.edit(
                 configuration,
@@ -1246,6 +1376,9 @@ def backend(
         publish=publish,
         delegation_id=x_l5_delegation_id,
         verification_reader=getattr(request.app.state, "l5_devops_verification_reader", None) if service_id == "devops" else None,
+        transform_qualification_reader=getattr(request.app.state, "l5_transform_executor_qualification_reader", None)
+        if service_id == "transform"
+        else None,
     )
 
 

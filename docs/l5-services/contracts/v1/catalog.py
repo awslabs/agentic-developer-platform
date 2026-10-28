@@ -218,25 +218,43 @@ def schemas():
         "read_paths": {**array(text(1024)), "minItems": 1},
         "write_paths": {**array(text(1024)), "minItems": 1},
         "excluded_paths": array(text(1024)), "goal_defaults": ref("TransformGoal")}, optional=("definition_ref",))
+    definitions["TransformDraftSettings"] = {**definitions["TransformSettings"],
+        "required": [field for field in definitions["TransformSettings"]["required"]
+                     if field not in ("executor_binding_ref", "test_policy_ref")],
+        "properties": {**definitions["TransformSettings"]["properties"],
+                       "executor_binding_ref": {"oneOf": [ref("RecordRef"), {"type": "null"}]},
+                       "test_policy_ref": {"oneOf": [ref("RecordRef"), {"type": "null"}]}}}
     definitions["TransformConfigurationInput"] = obj({"service_id": {"const": "transform"},
         "profile_ref": ref("RecordRef"), "source_refs": {**array(ref("RepositorySourceRef")), "minItems": 1},
         "capabilities": {**array(ref("TransformCapability"), 2), "minItems": 1, "uniqueItems": True},
         "enabled": {"type": "boolean"}, "transform": ref("TransformSettings")})
+    definitions["TransformConfigurationDraftInput"] = {**definitions["TransformConfigurationInput"],
+        "properties": {**definitions["TransformConfigurationInput"]["properties"],
+                       "transform": ref("TransformDraftSettings")}}
     definitions["LegacyConfigurationInput"] = definitions.pop("ConfigurationInput")
     definitions["LegacyConfigurationInput"]["allOf"].append(
         {"not": {"required": ["service_id"], "properties": {"service_id": {"const": "transform"}}}})
-    definitions["ConfigurationInput"] = {"oneOf": [ref("LegacyConfigurationInput"), ref("TransformConfigurationInput")]}
+    definitions["ConfigurationInput"] = {"oneOf": [ref("LegacyConfigurationInput"), ref("TransformConfigurationDraftInput")]}
     definitions["Configuration"] = obj({"configuration_id": ref("Id"), "revision": ref("Version"), "scope": ref("Scope"), "state": enum("draft", "needs_input", "ready", "disabled"), "settings": ref("ConfigurationInput"), "inherited_fields": array(text(255)), "gaps": array(text(255)), "handoff_state": enum("pending", "linked", "conflict", "unavailable"), "hash": ref("Hash")})
     definitions["RefreshInput"] = obj({"profile_ref": ref("RecordRef")})
-    definitions["Check"] = obj({"ready": {"type": "boolean"}, "gaps": array(text(255)), "provider_contacted": {"const": False}})
+    definitions["TransformReadinessGap"] = obj({"code": text(255), "field": text(255),
+        "owner": enum("product", "executor"), "affected_step": enum("test", "execute")})
+    definitions["TransformCapabilityReadiness"] = obj({"capability": ref("TransformCapability"),
+        "status": enum("ready", "missing_input", "denied", "unsupported", "unqualified", "stale"),
+        "gaps": array(ref("TransformReadinessGap"))})
+    definitions["Check"] = obj({"ready": {"type": "boolean"}, "gaps": array(text(255)), "provider_contacted": {"const": False},
+        "readiness": array(ref("TransformCapabilityReadiness"))}, optional=("readiness",))
     definitions["Options"] = obj({"connections": array(ref("RecordRef")), "sources": array(ref("RecordRef")), "regions": array(text(64)), "capabilities": array(ref("SharedCapability"), 4), "unavailable_reasons": array(text(255))})
     definitions["Options"]["properties"]["service_id"] = ref("ServiceId")
+    definitions["Options"]["properties"]["readiness"] = array(ref("TransformCapabilityReadiness"))
     definitions["Options"]["allOf"] = [
         {"if": {"required": ["service_id"], "properties": {"service_id": {"const": "devops"}}},
          "then": {"properties": {"capabilities": {"items": ref("DevopsCapability")}}},
          "else": {"if": {"required": ["service_id"], "properties": {"service_id": {"const": "well_architected"}}},
                   "then": {"properties": {"capabilities": {"items": ref("WellArchitectedCapability"), "maxItems": 1}}},
-                  "else": {"properties": {"capabilities": {"items": ref("Capability"), "maxItems": 2}}}}},
+                  "else": {"if": {"required": ["service_id"], "properties": {"service_id": {"const": "transform"}}},
+                           "then": {"properties": {"capabilities": {"items": ref("TransformCapability"), "maxItems": 2}}},
+                           "else": {"properties": {"capabilities": {"items": ref("Capability"), "maxItems": 2}}}}}},
     ]
     definitions["BindingAction"] = enum("create", "link", "check", "update", "suspend", "resume", "unlink", "cleanup")
     definitions["BindingInput"] = obj({"action": ref("BindingAction"), "configuration_revision": ref("Version"), "binding_id": ref("Id"), "native_resource_ref": ref("RecordRef"), "owned_cleanup_confirmed": {"const": True}}, optional=("binding_id", "native_resource_ref", "owned_cleanup_confirmed"))

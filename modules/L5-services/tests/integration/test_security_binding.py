@@ -1299,7 +1299,7 @@ async def test_finops_scoped_intents_stop_before_unqualified_native_setup(uncert
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("service_id", ("security", "devops", "finops"))
+@pytest.mark.parametrize("service_id", ("security", "devops", "finops", "transform"))
 @pytest.mark.parametrize(("method", "suffix", "body", "backend_method", "arguments"), [
     ("POST", "/binding-operations", {"action": "create", "configuration_revision": 1}, "start_binding",
      ({"action": "create", "configuration_revision": 1}, "binding_scope_key_0001", "opaque-etag")),
@@ -1338,7 +1338,7 @@ async def test_finops_binding_route_exposes_intent_without_security_controls():
             calls.append((product_id, project_id, service_id, body, key, etag))
             return SimpleNamespace(operation_id="operation-example", action=body["action"],
                                    state="blocked", revision=1, gaps=["native_unqualified"],
-                                   binding_id=None, readback_ref=None)
+                                   binding_id=None, readback_ref=None, cleanup_receipt=None)
 
     app = FastAPI()
     app.include_router(create_router(lambda: Backend()))

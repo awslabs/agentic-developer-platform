@@ -137,6 +137,13 @@ class ConfigurationPopulationTests(unittest.TestCase):
                     populate_settings(self.profile, self.profile_ref, self.sources,
                                       {**choices, foreign_service: {}}, service_id)
 
+    def test_finops_rejects_transform_choices(self):
+        self.profile["configuration"]["selected_capabilities"] = [{"capability": "finops"}]
+        with self.assertRaises(ValueError):
+            populate_settings(self.profile, self.profile_ref, self.sources, {
+                "service_id": "finops", "finops": {}, "transform": {},
+            }, "finops")
+
     def test_finops_preserves_explicit_scope_without_inheriting_repository(self):
         self.profile["configuration"]["selected_capabilities"] = [{"capability": "finops"}]
         connection = self.reference("connection", "connection-b", "2", "connection-b")

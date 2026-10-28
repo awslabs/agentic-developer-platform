@@ -1567,6 +1567,81 @@
         "goal_defaults"
       ]
     },
+    "TransformDraftSettings": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "connection_ref": {
+          "$ref": "#/$defs/RecordRef"
+        },
+        "executor_binding_ref": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/RecordRef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "test_policy_ref": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/RecordRef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "definition_ref": {
+          "$ref": "#/$defs/RecordRef"
+        },
+        "region": {
+          "$ref": "#/$defs/Id"
+        },
+        "read_paths": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          },
+          "maxItems": 100,
+          "minItems": 1
+        },
+        "write_paths": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          },
+          "maxItems": 100,
+          "minItems": 1
+        },
+        "excluded_paths": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          },
+          "maxItems": 100
+        },
+        "goal_defaults": {
+          "$ref": "#/$defs/TransformGoal"
+        }
+      },
+      "required": [
+        "connection_ref",
+        "region",
+        "read_paths",
+        "write_paths",
+        "excluded_paths",
+        "goal_defaults"
+      ]
+    },
     "TransformConfigurationInput": {
       "type": "object",
       "additionalProperties": false,
@@ -1599,6 +1674,49 @@
         },
         "transform": {
           "$ref": "#/$defs/TransformSettings"
+        }
+      },
+      "required": [
+        "service_id",
+        "profile_ref",
+        "source_refs",
+        "capabilities",
+        "enabled",
+        "transform"
+      ]
+    },
+    "TransformConfigurationDraftInput": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "service_id": {
+          "const": "transform"
+        },
+        "profile_ref": {
+          "$ref": "#/$defs/RecordRef"
+        },
+        "source_refs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RepositorySourceRef"
+          },
+          "maxItems": 100,
+          "minItems": 1
+        },
+        "capabilities": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TransformCapability"
+          },
+          "maxItems": 2,
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "transform": {
+          "$ref": "#/$defs/TransformDraftSettings"
         }
       },
       "required": [
@@ -1852,7 +1970,7 @@
           "$ref": "#/$defs/LegacyConfigurationInput"
         },
         {
-          "$ref": "#/$defs/TransformConfigurationInput"
+          "$ref": "#/$defs/TransformConfigurationDraftInput"
         }
       ]
     },
@@ -1939,6 +2057,74 @@
         "profile_ref"
       ]
     },
+    "TransformReadinessGap": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "field": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "owner": {
+          "type": "string",
+          "enum": [
+            "product",
+            "executor"
+          ]
+        },
+        "affected_step": {
+          "type": "string",
+          "enum": [
+            "test",
+            "execute"
+          ]
+        }
+      },
+      "required": [
+        "code",
+        "field",
+        "owner",
+        "affected_step"
+      ]
+    },
+    "TransformCapabilityReadiness": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "capability": {
+          "$ref": "#/$defs/TransformCapability"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "ready",
+            "missing_input",
+            "denied",
+            "unsupported",
+            "unqualified",
+            "stale"
+          ]
+        },
+        "gaps": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TransformReadinessGap"
+          },
+          "maxItems": 100
+        }
+      },
+      "required": [
+        "capability",
+        "status",
+        "gaps"
+      ]
+    },
     "Check": {
       "type": "object",
       "additionalProperties": false,
@@ -1957,6 +2143,13 @@
         },
         "provider_contacted": {
           "const": false
+        },
+        "readiness": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TransformCapabilityReadiness"
+          },
+          "maxItems": 100
         }
       },
       "required": [
@@ -2012,6 +2205,13 @@
             },
             "service_id": {
               "$ref": "#/$defs/ServiceId"
+            },
+            "readiness": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/TransformCapabilityReadiness"
+              },
+              "maxItems": 100
             }
           },
           "required": [
@@ -2064,12 +2264,34 @@
                   }
                 },
                 "else": {
-                  "properties": {
-                    "capabilities": {
-                      "items": {
-                        "$ref": "#/$defs/Capability"
-                      },
-                      "maxItems": 2
+                  "if": {
+                    "required": [
+                      "service_id"
+                    ],
+                    "properties": {
+                      "service_id": {
+                        "const": "transform"
+                      }
+                    }
+                  },
+                  "then": {
+                    "properties": {
+                      "capabilities": {
+                        "items": {
+                          "$ref": "#/$defs/TransformCapability"
+                        },
+                        "maxItems": 2
+                      }
+                    }
+                  },
+                  "else": {
+                    "properties": {
+                      "capabilities": {
+                        "items": {
+                          "$ref": "#/$defs/Capability"
+                        },
+                        "maxItems": 2
+                      }
                     }
                   }
                 }

@@ -1,1 +1,1 @@
-"""Transform qualification contracts; no provider execution is enabled."""
+"""Transform qualification and receipt-checked cleanup; no provider transport is enabled."""

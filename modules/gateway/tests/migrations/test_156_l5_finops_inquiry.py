@@ -3,6 +3,7 @@
 from datetime import UTC, datetime
 from hashlib import sha256
 
+import pytest
 from l5_services.models import Configuration, ConfigurationVersion, Run, WorkerAttempt
 from sqlalchemy import MetaData, Table, create_engine, inspect, select, text, update
 
@@ -12,21 +13,24 @@ from tests.migrations.conftest_postgres import GATEWAY_ROOT, run_alembic, upgrad
 
 def test_finops_inquiry_bridge_extends_publication_retry_history():
     scripts = ScriptDirectory(str(GATEWAY_ROOT / "alembic"))
-    assert scripts.get_heads() == ["156_l5_finops_inquiry"]
+    assert scripts.get_heads() == ["157_merge_transform_inquiry"]
+    assert scripts.get_revision("157_merge_transform_inquiry").down_revision == ("156_merge_transform_retry", "156_l5_finops_inquiry")
     assert scripts.get_revision("156_l5_finops_inquiry").down_revision == "155_l5_publication_retry"
     assert scripts.get_revision("155_l5_publication_retry").down_revision == "154_l5_finops_ownership"
 
 
-def test_gateway_upgrade_preserves_attempt_and_question_digest(pg_url):
-    upgrade(pg_url, "155_l5_publication_retry")
+@pytest.mark.parametrize("initial_revision", ["155_l5_publication_retry", "156_merge_transform_retry", "156_l5_finops_inquiry"])
+def test_gateway_upgrade_preserves_attempt_and_question_digest(pg_url, initial_revision):
+    upgrade(pg_url, initial_revision)
     engine = create_engine(pg_url)
     question = "What was spent?"
     question_hash = sha256(question.encode()).hexdigest()
+    expected_question_hash = question_hash if initial_revision == "156_l5_finops_inquiry" else None
     started_at = datetime(2026, 10, 28, tzinfo=UTC)
     try:
         with engine.begin() as connection:
             old_attempts = Table(WorkerAttempt.__tablename__, MetaData(), autoload_with=connection)
-            assert "question_hash" not in old_attempts.c
+            assert ("question_hash" in old_attempts.c) == (initial_revision == "156_l5_finops_inquiry")
             connection.execute(
                 Configuration.__table__.insert().values(
                     tenant_id="tenant",
@@ -83,6 +87,7 @@ def test_gateway_upgrade_preserves_attempt_and_question_digest(pg_url):
                     status="unknown",
                     reconcile_checks=1,
                     native_job_ref={"conversation_id": "conversation", "turn_id": "turn"},
+                    **({"question_hash": expected_question_hash} if expected_question_hash else {}),
                 )
             )
             attempt_before = dict(connection.execute(select(old_attempts)).mappings().one())
@@ -96,7 +101,7 @@ def test_gateway_upgrade_preserves_attempt_and_question_digest(pg_url):
             assert columns["question_hash"]["type"].length == 64
             attempt_after = dict(connection.execute(select(WorkerAttempt)).mappings().one())
             assert {key: attempt_after[key] for key in attempt_before} == attempt_before
-            assert attempt_after["question_hash"] is None
+            assert attempt_after["question_hash"] == expected_question_hash
             assert dict(connection.execute(select(Run)).mappings().one()) == run_before
             connection.execute(
                 update(WorkerAttempt)
@@ -114,7 +119,7 @@ def test_gateway_upgrade_preserves_attempt_and_question_digest(pg_url):
         assert refused.returncode != 0
         assert "retains work history" in refused.stderr
         with engine.connect() as connection:
-            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "156_l5_finops_inquiry"
+            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "157_merge_transform_inquiry"
             assert dict(connection.execute(select(WorkerAttempt)).mappings().one()) == saved_attempt
             assert dict(connection.execute(select(Run)).mappings().one()) == run_before
     finally:

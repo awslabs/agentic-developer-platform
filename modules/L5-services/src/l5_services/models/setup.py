@@ -56,6 +56,7 @@ class BindingOperation(Base):
     reconcile_checks: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     native_resource_ref: Mapped[dict | None] = mapped_column(Payload)
     creation_receipt: Mapped[dict | None] = mapped_column(Payload)
+    cleanup_receipt: Mapped[dict | None] = mapped_column(Payload)
     native_candidate_id: Mapped[str | None] = mapped_column(String(255))
     reconcile_key: Mapped[str | None] = mapped_column(String(128))
     reconcile_reason: Mapped[str | None] = mapped_column(String(1000))
