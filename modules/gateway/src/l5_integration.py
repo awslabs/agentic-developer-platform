@@ -11,8 +11,10 @@ from types import SimpleNamespace
 
 import boto3
 import httpx
+from botocore.exceptions import BotoCoreError, ClientError
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from l5_services.adapters.devops.spaces import SpaceAdapter, SpaceSelection
+from l5_services.adapters.well_architected.binding import ProfileBindingProvider, ProfileIdentityError, ProfileSelection
 from l5_services.admission import reconcile_and_dispatch, retry_and_dispatch, submit_and_dispatch
 from l5_services.api.bindings import BindingStore
 from l5_services.api.configuration import ConfigurationStore, view
@@ -29,6 +31,7 @@ from l5_services.devops_configuration import integration_readiness
 from l5_services.dispatcher import dispatch_work
 from l5_services.events.sources import admit_source_receipt
 from l5_services.findings import ResultStore
+from l5_services.models.binding import Binding
 from l5_services.models.configuration import Configuration, ConfigurationVersion
 from l5_services.models.devops_space import DevopsSpaceIntent
 from l5_services.models.receipt import RunReceipt
@@ -38,7 +41,7 @@ from l5_services.profile_handoff import link_configuration
 from l5_services.queue_transport import sqs_publisher
 from l5_services.run_access import RunStore
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import select, text
+from sqlalchemy import select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from starlette.concurrency import run_in_threadpool
 
@@ -101,6 +104,8 @@ class GatewayConfigurationBackend:
         transform_qualification_reader=None,
         release_authority=None,
         prevention_provider=None,
+        wa_qualify=None,
+        wa_profile_client=None,
         finops_authority=None,
     ):
         self.db = db
@@ -115,6 +120,8 @@ class GatewayConfigurationBackend:
         self.transform_qualification_reader = transform_qualification_reader
         self.release_authority = release_authority
         self.prevention_provider = prevention_provider
+        self.wa_qualify = wa_qualify
+        self.wa_profile_client = wa_profile_client
         self.finops_authority = finops_authority
 
     async def _prevention_target(self, product_id, project_id, binding_id):
@@ -310,7 +317,7 @@ class GatewayConfigurationBackend:
     async def binding_authority(self, product_id, project_id, service_id):
         configuration, version = await self.current(product_id, project_id, service_id)
         if (
-            service_id not in {"security", "finops", "transform"}
+            service_id not in {"security", "finops", "well_architected", "transform"}
             or self.actor.account_type != "human"
             or configuration.owner_id != self.actor.user_id
         ):
@@ -379,6 +386,33 @@ class GatewayConfigurationBackend:
                 "authorized_at": datetime.now(UTC).isoformat(),
             },
         }
+        if service_id == "well_architected":
+            settings = version.settings.get("well_architected") or {}
+            role = settings.get("execution_role_ref") or {}
+            source_store = settings.get("source_store_ref") or {}
+            if (
+                role.get("record_type") != "role"
+                or source_store.get("record_type") != "artifact_store"
+                or not version.settings.get("source_refs")
+                or self.wa_qualify is None
+            ):
+                raise HTTPException(409, detail={"code": "provider_unqualified"})
+            qualification = await self.wa_qualify(credential, version.settings)
+            try:
+                ProfileSelection(
+                    self.store.tenant_id,
+                    product_id,
+                    project_id,
+                    selected_account,
+                    region,
+                    selected_role,
+                    role["record_id"],
+                    tuple(settings["pillars"]),
+                    qualification,
+                ).fingerprint()
+            except (ValueError, KeyError, TypeError):
+                raise HTTPException(409, detail={"code": "provider_unqualified"}) from None
+            verified["source_role_qualification"] = qualification
         if service_id == "finops":
             verified["finops"] = version.settings.get("finops") or {}
         return store, verified
@@ -472,6 +506,9 @@ class GatewayConfigurationBackend:
 
     async def admission_authority(self, product_id, project_id, service_id, run_input=None):
         configuration, version = await self.current(product_id, project_id, service_id)
+        if service_id == "well_architected":
+            await self._wa_admission_readback(configuration, version, run_input or {})
+            raise HTTPException(503, detail={"code": "work_authority_unavailable"})
         if service_id == "finops" and getattr(self, "finops_authority", None) is not None:
             if self.actor.account_type != "human" or configuration.owner_id != self.actor.user_id or configuration.handoff_state != "linked":
                 raise HTTPException(404, detail={"code": "not_found"})
@@ -547,6 +584,91 @@ class GatewayConfigurationBackend:
             "max_bytes": qualified["max_bytes"],
             "max_files": qualified["max_files"],
         }, source_client
+
+    async def _wa_admission_readback(self, configuration, version, run_input):
+        if self.actor.account_type != "human" or configuration.owner_id != self.actor.user_id or configuration.handoff_state != "linked":
+            raise HTTPException(404, detail={"code": "not_found"})
+        if version.state != "ready" or version.gaps or version.settings.get("enabled") is not True:
+            raise HTTPException(409, detail={"code": "configuration_disabled"})
+        if run_input.get("configuration_revision") != version.revision:
+            raise HTTPException(409, detail={"code": "stale_revision"})
+        triggers = version.settings.get("triggers") or []
+        if not any(
+            trigger.get("kind") == "manual"
+            and trigger.get("enabled") is True
+            and trigger.get("capability") == "architecture_review"
+            and trigger.get("binding_id") == run_input.get("binding_id")
+            for trigger in triggers
+        ):
+            raise HTTPException(409, detail={"code": "trigger_disabled"})
+        sources = run_input.get("sources")
+        allowed = await self.source_rights(configuration.project_id)
+        if (
+            sources != version.settings.get("source_refs")
+            or not isinstance(sources, list)
+            or any(not isinstance(source, dict) or (source.get("source_connection_id"), source.get("record_id")) not in allowed for source in sources)
+        ):
+            raise HTTPException(404, detail={"code": "not_found"})
+        if self.wa_profile_client is None:
+            raise HTTPException(503, detail={"code": "native_readback_unavailable"})
+        store, verified = await self.binding_authority(configuration.product_id, configuration.project_id, "well_architected")
+        if verified["configuration_id"] != configuration.configuration_id or verified["configuration_revision"] != version.revision:
+            raise HTTPException(409, detail={"code": "stale_revision"})
+        binding = await store.binding(run_input["binding_id"])
+        reference = binding.native_resource_ref or {}
+        identity = binding.provider_identity or {}
+        if (
+            binding.configuration_id != configuration.configuration_id
+            or binding.scope != verified["scope"]
+            or binding.connection_ref != verified["connection_ref"]
+            or binding.state != "ready"
+            or binding.gaps
+            or reference.get("tenant_id") != self.store.tenant_id
+            or reference.get("project_id") != configuration.project_id
+            or reference.get("record_type") != "agent_profile"
+            or reference.get("source_connection_id") != verified["connection_ref"]["record_id"]
+            or any(identity.get(field) != verified[field] for field in ("account_id", "region", "role_arn"))
+        ):
+            raise HTTPException(409, detail={"code": "binding_or_delegation_unavailable"})
+        settings = version.settings["well_architected"]
+        try:
+            selection = ProfileSelection(
+                self.store.tenant_id,
+                configuration.product_id,
+                configuration.project_id,
+                verified["account_id"],
+                verified["region"],
+                verified["role_arn"],
+                settings["execution_role_ref"]["record_id"],
+                tuple(settings["pillars"]),
+                verified["source_role_qualification"],
+            )
+            client = await self.wa_profile_client(verified, version)
+            if client is None:
+                raise ProfileIdentityError("native Profile client unavailable")
+            observed = await ProfileBindingProvider(client, selection, verified["connection_ref"]).read(reference, verified)
+        except (BotoCoreError, ClientError, ConnectionError, TimeoutError, ProfileIdentityError, KeyError, TypeError, ValueError):
+            raise HTTPException(503, detail={"code": "native_readback_unavailable"}) from None
+        if observed["state"] != "ready":
+            changed = await self.db.execute(
+                update(Binding)
+                .where(
+                    Binding.tenant_id == binding.tenant_id,
+                    Binding.binding_id == binding.binding_id,
+                    Binding.revision == binding.revision,
+                    Binding.generation == binding.generation,
+                    Binding.state == "ready",
+                )
+                .values(
+                    state="blocked", revision=Binding.revision + 1, gaps=observed["gaps"], readiness=[*binding.readiness, *observed["readiness"]]
+                ),
+                execution_options={"synchronize_session": False},
+            )
+            if changed.rowcount != 1:
+                await self.db.rollback()
+                raise HTTPException(409, detail={"code": "stale_binding_generation"})
+            await self.db.commit()
+            raise HTTPException(409, detail={"code": "native_profile_drift"})
 
     async def incident_authority(self, receipt):
         configuration = await self.db.get(Configuration, (receipt.tenant_id, receipt.configuration_id))
@@ -1039,7 +1161,8 @@ class GatewayConfigurationBackend:
                 ):
                     raise HTTPException(503, detail={"code": "selected_connection_unavailable"})
         devops = settings.get("devops")
-        if devops is not None:
+        well_architected = settings.get("well_architected")
+        if devops is not None or well_architected is not None:
             connections = await _product_call(authorized_connections(self.db, self.actor)) if self.actor.account_type == "human" else []
             allowed_connections = {connection_id for connection_id, _ in allowed}
             available = {
@@ -1048,7 +1171,7 @@ class GatewayConfigurationBackend:
                 "items": [item for item, _ in connections if item.get("connection_ref", {}).get("id") in allowed_connections],
             }
             connection_refs = authorized_connection_refs(available, self.store.tenant_id, project_id)
-            for reference in _record_refs(devops):
+            for reference in _record_refs(devops if devops is not None else well_architected):
                 if reference.get("tenant_id") != self.store.tenant_id or reference.get("project_id") != project_id:
                     raise HTTPException(404, detail={"code": "not_found"})
                 if reference.get("record_type") == "connection":
@@ -1306,7 +1429,7 @@ class GatewayConfigurationBackend:
                 return view(*replay)
             if "profile_ref" in settings and settings["profile_ref"] != profile_ref:
                 raise HTTPException(422, detail={"code": "invalid_profile_ref"})
-            if service_id in {"devops", "finops", "transform"}:
+            if service_id in {"devops", "finops", "well_architected", "transform"}:
                 await self.authorize_settings(settings, project_id)
             configuration, version = await self.store.create(
                 product_id,
@@ -1336,7 +1459,7 @@ class GatewayConfigurationBackend:
             _, pinned_ref, available = await self.profile_inputs(profile, product_id, project_id, service_id)
             if pinned_ref != previous.settings["profile_ref"]:
                 raise HTTPException(409, detail={"code": "refresh_required"})
-            if service_id in {"devops", "finops", "transform"}:
+            if service_id in {"devops", "finops", "well_architected", "transform"}:
                 await self.authorize_settings(settings, project_id)
             configuration, version = await self.store.edit(
                 configuration,
@@ -1365,7 +1488,7 @@ def backend(
     x_l5_delegation_id: str | None = Header(None, alias="X-L5-Delegation-ID"),
 ):
     publish = None
-    if service_id == "security":
+    if service_id in {"security", "well_architected"}:
         queue_url = os.environ.get("L5_WORK_QUEUE_URL")
         publish = sqs_publisher(queue_url) if queue_url else None
     elif service_id == "devops" and os.environ.get("L5_DEVOPS_WORK_QUEUE_URL"):

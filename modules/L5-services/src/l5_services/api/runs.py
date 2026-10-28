@@ -41,7 +41,7 @@ def create_runs_router(backend_dependency):
         backend=Depends(backend_dependency),
     ):
         reject_unqualified_transform(service_id)
-        if service_id not in {"security", "devops", "finops"}:
+        if service_id not in {"security", "devops", "finops", "well_architected"}:
             raise HTTPException(404, detail={"code": "not_found"})
         if idempotency_key is None:
             raise HTTPException(428, detail={"code": "precondition_required"})

@@ -78,8 +78,18 @@ def assess_readiness(
     if service_id == "devops":
         return "disabled", readiness_gaps(settings), policy
     if service_id == "well_architected":
-        return ("needs_input" if settings.get("enabled") else "disabled",
-                ["catalog_mapping_unresolved", "provider_unqualified"], policy)
+        gaps = ["catalog_mapping_unresolved", "provider_unqualified"]
+        if settings.get("enabled"):
+            for field in ("source_refs", "connection_ref", "region"):
+                if not settings.get(field):
+                    gaps.append(field)
+            review = settings.get("well_architected") or {}
+            for field in ("execution_role_ref", "source_store_ref"):
+                if not review.get(field):
+                    gaps.append(f"well_architected.{field}")
+            if not delegation_active:
+                gaps.append("execution_delegation")
+        return ("needs_input" if settings.get("enabled") else "disabled", gaps, policy)
     if service_id == "transform":
         gaps = list(dict.fromkeys(gap["code"] for item in transform_capability_readiness(settings)
                                   for gap in item["gaps"]))

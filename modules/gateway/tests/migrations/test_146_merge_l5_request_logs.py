@@ -98,7 +98,7 @@ def test_merge_preserves_receipts_and_request_logs_from_either_head(pg_url, prev
         assert refused.returncode != 0
         assert "The L5 release retains work history and cannot safely be reversed" in refused.stderr
         with engine.connect() as connection:
-            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "163_merge_connector_cost"
+            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "164_merge_wa_connector"
             for name, table in tables.items():
                 assert dict(connection.execute(select(table)).mappings().one()) == snapshots[name]
     finally:

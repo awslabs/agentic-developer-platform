@@ -6,7 +6,7 @@ from hashlib import sha256
 from uuid import uuid4
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -16,12 +16,15 @@ from l5_services.devops.verification_targets import (
     verify_target,
 )
 from l5_services.dispatcher import dispatch_work
+from l5_services.models.binding import Binding
+from l5_services.models.configuration import Configuration
 from l5_services.models.preparation import AdmissionPreparation
 from l5_services.models.receipt import RunReceipt
 from l5_services.models.run import Run, view_run
 from l5_services.models.work import Work
 from l5_services.run_access import RunStore
 from l5_services.run_input import validate_run_input
+from l5_services.wa_fence import active_generation
 
 
 FINOPS_AUTHORITY_FIELDS = frozenset({
@@ -39,6 +42,29 @@ async def persist_admission(session: AsyncSession, run: Run, receipt: RunReceipt
             and run.run_id == receipt.run_id == work.run_id):
         raise ValueError("run, receipt and work must describe the same scoped admission")
     try:
+        if run.service_id == "well_architected":
+            locked = await session.execute(update(Configuration).where(
+                Configuration.tenant_id == run.tenant_id,
+                Configuration.configuration_id == run.configuration_id,
+                Configuration.product_id == run.product_id,
+                Configuration.project_id == run.project_id,
+                Configuration.service_id == run.service_id,
+                Configuration.current_revision == run.configuration_revision,
+            ).values(current_revision=Configuration.current_revision))
+            if locked.rowcount != 1:
+                raise HTTPException(409, detail={"code": "stale_revision"})
+            locked = await session.execute(update(Binding).where(
+                Binding.tenant_id == run.tenant_id,
+                Binding.binding_id == run.binding_id,
+                Binding.configuration_id == run.configuration_id,
+                Binding.service_id == run.service_id,
+                Binding.generation == run.binding_generation,
+                Binding.state == "ready",
+            ).values(generation=Binding.generation))
+            if locked.rowcount != 1:
+                raise HTTPException(409, detail={"code": "stale_binding_generation"})
+            if await active_generation(session, run.tenant_id, configuration_id=run.configuration_id):
+                raise HTTPException(409, detail={"code": "native_generation_active"})
         session.add(run)
         await session.flush()
         if receipt.operation == "retry":

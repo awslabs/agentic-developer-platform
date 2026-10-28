@@ -10,7 +10,7 @@ from tests.migrations.conftest_postgres import GATEWAY_ROOT, upgrade
 
 def test_connector_registry_extends_gateway_history():
     scripts = ScriptDirectory(str(GATEWAY_ROOT / "alembic"))
-    assert scripts.get_heads() == ["163_merge_connector_cost"]
+    assert scripts.get_heads() == ["164_merge_wa_connector"]
     assert scripts.get_revision("156_connector_cell_authority").down_revision == "155_l5_publication_retry"
 
 

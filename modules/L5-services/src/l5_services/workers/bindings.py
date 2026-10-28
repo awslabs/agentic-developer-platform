@@ -52,7 +52,25 @@ async def execute_setup_work(sessions, envelope, authorize, *, now=None):
         if intent.request["action"] == "create":
             await store.finish_create(intent.operation_id, verified, provider)
         elif intent.request["action"] == "link":
-            await store.finish_link(intent.operation_id, verified, provider)
+            try:
+                result = await store.finish_link(intent.operation_id, verified, provider)
+            except HTTPException as error:
+                if intent.service_id != "well_architected" or error.status_code != 404:
+                    raise
+                operation = await store.operation(intent.operation_id)
+                if operation.state != "blocked":
+                    operation.state = "blocked"
+                    operation.gaps = ["native_profile_claim_denied"]
+                    operation.revision += 1
+                work.blocked_at = now
+                work.last_error = operation.gaps[0]
+                await session.commit()
+                return False
+            if intent.service_id == "well_architected" and result.state == "blocked":
+                work.blocked_at = now
+                work.last_error = result.gaps[0]
+                await session.commit()
+                return False
         else:
             try:
                 await store.finish_control(intent.operation_id, verified, provider)

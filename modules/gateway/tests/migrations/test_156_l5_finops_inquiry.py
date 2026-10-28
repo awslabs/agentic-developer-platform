@@ -13,14 +13,15 @@ from tests.migrations.conftest_postgres import GATEWAY_ROOT, run_alembic, upgrad
 
 def test_finops_inquiry_bridge_extends_publication_retry_history():
     scripts = ScriptDirectory(str(GATEWAY_ROOT / "alembic"))
-    assert scripts.get_heads() == ["163_merge_connector_cost"]
+    assert scripts.get_heads() == ["164_merge_wa_connector"]
     assert scripts.get_revision("157_merge_transform_inquiry").down_revision == ("156_merge_transform_retry", "156_l5_finops_inquiry")
     assert scripts.get_revision("156_l5_finops_inquiry").down_revision == "155_l5_publication_retry"
     assert scripts.get_revision("155_l5_publication_retry").down_revision == "154_l5_finops_ownership"
 
 
+@pytest.mark.parametrize("upgrade_target", ["156_l5_finops_inquiry", "head"])
 @pytest.mark.parametrize("initial_revision", ["155_l5_publication_retry", "156_merge_transform_retry", "156_l5_finops_inquiry"])
-def test_gateway_upgrade_preserves_attempt_and_question_digest(pg_url, initial_revision):
+def test_gateway_upgrade_preserves_attempt_and_question_digest(pg_url, initial_revision, upgrade_target):
     upgrade(pg_url, initial_revision)
     engine = create_engine(pg_url)
     question = "What was spent?"
@@ -93,7 +94,7 @@ def test_gateway_upgrade_preserves_attempt_and_question_digest(pg_url, initial_r
             attempt_before = dict(connection.execute(select(old_attempts)).mappings().one())
             run_before = dict(connection.execute(select(Run)).mappings().one())
 
-        upgrade(pg_url)
+        upgrade(pg_url, upgrade_target)
         with engine.begin() as connection:
             columns = {column["name"]: column for column in inspect(connection).get_columns(WorkerAttempt.__tablename__)}
             assert set(columns) == set(WorkerAttempt.__table__.columns.keys())
@@ -119,7 +120,7 @@ def test_gateway_upgrade_preserves_attempt_and_question_digest(pg_url, initial_r
         assert refused.returncode != 0
         assert "retains work history" in refused.stderr
         with engine.connect() as connection:
-            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "163_merge_connector_cost"
+            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "164_merge_wa_connector"
             assert dict(connection.execute(select(WorkerAttempt)).mappings().one()) == saved_attempt
             assert dict(connection.execute(select(Run)).mappings().one()) == run_before
     finally:

@@ -1197,3 +1197,105 @@ async def test_logged_out_native_launch_is_denied_before_rate_or_provider(
     session.assert_awaited_once_with("Bearer offline-placeholder")
     limiter.assert_not_awaited()
     scope.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_well_architected_configuration_handoff_is_conditional(
+    test_client,
+    test_engine,
+    db_session,
+    l5_owner,
+    monkeypatch,
+):
+    from src import l5_integration
+
+    async with test_engine.begin() as connection:
+        await connection.run_sync(L5Base.metadata.create_all)
+    created = await test_client.post("/v1/products", json=REQUEST, headers={"Idempotency-Key": "create_wa02_host_00001"})
+    assert created.status_code == 201, created.text
+    product_id, project_id = created.json()["product_id"], created.json()["project_id"]
+    profile_path = f"/v1/products/{product_id}/projects/{project_id}"
+    document = {
+        "tenant_id": l5_owner.org_id,
+        "project_id": project_id,
+        "source_connection_id": "fixture-connection",
+        "record_type": "document",
+        "record_id": "architecture-document",
+        "record_revision": "revision-1",
+    }
+    monkeypatch.setattr(l5_integration, "permitted_source_refs", AsyncMock(return_value={("fixture-connection", "architecture-document")}))
+    from src.products import source_routes
+
+    monkeypatch.setattr(source_routes, "permitted_source_refs", AsyncMock(return_value={("fixture-connection", "architecture-document")}))
+    monkeypatch.setattr(
+        l5_integration,
+        "authorized_connections",
+        AsyncMock(return_value=[({"connection_ref": {"kind": "credential", "id": "fixture-connection"}}, None)]),
+    )
+    patched = await test_client.patch(
+        f"{profile_path}/configuration",
+        json={
+            "configuration": {
+                "basic": {"documents": [document]},
+                "selected_capabilities": [{"capability": "architecture_review", "ownership_mode": "managed"}],
+            }
+        },
+        headers={"Idempotency-Key": "wa02_select_cap_00001", "If-Profile-Revision": "1"},
+    )
+    assert patched.status_code == 200, patched.text
+
+    actual_link = l5_integration.link_l5_configuration
+    calls = []
+
+    async def conflicting_link(*args):
+        calls.append("attempt")
+        raise HTTPException(412, detail={"code": "stale_revision"})
+
+    monkeypatch.setattr(l5_integration, "link_l5_configuration", conflicting_link)
+    path = f"{profile_path}/services/well_architected/configuration"
+    saved = await test_client.put(
+        path,
+        json={
+            "service_id": "well_architected",
+            "capabilities": ["architecture_review"],
+            "well_architected": {"review_mode": "source_only", "pillars": ["SECURITY"]},
+        },
+        headers={"Idempotency-Key": "wa02_create_config_00001", "If-None-Match": "*"},
+    )
+    assert saved.status_code == 201, saved.text
+    assert saved.json()["handoff_state"] == "conflict"
+    assert saved.json()["settings"]["source_refs"] == [document]
+    assert (await test_client.get(path)).json()["hash"] == saved.json()["hash"]
+    monkeypatch.setattr(l5_integration, "link_l5_configuration", actual_link)
+    retry = await test_client.post(f"{path}/handoff", headers={"Idempotency-Key": "wa02_retry_link_00001", "If-Match": saved.headers["ETag"]})
+    assert retry.status_code == 200, retry.text
+    assert retry.json()["handoff_state"] == "linked"
+    assert len(calls) == 1
+    assert (await test_client.get(path)).status_code == 200
+    current_profile = await test_client.get(profile_path)
+    assert current_profile.status_code == 200, current_profile.text
+    new_ref = {**saved.json()["settings"]["profile_ref"], "record_revision": str(current_profile.json()["revision"])}
+    stale = await test_client.post(
+        f"{path}/refresh", json={"profile_ref": new_ref}, headers={"Idempotency-Key": "wa02_stale_edit_0001", "If-Match": '"old-hash"'}
+    )
+    assert stale.status_code == 412, stale.text
+    assert stale.json()["detail"]["code"] == "stale_revision"
+    stale_edit = await test_client.put(path, json={"enabled": True}, headers={"Idempotency-Key": "wa02_stale_put_0001", "If-Match": '"old-hash"'})
+    assert stale_edit.status_code == 412, stale_edit.text
+    assert (await test_client.get(path)).json()["hash"] == saved.json()["hash"]
+    assert (await test_client.post(f"{path}/check")).json()["provider_contacted"] is False
+    refused = await test_client.post(
+        f"{profile_path}/services/well_architected/binding-operations",
+        json={"action": "create", "configuration_revision": 1},
+        headers={"Idempotency-Key": "wa02_unqualified_00001"},
+    )
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"]["code"] == "connection_not_selected"
+    from l5_services.models.setup import SetupIntent
+
+    assert await db_session.scalar(select(func.count()).select_from(SetupIntent)) == 0
+    db_session.expire_all()
+    project = await db_session.get(Project, (l5_owner.org_id, project_id))
+    selection = project.configuration["selected_capabilities"][0]
+    assert selection["capability"] == "architecture_review"
+    assert selection["configuration_ref"]["record_id"] == saved.json()["configuration_id"]
