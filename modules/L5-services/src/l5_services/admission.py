@@ -67,6 +67,20 @@ async def persist_admission(session: AsyncSession, run: Run, receipt: RunReceipt
                 raise HTTPException(409, detail={"code": "native_generation_active"})
         session.add(run)
         await session.flush()
+        if run.service_id == "well_architected" and (run.admission or {}).get("source_snapshots"):
+            from l5_services.source_retention import RetentionError, pin_source_hold
+
+            retention = run.admission.get("source_retention") or {}
+            try:
+                required_until = _instant(retention.get("required_until"))
+                policy_expires_at = _instant(retention.get("policy_expires_at"))
+                for snapshot in run.admission["source_snapshots"]:
+                    for name in ("content", "file_manifest"):
+                        await pin_source_hold(session, run, snapshot[name], snapshot=snapshot,
+                                              required_until=required_until, policy_expires_at=policy_expires_at,
+                                              now=datetime.now(UTC))
+            except (RetentionError, HTTPException, KeyError, TypeError) as error:
+                raise HTTPException(409, detail={"code": "source_retention_unavailable"}) from error
         if receipt.operation == "retry":
             receipt.response = view_run(run)
         session.add_all((receipt, work))

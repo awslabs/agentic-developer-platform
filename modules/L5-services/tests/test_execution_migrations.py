@@ -19,7 +19,7 @@ from l5_services.migrations.versions import (
     l5_finops_transform_merge, l5_transform_retry_merge, l5_transform_cleanup,
     l5_transform_inquiry_merge, l5_wa_transform_merge,
     l5_cost_transform_merge, l5_finops_cost_collections, l5_wa_cost_merge,
-    l5_results_and_triage, l5_runs_and_work,
+    l5_results_and_triage, l5_runs_and_work, l5_source_retention,
     l5_worker_attempts, l5_worker_evidence, l5_worker_fences, l5_worker_repair, l5_worker_runtime,
     l5_wa_profile_claims,
 )
@@ -30,7 +30,8 @@ from tests.migrations.conftest_postgres import pg_url as pg_url
 
 def test_execution_migrations_have_one_head():
     scripts = ScriptDirectory(str(Path(migrations.__file__).parent))
-    assert scripts.get_current_head() == "l5_wa_cost_merge"
+    assert scripts.get_current_head() == "l5_source_retention"
+    assert l5_source_retention.down_revision == l5_wa_cost_merge.revision
     assert l5_wa_transform_merge.down_revision == (
         l5_wa_finops_inquiry_merge.revision, l5_transform_inquiry_merge.revision)
     assert l5_finops_wa_merge.down_revision == (
@@ -137,6 +138,7 @@ def test_execution_recovery_upgrade_and_downgrade():
             l5_finops_setup_receipts.upgrade()
             l5_finops_inquiry_attempt.upgrade()
             l5_finops_cost_collections.upgrade()
+            l5_source_retention.upgrade()
             assert tuple(connection.execute(text(
                 "SELECT operation_id, prevention_observation, prevention_policy, prevention_operation_id "
                 "FROM l5_devops_space_intents"
@@ -150,6 +152,7 @@ def test_execution_recovery_upgrade_and_downgrade():
                 }
             row = connection.execute(text("SELECT run_id, no_effect_proof, retry_of FROM l5_service_runs")).one()
             assert tuple(row) == ("run-a", None, None)
+            l5_source_retention.downgrade()
             l5_wa_profile_claims.downgrade()
             l5_finops_cost_collections.downgrade()
             l5_finops_inquiry_attempt.downgrade()
@@ -204,6 +207,7 @@ def test_execution_recovery_upgrade_and_downgrade():
     "l5_transform_cleanup", "l5_finops_transform_merge", "l5_transform_retry_merge",
     "l5_transform_inquiry_merge", "l5_wa_transform_merge",
     "l5_finops_cost_collections", "l5_cost_transform_merge", "l5_wa_cost_merge",
+    "l5_source_retention",
 ])
 def test_migration_graph_upgrades_from_either_branch_and_downgrades(initial_revision):
     _assert_migration_round_trip(create_engine("sqlite:///:memory:"), initial_revision)
@@ -222,6 +226,7 @@ def test_migration_graph_upgrades_from_either_branch_and_downgrades(initial_revi
     "l5_transform_cleanup", "l5_finops_transform_merge", "l5_transform_retry_merge",
     "l5_transform_inquiry_merge", "l5_wa_transform_merge",
     "l5_finops_cost_collections", "l5_cost_transform_merge", "l5_wa_cost_merge",
+    "l5_source_retention",
 ])
 def test_migration_graph_upgrades_and_downgrades_postgres(request, initial_revision):
     _assert_migration_round_trip(create_engine(request.getfixturevalue("pg_url")), initial_revision)
@@ -237,7 +242,7 @@ def test_migration_revisions_fit_alembic_version_column():
 
 def _assert_migration_round_trip(engine, initial_revision):
     scripts = ScriptDirectory(str(Path(migrations.__file__).parent))
-    assert scripts.get_current_head() == "l5_wa_cost_merge"
+    assert scripts.get_current_head() == "l5_source_retention"
     assert l5_transform_cleanup.down_revision == l5_publication_prevention_merge.revision
     try:
         with engine.begin() as connection:
@@ -247,7 +252,7 @@ def _assert_migration_round_trip(engine, initial_revision):
                 })
                 with Operations.context(context):
                     context.run_migrations()
-            assert context.get_current_heads() == ("l5_wa_cost_merge",)
+            assert context.get_current_heads() == ("l5_source_retention",)
             assert set(inspect(connection).get_table_names()) == {
                 *Base.metadata.tables, "alembic_version",
             }

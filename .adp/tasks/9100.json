@@ -1,0 +1,887 @@
+{
+  "version": 2,
+  "issue": 9100,
+  "updated_at": "2026-10-28T15:19:17.934Z",
+  "node_address": "l5-well-architected-9078/epic-9078/w02-execution-clients/wa03-build",
+  "flow_id": "b5ebabe6-5ffc-449c-9d06-229b459d2c29",
+  "plan": [
+    {
+      "id": "coverage",
+      "title": "Account for every selected architecture source",
+      "status": "blocked",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-t1",
+        "AC-01-t2",
+        "AC-01-c-wire",
+        "AC-01-t3",
+        "AC-01-t-live"
+      ],
+      "completed": 5,
+      "total": 6
+    },
+    {
+      "id": "safety",
+      "title": "Keep unsafe sources away from the provider and prove byte delivery",
+      "status": "blocked",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3",
+        "AC-02-c-wire",
+        "AC-02-t4",
+        "AC-02-t-live"
+      ],
+      "completed": 6,
+      "total": 7
+    },
+    {
+      "id": "retention",
+      "title": "Preserve remote-needed sources without allowing revoked reuse",
+      "status": "blocked",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3",
+        "AC-03-c-wire",
+        "AC-03-t4",
+        "AC-03-t-live"
+      ],
+      "completed": 6,
+      "total": 7
+    },
+    {
+      "id": "scenarios",
+      "title": "Make the acceptance scenarios reproducible",
+      "status": "done",
+      "taskIds": [
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "SCN-03-c1",
+        "SCN-03-t1"
+      ],
+      "completed": 6,
+      "total": 6
+    },
+    {
+      "id": "review-repairs",
+      "title": "Correct the four confirmed review defects",
+      "status": "in_progress",
+      "taskIds": [
+        "WA03-R1",
+        "WA03-R2",
+        "WA03-R3",
+        "WA03-R4"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "gateway-retention",
+      "title": "Install source holds through gateway database upgrades",
+      "status": "done",
+      "taskIds": [
+        "WA03-R5",
+        "WA03-R5-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "gateway-formatting",
+      "title": "Keep gateway migration tests compliant with required formatting",
+      "status": "done",
+      "taskIds": [
+        "WA03-R6"
+      ],
+      "completed": 1,
+      "total": 1
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Build deterministic bounded archive and exhaustive provenance manifest for pinned mixed sources",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/source_manifest.py"
+      ],
+      "note": "Prior completion retained; unchanged.",
+      "planStep": {
+        "id": "coverage",
+        "title": "Account for every selected architecture source"
+      },
+      "commits": [
+        "ad91d68"
+      ],
+      "started_at": "2026-10-28T13:50:00.079Z",
+      "finished_at": "2026-10-28T13:53:18.946Z",
+      "run_id": "orch:bf25866c-a37a-5c48-b05b-805828c61ae4",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; unchanged."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run fixed-revision unit fixtures twice and independently enumerate selected Git paths and document hashes",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/well_architected/test_wa03.py"
+      ],
+      "note": "Prior passing result retained; not rerun.",
+      "planStep": {
+        "id": "coverage",
+        "title": "Account for every selected architecture source"
+      },
+      "commits": [
+        "bfba34f"
+      ],
+      "started_at": "2026-10-28T13:53:18.946Z",
+      "finished_at": "2026-10-28T13:53:18.946Z",
+      "run_id": "orch:bf25866c-a37a-5c48-b05b-805828c61ae4",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing result retained; not rerun."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Reject changed or missing selected paths and expose unsupported or remote dependency gaps",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/well_architected/test_wa03.py"
+      ],
+      "note": "Prior passing result retained.",
+      "planStep": {
+        "id": "coverage",
+        "title": "Account for every selected architecture source"
+      },
+      "started_at": "2026-10-28T13:53:18.946Z",
+      "finished_at": "2026-10-28T13:53:18.946Z",
+      "run_id": "orch:bf25866c-a37a-5c48-b05b-805828c61ae4",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing result retained."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Connect pinned package and coverage receipt to the admitted review input",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/source_manifest.py"
+      ],
+      "note": "Prior completion retained; installed gateway admission remains gated.",
+      "planStep": {
+        "id": "coverage",
+        "title": "Account for every selected architecture source"
+      },
+      "commits": [
+        "205a91c"
+      ],
+      "started_at": "2026-10-28T13:53:18.946Z",
+      "finished_at": "2026-10-28T13:55:34.561Z",
+      "run_id": "orch:bf25866c-a37a-5c48-b05b-805828c61ae4",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; installed gateway admission remains gated."
+    },
+    {
+      "id": "AC-01-t3",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Verify admitted review input carries the complete manifest and immutable source references",
+      "status": "done",
+      "covers": [
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/L5-services/tests/well_architected/test_wa03.py"
+      ],
+      "note": "Prior synthetic admitted-run result retained.",
+      "planStep": {
+        "id": "coverage",
+        "title": "Account for every selected architecture source"
+      },
+      "started_at": "2026-10-28T13:55:34.561Z",
+      "finished_at": "2026-10-28T13:55:34.561Z",
+      "run_id": "orch:bf25866c-a37a-5c48-b05b-805828c61ae4",
+      "attempt": 1,
+      "checkpoint_note": "Prior synthetic admitted-run result retained."
+    },
+    {
+      "id": "AC-01-t-live",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Verify deployed manifest against independently enumerated private source scope",
+      "status": "blocked",
+      "covers": [
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Unchanged: WA07 needs integrated installed client, authorized fixtures and deployment. Not attempted.",
+      "planStep": {
+        "id": "coverage",
+        "title": "Account for every selected architecture source"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: WA07 needs integrated installed client, authorized fixtures and deployment. Not attempted."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Reject unsafe, unauthorized, secret-bearing and oversized sources before packaging",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/source_manifest.py"
+      ],
+      "note": "Prior quoted-secret and expanded-byte repairs retained unchanged.",
+      "planStep": {
+        "id": "safety",
+        "title": "Keep unsafe sources away from the provider and prove byte delivery"
+      },
+      "commits": [
+        "3cd5b86"
+      ],
+      "started_at": "2026-10-28T13:55:34.561Z",
+      "finished_at": "2026-10-28T13:57:02.316Z",
+      "run_id": "orch:bf25866c-a37a-5c48-b05b-805828c61ae4",
+      "attempt": 1,
+      "checkpoint_note": "Prior quoted-secret and expanded-byte repairs retained unchanged."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Verify valid private-object byte digest and pinned provider handoff fixture",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/well_architected/test_wa03.py"
+      ],
+      "note": "Prior mock readback result retained; installed provider ingestion remains unverified.",
+      "planStep": {
+        "id": "safety",
+        "title": "Keep unsafe sources away from the provider and prove byte delivery"
+      },
+      "commits": [
+        "7b07ddb"
+      ],
+      "started_at": "2026-10-28T13:57:02.316Z",
+      "finished_at": "2026-10-28T13:58:24.170Z",
+      "run_id": "orch:bf25866c-a37a-5c48-b05b-805828c61ae4",
+      "attempt": 1,
+      "checkpoint_note": "Prior mock readback result retained; installed provider ingestion remains unverified."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Reject traversal, symlink and duplicate-path byte fixtures",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/well_architected/test_wa03.py"
+      ],
+      "note": "Prior passing result retained.",
+      "planStep": {
+        "id": "safety",
+        "title": "Keep unsafe sources away from the provider and prove byte delivery"
+      },
+      "started_at": "2026-10-28T13:57:02.316Z",
+      "finished_at": "2026-10-28T13:57:02.316Z",
+      "run_id": "orch:bf25866c-a37a-5c48-b05b-805828c61ae4",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing result retained."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Reject secrets, oversized inputs and foreign-source authority fixtures",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/well_architected/test_wa03.py"
+      ],
+      "note": "Prior negative-fixture and quoted-secret/expanded-byte regression results retained.",
+      "planStep": {
+        "id": "safety",
+        "title": "Keep unsafe sources away from the provider and prove byte delivery"
+      },
+      "started_at": "2026-10-28T13:57:02.316Z",
+      "finished_at": "2026-10-28T13:57:02.316Z",
+      "run_id": "orch:bf25866c-a37a-5c48-b05b-805828c61ae4",
+      "attempt": 1,
+      "checkpoint_note": "Prior negative-fixture and quoted-secret/expanded-byte regression results retained."
+    },
+    {
+      "id": "AC-02-c-wire",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Require immutable private byte readback and separate provider-consumption evidence at handoff",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/source_manifest.py"
+      ],
+      "note": "Prior local completion retained; installed provider wiring remains WA04/WA07-owned.",
+      "planStep": {
+        "id": "safety",
+        "title": "Keep unsafe sources away from the provider and prove byte delivery"
+      },
+      "commits": [
+        "7924ffd"
+      ],
+      "started_at": "2026-10-28T13:58:24.170Z",
+      "finished_at": "2026-10-28T14:00:39.517Z",
+      "run_id": "orch:bf25866c-a37a-5c48-b05b-805828c61ae4",
+      "attempt": 1,
+      "checkpoint_note": "Prior local completion retained; installed provider wiring remains WA04/WA07-owned."
+    },
+    {
+      "id": "AC-02-t4",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Deny provider handoff on failed store digest, revoked read policy or missing consumption receipt",
+      "status": "done",
+      "covers": [
+        "AC-02-c-wire"
+      ],
+      "files": [
+        "modules/L5-services/tests/well_architected/test_wa03.py"
+      ],
+      "note": "Prior mock denial results retained.",
+      "planStep": {
+        "id": "safety",
+        "title": "Keep unsafe sources away from the provider and prove byte delivery"
+      },
+      "started_at": "2026-10-28T14:00:39.517Z",
+      "finished_at": "2026-10-28T14:00:39.517Z",
+      "run_id": "orch:bf25866c-a37a-5c48-b05b-805828c61ae4",
+      "attempt": 1,
+      "checkpoint_note": "Prior mock denial results retained."
+    },
+    {
+      "id": "AC-02-t-live",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Read back private object and installed-provider ingestion and effective read-policy denial",
+      "status": "blocked",
+      "covers": [
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "Unchanged: WA07 needs WA01-qualified provider semantics, authorized private store and installed fixtures. Not attempted.",
+      "planStep": {
+        "id": "safety",
+        "title": "Keep unsafe sources away from the provider and prove byte delivery"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: WA07 needs WA01-qualified provider semantics, authorized private store and installed fixtures. Not attempted."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Retain pinned source bytes until terminal proof and policy-safe release",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/source_retention.py",
+        "modules/L5-services/src/l5_services/models/source_retention.py",
+        "modules/L5-services/src/l5_services/migrations/versions/l5_source_retention.py"
+      ],
+      "note": "Prior retention implementation and gateway integration repair retained.",
+      "planStep": {
+        "id": "retention",
+        "title": "Preserve remote-needed sources without allowing revoked reuse"
+      },
+      "commits": [
+        "d2b127b"
+      ],
+      "started_at": "2026-10-28T14:00:39.517Z",
+      "finished_at": "2026-10-28T14:02:52.157Z",
+      "run_id": "orch:bf25866c-a37a-5c48-b05b-805828c61ae4",
+      "attempt": 1,
+      "checkpoint_note": "Prior retention implementation and gateway integration repair retained."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Exercise controlled-clock running and unknown-state expiry, terminal release and cleanup",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/well_architected/test_wa03.py"
+      ],
+      "note": "Prior controlled-clock and multi-version cleanup results retained.",
+      "planStep": {
+        "id": "retention",
+        "title": "Preserve remote-needed sources without allowing revoked reuse"
+      },
+      "started_at": "2026-10-28T14:02:52.157Z",
+      "finished_at": "2026-10-28T14:02:52.157Z",
+      "run_id": "orch:bf25866c-a37a-5c48-b05b-805828c61ae4",
+      "attempt": 1,
+      "checkpoint_note": "Prior controlled-clock and multi-version cleanup results retained."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Deny revoked reader reuse while preserving held bytes",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/well_architected/test_wa03.py"
+      ],
+      "note": "Prior revocation fixture result retained.",
+      "planStep": {
+        "id": "retention",
+        "title": "Preserve remote-needed sources without allowing revoked reuse"
+      },
+      "started_at": "2026-10-28T14:02:52.157Z",
+      "finished_at": "2026-10-28T14:02:52.157Z",
+      "run_id": "orch:bf25866c-a37a-5c48-b05b-805828c61ae4",
+      "attempt": 1,
+      "checkpoint_note": "Prior revocation fixture result retained."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Reject incompatible mandatory source-retention policy before Start",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/well_architected/test_wa03.py"
+      ],
+      "note": "Prior policy and snapshot-expiry rejection results retained.",
+      "planStep": {
+        "id": "retention",
+        "title": "Preserve remote-needed sources without allowing revoked reuse"
+      },
+      "started_at": "2026-10-28T14:02:52.157Z",
+      "finished_at": "2026-10-28T14:02:52.157Z",
+      "run_id": "orch:bf25866c-a37a-5c48-b05b-805828c61ae4",
+      "attempt": 1,
+      "checkpoint_note": "Prior policy and snapshot-expiry rejection results retained."
+    },
+    {
+      "id": "AC-03-c-wire",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Connect source hold to existing snapshot expiry and run lifecycle",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/admission.py",
+        "modules/L5-services/src/l5_services/workers/execution.py"
+      ],
+      "note": "Prior SQL reservation implementation retained. Product physical cleanup remains WA07-owned.",
+      "planStep": {
+        "id": "retention",
+        "title": "Preserve remote-needed sources without allowing revoked reuse"
+      },
+      "commits": [
+        "b5fc1ed"
+      ],
+      "started_at": "2026-10-28T14:02:52.157Z",
+      "finished_at": "2026-10-28T14:05:36.164Z",
+      "run_id": "orch:bf25866c-a37a-5c48-b05b-805828c61ae4",
+      "attempt": 1,
+      "checkpoint_note": "Prior SQL reservation implementation retained. Product physical cleanup remains WA07-owned."
+    },
+    {
+      "id": "AC-03-t4",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Verify expiry and run lifecycle honor retained source hold",
+      "status": "done",
+      "covers": [
+        "AC-03-c-wire"
+      ],
+      "files": [
+        "modules/L5-services/tests/well_architected/test_wa03.py"
+      ],
+      "note": "Prior atomic admission and rollback results retained.",
+      "planStep": {
+        "id": "retention",
+        "title": "Preserve remote-needed sources without allowing revoked reuse"
+      },
+      "started_at": "2026-10-28T14:05:36.164Z",
+      "finished_at": "2026-10-28T14:05:36.164Z",
+      "run_id": "orch:bf25866c-a37a-5c48-b05b-805828c61ae4",
+      "attempt": 1,
+      "checkpoint_note": "Prior atomic admission and rollback results retained."
+    },
+    {
+      "id": "AC-03-t-live",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Read back held/deleted objects, revoked access and release receipt in deployed target",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c-wire"
+      ],
+      "files": [],
+      "note": "Unchanged: WA07 needs integrated Product cleanup, deployment, object readback and terminal proof. Not attempted.",
+      "planStep": {
+        "id": "retention",
+        "title": "Preserve remote-needed sources without allowing revoked reuse"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: WA07 needs integrated Product cleanup, deployment, object readback and terminal proof. Not attempted."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Expose fixed-revision mixed-source coverage scenario selector",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/tests/well_architected/test_wa03.py"
+      ],
+      "note": "Existing selector retained unchanged.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Make the acceptance scenarios reproducible"
+      },
+      "commits": [
+        "434c45f"
+      ],
+      "started_at": "2026-10-28T14:05:36.164Z",
+      "finished_at": "2026-10-28T14:06:18.318Z",
+      "run_id": "orch:bf25866c-a37a-5c48-b05b-805828c61ae4",
+      "attempt": 1,
+      "checkpoint_note": "Existing selector retained unchanged."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run test_wa03.py::test_ac_01 with independent enumeration fixture",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/well_architected/test_wa03.py"
+      ],
+      "note": "Prior passing result retained.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Make the acceptance scenarios reproducible"
+      },
+      "started_at": "2026-10-28T14:06:18.318Z",
+      "finished_at": "2026-10-28T14:06:18.318Z",
+      "run_id": "orch:bf25866c-a37a-5c48-b05b-805828c61ae4",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing result retained."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Expose source safety and handoff scenario selector",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/tests/well_architected/test_wa03.py"
+      ],
+      "note": "Existing selector and pre-storage rejection cases retained unchanged.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Make the acceptance scenarios reproducible"
+      },
+      "commits": [
+        "736eace"
+      ],
+      "started_at": "2026-10-28T14:06:18.318Z",
+      "finished_at": "2026-10-28T14:07:05.148Z",
+      "run_id": "orch:bf25866c-a37a-5c48-b05b-805828c61ae4",
+      "attempt": 1,
+      "checkpoint_note": "Existing selector and pre-storage rejection cases retained unchanged."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run test_wa03.py::test_ac_02 with negative-byte and store-readback fixtures",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/well_architected/test_wa03.py"
+      ],
+      "note": "Prior seven-mode passing result retained.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Make the acceptance scenarios reproducible"
+      },
+      "started_at": "2026-10-28T14:07:05.148Z",
+      "finished_at": "2026-10-28T14:07:05.148Z",
+      "run_id": "orch:bf25866c-a37a-5c48-b05b-805828c61ae4",
+      "attempt": 1,
+      "checkpoint_note": "Prior seven-mode passing result retained."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Expose retention and revocation scenario selector",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/tests/well_architected/test_wa03.py"
+      ],
+      "note": "Existing selector retained unchanged.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Make the acceptance scenarios reproducible"
+      },
+      "commits": [
+        "ea7d951"
+      ],
+      "started_at": "2026-10-28T14:07:05.148Z",
+      "finished_at": "2026-10-28T14:11:41.263Z",
+      "run_id": "orch:bf25866c-a37a-5c48-b05b-805828c61ae4",
+      "attempt": 1,
+      "checkpoint_note": "Existing selector retained unchanged."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run test_wa03.py::test_ac_03 with controlled-clock and terminal-proof fixtures",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/well_architected/test_wa03.py"
+      ],
+      "note": "Prior passing result retained.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Make the acceptance scenarios reproducible"
+      },
+      "started_at": "2026-10-28T14:11:41.263Z",
+      "finished_at": "2026-10-28T14:11:41.263Z",
+      "run_id": "orch:bf25866c-a37a-5c48-b05b-805828c61ae4",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing result retained."
+    },
+    {
+      "id": "WA03-R1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Reject quoted secret keys before archive storage",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-t3"
+      ],
+      "files": [
+        "modules/L5-services/src/l5_services/source_manifest.py",
+        "modules/L5-services/tests/well_architected/test_wa03.py"
+      ],
+      "note": "Prior repair and passing regression evidence retained; unchanged.",
+      "planStep": {
+        "id": "review-repairs",
+        "title": "Correct the four confirmed review defects"
+      },
+      "started_at": "2026-10-28T14:33:25.121Z",
+      "finished_at": "2026-10-28T14:33:25.121Z",
+      "run_id": "02a5027e-d735-58f2-9ba0-60fbf2f94f14",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair and passing regression evidence retained; unchanged."
+    },
+    {
+      "id": "WA03-R2",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Bound every expanded archive entry including the manifest",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-t3"
+      ],
+      "files": [
+        "modules/L5-services/src/l5_services/source_manifest.py",
+        "modules/L5-services/tests/well_architected/test_wa03.py"
+      ],
+      "note": "Prior repair and passing boundary regression evidence retained; unchanged.",
+      "planStep": {
+        "id": "review-repairs",
+        "title": "Correct the four confirmed review defects"
+      },
+      "started_at": "2026-10-28T14:33:25.121Z",
+      "finished_at": "2026-10-28T14:33:25.121Z",
+      "run_id": "02a5027e-d735-58f2-9ba0-60fbf2f94f14",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair and passing boundary regression evidence retained; unchanged."
+    },
+    {
+      "id": "WA03-R3",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Evaluate cleanup holds for the requested immutable version",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-t1"
+      ],
+      "files": [
+        "modules/L5-services/src/l5_services/source_retention.py",
+        "modules/L5-services/tests/well_architected/test_wa03.py"
+      ],
+      "note": "Prior repair and passing multi-version regression evidence retained; unchanged.",
+      "planStep": {
+        "id": "review-repairs",
+        "title": "Correct the four confirmed review defects"
+      },
+      "started_at": "2026-10-28T14:33:25.121Z",
+      "finished_at": "2026-10-28T14:33:25.121Z",
+      "run_id": "02a5027e-d735-58f2-9ba0-60fbf2f94f14",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair and passing multi-version regression evidence retained; unchanged."
+    },
+    {
+      "id": "WA03-R4",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Align migration regression coverage with the source-retention schema head",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/test_execution_migrations.py"
+      ],
+      "note": "Prior L5 migration fixture repair retained. Earlier PostgreSQL skips are not reclassified.",
+      "planStep": {
+        "id": "review-repairs",
+        "title": "Correct the four confirmed review defects"
+      },
+      "started_at": "2026-10-28T14:33:25.121Z",
+      "finished_at": "2026-10-28T14:33:25.121Z",
+      "run_id": "02a5027e-d735-58f2-9ba0-60fbf2f94f14",
+      "attempt": 1,
+      "checkpoint_note": "Prior L5 migration fixture repair retained. Earlier PostgreSQL skips are not reclassified."
+    },
+    {
+      "id": "WA03-R5",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Install source-retention storage through gateway migrations",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/alembic/versions/165_l5_source_retention.py"
+      ],
+      "note": "Prior forward migration retained unchanged.",
+      "planStep": {
+        "id": "gateway-retention",
+        "title": "Install source holds through gateway database upgrades"
+      },
+      "started_at": "2026-10-28T15:13:10.333Z",
+      "finished_at": "2026-10-28T15:13:10.333Z",
+      "run_id": "02a5027e-d735-58f2-9ba0-60fbf2f94f14",
+      "attempt": 1,
+      "checkpoint_note": "Prior forward migration retained unchanged."
+    },
+    {
+      "id": "WA03-R5-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Verify gateway upgrades and retained holds across the new schema head",
+      "status": "done",
+      "covers": [
+        "WA03-R5"
+      ],
+      "files": [
+        "modules/gateway/tests/migrations/test_165_l5_source_retention.py",
+        "modules/gateway/tests/migrations/test_143_merge_l5_conversations.py",
+        "modules/gateway/tests/migrations/test_163_merge_connector_cost.py",
+        "modules/gateway/tests/migrations/l5_schema.py"
+      ],
+      "note": "Prior 143-test result retained. After formatting-only repair, both tests in test_165_l5_source_retention.py passed again on PostgreSQL.",
+      "planStep": {
+        "id": "gateway-retention",
+        "title": "Install source holds through gateway database upgrades"
+      },
+      "started_at": "2026-10-28T15:13:10.333Z",
+      "finished_at": "2026-10-28T15:13:10.333Z",
+      "run_id": "02a5027e-d735-58f2-9ba0-60fbf2f94f14",
+      "attempt": 1,
+      "checkpoint_note": "Prior 143-test result retained. After formatting-only repair, both tests in test_165_l5_source_retention.py passed again on PostgreSQL."
+    },
+    {
+      "id": "WA03-R6",
+      "kind": "test",
+      "criterion": "required-ci",
+      "title": "Restore the required gateway Ruff formatting check",
+      "status": "done",
+      "covers": [
+        "WA03-R5"
+      ],
+      "files": [
+        "modules/gateway/tests/migrations/test_165_l5_source_retention.py"
+      ],
+      "note": "Reproduced the formatting failure with pinned Ruff 0.9.6. Applied only formatting, confirmed unchanged Python AST, passed both exact CI Ruff commands across all configured paths, and reran the affected PostgreSQL test module successfully.",
+      "planStep": {
+        "id": "gateway-formatting",
+        "title": "Keep gateway migration tests compliant with required formatting"
+      },
+      "started_at": "2026-10-28T15:19:17.934Z",
+      "finished_at": "2026-10-28T15:19:17.934Z",
+      "run_id": "02a5027e-d735-58f2-9ba0-60fbf2f94f14",
+      "attempt": 1,
+      "checkpoint_note": "Reproduced the formatting failure with pinned Ruff 0.9.6. Applied only formatting, confirmed unchanged Python AST, passed both exact CI Ruff commands across all configured paths, and reran the affected PostgreSQL test module successfully."
+    }
+  ]
+}

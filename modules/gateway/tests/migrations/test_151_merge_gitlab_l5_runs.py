@@ -32,7 +32,7 @@ def test_upgrade_from_deployed_gitlab_or_l5_head_retains_product_home(pg_url, pr
         upgrade(pg_url)
         upgrade(pg_url)
         with engine.connect() as connection:
-            assert connection.execute(text("SELECT version_num FROM alembic_version")).scalars().all() == ["164_merge_wa_connector"]
+            assert connection.execute(text("SELECT version_num FROM alembic_version")).scalars().all() == ["165_l5_source_retention"]
             homes = connection.execute(text("SELECT * FROM product_gitlab_homes")).mappings().all()
             assert [dict(row) for row in homes] == ([before] if before is not None else [])
             inspector = inspect(connection)

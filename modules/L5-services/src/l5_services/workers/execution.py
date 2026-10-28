@@ -396,6 +396,18 @@ class ExecutionService:
                                             repository_ref=head, base_revision=base["record_revision"],
                                             head_revision=head["record_revision"], changed_paths=changed,
                                             release_eligibility=run.admission["release_eligibility"])
+                        if run.service_id == "well_architected":
+                            from l5_services.source_retention import pin_source_hold
+
+                            retention = run.admission["source_retention"]
+                            await pin_source_hold(
+                                session, run, manifest["archive"],
+                                required_until=datetime.fromisoformat(retention["required_until"].replace("Z", "+00:00")),
+                                policy_expires_at=datetime.fromisoformat(
+                                    retention["policy_expires_at"].replace("Z", "+00:00")), now=now,
+                            )
+                            await session.commit()
+                            return {"state": "blocked", "provider_state": "not_started", "manifest": manifest}
                     return {"state": "queued", "manifest": manifest,
                             "next_kind": "submit", "due_at": now}
                 if claim.kind in {"submit", "reconcile"} and not finops_native_reconcile:

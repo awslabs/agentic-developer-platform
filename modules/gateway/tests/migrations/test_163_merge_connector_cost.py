@@ -8,7 +8,7 @@ from tests.migrations.conftest_postgres import GATEWAY_ROOT
 
 def test_join_preserves_connector_and_billing_parent_histories():
     scripts = ScriptDirectory(str(GATEWAY_ROOT / "alembic"))
-    assert scripts.get_heads() == ["164_merge_wa_connector"]
+    assert scripts.get_heads() == ["165_l5_source_retention"]
     assert scripts.get_revision("163_merge_connector_cost").down_revision == (
         "162_merge_connector_transform",
         "158_l5_cost_collections",
@@ -56,6 +56,7 @@ def test_upgrade_plan_applies_only_missing_branch_revisions(previous_heads, pend
         "158_merge_wa_transform",
         "159_merge_wa_cost",
         "164_merge_wa_connector",
+        "165_l5_source_retention",
     }
     revisions = list(scripts.iterate_revisions("head", previous_heads, implicit_base=True))
     assert {revision.revision for revision in revisions} == pending_revisions
