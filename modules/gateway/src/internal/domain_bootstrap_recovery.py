@@ -30,19 +30,28 @@ async def cleanup_authority(db, store, binding, operation, lease, call):
     request = harness("identity").decode_payload(operation["request_payload"])
     lifecycle = json.loads(request.parameters.get("lifecycle_request", "{}"))
     credential, _ = sealed_target(operation, lifecycle.get("region"))
+    closure = None
+    if operation["state"] == "unknown":
+        async with operation_connect(binding) as connection:
+            closure = await harness("settled_bootstrap").read(connection, operation, lease, call)
     require(
         request.action == "provision"
         and request.parameters.get("lifecycle_phase") == "bootstrap-workspace"
         and lifecycle.get("mode") == "existing-account-managed"
         and not request.parameters.get("shared_membership")
-        and operation["state"] == "running"
-        and call["stage"] == "intended"
-        and call["outcome"] is None
-        and call["fence_token"] == lease["fence_token"]
-        and call["attempt_id"] == lease["holder"]
+        and (
+            closure is not None
+            or (
+                operation["state"] == "running"
+                and call["stage"] == "intended"
+                and call["outcome"] is None
+                and call["fence_token"] == lease["fence_token"]
+                and call["attempt_id"] == lease["holder"]
+            )
+        )
         and reserved(credential[0])
     )
-    mappings = await expired_execution_proof(store, binding, operation, lease)
+    mappings = await expired_execution_proof(store, binding, operation, lease, source_principal=call["attempt_id"] if closure else None)
     rows = (
         (
             await db.execute(
@@ -56,7 +65,9 @@ async def cleanup_authority(db, store, binding, operation, lease, call):
         .scalars()
         .all()
     )
-    expirations = [lease["runtime_deadline"], lease["expires_at"]]
+    # Closed leases deliberately clear live deadlines. The immutable execution
+    # grant mappings bound the original authority; never synthesize a live lease.
+    expirations = [] if closure else [lease["runtime_deadline"], lease["expires_at"]]
     expirations.extend(datetime.fromisoformat(m["expired_at"]) for m in mappings)
     for row in rows:
         expiry = datetime.fromisoformat(row.details["expires_at"])
@@ -68,7 +79,8 @@ async def cleanup_authority(db, store, binding, operation, lease, call):
     require(datetime.now(UTC) >= guard)
     return {
         "operation_id": operation["operation_id"],
-        "source_principal": lease["holder"],
+        "source_principal": call["attempt_id"] if closure else lease["holder"],
+        **({"settled_bootstrap": closure, "source_acquired_at": closure["source_audit"]["recorded_at"]} if closure else {}),
         "source_fence": call["fence_token"],
         "source_key": call["idempotency_key"],
         "earliest_owner_evidence_at": guard.isoformat(),
@@ -352,7 +364,7 @@ async def untouched(binding, operation, request, evidence=None):
     return digest({k: artifact[k] for k in ("artifact_id", "source_operation_id", "artifact_metadata_json", "source_payload_digest")})
 
 
-async def prove(db, store, binding, operation, lease, call):
+async def prove(db, store, binding, operation, lease, call, *, settled=False):
     request = harness("identity").decode_payload(operation["request_payload"])
     p = request.parameters
     steps = harness("execution_descriptors").parse_execution_steps(p.get("execution_steps", ""))
@@ -373,6 +385,12 @@ async def prove(db, store, binding, operation, lease, call):
     identity = {key: operation[key] for key in ("org_id", "workspace_id", "operation_id", "plan_digest")}
     identity.update(source_key=call["idempotency_key"], source_fence=call["fence_token"])
     evidence = await run_in_threadpool(read_evidence, identity)
+    closure = None
+    if settled:
+        async with operation_connect(binding) as connection:
+            closure = await harness("settled_bootstrap").read(connection, operation, lease, call)
+        require(evidence["evidence_kind"] == ACQUISITION_KIND)
+    require(evidence.get("settled_bootstrap") == closure)
     authority = await run_in_threadpool(read_authority, credential[0])
     if "attempt_extension" in evidence:
         if evidence["evidence_kind"] == ACQUISITION_KIND:
@@ -436,6 +454,11 @@ async def prove(db, store, binding, operation, lease, call):
             and expiry + timedelta(seconds=900) <= checked <= datetime.now(UTC)
         )
     artifact_digest = await untouched(binding, operation, request, evidence)
+    if settled:
+        async with domain_connect(binding) as connection:
+            journals = await connection.fetch("SELECT * FROM workspace_bootstrap_authority WHERE workspace_id::text=$1", operation["workspace_id"])
+        require(len(journals) == 1)
+        harness("settled_bootstrap").journal_bound(closure, dict(journals[0]))
     require(await run_in_threadpool(read_evidence, identity) == evidence)
     require(await run_in_threadpool(read_authority, credential[0]) == authority)
     require(await untouched(binding, operation, request, evidence) == artifact_digest)
@@ -444,6 +467,7 @@ async def prove(db, store, binding, operation, lease, call):
     created = registrar and evidence["revoked_bootstrap"]["current_generation"] is not None
     return {
         "evidence_kind": evidence["evidence_kind"],
+        **({"settled_bootstrap": closure} if settled else {}),
         **({"attempt_extension": evidence["attempt_extension"]} if "attempt_extension" in evidence else {}),
         "bootstrap_mutations_started": denied or created,
         **({"bootstrap_grants_created": False, "bootstrap_journal_revoked": True, "denied_grant": evidence["denied_grant"]} if denied else {}),

@@ -250,7 +250,7 @@ def collect(
         )
         installer.receipt["bootstrap_historical_context"] = context
         installer.save()
-    return {
+    result = {
         **identity,
         "version": 1,
         "record_id": "sppr1:bootstrap:" + schema.digest(identity),
@@ -286,6 +286,22 @@ def collect(
         "checked_at": now.isoformat(),
         "expires_at": (now + timedelta(hours=1)).isoformat(),
     }
+    if "settled_bootstrap" in descriptor:
+        from harness_jobs.settled_bootstrap import validate
+
+        closure = validate(descriptor["settled_bootstrap"])
+        require(
+            all(
+                closure["operation"][k] == descriptor[k]
+                for k in ("operation_id", "org_id", "workspace_id", "plan_digest")
+            )
+        )
+        require(
+            closure["source_audit"]["recorded_at"] == descriptor["source_acquired_at"]
+        )
+        require(closure["call"]["attempt_id"] == descriptor["source_principal"])
+        result["settled_bootstrap"] = closure
+    return result
 
 
 def record(

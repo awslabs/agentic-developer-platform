@@ -156,8 +156,9 @@ async def prove_no_credentials(db, store, binding, operation, lease, call, *, un
     }
 
 
-async def recover(binding, body, store, db, *, authorize_producer, unstarted=False, completion=False, bootstrap=False):
+async def recover(binding, body, store, db, *, authorize_producer, unstarted=False, completion=False, bootstrap=False, settled=False):
     require(binding.current_identity_enforced and sum((unstarted, completion, bootstrap)) <= 1)
+    require(not settled or bootstrap)
     scope = (
         "unstarted-bootstrap"
         if bootstrap
@@ -185,7 +186,9 @@ async def recover(binding, body, store, db, *, authorize_producer, unstarted=Fal
             )
         await revalidate_original_humans(current, adp_org_id=binding.adp_org_id)
         if bootstrap:
-            reviewed = (current.get("bootstrap_runtime_amendment"), deadline)
+            settled_review = current.get("bootstrap_settled_review")
+            require(bool(settled_review) == settled)
+            reviewed = (current.get("bootstrap_runtime_amendment"), deadline, settled_review)
             require(not runtime_review or runtime_review[0] == reviewed)
             runtime_review[:] = [reviewed]
         return deadline
@@ -195,9 +198,11 @@ async def recover(binding, body, store, db, *, authorize_producer, unstarted=Fal
         if bootstrap:
             from src.internal.domain_bootstrap_recovery import prove as prove_bootstrap
 
-            proof = await prove_bootstrap(db, store, binding, current, lease, call)
+            proof = await prove_bootstrap(db, store, binding, current, lease, call, **({"settled": True} if settled else {}))
             require(bool(runtime_review))
-            terms, deadline = runtime_review[0]
+            terms, deadline, settled_review = runtime_review[0]
+            if settled:
+                require(harness("settled_bootstrap").digest(proof["settled_bootstrap"]) == settled_review["closure_sha256"])
             if terms is not None:
                 proof.update(runtime_amendment=terms, runtime_authority_expires_at=deadline.isoformat())
             return proof
@@ -213,6 +218,7 @@ async def recover(binding, body, store, db, *, authorize_producer, unstarted=Fal
             authorize=authorize,
             prove_not_started=prove,
             recovery_scope=scope,
+            **({"settled_bootstrap": True} if settled else {}),
         )
     return {
         "operation_id": receipt["operation_id"],

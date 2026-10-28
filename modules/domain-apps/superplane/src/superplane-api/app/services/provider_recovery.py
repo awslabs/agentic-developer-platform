@@ -208,3 +208,152 @@ class UnstartedBootstrapRecoveryService(ProviderRecoveryService):
             except (ValueError, TypeError):
                 raise ApprovalDenied("bootstrap runtime amendment invalid") from None
             self.authority_lifetime_seconds(original, terms)
+
+
+class SettledBootstrapRecoveryService(UnstartedBootstrapRecoveryService):
+    """A separately reviewed closure, within the existing bootstrap receipt scope."""
+
+    recoverable_state = "unknown"
+    recovery_endpoint = "/recover-settled-bootstrap"
+    recovery_description = (
+        "Continue this exact bootstrap after its recorded unknown recovery settlement. "
+        "The owner must qualify the stopped source, wait for every original grant and "
+        "session to expire, and positively revoke the recorded acquisition grants. "
+        "The original closure, intent, completed apply and namespace are retained. "
+        "This decision authorizes one new execution fence with the reviewed runtime."
+    )
+
+    async def request(
+        self,
+        workspace_id,
+        *,
+        expected_version,
+        idempotency_key,
+        max_runtime_seconds=None,
+    ):
+        from harness_jobs.settled_bootstrap import read, review_terms
+        from app.models.operation_approval import OperationApproval
+
+        _, operation = await self.original(workspace_id)
+        async with self.composition.operation_connect() as connection:
+            lease = await connection.fetchrow(
+                "SELECT * FROM harness_operation_leases WHERE operation_id=$1",
+                operation["operation_id"],
+            )
+            calls = await connection.fetch(
+                "SELECT * FROM harness_provider_call_intent WHERE operation_id=$1",
+                operation["operation_id"],
+            )
+            if len(calls) != 1:
+                raise ApprovalDenied(
+                    "settled bootstrap requires its original unique call"
+                )
+            closure = await read(connection, operation, lease, calls[0])
+        async with self.sessions() as session:
+            original = await session.get(OperationApproval, operation["approval_id"])
+            if original is None:
+                raise ApprovalDenied("original bootstrap approval unavailable")
+            amendment = {
+                "version": 1,
+                "kind": "bootstrap-runtime-extension-v1",
+                "original_max_runtime_seconds": original.max_runtime_seconds,
+                "max_runtime_seconds": max_runtime_seconds,
+            }
+            terms = review_terms(closure, amendment)
+            self.authority_lifetime_seconds(original, terms)
+        return await DispatchRecoveryService.request(
+            self,
+            workspace_id,
+            expected_version=expected_version,
+            idempotency_key=idempotency_key,
+            review_terms=terms,
+        )
+
+    @classmethod
+    def authority_lifetime_seconds(cls, original, review_terms):
+        from harness_jobs.settled_bootstrap import review_runtime
+
+        return UnstartedBootstrapRecoveryService.authority_lifetime_seconds(
+            original, review_runtime(review_terms)
+        )
+
+    @classmethod
+    def ticket(cls, row, original, subject):
+        from harness_jobs.settled_bootstrap import review_runtime
+
+        ticket = DispatchRecoveryService.ticket.__func__(cls, row, original, subject)
+        terms = json.loads(row.amendment_json)
+        ticket.update(
+            recovery_boundary="settled-bootstrap-v1",
+            closure_sha256=terms["closure_sha256"],
+            runtime_amendment=review_runtime(terms),
+            effective_max_runtime_seconds=cls.authority_lifetime_seconds(
+                original, terms
+            ),
+        )
+        return ticket
+
+    async def before_decision(self, session, row, result):
+        from sqlalchemy import select
+        from harness_jobs.settled_bootstrap import digest, read
+        from app.models.operation_budget import OperationBudgetReservation
+        from app.models.operation_approval import OperationApproval
+
+        await super().before_decision(session, row, result)
+        if result != "allowed-once":
+            return
+        async with self.composition.operation_connect() as connection:
+            operation = await connection.fetchrow(
+                "SELECT * FROM harness_operations WHERE operation_id=$1 AND org_id=$2 AND workspace_id=$3",
+                row.operation_id,
+                row.org_id,
+                row.workspace_id,
+            )
+            if (
+                operation is None
+                or operation["version"] != row.expected_version
+                or operation["plan_digest"] != row.plan_digest
+            ):
+                raise ApprovalDenied("settled bootstrap review version changed")
+            lease = await connection.fetchrow(
+                "SELECT * FROM harness_operation_leases WHERE operation_id=$1",
+                row.operation_id,
+            )
+            calls = await connection.fetch(
+                "SELECT * FROM harness_provider_call_intent WHERE operation_id=$1",
+                row.operation_id,
+            )
+            if len(calls) != 1:
+                raise ApprovalDenied("settled bootstrap source changed")
+            closure = await read(connection, operation, lease, calls[0])
+        if digest(closure) != json.loads(row.amendment_json)["closure_sha256"]:
+            raise ApprovalDenied("settled bootstrap closure changed since review")
+        budget = await session.scalar(
+            select(OperationBudgetReservation)
+            .where(
+                OperationBudgetReservation.job_id == operation["job_id"],
+                OperationBudgetReservation.attempt_id == operation["attempt_id"],
+                OperationBudgetReservation.org_id == row.org_id,
+                OperationBudgetReservation.workspace_id == row.workspace_id,
+            )
+            .with_for_update()
+        )
+        original = await session.get(OperationApproval, row.original_approval_id)
+        if (
+            budget is None
+            or budget.state != "retained"
+            or any(
+                getattr(budget, k) != getattr(original, k)
+                for k in (
+                    "max_resource_units",
+                    "max_runtime_seconds",
+                    "max_cost_micros",
+                )
+            )
+        ):
+            raise ApprovalDenied("original retained budget differs from this decision")
+        # The immutable settlement retains the old reason and unknown accounting.
+        # Only the current reservation projection becomes executable again.
+        budget.state = "confirmed"
+        budget.reason = "Fresh settled bootstrap decision " + row.reauthorization_id
+        budget.updated_at = datetime.now(UTC)
