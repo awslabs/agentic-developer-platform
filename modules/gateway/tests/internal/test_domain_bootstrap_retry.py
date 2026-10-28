@@ -918,6 +918,7 @@ def acquisition_row(row, *, complete=False):
         "sha256:9b77966b012974cd2610d1dc45ed1faaf2ebb33b2e68a7ba09d7c1c8883b4827",
         "sha256:042f6e3dbb6e7ac7336b0bab10e9b6992ae2e7b343add2d2984a71a1e0916adc",
         "sha256:5d2a7e122882b6590fce923bda9134ab1343271d5fe556e82e35cb56f5ad21ca",
+        "sha256:dbbf2eb4b51c61e387e6e4d13a2b141625ade8fa265d1d293fa6fcf0b968f5f1",
     ],
 )
 async def test_registrar_retry_preserves_all_prior_journals_and_refuses_kubernetes_intent(denied_bootstrap, monkeypatch, fault, source_image):

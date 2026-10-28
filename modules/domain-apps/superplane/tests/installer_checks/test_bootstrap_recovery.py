@@ -12,7 +12,14 @@ from workspace_provisioning.tests.test_lifecycle_policy import policy
 from .test_provider_authority import setup as setup
 
 
-@pytest.mark.parametrize("source_number", [0, 1])
+@pytest.mark.parametrize(
+    "source_image",
+    [
+        "sha256:45349b74b297f367863ce368932b31d9a35c90ba728b8316db6a4bac94e9a8b0",
+        "sha256:f0870380df7e74dabcd61e704b85e69cbabe6e2e821114c262d73c7498ebc2d4",
+        "sha256:dbbf2eb4b51c61e387e6e4d13a2b141625ade8fa265d1d293fa6fcf0b968f5f1",
+    ],
+)
 @pytest.mark.parametrize("history_mode", [False, "stable", "drift", "refused"])
 @pytest.mark.parametrize(
     "fault",
@@ -28,12 +35,12 @@ from .test_provider_authority import setup as setup
     ],
 )
 def test_bootstrap_source_collector_requires_exact_provenance_without_writes(
-    setup, monkeypatch, fault, source_number, history_mode
+    setup, monkeypatch, fault, source_image, history_mode
 ):
     setup.run(check_only=False)
     before = setup.state.writes
     boundary = owner.source_contract()
-    image, qualified = list(boundary.QUALIFIED_SOURCES.items())[source_number]
+    image, qualified = source_image, boundary.QUALIFIED_SOURCES[source_image]
     doc = setup.doc
     authority = doc["authority"]
     original = {
