@@ -43,6 +43,10 @@ MARKER = "ADP_ADAPTER_PUBLICATION_V1 "
 MAX_LOG_PAGES = 20
 MAX_RECORDS = 50
 MAX_MANIFEST = 65536
+# The one stale handoff-owned container variable this release must retire before
+# it replaces the adapter. Absence means legacy routing stays disabled until an
+# explicit handoff re-enables it; restored legacy routes are verified elsewhere.
+LEGACY_ENVIRONMENT = "ADP_TOOL_ADAPTER_LEGACY_ENABLED"
 # Definite registry refusals whose typed reason is a fixed local code, never
 # provider text. They are kept verbatim so a refusal stays diagnosable; any
 # other definite refusal collapses to the generic sanitized code.
@@ -767,6 +771,73 @@ class Deployment:
                                     "path": "/data/config.json",
                                     "value": rendered[0]["data"]["config.json"],
                                 },
+                            ]
+                        ),
+                    )
+            # A prior fenced handoff added LEGACY_ENVIRONMENT to the adapter
+            # container's env list. Server-side apply merges that list by the
+            # `name` key and preserves entries owned by another field manager, so
+            # the rendered release never becomes the live spec and the runtime
+            # verifier correctly rejects the extra variable. Retire exactly that
+            # one stale entry first, under this release's own manager, with a
+            # resourceVersion-tested and name-tested JSON patch: never
+            # --force-conflicts, no other container, variable, field or resource
+            # read or written, and an unexpected or ambiguous structure refuses
+            # instead of guessing. A release that legitimately declares the
+            # variable is left untouched.
+            rendered_deployments = [item for item in expected["items"] if item.get("kind") == "Deployment"]
+            require(len(rendered_deployments) == 1, "rendered_deployment_invalid")
+            rendered_containers = rendered_deployments[0]["spec"]["template"]["spec"]["containers"]
+            require(
+                all(item.get("name") != LEGACY_ENVIRONMENT for item in rendered_containers[0]["env"]),
+                "rendered_deployment_invalid",
+            )
+            live = kubectl(
+                "get", "deployment/tool-adapters", "-n", namespace, "--ignore-not-found", "-o", "json"
+            )
+            if live:
+                state = json.loads(live)
+                require(
+                    isinstance(state, dict) and state.get("kind") == "Deployment", "existing_deployment_invalid"
+                )
+                identity = state.get("metadata") if isinstance(state.get("metadata"), dict) else {}
+                version = identity.get("resourceVersion")
+                require(identity.get("name") == "tool-adapters", "existing_deployment_invalid")
+                template = state.get("spec", {}).get("template", {})
+                containers = template.get("spec", {}).get("containers") if isinstance(template, dict) else None
+                require(isinstance(containers, list) and containers, "existing_deployment_invalid")
+                selected = [
+                    index
+                    for index, item in enumerate(containers)
+                    if isinstance(item, dict) and item.get("name") == "tool-adapters"
+                ]
+                require(len(selected) == 1, "existing_deployment_invalid")
+                container = containers[selected[0]]
+                variables = container.get("env", [])
+                require(isinstance(variables, list), "existing_deployment_invalid")
+                stale = [
+                    index
+                    for index, item in enumerate(variables)
+                    if isinstance(item, dict) and item.get("name") == LEGACY_ENVIRONMENT
+                ]
+                require(len(stale) <= 1, "stale_legacy_environment_ambiguous")
+                if stale:
+                    require(set(variables[stale[0]]) == {"name", "value"}, "stale_legacy_environment_unexpected")
+                    require(isinstance(version, str) and version, "existing_deployment_invalid")
+                    entry = f"/spec/template/spec/containers/{selected[0]}/env/{stale[0]}"
+                    kubectl(
+                        "patch",
+                        "deployment/tool-adapters",
+                        "-n",
+                        namespace,
+                        "--type=json",
+                        "--field-manager=adp-tool-adapters",
+                        "--patch="
+                        + json.dumps(
+                            [
+                                {"op": "test", "path": "/metadata/resourceVersion", "value": version},
+                                {"op": "test", "path": entry + "/name", "value": LEGACY_ENVIRONMENT},
+                                {"op": "remove", "path": entry},
                             ]
                         ),
                     )
