@@ -1,7 +1,11 @@
 """Conservative qualification of one pinned Well-Architected Agent Start intent."""
 
+import asyncio
+from botocore.config import Config
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from hashlib import sha256
+import json
 
 from l5_services.adapters.protocol import AdapterOutcome
 from botocore.exceptions import BotoCoreError, ClientError
@@ -28,6 +32,48 @@ class PreparedGeneration:
                 or self.created_after.tzinfo is None or self.created_before.tzinfo is None
                 or self.created_after > self.created_before):
             raise ValueError("complete pinned generation identity required")
+
+    def to_record(self):
+        return {**vars(self), "created_after": self.created_after.isoformat(),
+                "created_before": self.created_before.isoformat()}
+
+    @classmethod
+    def from_record(cls, record):
+        return cls(**{**record, "created_after": datetime.fromisoformat(record["created_after"]),
+                      "created_before": datetime.fromisoformat(record["created_before"])})
+
+
+def _request_context(run, name):
+    admission = run.admission
+    profile = admission["native_profile_ref"]
+    model_hash = admission["generation_model_hash"]
+    context = {**admission["generation_context"], "sourceArchive": run.manifest["archive"],
+               "modelHash": model_hash}
+    request_hash = sha256(json.dumps({
+        "profileArn": profile["record_id"], "types": ["ARCHITECTURE"], "name": name,
+        "scope": admission["generation_scope"], "additionalContext": context,
+        "manifest": run.manifest,
+    }, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    return {**context, "requestHash": request_hash}, request_hash
+
+
+def prepare_generation(run, attempt_id, *, now):
+    """Freeze the exact native request and recovery identity before a paid Start."""
+    admission = run.admission
+    profile = admission["native_profile_ref"]
+    if (profile["tenant_id"] != run.tenant_id or profile["project_id"] != run.project_id
+            or profile["record_revision"] != admission["profile_hash"]
+            or run.manifest["scope"] != admission["scope"]
+            or run.manifest["run_id"] != run.run_id):
+        raise ValueError("pinned generation profile or scope changed")
+    scope = admission["generation_scope"]
+    model_hash = admission["generation_model_hash"]
+    creator = admission["generation_creator"]
+    name = "adp-wa-" + sha256(f"{run.tenant_id}:{run.run_id}:{attempt_id}".encode()).hexdigest()[:32]
+    context, request_hash = _request_context(run, name)
+    return PreparedGeneration(run.tenant_id, run.project_id, profile["record_id"], name,
+                              creator, model_hash, request_hash, now, now + timedelta(minutes=15),
+                              scope, context)
 
 
 def _matches_identity(item, prepared):
@@ -70,7 +116,7 @@ def reconcile_generation(client, prepared, *, max_pages=20):
                 request["nextToken"] = token
             response = client.list_agent_recommendation_generations(**request)
             items = response["items"]
-            if not isinstance(items, list):
+            if not isinstance(items, list) or any(not isinstance(item, dict) for item in items):
                 return AdapterOutcome("outcome_unknown")
             candidates.extend(item["id"] for item in items if item.get("name") == prepared.name
                               and item.get("profileArn") == prepared.profile_arn)
@@ -100,3 +146,98 @@ def reconcile_generation(client, prepared, *, max_pages=20):
 def cancel_generation():
     """The checked SDK model has no Stop operation; preserve native observation."""
     return AdapterOutcome("cancel_unsupported")
+
+
+class GenerationAdapter:
+    """Run a verified, SQL-prepared generation with delegated provider credentials."""
+
+    def __init__(self, source_reader):
+        self.source_reader = source_reader
+
+    async def read_source_receipt(self, reference):
+        if not callable(getattr(self.source_reader, "read_source_receipt", None)):
+            raise ValueError("qualified provider source reader required")
+        return await self.source_reader.read_source_receipt(reference)
+
+    @staticmethod
+    def _client(session, *, mutation=False, collection=False):
+        if session is None:
+            raise ValueError("delegated provider session required")
+        options = {"config": Config(retries={"total_max_attempts": 1})} if mutation else {}
+        if collection:
+            options = {"config": Config(retries={"total_max_attempts": 1}, connect_timeout=3, read_timeout=15)}
+        return session.client("wellarchitected", **options)
+
+    async def submit(self, run, manifest, attempt, session):
+        if manifest.get("provider_coverage") != "verified" or not attempt.prepared_request:
+            raise ValueError("qualified provider source and prepared request required")
+        prepared = PreparedGeneration.from_record(attempt.prepared_request)
+        outcome = await asyncio.to_thread(start_generation, self._client(session, mutation=True), prepared)
+        return self._with_name(outcome, prepared)
+
+    async def reconcile_submit(self, run, attempt, session):
+        if not attempt.prepared_request:
+            raise ValueError("original prepared request required")
+        prepared = PreparedGeneration.from_record(attempt.prepared_request)
+        outcome = await asyncio.to_thread(reconcile_generation, self._client(session), prepared)
+        return self._with_name(outcome, prepared)
+
+    @staticmethod
+    def _with_name(outcome, prepared):
+        if outcome.classification != "accepted":
+            return outcome
+        return AdapterOutcome("accepted", native_job_ref={**outcome.native_job_ref, "name": prepared.name})
+
+    async def observe(self, run, native_job_ref, attempt, session):
+        response = await asyncio.to_thread(
+            self._client(session).get_agent_recommendation_generation,
+            profileArn=native_job_ref["profile_arn"], generationId=native_job_ref["generation_id"])
+        if (response.get("id") != native_job_ref["generation_id"]
+                or response.get("profileArn") != native_job_ref["profile_arn"]
+                or response.get("name") != native_job_ref["name"]
+                or response.get("scope") != run.admission["generation_scope"]
+                or response.get("additionalContext") != _request_context(run, native_job_ref["name"])[0]):
+            return AdapterOutcome("unknown")
+        status = response.get("status")
+        classification = {"QUEUED": "running", "IN_PROGRESS": "running",
+                          "COMPLETED": "completed", "ERROR": "failed"}.get(status, "unknown")
+        return AdapterOutcome(classification, observation={
+            "native_job_ref": native_job_ref, "outcome": classification,
+            "observed_at": datetime.now(UTC).isoformat(), "native_status": status})
+
+
+    async def collect(self, run, native_job_ref, attempt, session, *, next_token=None):
+        client = self._client(session, collection=True)
+        request = {"profileArn": native_job_ref["profile_arn"], "maxResults": 1000}
+        if next_token is not None:
+            request["nextToken"] = next_token
+        response = await asyncio.wait_for(asyncio.to_thread(client.list_agent_recommendations, **request), timeout=20)
+        if not isinstance(response.get("items"), list):
+            raise ValueError("native recommendation page is incomplete")
+        pending = []
+        for item in response["items"]:
+            if (item.get("profileArn") != native_job_ref["profile_arn"]
+                    or item.get("generationId") != native_job_ref["generation_id"]
+                    or not item.get("recommendationArn")):
+                raise ValueError("recommendation belongs to another generation")
+            pending.append({key: item[key] for key in ("recommendationArn", "generationId", "profileArn")})
+        return AdapterOutcome("completed", result={"native_job_ref": native_job_ref,
+                                                   "recommendations": [], "pending_recommendations": pending,
+                                                   "request_token": next_token,
+                                                   "next_token": response.get("nextToken"),
+                                                   "observed_at": datetime.now(UTC).isoformat()})
+
+    async def collect_detail(self, run, native_job_ref, attempt, session, *, recommendation):
+        if (recommendation.get("profileArn") != native_job_ref["profile_arn"]
+                or recommendation.get("generationId") != native_job_ref["generation_id"]):
+            raise ValueError("recommendation belongs to another generation")
+        detail = await asyncio.wait_for(asyncio.to_thread(
+            self._client(session, collection=True).get_agent_recommendation,
+            recommendationArn=recommendation["recommendationArn"]), timeout=20)
+        if (detail.get("recommendationArn") != recommendation["recommendationArn"]
+                or detail.get("profileArn") != native_job_ref["profile_arn"]
+                or detail.get("generationId") != native_job_ref["generation_id"]):
+            raise ValueError("recommendation detail belongs to another generation")
+        return {"recommendationArn": detail["recommendationArn"], "generationId": detail["generationId"],
+                "profileArn": detail["profileArn"], "title": detail.get("title"),
+                "description": detail.get("description"), "pillar": detail.get("pillar")}

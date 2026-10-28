@@ -29,3 +29,4 @@ class WorkerAttempt(Base):
     status: Mapped[str] = mapped_column(String(32), nullable=False)
     reconcile_checks: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     native_job_ref: Mapped[dict | None] = mapped_column(Payload)
+    prepared_request: Mapped[dict | None] = mapped_column(Payload)

@@ -18,7 +18,7 @@ def test_finops_bridge_extends_publication_history():
     config = Config(str(GATEWAY_ROOT / "alembic.ini"))
     config.set_main_option("script_location", str(GATEWAY_ROOT / "alembic"))
     scripts = ScriptDirectory.from_config(config)
-    assert scripts.get_heads() == ["165_l5_source_retention"]
+    assert scripts.get_heads() == ["166_l5_wa_generation"]
     assert scripts.get_revision("154_l5_finops_ownership").down_revision == "153_l5_publications"
     assert scripts.get_revision("153_l5_publications").down_revision == "152_merge_gitlab_prevention"
 
@@ -138,7 +138,7 @@ def test_gateway_upgrade_backfills_claims_and_retains_receipts(pg_url, second_te
         assert refused.returncode != 0
         assert "The L5 release retains work history and cannot safely be reversed" in refused.stderr
         with engine.connect() as connection:
-            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "165_l5_source_retention"
+            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "166_l5_wa_generation"
             assert connection.execute(select(Binding).order_by(Binding.binding_id)).mappings().all() == bindings_before
             assert connection.execute(select(SetupIntent)).mappings().one() == intent_before
             assert dict(connection.execute(select(RetainedAgentScope)).mappings().one()) == claim

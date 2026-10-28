@@ -168,10 +168,10 @@ An admitted review starts promptly, survives interruption without duplicate paid
 
 | Scenario ID | Acceptance IDs | Case contract | Verification | Test reference | State |
 |---|---|---|---|---|---|
-| SCN-01 | AC-01 | Given/When/Then: acceptance row AC-01; Controls: C1, isolated scope and exact native/source identity | automatic-e2e | `modules/L5-services/tests/well_architected/test_wa04.py::test_ac_01` (planned) | planned |
-| SCN-02 | AC-02 | Given/When/Then: acceptance row AC-02; Controls: C1, isolated scope and exact native/source identity | automatic-e2e | `modules/L5-services/tests/well_architected/test_wa04.py::test_ac_02` (planned) | planned |
-| SCN-03 | AC-03 | Given/When/Then: acceptance row AC-03; Controls: C1, isolated scope and exact native/source identity | automatic-e2e | `modules/L5-services/tests/well_architected/test_wa04.py::test_ac_03` (planned) | planned |
-| SCN-04 | AC-04 | Given/When/Then: acceptance row AC-04; Controls: C1, isolated scope and exact native/source identity | automatic-integration | `modules/L5-services/tests/well_architected/test_wa04.py::test_ac_04` (planned) | planned |
+| SCN-01 | AC-01 | Given/When/Then: acceptance row AC-01; Controls: C1, isolated scope and exact native/source identity | automatic-e2e | `modules/L5-services/tests/well_architected/test_wa04.py::test_ac_01` | local fixture passed; installed gateway/worker/native proof remains WA04/WA07 |
+| SCN-02 | AC-02 | Given/When/Then: acceptance row AC-02; Controls: C1, isolated scope and exact native/source identity | automatic-e2e | `modules/L5-services/tests/well_architected/test_wa04.py::test_ac_02` | local lost-response, ambiguous-readback, lease and replay fixtures passed; installed worker proof remains WA04/WA07 |
+| SCN-03 | AC-03 | Given/When/Then: acceptance row AC-03; Controls: C1, isolated scope and exact native/source identity | automatic-e2e | `modules/L5-services/tests/well_architected/test_wa04.py::test_ac_03` | local expiry, denied readback, capped polling and restored result passed; deployed proof remains WA04/WA07 |
+| SCN-04 | AC-04 | Given/When/Then: acceptance row AC-04; Controls: C1, isolated scope and exact native/source identity | automatic-integration | `modules/L5-services/tests/well_architected/test_wa04.py::test_ac_04` | local wrong-generation, page and SQL-write recovery passed; deployed proof remains WA04/WA07 |
 
 ### WA05
 

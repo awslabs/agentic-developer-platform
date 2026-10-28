@@ -109,6 +109,7 @@ class GatewayConfigurationBackend:
         prevention_provider=None,
         wa_qualify=None,
         wa_profile_client=None,
+        wa_authority=None,
         finops_authority=None,
     ):
         self.db = db
@@ -127,6 +128,7 @@ class GatewayConfigurationBackend:
         self.prevention_provider = prevention_provider
         self.wa_qualify = wa_qualify
         self.wa_profile_client = wa_profile_client
+        self.wa_authority = wa_authority
         self.finops_authority = finops_authority
 
     async def _prevention_target(self, product_id, project_id, binding_id):
@@ -522,8 +524,27 @@ class GatewayConfigurationBackend:
     async def admission_authority(self, product_id, project_id, service_id, run_input=None):
         configuration, version = await self.current(product_id, project_id, service_id)
         if service_id == "well_architected":
-            await self._wa_admission_readback(configuration, version, run_input or {})
-            raise HTTPException(503, detail={"code": "work_authority_unavailable"})
+            reference, readback = await self._wa_admission_readback(configuration, version, run_input or {})
+            if not callable(self.wa_authority):
+                raise HTTPException(503, detail={"code": "work_authority_unavailable"})
+            if not callable(self.publish):
+                raise HTTPException(503, detail={"code": "work_queue_unavailable"})
+            verified, source_client = await self.wa_authority(configuration, version, run_input, self.actor)
+            if (
+                not isinstance(verified, dict)
+                or verified.get("native_profile_ref") != reference
+                or verified.get("profile_hash") != readback["readiness"][0]["snapshot_hash"]
+                or verified.get("scope") is None
+                or verified["scope"].get("tenant_id") != reference["tenant_id"]
+                or verified["scope"].get("project_id") != reference["project_id"]
+                or verified.get("source_refs") != run_input.get("sources")
+                or verified.get("generation_scope", {}).get("pillars") != version.settings["well_architected"]["pillars"]
+                or not verified.get("native_creator")
+                or source_client is None
+                or not callable(getattr(source_client, "pin_source", None))
+            ):
+                raise HTTPException(409, detail={"code": "native_unqualified"})
+            return verified, source_client
         if service_id == "transform":
             if self.actor.account_type != "human" or configuration.owner_id != self.actor.user_id or configuration.handoff_state != "linked":
                 raise HTTPException(404, detail={"code": "not_found"})
@@ -724,6 +745,7 @@ class GatewayConfigurationBackend:
                 raise HTTPException(409, detail={"code": "stale_binding_generation"})
             await self.db.commit()
             raise HTTPException(409, detail={"code": "native_profile_drift"})
+        return reference, observed
 
     async def incident_authority(self, receipt):
         configuration = await self.db.get(Configuration, (receipt.tenant_id, receipt.configuration_id))
@@ -945,7 +967,7 @@ class GatewayConfigurationBackend:
             await session.scalars(
                 select(Run).where(
                     Run.tenant_id == scope["tenant_id"],
-                    Run.service_id == "devops",
+                    Run.service_id.in_(("devops", "well_architected")),
                     Run.origin == "adp_submitted",
                 )
             )
@@ -1706,6 +1728,8 @@ def backend(
         publish=publish,
         delegation_id=x_l5_delegation_id,
         finops_authority=getattr(request.app.state, "l5_finops_authority", None) if service_id == "finops" else None,
+        wa_authority=getattr(request.app.state, "l5_wa_authority", None) if service_id == "well_architected" else None,
+        wa_profile_client=getattr(request.app.state, "l5_wa_profile_client", None) if service_id == "well_architected" else None,
         verification_reader=getattr(request.app.state, "l5_devops_verification_reader", None) if service_id == "devops" else None,
         transform_qualification_reader=getattr(request.app.state, "l5_transform_executor_qualification_reader", None)
         if service_id == "transform"

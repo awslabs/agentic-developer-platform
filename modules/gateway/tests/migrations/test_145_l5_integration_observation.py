@@ -49,6 +49,6 @@ def test_integration_receipt_upgrade_preserves_existing_and_new_observations(pg_
             after = dict(connection.execute(select(DevopsSpaceIntent)).mappings().one())
             assert {key: after[key] for key in before} == before
             assert after["integration_observation"] == observation
-            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "165_l5_source_retention"
+            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "166_l5_wa_generation"
     finally:
         engine.dispose()

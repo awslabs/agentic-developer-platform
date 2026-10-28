@@ -8,6 +8,7 @@ from sqlalchemy import and_, or_, select, update
 
 from l5_services.models.attempt import WorkerAttempt
 from l5_services.models.evidence import AssessmentResult, ProviderObservation
+from l5_services.models.generation_collection import GenerationCollection
 from l5_services.models.run import Run
 from l5_services.models.work import Work
 
@@ -111,8 +112,9 @@ async def finish_work(sessions, claim, *, state, provider_state=None, next_kind=
             return None
         values = {"state": state, "revision": Run.revision + 1}
         if observation is not None or poll_error is not None or next_kind == "poll" or (
-                run.service_id in {"finops", "transform"} and next_kind in {"reconcile", "collect"}) or (run.monitoring and state in {
-                "succeeded", "partial", "failed", "cancelled", "expired", "blocked", "outcome_unknown"}):
+                run.service_id in {"finops", "transform", "well_architected"} and next_kind in {"reconcile", "collect"}) or (run.monitoring and state in {
+                "succeeded", "partial", "failed", "cancelled", "expired", "blocked", "outcome_unknown"}) or (
+                run.service_id == "well_architected" and state in {"cancelled", "expired"} and provider_state == "unknown"):
             monitoring = dict(run.monitoring or {})
             monitoring.setdefault("state", "not_started")
             monitoring.setdefault("progress_state", "unknown")
@@ -122,8 +124,9 @@ async def finish_work(sessions, claim, *, state, provider_state=None, next_kind=
                 monitoring["state"] = "degraded"
                 monitoring["consecutive_poll_errors"] += 1
                 monitoring["last_poll_error"] = poll_error
-                monitoring["progress_state"] = "unknown"
-                monitoring.pop("progress_baseline_at", None)
+                if run.service_id != "well_architected":
+                    monitoring["progress_state"] = "unknown"
+                    monitoring.pop("progress_baseline_at", None)
             elif observation is not None:
                 previous = monitoring.get("latest_observation") or {}
                 fingerprint = observation.get("progress_fingerprint")
@@ -158,7 +161,17 @@ async def finish_work(sessions, claim, *, state, provider_state=None, next_kind=
                 monitoring["next_poll_at"] = due_at.isoformat().replace("+00:00", "Z")
             else:
                 monitoring.pop("next_poll_at", None)
-            if run.service_id in {"finops", "transform"} and state in {"cancelled", "expired"} and next_kind is not None:
+            if (run.service_id == "well_architected" and state == "collecting"
+                    and provider_state == "completed" and poll_error is not None and next_kind is None):
+                monitoring["state"] = "recovery_blocked"
+            elif (run.service_id == "well_architected" and state in {"cancelled", "expired"}
+                    and (run.native_job_ref is not None or native_job_ref is not None
+                         or provider_state == "unknown" or next_kind == "reconcile")):
+                monitoring["state"] = ("recovery_pending" if next_kind is not None else
+                                       "finished" if result is not None and provider_state == "completed" else
+                                       "recovery_blocked")
+            elif (run.service_id in {"finops", "transform"} and state in {"cancelled", "expired"}
+                  and next_kind is not None):
                 monitoring["state"] = "recovery_pending"
             elif state in {"succeeded", "partial", "failed", "cancelled", "expired", "blocked", "outcome_unknown"} and poll_error is None:
                 monitoring["state"] = "finished"
@@ -167,6 +180,9 @@ async def finish_work(sessions, claim, *, state, provider_state=None, next_kind=
             if provider_state not in {"not_started", "running", "stopped", "completed", "failed", "unknown"}:
                 await session.rollback()
                 raise ValueError("invalid provider state")
+            if (run.service_id == "well_architected" and run.native_job_ref is not None
+                    and provider_state == "unknown" and run.provider_state in {"running", "completed", "failed"}):
+                provider_state = run.provider_state
             values["provider_state"] = provider_state
         if native_job_ref is not None:
             values["native_job_ref"] = native_job_ref
@@ -213,6 +229,32 @@ async def finish_work(sessions, claim, *, state, provider_state=None, next_kind=
                             "native_artifact": cost["native"]["answer_artifact"],
                             "billing_pages": cost["oracle"]["pages"]}
                 findings = []
+            elif run.service_id == "well_architected":
+                from l5_services.models.result import ResultDetail
+
+                if (result.get("native_job_ref") != run.native_job_ref
+                        or not isinstance(result.get("recommendations"), list)):
+                    raise ValueError("result does not match original native generation")
+                if await session.scalar(select(AssessmentResult.result_id).where(
+                        AssessmentResult.tenant_id == claim.tenant_id,
+                        AssessmentResult.run_id == claim.run_id,
+                        AssessmentResult.version == 1)) is not None:
+                    raise ValueError("native result version already committed")
+                collection = await session.get(GenerationCollection, (claim.tenant_id, claim.run_id),
+                                               with_for_update=True)
+                if (collection is None or collection.native_job_ref != run.native_job_ref
+                        or collection.next_token is not None or collection.pending_recommendations
+                        or collection.result_id is not None
+                        or collection.recommendations != result["recommendations"]):
+                    raise ValueError("result does not match completed generation collection")
+                collection.result_id = result_id
+                detail = ResultDetail(tenant_id=claim.tenant_id, result_id=result_id,
+                                      payload={"result_id": result_id, "revision": 1,
+                                               "scope": run.admission["scope"],
+                                               "native_job_ref": run.native_job_ref,
+                                               "recommendation_count": len(result["recommendations"])})
+                findings = []
+                evidence = result
             elif run.service_id == "transform":
                 from l5_services.adapters.transform.retention import normalize_transform_result
 
@@ -250,6 +292,94 @@ async def finish_work(sessions, claim, *, state, provider_state=None, next_kind=
             session.add(successor)
         await session.commit()
         return successor.work_id if successor is not None else "completed"
+
+
+async def generation_collection(sessions, claim):
+    async with sessions() as session:
+        collection = await session.get(GenerationCollection, (claim.tenant_id, claim.run_id))
+        if collection is None:
+            return None
+        if collection.native_job_ref != claim.native_job_ref:
+            raise ValueError("collection belongs to another generation")
+        return {"next_token": collection.next_token, "page_count": collection.page_count,
+                "recommendations": collection.recommendations, "result_id": collection.result_id,
+                "pending_recommendations": collection.pending_recommendations}
+
+
+async def _fenced_generation_collection(session, claim, now):
+    run = await session.get(Run, (claim.tenant_id, claim.run_id), with_for_update=True)
+    work = await session.get(Work, (claim.tenant_id, claim.work_id), with_for_update=True)
+    if (run is None or work is None or run.service_id != "well_architected"
+            or run.native_job_ref is None or run.native_job_ref != claim.native_job_ref
+            or run.revision != claim.run_revision or claim.kind != "collect"
+            or work.run_id != claim.run_id or work.generation != claim.generation
+            or work.fence != claim.fence or work.lease_owner != claim.owner
+            or work.completed_at is not None or work.blocked_at is not None
+            or work.lease_until is None
+            or work.lease_until.replace(tzinfo=work.lease_until.tzinfo or UTC) <= now):
+        raise ValueError("stale native collection work")
+    return await session.get(GenerationCollection, (claim.tenant_id, claim.run_id), with_for_update=True)
+
+
+async def checkpoint_generation_page(sessions, claim, requested_token, next_token, recommendations, *,
+                                     pending_recommendations=None, now=None):
+    """Atomically retain one validated page and cursor while the original work is fenced."""
+    now = now or datetime.now(UTC)
+    async with sessions() as session:
+        collection = await _fenced_generation_collection(session, claim, now)
+        pending_recommendations = [] if pending_recommendations is None else pending_recommendations
+        if (not isinstance(recommendations, list) or not isinstance(pending_recommendations, list)
+                or not isinstance(next_token, (str, type(None)))
+                or next_token == "" or next_token is not None and next_token == requested_token
+                or not isinstance(requested_token, (str, type(None)))
+                or any(not isinstance(item, dict) or item.get("profileArn") != claim.native_job_ref["profile_arn"]
+                       or item.get("generationId") != claim.native_job_ref["generation_id"]
+                       or not item.get("recommendationArn") for item in [*recommendations, *pending_recommendations])):
+            raise ValueError("recommendation page belongs to another generation")
+        if collection is None:
+            if requested_token is not None:
+                raise ValueError("collection cursor changed")
+            collection = GenerationCollection(tenant_id=claim.tenant_id, run_id=claim.run_id,
+                                               native_job_ref=claim.native_job_ref, next_token=next_token,
+                                               page_count=1, recommendations=recommendations,
+                                               pending_recommendations=pending_recommendations)
+            session.add(collection)
+        else:
+            if (collection.native_job_ref != claim.native_job_ref or collection.result_id is not None
+                    or collection.pending_recommendations
+                    or collection.next_token is None or collection.next_token != requested_token):
+                raise ValueError("collection cursor or generation changed")
+            collection.recommendations = [*collection.recommendations, *recommendations]
+            collection.next_token = next_token
+            collection.pending_recommendations = pending_recommendations
+            collection.page_count += 1
+        arns = [item["recommendationArn"] for item in [*collection.recommendations, *pending_recommendations]]
+        if len(arns) != len(set(arns)):
+            raise ValueError("duplicate recommendation in generation collection")
+        await session.commit()
+        return {"next_token": collection.next_token, "page_count": collection.page_count,
+                "recommendations": collection.recommendations, "result_id": collection.result_id,
+                "pending_recommendations": collection.pending_recommendations}
+
+
+async def checkpoint_generation_detail(sessions, claim, recommendation, *, now=None):
+    async with sessions() as session:
+        collection = await _fenced_generation_collection(session, claim, now or datetime.now(UTC))
+        if (collection is None or collection.native_job_ref != claim.native_job_ref
+                or collection.result_id is not None or not collection.pending_recommendations):
+            raise ValueError("collection detail cursor or generation changed")
+        expected = collection.pending_recommendations[0]
+        if (not isinstance(recommendation, dict)
+                or recommendation.get("recommendationArn") != expected["recommendationArn"]
+                or recommendation.get("profileArn") != claim.native_job_ref["profile_arn"]
+                or recommendation.get("generationId") != claim.native_job_ref["generation_id"]):
+            raise ValueError("recommendation detail belongs to another generation")
+        collection.recommendations = [*collection.recommendations, recommendation]
+        collection.pending_recommendations = collection.pending_recommendations[1:]
+        await session.commit()
+        return {"next_token": collection.next_token, "page_count": collection.page_count,
+                "recommendations": collection.recommendations, "result_id": collection.result_id,
+                "pending_recommendations": collection.pending_recommendations}
 
 
 async def transform_baseline(sessions, claim):
@@ -300,6 +430,7 @@ class AttemptContext:
     question_hash: str | None = None
     baseline_policy_sha256: str | None = None
     baseline_receipts: list[dict] | None = None
+    prepared_request: dict | None = None
 
 
 async def prepare_submit_attempt(sessions, claim, *, now=None):
@@ -371,6 +502,17 @@ async def prepare_submit_attempt(sessions, claim, *, now=None):
             session.add(existing)
         elif existing.input_hash != manifest_hash or existing.question_hash != question_hash:
             raise ValueError("provider attempt input changed")
+        if run.service_id == "well_architected":
+            if run.manifest.get("provider_coverage") != "verified":
+                raise ValueError("provider source consumption unverified")
+            from l5_services.adapters.well_architected.generation import prepare_generation
+
+            prepared = prepare_generation(run, existing.attempt_id, now=existing.started_at.replace(
+                tzinfo=existing.started_at.tzinfo or UTC))
+            if created:
+                existing.prepared_request = prepared.to_record()
+            elif existing.prepared_request != prepared.to_record():
+                raise ValueError("pinned generation request changed")
         max_checks = run.admission.get("limits", {}).get("max_polls", 2880)
         can_reconcile = created or existing.reconcile_checks < max_checks
         if not created and can_reconcile:
@@ -380,12 +522,13 @@ async def prepare_submit_attempt(sessions, claim, *, now=None):
                                  existing.started_at.replace(tzinfo=existing.started_at.tzinfo or UTC),
                                  can_reconcile, existing.question_hash,
                                  baseline["policy_sha256"] if baseline is not None and baseline.get("status") == "passed" else None,
-                                 [check["receipt"] for check in baseline["checks"]] if baseline is not None and baseline.get("status") == "passed" else None)
+                                 [check["receipt"] for check in baseline["checks"]] if baseline is not None and baseline.get("status") == "passed" else None,
+                                 existing.prepared_request)
         await session.commit()
         return attempt, created
 
 
-async def record_poll_attempt(sessions, claim, *, now=None):
+async def record_poll_attempt(sessions, claim, *, now=None, allow_exhausted=False):
     """Count reads before contacting the provider, including failed or crashed reads."""
     now = now or datetime.now(UTC)
     async with sessions() as session:
@@ -404,9 +547,11 @@ async def record_poll_attempt(sessions, claim, *, now=None):
         if now > work.due_at.replace(tzinfo=work.due_at.tzinfo or UTC) + timedelta(seconds=grace):
             monitoring["state"] = "overdue"
         attempts = monitoring.get("poll_attempts", 0)
-        if attempts >= run.admission.get("limits", {}).get("max_polls", 2880):
+        if attempts >= run.admission.get("limits", {}).get("max_polls", 2880) and not allow_exhausted:
             return False
         monitoring["poll_attempts"] = attempts + 1
+        if allow_exhausted:
+            monitoring["manual_recovery_attempts"] = monitoring.get("manual_recovery_attempts", 0) + 1
         monitoring["last_poll_attempt_at"] = now.isoformat().replace("+00:00", "Z")
         await session.execute(update(Run).where(
             Run.tenant_id == claim.tenant_id, Run.run_id == claim.run_id,

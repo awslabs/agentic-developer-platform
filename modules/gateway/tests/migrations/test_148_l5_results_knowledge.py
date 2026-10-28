@@ -58,7 +58,7 @@ def test_upgrade_installs_scoped_results_and_retains_knowledge(pg_url):
         assert refused.returncode != 0
         assert "The L5 release retains work history and cannot safely be reversed" in refused.stderr
         with engine.connect() as connection:
-            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "165_l5_source_retention"
+            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "166_l5_wa_generation"
             assert dict(connection.execute(select(publications)).mappings().one()) == before
             for model in models:
                 assert inspect(connection).has_table(model.__tablename__)

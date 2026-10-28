@@ -100,18 +100,19 @@ class RunStore:
             return previous
         if run.state in {"cancelled", "cancel_requested"}:
             return await self._commit_mutation("cancel", idempotency_key, request, request_hash, run)
-        uncertain_transform = False
-        if self.service_id == "transform" and run.state in {"admitted", "queued"}:
+        uncertain_submit = False
+        if self.service_id in {"transform", "well_architected"} and run.state in {"admitted", "queued"}:
             from l5_services.models.attempt import WorkerAttempt
             from l5_services.work_store import TRANSFORM_SUBMIT_OPERATION
 
-            uncertain_transform = await self.session.scalar(select(WorkerAttempt.attempt_id).where(
+            operation = TRANSFORM_SUBMIT_OPERATION if self.service_id == "transform" else "submit"
+            uncertain_submit = await self.session.scalar(select(WorkerAttempt.attempt_id).where(
                 WorkerAttempt.tenant_id == self.tenant_id, WorkerAttempt.run_id == run_id,
-                WorkerAttempt.operation == TRANSFORM_SUBMIT_OPERATION)) is not None
-        if run.state in {"running", "collecting", "outcome_unknown"} or uncertain_transform:
+                WorkerAttempt.operation == operation)) is not None
+        if run.state in {"running", "collecting", "outcome_unknown"} or uncertain_submit:
             now = now or datetime.now(UTC)
             run.state = "cancel_requested"
-            if uncertain_transform:
+            if uncertain_submit:
                 run.provider_state = "unknown"
             run.cancel_reason = reason
             run.revision += 1
@@ -208,6 +209,24 @@ class RunStore:
         previous = await self.replay("reconcile", idempotency_key, request_hash)
         if previous is not None:
             return previous
+        if self.service_id == "well_architected":
+            recoverable_state = (run.state in {"cancelled", "expired"}
+                                 or run.state == "collecting" and run.provider_state == "completed")
+            has_identity = run.native_job_ref is not None
+            if not has_identity and run.state in {"cancelled", "expired"}:
+                from l5_services.models.attempt import WorkerAttempt
+
+                has_identity = await self.session.scalar(select(WorkerAttempt.attempt_id).where(
+                    WorkerAttempt.tenant_id == self.tenant_id, WorkerAttempt.run_id == run_id,
+                    WorkerAttempt.operation == "submit")) is not None
+            if (not recoverable_state or not has_identity
+                    or (run.monitoring or {}).get("state") != "recovery_blocked"):
+                raise HTTPException(409, detail={"code": "recovery_not_blocked"})
+            pending = await self.session.scalar(select(Work.work_id).where(
+                Work.tenant_id == self.tenant_id, Work.run_id == run_id,
+                Work.completed_at.is_(None), Work.blocked_at.is_(None)).limit(1))
+            if pending is not None:
+                raise HTTPException(409, detail={"code": "work_pending"})
         run.revision += 1
         self.session.add(Work(
             tenant_id=self.tenant_id, work_id=str(uuid4()), run_id=run_id,

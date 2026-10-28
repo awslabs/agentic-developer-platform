@@ -9,7 +9,7 @@ from tests.migrations.conftest_postgres import GATEWAY_ROOT, upgrade
 
 def test_dependency_history_extends_contexts():
     scripts = ScriptDirectory(str(GATEWAY_ROOT / "alembic"))
-    assert scripts.get_heads() == ["165_l5_source_retention"]
+    assert scripts.get_heads() == ["166_l5_wa_generation"]
     assert scripts.get_revision("158_connector_policy_deps").down_revision == "157_connector_operation_contexts"
 
 

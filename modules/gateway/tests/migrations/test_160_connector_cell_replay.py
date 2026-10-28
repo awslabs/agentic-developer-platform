@@ -8,7 +8,7 @@ from tests.migrations.conftest_postgres import GATEWAY_ROOT, upgrade
 
 def test_cell_replay_extends_module_admission():
     scripts = ScriptDirectory(str(GATEWAY_ROOT / "alembic"))
-    assert scripts.get_heads() == ["165_l5_source_retention"]
+    assert scripts.get_heads() == ["166_l5_wa_generation"]
     assert scripts.get_revision("160_connector_cell_replay").down_revision == "159_connector_module_admission"
 
 
@@ -24,6 +24,6 @@ def test_replay_upgrade_replaces_global_attempt_uniqueness(pg_url):
             after = inspect(connection).get_unique_constraints("connector_operation_contexts")
             assert any(row["column_names"] == ["tenant_id", "consumer", "cell_id", "operation_id", "attempt_id"] for row in after)
             assert not any(row["column_names"] == ["tenant_id", "consumer", "operation_id", "attempt_id"] for row in after)
-            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "165_l5_source_retention"
+            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "166_l5_wa_generation"
     finally:
         engine.dispose()

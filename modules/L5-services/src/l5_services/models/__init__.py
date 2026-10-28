@@ -11,6 +11,7 @@ from .devops_space import DevopsSpaceIntent
 from .event import EventReceipt
 from .evidence import AssessmentResult, ProviderObservation
 from .finding import Finding
+from .generation_collection import GenerationCollection
 from .preparation import AdmissionPreparation
 from .publication import Publication
 from .profile_claim import ProfileClaim
@@ -23,4 +24,4 @@ from .source_retention import SourceRetention
 from .triage import Triage
 from .work import Work
 
-__all__ = ("AdmissionPreparation", "AssessmentResult", "ProviderObservation", "Binding", "BindingOperation", "Configuration", "ConfigurationReceipt", "ConfigurationVersion", "CostCollection", "DevopsSpaceIntent", "DevopsKnowledgePublication", "EventReceipt", "Finding", "Publication", "PublicationRetryReceipt", "ProfileClaim", "ResultDetail", "Run", "RunReceipt", "RetainedAgentScope", "SetupIntent", "SetupResourceReceipt", "SetupWork", "SourceRetention", "Triage", "Work", "WorkerAttempt")
+__all__ = ("AdmissionPreparation", "AssessmentResult", "ProviderObservation", "Binding", "BindingOperation", "Configuration", "ConfigurationReceipt", "ConfigurationVersion", "CostCollection", "DevopsSpaceIntent", "DevopsKnowledgePublication", "EventReceipt", "Finding", "GenerationCollection", "Publication", "PublicationRetryReceipt", "ProfileClaim", "ResultDetail", "Run", "RunReceipt", "RetainedAgentScope", "SetupIntent", "SetupResourceReceipt", "SetupWork", "SourceRetention", "Triage", "Work", "WorkerAttempt")

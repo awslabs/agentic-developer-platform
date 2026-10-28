@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 import pytest
 from l5_services.models import Configuration, ConfigurationVersion, CostCollection, Run, WorkerAttempt
 from l5_services.models.base import Base as L5Base
-from sqlalchemy import create_engine, inspect, select, text
+from sqlalchemy import MetaData, Table, create_engine, inspect, select, text
 from sqlalchemy.dialects.postgresql import JSONB
 
 from alembic.migration import MigrationContext
@@ -17,7 +17,7 @@ from tests.migrations.l5_schema import upgrade_l5_gateway_schema
 
 def test_cost_collection_bridge_extends_gateway_history():
     scripts = ScriptDirectory(str(GATEWAY_ROOT / "alembic"))
-    assert scripts.get_heads() == ["165_l5_source_retention"]
+    assert scripts.get_heads() == ["166_l5_wa_generation"]
     assert scripts.get_revision("158_l5_cost_collections").down_revision == "157_merge_transform_inquiry"
     assert all(len(revision.revision) <= 32 for revision in scripts.walk_revisions())
 
@@ -52,6 +52,7 @@ def test_gateway_upgrade_preserves_native_evidence_and_retains_collections(reque
                 connection.execute(text("PRAGMA foreign_keys=ON"))
                 upgrade_l5_gateway_schema(connection, through_revision="156_l5_finops_inquiry")
             assert not inspect(connection).has_table(CostCollection.__tablename__)
+            attempts = Table(WorkerAttempt.__tablename__, MetaData(), autoload_with=connection)
             connection.execute(
                 Configuration.__table__.insert().values(
                     **scope,
@@ -92,7 +93,7 @@ def test_gateway_upgrade_preserves_native_evidence_and_retains_collections(reque
                 )
             )
             connection.execute(
-                WorkerAttempt.__table__.insert().values(
+                attempts.insert().values(
                     tenant_id=scope["tenant_id"],
                     run_id="run-example",
                     attempt_id="attempt-example",
@@ -109,7 +110,7 @@ def test_gateway_upgrade_preserves_native_evidence_and_retains_collections(reque
                 )
             )
             run_before = dict(connection.execute(select(Run)).mappings().one())
-            attempt_before = dict(connection.execute(select(WorkerAttempt)).mappings().one())
+            attempt_before = dict(connection.execute(select(attempts)).mappings().one())
 
         if backend == "postgresql":
             upgrade(url)
@@ -133,9 +134,9 @@ def test_gateway_upgrade_preserves_native_evidence_and_retains_collections(reque
             assert "ix_l5_cost_collection_run" in {index["name"] for index in inspector.get_indexes(CostCollection.__tablename__)}
             if backend == "postgresql":
                 assert isinstance(columns["checkpoint_ref"]["type"], JSONB)
-                assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "165_l5_source_retention"
+                assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "166_l5_wa_generation"
             assert dict(connection.execute(select(Run)).mappings().one()) == run_before
-            assert dict(connection.execute(select(WorkerAttempt)).mappings().one()) == attempt_before
+            assert dict(connection.execute(select(attempts)).mappings().one()) == attempt_before
             connection.execute(
                 CostCollection.__table__.insert().values(
                     tenant_id=scope["tenant_id"],
@@ -164,7 +165,7 @@ def test_gateway_upgrade_preserves_native_evidence_and_retains_collections(reque
                     bridge.downgrade()
         with engine.connect() as connection:
             assert dict(connection.execute(select(Run)).mappings().one()) == run_before
-            assert dict(connection.execute(select(WorkerAttempt)).mappings().one()) == attempt_before
+            assert dict(connection.execute(select(attempts)).mappings().one()) == attempt_before
             assert dict(connection.execute(select(CostCollection)).mappings().one()) == collection_before
     finally:
         engine.dispose()

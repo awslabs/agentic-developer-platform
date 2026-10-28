@@ -2,6 +2,7 @@
 
 from l5_services.models import DevopsSpaceIntent, EventReceipt, Publication, PublicationRetryReceipt, Run, Work, WorkerAttempt
 from l5_services.models.base import Base as L5Base
+from l5_services.models.generation_collection import GenerationCollection
 from sqlalchemy import create_engine, inspect
 
 from alembic.config import Config
@@ -14,7 +15,7 @@ def test_l5_bridge_installs_module_schema_without_split_gateway_heads():
     config = Config(str(GATEWAY_ROOT / "alembic.ini"))
     config.set_main_option("script_location", str(GATEWAY_ROOT / "alembic"))
     scripts = ScriptDirectory.from_config(config)
-    assert scripts.get_heads() == ["165_l5_source_retention"]
+    assert scripts.get_heads() == ["166_l5_wa_generation"]
     migration = scripts.get_revision("142_l5_security_release")
     assert migration.down_revision == "141_normalize_environments"
     engine = create_engine("sqlite:///:memory:")
@@ -25,7 +26,7 @@ def test_l5_bridge_installs_module_schema_without_split_gateway_heads():
             assert set(L5Base.metadata.tables) <= tables
             assert Run.__tablename__ in tables and Work.__tablename__ in tables
             assert "l5_service_worker_attempts" in tables
-            for model in (Run, Work, WorkerAttempt, DevopsSpaceIntent, EventReceipt, Publication, PublicationRetryReceipt):
+            for model in (Run, Work, WorkerAttempt, GenerationCollection, DevopsSpaceIntent, EventReceipt, Publication, PublicationRetryReceipt):
                 assert {column["name"] for column in inspect(connection).get_columns(model.__tablename__)} == set(model.__table__.columns.keys())
             try:
                 migration.module.downgrade()

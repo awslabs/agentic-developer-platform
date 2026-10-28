@@ -31,6 +31,7 @@ def upgrade_l5_gateway_schema(connection, *, through_revision=None):
             "158_l5_cost_collections",
             "159_merge_wa_cost",
             "165_l5_source_retention",
+            "166_l5_wa_generation",
         ):
             scripts.get_revision(revision).module.upgrade()
             if revision == through_revision:

@@ -21,6 +21,7 @@ from l5_services.migrations.versions import (
     l5_transform_inquiry_merge, l5_wa_transform_merge,
     l5_cost_transform_merge, l5_finops_cost_collections, l5_wa_cost_merge,
     l5_results_and_triage, l5_runs_and_work, l5_source_retention,
+    l5_wa_generation_request, l5_wa_generation_collection, l5_wa_collection_details,
     l5_worker_attempts, l5_worker_evidence, l5_worker_fences, l5_worker_repair, l5_worker_runtime,
     l5_wa_profile_claims,
 )
@@ -31,7 +32,10 @@ from tests.migrations.conftest_postgres import pg_url as pg_url
 
 def test_execution_migrations_have_one_head():
     scripts = ScriptDirectory(str(Path(migrations.__file__).parent))
-    assert scripts.get_current_head() == "l5_source_retention"
+    assert scripts.get_current_head() == "l5_wa_collection_details"
+    assert l5_wa_collection_details.down_revision == l5_wa_generation_collection.revision
+    assert l5_wa_generation_collection.down_revision == l5_wa_generation_request.revision
+    assert l5_wa_generation_request.down_revision == l5_source_retention.revision
     assert l5_source_retention.down_revision == l5_wa_cost_merge.revision
     assert l5_wa_transform_merge.down_revision == (
         l5_wa_finops_inquiry_merge.revision, l5_transform_inquiry_merge.revision)
@@ -150,6 +154,15 @@ def test_execution_recovery_upgrade_and_downgrade():
             l5_finops_inquiry_attempt.upgrade()
             l5_finops_cost_collections.upgrade()
             l5_source_retention.upgrade()
+            l5_wa_generation_request.upgrade()
+            l5_wa_generation_collection.upgrade()
+            connection.execute(text(
+                "INSERT INTO l5_service_generation_collections "
+                "(tenant_id, run_id, native_job_ref, next_token, page_count, recommendations) "
+                "VALUES ('tenant-a', 'run-a', '{}', 'page-two', 1, '[]')"))
+            l5_wa_collection_details.upgrade()
+            assert connection.scalar(text(
+                "SELECT pending_recommendations FROM l5_service_generation_collections")) == "[]"
             assert tuple(connection.execute(text(
                 "SELECT operation_id, prevention_observation, prevention_policy, prevention_operation_id "
                 "FROM l5_devops_space_intents"
@@ -168,6 +181,11 @@ def test_execution_recovery_upgrade_and_downgrade():
             )).one()
             assert pending[:3] == ("finops", "running", "accepted")
             assert json.loads(pending[3])["native_turn_id"] == "turn-example"
+            l5_wa_collection_details.downgrade()
+            assert connection.scalar(text(
+                "SELECT next_token FROM l5_service_generation_collections")) == "page-two"
+            l5_wa_generation_collection.downgrade()
+            l5_wa_generation_request.downgrade()
             l5_source_retention.downgrade()
             l5_wa_profile_claims.downgrade()
             l5_finops_cost_collections.downgrade()
@@ -224,7 +242,8 @@ def test_execution_recovery_upgrade_and_downgrade():
     "l5_transform_cleanup", "l5_finops_transform_merge", "l5_transform_retry_merge",
     "l5_transform_inquiry_merge", "l5_wa_transform_merge",
     "l5_finops_cost_collections", "l5_cost_transform_merge", "l5_wa_cost_merge",
-    "l5_source_retention",
+    "l5_source_retention", "l5_wa_generation_request", "l5_wa_generation_collection",
+    "l5_wa_collection_details",
 ])
 def test_migration_graph_upgrades_from_either_branch_and_downgrades(initial_revision):
     _assert_migration_round_trip(create_engine("sqlite:///:memory:"), initial_revision)
@@ -243,7 +262,8 @@ def test_migration_graph_upgrades_from_either_branch_and_downgrades(initial_revi
     "l5_transform_cleanup", "l5_finops_transform_merge", "l5_transform_retry_merge",
     "l5_transform_inquiry_merge", "l5_wa_transform_merge",
     "l5_finops_cost_collections", "l5_cost_transform_merge", "l5_wa_cost_merge",
-    "l5_source_retention",
+    "l5_source_retention", "l5_wa_generation_request", "l5_wa_generation_collection",
+    "l5_wa_collection_details",
 ])
 def test_migration_graph_upgrades_and_downgrades_postgres(request, initial_revision):
     _assert_migration_round_trip(create_engine(request.getfixturevalue("pg_url")), initial_revision)
@@ -259,7 +279,7 @@ def test_migration_revisions_fit_alembic_version_column():
 
 def _assert_migration_round_trip(engine, initial_revision):
     scripts = ScriptDirectory(str(Path(migrations.__file__).parent))
-    assert scripts.get_current_head() == "l5_source_retention"
+    assert scripts.get_current_head() == "l5_wa_collection_details"
     assert l5_transform_cleanup.down_revision == l5_publication_prevention_merge.revision
     try:
         with engine.begin() as connection:
@@ -269,7 +289,7 @@ def _assert_migration_round_trip(engine, initial_revision):
                 })
                 with Operations.context(context):
                     context.run_migrations()
-            assert context.get_current_heads() == ("l5_source_retention",)
+            assert context.get_current_heads() == ("l5_wa_collection_details",)
             assert set(inspect(connection).get_table_names()) == {
                 *Base.metadata.tables, "alembic_version",
             }

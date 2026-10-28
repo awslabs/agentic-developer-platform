@@ -17,7 +17,7 @@ def test_publication_bridge_extends_the_existing_gateway_head():
     config = Config(str(GATEWAY_ROOT / "alembic.ini"))
     config.set_main_option("script_location", str(GATEWAY_ROOT / "alembic"))
     scripts = ScriptDirectory.from_config(config)
-    assert scripts.get_heads() == ["165_l5_source_retention"]
+    assert scripts.get_heads() == ["166_l5_wa_generation"]
     assert scripts.get_revision("153_l5_publications").down_revision == "152_merge_gitlab_prevention"
     assert scripts.get_revision("152_merge_gitlab_prevention").down_revision == ("151_merge_gitlab_l5_runs", "151_l5_devops_prevention_obs")
 
@@ -139,7 +139,7 @@ def test_gateway_upgrade_preserves_results_and_publication_obligations(pg_url, s
         assert refused.returncode != 0
         assert "The L5 release retains work history and cannot safely be reversed" in refused.stderr
         with engine.connect() as connection:
-            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "165_l5_source_retention"
+            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "166_l5_wa_generation"
             assert dict(connection.execute(select(Run)).mappings().one()) == run_before
             assert dict(connection.execute(select(AssessmentResult)).mappings().one()) == result_before
             assert dict(connection.execute(select(Publication)).mappings().one()) == publication_before

@@ -122,6 +122,8 @@ def _exact_sources(run_input, scope):
     source_type = {"threat_model": "document", "code_review": "repository_commit"}.get(capability)
     if run_input.get("service_id") == "transform":
         source_type = "repository_commit"
+    if run_input.get("service_id") == "well_architected":
+        source_type = {"document", "repository_commit"}
     finops_context = run_input.get("service_id") == "finops" and capability == "cost_inquiry"
     if (source_type is None and not finops_context
             or not isinstance(sources, list) or not 1 <= len(sources) <= 100):
@@ -131,7 +133,8 @@ def _exact_sources(run_input, scope):
         if (not isinstance(source, dict) or set(source) != set(keys)
                 or any(not isinstance(source[key], str) or not source[key].strip() for key in keys)
                 or source["tenant_id"] != scope["tenant_id"] or source["project_id"] != scope["project_id"]
-                or source["record_type"] not in ({"document", "repository_commit"} if finops_context else {source_type})
+                or source["record_type"] not in ({"document", "repository_commit"} if finops_context else
+                                                 source_type if isinstance(source_type, set) else {source_type})
                 or source["record_revision"].lower() in {"head", "latest", "null"}):
             _reject_source()
     if len({json.dumps(source, sort_keys=True) for source in sources}) != len(sources):
@@ -185,6 +188,23 @@ def _validate_target(run_input, verified):
                 or (run_input.get("capability") in {"investigation", "release_verification"}
                     and trigger.get("telemetry_refs") != telemetry)):
             raise HTTPException(404, detail={"code": "not_found"})
+    elif verified.get("service_id") == "well_architected":
+        profile = verified.get("native_profile_ref") or {}
+        if (run_input.get("service_id") != "well_architected"
+                or run_input.get("capability") != "architecture_review"
+                or profile.get("record_type") != "agent_profile"
+                or profile.get("tenant_id") != scope.get("tenant_id")
+                or profile.get("project_id") != scope.get("project_id")
+                or profile.get("record_revision") != verified.get("profile_hash")
+                or not isinstance(profile.get("record_id"), str)
+                or not profile["record_id"]
+                or verified.get("generation_scope", {}).get("pillars") is None
+                or not verified.get("generation_model_hash")
+                or not verified.get("native_creator")
+                or not isinstance(verified.get("architecture_coverage"), dict)
+                or not isinstance(verified.get("source_retention"), dict)
+                or run_input.get("sources") != verified.get("source_refs")):
+            raise HTTPException(409, detail={"code": "native_unqualified"})
     elif verified.get("service_id") == "finops":
         agent = verified.get("native_agent_ref") or {}
         if (run_input.get("service_id") != "finops" or run_input.get("capability") != "cost_inquiry"
@@ -370,7 +390,7 @@ async def admit_run(
         raise HTTPException(409, detail={"code": "idempotency_conflict"})
     if preparation.verified != verified:
         raise HTTPException(409, detail={"code": "stale_revision"})
-    if service_id in {"devops", "finops", "transform"}:
+    if service_id in {"devops", "finops", "transform", "well_architected"}:
         if budget_guard is None:
             raise HTTPException(503, detail={"code": "budget_authority_unavailable"})
         previous = await budget_guard(session, verified["limits"], scope, now, replay)
@@ -410,6 +430,14 @@ async def admit_run(
             admission["verification"] = verification
         if run_input["capability"] == "release_readiness":
             admission["release_eligibility"] = verified["release_eligibility"]
+    elif service_id == "well_architected":
+        admission.update(service_id=service_id, native_profile_ref=verified["native_profile_ref"],
+                         profile_hash=verified["profile_hash"], source_retention=verified["source_retention"],
+                         architecture_coverage=verified["architecture_coverage"],
+                         generation_scope=verified["generation_scope"],
+                         generation_context=verified["generation_context"],
+                         generation_model_hash=verified["generation_model_hash"],
+                         generation_creator=verified["native_creator"])
     elif service_id == "finops":
         admission["service_id"] = "finops"
         admission["native_agent_ref"] = verified["native_agent_ref"]
