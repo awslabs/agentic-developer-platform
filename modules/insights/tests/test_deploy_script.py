@@ -144,6 +144,51 @@ class DeployScriptTest(unittest.TestCase):
                                          any(fnmatch.fnmatchcase(resource, pattern) for pattern in resources))
         self.assertFalse(self.log.exists())
 
+    def test_bootstrap_state_access_excludes_optional_roots_and_platform_writes(self):
+        result = self.invoke("--bootstrap-ci", "--account", "000000000000", "--env", "dev", "--region", "us-east-1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        statements = json.loads(result.stdout)["Statement"]
+
+        def permits(action, resource):
+            return any(statement["Effect"] == "Allow" and
+                       any(fnmatch.fnmatchcase(action, pattern) for pattern in
+                           ([statement["Action"]] if isinstance(statement["Action"], str) else statement["Action"])) and
+                       any(fnmatch.fnmatchcase(resource, pattern) for pattern in
+                           ([statement["Resource"]] if isinstance(statement["Resource"], str) else statement["Resource"]))
+                       for statement in statements)
+
+        bucket = "arn:aws:s3:::adp-terraform-state-000000000000"
+        ordinary = bucket + "/dev/modules/insights/terraform.tfstate"
+        platform = bucket + "/dev/platform/terraform.tfstate"
+        optional = bucket + "/dev/modules/insights/poc/devlake/terraform.tfstate"
+        self.assertTrue(permits("s3:ListBucket", bucket))
+        for action in ("s3:GetObject", "s3:PutObject", "s3:DeleteObject"):
+            with self.subTest(action=action):
+                self.assertTrue(permits(action, ordinary))
+                self.assertFalse(permits(action, optional))
+                self.assertFalse(permits(action, ordinary + ".backup"))
+                self.assertEqual(permits(action, platform), action == "s3:GetObject")
+        self.assertFalse(self.log.exists())
+
+    def test_ordinary_plans_and_upgrades_ignore_optional_flags_and_state(self):
+        modes = ({}, {"FEATURE_DEVLAKE_CONNECTORS_ENABLED": "true", "DEVLAKE_COLLECTION_ENABLED": "false"},
+                 {"FEATURE_DEVLAKE_CONNECTORS_ENABLED": "true", "DEVLAKE_COLLECTION_ENABLED": "true"})
+        for flags in modes:
+            for stage, options in (("infra", ("--plan",)), ("emitter", ("--image", IMAGE)),
+                                   ("distiller", ("--image", DISTILLER_IMAGE))):
+                with self.subTest(stage=stage, flags=flags):
+                    self.log.write_text("")
+                    result = self.invoke(f"--{stage}", *options, "--env", "dev", "--region", "us-east-1",
+                                         env=self.env | flags)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(self.backend.read_text(), "dev/modules/insights/terraform.tfstate")
+                    calls = [shlex.split(call) for call in self.log.read_text().splitlines()]
+                    terraform_calls = [call for call in calls if call[0] == "terraform"]
+                    self.assertTrue(terraform_calls)
+                    self.assertTrue(all(call[1] == f"-chdir={SCRIPT.parent / 'platform'}" for call in terraform_calls))
+                    self.assertFalse(any("devlake" in argument.lower() for call in calls for argument in call))
+                    self.assertEqual(any("apply" in call for call in terraform_calls), stage != "infra")
+
     def test_infra_plan_preserves_existing_emitter_image(self):
         result = self.invoke("--infra", "--plan", "--env", "dev", "--region", "us-east-1",
                              env=self.env | {"TEST_EXISTING_IMAGE": IMAGE, "TEST_EXISTING_DISTILLER_IMAGE": DISTILLER_IMAGE})

@@ -65,6 +65,35 @@ class CleanupFixture(FinalizerFixture):
 
 
 class ArtifactRecoveryTest(CleanupFixture):
+    def test_optional_intent_fences_abort_before_image_cleanup(self):
+        from intent_ledger import connectors
+
+        self.record["optional_resources"] = {"connectors": connectors({
+            "environment": "dev", "aws_account_id": self.account, "aws_region": "us-east-1"},
+            self.uri + "@" + self.digest)}
+        for attempt in range(2):
+            with self.assertRaisesRegex(ValueError, "optional resource cleanup requires"):
+                self.artifacts.run("manual", "abort" if attempt == 0 else "probe")
+        self.assertEqual(self.record["finalization_requested"]["reason"], "abort")
+        self.assertEqual(self.deletions, [])
+        self.assertNotIn("receipt", self.record["artifacts"]["api"])
+        self.assertNotIn("finalization_complete", self.record)
+
+    def test_optional_intent_fences_scheduled_expiry_before_image_cleanup(self):
+        from intent_ledger import connectors
+
+        self.record["optional_resources"] = {"connectors": connectors({
+            "environment": "dev", "aws_account_id": self.account, "aws_region": "us-east-1"},
+            self.uri + "@" + self.digest)}
+        self.record["expires_at"] = (datetime.datetime.now(datetime.timezone.utc) -
+                                      datetime.timedelta(seconds=30)).isoformat()
+        with mock.patch.dict(os.environ, {"GITHUB_EVENT_NAME": "schedule", "GITHUB_ACTOR": "scheduler"}):
+            with self.assertRaisesRegex(ValueError, "optional resource cleanup requires"):
+                self.artifacts.run("scheduled")
+        self.assertEqual(self.record["finalization_requested"]["reason"], "expiry")
+        self.assertEqual(self.deletions, [])
+        self.assertNotIn("finalization_complete", self.record)
+
     def test_abort_deletes_only_owned_tag_and_keeps_approved_hold(self):
         self.add_worker()
         self.artifacts.run("manual", "hold", "worker")

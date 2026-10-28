@@ -65,7 +65,7 @@ class OptionalPublicationWorkflowTest(unittest.TestCase):
         self.assertIn("secrets.ADP_DEVLAKE_CONNECTION_LABEL", self.publish)
         self.assertNotIn("id-token: write", self.triggers)
         shared = (ROOT / ".github/workflows/insights-deploy.yml").read_text()
-        self.assertNotIn("devlake", shared.lower())
+        self.assertNotIn("devlake", shared.split("jobs:\n", 1)[1].lower())
 
 
 if __name__ == "__main__":

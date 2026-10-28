@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 
 import publish
+import intent_ledger
 
 
 PILOT = re.compile(r"[a-z0-9][a-z0-9-]{0,62}\Z")
@@ -111,10 +112,16 @@ def validate(record, pilot, account, region, now, allow_expired=False):
         cleanup = artifact.get("cleanup", {"attempts": 0})
         if not isinstance(cleanup["attempts"], int) or not 0 <= cleanup["attempts"] <= 3:
             raise ValueError("artifact cleanup attempt bound differs")
+    if "optional_resources" in record:
+        intent_ledger.validate(record["optional_resources"], account, region, record["artifacts"])
 
 
-def get_registered(role, allow_expired=False):
+def get_registered(role, allow_expired=False, label_override=None):
     pilot, table, account, region, finalizer_role, publisher_role, label = settings()
+    if label_override is not None:
+        if role != "finalizer" or not label_override:
+            raise ValueError("intent updates require the selected finalizer connection")
+        label = label_override
     authenticate(account, finalizer_role if role == "finalizer" else publisher_role, label)
     protected_table(table, account, region, label)
     previous, record = load(pilot, table, region, label)

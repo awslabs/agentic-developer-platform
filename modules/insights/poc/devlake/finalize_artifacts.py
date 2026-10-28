@@ -114,6 +114,9 @@ def run(mode, action="probe", component=None):
     if ((overdue or (delayed and mode == "manual")) and
             (mode != "manual" or actor != record["operator"])):
         raise ValueError("cleanup deadline or polling bound exceeded; registered operator must resume manually")
+    if record.get("optional_resources"):
+        raise ValueError("optional resource cleanup requires a qualified finalizer before artifact retirement")
+
     if record.get("finalization_complete"):
         if delayed and not request.get("operator_acknowledged_at"):
             if mode == "scheduled":

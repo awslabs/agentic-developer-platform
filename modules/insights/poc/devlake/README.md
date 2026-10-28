@@ -1,5 +1,54 @@
 # Optional DevLake artifact finalization
 
+## Offline isolation selector
+
+Run `python3 modules/insights/poc/devlake/scripts/isolation_scenario.py --scenario test_isolation`
+from the repository root. Its checked-in fixture pins the current schema manifest
+and selects scoped cell-role, wrong-target and offline certificate checks plus the
+mock-provider collection Terraform plans. The selector refuses changed pins or a
+missing TLS tool; it never connects to PostgreSQL, S3 or a deployed workload.
+Its JSON result explicitly marks actual SQL/storage denials and libpq TLS denials
+as `not_run`. These local checks do not satisfy the deployed isolation scenario:
+an authorized operator must separately use real scoped identities and a permitted
+database/storage target before claiming effective isolation.
+
+## Offline restart selector
+
+Run `python3 modules/insights/poc/devlake/scripts/restart_scenario.py --scenario test_restart`
+from the repository root. The fixture pins the optional-intent ledger and
+artifact-finalizer source digests and exact local restart checks. It tests
+identical retry, conflicting or lost ledger updates, abort/expiry fences and
+interrupted **artifact** cleanup. Its result reports optional-resource cleanup
+as `not_implemented` and state/key loss and live restart as `not_run`.
+It performs no cloud cleanup and cannot prove removal or retained database
+state; those require qualified optional-resource finalization and a permitted
+live operator exercise.
+
+## Offline IAM renewal selector
+
+Run `python3 modules/insights/poc/devlake/scripts/iam_renewal_scenario.py --scenario test_iam_renewal`
+from the repository root. Its fixture pins the receipt-reader and migration
+client sources, exact unit tests, two physical connections and a controlled
+16-minute interval. The checks verify fresh IAM tokens and verified TLS for
+local mocked `psql` processes; they never connect to a database. The result
+reports the worker database client as `not_implemented` and expired static-token
+server rejection and live aged backend connections as `not_run`. Those checks
+require an integrated worker and an authorized database target and operator;
+this offline result is not deployed IAM-renewal acceptance.
+
+## Offline optional-mode selector
+
+Run `python3 modules/insights/poc/devlake/scripts/optional_mode_scenario.py --scenario test_optional_deployment_modes`
+from the repository root. Its fixture pins absent, connector-only and full
+flag selections; reviewed source and test revisions; and the artifact
+finalizer's one-hour poll and two-hour deadline. Ten local checks exercise
+invalid selections, ordinary deployment independence, registered retained
+dependencies, terminal intent refusal and expiry/deadline handling for image
+artifacts. No workload is drained or optional resource removed. The JSON result
+marks worker draining and optional-resource cleanup as `not_implemented`,
+gateway/broker admission as `not_integrated`, and retained shared data and live
+transitions as unverified. An authorized runtime campaign is still required.
+
 The POC publisher accepts only a pre-registered, exact image intent in a protected
 DynamoDB ledger outside the removable cell. Neither pull requests nor ordinary
 ADP deployments create this ledger, select a module, or publish images. The
@@ -102,3 +151,114 @@ inaccessible GitHub evidence refuses verification; no build or publication
 rights are inferred. PR validation only reads GitHub; the required-check list
 is pinned to this reviewed predecessor contract rather than guessed from
 unreadable branch-protection settings.
+
+## Optional collection infrastructure (S02)
+
+`infra/` is an independent, default-off Terraform root. Its selected state key is
+`<environment>/modules/insights/devlake/cells/<cell>/terraform.tfstate`; it does not own the
+shared PostgreSQL instance, the shared Evidence Lake or connector infrastructure.
+The connector config's `enabled` boolean selects
+`FEATURE_DEVLAKE_CONNECTORS_ENABLED`; the collection config's
+`connectors_enabled` and `enabled` booleans select that master flag and
+`DEVLAKE_COLLECTION_ENABLED`, respectively. With neither private config nor
+named environment flag supplied, both selections default off.
+When those named environment flags are supplied, only explicit case-insensitive
+`true` or `false` (or an empty off value) is accepted; they must agree with the
+private JSON booleans. Invalid values and collection without connectors refuse
+before credential or Terraform work, even if the collection config selects off.
+The connector Pod receives its master flag; the dormant collection Pod receives
+both effective flags from its own Terraform variables. This does not yet wire
+gateway or broker admission; that integration remains separate.
+When selected, it requires the connector switch, a registered cell, an existing
+RDS endpoint/resource ID, an operator-provided CA ConfigMap, an admitted workload
+role boundary, the exact local schema-manifest digest and an immutable worker
+image digest. Without those inputs it fails closed. This root creates the
+cell-specific service account and network-isolated worker definition with **zero
+replicas**: it neither migrates a schema nor starts collection. A migration receipt,
+scoped SQL roles/permissions and gated runtime admission must be completed before
+any worker is started. A rendered `verify-full` setting is not evidence of a
+successful TLS handshake or a renewed IAM database connection.
+
+Offline plan checks do not read the operator's target or create a database:
+
+```bash
+terraform -chdir=modules/insights/poc/devlake/infra init -backend=false
+terraform -chdir=modules/insights/poc/devlake/infra test
+```
+
+The module-local `deploy.py` is a plan-first entry point. With no private
+configuration, or an explicit JSON `enabled: false`, it exits without reading
+credentials, initializing Terraform or creating resources. A selected plan or
+apply requires a private operator configuration, checked account and exact
+assumed deployment role, fresh IAM/`verify-full` SQL readback of the exact cell
+and RDS resource ID, both checked S09 image receipts, registered finalizer
+probes and independent registry digest readback. A saved plan must be reviewed
+privately; apply requires its SHA-256 and matching pinned variables. Both
+operations use the selected credential connection and a distinct collection
+state key. No public document should contain the private configuration, plan,
+image readbacks or actual target identity.
+
+Before Terraform initializes, the installer conditionally records the exact
+cell-owned IAM and Kubernetes names in the existing encrypted, backed-up S09
+pilot ledger. It checks the saved intent by consistent readback and accepts a
+retry only with the same image, schema, cell, resource names and state key.
+Every cell has its own state key. The existing DB, CA ConfigMap and shared
+state bucket are retained dependencies, not resources this module may delete.
+Registration is not evidence that runtime cleanup authority is qualified;
+resource creation remains gated on the independent finalizer work.
+
+Connector-only installation uses `deploy_connectors.py` with a private JSON
+configuration outside the checkout containing `enabled`, `environment`,
+`aws_account_id`, `aws_region`, `deployment_label`, `deployment_role`,
+`api_receipt`, `api_role_boundary_arn` and `provider_egress_cidrs`. The
+connector entry point checks the selected deployment role and the API receipt,
+then registers its exact resource intent before planning. It needs neither a
+database nor a worker receipt. Both installers accept `--config` and
+`--plan-file` to make a private plan, or `--apply-reviewed-plan` and
+`--expected-plan-sha256 <reviewed-digest>` to apply one. An operator must set
+`ADP_DEVLAKE_INTENT_CONNECTION_LABEL` to the approved finalizer-role connection
+for the protected ledger write; publication preflight still uses its separately
+selected publisher connection. Missing finalizer write authority fails before
+Terraform starts. These commands do not establish a deployed installation.
+
+The current S09 finalizer can independently retire registered ECR tags but
+cannot yet delete or verify IAM and Kubernetes resources owned by an optional
+module. An apply therefore refuses with `optional_cleanup_required` before
+Terraform initializes. For a registered optional intent, abort or scheduled
+expiry persists the terminal request (fencing new admission), then refuses to
+retire even its image or record completion until a qualified optional-resource
+finalizer exists. This deliberately retains the image and reports an explicit
+cleanup gap; registration alone is not cleanup proof. Turning a selection off
+does not yet drain a running worker or authorize resource removal. The S03 job
+entry point and S12 lease/generation revocation contract must be wired before
+that disable path can be claimed safe.
+
+The private collection configuration names three distinct, pre-registered
+PostgreSQL users: `migration_username`, `writer_db_username` and
+`reader_db_username`. The worker role gets only `rds-db:connect` for the selected
+resource ID and writer username; no storage or database-password grant is
+installed. In the migration transaction, the migration owner verifies the
+cell database, IAM-only nonprivileged users, owned tables, generation guards
+and matching schema receipt before granting writer DML and reader SELECT on
+only the pinned tables. Reader/exporter workload IAM deployment remains a
+separate integration step; these local checks are not evidence of live grants.
+
+Current POC database-client inventory: the migration transaction and schema
+receipt reader each start a new `psql` process and request a fresh IAM token
+immediately beforehand. The packaged collector worker only verifies its build
+inventory and has no database connection path yet; the collection Deployment
+has zero replicas. No exporter or Grafana database client is installed by
+these optional roots. A controlled-clock fixture checks distinct tokens on
+new receipt-reader connections more than fifteen minutes apart, but cannot
+prove a running worker or exporter renews credentials or a real database
+rejects an expired static token. Those integrations and live checks remain
+open; do not configure a static password or token as their fallback.
+
+The published S09 schema manifest currently has no staging tables or generation
+guards. The entry point therefore rejects an enabled install with
+`migration_required` before it reads images or initializes Terraform. The
+partial SQL migration draft explicitly refuses to create a receipt; a complete
+pinned schema, executable migration/grant transaction and S01 target
+authorization are still prerequisites. Local tests of synthetic ready-schema
+fixtures do not establish database privileges. A zero-replica Pod definition
+is not a running collector.
