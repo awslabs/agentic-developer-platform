@@ -25,7 +25,8 @@ def _findings_bytes(findings):
 
 
 def normalize_result(run, result_id, version, collected, now):
-    sources = run.input.get("sources") or []
+    sources = (run.manifest.get("sources") or [] if run.service_id == "devops"
+               and run.input.get("capability") == "release_readiness" else run.input.get("sources") or [])
     pinned = {_source_identity(source) for source in sources}
     normalized = []
     seen = {}

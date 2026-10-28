@@ -93,7 +93,7 @@ def create_runs_router(backend_dependency):
         idempotency_key: str | None = Header(None, alias="Idempotency-Key"),
         backend=Depends(backend_dependency),
     ):
-        reason = validate_mutation(service_id, body, idempotency_key)
+        reason = validate_mutation(service_id, body, idempotency_key, allow_devops=True)
         run = await backend.reconcile_run(product_id, project_id, service_id, run_id, reason, idempotency_key)
         return mutation_response(run, response)
 

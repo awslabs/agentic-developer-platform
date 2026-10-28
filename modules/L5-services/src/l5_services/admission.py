@@ -15,6 +15,7 @@ from l5_services.models.preparation import AdmissionPreparation
 from l5_services.models.receipt import RunReceipt
 from l5_services.models.run import Run, view_run
 from l5_services.models.work import Work
+from l5_services.devops.release_prerequisites import release_eligible, selected_repository
 from l5_services.run_access import RunStore
 from l5_services.run_input import validate_run_input
 
@@ -50,6 +51,14 @@ def _instant(value):
 
 
 def _exact_sources(run_input, scope):
+    if run_input.get("capability") == "release_readiness" and run_input.get("service_id") == "devops":
+        options = run_input["devops_input"]
+        head = options["repository_ref"]
+        base = {**head, "record_revision": options["base_revision"]}
+        if any(source["tenant_id"] != scope["tenant_id"] or source["project_id"] != scope["project_id"]
+               for source in (base, head)):
+            _reject_source()
+        return [base, head]
     if run_input.get("service_id") == "devops":
         return []
     sources = run_input.get("sources")
@@ -98,6 +107,11 @@ def _validate_target(run_input, verified):
     scope = verified.get("scope") or {}
     if verified.get("service_id") == "devops":
         options = run_input.get("devops_input") or {}
+        if run_input.get("capability") == "release_readiness" and isinstance(trigger, dict):
+            if (not selected_repository(trigger, options.get("repository_ref"))
+                    or not release_eligible(options, verified.get("release_eligibility"), scope,
+                                            verified.get("connection_ref") or {}, verified.get("native_space_ref") or {})):
+                raise HTTPException(409, detail={"code": "release_prerequisite_unavailable"})
         resources = options.get("resource_refs") or []
         telemetry = options.get("telemetry_refs") or []
         if (run_input.get("service_id") != "devops"
@@ -105,8 +119,11 @@ def _validate_target(run_input, verified):
                        != (scope.get("tenant_id"), scope.get("project_id"))
                        for reference in resources + telemetry)
                 or not isinstance(trigger, dict)
-                or trigger.get("resource_refs") != resources
-                or trigger.get("telemetry_refs") != telemetry):
+                or (run_input.get("capability") == "investigation"
+                    and trigger.get("resource_refs") != resources)
+                or (run_input.get("capability") == "release_readiness" and not selected_repository(trigger, options.get("repository_ref")))
+                or (run_input.get("capability") == "investigation"
+                    and trigger.get("telemetry_refs") != telemetry)):
             raise HTTPException(404, detail={"code": "not_found"})
     elif verified.get("service_id") != "security" or run_input.get("service_id", "security") != "security":
         raise HTTPException(404, detail={"code": "not_found"})
@@ -259,6 +276,8 @@ async def admit_run(
         admission["service_id"] = "devops"
         admission["native_space_ref"] = verified["native_space_ref"]
         admission["provider_identity"] = verified["provider_identity"]
+        if run_input["capability"] == "release_readiness":
+            admission["release_eligibility"] = verified["release_eligibility"]
     elif run_input.get("capability") == "code_review":
         admission["native_space_ref"] = verified["native_space_ref"]
         admission["provider_identity"] = verified["provider_identity"]

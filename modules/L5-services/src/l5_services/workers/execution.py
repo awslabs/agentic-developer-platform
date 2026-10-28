@@ -1,6 +1,10 @@
 """One invocation processes at most one durable work transition."""
 
+import difflib
+import io
 import logging
+import zipfile
+from hashlib import sha256
 from datetime import UTC, datetime
 
 from l5_services.work_store import claim_work, finish_work
@@ -100,7 +104,9 @@ class ExecutionService:
                            or initial.state == "cancel_requested" and claim.kind != "poll")
             attempt = None
             created = False
-            if not guarded and claim.kind in {"submit", "reconcile"}:
+            already_accepted = (claim.kind == "reconcile" and initial.native_job_ref is not None
+                                and initial.service_id == "devops" and initial.input.get("capability") == "release_readiness")
+            if not guarded and not already_accepted and claim.kind in {"submit", "reconcile"}:
                 attempt, created = await prepare_submit_attempt(self.sessions, claim, now=now)
             if not guarded and claim.kind == "poll":
                 can_poll = await record_poll_attempt(self.sessions, claim, now=now)
@@ -121,11 +127,13 @@ class ExecutionService:
                         return {"state": "cancel_requested"}
                 if claim.kind == "poll" and not can_poll:
                     return await self._stop_remote(run, claim, now, "expired")
+                if already_accepted:
+                    return {"state": run.state, "provider_state": run.provider_state}
                 if claim.kind == "submit" and run.state != "queued":
                     return {"state": "outcome_unknown", "provider_state": run.provider_state}
                 if claim.kind == "execute":
                     await self._authorize(run, claim, "materialize")
-                    if run.service_id == "devops":
+                    if run.service_id == "devops" and run.input["capability"] == "investigation":
                         manifest = {"schema_version": "1.0", "scope": run.admission["scope"],
                                     "run_id": run.run_id, "configuration_revision": run.configuration_revision,
                                     "binding_generation": run.binding_generation,
@@ -138,12 +146,50 @@ class ExecutionService:
                                 from l5_services.source_archive import verify_review_selection
 
                                 verify_review_selection(run)
-                            manifest, _ = await materialize_inputs(run, claim, self.source_client,
-                                                                   archive_store=self.archive_store, now=now)
+                            manifest, source_bytes = await materialize_inputs(run, claim, self.source_client,
+                                                                             archive_store=self.archive_store, now=now)
                         except SourceIntegrityError:
                             if run.input.get("capability") != "code_review":
                                 raise
                             return {"state": "blocked", "provider_state": "not_started"}
+                        if run.service_id == "devops":
+                            files = manifest["files"]
+                            base, head = manifest["sources"]
+                            base_files = {item["path"]: item["sha256"] for item in files if item["source_ref"] == base}
+                            head_files = {item["path"]: item["sha256"] for item in files if item["source_ref"] == head}
+                            changed = sorted(path for path in base_files.keys() | head_files.keys()
+                                             if base_files.get(path) != head_files.get(path))
+                            if not changed:
+                                raise ValueError("release has no changed files")
+                            def read_text(content):
+                                try:
+                                    return content.decode("utf-8").splitlines()
+                                except UnicodeDecodeError:
+                                    return None
+
+                            def extract(content):
+                                with zipfile.ZipFile(io.BytesIO(content)) as archive:
+                                    return {name: lines for name in archive.namelist()
+                                            if not name.endswith("/")
+                                            and (lines := read_text(archive.read(name))) is not None}
+
+                            snapshots = [extract(content) for content in source_bytes]
+                            changed_lines = {}
+                            for path in changed:
+                                if path not in snapshots[1]:
+                                    continue
+                                previous = snapshots[0].get(path, [])
+                                current = snapshots[1][path]
+                                matcher = difflib.SequenceMatcher(None, previous, current, autojunk=False)
+                                changed_lines[path] = {
+                                    str(index + 1): sha256(current[index].encode()).hexdigest()
+                                    for operation, _, _, start, end in matcher.get_opcodes()
+                                    if operation != "equal" for index in range(start, end)
+                                }
+                            manifest.update(changed_lines=changed_lines,
+                                            repository_ref=head, base_revision=base["record_revision"],
+                                            head_revision=head["record_revision"], changed_paths=changed,
+                                            release_eligibility=run.admission["release_eligibility"])
                     return {"state": "queued", "manifest": manifest,
                             "next_kind": "submit", "due_at": now}
                 if claim.kind in {"submit", "reconcile"}:
@@ -175,6 +221,9 @@ class ExecutionService:
                                     seconds=run.admission["monitoring_policy"]["poll_interval_seconds"]),
                                     run.deadline_at.replace(tzinfo=run.deadline_at.tzinfo or UTC))}
                     if outcome is not None and outcome.classification == "definitive_failure":
+                        if run.service_id == "devops" and run.input.get("capability") == "release_readiness":
+                            return {"state": "blocked", "provider_state": "not_started",
+                                    "attempt_id": attempt.attempt_id, "attempt_status": "definitive_failure"}
                         return {"state": "failed", "provider_state": "failed",
                                 "attempt_id": attempt.attempt_id, "attempt_status": "definitive_failure"}
                     return {"state": "outcome_unknown", "provider_state": "unknown",

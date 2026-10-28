@@ -96,6 +96,44 @@ class DevOpsInvestigationInput(BaseModel):
         return self
 
 
+class ReleaseReadinessOptions(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+    kind: Literal["release_readiness"]
+    repository_ref: RecordRef
+    base_revision: Revision
+    head_revision: Revision
+    eligibility_ref: RecordRef | None = None
+
+    @field_validator("base_revision", "head_revision")
+    @classmethod
+    def immutable_release_revision(cls, value):
+        if value.lower() in {"latest", "null", "head"}:
+            raise ValueError("immutable revision required")
+        return value
+
+    @model_validator(mode="after")
+    def exact_change(self):
+        if (self.repository_ref.record_type != "repository_commit"
+                or self.repository_ref.record_revision != self.head_revision
+                or self.base_revision == self.head_revision
+                or self.eligibility_ref is not None and self.eligibility_ref.record_type != "native_eligibility"
+                or self.eligibility_ref is not None and (self.repository_ref.tenant_id, self.repository_ref.project_id)
+                != (self.eligibility_ref.tenant_id, self.eligibility_ref.project_id)):
+            raise ValueError("release review requires distinct, scoped, immutable revisions")
+        return self
+
+
+class DevOpsReleaseReadinessInput(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+    service_id: Literal["devops"]
+    configuration_revision: Annotated[int, Field(ge=1)]
+    binding_id: Identifier
+    capability: Literal["release_readiness"]
+    devops_input: ReleaseReadinessOptions
+
+
 class FinopsCostQuery(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid")
 
@@ -160,8 +198,13 @@ def validate_run_input(value):
         if not isinstance(value, dict):
             raise ValueError("run input must be an object")
         service_id = value.get("service_id")
-        model = (FinopsRunInput if service_id == "finops" else
-                 DevOpsInvestigationInput if service_id == "devops" else RunInput)
+        if service_id == "finops":
+            model = FinopsRunInput
+        elif service_id == "devops":
+            model = (DevOpsReleaseReadinessInput if value.get("capability") == "release_readiness"
+                     else DevOpsInvestigationInput)
+        else:
+            model = RunInput
         model.model_validate(value)
     except (ValidationError, ValueError):
         raise HTTPException(422, detail={"code": "validation_error"}) from None

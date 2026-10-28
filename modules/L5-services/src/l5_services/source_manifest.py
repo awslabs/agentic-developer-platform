@@ -37,7 +37,14 @@ async def materialize_inputs(run, attempt, source_client, *, archive_store=None,
     now = now or datetime.now(UTC)
     admission = run.admission
     snapshots = admission["source_snapshots"]
-    sources = run.input["sources"]
+    if run.service_id == "devops" and run.input.get("capability") == "release_readiness":
+        options = run.input["devops_input"]
+        head = options["repository_ref"]
+        sources = [{**head, "record_revision": options["base_revision"]}, head]
+        if run.admission.get("release_eligibility", {}).get("status") != "ready":
+            raise SourceIntegrityError("release source eligibility unavailable")
+    else:
+        sources = run.input["sources"]
     if not snapshots or len(snapshots) != len(sources):
         raise SourceIntegrityError("admitted source identity mismatch")
     if run.capture_limits is None:

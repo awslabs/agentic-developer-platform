@@ -676,13 +676,27 @@ async def test_f07_killed_responses_late_receipt_admin_replay_stays_one_charge(m
             withheld.rename(final_object)
 
 
-async def test_f08_killed_responses_unknown_cannot_be_released_by_admin_or_service(metering_db, journal, monkeypatch, tmp_path):
+@pytest.mark.parametrize("hold_first_scan", [False, True])
+async def test_f08_killed_responses_unknown_cannot_be_released_by_admin_or_service(metering_db, journal, monkeypatch, tmp_path, hold_first_scan):
     kill_worker(metering_db, tmp_path, "before")
     initial, scope_count, usage_count, receipt_count = read_attempt(metering_db, "killed-before")
     assert scope_count == 3 and usage_count == receipt_count == 0
-    assert (await recover_file_attempt(metering_db, tmp_path))[0] == ["unknown"]
+    before_recovery = finance(metering_db)
+    with psycopg2.connect(metering_db) as blocker, blocker.cursor() as cursor:
+        if hold_first_scan:
+            cursor.execute("SELECT scope_key FROM metering_scope_gates ORDER BY scope_key FOR UPDATE")
+        for scan_index in range(3):
+            outcomes, _ = await asyncio.wait_for(recover_file_attempt(metering_db, tmp_path), 15)
+            assert outcomes in (["unknown"], ["held"])
+            if hold_first_scan and scan_index == 0:
+                assert outcomes == ["held"]
+                assert finance(metering_db) == before_recovery
+            blocker.rollback()
+            if finance(metering_db)[0][0][2] == "unknown":
+                break
     unknown = finance(metering_db)
     assert unknown[0][0][2] == "unknown" and unknown[2] == unknown[3] == []
+    assert unknown[1] == before_recovery[1]
     admission = MeteringObjectReceipt("tenant-1", "killed-before", "owner-1", initial[2], initial[3], initial[4])
     with psycopg2.connect(metering_db) as connection, connection.cursor() as cursor:
         cursor.execute("SELECT revision FROM metering_attempts WHERE request_id='killed-before'")

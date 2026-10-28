@@ -65,7 +65,7 @@ async def test_review_selection_seals_exact_archive(revisions):
             assert run_id == "run-one"
             return artifact(content)
 
-    run = SimpleNamespace(tenant_id="tenant-one", product_id="product-one", project_id="project-one",
+    run = SimpleNamespace(service_id="security", tenant_id="tenant-one", product_id="product-one", project_id="project-one",
                           run_id="run-one", configuration_revision=1, binding_generation=1,
                           input={"capability": "code_review", "sources": sources,
                                  **({"pr_base": revisions[0], "pr_head": revisions[1]} if len(sources) == 2 else {})},
@@ -668,7 +668,7 @@ async def test_untrusted_archives_rejected_before_submission(fault):
     snapshot = {"snapshot_id": "snapshot-a", "source_ref": source,
                 "content": artifact(archived), "file_manifest": artifact(listing),
                 "file_count": 1, "exclusions": [], "expires_at": (NOW + timedelta(hours=1)).isoformat()}
-    run = SimpleNamespace(tenant_id="tenant-a", product_id="product-a", project_id="project-a",
+    run = SimpleNamespace(service_id="security", tenant_id="tenant-a", product_id="product-a", project_id="project-a",
                           run_id="run-a", configuration_revision=1, binding_generation=1,
                           input={"capability": "code_review", "sources": [source]},
                           admission={"source_snapshots": [snapshot], "scope": {"tenant_id": "tenant-a"},

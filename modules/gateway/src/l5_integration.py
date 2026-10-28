@@ -23,6 +23,7 @@ from l5_services.devops.access import authorize_browser_launch
 from l5_services.devops.incident_events import receive_incident_event
 from l5_services.devops.lifecycle import SpaceLifecycle
 from l5_services.devops.prevention import PreventionPolicy, require_native_budget
+from l5_services.devops.release_prerequisites import release_eligible, selected_repository
 from l5_services.devops.trigger_policy import require_new_work
 from l5_services.devops_configuration import integration_readiness
 from l5_services.dispatcher import dispatch_work
@@ -89,7 +90,15 @@ async def _product_call(operation):
 
 class GatewayConfigurationBackend:
     def __init__(
-        self, db: AsyncSession, actor: TokenContext, *, publish=None, delegation_id=None, devops_integration_observer=None, prevention_provider=None
+        self,
+        db: AsyncSession,
+        actor: TokenContext,
+        *,
+        publish=None,
+        delegation_id=None,
+        devops_integration_observer=None,
+        release_authority=None,
+        prevention_provider=None,
     ):
         self.db = db
         self.actor = actor
@@ -99,6 +108,7 @@ class GatewayConfigurationBackend:
         self.sessions = async_sessionmaker(db.bind, expire_on_commit=False)
         self.publish = publish
         self.devops_integration_observer = devops_integration_observer
+        self.release_authority = release_authority
         self.prevention_provider = prevention_provider
 
     async def _prevention_target(self, product_id, project_id, binding_id):
@@ -452,6 +462,8 @@ class GatewayConfigurationBackend:
             raise HTTPException(409, detail={"code": "configuration_disabled"})
         if not callable(self.publish):
             raise HTTPException(503, detail={"code": "work_queue_unavailable"})
+        capability = (run_input or {}).get("capability")
+        options = (run_input or {}).get("devops_input") or {}
         devops = version.settings.get("devops") or {}
         triggers = [
             trigger
@@ -459,15 +471,51 @@ class GatewayConfigurationBackend:
             if (
                 trigger.get("kind") == "manual"
                 and trigger.get("enabled") is True
-                and trigger.get("capability") == "investigation"
+                and trigger.get("capability") == capability
+                and capability in {"investigation", "release_readiness"}
                 and trigger.get("binding_id") == (run_input or {}).get("binding_id")
-                and trigger.get("resource_refs") == (run_input or {}).get("devops_input", {}).get("resource_refs")
-                and trigger.get("telemetry_refs") == (run_input or {}).get("devops_input", {}).get("telemetry_refs")
+                and (
+                    capability == "investigation"
+                    and trigger.get("resource_refs") == options.get("resource_refs")
+                    and trigger.get("telemetry_refs") == options.get("telemetry_refs")
+                    or capability == "release_readiness"
+                    and selected_repository(trigger, options.get("repository_ref"))
+                )
             )
         ]
         if len(triggers) != 1:
             raise HTTPException(404, detail={"code": "not_found"})
-        return await self._devops_work_target(configuration, version, triggers[0], actor_id=self.actor.user_id, actor_type="human")
+        verified, source_client = await self._devops_work_target(configuration, version, triggers[0], actor_id=self.actor.user_id, actor_type="human")
+        if capability != "release_readiness":
+            return verified, source_client
+        repository = options["repository_ref"]
+        allowed = await _product_call(permitted_source_refs(self.db, self.actor, project_id))
+        if (repository["source_connection_id"], repository["record_id"]) not in allowed:
+            raise HTTPException(404, detail={"code": "not_found"})
+        if self.release_authority is None:
+            raise HTTPException(503, detail={"code": "release_prerequisite_unavailable"})
+        qualified = await self.release_authority(run_input, verified, version)
+        if not isinstance(qualified, dict):
+            raise HTTPException(503, detail={"code": "release_prerequisite_unavailable"})
+        eligibility = qualified.get("eligibility")
+        source_client = qualified.get("source_client")
+        if (
+            not release_eligible(options, eligibility, verified["scope"], verified["connection_ref"], verified["native_space_ref"])
+            or source_client is None
+            or not callable(getattr(source_client, "pin_source", None))
+            or not isinstance(qualified.get("max_bytes"), int)
+            or not 1 <= qualified["max_bytes"] <= 64 * 1024 * 1024
+            or not isinstance(qualified.get("max_files"), int)
+            or not 1 <= qualified["max_files"] <= 1000
+        ):
+            raise HTTPException(409, detail={"code": "release_prerequisite_unavailable"})
+        return {
+            **verified,
+            "release_eligibility": eligibility,
+            "adapter_revision": "release-diff-v1",
+            "max_bytes": qualified["max_bytes"],
+            "max_files": qualified["max_files"],
+        }, source_client
 
     async def incident_authority(self, receipt):
         configuration = await self.db.get(Configuration, (receipt.tenant_id, receipt.configuration_id))
@@ -588,7 +636,7 @@ class GatewayConfigurationBackend:
         if (
             grant is None
             or "credential:session" not in grant.operations
-            or "investigation" not in grant.capabilities
+            or trigger.get("capability") not in grant.capabilities
             or session_ref not in grant.sources
             or grant.binding_generation != binding.generation
         ):
@@ -732,6 +780,8 @@ class GatewayConfigurationBackend:
                     or run.project_id != project_id
                 ):
                     raise HTTPException(404, detail={"code": "not_found"})
+                if run.input.get("capability") == "release_readiness" and not await self.run_source_rights(project_id, [run]):
+                    raise HTTPException(404, detail={"code": "not_found"})
                 digest = hashlib.sha256(
                     json.dumps(
                         {
@@ -764,10 +814,15 @@ class GatewayConfigurationBackend:
             run
             for run in runs
             if all(
-                source.get("tenant_id") == self.actor.org_id
+                isinstance(source, dict)
+                and source.get("tenant_id") == self.actor.org_id
                 and source.get("project_id") == project_id
                 and (source.get("source_connection_id"), source.get("record_id")) in allowed
-                for source in run.input.get("sources", [])
+                for source in (
+                    [run.input.get("devops_input", {}).get("repository_ref")]
+                    if run.service_id == "devops" and run.input.get("capability") == "release_readiness"
+                    else run.input.get("sources", [])
+                )
             )
         ]
 
