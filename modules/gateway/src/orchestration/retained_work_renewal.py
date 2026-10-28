@@ -107,9 +107,7 @@ async def request_renewal(session, *, org_id, node_id, actor_id, actor_role, req
     require(loaded is not None and loaded.kind is OutcomeKind.APPLIED and loaded.record is not None, "current_execution_changed")
     execution = loaded.record
     require(
-        execution.phase == "awaiting_review"
-        and execution.status in {"runnable", "blocked", "awaiting_external"}
-        and execution.handoff_receipt_ref is None,
+        execution.phase == "awaiting_review" and execution.status in {"runnable", "blocked", "awaiting_external"},
         "retained_renewal_requires_reconciliation",
     )
     context = RunnerContext(identity, execution, retained.datetime.now(retained.UTC))
@@ -126,6 +124,12 @@ async def request_renewal(session, *, org_id, node_id, actor_id, actor_role, req
         services=services,
         head_sha=await services.head(binding),
         _inspect_expired=True,
+    )
+    # Recovery may retain the failed developer's original handoff. Renewal must
+    # preserve exactly that verified history, including the absence of a receipt.
+    require(
+        execution.handoff_receipt_ref == data.get("handoff_receipt_ref"),
+        "retained_renewal_requires_reconciliation",
     )
     require(all(data.get(k) == v for k, v in expected.items() if k != "recovery_decision_id"), "retained_renewal_assignment_changed")
     now = retained.datetime.now(retained.UTC)
