@@ -26,4 +26,12 @@ async def repair_once(service, *, now=None, limit=50):
                 raise ValueError("FinOps repair requires a matching qualified consumer client")
             publications += await repair_due_publications(service.sessions, client, now=now, limit=limit)
             invalidations += await repair_due_invalidations(service.sessions, client, now=now, limit=limit)
+    for destination, name in (("product-context", "transform_context_client"),
+                              ("engineering-insights", "transform_insights_client")):
+        client = getattr(service, name, None)
+        if client is not None:
+            if not getattr(client, "transform", False) or client.destination != destination:
+                raise ValueError("Transform repair requires a matching qualified consumer client")
+            publications += await repair_due_publications(service.sessions, client, now=now, limit=limit)
+            invalidations += await repair_due_invalidations(service.sessions, client, now=now, limit=limit)
     return runs + setups + publications + invalidations

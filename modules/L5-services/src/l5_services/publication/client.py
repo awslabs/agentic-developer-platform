@@ -19,7 +19,7 @@ class ContextClient:
         self.scope = dict(scope) if scope is not None else None
 
     def can_publish(self, publication):
-        if publication.destination != "product-context" or publication.payload.get("kind") == "finops_cost_result":
+        if publication.destination != "product-context" or publication.payload.get("kind") is not None:
             return False
         return self.private_read_fencing or (publication.payload["classification"] == "public"
                                              and not publication.payload["source_refs"])
@@ -153,3 +153,33 @@ class FinopsConsumerClient:
             headers=self._headers(publication), follow_redirects=False)
         response.raise_for_status()
         return validate_invalidation_receipt(publication, response.json())
+
+
+class TransformConsumerClient(FinopsConsumerClient):
+    """Transform-only delivery, enabled only with a qualified scoped peer binding."""
+
+    finops = False
+    transform = True
+    _paths = {"product-context": "/internal/v1/context/l5-transform-contributions",
+              "engineering-insights": "/internal/v1/insights/l5-transform-contributions"}
+
+    def can_publish(self, publication):
+        return (self.private_read_fencing and publication.destination == self.destination
+                and publication.payload.get("kind") == "transform_result"
+                and all(publication.payload["scope"].get(field) == self.scope[field]
+                        for field in ("tenant_id", "product_id", "project_id")))
+
+    async def _read_projection(self, publication, headers):
+        response = await self.transport.get(
+            f"{self._paths[self.destination]}/{quote(publication.publication_id, safe='')}/projection",
+            headers=headers, follow_redirects=False)
+        if response.status_code in {404, 202}:
+            raise ValueError("Transform consumer projection is not yet readable")
+        response.raise_for_status()
+        projection = response.json()
+        if (not isinstance(projection, dict)
+                or projection.get("contribution_id") != publication.publication_id
+                or projection.get("contribution_hash") != publication.contribution_hash
+                or any(projection.get(field) != publication.payload[field] for field in (
+                    "scope", "result_ref", "result", "goal", "source_refs", "evidence_refs"))):
+            raise ValueError("Transform consumer projection differs from the immutable result")

@@ -14,7 +14,8 @@ from l5_services.publication.invalidation import validate_invalidation_receipt
 def _scope_conditions(client):
     if client.scope is None:
         raise ValueError("Context repair sweep requires a verified delegation scope")
-    kind = "finops_cost_result" if getattr(client, "finops", False) else None
+    kind = ("transform_result" if getattr(client, "transform", False) else
+            "finops_cost_result" if getattr(client, "finops", False) else None)
     return (
         Publication.destination == getattr(client, "destination", "product-context"),
         (Publication.payload["kind"].as_string() == kind if kind

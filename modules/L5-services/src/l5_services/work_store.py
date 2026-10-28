@@ -233,6 +233,10 @@ async def finish_work(sessions, claim, *, state, provider_state=None, next_kind=
                 from l5_services.publication.contributions import create_publication
 
                 session.add(create_publication(run, assessment, detail, findings, now=now))
+            elif run.service_id == "transform":
+                from l5_services.publication.contributions import create_transform_publications
+
+                session.add_all(create_transform_publications(run, assessment, detail, now=now))
             elif run.service_id == "finops":
                 from l5_services.publication.contributions import create_finops_publications
 

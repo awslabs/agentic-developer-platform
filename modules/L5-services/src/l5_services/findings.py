@@ -274,6 +274,61 @@ class ResultStore:
                 "citation": {"result_ref": payload["result_ref"],
                              "evidence_refs": payload["evidence_refs"]}}
 
+    @property
+    def transform_contribution_reader_ready(self):
+        return self.actor_id is not None
+
+    async def transform_contribution(self, result_id, destination):
+        if not self.transform_contribution_reader_ready or destination not in {
+                "product-context", "engineering-insights"}:
+            raise HTTPException(404, detail={"code": "not_found"})
+        detail = await self.get(result_id)
+        run = self.runs.get(detail.get("run_id"))
+        if run is None or run.service_id != "transform" or detail.get("service_id") != "transform":
+            raise HTTPException(404, detail={"code": "not_found"})
+        publication = await self.session.scalar(select(Publication).where(
+            Publication.tenant_id == run.tenant_id,
+            Publication.result_id == result_id, Publication.result_version == detail["revision"],
+            Publication.destination == destination, Publication.state == "published",
+            Publication.invalidation_watermark == 0,
+            Publication.payload["kind"].as_string() == "transform_result",
+        ))
+        if publication is None or publication.receipt is None:
+            raise HTTPException(404, detail={"code": "not_found"})
+        from l5_services.publication.contributions import validate_receipt
+
+        payload = publication.payload
+        retained = detail.get("retained_artifacts") or {}
+        evidence_refs = [{"kind": name, "artifact": reference}
+                         for name, reference in sorted(retained.items())]
+        try:
+            expiration = datetime.fromisoformat(detail["retention_expires_at"].replace("Z", "+00:00"))
+            valid_receipt = validate_receipt(publication, publication.receipt)
+        except (KeyError, AttributeError, ValueError):
+            raise HTTPException(404, detail={"code": "not_found"}) from None
+        if (expiration.tzinfo is None or expiration <= self.clock()
+                or not retained or "original_patch" not in retained
+                or any(reference.get("revoked_at") or reference.get("tenant_id") != run.tenant_id
+                       or reference.get("project_id") != run.project_id
+                       for reference in retained.values())
+                or payload.get("scope") != detail["scope"]
+                or detail["scope"] != (run.scope or (run.admission or {}).get("scope"))
+                or payload.get("result") != detail
+                or payload.get("source_refs") != run.input.get("sources")
+                or payload.get("goal") != run.input.get("transform_input", {}).get("goal")
+                or payload.get("evidence_refs") != evidence_refs
+                or payload.get("result_ref") != {
+                    "tenant_id": run.tenant_id, "project_id": run.project_id,
+                    "source_connection_id": "l5-transform", "record_type": "transform_result",
+                    "record_id": result_id, "record_revision": str(detail["revision"])}
+                or valid_receipt["contribution_id"] != publication.publication_id
+                or sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+                != publication.contribution_hash):
+            raise HTTPException(404, detail={"code": "not_found"})
+        return {**payload, "contribution_hash": publication.contribution_hash,
+                "citation": {"result_ref": payload["result_ref"],
+                             "evidence_refs": payload["evidence_refs"]}}
+
     async def findings(self, result_id, cursor=None):
         await self.get(result_id)
         query = select(Finding).where(Finding.result_id == result_id,

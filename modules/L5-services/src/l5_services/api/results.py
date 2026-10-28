@@ -14,8 +14,13 @@ def create_results_router(backend_dependency):
     router = APIRouter(tags=["l5-security"])
 
     async def scoped(backend, product_id, project_id, service_id, *, cost_read=False,
-                     artifact_read=False):
+                     artifact_read=False, contribution_read=False):
         if service_id == "transform":
+            if contribution_read:
+                store = await backend.result_store(product_id, project_id, service_id)
+                if getattr(store, "transform_contribution_reader_ready", False) is not True:
+                    raise HTTPException(404, detail={"code": "not_found"})
+                return store
             if not (cost_read or artifact_read) or getattr(backend, "transform_result_reader_ready", False) is not True:
                 reject_unqualified_transform(service_id)
             store = await backend.result_store(product_id, project_id, service_id)
@@ -70,6 +75,18 @@ def create_results_router(backend_dependency):
             raise HTTPException(404, detail={"code": "not_found"})
         store = await scoped(backend, product_id, project_id, service_id, cost_read=True)
         contribution = await store.cost_contribution(result_id, destination)
+        response.headers["Cache-Control"] = "no-store"
+        return contribution
+
+    @router.get("/results/{result_id}/transform-contributions/{destination}",
+                operation_id="getTransformContribution")
+    async def get_transform_contribution(product_id: str, project_id: str, service_id: str,
+                                         result_id: str, destination: str, response: Response,
+                                         backend=Depends(backend_dependency)):
+        if service_id != "transform":
+            raise HTTPException(404, detail={"code": "not_found"})
+        store = await scoped(backend, product_id, project_id, service_id, contribution_read=True)
+        contribution = await store.transform_contribution(result_id, destination)
         response.headers["Cache-Control"] = "no-store"
         return contribution
 

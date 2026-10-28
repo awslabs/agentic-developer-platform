@@ -689,6 +689,15 @@ async def test_retained_transform_result_before_cleanup(work_db):
     async with work_db() as session:
         detail = (await session.scalars(select(ResultDetail))).one()
         raw = (await session.scalars(select(AssessmentResult))).one()
+        from l5_services.models import Publication
+
+        intents = (await session.scalars(select(Publication))).all()
+        assert len(intents) == 2
+        assert {intent.result_id for intent in intents} == {raw.result_id}
+        assert {intent.destination for intent in intents} == {"product-context", "engineering-insights"}
+        assert all(intent.state == "unavailable" for intent in intents)
+        assert all(intent.payload["result"]["retained_artifacts"]["original_patch"] ==
+                   retained["original_patch"] for intent in intents)
         assert raw.version == 1 and raw.payload["original_patch"]["sha256"] == sha256(patch).hexdigest()
         assert detail.payload["schema_version"] == "1.0"
         assert detail.payload["verification_status"] == "partial"

@@ -181,6 +181,31 @@ amounts into zero. This L5 check does not substitute for equivalent fencing in
 Context/Insights indexes and artifact endpoints. Service-account retrieval stays
 denied pending a separately qualified consumer delegation path.
 
+Transform uses the same SQL publication/receipt repair pattern but carries a separate
+`kind: transform_result` envelope: frozen `scope`, versioned `result_ref`, `run_id`,
+`result` (including source trees, native attribution, original patch, tests,
+verification status, limitations, freshness and retention), pinned `goal` and
+`source_refs`, and versioned `evidence_refs`. Its proposed peer paths are
+`/internal/v1/context/l5-transform-contributions` and
+`/internal/v1/insights/l5-transform-contributions`; each supports `POST`,
+`GET /{contribution_id}`, `GET /{contribution_id}/projection`, and
+`POST /{contribution_id}/invalidate` with the same scoped idempotency, receipt
+and watermark semantics as the cost paths. The receipt must cover exactly the
+original result reference; readable projection must reproduce the frozen fields
+and full payload hash. These paths are **proposed**, not installed-consumer
+proof. A qualified per-destination delegation and private read fencing must be
+configured before the producer sends anything; consumer owners must confirm the
+routes, current entitlement checks and invalidation behavior before rollout.
+An acknowledgement does not prove that a later task used the result.
+An authorized human later task may retrieve
+`GET /v1/products/{product_id}/projects/{project_id}/services/transform/results/{result_id}/transform-contributions/{destination}`
+to obtain the frozen result and its versioned source/evidence citation. Each read
+requires current Product/run/source rights; unacknowledged, invalidated, expired,
+foreign and mismatched records return 404. This metadata route does not enable
+Transform's independently gated raw result/artifact reader or qualify a
+service-account delegation. Installed consumer indexing and later task use
+still require TF07's live checks.
+
 | Operation | Request → response | Semantics |
 |---|---|---|
 | `POST /internal/v1/context/l5-contributions` | `Contribution` → `{receipt_id, contribution_id, admitted_schema, consumer_revision, record_refs}` | Verified producer + current delegation, `Idempotency-Key` = result/version/destination/schema. Return 201 only after durable admission; replay returns same receipt. Changed payload under same key is 409. |

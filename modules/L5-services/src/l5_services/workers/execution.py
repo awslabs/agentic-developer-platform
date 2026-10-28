@@ -50,7 +50,7 @@ class ExecutionService:
                  *, archive_store=None, clock=None, binding_authorize=None, verify_event_target=None,
                  context_client=None, verify_source_revocation=None, finops_adapter=None,
                  finops_context_client=None, finops_insights_client=None, budget_guard=None,
-                 transform_adapter=None):
+                 transform_adapter=None, transform_context_client=None, transform_insights_client=None):
         self.sessions = sessions
         self.source_client = source_client
         self.adapter = adapter
@@ -63,6 +63,8 @@ class ExecutionService:
         self.context_client = context_client
         self.finops_context_client = finops_context_client
         self.finops_insights_client = finops_insights_client
+        self.transform_context_client = transform_context_client
+        self.transform_insights_client = transform_insights_client
         self.budget_guard = budget_guard
         self.verify_source_revocation = verify_source_revocation
         self.finops_adapter = finops_adapter
