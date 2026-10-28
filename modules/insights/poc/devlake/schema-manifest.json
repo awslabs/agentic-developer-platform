@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "upstream_revision": "6502e549f58eb40c40ccbcd39aab9bc8eea6616f",
+  "raw": {
+    "table_rule": "_raw_{table}",
+    "scope_rule": "_raw_{plugin}_scopes",
+    "allowed_plugins": ["github", "jira"],
+    "raw_collector_runtime_ddl": false,
+    "other_upstream_migration_paths": "not activated by baseline entrypoints",
+    "patch": "0001-require-provisioned-raw-tables.patch"
+  },
+  "tool": ["_tool_github_repos", "_tool_jira_boards"],
+  "domain": ["repos", "boards"],
+  "staging": {
+    "tables": [],
+    "future_owner": "S02",
+    "status": "no worker staging tables are provisioned by this baseline build"
+  }
+}

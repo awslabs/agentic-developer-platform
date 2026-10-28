@@ -1,0 +1,769 @@
+{
+  "version": 2,
+  "issue": 8901,
+  "updated_at": "2026-10-28T11:27:17.450Z",
+  "node_address": "devlake-poc-8887/epic-8887/w01-build/s09",
+  "flow_id": "77273271-7f72-4388-a118-366d2c154cc5",
+  "plan": [
+    {
+      "id": "source",
+      "title": "Build separate, inspectable images from frozen source",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c2",
+        "AC-01-t1",
+        "AC-01-t2",
+        "AC-01-t0",
+        "AC-01-t3"
+      ],
+      "completed": 6,
+      "total": 6
+    },
+    {
+      "id": "publish",
+      "title": "Publish checked images only with scoped authority and durable ownership",
+      "status": "blocked",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-c-wire",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3",
+        "AC-02-t0",
+        "AC-02-c2",
+        "AC-02-t-wire"
+      ],
+      "completed": 7,
+      "total": 8
+    },
+    {
+      "id": "recovery",
+      "title": "Keep failures undeployable and clean up only owned artifacts",
+      "status": "blocked",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3"
+      ],
+      "completed": 3,
+      "total": 4
+    },
+    {
+      "id": "scenarios",
+      "title": "Prove the build, publication and recovery scenarios independently",
+      "status": "done",
+      "taskIds": [
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "SCN-03-c1",
+        "SCN-03-t1",
+        "SCN-01-c2",
+        "SCN-01-t2"
+      ],
+      "completed": 8,
+      "total": 8
+    },
+    {
+      "id": "ci-repair",
+      "title": "Restore required gateway checks without weakening locking or authorization",
+      "status": "done",
+      "taskIds": [
+        "CI-lock-fence"
+      ],
+      "completed": 1,
+      "total": 1
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Pin upstream source, customizations, dependencies, toolchain, patch inventory and architecture in a reproducible source entry point",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/connectors/devlake/source-lock.json"
+      ],
+      "note": "Prior completion preserved; not changed by this CI repair.",
+      "planStep": {
+        "id": "source",
+        "title": "Build separate, inspectable images from frozen source"
+      },
+      "commits": [
+        "9458576",
+        "80e431e"
+      ],
+      "started_at": "2026-10-28T08:58:16.117Z",
+      "finished_at": "2026-10-28T09:04:11.956Z",
+      "run_id": "orch:820353fc-7394-5fd5-b1c6-ccbe437f1cf0",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; not changed by this CI repair."
+    },
+    {
+      "id": "AC-01-c2",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Package patched connector API and independent worker with schema, license and provenance manifests",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/connectors/devlake/scripts/build.py"
+      ],
+      "note": "Prior completion preserved; images were not rebuilt in this repair.",
+      "planStep": {
+        "id": "source",
+        "title": "Build separate, inspectable images from frozen source"
+      },
+      "commits": [
+        "3b7d397",
+        "54d3c50"
+      ],
+      "started_at": "2026-10-28T09:04:11.956Z",
+      "finished_at": "2026-10-28T09:14:02.318Z",
+      "run_id": "orch:820353fc-7394-5fd5-b1c6-ccbe437f1cf0",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; images were not rebuilt in this repair."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run clean-workspace integration builds and inspect API/worker artifacts and no-DSN API startup",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c2"
+      ],
+      "files": [
+        "modules/insights/tests/devlake_poc/test_s09.py"
+      ],
+      "note": "Prior completion preserved; not rerun in this repair.",
+      "planStep": {
+        "id": "source",
+        "title": "Build separate, inspectable images from frozen source"
+      },
+      "commits": [
+        "b04fdb6",
+        "e3da849"
+      ],
+      "started_at": "2026-10-28T09:14:02.318Z",
+      "finished_at": "2026-10-28T09:23:38.689Z",
+      "run_id": "orch:820353fc-7394-5fd5-b1c6-ccbe437f1cf0",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; not rerun in this repair."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Reject a moving source reference or omitted/conflicting patch in isolated build fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c2"
+      ],
+      "files": [
+        "modules/insights/tests/devlake_poc/test_s09.py"
+      ],
+      "note": "Prior completion preserved; not rerun in this repair.",
+      "planStep": {
+        "id": "source",
+        "title": "Build separate, inspectable images from frozen source"
+      },
+      "commits": [
+        "6ec07d2"
+      ],
+      "started_at": "2026-10-28T09:23:38.689Z",
+      "finished_at": "2026-10-28T09:25:24.747Z",
+      "run_id": "orch:820353fc-7394-5fd5-b1c6-ccbe437f1cf0",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; not rerun in this repair."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Publish checked artifacts by digest to a scoped registry with validated identity, destination and provenance",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/poc/devlake/publish.py"
+      ],
+      "note": "Prior offline completion preserved; live proof remains AC-02-t2.",
+      "planStep": {
+        "id": "publish",
+        "title": "Publish checked images only with scoped authority and durable ownership"
+      },
+      "commits": [
+        "2e0a211"
+      ],
+      "started_at": "2026-10-28T09:25:24.747Z",
+      "finished_at": "2026-10-28T09:30:02.140Z",
+      "run_id": "orch:820353fc-7394-5fd5-b1c6-ccbe437f1cf0",
+      "attempt": 1,
+      "checkpoint_note": "Prior offline completion preserved; live proof remains AC-02-t2."
+    },
+    {
+      "id": "AC-02-c-wire",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Wire explicitly selected publication into CI without activating the optional add-on in shared deployments",
+      "status": "done",
+      "covers": [],
+      "files": [
+        ".github/workflows/devlake-poc.yml"
+      ],
+      "note": "Prior completion preserved; workflow unchanged.",
+      "planStep": {
+        "id": "publish",
+        "title": "Publish checked images only with scoped authority and durable ownership"
+      },
+      "commits": [
+        "0a86560"
+      ],
+      "started_at": "2026-10-28T09:30:02.140Z",
+      "finished_at": "2026-10-28T09:34:40.584Z",
+      "run_id": "orch:820353fc-7394-5fd5-b1c6-ccbe437f1cf0",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; workflow unchanged."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run offline publication contract tests for destination, digest, selection and receipt validation",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire",
+        "AC-02-c2"
+      ],
+      "files": [
+        "modules/insights/tests/devlake_poc/test_s09_checks.py",
+        "modules/insights/tests/devlake_poc/test_s09_publication.py",
+        "modules/insights/tests/devlake_poc/test_s09_workflow.py"
+      ],
+      "note": "Prior completion preserved; not rerun in this repair.",
+      "planStep": {
+        "id": "publish",
+        "title": "Publish checked images only with scoped authority and durable ownership"
+      },
+      "commits": [
+        "0b14cf1"
+      ],
+      "started_at": "2026-10-28T09:34:40.584Z",
+      "finished_at": "2026-10-28T09:45:54.133Z",
+      "run_id": "orch:820353fc-7394-5fd5-b1c6-ccbe437f1cf0",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; not rerun in this repair."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Read published images from ECR and inspect OCI provenance, architecture, layers and receipt",
+      "status": "blocked",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "Preserved pending live work: build engineer needs a verified scoped ECR destination and authorized publisher identity. No live verification attempted.",
+      "planStep": {
+        "id": "publish",
+        "title": "Publish checked images only with scoped authority and durable ownership"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Preserved pending live work: build engineer needs a verified scoped ECR destination and authorized publisher identity. No live verification attempted."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Refuse wrong registry destination or mismatched image digest in offline publication fixtures",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/insights/tests/devlake_poc/test_s09_publication.py"
+      ],
+      "note": "Prior completion preserved; not rerun in this repair.",
+      "planStep": {
+        "id": "publish",
+        "title": "Publish checked images only with scoped authority and durable ownership"
+      },
+      "commits": [
+        "484fa84"
+      ],
+      "started_at": "2026-10-28T09:45:54.133Z",
+      "finished_at": "2026-10-28T09:47:35.015Z",
+      "run_id": "orch:820353fc-7394-5fd5-b1c6-ccbe437f1cf0",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; not rerun in this repair."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Preserve accepted artifacts while rejecting failed checks, incomplete uploads and retries that skip verification",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/poc/devlake/publish.py"
+      ],
+      "note": "Prior completion preserved; not changed by this repair.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Keep failures undeployable and clean up only owned artifacts"
+      },
+      "commits": [
+        "6e3505f"
+      ],
+      "started_at": "2026-10-28T09:47:35.015Z",
+      "finished_at": "2026-10-28T09:50:29.127Z",
+      "run_id": "orch:820353fc-7394-5fd5-b1c6-ccbe437f1cf0",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; not changed by this repair."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run isolated failure-and-corrected-retry fixtures with accepted-artifact preservation",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/insights/tests/devlake_poc/test_s09_recovery.py"
+      ],
+      "note": "Prior completion preserved; not rerun in this repair.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Keep failures undeployable and clean up only owned artifacts"
+      },
+      "commits": [
+        "d1d5307"
+      ],
+      "started_at": "2026-10-28T09:50:29.127Z",
+      "finished_at": "2026-10-28T09:50:29.127Z",
+      "run_id": "orch:820353fc-7394-5fd5-b1c6-ccbe437f1cf0",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; not rerun in this repair."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Reject a failed required check before publication in an offline pipeline fixture",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/insights/tests/devlake_poc/test_s09_recovery.py"
+      ],
+      "note": "Prior completion preserved; not rerun in this repair.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Keep failures undeployable and clean up only owned artifacts"
+      },
+      "commits": [
+        "42722f6"
+      ],
+      "started_at": "2026-10-28T09:50:29.127Z",
+      "finished_at": "2026-10-28T09:51:42.945Z",
+      "run_id": "orch:820353fc-7394-5fd5-b1c6-ccbe437f1cf0",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; not rerun in this repair."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Verify scheduled/manual terminal cleanup and held-artifact retention against the authorized registry",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Preserved pending live work: build engineer needs an authorized ECR target and exact cleanup role. No live verification attempted.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Keep failures undeployable and clean up only owned artifacts"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Preserved pending live work: build engineer needs an authorized ECR target and exact cleanup role. No live verification attempted."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Connect the declared build entry point to isolated clean-workspace scenario fixtures",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/poc/devlake/scripts/verify_poc.py"
+      ],
+      "note": "Prior completion preserved; not changed by this repair.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the build, publication and recovery scenarios independently"
+      },
+      "commits": [
+        "41160df"
+      ],
+      "started_at": "2026-10-28T09:51:42.945Z",
+      "finished_at": "2026-10-28T09:56:15.692Z",
+      "run_id": "orch:820353fc-7394-5fd5-b1c6-ccbe437f1cf0",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; not changed by this repair."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run test_source_build with pinned import and schema oracles in clean workspaces",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "modules/insights/tests/devlake_poc/test_s09.py"
+      ],
+      "note": "Prior completion preserved; not rerun in this repair.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the build, publication and recovery scenarios independently"
+      },
+      "commits": [
+        "288d8a1"
+      ],
+      "started_at": "2026-10-28T09:56:15.692Z",
+      "finished_at": "2026-10-28T09:56:15.692Z",
+      "run_id": "orch:820353fc-7394-5fd5-b1c6-ccbe437f1cf0",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; not rerun in this repair."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Connect scheduled and manual finalization to a protected publication ledger",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/poc/devlake/finalize.py",
+        ".github/workflows/insights-poc-finalize.yml"
+      ],
+      "note": "Prior offline completion preserved; live authority remains unverified.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the build, publication and recovery scenarios independently"
+      },
+      "commits": [
+        "92d53fb"
+      ],
+      "started_at": "2026-10-28T09:56:15.692Z",
+      "finished_at": "2026-10-28T10:02:10.193Z",
+      "run_id": "orch:820353fc-7394-5fd5-b1c6-ccbe437f1cf0",
+      "attempt": 1,
+      "checkpoint_note": "Prior offline completion preserved; live authority remains unverified."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run test_publication with ledger, selection and wrong-target fixtures",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "modules/insights/tests/devlake_poc/test_s09.py",
+        "modules/insights/tests/devlake_poc/test_s09_finalizer.py"
+      ],
+      "note": "Prior completion preserved; not rerun in this repair.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the build, publication and recovery scenarios independently"
+      },
+      "commits": [
+        "40ca9a4"
+      ],
+      "started_at": "2026-10-28T10:02:10.193Z",
+      "finished_at": "2026-10-28T10:02:10.193Z",
+      "run_id": "orch:820353fc-7394-5fd5-b1c6-ccbe437f1cf0",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; not rerun in this repair."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Connect abort, expiry and bounded retry handling to independently owned cleanup receipts",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/poc/devlake/finalize_artifacts.py",
+        "modules/insights/poc/devlake/finalize.py",
+        ".github/workflows/devlake-poc.yml"
+      ],
+      "note": "Prior completion preserved; not changed by this repair.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the build, publication and recovery scenarios independently"
+      },
+      "commits": [
+        "fe2e8f2"
+      ],
+      "started_at": "2026-10-28T10:02:10.193Z",
+      "finished_at": "2026-10-28T10:10:32.550Z",
+      "run_id": "orch:820353fc-7394-5fd5-b1c6-ccbe437f1cf0",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; not changed by this repair."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run test_failed_build_retry with fixed failure, clock and held-artifact fixtures",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "modules/insights/tests/devlake_poc/test_s09.py",
+        "modules/insights/tests/devlake_poc/test_s09_cleanup.py"
+      ],
+      "note": "Prior completion preserved; not rerun in this repair.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the build, publication and recovery scenarios independently"
+      },
+      "commits": [
+        "ec4c8cb"
+      ],
+      "started_at": "2026-10-28T10:10:32.550Z",
+      "finished_at": "2026-10-28T10:10:32.550Z",
+      "run_id": "orch:820353fc-7394-5fd5-b1c6-ccbe437f1cf0",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; not rerun in this repair."
+    },
+    {
+      "id": "AC-01-t0",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Validate pinned source locks and prepare clean patched upstream workspaces",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "modules/insights/tests/devlake_poc/test_s09.py"
+      ],
+      "note": "Prior completion preserved; not rerun in this repair.",
+      "planStep": {
+        "id": "source",
+        "title": "Build separate, inspectable images from frozen source"
+      },
+      "commits": [
+        "b67c05f"
+      ],
+      "started_at": "2026-10-28T09:04:11.956Z",
+      "finished_at": "2026-10-28T09:04:11.956Z",
+      "run_id": "orch:820353fc-7394-5fd5-b1c6-ccbe437f1cf0",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; not rerun in this repair."
+    },
+    {
+      "id": "AC-01-t3",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Compile and inspect both Go components from two clean source workspaces",
+      "status": "done",
+      "covers": [
+        "AC-01-c2"
+      ],
+      "files": [
+        "modules/insights/tests/devlake_poc/test_s09.py"
+      ],
+      "note": "Prior completion preserved; Go compilation was not rerun.",
+      "planStep": {
+        "id": "source",
+        "title": "Build separate, inspectable images from frozen source"
+      },
+      "commits": [
+        "c1ab9db",
+        "9b0cb34"
+      ],
+      "started_at": "2026-10-28T09:14:02.318Z",
+      "finished_at": "2026-10-28T09:14:02.318Z",
+      "run_id": "orch:820353fc-7394-5fd5-b1c6-ccbe437f1cf0",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; Go compilation was not rerun."
+    },
+    {
+      "id": "AC-02-t0",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Inspect local OCI provenance and test scoped publisher behavior with fictional registry fixtures",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/insights/tests/devlake_poc/test_s09_publication.py"
+      ],
+      "note": "Prior completion preserved; not rerun in this repair.",
+      "planStep": {
+        "id": "publish",
+        "title": "Publish checked images only with scoped authority and durable ownership"
+      },
+      "commits": [
+        "89d6d34"
+      ],
+      "started_at": "2026-10-28T09:30:02.140Z",
+      "finished_at": "2026-10-28T09:30:02.140Z",
+      "run_id": "orch:820353fc-7394-5fd5-b1c6-ccbe437f1cf0",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; not rerun in this repair."
+    },
+    {
+      "id": "AC-02-c2",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Generate revision-bound publication evidence from completed build, content, license, SBOM, secrets and finalizer checks",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/poc/devlake/scripts/checks.py"
+      ],
+      "note": "Prior completion preserved; not changed by this repair.",
+      "planStep": {
+        "id": "publish",
+        "title": "Publish checked images only with scoped authority and durable ownership"
+      },
+      "commits": [
+        "709c30a"
+      ],
+      "started_at": "2026-10-28T09:45:54.133Z",
+      "finished_at": "2026-10-28T09:45:54.133Z",
+      "run_id": "orch:820353fc-7394-5fd5-b1c6-ccbe437f1cf0",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; not changed by this repair."
+    },
+    {
+      "id": "AC-02-t-wire",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Verify CI repair triggers and refuse automatic or non-main publication before credential access",
+      "status": "done",
+      "covers": [
+        "AC-02-c-wire"
+      ],
+      "files": [
+        "modules/insights/tests/devlake_poc/test_s09_workflow.py"
+      ],
+      "note": "Prior completion preserved; not rerun in this repair.",
+      "planStep": {
+        "id": "publish",
+        "title": "Publish checked images only with scoped authority and durable ownership"
+      },
+      "commits": [
+        "25ca0d3"
+      ],
+      "started_at": "2026-10-28T09:34:40.584Z",
+      "finished_at": "2026-10-28T09:34:40.584Z",
+      "run_id": "orch:820353fc-7394-5fd5-b1c6-ccbe437f1cf0",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; not rerun in this repair."
+    },
+    {
+      "id": "SCN-01-c2",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Require reviewed shared-CLI predecessor before changed-contract DevLake CI verification",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/poc/devlake/scripts/verify_poc.py",
+        ".github/workflows/devlake-poc.yml",
+        "modules/insights/poc/devlake/README.md"
+      ],
+      "note": "Prior completion preserved; not changed by this repair.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the build, publication and recovery scenarios independently"
+      },
+      "commits": [
+        "0a53e1d"
+      ],
+      "started_at": "2026-10-28T10:10:32.550Z",
+      "finished_at": "2026-10-28T10:17:53.110Z",
+      "run_id": "orch:820353fc-7394-5fd5-b1c6-ccbe437f1cf0",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; not changed by this repair."
+    },
+    {
+      "id": "SCN-01-t2",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run offline shared-contract preflight fixtures for merged ancestry, required checks and unavailable receipts",
+      "status": "done",
+      "covers": [
+        "SCN-01-c2"
+      ],
+      "files": [
+        "modules/insights/tests/devlake_poc/test_s09_shared_cli.py",
+        "modules/insights/tests/devlake_poc/test_s09_workflow.py"
+      ],
+      "note": "Prior completion preserved; not rerun in this repair.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the build, publication and recovery scenarios independently"
+      },
+      "commits": [
+        "624a764"
+      ],
+      "started_at": "2026-10-28T10:17:53.110Z",
+      "finished_at": "2026-10-28T10:17:53.110Z",
+      "run_id": "orch:820353fc-7394-5fd5-b1c6-ccbe437f1cf0",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; not rerun in this repair."
+    },
+    {
+      "id": "CI-lock-fence",
+      "kind": "test",
+      "criterion": "Required CI: Test shard 7",
+      "title": "Make the membership-fence test verify actual locking without depending on admission-check speed",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/budget/test_metering_binding_fence.py"
+      ],
+      "note": "Mechanical test-only repair. Exact timeout reproduced before repair; delayed case passes afterward; missing-lock mutation is rejected. All 41 adjacent tests, Ruff and Git whitespace checks pass locally. Controller-owned CI remains pending.",
+      "planStep": {
+        "id": "ci-repair",
+        "title": "Restore required gateway checks without weakening locking or authorization"
+      },
+      "started_at": "2026-10-28T11:27:17.450Z",
+      "finished_at": "2026-10-28T11:27:17.450Z",
+      "run_id": "d02ddfbe-a017-5ac2-b7bb-0244ba08f659",
+      "attempt": 1,
+      "checkpoint_note": "Mechanical test-only repair. Exact timeout reproduced before repair; delayed case passes afterward; missing-lock mutation is rejected. All 41 adjacent tests, Ruff and Git whitespace checks pass locally. Controller-owned CI remains pending."
+    }
+  ]
+}
