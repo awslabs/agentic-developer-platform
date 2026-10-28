@@ -231,9 +231,24 @@ RUN curl -fsSL "https://github.com/junegunn/fzf/releases/download/v${FZF_VERSION
 
 # Pin the official Node24 release and replace its bundled npm with the fixed
 # npm11 graph. This also removes the unpinned NodeSource setup script/repository.
-ADD --checksum=sha256:fd8e59d5a511510f6a298afb548f18c7d2b1be404d8b4a27d94fbe49f56cb2d6 https://nodejs.org/dist/v24.21.0/node-v24.21.0-linux-x64.tar.xz /tmp/node.tar.xz
-RUN tar -xJf /tmp/node.tar.xz -C /usr/local --strip-components=1 && rm /tmp/node.tar.xz \
-    && test "$(node --version)" = v24.21.0
+# Remote ADD can wait indefinitely on a stalled CDN transfer. Bound each source
+# and require the same reviewed checksum before extracting either download.
+RUN set -eu; \
+    node_archive=/tmp/node.tar.xz; \
+    node_sha256=fd8e59d5a511510f6a298afb548f18c7d2b1be404d8b4a27d94fbe49f56cb2d6; \
+    for node_url in \
+      https://nodejs.org/dist/v24.21.0/node-v24.21.0-linux-x64.tar.xz \
+      https://registry.npmmirror.com/-/binary/node/v24.21.0/node-v24.21.0-linux-x64.tar.xz; do \
+      if curl --proto '=https' --proto-redir '=https' -fsSL \
+          --connect-timeout 10 --max-time 90 "$node_url" -o "$node_archive" \
+          && printf '%s  %s\n' "$node_sha256" "$node_archive" | sha256sum -c -; then \
+        break; \
+      fi; \
+    done; \
+    printf '%s  %s\n' "$node_sha256" "$node_archive" | sha256sum -c -; \
+    tar -xJf "$node_archive" -C /usr/local --strip-components=1; \
+    rm "$node_archive"; \
+    test "$(node --version)" = v24.21.0
 ADD --checksum=sha256:d1a92f40e6c407b84c3a00c3cf978a10b24fd42f153c527e2016cef7bb34a483 https://registry.npmjs.org/npm/-/npm-11.20.0.tgz /tmp/npm.tgz
 RUN rm -rf /usr/local/lib/node_modules/npm && mkdir -p /usr/local/lib/node_modules/npm \
     && tar -xzf /tmp/npm.tgz --strip-components=1 -C /usr/local/lib/node_modules/npm \
