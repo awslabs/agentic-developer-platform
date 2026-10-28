@@ -123,6 +123,66 @@ def test_raw_file_and_api_model_hash_the_same_defaults_and_set_order():
     assert policy_document(raw)["permitted_organizational_units"] == []
 
 
+def test_organization_policy_keeps_its_existing_serialized_digest():
+    # Recorded from the unchanged organization-backed fixture before standalone support.
+    assert policy_digest(policy()) == (
+        "54917b77a6b312eed09937cfc7beeb31fb60417d3761e157992541923ea1804c"
+    )
+
+
+def standalone_policy():
+    value = policy()
+    value["aws_organization_id"] = "standalone"
+    account = value["management_account_id"]
+    value["permitted_target_accounts"] = [account]
+    value["credential_references"] = {
+        account: value["credential_references"]["000000000002"]
+    }
+    return value
+
+
+def test_explicit_standalone_policy_roundtrips_without_organization_invention():
+    raw = standalone_policy()
+    parsed = LifecyclePolicy.model_validate(raw)
+    assert policy_document(parsed)["aws_organization_id"] == "standalone"
+    assert policy_digest(parsed) == policy_digest(raw)
+    organization_backed = deepcopy(raw)
+    organization_backed["aws_organization_id"] = "o-fixture1234"
+    assert policy_digest(parsed) != policy_digest(organization_backed)
+
+
+@pytest.mark.parametrize(
+    "change", ["new-account", "other-target", "extra-target", "ou", "credential"]
+)
+def test_standalone_policy_cannot_expand_beyond_existing_management_account(change):
+    raw = standalone_policy()
+    if change == "new-account":
+        raw["permitted_modes"].append("new-account-managed")
+    elif change == "other-target":
+        raw["permitted_target_accounts"] = ["000000000002"]
+    elif change == "extra-target":
+        raw["permitted_target_accounts"].append("000000000002")
+    elif change == "ou":
+        raw["permitted_organizational_units"] = ["ou-test-fixture01"]
+    else:
+        raw["credential_references"]["000000000002"] = deepcopy(
+            raw["credential_references"]["000000000001"]
+        )
+    with pytest.raises(ValidationError, match="standalone policy"):
+        LifecyclePolicy.model_validate(raw)
+
+
+@pytest.mark.parametrize("value", [None, "", "Standalone", "org-fixture", "o-invalid"])
+def test_missing_or_malformed_organization_does_not_opt_into_standalone(value):
+    raw = standalone_policy()
+    raw["aws_organization_id"] = value
+    with pytest.raises(ValidationError):
+        LifecyclePolicy.model_validate(raw)
+    del raw["aws_organization_id"]
+    with pytest.raises(ValidationError):
+        LifecyclePolicy.model_validate(raw)
+
+
 @pytest.mark.parametrize(
     "field", ["runtime", "credential_references", "workspace_defaults", "adp_org_id"]
 )

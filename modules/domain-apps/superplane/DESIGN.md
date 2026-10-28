@@ -1,5 +1,12 @@
 # Superplane authoritative design
 
+An installation outside AWS Organizations may explicitly set its lifecycle
+`aws_organization_id` to `standalone`. This limits managed/adopt requests to the
+same verified management account and forbids OU placement and account creation.
+The deployment policy and trusted request authorization must agree on this
+value; provider authority, current approvals and STS identity checks remain
+required. Existing organization-backed policy hashes are unchanged.
+
 
 ## Operation approval policy
 
