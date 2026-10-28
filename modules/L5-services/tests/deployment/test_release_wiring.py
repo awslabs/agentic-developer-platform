@@ -115,12 +115,12 @@ def test_worker_publication_is_explicit_protected_and_reviewed():
     assert list(release["on"]) == ["workflow_dispatch"]
     job = release["jobs"]["publish"]
     assert job["if"] == "github.ref == 'refs/heads/main'"
-    assert job["environment"] == "adp-deploy-${{ inputs.environment }}"
+    assert job["environment"] == "adp-gateway-deploy-${{ inputs.environment }}"
     steps = job["steps"]
     checkout = next(
         step for step in steps if step.get("uses", "").startswith("actions/checkout@")
     )
-    assert checkout["with"]["ref"] == "${{ inputs.reviewed_source_sha }}"
+    assert checkout["with"]["ref"] == "${{ inputs.adp_source_revision || inputs.reviewed_source_sha }}"
     assert any(
         "git merge-base --is-ancestor HEAD FETCH_HEAD" in step.get("run", "")
         for step in steps
@@ -138,6 +138,29 @@ def test_worker_publication_is_explicit_protected_and_reviewed():
     assert "--if-none-match '*'" in script
     assert "s3api get-object" in script
     assert 'cmp --silent "$source" "$stage/readback"' in script
+
+
+def test_shared_publication_exposes_engine_inputs_without_claiming_qualification():
+    release = workflow("l5-services-release")
+    inputs = release["on"]["workflow_dispatch"]["inputs"]
+    assert inputs["service"]["options"] == ["security", "devops"]
+    assert inputs["service"]["default"] == "security"
+    assert {"adp_correlation", "adp_source_revision", "adp_definition_revision",
+            "adp_contract_digest"} <= inputs.keys()
+    job = release["jobs"]["publish"]
+    steps = job["steps"]
+    guard = next(i for i, step in enumerate(steps) if "release_context.py" in step.get("run", ""))
+    identity = next(i for i, step in enumerate(steps) if step.get("uses") == "./.github/actions/trusted-deployment")
+    publish = next(i for i, step in enumerate(steps) if "publish-workers.sh" in step.get("run", ""))
+    assert guard < identity < publish
+    assert steps[publish]["run"].index("--check-aws") < steps[publish]["run"].index("publish-workers.sh")
+    assert "release-artifacts.py" in steps[publish]["run"]
+    assert release["concurrency"]["group"] == "l5-services-release-${{ inputs.environment }}"
+    assert "inputs.service" not in release["concurrency"]["group"]
+    assert job.get("name") != "L5 release and live qualification"
+    retained = steps[-1]
+    assert retained["uses"] == "./.github/actions/upload-ci-evidence-s3"
+    assert retained["with"]["name"] == "l5-release-artifacts"
 
 
 def test_gateway_staging_discards_old_wheels_and_rejects_bad_digest(tmp_path):

@@ -1,6 +1,9 @@
 """Offline checks for shared L5 build identity and gateway dependency isolation."""
 
+import base64
+import csv
 import hashlib
+import io
 import json
 import os
 import shutil
@@ -43,6 +46,11 @@ def test_package_identity(tmp_path):
         assert "l5_services/migrations/versions/l5_worker_runtime.py" in contents
     subprocess.run(["bash", str(MODULE / "scripts/build-workers.sh"),
                     str(wheel), str(artifacts / "worker.zip")], check=True, cwd=tmp_path)
+    subprocess.run(["bash", str(MODULE / "scripts/build-workers.sh"),
+                    str(second), str(second.parent / "worker.zip")], check=True, cwd=tmp_path)
+    # Distinct checkouts and install directories must publish the same archive
+    # under one immutable source/wheel identity, including on a resumed run.
+    assert (artifacts / "worker.zip").read_bytes() == (second.parent / "worker.zip").read_bytes()
     with zipfile.ZipFile(artifacts / "worker.zip") as archive:
         assert archive.read(f"release/{wheel.name}") == wheel.read_bytes()
         assert json.loads(archive.read("release/wheel.json")) == {
@@ -51,6 +59,18 @@ def test_package_identity(tmp_path):
         assert "l5_services/workers/execution.py" in archive.namelist()
         assert "l5_services/workers/recovery.py" in archive.namelist()
         assert "boto3/__init__.py" in archive.namelist()
+        assert all(item.date_time == (1980, 1, 1, 0, 0, 0) for item in archive.infolist())
+        assert not any(name.endswith(("/direct_url.json", "/uv_cache.json", ".pyc"))
+                       or name.startswith("bin/") or name == ".lock" for name in archive.namelist())
+        for name in archive.namelist():
+            if name.endswith(".dist-info/RECORD"):
+                for filename, recorded_hash, size in csv.reader(io.StringIO(archive.read(name).decode())):
+                    assert filename in archive.namelist()
+                    if recorded_hash:
+                        payload = archive.read(filename)
+                        digest = base64.urlsafe_b64encode(hashlib.sha256(payload).digest()).decode().rstrip("=")
+                        assert recorded_hash == "sha256=" + digest
+                        assert int(size) == len(payload)
 
 
 def test_gateway_imports_without_provider_sdk(tmp_path):

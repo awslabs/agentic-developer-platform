@@ -28,7 +28,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: l5-security-release-${{ inputs.environment }}
+  group: l5-services-release-${{ inputs.environment }}
   cancel-in-progress: false
 
 jobs:

@@ -1,12 +1,34 @@
-name: L5 Security Artifact Release
+name: L5 Services Artifact Release
+run-name: ${{ inputs.adp_correlation && format('ADP deployment {0}', inputs.adp_correlation) || 'L5 artifact publication' }}
 
 on:
   workflow_dispatch:
     inputs:
       reviewed_source_sha:
-        description: Reviewed main commit whose wheel and worker archive will be published
-        required: true
+        description: Reviewed main source for standalone publication; engine runs use adp_source_revision
+        required: false
         type: string
+      adp_correlation:
+        description: Engine delivery correlation; supply all four adp inputs together
+        required: false
+        type: string
+      adp_source_revision:
+        description: Engine-selected reviewed main source
+        required: false
+        type: string
+      adp_definition_revision:
+        description: Engine-selected workflow definition revision
+        required: false
+        type: string
+      adp_contract_digest:
+        description: Accepted version-2 delivery contract digest
+        required: false
+        type: string
+      service:
+        description: Service consuming the shared wheel and worker package
+        type: choice
+        default: security
+        options: [security, devops]
       environment:
         description: Protected target for the explicit artifact publication
         required: true
@@ -17,27 +39,40 @@ permissions:
   contents: read
 
 concurrency:
-  group: l5-security-release-${{ inputs.environment }}
+  # Both services use the same package and target; serialize their publication.
+  group: l5-services-release-${{ inputs.environment }}
   cancel-in-progress: false
 
 jobs:
   publish:
     if: github.ref == 'refs/heads/main'
     runs-on: arc-runner-org
-    environment: adp-deploy-${{ inputs.environment }}
+    timeout-minutes: 30
+    environment: adp-gateway-deploy-${{ inputs.environment }}
     permissions:
       contents: read
       id-token: write
+    env:
+      ADP_CORRELATION: ${{ inputs.adp_correlation }}
+      ADP_SOURCE_REVISION: ${{ inputs.adp_source_revision }}
+      ADP_DEFINITION_REVISION: ${{ inputs.adp_definition_revision }}
+      ADP_CONTRACT_DIGEST: ${{ inputs.adp_contract_digest }}
+      REVIEWED_SOURCE_SHA: ${{ inputs.reviewed_source_sha }}
+      L5_SERVICE: ${{ inputs.service || 'security' }}
+      L5_ENVIRONMENT: ${{ inputs.environment }}
+      L5_RELEASE_ROLE_ARN: ${{ vars.ADP_L5_RELEASE_ROLE_ARN || vars.ADP_FOUNDATION_CONNECTION_ROLE_ARN }}
+      L5_MUTATION_ROLE_ARN: ${{ vars.ADP_DEPLOY_ROLE_ARN }}
+      ADP_GATEWAY_BASE_URL: ${{ vars.ADP_FOUNDATION_GATEWAY_URL }}
+      RELEASE_BUCKET: ${{ vars.ADP_L5_RELEASE_BUCKET }}
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ inputs.reviewed_source_sha }}
+          ref: ${{ inputs.adp_source_revision || inputs.reviewed_source_sha }}
           persist-credentials: false
           fetch-depth: 0
       - name: Verify reviewed source and private target
         env:
-          SOURCE_SHA: ${{ inputs.reviewed_source_sha }}
-          RELEASE_BUCKET: ${{ vars.ADP_L5_RELEASE_BUCKET }}
+          SOURCE_SHA: ${{ inputs.adp_source_revision || inputs.reviewed_source_sha }}
         run: |
           set -euo pipefail
           [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
@@ -45,18 +80,38 @@ jobs:
           git fetch --no-tags origin main
           git merge-base --is-ancestor HEAD FETCH_HEAD
           test -n "$RELEASE_BUCKET"
+          test -n "$L5_RELEASE_ROLE_ARN"
+          L5_CHECKOUT_REVISION="$(git rev-parse HEAD)"
+          export L5_CHECKOUT_REVISION
+          echo "L5_CHECKOUT_REVISION=$L5_CHECKOUT_REVISION" >> "$GITHUB_ENV"
+          umask 077
+          mkdir -p "$RUNNER_TEMP/l5-services-release"
+          python3 modules/L5-services/scripts/release_context.py > "$RUNNER_TEMP/l5-services-release/publication-context.json"
       - uses: ./.github/actions/trusted-deployment
         with:
           role_arn: ${{ vars.ADP_DEPLOY_ROLE_ARN }}
           region: ${{ vars.ADP_DEPLOY_REGION || 'us-east-1' }}
       - name: Build and publish one pinned release
         env:
-          SOURCE_SHA: ${{ inputs.reviewed_source_sha }}
-          RELEASE_BUCKET: ${{ vars.ADP_L5_RELEASE_BUCKET }}
+          SOURCE_SHA: ${{ inputs.adp_source_revision || inputs.reviewed_source_sha }}
         run: |
           set -euo pipefail
           python3 -m pip install uv==0.13.5
-          mkdir -p "$RUNNER_TEMP/l5-security-release"
-          wheel="$(modules/L5-services/scripts/build-package.sh "$RUNNER_TEMP/l5-security-release" | tail -1)"
-          modules/L5-services/scripts/build-workers.sh "$wheel" "$RUNNER_TEMP/l5-security-release"
-          modules/L5-services/scripts/publish-workers.sh "$wheel" "$RUNNER_TEMP/l5-security-release/l5-security-workers.zip" "$RELEASE_BUCKET" "$SOURCE_SHA"
+          wheel="$(modules/L5-services/scripts/build-package.sh "$RUNNER_TEMP/l5-services-release" | tail -1)"
+          modules/L5-services/scripts/build-workers.sh "$wheel" "$RUNNER_TEMP/l5-services-release/l5-workers.zip"
+          # Recheck engine ownership after the build and before publication.
+          python3 modules/L5-services/scripts/release_context.py --check-aws > /dev/null
+          modules/L5-services/scripts/publish-workers.sh "$wheel" "$RUNNER_TEMP/l5-services-release/l5-workers.zip" "$RELEASE_BUCKET" "$SOURCE_SHA"
+          python3 modules/L5-services/scripts/release-artifacts.py \
+            "$wheel" "$RUNNER_TEMP/l5-services-release/l5-workers.zip" \
+            "$RUNNER_TEMP/l5-services-release/publication-context.json" \
+            "$RUNNER_TEMP/l5-services-release/release-artifacts.json"
+      - name: Retain private artifact handoff for runtime qualification
+        uses: ./.github/actions/upload-ci-evidence-s3
+        with:
+          name: l5-release-artifacts
+          path: |
+            ${{ runner.temp }}/l5-services-release/publication-context.json
+            ${{ runner.temp }}/l5-services-release/release-artifacts.json
+          if-no-files-found: error
+          retention-days: 14
