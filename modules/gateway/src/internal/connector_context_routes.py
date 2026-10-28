@@ -1,7 +1,7 @@
 """Resolve cell-bound connector authority through verified service delegation."""
 
 import os
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
@@ -10,13 +10,12 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.internal.auth_deps import verify_internal_or_irsa
+from src.internal.connector_work_authority import CollectionWorkRequest, get_connector_work_authorizer
 from src.internal.l5_credential_routes import (
     ConnectionRef,
-    CredentialSessionRequest,
     L5WorkPermit,
     WorkAuthorizer,
     active_grant,
-    get_l5_work_authorizer,
 )
 from src.internal.l5_product_routes import service_actor
 from src.internal.service_authorization import service_tenant
@@ -256,17 +255,22 @@ async def _authorize(db: AsyncSession, actor, body: ResolveContextInput, work_au
                 raise HTTPException(409, detail={"code": "policy_denied"})
     if delegation.revision != body.delegation_revision:
         raise HTTPException(409, detail={"code": "stale_delegation_or_attempt"})
-    selection = CredentialSessionRequest(
+    selection = CollectionWorkRequest(
         delegation_id=body.delegation_id,
         delegation_revision=body.delegation_revision,
         operation_id=body.operation_id,
         attempt_id=body.attempt_id,
         connection_ref=ConnectionRef.model_validate(source_ref),
+        cell_id=cell.id,
+        grant_id=grant.id,
+        binding_id=binding.id,
     )
     permit = await work_authorizer(delegation, selection)
     if not isinstance(permit, L5WorkPermit):
         raise HTTPException(503, detail={"code": "work_authority_unavailable"})
-    deadline = active_grant(delegation, selection, permit)
+    # Context reads do not issue STS credentials and accept short work leases.
+    # Credential-session callers retain the existing 15-minute STS minimum.
+    deadline = active_grant(delegation, selection, permit, minimum_remaining=timedelta(0))
     if permit.binding_generation != binding.generation:
         raise HTTPException(409, detail={"code": "stale_source"})
     return delegation, grant, cell, realm, binding, permit, min(deadline, _aware(grant.expires_at)), envelope, module_generation
@@ -278,7 +282,7 @@ async def resolve_context(
     request: Request,
     response: Response,
     db: AsyncSession = Depends(get_db),
-    work_authorizer: WorkAuthorizer = Depends(get_l5_work_authorizer),
+    work_authorizer: WorkAuthorizer = Depends(get_connector_work_authorizer),
 ):
     actor = service_actor(request)
     delegation, grant, cell, realm, binding, permit, deadline, _, module_generation = await _authorize(db, actor, body, work_authorizer)
@@ -365,7 +369,7 @@ async def read_context(
     request: Request,
     response: Response,
     db: AsyncSession = Depends(get_db),
-    work_authorizer: WorkAuthorizer = Depends(get_l5_work_authorizer),
+    work_authorizer: WorkAuthorizer = Depends(get_connector_work_authorizer),
 ):
     actor = service_actor(request)
     context = await db.scalar(select(ConnectorOperationContext).where(ConnectorOperationContext.id == handle))
@@ -380,7 +384,7 @@ async def read_context(
         operation_id=context.operation_id,
         attempt_id=context.attempt_id,
     )
-    delegation, grant, cell, realm, binding, permit, _, envelope, module_generation = await _authorize(db, actor, body, work_authorizer)
+    delegation, grant, cell, realm, binding, permit, deadline, envelope, module_generation = await _authorize(db, actor, body, work_authorizer)
     await db.refresh(context)
     if (
         context.revoked_at is not None
@@ -410,8 +414,14 @@ async def read_context(
         "policy_revision": realm.revision,
         "policy_envelope": envelope,
         "source_generation": binding.generation,
+        "binding_id": binding.id,
+        "binding_revision": binding.revision,
+        "provider": binding.provider,
+        "consumer": context.consumer,
+        "lease_fence": permit.lease_fence,
+        "module_generation": module_generation,
         "routing_revision": cell.routing_revision,
-        "expires_at": _aware(context.expires_at).isoformat(),
+        "expires_at": min(_aware(context.expires_at), deadline).isoformat(),
         "destination": {"database_ref": cell.database_ref, "role_ref": cell.role_ref, "object_prefix": cell.object_prefix},
         "destinations": _destinations(cell.object_prefix, cell.audience),
     }
@@ -439,7 +449,7 @@ async def derive_evidence(
     request: Request,
     response: Response,
     db: AsyncSession = Depends(get_db),
-    work_authorizer: WorkAuthorizer = Depends(get_l5_work_authorizer),
+    work_authorizer: WorkAuthorizer = Depends(get_connector_work_authorizer),
 ):
     current = await read_context(handle, request, response, db, work_authorizer)
     source = current["source_selections"][0]

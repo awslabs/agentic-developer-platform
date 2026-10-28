@@ -14,9 +14,12 @@ RESOURCE_ID = re.compile(r"(?:db|cluster)-[A-Za-z0-9]+\Z")
 IDENTIFIER = re.compile(r"[a-z][a-z0-9_-]{0,62}\Z")
 ROLE = re.compile(r"[A-Za-z0-9+=,.@_-]{1,64}\Z")
 TABLE = re.compile(r"(?:_raw_(?:github|jira)_[a-z0-9_]+|_tool_(?:github|jira)_[a-z0-9_]+|[a-z][a-z0-9_]*)\Z")
-STAGING_TABLES = {"collection_generations", "collection_batch_manifests", "collection_batch_items"}
-TOOL_TABLES = {"_tool_github_repos", "_tool_jira_boards"}
-DOMAIN_TABLES = {"repos", "boards"}
+STAGING_TABLES = {"collection_generations", "collection_batch_manifests", "collection_batch_items", "collection_checkpoints"}
+RAW_TABLES = {"_raw_github_scopes", "_raw_jira_scopes", "_raw_github_api_issues",
+              "_raw_github_api_pull_requests", "_raw_jira_api_boards", "_raw_jira_api_issues"}
+TOOL_TABLES = {"_tool_github_repos", "_tool_jira_boards", "_tool_github_issues",
+               "_tool_github_pull_requests", "_tool_jira_issues"}
+DOMAIN_TABLES = {"repos", "boards", "issues", "pull_requests"}
 
 
 def checked_manifest():
@@ -37,8 +40,8 @@ def checked_manifest():
             not all(isinstance(name, str) and TABLE.fullmatch(name) for name in tables) or
             not all(name.startswith(("_raw_github_", "_raw_jira_")) for name in groups[0]) or
             not all(isinstance(name, str) and TABLE.fullmatch(name) for name in staging["tables"] + guards) or
-            not groups[0] or set(groups[1]) != TOOL_TABLES or set(groups[2]) != DOMAIN_TABLES or
-            not STAGING_TABLES.issubset(staging["tables"]) or
+            set(groups[0]) != RAW_TABLES or set(groups[1]) != TOOL_TABLES or set(groups[2]) != DOMAIN_TABLES or
+            set(staging["tables"]) != STAGING_TABLES or
             len(tables) != len(set(tables)) or
             not set(tables).issubset(guards) or
             not set(staging["tables"]).issubset(guards)):

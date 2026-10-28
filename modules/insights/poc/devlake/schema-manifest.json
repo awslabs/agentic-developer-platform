@@ -1,19 +1,69 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "upstream_revision": "6502e549f58eb40c40ccbcd39aab9bc8eea6616f",
   "raw": {
     "table_rule": "_raw_{table}",
     "scope_rule": "_raw_{plugin}_scopes",
-    "allowed_plugins": ["github", "jira"],
+    "allowed_plugins": [
+      "github",
+      "jira"
+    ],
     "raw_collector_runtime_ddl": false,
     "other_upstream_migration_paths": "not activated by baseline entrypoints",
-    "patch": "0001-require-provisioned-raw-tables.patch"
+    "patch": "0001-require-provisioned-raw-tables.patch",
+    "tables": [
+      "_raw_github_scopes",
+      "_raw_jira_scopes",
+      "_raw_github_api_issues",
+      "_raw_github_api_pull_requests",
+      "_raw_jira_api_boards",
+      "_raw_jira_api_issues"
+    ]
   },
-  "tool": ["_tool_github_repos", "_tool_jira_boards"],
-  "domain": ["repos", "boards"],
+  "tool": [
+    "_tool_github_repos",
+    "_tool_jira_boards",
+    "_tool_github_issues",
+    "_tool_github_pull_requests",
+    "_tool_jira_issues"
+  ],
+  "domain": [
+    "repos",
+    "boards",
+    "issues",
+    "pull_requests"
+  ],
   "staging": {
-    "tables": [],
-    "future_owner": "S02",
-    "status": "no worker staging tables are provisioned by this baseline build"
-  }
+    "status": "ready",
+    "tables": [
+      "collection_generations",
+      "collection_batch_manifests",
+      "collection_batch_items",
+      "collection_checkpoints"
+    ],
+    "generation_guards": [
+      "_raw_github_scopes",
+      "_raw_jira_scopes",
+      "_raw_github_api_issues",
+      "_raw_github_api_pull_requests",
+      "_raw_jira_api_boards",
+      "_raw_jira_api_issues",
+      "_tool_github_repos",
+      "_tool_jira_boards",
+      "_tool_github_issues",
+      "_tool_github_pull_requests",
+      "_tool_jira_issues",
+      "repos",
+      "boards",
+      "issues",
+      "pull_requests",
+      "collection_generations",
+      "collection_batch_manifests",
+      "collection_batch_items",
+      "collection_checkpoints"
+    ],
+    "write_contract": "workspace triggers; staging writable only through fixed-search-path generation and sealing routines",
+    "batch_format": "exact Go BatchItem and manifest JSON bytes, SHA-256 verified in SQL"
+  },
+  "migration_sql_sha256": "80ddaf5d4ef18aeacbb174af9f2b56158c43b1ad3aaa940c63e5adcf38892778"
 }

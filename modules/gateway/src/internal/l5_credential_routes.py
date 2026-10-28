@@ -77,7 +77,13 @@ def get_l5_work_authorizer() -> WorkAuthorizer:
     return unavailable_work_authorizer
 
 
-def active_grant(grant: CredentialServiceDelegation, body: CredentialSessionRequest, permit: L5WorkPermit) -> datetime:
+def active_grant(
+    grant: CredentialServiceDelegation,
+    body: CredentialSessionRequest,
+    permit: L5WorkPermit,
+    *,
+    minimum_remaining: timedelta = timedelta(seconds=900),
+) -> datetime:
     expiry = grant.expires_at.replace(tzinfo=UTC) if grant.expires_at.tzinfo is None else grant.expires_at
     work_expiry = permit.expires_at.replace(tzinfo=UTC) if permit.expires_at.tzinfo is None else permit.expires_at
     if (
@@ -94,7 +100,7 @@ def active_grant(grant: CredentialServiceDelegation, body: CredentialSessionRequ
     ):
         raise HTTPException(409, detail={"code": "stale_delegation_or_attempt"})
     deadline = min(expiry, work_expiry)
-    if deadline <= utcnow() + timedelta(seconds=900):
+    if deadline <= utcnow() + minimum_remaining:
         raise HTTPException(403, detail={"code": "delegation_expiring"})
     return deadline
 

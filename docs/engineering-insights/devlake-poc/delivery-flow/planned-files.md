@@ -46,16 +46,22 @@ Future implementation ownership; these are not files implemented by this plannin
 
 ## S03 — #8890
 
+Use the [repaired collection handoff](../collection-contract-handoff.md). Preserve
+the existing S03 branch helpers; integrate current authority, IAM and SQL APIs.
+
 | Group | Change | File |
 |---|---|---|
-| Cell collection and immutable sealing | create | `modules/insights/poc/devlake/cmd/collector-worker/main.go` |
-| Cell collection and immutable sealing | create | `modules/insights/poc/devlake/internal/collection/jobs.go` |
-| Cell collection and immutable sealing | create | `modules/insights/poc/devlake/internal/collection/generation.go` |
-| Cell collection and immutable sealing | create | `modules/insights/poc/devlake/internal/collection/seal.go` |
-| Cell collection and immutable sealing | create | `modules/insights/poc/devlake/internal/collection/normalize.go` |
-| Cell collection and immutable sealing | create | `modules/insights/poc/devlake/migrations/sealed_batches.sql` |
+| Cell collection and immutable sealing | modify | `modules/insights/poc/devlake/cmd/collector-worker/main.go` |
+| Cell collection and immutable sealing | create | `modules/insights/poc/devlake/cmd/collector-worker/internal/collection/jobs.go` |
+| Cell collection and immutable sealing | modify preserved S03 work | `modules/insights/poc/devlake/cmd/collector-worker/internal/collection/generation.go` |
+| Cell collection and immutable sealing | create | `modules/insights/poc/devlake/cmd/collector-worker/internal/collection/seal.go` |
+| Cell collection and immutable sealing | modify preserved S03 work | `modules/insights/poc/devlake/cmd/collector-worker/internal/collection/normalize.go` |
+| Cell collection and immutable sealing | consume; extend only if required | `modules/insights/poc/devlake/migrations/schema-v2.sql` |
 | Cell collection and immutable sealing | modify after S09 | `modules/insights/poc/devlake/schema-manifest.json` |
 | Cell collection and immutable sealing | modify after S09 | `modules/insights/poc/devlake/Dockerfile` |
+| Trusted job admission and lease lifecycle | create | `modules/gateway/src/internal/connector_collection_routes.py` |
+| Current work authority and source context | consume; extend only if required | `modules/gateway/src/internal/connector_work_authority.py` |
+| Trusted job lifecycle and worker HTTP integration | create | `modules/gateway/tests/products/test_connector_collection_routes.py` |
 | Native normalization and replay scenarios | create | `modules/insights/tests/devlake_poc/test_s03.py` |
 
 ## S04 — #8891

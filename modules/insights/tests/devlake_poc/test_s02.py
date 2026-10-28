@@ -128,20 +128,19 @@ class MigrationReceiptTest(unittest.TestCase):
 
     def test_current_unprovisioned_schema_rejects_before_database_access(self):
         reader = mock.Mock()
-        with self.assertRaisesRegex(ValueError, "migration_required"):
-            self.migration.verify_migrated(reader, **self.target)
+        old_manifest = self.ca_path.parent / "v1.json"
+        old_manifest.write_text('{"schema_version": 1}')
+        with mock.patch.object(self.migration, "SCHEMA", old_manifest):
+            with self.assertRaisesRegex(ValueError, "migration_required"):
+                self.migration.verify_migrated(reader, **self.target)
         reader.assert_not_called()
 
     def test_applied_manifest_requires_exact_database_digest(self):
         import json
 
         ready_manifest = self.ca_path.parent / "schema-manifest.json"
-        tables = ["_raw_jira_api_boards", "_tool_github_repos", "_tool_jira_boards", "repos", "boards"]
-        staging_tables = ["collection_generations", "collection_batch_manifests", "collection_batch_items"]
-        ready_manifest.write_text(json.dumps({"schema_version": 2, "raw": {"tables": tables[:1]},
-            "tool": tables[1:3], "domain": tables[3:], "migration_sql_sha256": "a" * 64,
-            "staging": {"status": "ready", "tables": staging_tables,
-                        "generation_guards": tables + staging_tables}}))
+        manifest = json.loads(self.migration.SCHEMA.read_text())
+        ready_manifest.write_text(json.dumps(manifest))
         digest = hashlib.sha256(ready_manifest.read_bytes()).hexdigest()
         with mock.patch.object(self.migration, "SCHEMA", ready_manifest):
             self.assertEqual(self.migration.verify_migrated(lambda **_: digest, **self.target), digest)
@@ -388,6 +387,7 @@ class InstallerEntrypointTest(unittest.TestCase):
             config_path.chmod(0o600)
             identity = '{"Account":"000000000000","Arn":"arn:aws:sts::000000000000:assumed-role/approved-deployer/fixture"}'
             with mock.patch.object(deploy.publish, "broker", return_value=identity), \
+                    mock.patch.object(deploy.admission.migration_receipt, "checked_manifest", side_effect=ValueError("migration_required")), \
                     mock.patch.object(deploy.admission, "load_receipt", return_value={}), \
                     mock.patch.object(deploy, "terraform_run") as terraform, \
                     mock.patch.object(sys, "argv", ["deploy.py", "--config", str(config_path),
@@ -431,13 +431,9 @@ class SchemaMigrationTest(unittest.TestCase):
         self.sql_path = self.directory / "schema-v2.sql"
         self.sql_path.write_text("SELECT pg_advisory_xact_lock(10);\n")
         self.schema_path = self.directory / "schema-manifest.json"
-        tables = ["_raw_jira_api_boards", "_tool_github_repos", "_tool_jira_boards", "repos", "boards"]
-        staging_tables = ["collection_generations", "collection_batch_manifests", "collection_batch_items"]
-        self.schema_path.write_text(json.dumps({"schema_version": 2,
-            "raw": {"tables": tables[:1]}, "tool": tables[1:3], "domain": tables[3:],
-            "staging": {"status": "ready", "tables": staging_tables,
-                        "generation_guards": tables + staging_tables},
-            "migration_sql_sha256": hashlib.sha256(self.sql_path.read_bytes()).hexdigest()}))
+        manifest = json.loads(self.migrate.migration_receipt.SCHEMA.read_text())
+        manifest['migration_sql_sha256'] = hashlib.sha256(self.sql_path.read_bytes()).hexdigest()
+        self.schema_path.write_text(json.dumps(manifest))
         self.schema_digest = hashlib.sha256(self.schema_path.read_bytes()).hexdigest()
         self.ca_path = self.directory / "rds-ca.pem"
         self.ca_path.write_text("fixture-ca")
@@ -451,8 +447,11 @@ class SchemaMigrationTest(unittest.TestCase):
             "api_receipt": str(self.directory / "api.json"), "worker_receipt": str(self.directory / "worker.json"),
         }
 
-    def test_current_manifest_refuses_before_any_published_image_or_sql(self):
-        with mock.patch.object(self.migrate.admission, "image_preflight") as images, \
+    def test_v1_manifest_refuses_before_any_published_image_or_sql(self):
+        old_manifest = self.directory / "v1.json"
+        old_manifest.write_text('{"schema_version": 1}')
+        with mock.patch.object(self.migrate.migration_receipt, "SCHEMA", old_manifest), \
+                mock.patch.object(self.migrate.admission, "image_preflight") as images, \
                 mock.patch.object(self.migrate.publish, "broker") as broker, \
                 mock.patch.object(self.migrate.subprocess, "run") as database:
             with self.assertRaisesRegex(ValueError, "migration_required"):
@@ -460,11 +459,6 @@ class SchemaMigrationTest(unittest.TestCase):
             images.assert_not_called()
             broker.assert_not_called()
             database.assert_not_called()
-
-    def test_incomplete_sql_draft_cannot_insert_a_receipt(self):
-        sql = self.migrate.SCHEMA_SQL.read_text()
-        self.assertLess(sql.index("RAISE EXCEPTION 'migration_required:"),
-                        sql.index("INSERT INTO devlake_meta.schema_receipts"))
 
     def test_incomplete_inventory_cannot_produce_receipt(self):
         import json
@@ -505,7 +499,7 @@ class SchemaMigrationTest(unittest.TestCase):
             self.assertIn("--set=manifest_sha256=" + self.schema_digest, command)
             self.assertEqual(kwargs["env"]["PGSSLMODE"], "verify-full")
             self.assertEqual(kwargs["env"]["PGPASSWORD"], "fresh-iam-token")
-            self.assertIn('GRANT SELECT, INSERT, UPDATE, DELETE ON public."_raw_jira_api_boards"', kwargs["input"])
+            self.assertIn('public."_raw_jira_api_boards"', kwargs["input"])
             commands.append("transaction")
             return mock.Mock()
 
@@ -628,7 +622,7 @@ class CellRolePolicyTest(unittest.TestCase):
         self.assertIn("cell_id = 'fixture-cell' AND db_resource_id = 'cluster-FIXTURE123'", sql)
         self.assertIn("GRANT USAGE, SELECT ON SEQUENCE %s TO %I", sql)
         self.assertIn("foreign cell receipt exists in selected database", sql)
-        self.assertIn('GRANT SELECT ON devlake_meta.schema_receipts TO "fixture_writer";', sql)
+        self.assertIn('GRANT SELECT ON devlake_meta.schema_receipts, devlake_meta.collection_generations,', sql)
         self.assertNotIn('GRANT INSERT ON devlake_meta.schema_receipts', sql)
         self.assertIn('REVOKE CONNECT, CREATE, TEMPORARY ON DATABASE "fixture_cell" FROM PUBLIC', sql)
         self.assertIn('GRANT SELECT, INSERT, UPDATE, DELETE ON public."_raw_jira_api_boards"', sql)

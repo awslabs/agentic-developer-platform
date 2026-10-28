@@ -64,7 +64,7 @@ BEGIN
                JOIN pg_catalog.pg_namespace AS schema_object ON schema_object.oid = table_object.relnamespace
                CROSS JOIN LATERAL pg_catalog.aclexplode(
                    coalesce(table_object.relacl, pg_catalog.acldefault('r', table_object.relowner))) AS privilege
-               WHERE schema_object.nspname = 'public' AND table_object.relkind IN ('r', 'p')
+               WHERE schema_object.nspname IN ('public', 'devlake_meta') AND table_object.relkind IN ('r', 'p')
                  AND privilege.grantee <> 0 AND privilege.grantee NOT IN
                      (SELECT oid FROM pg_catalog.pg_roles WHERE rolname IN ('{migration}', '{writer}', '{reader}'))) THEN
         RAISE EXCEPTION 'foreign identity already holds a cell table grant';
@@ -81,7 +81,7 @@ BEGIN
 {guard_checks}
 END;
 $cell_roles$;
-REVOKE CONNECT, CREATE, TEMPORARY ON DATABASE "{database}" FROM PUBLIC;
+REVOKE CONNECT, CREATE, TEMPORARY ON DATABASE "{database}" FROM PUBLIC, "{writer}", "{reader}";
 REVOKE ALL ON SCHEMA public FROM PUBLIC, "{writer}", "{reader}";
 REVOKE ALL ON SCHEMA devlake_meta FROM PUBLIC, "{writer}", "{reader}";
 REVOKE ALL ON {objects} FROM PUBLIC, "{writer}", "{reader}";
@@ -107,9 +107,19 @@ BEGIN
 END;
 $cell_sequences$;
 GRANT USAGE ON SCHEMA devlake_meta TO "{reader}";
+REVOKE ALL ON ALL TABLES IN SCHEMA devlake_meta FROM PUBLIC, "{writer}", "{reader}";
+REVOKE ALL ON ALL FUNCTIONS IN SCHEMA devlake_meta FROM PUBLIC, "{writer}", "{reader}";
 GRANT SELECT ON devlake_meta.collection_batch_manifests, devlake_meta.collection_batch_items TO "{reader}";
 GRANT USAGE ON SCHEMA devlake_meta TO "{writer}";
-GRANT SELECT ON devlake_meta.schema_receipts TO "{writer}";
+GRANT SELECT ON devlake_meta.schema_receipts, devlake_meta.collection_generations,
+    devlake_meta.collection_checkpoints TO "{writer}";
+GRANT EXECUTE ON FUNCTION
+    devlake_meta.begin_collection(text, bigint, text, text, text, text),
+    devlake_meta.lock_generation(text, bigint),
+    devlake_meta.cancel_collection(text, bigint),
+    devlake_meta.seal_batch(text, bigint, uuid, bytea[], bytea, jsonb)
+TO "{writer}";
 ALTER DEFAULT PRIVILEGES FOR ROLE "{migration}" IN SCHEMA public REVOKE ALL ON TABLES FROM PUBLIC;
 ALTER DEFAULT PRIVILEGES FOR ROLE "{migration}" IN SCHEMA devlake_meta REVOKE ALL ON TABLES FROM PUBLIC;
+ALTER DEFAULT PRIVILEGES FOR ROLE "{migration}" REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;
 """

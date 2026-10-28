@@ -137,8 +137,9 @@ def verify():
                     schema["raw"]["allowed_plugins"] != ["github", "jira"] or
                     schema["raw"]["raw_collector_runtime_ddl"] is not False or
                     schema["raw"]["patch"] not in [patch["path"] for patch in lock["patches"]] or
-                    schema["tool"] != ["_tool_github_repos", "_tool_jira_boards"] or
-                    schema["domain"] != ["repos", "boards"] or schema["staging"]["tables"] or
+                    schema["schema_version"] != 2 or schema["staging"]["status"] != "ready" or
+                    schema["migration_sql_sha256"] != hashlib.sha256(
+                        (workspace / WORKER / "migrations/schema-v2.sql").read_bytes()).hexdigest() or
                     contract["default_enabled"] is not False or
                     schema_digest != hashlib.sha256((workspace / WORKER / "schema-manifest.json").read_bytes()).hexdigest()):
                 raise ValueError("scenario schema or optional module differs from pinned source")
