@@ -75,3 +75,20 @@ run "facade_build_has_exact_repository" {
     error_message = "Bootstrap pre-creates only the named façade identity and build project."
   }
 }
+
+run "facade_can_invoke_only_required_authority_routes" {
+  command = plan
+  variables {
+    eks_oidc_provider_arn              = "arn:aws:iam::123456789012:oidc-provider/oidc.eks.us-east-1.amazonaws.com/id/A298CB7090905D7235ACFF04EC05F630"
+    gateway_internal_api_execution_arn = "arn:aws:execute-api:us-east-1:123456789012:fixtureapi/dev"
+  }
+  assert {
+    condition = toset(jsondecode(aws_iam_role_policy.facade[0].policy).Statement[1].Resource) == toset([
+      "${var.gateway_internal_api_execution_arn}/POST/internal/v1/tools/authorize",
+      "${var.gateway_internal_api_execution_arn}/POST/internal/v1/tools/native-dispatch",
+      "${var.gateway_internal_api_execution_arn}/POST/internal/v1/tools/l5-list",
+      "${var.gateway_internal_api_execution_arn}/POST/internal/v1/tools/l5-call",
+    ])
+    error_message = "Facade discovery and invocation need the exact L5 routes while other methods and paths stay unauthorized."
+  }
+}

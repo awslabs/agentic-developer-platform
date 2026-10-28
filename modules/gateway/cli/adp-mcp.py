@@ -617,7 +617,10 @@ def handle(message):
             tools += native_handoff.descriptors(native_handoff.ready()["result"]["tools"])
         except native_handoff.UnavailableError:
             pass
-        definitions = tools + security_tools + LOCAL_TOOLS
+        # The facade also publishes L5 tools. Use the direct L5 descriptor for
+        # calls sent to that API, counting each advertised tool only once.
+        security_names = {tool["name"] for tool in security_tools}
+        definitions = [tool for tool in tools if tool["name"] not in security_names] + security_tools + LOCAL_TOOLS
         size = len(json.dumps(definitions, ensure_ascii=True, separators=(",", ":")).encode("utf-8"))
         capacity = MAX_EAGER_MCP_SCHEMA_BYTES + (384 * 1024 if security_tools else 0)
         if size > capacity:
