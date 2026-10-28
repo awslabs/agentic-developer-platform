@@ -11111,6 +11111,32 @@
       ]
     },
     {
+      "command": "adp onboard retry",
+      "helper": "adp-onboard.py",
+      "status": "shipped",
+      "mutates": true,
+      "operation": "onboard.retry",
+      "flags": ["--idempotency-key", "--json", "--product", "--project", "--revision", "--session", "--operation"],
+      "arguments": [],
+      "request": {"kind": "http", "methods": ["GET", "POST"], "paths": ["/v1/products/{product_id}/projects/{project_id}/onboarding-sessions/{session_id}", "/v1/products/{product_id}/projects/{project_id}/onboarding-sessions/{session_id}/discoveries"], "schema": "Scoped session readback and revision-safe recovery"},
+      "response": {"stream": "single-json", "schema": "Saved session in CLI envelope"},
+      "required_capabilities": ["product.update"],
+      "tests": ["tests/products/test_i07_cli.py"]
+    },
+    {
+      "command": "adp onboard unlink",
+      "helper": "adp-onboard.py",
+      "status": "shipped",
+      "mutates": true,
+      "operation": "onboard.unlink",
+      "flags": ["--idempotency-key", "--json", "--product", "--project", "--revision", "--session", "--binding"],
+      "arguments": [],
+      "request": {"kind": "http", "methods": ["GET", "DELETE"], "paths": ["/v1/products/{product_id}/projects/{project_id}/onboarding-sessions/{session_id}", "/v1/products/{product_id}/projects/{project_id}/bindings/{binding_id}"], "schema": "Scoped session readback and revision-safe recovery"},
+      "response": {"stream": "single-json", "schema": "Saved session in CLI envelope"},
+      "required_capabilities": ["product.update"],
+      "tests": ["tests/products/test_i07_cli.py"]
+    },
+    {
       "command": "adp onboard guide",
       "helper": "adp-onboard.py",
       "status": "shipped",

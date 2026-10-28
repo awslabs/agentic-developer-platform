@@ -355,6 +355,17 @@ async def test_discovery_outage_keeps_checkpoint_and_explicit_retry(test_client,
     first = await test_client.post(discovery_path, json={"binding_ids": [created.json()["id"]]}, headers=mutation(2, "discovery_outage_first_123"))
     assert first.status_code == 202, first.text
     assert first.json()["coverage"] == "unavailable" and len(first.json()["resources"]) == 1
+    resumed = (await test_client.get(root + "/onboarding-sessions/" + started.json()["id"])).json()
+    assert resumed["discoveries"][0] == {
+        "id": first.json()["id"],
+        "state": first.json()["state"],
+        "coverage": "unavailable",
+        "complete": False,
+        "resource_count": 1,
+        "cursor": first.json()["cursor"],
+        "binding_ids": [created.json()["id"]],
+        "adapter": "native",
+    }
     async with async_sessionmaker(test_engine, expire_on_commit=False)() as independent:
         checkpoint = await independent.get(ProductOperation, (source_member.org_id, first.json()["id"]))
         assert checkpoint.receipt["page"] == 2 and len(checkpoint.receipt["seen"]) == 1
@@ -365,6 +376,9 @@ async def test_discovery_outage_keeps_checkpoint_and_explicit_retry(test_client,
     )
     assert second.status_code == 202, second.text
     assert second.json()["coverage"] == "complete" and pages == [1, 2, 2, 3]
+    resumed = (await test_client.get(root + "/onboarding-sessions/" + started.json()["id"])).json()
+    assert resumed["discoveries"][0]["complete"] is True
+    assert resumed["discoveries"][0]["resource_count"] == 2
     assert [row["native_id"] for row in first.json()["resources"] + second.json()["resources"]] == ["1", "2", "3"]
     duplicate = await test_client.post(
         discovery_path,
@@ -419,6 +433,12 @@ async def test_discovery_denial_redacts_checkpoint(test_client, db_session, sour
     hidden = await test_client.get(root + "/operations/" + first.json()["id"])
     assert hidden.status_code == 200 and hidden.json()["coverage"] == "denied"
     assert "sensitive-native-id" not in hidden.text and "cursor" not in hidden.json()
+    resumed = await test_client.get(root + "/onboarding-sessions/" + started.json()["id"])
+    assert resumed.status_code == 200
+    assert all(
+        item["coverage"] == "denied" and not item["complete"] and item["resource_count"] == 0 and "cursor" not in item and "binding_ids" not in item
+        for item in resumed.json()["discoveries"]
+    )
     replay = await test_client.post(discovery_path, json={"binding_ids": [created.json()["id"]]}, headers=mutation(2, "discovery_denial_first_123"))
     assert replay.status_code == 202 and replay.json()["coverage"] == "denied"
     assert "sensitive-native-id" not in replay.text and "cursor" not in replay.json()

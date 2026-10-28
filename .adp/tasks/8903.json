@@ -1,0 +1,899 @@
+{
+  "version": 2,
+  "issue": 8903,
+  "updated_at": "2026-10-28T18:21:54.617Z",
+  "node_address": "devlake-poc-8887/epic-8887/w01-build/s11",
+  "flow_id": "77273271-7f72-4388-a118-366d2c154cc5",
+  "plan": [
+    {
+      "id": "p1",
+      "title": "Save selected tool resources as source-backed Profile facts",
+      "status": "blocked",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-t2",
+        "AC-01-t3"
+      ],
+      "completed": 2,
+      "total": 5
+    },
+    {
+      "id": "p2",
+      "title": "Protect Profile decisions during enrichment and refresh",
+      "status": "blocked",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3",
+        "R1-repair",
+        "R1-test"
+      ],
+      "completed": 5,
+      "total": 6
+    },
+    {
+      "id": "p3",
+      "title": "Resume safely when discovery is partial or access changes",
+      "status": "blocked",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-c-wire",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3",
+        "R2-repair",
+        "R2-test"
+      ],
+      "completed": 6,
+      "total": 7
+    },
+    {
+      "id": "p4",
+      "title": "Keep optional connectors off by default and independent of Insights",
+      "status": "blocked",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-t1",
+        "AC-04-t2",
+        "AC-04-t3"
+      ],
+      "completed": 2,
+      "total": 4
+    },
+    {
+      "id": "p5",
+      "title": "Make end-to-end onboarding scenarios reproducible",
+      "status": "blocked",
+      "taskIds": [
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "SCN-01-t2",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "SCN-02-t2",
+        "SCN-03-c1",
+        "SCN-03-t1",
+        "SCN-03-t2",
+        "SCN-04-c1",
+        "SCN-04-t1",
+        "SCN-04-t2"
+      ],
+      "completed": 8,
+      "total": 12
+    },
+    {
+      "id": "p6",
+      "title": "Restore required CI so dependent tests can run",
+      "status": "done",
+      "taskIds": [
+        "CI-ruff-repair",
+        "CI-ruff-test"
+      ],
+      "completed": 2,
+      "total": 2
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Map selected connector resources to authorized, typed Profile facts with provenance",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completed implementation and validation retained.",
+      "planStep": {
+        "id": "p1",
+        "title": "Save selected tool resources as source-backed Profile facts"
+      },
+      "commits": [
+        "b482144"
+      ],
+      "started_at": "2026-10-28T16:57:16.966Z",
+      "finished_at": "2026-10-28T17:01:41.112Z",
+      "run_id": "orch:68d7fc96-862b-5c06-8378-74e3c7fc62f3",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed implementation and validation retained."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Connect Profile tool selection and resource picker to the shared onboarding API",
+      "status": "blocked",
+      "covers": [],
+      "files": [],
+      "note": "Unchanged: S10 authenticated discovery and supported second-provider connection remain prerequisites.",
+      "planStep": {
+        "id": "p1",
+        "title": "Save selected tool resources as source-backed Profile facts"
+      },
+      "started_at": "2026-10-28T17:01:41.112Z",
+      "finished_at": null,
+      "run_id": "orch:68d7fc96-862b-5c06-8378-74e3c7fc62f3",
+      "attempt": 1,
+      "checkpoint_note": "Unchanged: S10 authenticated discovery and supported second-provider connection remain prerequisites."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run gateway fixture tests for authorized selected-resource fact mapping",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [],
+      "note": "Prior 113-test gateway validation retained; mapping suite not rerun for this formatting-only correction.",
+      "planStep": {
+        "id": "p1",
+        "title": "Save selected tool resources as source-backed Profile facts"
+      },
+      "started_at": "2026-10-28T17:01:41.112Z",
+      "finished_at": "2026-10-28T17:01:41.112Z",
+      "run_id": "orch:68d7fc96-862b-5c06-8378-74e3c7fc62f3",
+      "attempt": 1,
+      "checkpoint_note": "Prior 113-test gateway validation retained; mapping suite not rerun for this formatting-only correction."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Verify two-provider setup in served UI against source oracle and Profile API",
+      "status": "blocked",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Unchanged: Profile engineer owns authorized two-provider live verification; not executed.",
+      "planStep": {
+        "id": "p1",
+        "title": "Save selected tool resources as source-backed Profile facts"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: Profile engineer owns authorized two-provider live verification; not executed."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Apply typed proposals only to permitted empty fields and retain confirmed decisions",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior R1 repair retained; this correction does not alter enrichment behavior.",
+      "planStep": {
+        "id": "p2",
+        "title": "Protect Profile decisions during enrichment and refresh"
+      },
+      "commits": [
+        "5d28098"
+      ],
+      "started_at": "2026-10-28T17:03:59.082Z",
+      "finished_at": "2026-10-28T17:12:24.020Z",
+      "run_id": "orch:68d7fc96-862b-5c06-8378-74e3c7fc62f3",
+      "attempt": 1,
+      "checkpoint_note": "Prior R1 repair retained; this correction does not alter enrichment behavior."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run deterministic gateway tests for autofill, provenance and concurrent revision rejection",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Prior passing validation retained; not rerun for this formatting-only correction.",
+      "planStep": {
+        "id": "p2",
+        "title": "Protect Profile decisions during enrichment and refresh"
+      },
+      "commits": [
+        "5e6e987"
+      ],
+      "started_at": "2026-10-28T17:12:24.020Z",
+      "finished_at": "2026-10-28T17:12:24.020Z",
+      "run_id": "orch:68d7fc96-862b-5c06-8378-74e3c7fc62f3",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing validation retained; not rerun for this formatting-only correction."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run negative gateway test proving discovery cannot overwrite confirmed values",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Prior passing confirmed-empty and nonempty preservation tests retained.",
+      "planStep": {
+        "id": "p2",
+        "title": "Protect Profile decisions during enrichment and refresh"
+      },
+      "started_at": "2026-10-28T17:12:24.020Z",
+      "finished_at": "2026-10-28T17:12:24.020Z",
+      "run_id": "orch:68d7fc96-862b-5c06-8378-74e3c7fc62f3",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing confirmed-empty and nonempty preservation tests retained."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Verify refresh and conflict behavior against live source and Profile revisions",
+      "status": "blocked",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: Profile engineer owns compatible live target and revision fixtures; not executed.",
+      "planStep": {
+        "id": "p2",
+        "title": "Protect Profile decisions during enrichment and refresh"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: Profile engineer owns compatible live target and revision fixtures; not executed."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Fence revoked and late discovery pages and expose partial scoped state on resume",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation retained; formatting does not change discovery-summary behavior.",
+      "planStep": {
+        "id": "p3",
+        "title": "Resume safely when discovery is partial or access changes"
+      },
+      "commits": [
+        "b317614"
+      ],
+      "started_at": "2026-10-28T17:12:24.020Z",
+      "finished_at": "2026-10-28T17:19:08.189Z",
+      "run_id": "orch:68d7fc96-862b-5c06-8378-74e3c7fc62f3",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation retained; formatting does not change discovery-summary behavior."
+    },
+    {
+      "id": "AC-03-c-wire",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Connect UI and CLI resume, retry and unlink to authoritative session state",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completed implementation and R2 repair retained.",
+      "planStep": {
+        "id": "p3",
+        "title": "Resume safely when discovery is partial or access changes"
+      },
+      "commits": [
+        "7ba7bfe"
+      ],
+      "started_at": "2026-10-28T17:19:08.189Z",
+      "finished_at": "2026-10-28T17:26:52.357Z",
+      "run_id": "orch:68d7fc96-862b-5c06-8378-74e3c7fc62f3",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed implementation and R2 repair retained."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run gateway, CLI and frontend fixture tests for scoped partial resume and cleanup",
+      "status": "done",
+      "covers": [
+        "AC-03-c-wire"
+      ],
+      "files": [],
+      "note": "Prior validation retained; focused CLI and discovery recovery tests passed again after formatting.",
+      "planStep": {
+        "id": "p3",
+        "title": "Resume safely when discovery is partial or access changes"
+      },
+      "started_at": "2026-10-28T17:26:52.357Z",
+      "finished_at": "2026-10-28T17:26:52.357Z",
+      "run_id": "orch:68d7fc96-862b-5c06-8378-74e3c7fc62f3",
+      "attempt": 1,
+      "checkpoint_note": "Prior validation retained; focused CLI and discovery recovery tests passed again after formatting."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run negative revoked-grant and partial-page tests proving redaction and incomplete status",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Prior validation retained; discovery-denial redaction and outage recovery tests passed again.",
+      "planStep": {
+        "id": "p3",
+        "title": "Resume safely when discovery is partial or access changes"
+      },
+      "started_at": "2026-10-28T17:19:08.189Z",
+      "finished_at": "2026-10-28T17:19:08.189Z",
+      "run_id": "orch:68d7fc96-862b-5c06-8378-74e3c7fc62f3",
+      "attempt": 1,
+      "checkpoint_note": "Prior validation retained; discovery-denial redaction and outage recovery tests passed again."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Compare installed CLI, served UI and API during revoked, partial and unlink recovery",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [],
+      "note": "Unchanged: Profile engineer owns compatible releases and live fixtures; not executed.",
+      "planStep": {
+        "id": "p3",
+        "title": "Resume safely when discovery is partial or access changes"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: Profile engineer owns compatible releases and live fixtures; not executed."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Gate optional connector actions without disabling saved Profile or native tools",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation retained.",
+      "planStep": {
+        "id": "p4",
+        "title": "Keep optional connectors off by default and independent of Insights"
+      },
+      "commits": [
+        "5184857"
+      ],
+      "started_at": "2026-10-28T17:26:52.357Z",
+      "finished_at": "2026-10-28T17:30:06.781Z",
+      "run_id": "orch:68d7fc96-862b-5c06-8378-74e3c7fc62f3",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation retained."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run API, CLI and UI fixture tests for off, missing and enabled feature-discovery modes",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [],
+      "note": "Prior validation retained; CLI optional-feature test passed again. Previously noted frontend timing sensitivity remains unchanged.",
+      "planStep": {
+        "id": "p4",
+        "title": "Keep optional connectors off by default and independent of Insights"
+      },
+      "started_at": "2026-10-28T17:30:06.781Z",
+      "finished_at": "2026-10-28T17:30:06.781Z",
+      "run_id": "orch:68d7fc96-862b-5c06-8378-74e3c7fc62f3",
+      "attempt": 1,
+      "checkpoint_note": "Prior validation retained; CLI optional-feature test passed again. Previously noted frontend timing sensitivity remains unchanged."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Verify installed clients and served API with collection absent and native-provider oracle",
+      "status": "blocked",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: Profile engineer owns compatible releases and live collection-absence evidence.",
+      "planStep": {
+        "id": "p4",
+        "title": "Keep optional connectors off by default and independent of Insights"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: Profile engineer owns compatible releases and live collection-absence evidence."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Prepare two-provider browser setup scenario using owned, cleanup-safe fixtures",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completed status retained; not changed or reinspected.",
+      "planStep": {
+        "id": "p5",
+        "title": "Make end-to-end onboarding scenarios reproducible"
+      },
+      "commits": [
+        "fbf6d6e"
+      ],
+      "started_at": "2026-10-28T17:30:06.781Z",
+      "finished_at": "2026-10-28T17:34:46.202Z",
+      "run_id": "orch:68d7fc96-862b-5c06-8378-74e3c7fc62f3",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status retained; not changed or reinspected."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Validate browser setup scenario fixture and independent readback assertions",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [],
+      "note": "Prior completed status retained; not rerun.",
+      "planStep": {
+        "id": "p5",
+        "title": "Make end-to-end onboarding scenarios reproducible"
+      },
+      "started_at": "2026-10-28T17:34:46.202Z",
+      "finished_at": "2026-10-28T17:34:46.202Z",
+      "run_id": "orch:68d7fc96-862b-5c06-8378-74e3c7fc62f3",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status retained; not rerun."
+    },
+    {
+      "id": "SCN-01-t2",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Execute two-provider browser setup on the served target",
+      "status": "blocked",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: Profile engineer owns authorized target, provider fixtures, and live execution.",
+      "planStep": {
+        "id": "p5",
+        "title": "Make end-to-end onboarding scenarios reproducible"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: Profile engineer owns authorized target, provider fixtures, and live execution."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Prepare deterministic enrichment and concurrent-edit scenario",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completed status retained; not changed or reinspected.",
+      "planStep": {
+        "id": "p5",
+        "title": "Make end-to-end onboarding scenarios reproducible"
+      },
+      "commits": [
+        "39fdad9"
+      ],
+      "started_at": "2026-10-28T17:34:46.202Z",
+      "finished_at": "2026-10-28T17:38:56.957Z",
+      "run_id": "orch:68d7fc96-862b-5c06-8378-74e3c7fc62f3",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status retained; not changed or reinspected."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Validate scenario assertions for typed evidence, conflicts and rejected stale writes",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [],
+      "note": "Prior completed status retained; not rerun.",
+      "planStep": {
+        "id": "p5",
+        "title": "Make end-to-end onboarding scenarios reproducible"
+      },
+      "started_at": "2026-10-28T17:38:56.957Z",
+      "finished_at": "2026-10-28T17:38:56.957Z",
+      "run_id": "orch:68d7fc96-862b-5c06-8378-74e3c7fc62f3",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status retained; not rerun."
+    },
+    {
+      "id": "SCN-02-t2",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Execute refresh-conflict scenario on the served target",
+      "status": "blocked",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: Profile engineer owns live revision fixtures and execution.",
+      "planStep": {
+        "id": "p5",
+        "title": "Make end-to-end onboarding scenarios reproducible"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: Profile engineer owns live revision fixtures and execution."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Prepare revoked and partial-discovery scenario across API, UI and installed CLI",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completed status retained; not changed or reinspected.",
+      "planStep": {
+        "id": "p5",
+        "title": "Make end-to-end onboarding scenarios reproducible"
+      },
+      "commits": [
+        "7ca4a74"
+      ],
+      "started_at": "2026-10-28T17:38:56.957Z",
+      "finished_at": "2026-10-28T17:41:47.707Z",
+      "run_id": "orch:68d7fc96-862b-5c06-8378-74e3c7fc62f3",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status retained; not changed or reinspected."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Validate scenario assertions for denied data and nonduplicate resumed binding",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [],
+      "note": "Prior completed status retained; not rerun.",
+      "planStep": {
+        "id": "p5",
+        "title": "Make end-to-end onboarding scenarios reproducible"
+      },
+      "started_at": "2026-10-28T17:41:47.707Z",
+      "finished_at": "2026-10-28T17:41:47.707Z",
+      "run_id": "orch:68d7fc96-862b-5c06-8378-74e3c7fc62f3",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status retained; not rerun."
+    },
+    {
+      "id": "SCN-03-t2",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Execute resume-and-denial scenario using installed CLI and served UI",
+      "status": "blocked",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: Profile engineer owns compatible releases, revocable fixtures, and live execution.",
+      "planStep": {
+        "id": "p5",
+        "title": "Make end-to-end onboarding scenarios reproducible"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: Profile engineer owns compatible releases, revocable fixtures, and live execution."
+    },
+    {
+      "id": "SCN-04-c1",
+      "kind": "code",
+      "criterion": "SCN-04",
+      "title": "Prepare optional-connector scenario with pinned off and connector-only configurations",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/product_onboarding/devlake_optional_connectors.py",
+        "tests/e2e/product_onboarding/test_devlake_enrichment.py"
+      ],
+      "note": "Prior completed status retained; not changed or reinspected.",
+      "planStep": {
+        "id": "p5",
+        "title": "Make end-to-end onboarding scenarios reproducible"
+      },
+      "commits": [
+        "266d583"
+      ],
+      "started_at": "2026-10-28T17:41:47.707Z",
+      "finished_at": "2026-10-28T17:45:30.440Z",
+      "run_id": "orch:68d7fc96-862b-5c06-8378-74e3c7fc62f3",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status retained; not changed or reinspected."
+    },
+    {
+      "id": "SCN-04-t1",
+      "kind": "test",
+      "criterion": "SCN-04",
+      "title": "Validate optional-connector scenario assertions and fixture cleanup",
+      "status": "done",
+      "covers": [
+        "SCN-04-c1"
+      ],
+      "files": [
+        "tests/e2e/product_onboarding/test_devlake_enrichment.py"
+      ],
+      "note": "Prior completed status retained; not rerun.",
+      "planStep": {
+        "id": "p5",
+        "title": "Make end-to-end onboarding scenarios reproducible"
+      },
+      "started_at": "2026-10-28T17:45:30.440Z",
+      "finished_at": "2026-10-28T17:45:30.440Z",
+      "run_id": "orch:68d7fc96-862b-5c06-8378-74e3c7fc62f3",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status retained; not rerun."
+    },
+    {
+      "id": "SCN-04-t2",
+      "kind": "test",
+      "criterion": "SCN-04",
+      "title": "Execute optional-connector scenario on served UI and installed CLI",
+      "status": "blocked",
+      "covers": [
+        "SCN-04-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: Profile engineer owns authorized configurations, compatible releases, and provider fixtures.",
+      "planStep": {
+        "id": "p5",
+        "title": "Make end-to-end onboarding scenarios reproducible"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: Profile engineer owns authorized configurations, compatible releases, and provider fixtures."
+    },
+    {
+      "id": "AC-01-t3",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run API and frontend fixture tests for tool selection, binding and saved provenance",
+      "status": "blocked",
+      "covers": [
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Unchanged: requires the S10 authenticated provider contract.",
+      "planStep": {
+        "id": "p1",
+        "title": "Save selected tool resources as source-backed Profile facts"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: requires the S10 authenticated provider contract."
+    },
+    {
+      "id": "AC-04-t3",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Verify enabled connector-only discovery and enrichment with Insights collection absent",
+      "status": "blocked",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: S10 authenticated dispatch and second-provider support remain prerequisites.",
+      "planStep": {
+        "id": "p4",
+        "title": "Keep optional connectors off by default and independent of Insights"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: S10 authenticated dispatch and second-provider support remain prerequisites."
+    },
+    {
+      "id": "R1-repair",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Preserve intentional empty source fields across manual edits and enrichment",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/src/products/configuration.py",
+        "modules/gateway/src/products/routes.py",
+        "modules/gateway/src/product_onboarding/routes.py",
+        "modules/gateway/src/product_onboarding/enrichment.py"
+      ],
+      "note": "Prior completed repair retained at cb26623; formatting preserves the onboarding route's Python syntax tree.",
+      "planStep": {
+        "id": "p2",
+        "title": "Protect Profile decisions during enrichment and refresh"
+      },
+      "started_at": "2026-10-28T18:14:05.434Z",
+      "finished_at": "2026-10-28T18:14:05.434Z",
+      "run_id": "c7ecb80d-eae0-5218-97ab-7a27fc978da3",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed repair retained at cb26623; formatting preserves the onboarding route's Python syntax tree."
+    },
+    {
+      "id": "R1-test",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Verify confirmed-empty fields and apply-clear-refresh behavior",
+      "status": "done",
+      "covers": [
+        "R1-repair"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_devlake_enrichment.py",
+        "modules/gateway/tests/products/test_i07_api.py",
+        "modules/gateway/tests/products/test_i07_cli.py",
+        "modules/gateway/tests/products/test_i08_api.py",
+        "modules/gateway/tests/products/test_i08_unlink.py",
+        "modules/gateway/tests/products/test_configuration.py",
+        "modules/gateway/tests/products/test_i02.py",
+        "modules/gateway/tests/products/test_i09.py"
+      ],
+      "note": "Prior 113 passing tests, including 36 enrichment tests, retained. This correction ran a focused eight-test recovery selection instead of repeating the full batch.",
+      "planStep": {
+        "id": "p2",
+        "title": "Protect Profile decisions during enrichment and refresh"
+      },
+      "started_at": "2026-10-28T18:14:05.434Z",
+      "finished_at": "2026-10-28T18:14:05.434Z",
+      "run_id": "c7ecb80d-eae0-5218-97ab-7a27fc978da3",
+      "attempt": 1,
+      "checkpoint_note": "Prior 113 passing tests, including 36 enrichment tests, retained. This correction ran a focused eight-test recovery selection instead of repeating the full batch."
+    },
+    {
+      "id": "R2-repair",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Recover unlink retries after definitive stale-revision rejection",
+      "status": "done",
+      "covers": [
+        "AC-03-c-wire"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/pages/products/ProductOnboarding.tsx"
+      ],
+      "note": "Prior completed repair retained at cb26623; frontend code is unchanged.",
+      "planStep": {
+        "id": "p3",
+        "title": "Resume safely when discovery is partial or access changes"
+      },
+      "started_at": "2026-10-28T18:14:05.434Z",
+      "finished_at": "2026-10-28T18:14:05.434Z",
+      "run_id": "c7ecb80d-eae0-5218-97ab-7a27fc978da3",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed repair retained at cb26623; frontend code is unchanged."
+    },
+    {
+      "id": "R2-test",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Verify fresh unlink retries and uncertain-outcome replay across reload",
+      "status": "done",
+      "covers": [
+        "R2-repair"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/pages/products/ProductOnboarding.test.tsx",
+        "modules/gateway/frontend/src/__tests__/services/products.test.ts",
+        "modules/gateway/frontend/src/__tests__/pages/products/ProductSources.test.tsx"
+      ],
+      "note": "Prior 51 passing frontend tests, build, and typecheck retained; unchanged frontend was not rerun.",
+      "planStep": {
+        "id": "p3",
+        "title": "Resume safely when discovery is partial or access changes"
+      },
+      "started_at": "2026-10-28T18:14:05.434Z",
+      "finished_at": "2026-10-28T18:14:05.434Z",
+      "run_id": "c7ecb80d-eae0-5218-97ab-7a27fc978da3",
+      "attempt": 1,
+      "checkpoint_note": "Prior 51 passing frontend tests, build, and typecheck retained; unchanged frontend was not rerun."
+    },
+    {
+      "id": "CI-ruff-repair",
+      "kind": "code",
+      "criterion": "required-checks",
+      "title": "Restore required Ruff checks without changing behavior",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/product_onboarding/routes.py",
+        "modules/gateway/tests/products/test_i07_cli.py",
+        "modules/gateway/tests/products/test_i09.py"
+      ],
+      "note": "Reproduced the format-check failure and applied only Ruff-required layout changes. Python syntax trees match HEAD for all three files. No workflow changes.",
+      "planStep": {
+        "id": "p6",
+        "title": "Restore required CI so dependent tests can run"
+      },
+      "started_at": "2026-10-28T18:21:54.617Z",
+      "finished_at": "2026-10-28T18:21:54.617Z",
+      "run_id": "c7ecb80d-eae0-5218-97ab-7a27fc978da3",
+      "attempt": 1,
+      "checkpoint_note": "Reproduced the format-check failure and applied only Ruff-required layout changes. Python syntax trees match HEAD for all three files. No workflow changes."
+    },
+    {
+      "id": "CI-ruff-test",
+      "kind": "test",
+      "criterion": "required-checks",
+      "title": "Verify required lint and affected discovery recovery tests",
+      "status": "done",
+      "covers": [
+        "CI-ruff-repair"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i07_cli.py",
+        "modules/gateway/tests/products/test_i09.py"
+      ],
+      "note": "From modules/gateway, pinned Ruff 0.9.6 passes both `ruff check src/ tests/ pricing_policy/ deployment_evidence/` and `ruff format --check src/ tests/ pricing_policy/ deployment_evidence/` across 2,664 files. Pytest passes all six test_i07_cli.py tests plus test_discovery_outage_keeps_checkpoint_and_explicit_retry and test_discovery_denial_redacts_checkpoint: 8 passed. AWS config/credential files",
+      "planStep": {
+        "id": "p6",
+        "title": "Restore required CI so dependent tests can run"
+      },
+      "started_at": "2026-10-28T18:21:54.617Z",
+      "finished_at": "2026-10-28T18:21:54.617Z",
+      "run_id": "c7ecb80d-eae0-5218-97ab-7a27fc978da3",
+      "attempt": 1,
+      "checkpoint_note": "From modules/gateway, pinned Ruff 0.9.6 passes both `ruff check src/ tests/ pricing_policy/ deployment_evidence/` and `ruff format --check src/ tests/ pricing_policy/ deployment_evidence/` across 2,664 files. Pytest passes all six test_i07_cli.py tests plus test_discovery_outage_keeps_checkpoint_and_explicit_retry and test_discovery_denial_redacts_checkpoint: 8 passed. AWS config/credential files"
+    }
+  ]
+}

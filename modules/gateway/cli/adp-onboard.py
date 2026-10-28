@@ -14,7 +14,7 @@ import adp_common as common
 def parser():
     root = common.Parser(prog="adp onboard")
     commands = root.add_subparsers(dest="verb", required=True, parser_class=common.Parser)
-    for name in ("start", "resume", "step", "guide"):
+    for name in ("start", "resume", "step", "guide", "retry", "unlink"):
         command = commands.add_parser(name)
         command.add_argument("--product", required=True)
         command.add_argument("--project", required=True)
@@ -22,6 +22,10 @@ def parser():
         command.add_argument("--revision", type=int)
         command.add_argument("--idempotency-key")
         command.add_argument("--json", action="store_true")
+        if name == "retry":
+            command.add_argument("--operation", required=True)
+        if name == "unlink":
+            command.add_argument("--binding", required=True)
         if name in ("start", "step", "guide"):
             command.add_argument("--input")
         if name == "guide":
@@ -73,6 +77,32 @@ def execute(args, client):
         common.ensure_can_mutate("product.update", request=client.request)
         result = client.request("POST", path, body, extra_headers=headers)
         result = client.request("GET", path + "/" + identifier(result["id"]))
+    elif args.verb in ("retry", "unlink"):
+        if not args.session:
+            usage("Retry and unlink require --session.")
+        headers = mutation_headers(args)
+        session_path = path + "/" + identifier(args.session)
+        saved = client.request("GET", session_path)
+        if args.verb == "retry":
+            identifier(args.operation)
+            attempt = next((item for item in saved.get("discoveries", []) if item.get("id") == args.operation), None)
+            if not attempt or attempt.get("coverage") == "denied" or not attempt.get("cursor") or not attempt.get("binding_ids"):
+                usage("Only an authorized, resumable discovery can be retried.")
+            if attempt.get("adapter") == "devlake":
+                try:
+                    flags = client.request("GET", "/features")["features"]
+                except (common.CliError, KeyError, TypeError):
+                    flags = {}
+                if not isinstance(flags, dict) or flags.get("devlake_connectors") is not True:
+                    raise common.CliError("Optional connectors are not available on this server. Nothing was sent.", "feature_disabled", 5)
+            body = {"binding_ids": attempt["binding_ids"], "adapter": attempt["adapter"], "cursor": attempt["cursor"]}
+            common.ensure_can_mutate("product.update", request=client.request)
+            client.request("POST", session_path + "/discoveries", body, extra_headers=headers)
+        else:
+            binding_id = identifier(args.binding)
+            common.ensure_can_mutate("product.update", request=client.request)
+            client.request("DELETE", path.rsplit("/onboarding-sessions", 1)[0] + "/bindings/" + binding_id, extra_headers=headers)
+        result = client.request("GET", session_path)
     elif args.verb == "guide":
         if not args.session or not args.input:
             usage("Guide requires --session and --input.")

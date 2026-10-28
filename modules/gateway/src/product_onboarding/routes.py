@@ -21,6 +21,7 @@ from src.products.routes import (
     KEY_PATTERN,
     ProductPatch,
     profile,
+    record_basic_source_edits,
     record_financial_edits,
     require_profile_admission,
     scoped_product,
@@ -191,6 +192,42 @@ async def session_view(db: AsyncSession, session: ProductOnboardingSession, prod
     projected, evidence = await source_overlay(db, actor, project, now=now, product_id=product.id)
     progress = profile_progress(product, projected, session.steps, now, source_evidence=evidence)
     steps, operation_ids = section_states(session.steps, progress, operations, projected, now, source_evidence=evidence)
+    from src.products.source_routes import discovery_readback
+
+    discovery_operations = (
+        await db.scalars(
+            select(ProductOperation)
+            .where(
+                ProductOperation.tenant_id == session.tenant_id,
+                ProductOperation.product_id == product.id,
+                ProductOperation.project_id == project.id,
+                ProductOperation.session_id == session.id,
+                ProductOperation.actor_id == session.actor_user_id,
+                ProductOperation.operation == "discoverSources",
+                ProductOperation.state.in_(("pending", "running", "succeeded", "failed", "cancelled")),
+            )
+            .order_by(ProductOperation.created_at.desc(), ProductOperation.id.desc())
+            .limit(20)
+        )
+    ).all()
+    discoveries = []
+    for operation in discovery_operations:
+        readback = await discovery_readback(db, actor, operation, project.id)
+        discoveries.append(
+            {
+                "id": operation.id,
+                "state": readback["state"],
+                "coverage": readback["coverage"],
+                "complete": readback["state"] == "succeeded" and readback["coverage"] == "complete",
+                "resource_count": len(readback.get("resources", [])),
+                **({"cursor": readback["cursor"]} if "cursor" in readback else {}),
+                **(
+                    {"binding_ids": operation.request["binding_ids"], "adapter": operation.request.get("adapter", "native")}
+                    if readback["coverage"] != "denied"
+                    else {}
+                ),
+            }
+        )
     if session.state == "cancelled":
         state = "cancelled"
     elif any(step["status"] == "waiting_external" for step in steps.values()):
@@ -209,6 +246,7 @@ async def session_view(db: AsyncSession, session: ProductOnboardingSession, prod
         "steps": steps,
         "progress": progress,
         "operation_ids": operation_ids,
+        "discoveries": discoveries,
         "resume_path": f"/products/{product.id}/projects/{project.id}/onboarding-sessions/{session.id}",
         "proposals": await authorized_pending_proposals(db, session, product, project, actor, now, project_conflicts=True),
     }
@@ -217,7 +255,7 @@ async def session_view(db: AsyncSession, session: ProductOnboardingSession, prod
 async def scoped_session(db, actor, product_id, project_id, session_id):
     member, product, project = await scoped_product(db, actor, product_id, project_id)
     session = await db.get(ProductOnboardingSession, (actor.org_id, session_id))
-    if session is None or session.product_id != product_id or session.project_id != project_id:
+    if session is None or session.product_id != product_id or session.project_id != project_id or session.actor_user_id != member.id:
         raise HTTPException(404, detail={"code": "not_found"})
     return member, product, project, session
 
@@ -704,6 +742,11 @@ async def update_step(
             section = getattr(request.configuration, step_id).model_dump(mode="json", exclude_none=True)
             values_changed = project.configuration.get(step_id) != section
             project.configuration = {**project.configuration, step_id: section}
+            if step_id == "basic":
+                values_changed = (
+                    record_basic_source_edits(project, product, previous_configuration, project.configuration, member.id, product.revision + 1)
+                    or values_changed
+                )
             if step_id == "financials":
                 project.configuration["applicability"] = [
                     choice for choice in project.configuration.get("applicability", []) if choice["check_id"] != "financials"
@@ -813,4 +856,164 @@ async def update_step(
         await db.rollback()
         raise HTTPException(409, detail={"code": "idempotency_conflict"}) from None
     headers(response, revision)
+    return result
+
+
+class SourceEnrichmentRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    operation_id: str = Field(min_length=1, max_length=36)
+
+
+@router.post("/{session_id}/source-enrichment", operation_id="applySourceEnrichment", dependencies=[Depends(require_profile_admission)])
+async def apply_source_enrichment(
+    product_id: str,
+    project_id: str,
+    session_id: str,
+    request: SourceEnrichmentRequest,
+    response: Response,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+    expected_revision: int | None = Header(default=None, alias="If-Profile-Revision"),
+    db: AsyncSession = Depends(get_db),
+    actor: TokenContext = Depends(get_current_user),
+):
+    from src.product_onboarding.discovery import connector_enabled
+    from src.product_onboarding.enrichment import selected_source_fact, source_changes
+    from src.products.source_routes import binding_view, connection_access, get_operation
+
+    member, product, project, session = await scoped_session(db, actor, product_id, project_id, session_id)
+    preconditions(idempotency_key, expected_revision)
+    if not await connector_enabled(db, actor.org_id, lock=True):
+        raise HTTPException(503, detail={"code": "feature_disabled"})
+    body = {"operation_id": request.operation_id, "revision": expected_revision, "session_id": session_id}
+    key_hash, digest = fingerprint({"key": idempotency_key}), fingerprint(body)
+    prior = await db.scalar(
+        select(ProductOperation).where(
+            ProductOperation.tenant_id == actor.org_id,
+            ProductOperation.actor_id == member.id,
+            ProductOperation.operation == "applySourceEnrichment",
+            ProductOperation.key_hash == key_hash,
+        )
+    )
+    if prior is not None:
+        if prior.request_hash != digest:
+            raise HTTPException(409, detail={"code": "idempotency_conflict"})
+        if prior.expires_at.replace(tzinfo=UTC) <= utcnow():
+            raise HTTPException(410, detail={"code": "operation_expired"})
+        discovery = await get_operation(product_id, project_id, request.operation_id, response, db, actor)
+        if discovery["coverage"] == "denied":
+            raise HTTPException(403, detail={"code": "source_access_denied"})
+        headers(response, product.revision)
+        return prior.receipt
+    if product.revision != expected_revision:
+        raise HTTPException(412, detail={"code": "stale_revision"})
+    operation = await db.get(ProductOperation, (actor.org_id, request.operation_id))
+    if (
+        session.state not in ("open", "waiting_external")
+        or product.archived_at is not None
+        or operation is None
+        or operation.actor_id != member.id
+        or operation.product_id != product_id
+        or operation.project_id != project_id
+        or operation.session_id != session_id
+        or operation.operation != "discoverSources"
+        or operation.request.get("adapter") != "devlake"
+        or operation.state != "succeeded"
+        or operation.expires_at.replace(tzinfo=UTC) <= utcnow()
+    ):
+        raise HTTPException(404, detail={"code": "discovery_unavailable"})
+    receipt = operation.receipt or {}
+    if receipt.get("coverage") not in ("complete", "partial") or receipt.get("cursor"):
+        raise HTTPException(409, detail={"code": "discovery_incomplete"})
+    binding_ids = operation.request.get("binding_ids")
+    generations = operation.request.get("generations")
+    resources = receipt.get("resources")
+    if (
+        not isinstance(binding_ids, list)
+        or not 1 <= len(binding_ids) <= 10
+        or not isinstance(generations, list)
+        or len(generations) != len(binding_ids)
+        or not isinstance(resources, list)
+        or len(resources) > 500
+    ):
+        raise HTTPException(409, detail={"code": "discovery_incomplete"})
+    bindings = {}
+    for binding_id, generation in zip(binding_ids, generations, strict=True):
+        binding = await db.get(ProductSourceBinding, (actor.org_id, binding_id), with_for_update=True, populate_existing=True)
+        if (
+            binding is None
+            or binding.project_id != project_id
+            or binding.generation != generation
+            or binding_view(binding, await connection_access(db, actor, binding, lock=True) is not None)["status"] != "healthy"
+        ):
+            raise HTTPException(403, detail={"code": "source_access_denied"})
+        bindings[binding_id] = binding
+    facts = []
+    for item in resources:
+        if not isinstance(item, dict) or item.get("binding_id") not in bindings:
+            raise HTTPException(409, detail={"code": "discovery_incomplete"})
+        binding = bindings[item["binding_id"]]
+        if (item.get("kind"), item.get("namespace"), item.get("native_id")) != (binding.kind, binding.namespace, binding.native_id):
+            continue
+        fact = await selected_source_fact(db, actor, binding, item, receipt["coverage"])
+        if fact is None or (binding.observed or {}).get("source_revision") != fact["value"]["record_revision"]:
+            raise HTTPException(409, detail={"code": "source_changed"})
+        facts.append(fact)
+    previous_provenance = project.provenance or []
+    configuration, provenance, conflicts, suggestions = source_changes(project.configuration or {}, previous_provenance, facts)
+    changed = configuration != project.configuration
+    next_revision = product.revision + int(changed)
+    if changed:
+        updated = await db.execute(
+            update(Product)
+            .where(
+                Product.tenant_id == actor.org_id,
+                Product.id == product_id,
+                Product.revision == expected_revision,
+            )
+            .values(revision=next_revision, updated_at=utcnow())
+        )
+        if updated.rowcount != 1:
+            raise HTTPException(412, detail={"code": "stale_revision"})
+        product.revision = next_revision
+        project.configuration = configuration
+        project.provenance = provenance
+    result = {
+        "revision": next_revision,
+        "applied": [proof for proof in provenance if proof not in previous_provenance],
+        "conflicts": conflicts,
+        "suggestions": suggestions,
+        "coverage": receipt["coverage"],
+    }
+    applied_operation = ProductOperation(
+        tenant_id=actor.org_id,
+        actor_id=member.id,
+        product_id=product_id,
+        project_id=project_id,
+        session_id=session_id,
+        operation="applySourceEnrichment",
+        key_hash=key_hash,
+        request_hash=digest,
+        request=body,
+        receipt=result,
+        expires_at=utcnow() + timedelta(days=1),
+    )
+    db.add(applied_operation)
+    await db.flush()
+    if changed:
+        db.add(
+            ProductChange(
+                tenant_id=actor.org_id,
+                product_id=product_id,
+                project_id=project_id,
+                revision=next_revision,
+                actor_id=member.id,
+                operation_id=applied_operation.id,
+                changed_paths=["/project/configuration"],
+                snapshot=profile(product, project),
+                source_revisions=[proof["source_refs"][0] for proof in result["applied"]],
+                relationship_versions=[],
+            )
+        )
+    await db.commit()
+    headers(response, next_revision)
     return result

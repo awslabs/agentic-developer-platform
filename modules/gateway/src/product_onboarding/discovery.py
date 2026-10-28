@@ -190,7 +190,7 @@ def next_cursor(receipt, next_page, binding):
 
 
 async def connector_enabled(db, tenant_id, *, lock=False):
-    if os.getenv("FEATURE_DEVLAKE_CONNECTORS_ENABLED") != "true":
+    if os.getenv("FEATURE_DEVLAKE_CONNECTORS_ENABLED", "").lower() != "true":
         return False
     admission = await db.get(ConnectorModuleAdmission, tenant_id, with_for_update=lock, populate_existing=lock)
     return admission is not None and admission.enabled

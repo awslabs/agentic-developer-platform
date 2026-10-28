@@ -25,6 +25,15 @@ def check_unique_items(values: list) -> list:
 CalendarDate = Annotated[str, Field(pattern=r"^\d{4}-\d{2}-\d{2}$"), AfterValidator(check_calendar_date)]
 
 
+def manually_confirmed_paths(provenance: list) -> set[str]:
+    return {
+        path
+        for proof in provenance
+        if proof.get("state") == "accepted" and (proof.get("method") == "manual" or proof.get("confirmed_by"))
+        for path in proof.get("paths", [])
+    }
+
+
 class ConfigurationObject(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 

@@ -63,6 +63,7 @@ class TestFeaturesDefaults:
             "FEATURE_AGENT_MODELS_ENABLED",
             "BG_PRODUCT_PROFILE_ENABLED",
             "BG_PRODUCT_ONBOARDING_ENABLED",
+            "FEATURE_DEVLAKE_CONNECTORS_ENABLED",
             "AGENT_CONTEXT_ENABLED",
         ]:
             monkeypatch.delenv(var, raising=False)
@@ -74,6 +75,7 @@ class TestFeaturesDefaults:
             "features": {
                 "product_profile": False,
                 "product_onboarding": False,
+                "devlake_connectors": False,
                 "chat": True,
                 "assistant_ui": False,
                 "crew_dashboard": False,
@@ -395,3 +397,14 @@ def test_crew_dashboard_origin_is_advertised_only_with_enabled_proxy(client, mon
     assert client.get("/features").json()["features"]["crew_dashboard_origin"] == "https://crew.example.test"
     monkeypatch.delenv("CREW_DASHBOARD_ORIGIN")
     assert "crew_dashboard_origin" not in client.get("/features").json()["features"]
+
+
+@pytest.mark.parametrize("setting,expected", [(None, False), ("false", False), ("yes", False), ("TRUE", True)])
+def test_optional_connector_flag_is_only_a_deployment_signal(client, monkeypatch, setting, expected):
+    if setting is None:
+        monkeypatch.delenv("FEATURE_DEVLAKE_CONNECTORS_ENABLED", raising=False)
+    else:
+        monkeypatch.setenv("FEATURE_DEVLAKE_CONNECTORS_ENABLED", setting)
+    flags = client.get("/features").json()["features"]
+    assert flags["devlake_connectors"] is expected
+    assert flags["connections"] is True

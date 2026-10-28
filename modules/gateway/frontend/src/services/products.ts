@@ -212,6 +212,8 @@ export interface OnboardingSession {
   steps: Record<'information' | 'basic' | 'advanced' | 'financials', { status: string; reason?: string }>;
   progress: { completed: number; applicable: number; percentage: number; maturity: string };
   proposals?: OnboardingProposal[];
+  discoveries?: { id: string; state: string; coverage: string; complete: boolean; resource_count: number;
+    cursor?: string; binding_ids?: string[]; adapter?: 'native' | 'devlake' }[];
 }
 
 export const startOnboarding = (productId: string, projectId: string, revision: number, receipt = productReceipt()) =>
@@ -223,6 +225,19 @@ export const startOnboarding = (productId: string, projectId: string, revision: 
 
 export const getOnboarding = (productId: string, projectId: string, sessionId: string) =>
   apiClient.get<OnboardingSession>(`/v1${productPath(productId, projectId)}/onboarding-sessions/${encodeURIComponent(sessionId)}`);
+
+export const retryOnboardingDiscovery = (productId: string, projectId: string, sessionId: string, revision: number,
+  bindingIds: string[], adapter: 'native' | 'devlake', cursor: string, receipt: string) =>
+  apiClient.request<{ id: string; state: string; coverage: string }>(
+    `/v1${productPath(productId, projectId)}/onboarding-sessions/${encodeURIComponent(sessionId)}/discoveries`, {
+      method: 'POST', headers: { 'Idempotency-Key': receipt, 'If-Profile-Revision': String(revision) },
+      body: { binding_ids: bindingIds, adapter, cursor },
+    });
+
+export const unlinkOnboardingSource = (productId: string, projectId: string, bindingId: string, revision: number, receipt: string) =>
+  apiClient.request<SourceBinding>(`/v1${productPath(productId, projectId)}/bindings/${encodeURIComponent(bindingId)}`, {
+    method: 'DELETE', headers: { 'Idempotency-Key': receipt, 'If-Profile-Revision': String(revision) },
+  });
 
 export interface RepositoryPlan {
   connection_ref: { kind: 'github_installation'; id: string };
