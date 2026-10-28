@@ -1,5 +1,6 @@
 """Upgrade existing execution storage and keep recovery metadata aligned."""
 
+import json
 from pathlib import Path
 
 import pytest
@@ -105,6 +106,16 @@ def test_execution_recovery_upgrade_and_downgrade():
                         1, 'binding-a', 'manual-a', 1, 1, '{}', '{}', 'admitted', 'not_started',
                         '2026-01-01 01:00:00')
             """))
+            connection.execute(text("""
+                INSERT INTO l5_service_runs
+                (tenant_id, run_id, product_id, project_id, service_id, configuration_id,
+                 configuration_revision, binding_id, trigger_id, binding_generation, revision,
+                 input, admission, state, provider_state, deadline_at)
+                VALUES ('tenant-a', 'finops-pending', 'product-a', 'project-a', 'finops', 'config-a',
+                        1, 'binding-a', 'manual-a', 1, 1, '{}',
+                        '{"native_turn_id":"turn-example"}', 'running', 'accepted',
+                        '2026-01-01 01:00:00')
+            """))
             l5_admission_recovery.upgrade()
             l5_worker_evidence.upgrade()
             l5_worker_runtime.upgrade()
@@ -150,8 +161,13 @@ def test_execution_recovery_upgrade_and_downgrade():
                 assert set(inspector.get_pk_constraint(table.name)["constrained_columns"]) == {
                     column.name for column in table.primary_key
                 }
-            row = connection.execute(text("SELECT run_id, no_effect_proof, retry_of FROM l5_service_runs")).one()
+            row = connection.execute(text("SELECT run_id, no_effect_proof, retry_of FROM l5_service_runs WHERE run_id='run-a'")).one()
             assert tuple(row) == ("run-a", None, None)
+            pending = connection.execute(text(
+                "SELECT service_id, state, provider_state, admission FROM l5_service_runs WHERE run_id='finops-pending'"
+            )).one()
+            assert pending[:3] == ("finops", "running", "accepted")
+            assert json.loads(pending[3])["native_turn_id"] == "turn-example"
             l5_source_retention.downgrade()
             l5_wa_profile_claims.downgrade()
             l5_finops_cost_collections.downgrade()
@@ -184,7 +200,8 @@ def test_execution_recovery_upgrade_and_downgrade():
             l5_worker_runtime.downgrade()
             l5_worker_evidence.downgrade()
             l5_admission_recovery.downgrade()
-            assert connection.scalar(text("SELECT run_id FROM l5_service_runs")) == "run-a"
+            assert set(connection.execute(text("SELECT run_id FROM l5_service_runs")).scalars()) == {
+                "run-a", "finops-pending"}
             assert "l5_service_admission_preparations" not in inspect(connection).get_table_names()
             l5_runs_and_work.downgrade()
             l5_configurations.downgrade()

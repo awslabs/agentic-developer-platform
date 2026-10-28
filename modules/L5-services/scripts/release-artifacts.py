@@ -46,13 +46,23 @@ def read_artifacts(wheel, archive, context, environment, *, read=aws):
     prefix = f"l5/security/{context['source_revision']}/{hashes['wheel']}"
     with zipfile.ZipFile(wheel) as packaged:
         required = {"l5_services/workers/execution.py", "l5_services/workers/recovery.py"}
+        if context["service"] == "finops":
+            required |= {"l5_services/adapters/finops/billing.py",
+                         "l5_services/finops_reconciliation.py",
+                         "l5_services/publication/contributions.py"}
         if not required <= set(packaged.namelist()):
             raise ValueError("Release wheel lacks shared worker entry points")
+        runtime_modules = {name: packaged.read(name) for name in required}
     with zipfile.ZipFile(archive) as workers:
         if (workers.read(f"release/{wheel.name}") != wheel.read_bytes()
                 or json.loads(workers.read("release/wheel.json")) != {
                     "wheel_filename": wheel.name, "wheel_sha256": hashes["wheel"]}):
             raise ValueError("Workers do not contain the selected shared wheel")
+        if context["service"] == "finops" and not required <= set(workers.namelist()):
+            raise ValueError("Release archive lacks FinOps worker modules")
+        if context["service"] == "finops" and any(
+                workers.read(name) != content for name, content in runtime_modules.items()):
+            raise ValueError("FinOps worker modules differ from the selected shared wheel")
     manifest_key = f"{prefix}/manifest.json"
     manifest_version = version(read("s3api", "head-object", "--bucket", bucket,
                                  "--key", manifest_key).get("VersionId"))

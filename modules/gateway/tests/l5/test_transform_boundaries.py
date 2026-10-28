@@ -619,7 +619,9 @@ async def test_foreign_revoked_and_source_denials_leave_retained_evidence_and_ef
 
 
 @pytest.mark.asyncio
-async def test_stale_etag_and_changed_replay_deny_without_new_work(boundary):
+@pytest.mark.parametrize("finops_admission_enabled", ["false", "true"])
+async def test_stale_etag_and_changed_replay_deny_without_new_work(boundary, monkeypatch, finops_admission_enabled):
+    monkeypatch.setenv("L5_FINOPS_ADMISSION_ENABLED", finops_admission_enabled)
     baseline = await effect_counts(boundary.db)
     recorded = await boundary.client.post(ROOT + "/runs", json=INPUT, headers={"Idempotency-Key": KEY})
     assert recorded.status_code == 202 and recorded.headers["etag"] == '"2"'

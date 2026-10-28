@@ -52,5 +52,5 @@ jobs:
             python -m pytest modules/L5-services/tests \
               --ignore=modules/L5-services/tests/live \
               --ignore=modules/L5-services/tests/e2e \
-              -m 'not live' -q
+              -m 'not live' -q -n 2 --dist loadfile --durations=20
           fi

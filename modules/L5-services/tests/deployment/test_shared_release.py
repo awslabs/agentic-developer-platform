@@ -49,8 +49,8 @@ def environment():
     }
 
 
-@pytest.mark.parametrize("service", ["security", "devops"])
-def test_release_identity_accepts_both_services_and_provider_retry(environment, service):
+@pytest.mark.parametrize("service", ["security", "devops", "finops"])
+def test_release_identity_accepts_shared_services_and_provider_retry(environment, service):
     environment["L5_SERVICE"] = service
     identity = context.release_identity(environment)
     assert identity["source_revision"] == SOURCE
@@ -156,9 +156,18 @@ def published(tmp_path, environment, fault):
     with zipfile.ZipFile(wheel, "w") as package:
         package.writestr("l5_services/workers/execution.py", "# shared execution\n")
         package.writestr("l5_services/workers/recovery.py", "# shared recovery\n")
+        for name in ("adapters/finops/billing.py", "finops_reconciliation.py",
+                     "publication/contributions.py"):
+            if fault != "missing-finops-wheel" or name != "finops_reconciliation.py":
+                package.writestr(f"l5_services/{name}", "# shared finops\n")
     archive = tmp_path / "workers.zip"
     with zipfile.ZipFile(archive, "w") as workers:
         workers.writestr(f"release/{wheel.name}", wheel.read_bytes())
+        with zipfile.ZipFile(wheel) as package:
+            for name in package.namelist():
+                if fault != "missing-finops-module" or name != "l5_services/finops_reconciliation.py":
+                    content = b"different" if fault == "changed-finops-module" and name == "l5_services/finops_reconciliation.py" else package.read(name)
+                    workers.writestr(name, content)
         workers.writestr("release/wheel.json", json.dumps({
             "wheel_filename": wheel.name, "wheel_sha256": artifacts.digest(wheel)}))
     manifest = {"source_sha": SOURCE, "wheel_sha256": artifacts.digest(wheel),
@@ -187,7 +196,7 @@ def published(tmp_path, environment, fault):
     return wheel, archive, read, calls
 
 
-@pytest.mark.parametrize("service", ["security", "devops"])
+@pytest.mark.parametrize("service", ["security", "devops", "finops"])
 def test_readback_returns_pinned_shared_coordinates_without_live_success(tmp_path, environment, service):
     environment["L5_SERVICE"] = service
     wheel, archive, read, calls = published(tmp_path, environment, "")
@@ -198,6 +207,18 @@ def test_readback_returns_pinned_shared_coordinates_without_live_success(tmp_pat
     assert result["phase"] == "artifacts" and result["service"] == service
     assert len(calls) == 4
     assert not {"checks", "cleanup", "qualification", "epic_criteria"} & result.keys()
+
+
+@pytest.mark.parametrize("fault,reason", [
+    ("missing-finops-wheel", "wheel lacks shared worker"),
+    ("missing-finops-module", "archive lacks FinOps"),
+    ("changed-finops-module", "differ from the selected shared wheel"),
+])
+def test_finops_readback_rejects_incompatible_installed_module(tmp_path, environment, fault, reason):
+    environment["L5_SERVICE"] = "finops"
+    wheel, archive, read, _ = published(tmp_path, environment, fault)
+    with pytest.raises(ValueError, match=reason):
+        artifacts.read_artifacts(wheel, archive, context.release_identity(environment), environment, read=read)
 
 
 @pytest.mark.parametrize("fault", ["wrong-source", "missing-version", "changed-bytes", "changed-version"])

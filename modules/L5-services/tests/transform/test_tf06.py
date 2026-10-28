@@ -360,7 +360,8 @@ async def test_entitled_later_reuse(work_db):
 
 
 @pytest.mark.asyncio
-async def test_transform_schedule_selection(tmp_path):
+@pytest.mark.parametrize("finops_gate", ["false", "true"])
+async def test_transform_schedule_selection(tmp_path, monkeypatch, finops_gate):
     from sqlalchemy import func, select
     from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
@@ -369,6 +370,7 @@ async def test_transform_schedule_selection(tmp_path):
     from l5_services.models.base import Base
     from test_tf03_attempts import SOURCE
 
+    monkeypatch.setenv("L5_FINOPS_ADMISSION_ENABLED", finops_gate)
     engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'schedule.db'}")
     sessions = async_sessionmaker(engine, expire_on_commit=False)
     goal = {"kind": "refactor", "summary": "Simplify the example widget"}

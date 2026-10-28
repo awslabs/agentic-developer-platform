@@ -278,6 +278,11 @@ def receipt_state(observed):
         "repair_sha256": observed["repair"].get("CodeSha256"),
         "mapping_state": observed["mapping"],
         "repair_state": observed["rule"],
+        "finops_admissions": {
+            name: observed[name].get("Environment", {}).get("Variables", {}).get(
+                "L5_FINOPS_ADMISSION_ENABLED"
+            ) == "true" for name in ("worker", "repair")
+        },
     }
 
 
@@ -316,6 +321,12 @@ def main(argv=None):
             rollout(worker, repair, uuid, args.bucket, key, version, digest)
         elif args.action == "resume":
             observed = state(args.environment, worker, repair, uuid)
+            gates = [observed[name].get("Environment", {}).get("Variables", {}).get(
+                "L5_FINOPS_ADMISSION_ENABLED"
+            ) for name in ("worker", "repair")]
+            if gates[0] != gates[1] or gates[0] not in {None, "true", "false"}:
+                pause(repair, uuid)
+                raise ValueError("Worker and repair FinOps admission controls differ")
             if any(
                 observed[name].get("CodeSha256") != digest
                 or observed[name].get("LastUpdateStatus") != "Successful"

@@ -29,6 +29,7 @@ from l5_services.devops.release_prerequisites import release_eligible, selected_
 from l5_services.devops.trigger_policy import require_new_work
 from l5_services.devops_configuration import integration_readiness
 from l5_services.dispatcher import dispatch_work
+from l5_services.events.schedules import finops_admissions_enabled
 from l5_services.events.sources import admit_source_receipt
 from l5_services.findings import ResultStore
 from l5_services.models.binding import Binding
@@ -965,6 +966,8 @@ class GatewayConfigurationBackend:
     async def submit(self, product_id, project_id, service_id, run_input, idempotency_key):
         if service_id == "finops" and getattr(self, "finops_authority", None) is None:
             raise HTTPException(409, detail={"code": "native_unqualified"})
+        if service_id == "finops" and not finops_admissions_enabled():
+            raise HTTPException(409, detail={"code": "finops_admissions_disabled"})
         if service_id in {"devops", "transform"} and self.actor.account_type == "human":
             receipt = await self.db.get(
                 RunReceipt,

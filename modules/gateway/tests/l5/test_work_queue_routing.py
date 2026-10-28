@@ -2,7 +2,7 @@
 
 import json
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from fastapi import FastAPI, Request
@@ -73,6 +73,37 @@ async def test_unqualified_finops_submission_never_selects_queue_or_admits(queue
     assert failure.value.status_code == 409
     assert failure.value.detail == {"code": "native_unqualified"}
     client_factory.assert_not_called()
+
+
+async def test_finops_rollback_disables_new_submissions_but_keeps_worker_transport(queues, monkeypatch):
+    from fastapi import HTTPException
+
+    monkeypatch.setenv("L5_WORK_QUEUE_URL", "https://sqs.example.test/shared-work")
+    app = FastAPI()
+    app.state.l5_finops_authority = object()
+    selected = l5_integration.backend(
+        "finops",
+        Request({"type": "http", "app": app}),
+        SimpleNamespace(bind=None),
+        SimpleNamespace(org_id="tenant-example", user_id="owner-example"),
+        None,
+    )
+    assert selected.publish is not None
+    assert selected.finops_authority is app.state.l5_finops_authority
+    for setting in (None, "false", "TRUE"):
+        if setting is None:
+            monkeypatch.delenv("L5_FINOPS_ADMISSION_ENABLED", raising=False)
+        else:
+            monkeypatch.setenv("L5_FINOPS_ADMISSION_ENABLED", setting)
+        with pytest.raises(HTTPException) as failure:
+            await selected.submit("product-example", "project-example", "finops", {}, "request-example-00001")
+        assert failure.value.detail == {"code": "finops_admissions_disabled"}
+    monkeypatch.setenv("L5_FINOPS_ADMISSION_ENABLED", "true")
+    selected.admission_authority = AsyncMock(return_value=({"service_id": "finops"}, object()))
+    dispatched = AsyncMock(return_value="run-example")
+    monkeypatch.setattr(l5_integration, "submit_and_dispatch", dispatched)
+    assert await selected.submit("product-example", "project-example", "finops", {}, "request-example-00001") == "run-example"
+    dispatched.assert_awaited_once()
 
 
 async def test_finops_host_receives_only_server_selected_authority_and_shared_queue(queues, monkeypatch):

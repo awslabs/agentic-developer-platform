@@ -2,6 +2,7 @@
 
 from copy import deepcopy
 from datetime import UTC, datetime, timedelta
+import os
 
 from fastapi import HTTPException
 from sqlalchemy import select
@@ -16,6 +17,10 @@ from l5_services.run_input import validate_run_input
 SCHEDULE_CAPABILITIES = {"security": {"threat_model", "code_review"},
                          "finops": {"cost_inquiry"},
                          "transform": {"refactor", "dependency_upgrade"}}
+
+
+def finops_admissions_enabled():
+    return os.environ.get("L5_FINOPS_ADMISSION_ENABLED") == "true"
 
 
 def previous_closed_month_query(template, tick):
@@ -70,7 +75,9 @@ async def receive_schedule_tick(session, *, tenant_id, product_id, project_id, t
     reason = None
     target = None
     run_input = None
-    if (version.state != "ready" or version.settings.get("enabled") is not True
+    if service_id == "finops" and not finops_admissions_enabled():
+        reason = "finops_admissions_disabled"
+    elif (version.state != "ready" or version.settings.get("enabled") is not True
             or trigger is None or trigger.get("enabled") is not True):
         reason = "trigger_disabled"
     elif trigger.get("kind") != "schedule":

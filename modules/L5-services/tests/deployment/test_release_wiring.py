@@ -59,6 +59,18 @@ def test_l5_runtime_changes_schedule_gateway_checks_and_backend_deploy(path):
     assert re.search(expression, path)
 
 
+def test_finops_release_is_selectable_but_gateway_admissions_default_off():
+    release = workflow("l5-services-release")
+    assert "finops" in release["on"]["workflow_dispatch"]["inputs"]["service"]["options"]
+    template = (ROOT / "modules/gateway/k8s/deployment.yaml").read_text()
+    assert 'value: "__L5_FINOPS_ADMISSION_ENABLED__"' in template
+    for path in ("platform/scripts/deploy-all.sh", ".github/workflows/gateway-deploy.yml"):
+        renderer = (ROOT / path).read_text()
+        assert 'l5-finops-admission-enabled" "false"' in renderer
+        assert '[[ "$L5_FINOPS_ADMISSION_ENABLED" == "true" ]] || L5_FINOPS_ADMISSION_ENABLED="false"' in renderer
+        assert 's|__L5_FINOPS_ADMISSION_ENABLED__|${L5_FINOPS_ADMISSION_ENABLED}|g' in renderer
+
+
 def test_dev_box_migration_checks_install_l5_alongside_gateway():
     steps = workflow("dev-box-ci")["jobs"]["module"]["steps"]
     lifecycle = next(
@@ -146,7 +158,7 @@ def test_worker_publication_is_explicit_protected_and_reviewed():
 def test_shared_publication_exposes_engine_inputs_without_claiming_qualification():
     release = workflow("l5-services-release")
     inputs = release["on"]["workflow_dispatch"]["inputs"]
-    assert inputs["service"]["options"] == ["security", "devops"]
+    assert inputs["service"]["options"] == ["security", "devops", "finops"]
     assert inputs["service"]["default"] == "security"
     assert {"adp_correlation", "adp_source_revision", "adp_definition_revision",
             "adp_contract_digest"} <= inputs.keys()

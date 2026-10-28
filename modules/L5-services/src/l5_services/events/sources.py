@@ -7,7 +7,7 @@ from fastapi import HTTPException
 from sqlalchemy import select
 
 from l5_services.admission import submit_and_dispatch
-from l5_services.events.schedules import previous_closed_month_query
+from l5_services.events.schedules import finops_admissions_enabled, previous_closed_month_query
 from l5_services.models.configuration import Configuration
 from l5_services.models.event import EventReceipt, semantic_key
 from l5_services.models.receipt import RunReceipt
@@ -136,6 +136,9 @@ async def admit_source_receipt(session, sessions, receipt, verify_target, publis
             receipt.run_id, receipt.state, receipt.reason = run.run_id, "admitted", None
             await session.commit()
         return run
+
+    if receipt.service_id == "finops" and not finops_admissions_enabled():
+        raise HTTPException(409, detail={"code": "finops_admissions_disabled"})
 
     if selected_authority is None:
         configuration = await session.get(Configuration, (receipt.tenant_id, receipt.configuration_id))

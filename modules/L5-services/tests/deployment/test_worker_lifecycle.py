@@ -41,6 +41,7 @@ class FakeAWS:
         self.bad_redrive = False
         self.extra_policy = False
         self.missing_queue = False
+        self.finops_gate = {"adp-dev-l5-worker": "false", "adp-dev-l5-repair": "false"}
 
     def __call__(self, *args):
         self.calls.append(args)
@@ -92,7 +93,8 @@ class FakeAWS:
                 "LastUpdateStatus": "Successful",
                 "State": "Active",
                 "Environment": {
-                    "Variables": {"L5_WORKER_FACTORY": "installed:factory"}
+                    "Variables": {"L5_WORKER_FACTORY": "installed:factory",
+                                  "L5_FINOPS_ADMISSION_ENABLED": self.finops_gate[name]}
                 },
             }
         if service == "lambda" and action == "update-function-code":
@@ -197,6 +199,21 @@ def test_status_records_owned_roles_boundary_queue_depth_and_retention(monkeypat
     assert receipt["scope"]["queues"]["dead_letter"]["retention_seconds"] == 1209600
     assert receipt["scope"]["queues"]["work"]["approximate_messages"]["ApproximateNumberOfMessages"] == "2"
     assert receipt["observed"]["mapping_state"] == "Enabled"
+    assert receipt["observed"]["finops_admissions"] == {"worker": False, "repair": False}
+
+
+def test_worker_resume_refuses_mismatched_finops_gate_without_dropping_artifacts(monkeypatch, tmp_path):
+    fake = FakeAWS()
+    assert invoke(fake, monkeypatch, tmp_path, "rollout")[0] == 0
+    fake.finops_gate["adp-dev-l5-worker"] = "true"
+    result, receipt = invoke(fake, monkeypatch, tmp_path, "resume")
+    assert result == 1 and receipt["failure"] == "ValueError"
+    assert receipt["observed"]["finops_admissions"] == {"worker": True, "repair": False}
+    assert fake.mapping == "Disabled" and fake.rule == "DISABLED"
+    assert not any(args[:2] == ("events", "enable-rule") for args in fake.calls)
+    fake.finops_gate["adp-dev-l5-repair"] = "true"
+    result, receipt = invoke(fake, monkeypatch, tmp_path, "resume")
+    assert result == 0 and receipt["observed"]["finops_admissions"] == {"worker": True, "repair": True}
 
 
 @pytest.mark.parametrize("fault", ["expand_policy", "missing_queue", "bad_redrive", "extra_policy"])

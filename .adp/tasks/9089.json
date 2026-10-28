@@ -1,0 +1,991 @@
+{
+  "version": 2,
+  "issue": 9089,
+  "updated_at": "2026-10-28T17:53:31.652Z",
+  "node_address": "l5-finops-9079/epic-9079/w03-release-qualification/fo07-build",
+  "flow_id": "6fe99172-b081-48ce-976b-583b72bcc9e4",
+  "plan": [
+    {
+      "id": "release",
+      "title": "Release compatible FinOps components without losing pending work",
+      "status": "blocked",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-t2",
+        "AC-01-t3",
+        "AC-01-t4",
+        "review-merge-resolution",
+        "review-required-lint",
+        "review-schedule-merge",
+        "review-ci-timeout",
+        "review-submit-merge"
+      ],
+      "completed": 10,
+      "total": 11
+    },
+    {
+      "id": "portability",
+      "title": "Prove native answers remain accurate and isolated across projects",
+      "status": "blocked",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-c-wire",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3",
+        "AC-02-t4"
+      ],
+      "completed": 4,
+      "total": 6
+    },
+    {
+      "id": "recovery",
+      "title": "Recover interrupted work without duplicating native turns or inventing results",
+      "status": "blocked",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-c-wire",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3",
+        "AC-03-t4"
+      ],
+      "completed": 4,
+      "total": 6
+    },
+    {
+      "id": "retention",
+      "title": "Reuse entitled results and retire only resources this release owns",
+      "status": "blocked",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-c-wire",
+        "AC-04-t1",
+        "AC-04-t2",
+        "AC-04-t3",
+        "AC-04-t4"
+      ],
+      "completed": 4,
+      "total": 6
+    },
+    {
+      "id": "scenarios",
+      "title": "Make each acceptance scenario reproducible and report its actual evidence",
+      "status": "blocked",
+      "taskIds": [
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "SCN-02-t2",
+        "SCN-03-c1",
+        "SCN-03-t1",
+        "SCN-03-t2",
+        "SCN-04-c1",
+        "SCN-04-t1",
+        "SCN-04-t2"
+      ],
+      "completed": 8,
+      "total": 11
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Assemble a compatible FinOps release manifest and safe admission/rollback controls",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation status retained.",
+      "planStep": {
+        "id": "release",
+        "title": "Release compatible FinOps components without losing pending work"
+      },
+      "commits": [
+        "5461d93"
+      ],
+      "started_at": "2026-10-28T15:06:35.072Z",
+      "finished_at": "2026-10-28T15:13:12.180Z",
+      "run_id": "orch:597b86ed-a43a-58e4-89e4-42d44b83abc5",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation status retained."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Connect the FinOps package, migrations, workers, and client release path",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation status retained.",
+      "planStep": {
+        "id": "release",
+        "title": "Release compatible FinOps components without losing pending work"
+      },
+      "commits": [
+        "f6641fd"
+      ],
+      "started_at": "2026-10-28T15:13:12.180Z",
+      "finished_at": "2026-10-28T15:19:12.446Z",
+      "run_id": "orch:597b86ed-a43a-58e4-89e4-42d44b83abc5",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation status retained."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run offline release integration and migration tests with fresh, existing, and pending-work fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Prior complete-suite and PostgreSQL migration evidence retained; not rerun in this bounded repair.",
+      "planStep": {
+        "id": "release",
+        "title": "Release compatible FinOps components without losing pending work"
+      },
+      "started_at": "2026-10-28T15:19:12.446Z",
+      "finished_at": "2026-10-28T15:19:12.446Z",
+      "run_id": "orch:597b86ed-a43a-58e4-89e4-42d44b83abc5",
+      "attempt": 1,
+      "checkpoint_note": "Prior complete-suite and PostgreSQL migration evidence retained; not rerun in this bounded repair."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Reject mixed versions and verify rollback retains receipts and result reads",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Prior verification status retained.",
+      "planStep": {
+        "id": "release",
+        "title": "Release compatible FinOps components without losing pending work"
+      },
+      "started_at": "2026-10-28T15:19:12.446Z",
+      "finished_at": "2026-10-28T15:19:12.446Z",
+      "run_id": "orch:597b86ed-a43a-58e4-89e4-42d44b83abc5",
+      "attempt": 1,
+      "checkpoint_note": "Prior verification status retained."
+    },
+    {
+      "id": "AC-01-t3",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Read back installed migration, worker, ingress, and rollback behavior on the selected live release",
+      "status": "blocked",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Unchanged: FO07 requires an authorized target and deployed compatible components.",
+      "planStep": {
+        "id": "release",
+        "title": "Release compatible FinOps components without losing pending work"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: FO07 requires an authorized target and deployed compatible components."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Prepare two-project native inquiry and independent billing comparison procedure",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation status retained.",
+      "planStep": {
+        "id": "portability",
+        "title": "Prove native answers remain accurate and isolated across projects"
+      },
+      "commits": [
+        "dadd029"
+      ],
+      "started_at": "2026-10-28T15:19:12.446Z",
+      "finished_at": "2026-10-28T15:23:38.729Z",
+      "run_id": "orch:597b86ed-a43a-58e4-89e4-42d44b83abc5",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation status retained."
+    },
+    {
+      "id": "AC-02-c-wire",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Exercise the installed scoped route and record unchanged release identities",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior local-wheel status retained; no deployed readback claimed.",
+      "planStep": {
+        "id": "portability",
+        "title": "Prove native answers remain accurate and isolated across projects"
+      },
+      "commits": [
+        "c5875a7"
+      ],
+      "started_at": "2026-10-28T15:23:38.729Z",
+      "finished_at": "2026-10-28T15:27:13.938Z",
+      "run_id": "orch:597b86ed-a43a-58e4-89e4-42d44b83abc5",
+      "attempt": 1,
+      "checkpoint_note": "Prior local-wheel status retained; no deployed readback claimed."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Check two isolated offline fixtures and independent signed-Decimal reconciliation assertions",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "Prior offline portability and installed-wheel evidence retained.",
+      "planStep": {
+        "id": "portability",
+        "title": "Prove native answers remain accurate and isolated across projects"
+      },
+      "started_at": "2026-10-28T15:27:13.938Z",
+      "finished_at": "2026-10-28T15:27:13.938Z",
+      "run_id": "orch:597b86ed-a43a-58e4-89e4-42d44b83abc5",
+      "attempt": 1,
+      "checkpoint_note": "Prior offline portability and installed-wheel evidence retained."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Verify foreign view, tenant, and project denial through the live route",
+      "status": "blocked",
+      "covers": [
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "Unchanged: FO07 requires controlled foreign-access fixtures and an authorized target.",
+      "planStep": {
+        "id": "portability",
+        "title": "Prove native answers remain accurate and isolated across projects"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: FO07 requires controlled foreign-access fixtures and an authorized target."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Reconcile two native provider answers against complete live billing pages without redeploy",
+      "status": "blocked",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "Unchanged: FO07 requires two authorized non-ADP billing scopes and independent live billing evidence.",
+      "planStep": {
+        "id": "portability",
+        "title": "Prove native answers remain accurate and isolated across projects"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: FO07 requires two authorized non-ADP billing scopes and independent live billing evidence."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Prepare bounded interruption and client-result acceptance procedures",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation status retained.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Recover interrupted work without duplicating native turns or inventing results"
+      },
+      "commits": [
+        "c2e3919"
+      ],
+      "started_at": "2026-10-28T15:27:13.938Z",
+      "finished_at": "2026-10-28T15:34:00.645Z",
+      "run_id": "orch:597b86ed-a43a-58e4-89e4-42d44b83abc5",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation status retained."
+    },
+    {
+      "id": "AC-03-c-wire",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Connect fault observations to queue, provider, billing, publication, and installed clients",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior offline installed-wheel status retained.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Recover interrupted work without duplicating native turns or inventing results"
+      },
+      "commits": [
+        "cb952b4"
+      ],
+      "started_at": "2026-10-28T15:34:00.645Z",
+      "finished_at": "2026-10-28T15:37:44.697Z",
+      "run_id": "orch:597b86ed-a43a-58e4-89e4-42d44b83abc5",
+      "attempt": 1,
+      "checkpoint_note": "Prior offline installed-wheel status retained."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run deterministic offline recovery and client tests with fixed clock and interrupted receipts",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [],
+      "note": "Prior fault-selector and installed-wheel evidence retained; offline only.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Recover interrupted work without duplicating native turns or inventing results"
+      },
+      "started_at": "2026-10-28T15:37:44.697Z",
+      "finished_at": "2026-10-28T15:37:44.697Z",
+      "run_id": "orch:597b86ed-a43a-58e4-89e4-42d44b83abc5",
+      "attempt": 1,
+      "checkpoint_note": "Prior fault-selector and installed-wheel evidence retained; offline only."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Check live lost acknowledgments and worker/session interruption for duplicate native turns",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [],
+      "note": "Unchanged: FO07 requires qualified provider readback and authorized interruption fixtures.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Recover interrupted work without duplicating native turns or inventing results"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: FO07 requires qualified provider readback and authorized interruption fixtures."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Check live missing, zero, credit, and partial billing cases for false attribution",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [],
+      "note": "Unchanged: FO07 requires provider and independent complete billing readbacks.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Recover interrupted work without duplicating native turns or inventing results"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: FO07 requires provider and independent complete billing readbacks."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Prepare publication, entitled reuse, owned cleanup, and cost-disposition procedure",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation status retained.",
+      "planStep": {
+        "id": "retention",
+        "title": "Reuse entitled results and retire only resources this release owns"
+      },
+      "commits": [
+        "28be181"
+      ],
+      "started_at": "2026-10-28T15:37:44.697Z",
+      "finished_at": "2026-10-28T15:41:03.824Z",
+      "run_id": "orch:597b86ed-a43a-58e4-89e4-42d44b83abc5",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation status retained."
+    },
+    {
+      "id": "AC-04-c-wire",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Connect consumer acknowledgment and cleanup readbacks to the installed release",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior offline installed-wheel status retained.",
+      "planStep": {
+        "id": "retention",
+        "title": "Reuse entitled results and retire only resources this release owns"
+      },
+      "commits": [
+        "d1f0adc"
+      ],
+      "started_at": "2026-10-28T15:41:03.824Z",
+      "finished_at": "2026-10-28T15:43:55.476Z",
+      "run_id": "orch:597b86ed-a43a-58e4-89e4-42d44b83abc5",
+      "attempt": 1,
+      "checkpoint_note": "Prior offline installed-wheel status retained."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run offline publication, revocation, retained-result, and ownership regression checks",
+      "status": "done",
+      "covers": [
+        "AC-04-c1",
+        "AC-04-c-wire"
+      ],
+      "files": [],
+      "note": "Prior offline evidence retained. The separately configured PostgreSQL cross-tenant claim test remains skipped.",
+      "planStep": {
+        "id": "retention",
+        "title": "Reuse entitled results and retire only resources this release owns"
+      },
+      "started_at": "2026-10-28T15:43:55.476Z",
+      "finished_at": "2026-10-28T15:43:55.476Z",
+      "run_id": "orch:597b86ed-a43a-58e4-89e4-42d44b83abc5",
+      "attempt": 1,
+      "checkpoint_note": "Prior offline evidence retained. The separately configured PostgreSQL cross-tenant claim test remains skipped."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Verify denied reuse after live revocation and adopted resource retention",
+      "status": "blocked",
+      "covers": [
+        "AC-04-c-wire"
+      ],
+      "files": [],
+      "note": "Unchanged: FO07 requires authorized consumer and owned/adopted fixture readbacks.",
+      "planStep": {
+        "id": "retention",
+        "title": "Reuse entitled results and retire only resources this release owns"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: FO07 requires authorized consumer and owned/adopted fixture readbacks."
+    },
+    {
+      "id": "AC-04-t3",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Verify live consumer receipts, owned absence, retained results, and measured or unknown costs",
+      "status": "blocked",
+      "covers": [
+        "AC-04-c1",
+        "AC-04-c-wire"
+      ],
+      "files": [],
+      "note": "Unchanged: FO07 requires a selected live release, private cost ledger and owned-cleanup authority.",
+      "planStep": {
+        "id": "retention",
+        "title": "Reuse entitled results and retire only resources this release owns"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: FO07 requires a selected live release, private cost ledger and owned-cleanup authority."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Define the repeatable release acceptance selector and evidence record",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/tests/finops/test_fo07.py"
+      ],
+      "note": "Prior selector implementation and bounded-parallelism repair retained.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Make each acceptance scenario reproducible and report its actual evidence"
+      },
+      "commits": [
+        "18e2ece"
+      ],
+      "started_at": "2026-10-28T15:43:55.476Z",
+      "finished_at": "2026-10-28T15:48:56.520Z",
+      "run_id": "orch:597b86ed-a43a-58e4-89e4-42d44b83abc5",
+      "attempt": 1,
+      "checkpoint_note": "Prior selector implementation and bounded-parallelism repair retained."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run automatic release integration against offline installed-path fixtures",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/finops/test_fo07.py"
+      ],
+      "note": "Prior passing selector and full-suite evidence retained; not rerun for this submit-path conflict.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Make each acceptance scenario reproducible and report its actual evidence"
+      },
+      "started_at": "2026-10-28T15:48:56.520Z",
+      "finished_at": "2026-10-28T15:48:56.520Z",
+      "run_id": "orch:597b86ed-a43a-58e4-89e4-42d44b83abc5",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing selector and full-suite evidence retained; not rerun for this submit-path conflict."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Define reproducible private two-project native inquiry and denial steps",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation status retained.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Make each acceptance scenario reproducible and report its actual evidence"
+      },
+      "commits": [
+        "f98ab80"
+      ],
+      "started_at": "2026-10-28T15:48:56.520Z",
+      "finished_at": "2026-10-28T15:52:29.407Z",
+      "run_id": "orch:597b86ed-a43a-58e4-89e4-42d44b83abc5",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation status retained."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Validate scenario inputs, independent comparison predicates, and private evidence fields offline",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [],
+      "note": "Prior offline verification status retained.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Make each acceptance scenario reproducible and report its actual evidence"
+      },
+      "started_at": "2026-10-28T15:52:29.407Z",
+      "finished_at": "2026-10-28T15:52:29.407Z",
+      "run_id": "orch:597b86ed-a43a-58e4-89e4-42d44b83abc5",
+      "attempt": 1,
+      "checkpoint_note": "Prior offline verification status retained."
+    },
+    {
+      "id": "SCN-02-t2",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Execute manual two-project native and denial scenario on the deployed release",
+      "status": "blocked",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: FO07 requires selected access and two private non-ADP fixtures.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Make each acceptance scenario reproducible and report its actual evidence"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: FO07 requires selected access and two private non-ADP fixtures."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Define repeatable interruption and exact-result scenario steps",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation and bounded selector parallelism retained.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Make each acceptance scenario reproducible and report its actual evidence"
+      },
+      "commits": [
+        "e969b70"
+      ],
+      "started_at": "2026-10-28T15:52:29.407Z",
+      "finished_at": "2026-10-28T15:56:48.144Z",
+      "run_id": "orch:597b86ed-a43a-58e4-89e4-42d44b83abc5",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation and bounded selector parallelism retained."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Validate fault matrix, fixed-clock controls, and explicit unknown-result assertions offline",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [],
+      "note": "Prior offline fault-selector evidence retained.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Make each acceptance scenario reproducible and report its actual evidence"
+      },
+      "started_at": "2026-10-28T15:56:48.144Z",
+      "finished_at": "2026-10-28T15:56:48.144Z",
+      "run_id": "orch:597b86ed-a43a-58e4-89e4-42d44b83abc5",
+      "attempt": 1,
+      "checkpoint_note": "Prior offline fault-selector evidence retained."
+    },
+    {
+      "id": "SCN-03-t2",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Execute manual worker, acknowledgment, billing, publication, and client faults live",
+      "status": "blocked",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: FO07 requires authorized fault injection and real provider, queue and client observations.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Make each acceptance scenario reproducible and report its actual evidence"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: FO07 requires authorized fault injection and real provider, queue and client observations."
+    },
+    {
+      "id": "SCN-04-c1",
+      "kind": "code",
+      "criterion": "SCN-04",
+      "title": "Define repeatable consumer, revocation, cleanup, and EC-to-proof reporting steps",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/l5-services/finops/runbook.md",
+        "modules/L5-services/tests/finops/test_fo07.py"
+      ],
+      "note": "Prior implementation and bounded selector parallelism retained.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Make each acceptance scenario reproducible and report its actual evidence"
+      },
+      "commits": [
+        "0cd65bf"
+      ],
+      "started_at": "2026-10-28T15:56:48.144Z",
+      "finished_at": "2026-10-28T16:01:12.530Z",
+      "run_id": "orch:597b86ed-a43a-58e4-89e4-42d44b83abc5",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation and bounded selector parallelism retained."
+    },
+    {
+      "id": "SCN-04-t1",
+      "kind": "test",
+      "criterion": "SCN-04",
+      "title": "Validate offline receipt, ownership, retention, and cost-disposition assertions",
+      "status": "done",
+      "covers": [
+        "SCN-04-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/finops/test_fo07.py"
+      ],
+      "note": "Prior offline cleanup-selector evidence retained. Actual operation charges remain live evidence.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Make each acceptance scenario reproducible and report its actual evidence"
+      },
+      "started_at": "2026-10-28T16:01:12.530Z",
+      "finished_at": "2026-10-28T16:01:12.530Z",
+      "run_id": "orch:597b86ed-a43a-58e4-89e4-42d44b83abc5",
+      "attempt": 1,
+      "checkpoint_note": "Prior offline cleanup-selector evidence retained. Actual operation charges remain live evidence."
+    },
+    {
+      "id": "SCN-04-t2",
+      "kind": "test",
+      "criterion": "SCN-04",
+      "title": "Execute manual entitled reuse, denied reuse, owned cleanup, and adopted retention live",
+      "status": "blocked",
+      "covers": [
+        "SCN-04-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: FO07 requires an authorized target and private evidence/cost ledger.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Make each acceptance scenario reproducible and report its actual evidence"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: FO07 requires an authorized target and private evidence/cost ledger."
+    },
+    {
+      "id": "AC-01-t4",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run shared-artifact and manual-admission regression tests with offline release fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [],
+      "note": "Prior shared-artifact evidence retained. Manual-admission routing regressions passed again in this repair.",
+      "planStep": {
+        "id": "release",
+        "title": "Release compatible FinOps components without losing pending work"
+      },
+      "started_at": "2026-10-28T15:13:12.180Z",
+      "finished_at": "2026-10-28T15:13:12.180Z",
+      "run_id": "orch:597b86ed-a43a-58e4-89e4-42d44b83abc5",
+      "attempt": 1,
+      "checkpoint_note": "Prior shared-artifact evidence retained. Manual-admission routing regressions passed again in this repair."
+    },
+    {
+      "id": "AC-02-t4",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Check independent two-project billing predicates with fixed offline fixtures",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Prior offline verification status retained.",
+      "planStep": {
+        "id": "portability",
+        "title": "Prove native answers remain accurate and isolated across projects"
+      },
+      "started_at": "2026-10-28T15:23:38.729Z",
+      "finished_at": "2026-10-28T15:23:38.729Z",
+      "run_id": "orch:597b86ed-a43a-58e4-89e4-42d44b83abc5",
+      "attempt": 1,
+      "checkpoint_note": "Prior offline verification status retained."
+    },
+    {
+      "id": "AC-03-t4",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Check offline interrupted-result truthfulness with fixed billing and native fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/finops/test_fo07_recovery.py"
+      ],
+      "note": "Prior offline verification retained. Installed-origin checks run within the wheel selector, not the outer source-tree suite.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Recover interrupted work without duplicating native turns or inventing results"
+      },
+      "started_at": "2026-10-28T15:34:00.645Z",
+      "finished_at": "2026-10-28T15:34:00.645Z",
+      "run_id": "orch:597b86ed-a43a-58e4-89e4-42d44b83abc5",
+      "attempt": 1,
+      "checkpoint_note": "Prior offline verification retained. Installed-origin checks run within the wheel selector, not the outer source-tree suite."
+    },
+    {
+      "id": "AC-04-t4",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Check offline retained-result and cost-state predicates alongside owned/adopted retirement",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/finops/test_fo07_retention.py"
+      ],
+      "note": "Prior offline verification retained. Installed-origin checks run within the wheel selector, not the outer source-tree suite.",
+      "planStep": {
+        "id": "retention",
+        "title": "Reuse entitled results and retire only resources this release owns"
+      },
+      "started_at": "2026-10-28T15:41:03.824Z",
+      "finished_at": "2026-10-28T15:41:03.824Z",
+      "run_id": "orch:597b86ed-a43a-58e4-89e4-42d44b83abc5",
+      "attempt": 1,
+      "checkpoint_note": "Prior offline verification retained. Installed-origin checks run within the wheel selector, not the outer source-tree suite."
+    },
+    {
+      "id": "review-merge-resolution",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Resolve the migration test conflict while preserving FinOps and current base behavior",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/L5-services/tests/test_execution_migrations.py"
+      ],
+      "note": "Previous repair and verification retained; unchanged in this batch.",
+      "planStep": {
+        "id": "release",
+        "title": "Release compatible FinOps components without losing pending work"
+      },
+      "started_at": "2026-10-28T16:25:39.270Z",
+      "finished_at": "2026-10-28T16:25:39.270Z",
+      "run_id": "0ab8e9fc-972a-5546-a4a3-78ec12b7dd91",
+      "attempt": 1,
+      "checkpoint_note": "Previous repair and verification retained; unchanged in this batch."
+    },
+    {
+      "id": "review-required-lint",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Repair the required gateway lint failure without changing FinOps behavior",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/src/l5_integration.py",
+        "modules/gateway/tests/l5/test_work_queue_routing.py"
+      ],
+      "note": "Previous repair retained. Full gateway Ruff lint and formatting checks passed again after the current conflict resolution.",
+      "planStep": {
+        "id": "release",
+        "title": "Release compatible FinOps components without losing pending work"
+      },
+      "started_at": "2026-10-28T16:31:30.504Z",
+      "finished_at": "2026-10-28T16:31:30.504Z",
+      "run_id": "0ab8e9fc-972a-5546-a4a3-78ec12b7dd91",
+      "attempt": 1,
+      "checkpoint_note": "Previous repair retained. Full gateway Ruff lint and formatting checks passed again after the current conflict resolution."
+    },
+    {
+      "id": "review-schedule-merge",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Resolve the schedule merge conflict while preserving service-specific admission controls",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/L5-services/src/l5_services/events/schedules.py",
+        "modules/L5-services/tests/transform/test_tf06.py"
+      ],
+      "note": "Previous repair and verification retained; unchanged in this batch.",
+      "planStep": {
+        "id": "release",
+        "title": "Release compatible FinOps components without losing pending work"
+      },
+      "started_at": "2026-10-28T16:37:08.727Z",
+      "finished_at": "2026-10-28T16:37:08.727Z",
+      "run_id": "0ab8e9fc-972a-5546-a4a3-78ec12b7dd91",
+      "attempt": 1,
+      "checkpoint_note": "Previous repair and verification retained; unchanged in this batch."
+    },
+    {
+      "id": "review-ci-timeout",
+      "kind": "infra",
+      "criterion": "AC-01",
+      "title": "Run the complete offline checks within existing time limits",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        ".github/workflows/l5-services-ci.yml",
+        "modules/L5-services/pyproject.toml",
+        "modules/L5-services/tests/finops/test_fo07.py"
+      ],
+      "note": "Previous bounded-parallelism repair and local full-suite evidence retained; unchanged in this batch. Remote CI remains controller-owned.",
+      "planStep": {
+        "id": "release",
+        "title": "Release compatible FinOps components without losing pending work"
+      },
+      "started_at": "2026-10-28T17:32:41.354Z",
+      "finished_at": "2026-10-28T17:32:41.354Z",
+      "run_id": "0ab8e9fc-972a-5546-a4a3-78ec12b7dd91",
+      "attempt": 1,
+      "checkpoint_note": "Previous bounded-parallelism repair and local full-suite evidence retained; unchanged in this batch. Remote CI remains controller-owned."
+    },
+    {
+      "id": "review-submit-merge",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Resolve the submission merge conflict while preserving FinOps rollback and Transform replay authorization",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/src/l5_integration.py",
+        "modules/gateway/tests/l5/test_transform_boundaries.py"
+      ],
+      "note": "Mechanical working-tree repair completed. Combined both protections and parameterized Transform replay for FinOps admissions false/true. Forty-six focused tests passed across test_work_queue_routing.py, test_transform_route_wiring.py, test_transform_boundaries.py, test_devops_release_readiness.py, test_devops_incident_ingress.py and test_tf05.py. Gateway Ruff lint/format and staged/working-tree di",
+      "planStep": {
+        "id": "release",
+        "title": "Release compatible FinOps components without losing pending work"
+      },
+      "started_at": "2026-10-28T17:53:31.652Z",
+      "finished_at": "2026-10-28T17:53:31.652Z",
+      "run_id": "0ab8e9fc-972a-5546-a4a3-78ec12b7dd91",
+      "attempt": 1,
+      "checkpoint_note": "Mechanical working-tree repair completed. Combined both protections and parameterized Transform replay for FinOps admissions false/true. Forty-six focused tests passed across test_work_queue_routing.py, test_transform_route_wiring.py, test_transform_boundaries.py, test_devops_release_readiness.py, test_devops_incident_ingress.py and test_tf05.py. Gateway Ruff lint/format and staged/working-tree di"
+    }
+  ]
+}

@@ -104,7 +104,8 @@ def test_cost_citations_preserve_original_evidence(case):
         create_finops_publications(run, result, detail, now=datetime(2026, 2, 3, tzinfo=UTC))
 
 
-async def test_monthly_tick_freezes_closed_interval_and_identity(tmp_path):
+async def test_monthly_tick_freezes_closed_interval_and_identity(tmp_path, monkeypatch):
+    monkeypatch.setenv("L5_FINOPS_ADMISSION_ENABLED", "true")
     engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'ticks.db'}")
     sessions = async_sessionmaker(engine, expire_on_commit=False)
     tick = datetime(2026, 3, 1, tzinfo=UTC)
@@ -182,7 +183,8 @@ async def test_monthly_tick_freezes_closed_interval_and_identity(tmp_path):
         await engine.dispose()
 
 
-async def test_periodic_reports(tmp_path):
+async def test_periodic_reports(tmp_path, monkeypatch):
+    monkeypatch.setenv("L5_FINOPS_ADMISSION_ENABLED", "true")
     engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'admission.db'}")
     sessions = async_sessionmaker(engine, expire_on_commit=False)
     tick = datetime(2026, 3, 1, tzinfo=UTC)
@@ -365,7 +367,8 @@ async def test_periodic_reports(tmp_path):
         await engine.dispose()
 
 
-async def test_periodic_snapshot_repair(tmp_path):
+async def test_periodic_snapshot_repair(tmp_path, monkeypatch):
+    monkeypatch.setenv("L5_FINOPS_ADMISSION_ENABLED", "true")
     engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'monthly-repair.db'}")
     sessions = async_sessionmaker(engine, expire_on_commit=False)
     tick = datetime(2026, 3, 1, tzinfo=UTC)
@@ -448,6 +451,25 @@ async def test_periodic_snapshot_repair(tmp_path):
                                                 now=delayed)).event_id == first.event_id
         service = SimpleNamespace(sessions=sessions, verify_event_target=verify_target, publish=publish,
                                   budget_guard=budget_guard)
+        monkeypatch.setenv("L5_FINOPS_ADMISSION_ENABLED", "false")
+        assert await repair_pending_events(service, now=delayed) == 0
+        async with sessions() as session:
+            receipt_key = (scope["tenant_id"], scope["product_id"], scope["project_id"],
+                           "finops", trigger["trigger_id"], first.event_id)
+            stored = await session.get(EventReceipt, receipt_key)
+            assert (stored.state, stored.run_input, stored.recovery_attempts) == ("pending", snapshot, 0)
+            with pytest.raises(HTTPException) as disabled_admission:
+                await admit_source_receipt(session, sessions, stored, verify_target, publish,
+                                           now=delayed, budget_guard=budget_guard)
+            assert disabled_admission.value.detail == {"code": "finops_admissions_disabled"}
+            assert await session.scalar(select(func.count()).select_from(Run)) == 0
+            blocked_tick = datetime(2026, 4, 1, tzinfo=UTC)
+            blocked = await receive_schedule_tick(session, **options, scheduled_at=blocked_tick,
+                                                  now=blocked_tick)
+            assert (blocked.state, blocked.reason, blocked.run_input) == (
+                "rejected", "finops_admissions_disabled", None)
+        assert not published and not budget_calls
+        monkeypatch.setenv("L5_FINOPS_ADMISSION_ENABLED", "true")
         assert await repair_pending_events(service, now=delayed) == 1
         async with sessions() as session:
             receipt_key = (scope["tenant_id"], scope["product_id"], scope["project_id"],
@@ -458,6 +480,10 @@ async def test_periodic_snapshot_repair(tmp_path):
             assert run.input == snapshot and run.admission["event_id"] == first.event_id
             assert await admit_source_receipt(session, sessions, stored, verify_target, publish,
                                               now=delayed, budget_guard=budget_guard) == run
+            monkeypatch.setenv("L5_FINOPS_ADMISSION_ENABLED", "false")
+            assert await admit_source_receipt(session, sessions, stored, verify_target, publish,
+                                              now=delayed, budget_guard=budget_guard) == run
+            monkeypatch.setenv("L5_FINOPS_ADMISSION_ENABLED", "true")
             assert len(published) == 1 and len(budget_calls) == 1
             assert await session.scalar(select(func.count()).select_from(Run)) == 1
             assert await session.scalar(select(func.count()).select_from(Work)) == 1

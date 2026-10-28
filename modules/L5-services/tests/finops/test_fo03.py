@@ -405,6 +405,7 @@ async def test_session_recovery(tmp_path, monkeypatch, caplog, observe_case):
 
 
 async def _submit_recovery_scenario(tmp_path, monkeypatch, caplog, lose_turn_id, observe_case, *, via_host=False):
+    monkeypatch.setenv("L5_FINOPS_ADMISSION_ENABLED", "true")
     monkeypatch.setenv("AWS_CONFIG_FILE", "/dev/null")
     monkeypatch.setenv("AWS_SHARED_CREDENTIALS_FILE", "/dev/null")
     monkeypatch.setenv("AWS_EC2_METADATA_DISABLED", "true")
