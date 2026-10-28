@@ -231,7 +231,10 @@ on:
       - main
 
 concurrency:
-  group: ${{ github.workflow }}-gateway-ci-${{ github.event.pull_request.number || github.sha }}
+  # Each main push replaces validation of its predecessor. Grouping pushes by
+  # SHA kept every merged commit's full suite alive and starved PR checks.
+  # PRs retain their own group; explicit validation retains its reviewed SHA.
+  group: ${{ github.workflow }}-gateway-ci-${{ github.event.pull_request.number || (github.event_name == 'push' && github.ref) || github.sha }}
   cancel-in-progress: true
 
 jobs:
