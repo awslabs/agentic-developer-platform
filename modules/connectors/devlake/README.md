@@ -7,6 +7,11 @@ or Insights; its health response reports **packaged**, not provider readiness.
 The worker's `--verify-package` inventories linked code; an authorized collection
 job and runtime are delivered separately by S03.
 
+The source lock fetches official Docker Library base images through Google's
+`mirror.gcr.io` cache to avoid Docker Hub's shared unauthenticated pull limit.
+Both images retain their reviewed SHA-256 digests; a missing or different
+manifest fails the build instead of falling back to an unpinned tag.
+
 From a clean committed ADP checkout with Go 1.26.0, access to public Go
 modules and the pinned OCI runtime base, build the API as a local OCI layout
 without a Docker daemon:
