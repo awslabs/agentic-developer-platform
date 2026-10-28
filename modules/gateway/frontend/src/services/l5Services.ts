@@ -43,6 +43,118 @@ export interface SecurityConfiguration {
 
 export interface Versioned<T> { value: T; etag: string }
 
+export type DevOpsCapability = 'investigation' | 'release_readiness' | 'release_verification' | 'prevention';
+export interface DevOpsOptions {
+  connections: RecordReference[];
+  sources: RecordReference[];
+  regions: string[];
+  capabilities: DevOpsCapability[];
+  unavailable_reasons: string[];
+}
+export interface DevOpsSettings {
+  profile_ref: RecordReference;
+  source_refs: RecordReference[];
+  region?: string;
+  capabilities: DevOpsCapability[];
+  enabled: false;
+  visibility: 'only_me' | 'product_team';
+  exclusions: string[];
+  overrides: { field: string; reason: string; value: string | RecordReference | RecordReference[] }[];
+  triggers: [];
+  service_id: 'devops';
+  devops: {
+    hosting_connection_ref: RecordReference;
+    region: string;
+    space_mode: 'create' | 'adopt';
+    existing_space_id?: string;
+    accounts: unknown[];
+    integrations: unknown[];
+    access_policy_ref: RecordReference;
+    authentication_mode: 'scoped_iam_federation';
+    permitted_native_actions: string[];
+    knowledge_policy: { source_refs: RecordReference[]; visibility: 'only_me' | 'product_team'; publish_results: boolean; refresh: 'manual' | 'on_change' };
+    trigger_policies: unknown[];
+    prevention_enabled: boolean;
+    retention_days: number;
+    browser_launch_policy: 'disabled' | 'scoped_session';
+    [key: string]: unknown;
+  };
+}
+export type DevOpsConfiguration = Omit<SecurityConfiguration, 'settings'> & { settings: DevOpsSettings };
+export const devOpsPath = (productId: string, projectId: string) =>
+  `/v1/products/${encodeURIComponent(productId)}/projects/${encodeURIComponent(projectId)}/services/devops`;
+export const getDevOpsOptions = (productId: string, projectId: string) =>
+  apiClient.get<DevOpsOptions>(`${devOpsPath(productId, projectId)}/configuration/options`);
+export const getDevOpsConfiguration = (productId: string, projectId: string) =>
+  apiClient.requestWithEtag<DevOpsConfiguration>(`${devOpsPath(productId, projectId)}/configuration`);
+export const saveDevOpsConfiguration = (
+  productId: string, projectId: string, choices: Partial<DevOpsSettings>, etag?: string, receipt = productReceipt(),
+) => apiClient.requestWithEtag<DevOpsConfiguration>(`${devOpsPath(productId, projectId)}/configuration`, {
+  method: 'PUT', headers: { 'Idempotency-Key': receipt, ...(etag ? { 'If-Match': etag } : { 'If-None-Match': '*' }) }, body: choices,
+});
+
+export type DevOpsBinding = Omit<SecurityBinding, 'readiness'> & {
+  assets?: { kind: string; status: string; reason?: string }[];
+  readiness: { capability: string; state: string; reason_codes: string[]; configuration_revision?: number; binding_generation?: number; valid_until?: string }[];
+};
+export type DevOpsRun = Omit<SecurityRun, 'input'> & { origin?: 'adp_submitted' | 'native' };
+export type DevOpsResult = Omit<SecurityResult, 'provider_outcome'> & { origin?: 'adp_submitted' | 'native'; service_id?: string; native_event_ref?: RecordReference; provider_outcome?: 'completed' | 'failed' | 'stopped' | 'outcome_unknown' };
+export interface DevOpsEvent { event_id: string; scope: SecurityScope; binding_id: string; origin: 'native_event'; state: string; received_at: string; result_ref?: RecordReference }
+export interface DevOpsPrevention { binding_id: string; configuration_revision: number; status: 'ready' | 'blocked'; reason: string | null; desired: { enabled: boolean }; observed: unknown }
+
+const devOpsBindingPath = (productId: string, projectId: string, bindingId: string) =>
+  `${devOpsPath(productId, projectId)}/bindings/${encodeURIComponent(bindingId)}`;
+const devOpsResultPath = (productId: string, projectId: string, resultId: string) =>
+  `${devOpsPath(productId, projectId)}/results/${encodeURIComponent(resultId)}`;
+export const listDevOpsBindings = (productId: string, projectId: string) =>
+  apiClient.get<{ items: DevOpsBinding[] }>(`${devOpsPath(productId, projectId)}/bindings`);
+export const getDevOpsBinding = (productId: string, projectId: string, bindingId: string) =>
+  apiClient.requestWithEtag<DevOpsBinding>(devOpsBindingPath(productId, projectId, bindingId));
+export const startDevOpsBindingOperation = (
+  productId: string, projectId: string, request: BindingRequest, etag?: string, receipt = productReceipt(),
+) => apiClient.requestWithEtag<SecurityBindingOperation>(`${devOpsPath(productId, projectId)}/binding-operations`, {
+  method: 'POST', headers: { 'Idempotency-Key': receipt, ...(etag ? { 'If-Match': etag } : {}) }, body: request,
+});
+export const getDevOpsBindingOperation = (productId: string, projectId: string, operationId: string) =>
+  apiClient.get<SecurityBindingOperation>(`${devOpsPath(productId, projectId)}/binding-operations/${encodeURIComponent(operationId)}`);
+export const listDevOpsEvents = (productId: string, projectId: string, bindingId: string) =>
+  apiClient.get<{ items: DevOpsEvent[] }>(`${devOpsBindingPath(productId, projectId, bindingId)}/events`);
+export const getDevOpsPrevention = (productId: string, projectId: string, bindingId: string) =>
+  apiClient.get<DevOpsPrevention>(`${devOpsBindingPath(productId, projectId, bindingId)}/prevention`);
+export const configureDevOpsPrevention = (
+  productId: string, projectId: string, bindingId: string, configurationRevision: number,
+  action: 'enable' | 'pause' | 'resume', etag: string, receipt = productReceipt(),
+) => apiClient.request<DevOpsPrevention>(`${devOpsBindingPath(productId, projectId, bindingId)}/prevention`, {
+  method: 'POST', headers: { 'Idempotency-Key': receipt, 'If-Match': etag }, body: { configuration_revision: configurationRevision, action },
+});
+export const launchDevOpsBrowser = (productId: string, projectId: string, bindingId: string, configurationRevision: number) =>
+  apiClient.request<{ binding_id: string; launch_url: string; expires_at: string }>(`${devOpsBindingPath(productId, projectId, bindingId)}/browser-launch`, {
+    method: 'POST', body: { configuration_revision: configurationRevision },
+  });
+export interface DevOpsRunInput {
+  service_id: 'devops'; configuration_revision: number; binding_id: string;
+  capability: 'investigation' | 'release_readiness' | 'release_verification';
+  devops_input: { kind: string; [key: string]: unknown };
+}
+export const listDevOpsRuns = (productId: string, projectId: string) =>
+  apiClient.get<{ items: DevOpsRun[] }>(`${devOpsPath(productId, projectId)}/runs`);
+export const getDevOpsRun = (productId: string, projectId: string, runId: string) =>
+  apiClient.requestWithEtag<DevOpsRun>(`${devOpsPath(productId, projectId)}/runs/${encodeURIComponent(runId)}`);
+export const submitDevOpsRun = (productId: string, projectId: string, input: DevOpsRunInput, receipt = productReceipt()) =>
+  apiClient.requestWithEtag<DevOpsRun>(`${devOpsPath(productId, projectId)}/runs`, {
+    method: 'POST', headers: { 'Idempotency-Key': receipt }, body: input,
+  });
+export const listDevOpsResults = (productId: string, projectId: string) =>
+  apiClient.get<{ items: DevOpsResult[] }>(`${devOpsPath(productId, projectId)}/results`);
+export const listDevOpsFindings = (productId: string, projectId: string, resultId: string) =>
+  apiClient.get<{ items: SecurityFinding[] }>(`${devOpsResultPath(productId, projectId, resultId)}/findings`);
+export const getDevOpsPublication = (productId: string, projectId: string, publicationId: string) =>
+  apiClient.get<SecurityPublication>(`${devOpsPath(productId, projectId)}/publications/${encodeURIComponent(publicationId)}`);
+export const retryDevOpsPublication = (productId: string, projectId: string, publicationId: string, reason: string, receipt = productReceipt()) =>
+  apiClient.request<SecurityPublication>(`${devOpsPath(productId, projectId)}/publications/${encodeURIComponent(publicationId)}/retry`, {
+    method: 'POST', headers: { 'Idempotency-Key': receipt }, body: { reason },
+  });
+
 export const securityPath = (productId: string, projectId: string) =>
   `/v1/products/${encodeURIComponent(productId)}/projects/${encodeURIComponent(projectId)}/services/security`;
 

@@ -1,0 +1,527 @@
+{
+  "version": 2,
+  "issue": 8880,
+  "updated_at": "2026-10-28T05:33:44.307Z",
+  "node_address": "l5-devops-8865/epic-8865/w03-operations-clients/da15-build",
+  "flow_id": "06fb767a-31dc-4546-abf0-e5b632930fe7",
+  "plan": [
+    {
+      "id": "configure",
+      "title": "Configure DevOps separately for every Product and project",
+      "status": "blocked",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-t2",
+        "AC-01-t3"
+      ],
+      "completed": 4,
+      "total": 5
+    },
+    {
+      "id": "operate",
+      "title": "Manage native DevOps work from the Product session",
+      "status": "blocked",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-c-wire",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3"
+      ],
+      "completed": 4,
+      "total": 5
+    },
+    {
+      "id": "recover",
+      "title": "Make failures visible without losing edits or exposing sessions",
+      "status": "blocked",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3"
+      ],
+      "completed": 3,
+      "total": 4
+    },
+    {
+      "id": "browser",
+      "title": "Prove the full DevOps journey in deterministic browser scenarios",
+      "status": "done",
+      "taskIds": [
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "SCN-03-c1",
+        "SCN-03-t1"
+      ],
+      "completed": 6,
+      "total": 6
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Show scoped DevOps configuration, inherited inputs, overrides and capability readiness",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/pages/products/services/DevOpsServiceTab.tsx"
+      ],
+      "note": "Prior completion preserved. The prepared merge retains the story-side file unchanged.",
+      "planStep": {
+        "id": "configure",
+        "title": "Configure DevOps separately for every Product and project"
+      },
+      "commits": [
+        "475aa40"
+      ],
+      "started_at": "2026-10-28T04:23:54.137Z",
+      "finished_at": "2026-10-28T04:33:34.583Z",
+      "run_id": "orch:ddaa7bfe-02d7-51a4-aecb-7e0ca7ceb542",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved. The prepared merge retains the story-side file unchanged."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Connect configuration and options to the shared scoped L5 API",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/services/l5Services.ts"
+      ],
+      "note": "Prior completion preserved; scoped configuration transport tests passed in this run.",
+      "planStep": {
+        "id": "configure",
+        "title": "Configure DevOps separately for every Product and project"
+      },
+      "started_at": "2026-10-28T04:33:34.583Z",
+      "finished_at": "2026-10-28T04:33:34.583Z",
+      "run_id": "orch:ddaa7bfe-02d7-51a4-aecb-7e0ca7ceb542",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; scoped configuration transport tests passed in this run."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run component tests with two project fixtures and delayed responses",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/pages/products/services/DevOpsServiceTab.test.tsx"
+      ],
+      "note": "Revalidated within the 65 passing focused frontend tests.",
+      "planStep": {
+        "id": "configure",
+        "title": "Configure DevOps separately for every Product and project"
+      },
+      "started_at": "2026-10-28T04:33:34.583Z",
+      "finished_at": "2026-10-28T04:33:34.583Z",
+      "run_id": "orch:ddaa7bfe-02d7-51a4-aecb-7e0ca7ceb542",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated within the 65 passing focused frontend tests."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run component tests with incomplete configuration and scope-switch failures",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/pages/products/services/DevOpsServiceTab.test.tsx"
+      ],
+      "note": "Revalidated within the 65 passing focused frontend tests.",
+      "planStep": {
+        "id": "configure",
+        "title": "Configure DevOps separately for every Product and project"
+      },
+      "started_at": "2026-10-28T04:33:34.583Z",
+      "finished_at": "2026-10-28T04:33:34.583Z",
+      "run_id": "orch:ddaa7bfe-02d7-51a4-aecb-7e0ca7ceb542",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated within the 65 passing focused frontend tests."
+    },
+    {
+      "id": "AC-01-t3",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Verify scoped configuration on two deployed non-ADP projects",
+      "status": "blocked",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Unchanged: DA19 owns mapped live proof after release. Not performed in this repair batch.",
+      "planStep": {
+        "id": "configure",
+        "title": "Configure DevOps separately for every Product and project"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: DA19 owns mapped live proof after release. Not performed in this repair batch."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Expose binding, native launch, run, prevention, results and publication actions",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/pages/products/services/DevOpsOperations.tsx"
+      ],
+      "note": "Prior completion preserved. The prepared merge retains the story-side file unchanged.",
+      "planStep": {
+        "id": "operate",
+        "title": "Manage native DevOps work from the Product session"
+      },
+      "commits": [
+        "f58e8ce"
+      ],
+      "started_at": "2026-10-28T04:33:34.583Z",
+      "finished_at": "2026-10-28T04:41:07.915Z",
+      "run_id": "orch:ddaa7bfe-02d7-51a4-aecb-7e0ca7ceb542",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved. The prepared merge retains the story-side file unchanged."
+    },
+    {
+      "id": "AC-02-c-wire",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Wire the DevOps tab and canonical operations into the existing Product Services route",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/services/l5Services.ts"
+      ],
+      "note": "Prior completion preserved; operation transport tests and frontend production build passed.",
+      "planStep": {
+        "id": "operate",
+        "title": "Manage native DevOps work from the Product session"
+      },
+      "started_at": "2026-10-28T04:41:07.915Z",
+      "finished_at": "2026-10-28T04:41:07.915Z",
+      "run_id": "orch:ddaa7bfe-02d7-51a4-aecb-7e0ca7ceb542",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; operation transport tests and frontend production build passed."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run component tests for canonical launch, binding and run request paths",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/pages/products/services/DevOpsOperations.test.tsx"
+      ],
+      "note": "Revalidated within the 65 passing focused frontend tests.",
+      "planStep": {
+        "id": "operate",
+        "title": "Manage native DevOps work from the Product session"
+      },
+      "started_at": "2026-10-28T04:41:07.915Z",
+      "finished_at": "2026-10-28T04:41:07.915Z",
+      "run_id": "orch:ddaa7bfe-02d7-51a4-aecb-7e0ca7ceb542",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated within the 65 passing focused frontend tests."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run component tests for pending and degraded operations and results",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/pages/products/services/DevOpsOperations.test.tsx"
+      ],
+      "note": "Revalidated within the 65 passing focused frontend tests.",
+      "planStep": {
+        "id": "operate",
+        "title": "Manage native DevOps work from the Product session"
+      },
+      "started_at": "2026-10-28T04:41:07.915Z",
+      "finished_at": "2026-10-28T04:41:07.915Z",
+      "run_id": "orch:ddaa7bfe-02d7-51a4-aecb-7e0ca7ceb542",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated within the 65 passing focused frontend tests."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Verify a native launch and run against deployed scoped bindings",
+      "status": "blocked",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "Unchanged: DA19 owns live session, action and readback evidence after release. Not performed in this repair batch.",
+      "planStep": {
+        "id": "operate",
+        "title": "Manage native DevOps work from the Product session"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: DA19 owns live session, action and readback evidence after release. Not performed in this repair batch."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Preserve drafts and show safe recovery for denial, stale revisions and API failures",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/pages/products/services/DevOpsServiceTab.tsx"
+      ],
+      "note": "Prior completion preserved. The prepared merge retains the story-side file unchanged.",
+      "planStep": {
+        "id": "recover",
+        "title": "Make failures visible without losing edits or exposing sessions"
+      },
+      "commits": [
+        "23b2ad2"
+      ],
+      "started_at": "2026-10-28T04:41:07.915Z",
+      "finished_at": "2026-10-28T04:44:47.736Z",
+      "run_id": "orch:ddaa7bfe-02d7-51a4-aecb-7e0ca7ceb542",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved. The prepared merge retains the story-side file unchanged."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run component tests for visible recovery with denied and stale fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/pages/products/services/DevOpsServiceTab.test.tsx"
+      ],
+      "note": "Revalidated within the 65 passing focused frontend tests.",
+      "planStep": {
+        "id": "recover",
+        "title": "Make failures visible without losing edits or exposing sessions"
+      },
+      "started_at": "2026-10-28T04:44:47.736Z",
+      "finished_at": "2026-10-28T04:44:47.736Z",
+      "run_id": "orch:ddaa7bfe-02d7-51a4-aecb-7e0ca7ceb542",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated within the 65 passing focused frontend tests."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run component tests for failed requests with preserved edits and no rendered launch URL",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/pages/products/services/DevOpsServiceTab.test.tsx"
+      ],
+      "note": "Revalidated within the 65 passing focused frontend tests, including launch-ticket redaction checks.",
+      "planStep": {
+        "id": "recover",
+        "title": "Make failures visible without losing edits or exposing sessions"
+      },
+      "started_at": "2026-10-28T04:44:47.736Z",
+      "finished_at": "2026-10-28T04:44:47.736Z",
+      "run_id": "orch:ddaa7bfe-02d7-51a4-aecb-7e0ca7ceb542",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated within the 65 passing focused frontend tests, including launch-ticket redaction checks."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Verify live access denial and stale recovery without exposed session data",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: DA19 owns live denial and recovery evidence after release. Not performed in this repair batch.",
+      "planStep": {
+        "id": "recover",
+        "title": "Make failures visible without losing edits or exposing sessions"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: DA19 owns live denial and recovery evidence after release. Not performed in this repair batch."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Provide isolated browser fixtures for two-project configuration",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/tests/e2e/l5-devops.spec.ts"
+      ],
+      "note": "Prior completion preserved; browser fixtures remain unchanged by the prepared merge.",
+      "planStep": {
+        "id": "browser",
+        "title": "Prove the full DevOps journey in deterministic browser scenarios"
+      },
+      "commits": [
+        "0736e18"
+      ],
+      "started_at": "2026-10-28T04:44:47.736Z",
+      "finished_at": "2026-10-28T04:53:53.470Z",
+      "run_id": "orch:ddaa7bfe-02d7-51a4-aecb-7e0ca7ceb542",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; browser fixtures remain unchanged by the prepared merge."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run browser test_ui_configuration with delayed scoped responses",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "modules/gateway/frontend/tests/e2e/l5-devops.spec.ts"
+      ],
+      "note": "Prior reported completion preserved. This run could not revalidate the scenario because Chromium lacks libglib-2.0.so.0.",
+      "planStep": {
+        "id": "browser",
+        "title": "Prove the full DevOps journey in deterministic browser scenarios"
+      },
+      "started_at": "2026-10-28T04:53:53.470Z",
+      "finished_at": "2026-10-28T04:53:53.470Z",
+      "run_id": "orch:ddaa7bfe-02d7-51a4-aecb-7e0ca7ceb542",
+      "attempt": 1,
+      "checkpoint_note": "Prior reported completion preserved. This run could not revalidate the scenario because Chromium lacks libglib-2.0.so.0."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Provide isolated browser fixtures for operations and native handoff",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/tests/e2e/l5-devops.spec.ts"
+      ],
+      "note": "Prior completion preserved; browser fixtures remain unchanged by the prepared merge.",
+      "planStep": {
+        "id": "browser",
+        "title": "Prove the full DevOps journey in deterministic browser scenarios"
+      },
+      "commits": [
+        "0238cf1"
+      ],
+      "started_at": "2026-10-28T04:53:53.470Z",
+      "finished_at": "2026-10-28T04:58:53.606Z",
+      "run_id": "orch:ddaa7bfe-02d7-51a4-aecb-7e0ca7ceb542",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; browser fixtures remain unchanged by the prepared merge."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run browser test_ui_operation against intercepted canonical operations",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "modules/gateway/frontend/tests/e2e/l5-devops.spec.ts"
+      ],
+      "note": "Prior reported completion preserved. This run could not revalidate the scenario because Chromium lacks libglib-2.0.so.0.",
+      "planStep": {
+        "id": "browser",
+        "title": "Prove the full DevOps journey in deterministic browser scenarios"
+      },
+      "started_at": "2026-10-28T04:58:53.606Z",
+      "finished_at": "2026-10-28T04:58:53.606Z",
+      "run_id": "orch:ddaa7bfe-02d7-51a4-aecb-7e0ca7ceb542",
+      "attempt": 1,
+      "checkpoint_note": "Prior reported completion preserved. This run could not revalidate the scenario because Chromium lacks libglib-2.0.so.0."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Provide isolated browser fixtures for denied, stale and failed states",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/tests/e2e/l5-devops.spec.ts"
+      ],
+      "note": "Prior completion preserved; browser fixtures remain unchanged by the prepared merge.",
+      "planStep": {
+        "id": "browser",
+        "title": "Prove the full DevOps journey in deterministic browser scenarios"
+      },
+      "commits": [
+        "e043101"
+      ],
+      "started_at": "2026-10-28T04:58:53.606Z",
+      "finished_at": "2026-10-28T05:09:08.261Z",
+      "run_id": "orch:ddaa7bfe-02d7-51a4-aecb-7e0ca7ceb542",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; browser fixtures remain unchanged by the prepared merge."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run browser test_ui_failure_states with injected faults",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "modules/gateway/frontend/tests/e2e/l5-devops.spec.ts"
+      ],
+      "note": "Prior reported completion preserved. This run could not revalidate the scenario because Chromium lacks libglib-2.0.so.0.",
+      "planStep": {
+        "id": "browser",
+        "title": "Prove the full DevOps journey in deterministic browser scenarios"
+      },
+      "started_at": "2026-10-28T05:09:08.261Z",
+      "finished_at": "2026-10-28T05:09:08.261Z",
+      "run_id": "orch:ddaa7bfe-02d7-51a4-aecb-7e0ca7ceb542",
+      "attempt": 1,
+      "checkpoint_note": "Prior reported completion preserved. This run could not revalidate the scenario because Chromium lacks libglib-2.0.so.0."
+    }
+  ]
+}

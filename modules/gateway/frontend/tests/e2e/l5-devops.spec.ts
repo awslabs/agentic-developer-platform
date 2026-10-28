@@ -1,0 +1,349 @@
+import { expect, test, type Page, type Route } from '@playwright/test';
+
+const tenantId = 'tenant-fixture';
+const productId = 'product-example';
+const projects = ['project-river', 'project-lake'] as const;
+const apiScope = (projectId: string) => `/api/v1/products/${productId}/projects/${projectId}`;
+const devopsPath = (projectId: string) => `${apiScope(projectId)}/services/devops`;
+const reference = (projectId: string, recordType: string, recordId: string) => ({
+  tenant_id: tenantId, project_id: projectId, source_connection_id: 'connection-example', record_type: recordType,
+  record_id: recordId, record_revision: '5',
+});
+const scope = (projectId: string) => ({ tenant_id: tenantId, product_id: productId, project_id: projectId,
+  relationship_revision: '5', owner_id: 'actor-example', visibility: 'only_me' });
+const settings = (projectId: string) => ({
+  service_id: 'devops', profile_ref: reference(projectId, 'product', productId),
+  capabilities: ['investigation'], enabled: false, visibility: 'only_me', exclusions: [],
+  source_refs: [reference(projectId, 'environment', `environment-${projectId}`)],
+  region: projectId === projects[0] ? 'us-east-1' : 'us-west-2',
+  overrides: [{ field: 'region', value: projectId === projects[0] ? 'us-east-1' : 'us-west-2', reason: `Use ${projectId} workload` }], triggers: [],
+  devops: { hosting_connection_ref: reference(projectId, 'connection', 'connection-example'),
+    access_policy_ref: reference(projectId, 'policy', `policy-${projectId}`),
+    region: projectId === projects[0] ? 'us-east-1' : 'us-west-2', space_mode: 'create', accounts: [], integrations: [],
+    authentication_mode: 'scoped_iam_federation', permitted_native_actions: [],
+    knowledge_policy: { source_refs: [], visibility: 'only_me', publish_results: false, refresh: 'manual' },
+    trigger_policies: [], prevention_enabled: false, retention_days: 30, browser_launch_policy: 'disabled' },
+});
+type Configuration = ReturnType<typeof initialConfiguration>;
+function initialConfiguration(projectId: string) {
+  return { scope: scope(projectId), configuration_id: `config-${projectId}`, revision: 3,
+    state: 'needs_input', handoff_state: 'pending', hash: `${projectId}-3`, inherited_fields: ['purpose', 'source_refs'],
+    gaps: ['investigation.needs_space'], settings: settings(projectId) };
+}
+
+async function installFixture(page: Page) {
+  const saved = new Map<string, Configuration>(projects.map(projectId => [projectId, initialConfiguration(projectId)]));
+  const attempts: { projectId: string; etag: string | undefined; body: Record<string, unknown> }[] = [];
+  const requests: { projectId: string; method: string; path: string }[] = [];
+  let delayedProject: string | null = null;
+  let release: (() => void) | null = null;
+
+  await page.addInitScript((scopeTenant) => {
+    const now = Math.floor(Date.now() / 1000);
+    const token = `${btoa(JSON.stringify({ alg: 'RS256', typ: 'JWT' }))}.${btoa(JSON.stringify({
+      sub: 'actor-example', email: 'owner@example.test', name: 'Example owner', auth_time: now,
+      'custom:role': 'member', 'custom:org_id': scopeTenant, exp: now + 3600,
+    }))}.${btoa('fixture-signature')}`;
+    sessionStorage.setItem('cognito_access_token', token);
+    sessionStorage.setItem('cognito_id_token', token);
+    sessionStorage.setItem('cognito_token_expiry', String((now + 3600) * 1000));
+  }, tenantId);
+
+  await page.route('**/api/**', async (route: Route) => {
+    const path = new URL(route.request().url()).pathname;
+    const method = route.request().method();
+    const projectId = projects.find(id => path.startsWith(apiScope(id))) ?? '';
+    requests.push({ projectId, path, method });
+    const respond = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
+      route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body), headers });
+    if (path === '/api/features') return respond({ features: { product_profile: true } });
+    if (path === '/api/access/status') return respond({ status: 'registered' });
+    if (path === '/api/auth/workspaces') return respond({ items: [{ org_id: tenantId, name: 'Example organization' }] });
+    if (path === '/api/v1/products') return respond({ items: [{ id: productId, name: 'Example delivery', revision: 5,
+      base_project_id: projects[0], project_ids: [...projects], projects: projects.map(id => ({ id, name: id })) }], next_cursor: null });
+    if (path === apiScope(projectId)) return respond({ tenant_id: tenantId, product_id: productId, project_id: projectId, revision: 5,
+      product: { name: 'Example delivery', purpose: `Operate ${projectId}`, intended_users: ['Maintainers'], owner_ref: { kind: 'user', id: 'actor-example' } },
+      project: { id: projectId, name: projectId, owner_user_id: 'actor-example' },
+      configuration: { selected_capabilities: [{ capability: 'devops', ownership_mode: 'owned' }], advanced: { environments: [reference(projectId, 'environment', `environment-${projectId}`)] } } });
+    if (path === `${apiScope(projectId)}/people`) return respond({ product_id: productId, revision: 5,
+      owner: { id: 'actor-example', name: 'Example owner', github_username: null }, team: null, members: [], next_offset: null, is_owner: true,
+      permissions: { manage_team: false, manage_people: false, enroll_github: false } });
+    if (path === `${devopsPath(projectId)}/configuration/options`) {
+      if (delayedProject === projectId) {
+        delayedProject = null;
+        await new Promise<void>(resolve => { release = resolve; });
+      }
+      return respond({ connections: [reference(projectId, 'connection', 'connection-example')],
+        sources: [reference(projectId, 'environment', `environment-${projectId}`)], regions: [],
+        capabilities: ['investigation', 'release_readiness', 'release_verification', 'prevention'],
+        unavailable_reasons: ['region_options_unavailable'] }).catch(() => {});
+    }
+    if (path === `${devopsPath(projectId)}/configuration` && method === 'GET') {
+      const current = saved.get(projectId)!;
+      return respond(current, 200, { ETag: `"${current.hash}"` });
+    }
+    if (path === `${devopsPath(projectId)}/configuration` && method === 'PUT') {
+      const body = route.request().postDataJSON() as Record<string, unknown>;
+      const etag = route.request().headers()['if-match'];
+      attempts.push({ projectId, etag, body });
+      const current = saved.get(projectId)!;
+      if (etag !== `"${current.hash}"` || !route.request().headers()['idempotency-key'])
+        return respond({ detail: { code: 'stale_revision' } }, 412);
+      const next = { ...current, revision: current.revision + 1, hash: `${projectId}-${current.revision + 1}`,
+        settings: { ...current.settings, ...body, devops: { ...current.settings.devops, ...(body.devops as object) } } };
+      saved.set(projectId, next as Configuration);
+      return respond(next, 200, { ETag: `"${next.hash}"` });
+    }
+    if ([`${devopsPath(projectId)}/bindings`, `${devopsPath(projectId)}/runs`, `${devopsPath(projectId)}/results`].includes(path) && method === 'GET') return respond({ items: [] });
+    return respond({ detail: { code: 'not_found' } }, 404);
+  });
+
+  return { saved, requests, attempts, delayOptions: (projectId: string) => { delayedProject = projectId; },
+    releaseOptions: () => { release?.(); release = null; } };
+}
+
+test('test_ui_configuration: two project drafts and late responses stay isolated', async ({ page }) => {
+  await page.clock.install({ time: new Date('2026-10-27T12:00:00Z') });
+  const fixture = await installFixture(page);
+  await page.goto(`/products/${productId}/projects/${projects[0]}/services/devops`);
+  const configuration = page.getByRole('region', { name: 'DevOps configuration' });
+  await expect(configuration.getByText(/Use project-river workload/)).toBeVisible();
+  await expect(configuration.getByText(/investigation.needs_space/)).toBeVisible();
+  await configuration.getByLabel('AWS Region').fill('us-east-2');
+  await configuration.getByLabel('Reason for explicit Region or environment override').fill('Use River production region');
+  await configuration.getByRole('button', { name: 'Save DevOps configuration' }).click();
+  await expect(configuration.getByText(/No provider setup or paid work was started/)).toBeVisible();
+  expect(fixture.attempts).toHaveLength(1);
+  expect(fixture.attempts[0]).toMatchObject({ projectId: projects[0], etag: '"project-river-3"',
+    body: { enabled: false, region: 'us-east-2', devops: { region: 'us-east-2' } } });
+  const readback = await page.evaluate(async path => {
+    const response = await fetch(path); return { etag: response.headers.get('ETag'), value: await response.json() };
+  }, `${devopsPath(projects[0])}/configuration`);
+  expect(readback).toMatchObject({ etag: '"project-river-4"', value: { revision: 4, settings: { devops: { region: 'us-east-2' } } } });
+  fixture.delayOptions(projects[0]);
+  const requested = page.waitForRequest(request => request.url().endsWith(`${devopsPath(projects[0])}/configuration/options`));
+  await configuration.getByRole('button', { name: 'Refresh DevOps configuration' }).click();
+  await requested;
+  await page.getByRole('combobox', { name: 'Delivery scope', exact: true }).selectOption(projects[1]);
+  await page.getByRole('button', { name: 'DevOps', exact: true }).click();
+  await expect(configuration.getByText(/Use project-lake workload/)).toBeVisible();
+  fixture.releaseOptions();
+  await expect(configuration.getByText(/Product product-example · Project project-lake/)).toBeVisible();
+  await expect(configuration.getByLabel('AWS Region')).toHaveValue('us-west-2');
+  expect(fixture.saved.get(projects[0])?.settings.devops.region).toBe('us-east-2');
+  expect(fixture.saved.get(projects[1])?.settings.devops.region).toBe('us-west-2');
+  expect(fixture.requests.filter(request => request.method !== 'GET' && /binding-operations|\/runs/.test(request.path))).toHaveLength(0);
+});
+
+async function installOperationFixture(page: Page) {
+  const fixture = await installFixture(page);
+  const projectId = projects[0];
+  const prefix = devopsPath(projectId);
+  const bindingId = 'binding-example';
+  const current = fixture.saved.get(projectId)!;
+  fixture.saved.set(projectId, { ...current, state: 'ready', gaps: [], settings: {
+    ...current.settings, devops: { ...current.settings.devops, browser_launch_policy: 'scoped_session' },
+  } });
+  const binding = { scope: scope(projectId), binding_id: bindingId, configuration_id: current.configuration_id,
+    revision: 2, generation: 2, state: 'ready', ownership: 'adp_created', connection_ref: reference(projectId, 'connection', 'connection-example'),
+    gaps: [], readiness: ['investigation', 'native_ui', 'prevention'].map(capability => ({
+      capability, state: 'ready', reason_codes: [], configuration_revision: 3, binding_generation: 2, valid_until: '2100-01-01T00:00:00Z',
+    })) };
+  const event = { event_id: 'event-example', scope: scope(projectId), binding_id: bindingId, origin: 'native_event',
+    native_event_ref: reference(projectId, 'native_event', 'event-example'), received_at: '2026-10-27T11:00:00Z',
+    state: 'reconciled', result_ref: reference(projectId, 'result', 'result-native') };
+  const result = { scope: scope(projectId), result_id: 'result-native', run_id: 'run-native', revision: 1,
+    observed_at: '2026-10-27T11:00:00Z', coverage: 'partial', coverage_mode: 'native_observation',
+    native_job_ref: reference(projectId, 'native_job', 'job-native'), origin: 'native', provider_outcome: 'outcome_unknown',
+    publication_id: 'publication-example' };
+  const run = { scope: scope(projectId), run_id: 'run-manual', revision: 1, state: 'admitted',
+    provider_state: 'pending', deadline_at: '2026-10-27T13:00:00Z', origin: 'adp_submitted' };
+  let submitted = false;
+  let prevention = { binding_id: bindingId, configuration_revision: 3, desired: { enabled: true }, observed: null,
+    status: 'blocked', reason: 'prevention_readback_missing' };
+  const mutations: { path: string; headers: Record<string, string>; body: Record<string, unknown> }[] = [];
+
+  await page.route(`**${prefix}/**`, async (route: Route) => {
+    const path = new URL(route.request().url()).pathname;
+    const method = route.request().method();
+    const respond = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
+      route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body), headers });
+    if (method === 'GET' && path === `${prefix}/bindings`) return respond({ items: [binding] });
+    if (method === 'GET' && path === `${prefix}/bindings/${bindingId}`) return respond(binding, 200, { ETag: '"binding-two"' });
+    if (method === 'GET' && path === `${prefix}/bindings/${bindingId}/prevention`) return respond(prevention);
+    if (method === 'GET' && path === `${prefix}/bindings/${bindingId}/events`) return respond({ items: [event] });
+    if (method === 'GET' && path === `${prefix}/runs`) return respond({ items: submitted ? [run] : [] });
+    if (method === 'GET' && path === `${prefix}/runs/run-manual`) return respond(run, 200, { ETag: '"run-one"' });
+    if (method === 'GET' && path === `${prefix}/results`) return respond({ items: [result] });
+    if (method === 'GET' && path === `${prefix}/results/result-native/findings`) return respond({ items: [{
+      finding_id: 'finding-example', claim: 'Investigate the error trend', validation: 'candidate', source_refs: [],
+    }] });
+    if (method === 'GET' && path === `${prefix}/publications/publication-example`) return respond({
+      publication_id: 'publication-example', result_id: 'result-native', state: 'retry_wait', invalidation_watermark: 0,
+    });
+    if (method === 'GET' && path === `${prefix}/binding-operations/operation-example`) return respond({
+      operation_id: 'operation-example', state: 'waiting', revision: 1, action: 'check', gaps: ['provider_readback_pending'],
+    });
+    if (method === 'POST') {
+      const headers = route.request().headers();
+      const body = route.request().postDataJSON() as Record<string, unknown>;
+      mutations.push({ path, headers, body });
+      if (!headers.authorization?.startsWith('Bearer ')) return respond({ detail: { code: 'session_required' } }, 401);
+      if (path === `${prefix}/binding-operations`) return respond({ operation_id: 'operation-example', state: 'accepted', revision: 1, action: 'check', gaps: [] }, 202, { ETag: '"operation-one"' });
+      if (path === `${prefix}/runs`) {
+        if (body.service_id !== 'devops' || body.configuration_revision !== 3 || body.binding_id !== bindingId) return respond({ detail: { code: 'invalid_input' } }, 422);
+        submitted = true;
+        return respond(run, 202, { ETag: '"run-one"' });
+      }
+      if (path === `${prefix}/bindings/${bindingId}/prevention`) {
+        prevention = { ...prevention, desired: { enabled: false }, reason: 'prevention_change_pending' };
+        return respond(prevention, 202);
+      }
+      if (path === `${prefix}/bindings/${bindingId}/browser-launch`) return respond({ binding_id: bindingId,
+        launch_url: 'https://signin.aws.amazon.com/federation?Action=login&SigninToken=fixture-ticket',
+        expires_at: '2026-10-27T12:15:00Z' });
+    }
+    return route.fallback();
+  });
+  return { ...fixture, prefix, bindingId, mutations, run, result, event, currentPrevention: () => prevention };
+}
+
+test('test_ui_operation: scoped binding, run, prevention, native work and browser handoff', async ({ page }) => {
+  await page.clock.install({ time: new Date('2026-10-27T12:00:00Z') });
+  const fixture = await installOperationFixture(page);
+  await page.goto(`/products/${productId}/projects/${projects[0]}/services/devops`);
+  const operations = page.getByRole('region', { name: 'DevOps operations' });
+  await expect(operations.getByRole('button', { name: 'Open native DevOps UI' })).toHaveCount(0);
+  await operations.getByRole('combobox', { name: 'Existing DevOps bindings' }).selectOption(fixture.bindingId);
+  await expect(operations.getByText(/event-example: reconciled/)).toBeVisible();
+  await expect(operations.getByText(/Prevention: blocked; desired: enabled; observed: not observed/)).toBeVisible();
+  await expect(operations.getByRole('button', { name: 'Open native DevOps UI' })).toBeEnabled();
+  await operations.getByRole('button', { name: 'Check binding' }).click();
+  await expect(operations.getByRole('status').filter({ hasText: /^Binding operation operation-example: accepted/ })).toBeVisible();
+  await operations.getByRole('button', { name: 'Check operation' }).click();
+  await expect(operations.getByText(/Binding operation operation-example: waiting/)).toBeVisible();
+  await operations.getByLabel('Typed run input (JSON)').fill(JSON.stringify({ kind: 'investigation', question: 'Investigate selected resource',
+    resource_refs: [reference(projects[0], 'resource', 'workload-example')], telemetry_refs: [] }));
+  await operations.getByRole('button', { name: 'Submit DevOps run' }).click();
+  await expect(operations.getByRole('status').filter({ hasText: /^Run run-manual: admitted/ })).toBeVisible();
+  await expect(operations.getByRole('listitem').filter({ hasText: /Run run-manual: admitted; origin adp_submitted/ })).toBeVisible();
+  await operations.getByRole('button', { name: 'View findings and publication' }).click();
+  await expect(operations.getByText(/Investigate the error trend: candidate/)).toBeVisible();
+  await expect(operations.getByText(/Context publication publication-example: retry_wait/)).toBeVisible();
+  await operations.getByRole('button', { name: 'pause prevention' }).click();
+  await expect(operations.getByText(/Prevention pause requested/)).toBeVisible();
+  expect(fixture.currentPrevention().reason).toBe('prevention_change_pending');
+  const check = fixture.mutations.find(item => item.path.endsWith('/binding-operations'))!;
+  const manual = fixture.mutations.find(item => item.path.endsWith('/runs'))!;
+  const paused = fixture.mutations.find(item => item.path.endsWith('/prevention'))!;
+  expect(check.headers).toMatchObject({ 'if-match': '"binding-two"', 'idempotency-key': expect.any(String) });
+  expect(manual.body).toMatchObject({ service_id: 'devops', configuration_revision: 3, binding_id: fixture.bindingId,
+    devops_input: { kind: 'investigation', question: 'Investigate selected resource' } });
+  expect(paused).toMatchObject({ headers: { 'if-match': '"binding-two"', 'idempotency-key': expect.any(String) }, body: { action: 'pause', configuration_revision: 3 } });
+  const readback = await page.evaluate(async path => ({ run: await (await fetch(`${path}/runs/run-manual`)).json(),
+    events: await (await fetch(`${path}/bindings/binding-example/events`)).json() }), fixture.prefix);
+  expect(readback).toMatchObject({ run: { run_id: 'run-manual', scope: { project_id: projects[0] } },
+    events: { items: [{ origin: 'native_event', result_ref: { record_id: 'result-native' } }] } });
+  await operations.getByRole('button', { name: 'Refresh DevOps readback' }).click();
+  await operations.getByRole('combobox', { name: 'Existing DevOps bindings' }).selectOption(fixture.bindingId);
+  await expect(operations.getByRole('button', { name: 'Open native DevOps UI' })).toBeEnabled();
+  await page.route('https://signin.aws.amazon.com/federation?**', route => route.fulfill({ status: 200,
+    contentType: 'text/html', body: '<main>Fictional native handoff complete</main>' }));
+  await operations.getByRole('button', { name: 'Open native DevOps UI' }).click();
+  await expect(page.getByText('Fictional native handoff complete')).toBeVisible();
+  expect(fixture.mutations.filter(item => item.path.endsWith('/browser-launch'))).toHaveLength(1);
+  expect(fixture.mutations.at(-1)?.body).toEqual({ configuration_revision: 3 });
+});
+
+async function installFailureFixture(page: Page) {
+  const fixture = await installOperationFixture(page);
+  let saveFault: 412 | 503 | null = null;
+  let readFault: 403 | null = null;
+  const saves: { etag: string | undefined; region: string }[] = [];
+  let launchAttempts = 0;
+  await page.route(`**${fixture.prefix}/configuration`, async (route: Route) => {
+    const method = route.request().method();
+    if (method === 'GET' && readFault) return route.fulfill({ status: readFault, contentType: 'application/json',
+      body: JSON.stringify({ detail: { code: 'access_denied', message: 'fixture-ticket' } }) });
+    if (method === 'PUT' && saveFault) {
+      saves.push({ etag: route.request().headers()['if-match'], region: route.request().postDataJSON().devops.region });
+      return route.fulfill({ status: saveFault, contentType: 'application/json',
+        body: JSON.stringify({ detail: { code: saveFault === 412 ? 'stale_revision' : 'readback_unavailable', message: 'fixture-ticket' } }) });
+    }
+    return route.fallback();
+  });
+  await page.route(`**${fixture.prefix}/bindings/${fixture.bindingId}/browser-launch`, async (route: Route) => {
+    launchAttempts += 1;
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({
+      binding_id: fixture.bindingId,
+      launch_url: 'https://signin.aws.amazon.com/federation?Action=login&SigninToken=fixture-ticket',
+      expires_at: '2026-10-27T11:00:00Z',
+    }) });
+  });
+  await page.route('https://signin.aws.amazon.com/federation?**', route => route.fulfill({ status: 200,
+    contentType: 'text/html', body: '<main>Unexpected native navigation</main>' }));
+  return { ...fixture, saves, setSaveFault: (fault: 412 | 503 | null) => { saveFault = fault; },
+    setReadFault: (fault: 403 | null) => { readFault = fault; }, launchAttempts: () => launchAttempts };
+}
+
+test('test_ui_failure_states: stale, unavailable and denied actions preserve or clear scoped data', async ({ page }) => {
+  await page.clock.install({ time: new Date('2026-10-27T12:00:00Z') });
+  const fixture = await installFailureFixture(page);
+  await page.goto(`/products/${productId}/projects/${projects[0]}/services/devops`);
+  const configuration = page.getByRole('region', { name: 'DevOps configuration' });
+  const operations = page.getByRole('region', { name: 'DevOps operations' });
+  await operations.getByRole('combobox', { name: 'Existing DevOps bindings' }).selectOption(fixture.bindingId);
+  await expect(operations.getByRole('button', { name: 'Open native DevOps UI' })).toBeEnabled();
+  await operations.getByRole('button', { name: 'Open native DevOps UI' }).click();
+  await expect(operations.getByRole('alert')).toContainText('Native launch is unavailable');
+  expect(fixture.launchAttempts()).toBe(1);
+  await expect(page).toHaveURL(new RegExp(`/projects/${projects[0]}/services/devops$`));
+  await expect(page.locator('body')).not.toContainText('fixture-ticket');
+
+  fixture.setSaveFault(412);
+  await configuration.getByLabel('AWS Region').fill('us-east-2');
+  await configuration.getByLabel('Reason for explicit Region or environment override').fill('Keep River workload close');
+  await configuration.getByRole('button', { name: 'Save DevOps configuration' }).click();
+  await expect(configuration.getByRole('alert')).toContainText('changed elsewhere');
+  await expect(configuration.getByLabel('AWS Region')).toHaveValue('us-east-2');
+  await expect(configuration.getByRole('button', { name: 'Save DevOps configuration' })).toBeDisabled();
+  expect(fixture.saves).toEqual([{ etag: '"project-river-3"', region: 'us-east-2' }]);
+  const original = fixture.saved.get(projects[0])!;
+  fixture.saved.set(projects[0], { ...original, revision: 4, hash: 'project-river-4' });
+  page.once('dialog', dialog => void dialog.dismiss());
+  await configuration.getByRole('button', { name: 'Refresh DevOps configuration' }).click();
+  await expect(configuration.getByLabel('AWS Region')).toHaveValue('us-east-2');
+  await expect(configuration.getByRole('alert')).toContainText('changed elsewhere');
+  expect(fixture.saves).toHaveLength(1);
+  page.once('dialog', dialog => void dialog.accept());
+  await configuration.getByRole('button', { name: 'Refresh DevOps configuration' }).click();
+  await expect(configuration.getByText(/revision 4/)).toBeVisible();
+  await expect(configuration.getByLabel('AWS Region')).toHaveValue('us-east-1');
+  expect(fixture.saves).toHaveLength(1);
+
+  fixture.setSaveFault(503);
+  await configuration.getByLabel('AWS Region').fill('us-west-1');
+  await configuration.getByLabel('Reason for explicit Region or environment override').fill('Use River fallback Region');
+  await configuration.getByRole('button', { name: 'Save DevOps configuration' }).click();
+  await expect(configuration.getByRole('alert')).toContainText('could not be confirmed');
+  await expect(configuration.getByLabel('AWS Region')).toHaveValue('us-west-1');
+  await expect(configuration.getByRole('button', { name: 'Save DevOps configuration' })).toBeDisabled();
+  expect(fixture.saves).toEqual([{ etag: '"project-river-3"', region: 'us-east-2' },
+    { etag: '"project-river-4"', region: 'us-west-1' }]);
+  await expect(page.locator('body')).not.toContainText('fixture-ticket');
+
+  fixture.setReadFault(403);
+  page.once('dialog', dialog => void dialog.accept());
+  await configuration.getByRole('button', { name: 'Refresh DevOps configuration' }).click();
+  await expect(configuration.getByRole('alert')).toContainText('access is unavailable');
+  await expect(configuration.getByText(/Inherited from Profile/)).toHaveCount(0);
+  await expect(configuration.getByText(/Binding binding-example/)).toHaveCount(0);
+  await expect(configuration.getByRole('button', { name: 'Save DevOps configuration' })).toHaveCount(0);
+  await expect(page.locator('body')).not.toContainText('fixture-ticket');
+  await page.getByRole('combobox', { name: 'Delivery scope', exact: true }).selectOption(projects[1]);
+  await page.getByRole('button', { name: 'DevOps', exact: true }).click();
+  await expect(configuration.getByText(/Project project-lake/)).toBeVisible();
+  await expect(configuration.getByLabel('AWS Region')).toHaveValue('us-west-2');
+  expect(fixture.saved.get(projects[0])?.settings.devops.region).toBe('us-east-1');
+  expect(fixture.saves).toHaveLength(2);
+});

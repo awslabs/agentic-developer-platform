@@ -1,13 +1,18 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { SecurityConfiguration as Configuration, Versioned } from '@/services/l5Services';
 import SecurityConfiguration from './SecurityConfiguration';
 import SecurityBindings from './SecurityBindings';
 import SecurityRuns from './SecurityRuns';
 import SecurityResults from './SecurityResults';
+import DevOpsServiceTab from './DevOpsServiceTab';
 
-interface Props { productId: string; projectId: string; tenantId: string }
+interface Props { productId: string; projectId: string; tenantId: string; activeService?: 'security' | 'devops'; onServiceChange?: (service: 'security' | 'devops') => void }
 
-export default function ProductServices({ productId, projectId, tenantId }: Props) {
+export default function ProductServices({ productId, projectId, tenantId, activeService, onServiceChange }: Props) {
+  const [service, setService] = useState<'security' | 'devops'>(activeService ?? 'security');
+  useEffect(() => { if (activeService) setService(activeService); }, [activeService]);
+  const chooseService = (value: 'security' | 'devops') => { setService(value); onServiceChange?.(value); };
+
   const [configuration, setConfiguration] = useState<Versioned<Configuration> | null>(null);
   const [revoked, setRevoked] = useState(false);
   const [accessEpoch, setAccessEpoch] = useState(0);
@@ -17,7 +22,11 @@ export default function ProductServices({ productId, projectId, tenantId }: Prop
     if (!accessDenied.current) setConfiguration(value);
   }, []);
   return <div className="space-y-5">
-    <nav aria-label="Available Product services"><span aria-current="page">Security</span></nav>
+    <nav aria-label="Available Product services">
+      <button type="button" aria-current={service === 'security' ? 'page' : undefined} onClick={() => chooseService('security')}>Security</button>
+      <button type="button" aria-current={service === 'devops' ? 'page' : undefined} onClick={() => chooseService('devops')}>DevOps</button>
+    </nav>
+    {service === 'devops' ? <DevOpsServiceTab productId={productId} projectId={projectId} tenantId={tenantId} /> : <>
     {revoked ? <div role="alert">Security access is unavailable. Previously shown details have been removed.
       <button type="button" onClick={() => { setConfiguration(null); setAccessEpoch(current => current + 1); accessDenied.current = false; setRevoked(false); }}>Refresh Security access</button>
     </div> : <div key={accessEpoch} className="space-y-5">
@@ -28,5 +37,6 @@ export default function ProductServices({ productId, projectId, tenantId }: Prop
         <SecurityResults productId={productId} projectId={projectId} configuration={configuration} onAccessDenied={onAccessDenied} />
       </>}
     </div>}
+    </>}
   </div>;
 }
