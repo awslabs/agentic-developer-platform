@@ -274,6 +274,12 @@ jobs:
         run: python3 "$RUNNER_TEMP/adp-deployment-evidence/scripts/publish-deployment-evidence.py" release tools-platform "$RUNNER_TEMP/adp-release-tools-platform/release.json"
   adapter-handoff:
     needs: guard
+    # Handoff changes gateway runtime settings and routes. Share the existing
+    # release queue so an ordinary gateway rollout cannot overwrite them.
+    concurrency:
+      group: gateway-release-${{ inputs.environment || 'dev' }}
+      cancel-in-progress: false
+      queue: max
     if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && github.run_attempt == 1 && inputs.mode == 'release' && inputs.environment == 'dev' && inputs.stage == 'tool-adapters' && inputs.adp_correlation != '' && (inputs.adapter_action == 'handoff' || inputs.adapter_action == 'rollback')
     runs-on: arc-runner-org
     timeout-minutes: 25

@@ -53,6 +53,15 @@ def test_adapter_handoff_publishers_receive_the_deployment_environment():
         assert environment["ACCOUNT_ID"] == environment["ADP_TOOLS_ACCOUNT_ID"]
 
 
+def test_adapter_handoff_shares_the_gateway_release_queue():
+    jobs = yaml.safe_load((WORKFLOWS / "tools-platform-deploy.yml").read_text())["jobs"]
+    gateway = yaml.safe_load((WORKFLOWS / "gateway-deploy.yml").read_text())
+    queue = jobs["adapter-handoff"]["concurrency"]
+    assert queue["group"] == gateway["concurrency"]["group"]
+    assert queue == jobs["adapter-foundation"]["concurrency"] == jobs["adapter-identity"]["concurrency"]
+    assert queue["cancel-in-progress"] is False and queue["queue"] == "max"
+
+
 @pytest.mark.parametrize("changed", [False, True])
 def test_completed_handoff_checks_the_original_signed_context(tmp_path, changed):
     workflow = yaml.load(
