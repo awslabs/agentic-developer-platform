@@ -1,0 +1,828 @@
+{
+  "version": 2,
+  "issue": 8919,
+  "updated_at": "2026-10-28T12:05:19.806Z",
+  "node_address": "devlake-poc-8887/epic-8887/w01-build/s12",
+  "flow_id": "77273271-7f72-4388-a118-366d2c154cc5",
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Resolve connector authority from registered scope",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c2",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-t2",
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "AC-01-t3",
+        "AC-01-t4"
+      ],
+      "completed": 9,
+      "total": 9
+    },
+    {
+      "id": "P2",
+      "title": "Keep private and shared evidence in compatible cells",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-c-wire",
+        "AC-02-t1",
+        "AC-02-t2",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "AC-02-t3"
+      ],
+      "completed": 7,
+      "total": 7
+    },
+    {
+      "id": "P3",
+      "title": "Fence revoked work and preserve safe replay",
+      "status": "blocked",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-c2",
+        "AC-03-t1",
+        "AC-03-t2",
+        "SCN-03-c1",
+        "SCN-03-t1",
+        "AC-03-t3",
+        "AC-03-t4",
+        "AC-03-t5"
+      ],
+      "completed": 8,
+      "total": 9
+    },
+    {
+      "id": "P4",
+      "title": "Keep both migration histories upgradeable",
+      "status": "done",
+      "taskIds": [
+        "repair-merge-c1",
+        "repair-revision-c1",
+        "repair-merge-t1",
+        "repair-transform-c1",
+        "repair-transform-t1",
+        "repair-cost-c1",
+        "repair-cost-t1"
+      ],
+      "completed": 7,
+      "total": 7
+    },
+    {
+      "id": "P5",
+      "title": "Compare migrated schemas accurately",
+      "status": "done",
+      "taskIds": [
+        "repair-F1-t1"
+      ],
+      "completed": 1,
+      "total": 1
+    },
+    {
+      "id": "P6",
+      "title": "Restore required gateway CI checks",
+      "status": "done",
+      "taskIds": [
+        "repair-ci-t1",
+        "repair-ci-inventory-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Add tenant-qualified policy, cell and collection-grant records with an additive migration",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation retained unchanged; registry and migration-lineage checks passed. PostgreSQL execution remains separate.",
+      "planStep": {
+        "id": "P1",
+        "title": "Resolve connector authority from registered scope"
+      },
+      "started_at": "2026-10-28T12:05:19.806Z",
+      "finished_at": "2026-10-28T12:05:19.806Z",
+      "run_id": "ca75f301-2167-5a29-93f0-038aa409da56",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation retained unchanged; registry and migration-lineage checks passed. PostgreSQL execution remains separate."
+    },
+    {
+      "id": "AC-01-c2",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Authorize explicit collection grants against current Project, source and workload authority",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Implementation unchanged; focused grant tests passed in this batch.",
+      "planStep": {
+        "id": "P1",
+        "title": "Resolve connector authority from registered scope"
+      },
+      "started_at": "2026-10-28T12:05:19.806Z",
+      "finished_at": "2026-10-28T12:05:19.806Z",
+      "run_id": "ca75f301-2167-5a29-93f0-038aa409da56",
+      "attempt": 1,
+      "checkpoint_note": "Implementation unchanged; focused grant tests passed in this batch."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Connect authenticated gateway routes to server-resolved contexts and destinations",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Runtime implementation unchanged; controlled connector checks passed with the prepared base.",
+      "planStep": {
+        "id": "P1",
+        "title": "Resolve connector authority from registered scope"
+      },
+      "started_at": "2026-10-28T12:05:19.806Z",
+      "finished_at": "2026-10-28T12:05:19.806Z",
+      "run_id": "ca75f301-2167-5a29-93f0-038aa409da56",
+      "attempt": 1,
+      "checkpoint_note": "Runtime implementation unchanged; controlled connector checks passed with the prepared base."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run gateway integration tests with registered tenant, Project and workload fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c2",
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Controlled integration checks passed in this batch; not live IAM acceptance.",
+      "planStep": {
+        "id": "P1",
+        "title": "Resolve connector authority from registered scope"
+      },
+      "started_at": "2026-10-28T12:05:19.806Z",
+      "finished_at": "2026-10-28T12:05:19.806Z",
+      "run_id": "ca75f301-2167-5a29-93f0-038aa409da56",
+      "attempt": 1,
+      "checkpoint_note": "Controlled integration checks passed in this batch; not live IAM acceptance."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Reject forged body scope, workload and destination in gateway integration tests",
+      "status": "done",
+      "covers": [
+        "AC-01-c2",
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Focused connector route checks passed in this batch.",
+      "planStep": {
+        "id": "P1",
+        "title": "Resolve connector authority from registered scope"
+      },
+      "started_at": "2026-10-28T12:05:19.806Z",
+      "finished_at": "2026-10-28T12:05:19.806Z",
+      "run_id": "ca75f301-2167-5a29-93f0-038aa409da56",
+      "attempt": 1,
+      "checkpoint_note": "Focused connector route checks passed in this batch."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Wire controlled authority scenario to the real authenticated context route",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation retained; scenario wiring unchanged.",
+      "planStep": {
+        "id": "P1",
+        "title": "Resolve connector authority from registered scope"
+      },
+      "started_at": "2026-10-28T12:05:19.806Z",
+      "finished_at": "2026-10-28T12:05:19.806Z",
+      "run_id": "ca75f301-2167-5a29-93f0-038aa409da56",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation retained; scenario wiring unchanged."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run test_context_authority with independent allow and deny oracle fixtures",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [],
+      "note": "Controlled scenario passed in this batch.",
+      "planStep": {
+        "id": "P1",
+        "title": "Resolve connector authority from registered scope"
+      },
+      "started_at": "2026-10-28T12:05:19.806Z",
+      "finished_at": "2026-10-28T12:05:19.806Z",
+      "run_id": "ca75f301-2167-5a29-93f0-038aa409da56",
+      "attempt": 1,
+      "checkpoint_note": "Controlled scenario passed in this batch."
+    },
+    {
+      "id": "AC-01-t3",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run focused registry relationship and migration-lineage tests",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [],
+      "note": "Registry and migration-lineage checks passed with the joined history. PostgreSQL execution remains separate.",
+      "planStep": {
+        "id": "P1",
+        "title": "Resolve connector authority from registered scope"
+      },
+      "started_at": "2026-10-28T12:05:19.806Z",
+      "finished_at": "2026-10-28T12:05:19.806Z",
+      "run_id": "ca75f301-2167-5a29-93f0-038aa409da56",
+      "attempt": 1,
+      "checkpoint_note": "Registry and migration-lineage checks passed with the joined history. PostgreSQL execution remains separate."
+    },
+    {
+      "id": "AC-01-t4",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run Product grant-route tests with owned, stale, foreign-Project and service-actor fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c2"
+      ],
+      "files": [],
+      "note": "Focused grant tests passed in this batch.",
+      "planStep": {
+        "id": "P1",
+        "title": "Resolve connector authority from registered scope"
+      },
+      "started_at": "2026-10-28T12:05:19.806Z",
+      "finished_at": "2026-10-28T12:05:19.806Z",
+      "run_id": "ca75f301-2167-5a29-93f0-038aa409da56",
+      "attempt": 1,
+      "checkpoint_note": "Focused grant tests passed in this batch."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Derive versioned policy dependency closures without widening audience or changing fact identity",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation retained; policy logic unchanged.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep private and shared evidence in compatible cells"
+      },
+      "started_at": "2026-10-28T12:05:19.806Z",
+      "finished_at": "2026-10-28T12:05:19.806Z",
+      "run_id": "ca75f301-2167-5a29-93f0-038aa409da56",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation retained; policy logic unchanged."
+    },
+    {
+      "id": "AC-02-c-wire",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Resolve raw, quarantine and result destinations from the complete policy closure",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation retained; destination resolution unchanged.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep private and shared evidence in compatible cells"
+      },
+      "started_at": "2026-10-28T12:05:19.806Z",
+      "finished_at": "2026-10-28T12:05:19.806Z",
+      "run_id": "ca75f301-2167-5a29-93f0-038aa409da56",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation retained; destination resolution unchanged."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run fixed-policy gateway tests for distinct realms, nested envelopes and stable identities",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "Focused policy and route checks passed in this batch.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep private and shared evidence in compatible cells"
+      },
+      "started_at": "2026-10-28T12:05:19.806Z",
+      "finished_at": "2026-10-28T12:05:19.806Z",
+      "run_id": "ca75f301-2167-5a29-93f0-038aa409da56",
+      "attempt": 1,
+      "checkpoint_note": "Focused policy and route checks passed in this batch."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Reject false shared labels and private or unknown evidence on shared destinations",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "Focused policy, route and controlled scenario checks passed in this batch.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep private and shared evidence in compatible cells"
+      },
+      "started_at": "2026-10-28T12:05:19.806Z",
+      "finished_at": "2026-10-28T12:05:19.806Z",
+      "run_id": "ca75f301-2167-5a29-93f0-038aa409da56",
+      "attempt": 1,
+      "checkpoint_note": "Focused policy, route and controlled scenario checks passed in this batch."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Wire controlled shared and private policy scenario to real gateway resolution",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation retained; scenario wiring unchanged.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep private and shared evidence in compatible cells"
+      },
+      "started_at": "2026-10-28T12:05:19.806Z",
+      "finished_at": "2026-10-28T12:05:19.806Z",
+      "run_id": "ca75f301-2167-5a29-93f0-038aa409da56",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation retained; scenario wiring unchanged."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run test_policy_realms with independently expected dependency and destination graph",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [],
+      "note": "Controlled scenario passed in this batch.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep private and shared evidence in compatible cells"
+      },
+      "started_at": "2026-10-28T12:05:19.806Z",
+      "finished_at": "2026-10-28T12:05:19.806Z",
+      "run_id": "ca75f301-2167-5a29-93f0-038aa409da56",
+      "attempt": 1,
+      "checkpoint_note": "Controlled scenario passed in this batch."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run focused policy-closure tests with fixed shared, nested-private and malformed graph fixtures",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Focused policy tests passed in this batch.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep private and shared evidence in compatible cells"
+      },
+      "started_at": "2026-10-28T12:05:19.806Z",
+      "finished_at": "2026-10-28T12:05:19.806Z",
+      "run_id": "ca75f301-2167-5a29-93f0-038aa409da56",
+      "attempt": 1,
+      "checkpoint_note": "Focused policy tests passed in this batch."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Fence expiring and revoked contexts on source, membership, cell and module transitions",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation retained; authority logic and existing migration bodies unchanged.",
+      "planStep": {
+        "id": "P3",
+        "title": "Fence revoked work and preserve safe replay"
+      },
+      "started_at": "2026-10-28T12:05:19.806Z",
+      "finished_at": "2026-10-28T12:05:19.806Z",
+      "run_id": "ca75f301-2167-5a29-93f0-038aa409da56",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation retained; authority logic and existing migration bodies unchanged."
+    },
+    {
+      "id": "AC-03-c2",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Bind replay to authorized cell and generation while preserving compatible operation identity and audit",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation retained; replay logic and existing migration bodies unchanged.",
+      "planStep": {
+        "id": "P3",
+        "title": "Fence revoked work and preserve safe replay"
+      },
+      "started_at": "2026-10-28T12:05:19.806Z",
+      "finished_at": "2026-10-28T12:05:19.806Z",
+      "run_id": "ca75f301-2167-5a29-93f0-038aa409da56",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation retained; replay logic and existing migration bodies unchanged."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run fixed-clock gateway state-transition, expiry and migration tests",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c2"
+      ],
+      "files": [],
+      "note": "Controlled route and migration-lineage checks passed. PostgreSQL execution remains under AC-03-t5.",
+      "planStep": {
+        "id": "P3",
+        "title": "Fence revoked work and preserve safe replay"
+      },
+      "started_at": "2026-10-28T12:05:19.806Z",
+      "finished_at": "2026-10-28T12:05:19.806Z",
+      "run_id": "ca75f301-2167-5a29-93f0-038aa409da56",
+      "attempt": 1,
+      "checkpoint_note": "Controlled route and migration-lineage checks passed. PostgreSQL execution remains under AC-03-t5."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Reject stale and cross-cell replay after revoke, disable and re-enable",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c2"
+      ],
+      "files": [],
+      "note": "Focused connector route checks passed in this batch.",
+      "planStep": {
+        "id": "P3",
+        "title": "Fence revoked work and preserve safe replay"
+      },
+      "started_at": "2026-10-28T12:05:19.806Z",
+      "finished_at": "2026-10-28T12:05:19.806Z",
+      "run_id": "ca75f301-2167-5a29-93f0-038aa409da56",
+      "attempt": 1,
+      "checkpoint_note": "Focused connector route checks passed in this batch."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Wire controlled revocation and module-transition scenario to gateway context replay",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation retained; scenario wiring unchanged.",
+      "planStep": {
+        "id": "P3",
+        "title": "Fence revoked work and preserve safe replay"
+      },
+      "started_at": "2026-10-28T12:05:19.806Z",
+      "finished_at": "2026-10-28T12:05:19.806Z",
+      "run_id": "ca75f301-2167-5a29-93f0-038aa409da56",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation retained; scenario wiring unchanged."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run test_revocation_replay with fixed clock and independently checked state",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [],
+      "note": "Controlled scenario variants passed in this batch.",
+      "planStep": {
+        "id": "P3",
+        "title": "Fence revoked work and preserve safe replay"
+      },
+      "started_at": "2026-10-28T12:05:19.806Z",
+      "finished_at": "2026-10-28T12:05:19.806Z",
+      "run_id": "ca75f301-2167-5a29-93f0-038aa409da56",
+      "attempt": 1,
+      "checkpoint_note": "Controlled scenario variants passed in this batch."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run focused module-transition and current-scope gateway tests",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Controlled route and migration-lineage checks passed; PostgreSQL case skipped.",
+      "planStep": {
+        "id": "P3",
+        "title": "Fence revoked work and preserve safe replay"
+      },
+      "started_at": "2026-10-28T12:05:19.806Z",
+      "finished_at": "2026-10-28T12:05:19.806Z",
+      "run_id": "ca75f301-2167-5a29-93f0-038aa409da56",
+      "attempt": 1,
+      "checkpoint_note": "Controlled route and migration-lineage checks passed; PostgreSQL case skipped."
+    },
+    {
+      "id": "AC-03-t4",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run focused cell-local replay and migration-lineage tests",
+      "status": "done",
+      "covers": [
+        "AC-03-c2"
+      ],
+      "files": [],
+      "note": "Replay and migration-lineage checks passed; PostgreSQL case skipped.",
+      "planStep": {
+        "id": "P3",
+        "title": "Fence revoked work and preserve safe replay"
+      },
+      "started_at": "2026-10-28T12:05:19.806Z",
+      "finished_at": "2026-10-28T12:05:19.806Z",
+      "run_id": "ca75f301-2167-5a29-93f0-038aa409da56",
+      "attempt": 1,
+      "checkpoint_note": "Replay and migration-lineage checks passed; PostgreSQL case skipped."
+    },
+    {
+      "id": "AC-03-t5",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Execute additive connector admission and replay migrations on real PostgreSQL",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c2"
+      ],
+      "files": [],
+      "note": "Validation gap retained: PostgreSQL fixtures skipped because pgserver is unavailable under Python 3.13. No validation service provisioned. Delivery owner retains the unverified execution note.",
+      "planStep": {
+        "id": "P3",
+        "title": "Fence revoked work and preserve safe replay"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Validation gap retained: PostgreSQL fixtures skipped because pgserver is unavailable under Python 3.13. No validation service provisioned. Delivery owner retains the unverified execution note."
+    },
+    {
+      "id": "repair-merge-c1",
+      "kind": "code",
+      "criterion": "Migration compatibility",
+      "title": "Resolve the merge conflict and join connector and FinOps migration histories",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior connector/FinOps merge revision retained without changing its parent links.",
+      "planStep": {
+        "id": "P4",
+        "title": "Keep both migration histories upgradeable"
+      },
+      "started_at": "2026-10-28T12:05:19.806Z",
+      "finished_at": "2026-10-28T12:05:19.806Z",
+      "run_id": "ca75f301-2167-5a29-93f0-038aa409da56",
+      "attempt": 1,
+      "checkpoint_note": "Prior connector/FinOps merge revision retained without changing its parent links."
+    },
+    {
+      "id": "repair-revision-c1",
+      "kind": "code",
+      "criterion": "Migration compatibility",
+      "title": "Keep the policy-dependency revision within Alembic's identifier limit",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior identifier repair retained; revision-length checks passed in the migration suite.",
+      "planStep": {
+        "id": "P4",
+        "title": "Keep both migration histories upgradeable"
+      },
+      "started_at": "2026-10-28T12:05:19.806Z",
+      "finished_at": "2026-10-28T12:05:19.806Z",
+      "run_id": "ca75f301-2167-5a29-93f0-038aa409da56",
+      "attempt": 1,
+      "checkpoint_note": "Prior identifier repair retained; revision-length checks passed in the migration suite."
+    },
+    {
+      "id": "repair-merge-t1",
+      "kind": "test",
+      "criterion": "Migration compatibility",
+      "title": "Verify the combined migration graph and retained connector behavior",
+      "status": "done",
+      "covers": [
+        "repair-merge-c1",
+        "repair-revision-c1"
+      ],
+      "files": [],
+      "note": "Graph and connector checks passed again. PostgreSQL retained-state execution remains unverified.",
+      "planStep": {
+        "id": "P4",
+        "title": "Keep both migration histories upgradeable"
+      },
+      "started_at": "2026-10-28T12:05:19.806Z",
+      "finished_at": "2026-10-28T12:05:19.806Z",
+      "run_id": "ca75f301-2167-5a29-93f0-038aa409da56",
+      "attempt": 1,
+      "checkpoint_note": "Graph and connector checks passed again. PostgreSQL retained-state execution remains unverified."
+    },
+    {
+      "id": "repair-transform-c1",
+      "kind": "code",
+      "criterion": "Migration compatibility",
+      "title": "Join connector authority and Transform cleanup while preserving both histories",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior merge revision and parent histories retained unchanged.",
+      "planStep": {
+        "id": "P4",
+        "title": "Keep both migration histories upgradeable"
+      },
+      "started_at": "2026-10-28T12:05:19.806Z",
+      "finished_at": "2026-10-28T12:05:19.806Z",
+      "run_id": "ca75f301-2167-5a29-93f0-038aa409da56",
+      "attempt": 1,
+      "checkpoint_note": "Prior merge revision and parent histories retained unchanged."
+    },
+    {
+      "id": "repair-transform-t1",
+      "kind": "test",
+      "criterion": "Migration compatibility",
+      "title": "Verify upgrade plans and retained state across connector and Transform branches",
+      "status": "done",
+      "covers": [
+        "repair-transform-c1"
+      ],
+      "files": [],
+      "note": "Existing upgrade-plan checks now explicitly target their original merge revision and passed. PostgreSQL retained-state cases remain skipped.",
+      "planStep": {
+        "id": "P4",
+        "title": "Keep both migration histories upgradeable"
+      },
+      "started_at": "2026-10-28T12:05:19.806Z",
+      "finished_at": "2026-10-28T12:05:19.806Z",
+      "run_id": "ca75f301-2167-5a29-93f0-038aa409da56",
+      "attempt": 1,
+      "checkpoint_note": "Existing upgrade-plan checks now explicitly target their original merge revision and passed. PostgreSQL retained-state cases remain skipped."
+    },
+    {
+      "id": "repair-cost-c1",
+      "kind": "code",
+      "criterion": "Current-head/base migration convergence",
+      "title": "Join connector authority and billing collections while preserving both histories",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/alembic/versions/163_merge_connector_cost.py"
+      ],
+      "note": "Mechanical repair. Added a no-op merge revision and resolved all 42 conflicts across 25 tests. Existing migration files and published parent links remain unchanged; no unresolved merge entries remain.",
+      "planStep": {
+        "id": "P4",
+        "title": "Keep both migration histories upgradeable"
+      },
+      "started_at": "2026-10-28T12:05:19.806Z",
+      "finished_at": "2026-10-28T12:05:19.806Z",
+      "run_id": "ca75f301-2167-5a29-93f0-038aa409da56",
+      "attempt": 1,
+      "checkpoint_note": "Mechanical repair. Added a no-op merge revision and resolved all 42 conflicts across 25 tests. Existing migration files and published parent links remain unchanged; no unresolved merge entries remain."
+    },
+    {
+      "id": "repair-cost-t1",
+      "kind": "test",
+      "criterion": "Current-head/base migration convergence",
+      "title": "Verify the combined migration graph and available connector and billing regressions",
+      "status": "done",
+      "covers": [
+        "repair-cost-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/migrations/test_163_merge_connector_cost.py",
+        "modules/gateway/tests/migrations/test_161_merge_connector_finops.py",
+        "modules/gateway/tests/migrations/test_162_merge_connector_transform.py",
+        "modules/gateway/tests/migrations/test_158_l5_cost_collections.py"
+      ],
+      "note": "New tests verify the single head, unchanged parent histories and exact missing revisions from either head or both. Expanded PostgreSQL cases cover schema convergence and retained receipts but skipped locally. Focused checks: 12 passed, 10 skipped. Combined migration/connector/L5-host suite: 1,017 passed, 359 skipped.",
+      "planStep": {
+        "id": "P4",
+        "title": "Keep both migration histories upgradeable"
+      },
+      "started_at": "2026-10-28T12:05:19.806Z",
+      "finished_at": "2026-10-28T12:05:19.806Z",
+      "run_id": "ca75f301-2167-5a29-93f0-038aa409da56",
+      "attempt": 1,
+      "checkpoint_note": "New tests verify the single head, unchanged parent histories and exact missing revisions from either head or both. Expanded PostgreSQL cases cover schema convergence and retained receipts but skipped locally. Focused checks: 12 passed, 10 skipped. Combined migration/connector/L5-host suite: 1,017 passed, 359 skipped."
+    },
+    {
+      "id": "repair-F1-t1",
+      "kind": "test",
+      "criterion": "Migration schema assertions",
+      "title": "Compare migrated column names consistently and verify exact schema matching",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Prior columns.keys() repair retained. Related head assertions updated; PostgreSQL execution remains unverified.",
+      "planStep": {
+        "id": "P5",
+        "title": "Compare migrated schemas accurately"
+      },
+      "started_at": "2026-10-28T12:05:19.806Z",
+      "finished_at": "2026-10-28T12:05:19.806Z",
+      "run_id": "ca75f301-2167-5a29-93f0-038aa409da56",
+      "attempt": 1,
+      "checkpoint_note": "Prior columns.keys() repair retained. Related head assertions updated; PostgreSQL execution remains unverified."
+    },
+    {
+      "id": "repair-ci-t1",
+      "kind": "test",
+      "criterion": "Required gateway CI",
+      "title": "Match gateway CI formatting and verify registry behavior",
+      "status": "done",
+      "covers": [
+        "AC-01-t3",
+        "AC-01-t4"
+      ],
+      "files": [],
+      "note": "Prior formatting repair retained. Exact pinned Ruff commands passed across 2,656 files; registry and grant checks passed again.",
+      "planStep": {
+        "id": "P6",
+        "title": "Restore required gateway CI checks"
+      },
+      "started_at": "2026-10-28T12:05:19.806Z",
+      "finished_at": "2026-10-28T12:05:19.806Z",
+      "run_id": "ca75f301-2167-5a29-93f0-038aa409da56",
+      "attempt": 1,
+      "checkpoint_note": "Prior formatting repair retained. Exact pinned Ruff commands passed across 2,656 files; registry and grant checks passed again."
+    },
+    {
+      "id": "repair-ci-inventory-t1",
+      "kind": "test",
+      "criterion": "Required internal-plane inventory and promotion-state guard",
+      "title": "Include reviewed connector endpoints in the complete internal-plane security guard",
+      "status": "done",
+      "covers": [
+        "AC-01-c-wire",
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_internal_plane_guard.py"
+      ],
+      "note": "Prior inventory repair and 254-test guard verification retained. Guard and connector runtime source are unchanged; the guard suite was not rerun in this migration-merge batch.",
+      "planStep": {
+        "id": "P6",
+        "title": "Restore required gateway CI checks"
+      },
+      "started_at": "2026-10-28T12:05:19.806Z",
+      "finished_at": "2026-10-28T12:05:19.806Z",
+      "run_id": "ca75f301-2167-5a29-93f0-038aa409da56",
+      "attempt": 1,
+      "checkpoint_note": "Prior inventory repair and 254-test guard verification retained. Guard and connector runtime source are unchanged; the guard suite was not rerun in this migration-merge batch."
+    }
+  ]
+}

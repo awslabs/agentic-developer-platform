@@ -14,7 +14,7 @@ def test_l5_bridge_installs_module_schema_without_split_gateway_heads():
     config = Config(str(GATEWAY_ROOT / "alembic.ini"))
     config.set_main_option("script_location", str(GATEWAY_ROOT / "alembic"))
     scripts = ScriptDirectory.from_config(config)
-    assert scripts.get_heads() == ["158_l5_cost_collections"]
+    assert scripts.get_heads() == ["163_merge_connector_cost"]
     migration = scripts.get_revision("142_l5_security_release")
     assert migration.down_revision == "141_normalize_environments"
     engine = create_engine("sqlite:///:memory:")
