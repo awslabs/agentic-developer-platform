@@ -379,7 +379,23 @@ def observe(get, expected, metadata):
         "readiness_probe_failed",
     )
     for path, before in watched.items():
-        require(identity(read(path)) == before, "runtime_changed_during_observation")
+        # A resource validated above can legitimately disappear between its
+        # first read and this re-read: the Deployment's revision history retires
+        # an inactive ReplicaSet, or the endpoint controller replaces an
+        # EndpointSlice. The caller's reader reports a vanished path as its own
+        # transport failure, which is not an ObservationError and so escapes the
+        # deployer's deliberate re-observation loop, failing a release on a
+        # transient blip. A target that moved during observation is exactly the
+        # condition this loop exists to detect, so report it as such and let the
+        # caller observe a stable runtime instead. Nothing is accepted that was
+        # not accepted before: a condition that persists still fails the stage.
+        try:
+            current = read(path)
+        except ObservationError:
+            raise
+        except Exception:
+            current = None
+        require(current is not None and identity(current) == before, "runtime_changed_during_observation")
     return {
         "schema_version": "1.0",
         "observation_kind": "adapter_foundation",

@@ -177,6 +177,50 @@ def test_readback_binds_running_image_config_owners_and_routes(cluster):
     assert "10.0.1.1" not in json.dumps(evidence)
 
 
+@pytest.mark.parametrize(
+    "plural,prefix,name",
+    [
+        ("replicasets", "/apis/apps/v1", "tool-adapters-abc"),
+        ("endpointslices", "/apis/discovery.k8s.io/v1", "tool-adapters-slice"),
+    ],
+)
+def test_resource_pruned_during_observation_stays_a_retryable_observation_error(cluster, plural, prefix, name):
+    """A watched resource that vanishes mid-observation must stay retryable.
+
+    The collection read registers each identity, and the final loop re-reads it.
+    Kubernetes may legitimately prune an inactive ReplicaSet through the
+    Deployment's revision history, or replace an EndpointSlice, in between. The
+    caller's reader surfaces the vanished path as its own transport failure, and
+    deploy.py re-observes only on ObservationError, so that failure used to
+    escape the deliberate retry loop and fail the foundation stage outright
+    (observed in tools-platform-deploy run 40776496194). A moved target is the
+    condition this loop exists to report.
+    """
+    pruned = f"{prefix}/namespaces/{NAMESPACE}/{plural}/{name}"
+    original = cluster.read
+
+    def read(path):
+        if path == pruned:
+            raise RuntimeError("the server could not find the requested resource")
+        return original(path)
+
+    with pytest.raises(observer.ObservationError) as error:
+        observer.observe(read, cluster.expected, contract_metadata())
+    assert str(error.value) == "adapter_runtime_changed_during_observation"
+
+
+def test_a_stable_runtime_still_reads_every_watched_identity_back(cluster):
+    """The relaxation must not skip any re-read: all identities are confirmed."""
+    observe(cluster)
+    for path in (
+        f"/apis/apps/v1/namespaces/{NAMESPACE}/replicasets/tool-adapters-abc",
+        f"/api/v1/namespaces/{NAMESPACE}/pods/tool-adapters-abc-0",
+        f"/api/v1/namespaces/{NAMESPACE}/pods/tool-adapters-abc-1",
+        f"/apis/discovery.k8s.io/v1/namespaces/{NAMESPACE}/endpointslices/tool-adapters-slice",
+    ):
+        assert path in cluster.reads
+
+
 LEGACY_ENTRY = {"name": "ADP_TOOL_ADAPTER_LEGACY_ENABLED", "value": "true"}
 
 
