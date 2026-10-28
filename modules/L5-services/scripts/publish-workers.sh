@@ -18,7 +18,12 @@ trap 'rm -rf "$stage"' EXIT
 
 publish_object() {
     local source="$1" key="$2" version
-    version="$(aws s3api put-object --bucket "$bucket" --key "$key" --body "$source" --if-none-match '*' --query VersionId --output text)"
+    version="$(aws s3api put-object --bucket "$bucket" --key "$key" --body "$source" --if-none-match '*' --query VersionId --output text 2>"$stage/put-error")" || version=''
+    if [[ -z "$version" || "$version" == None || "$version" == null ]]; then
+        grep -qE 'PreconditionFailed|ConditionalRequestConflict|pre-conditions you specified did not hold' "$stage/put-error" \
+            || { cat "$stage/put-error" >&2; echo 'Versioned artifact storage is required' >&2; return 1; }
+        version="$(aws s3api head-object --bucket "$bucket" --key "$key" --query VersionId --output text)"
+    fi
     [[ -n "$version" && "$version" != None && "$version" != null ]] || { echo 'Versioned artifact storage is required' >&2; return 1; }
     aws s3api get-object --bucket "$bucket" --key "$key" --version-id "$version" "$stage/readback" >/dev/null
     cmp --silent "$source" "$stage/readback" || { echo 'Published artifact differs from local bytes' >&2; return 1; }
