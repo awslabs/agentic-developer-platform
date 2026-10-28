@@ -1239,6 +1239,38 @@ async def test_protected_reviewer_owns_delivery_by_default_and_blockers_do_not_d
     assert execution.block_detail == "reviewer_delivery_blocked"
 
 
+@pytest.mark.parametrize("evidence", ["none", "incomplete", "complete"])
+@pytest.mark.parametrize("worker_status", ["pending", "active"])
+async def test_running_reviewer_reads_provider_only_for_completed_evidence(cycle, monkeypatch, evidence, worker_status):
+    from src.orchestration.pr_identity import PrIdentityError
+
+    assert (await tick(cycle)).effects_succeeded == 1
+    run = cycle.calls[-1]["message_id"]
+    if evidence != "none":
+        await review(cycle, approve=evidence == "complete")
+    raw = cycle.store._read(f"TENANT#{ORG}", f"EXEC#{run}")
+    raw["status"] = {"S": worker_status}
+    raw.pop("terminal_outcome", None)
+    if worker_status == "active":
+        raw["workload_binding"] = {"S": "live-reviewer-pod"}
+    cycle.store.client.put_item(TableName=cycle.store.table, Item=raw)
+
+    provider = AsyncMock(side_effect=PrIdentityError("Provider rate limited"))
+    monkeypatch.setattr("src.orchestration.pr_identity.resolve_pr_identity", provider)
+    result = await tick(cycle)
+    execution, claim, _, actions = await state(cycle)
+    assert result.effects_attempted == 0
+    assert claim.active_run_id == run and len(actions) == 1
+    if evidence == "complete":
+        assert execution.block_code == "provider_unavailable"
+        assert execution.block_detail == "pr_head_unavailable"
+        provider.assert_awaited_once()
+    else:
+        assert execution.status == "awaiting_external"
+        assert execution.block_code is None
+        provider.assert_not_awaited()
+
+
 async def test_reviewer_retries_at_depth_limit_preserve_authority_and_attempt_budget(cycle):
     ctx = cycle
     root_grant = ctx.store._read(f"TENANT#{ORG}", f"GRANT#{ctx.root}#1")

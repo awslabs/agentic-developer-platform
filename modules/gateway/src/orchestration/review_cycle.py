@@ -261,19 +261,25 @@ class ReviewCycleHandler:
                 if await reviewer_owns_delivery(
                     session, org_id=node.org_id, node_id=node.id, run_id=continuation_run_id(dispatches[-1].operation_key)
                 ):
-                    head = await services.head(binding)
+                    head = None
                     for evidence in reversed(rows):
                         data = evidence.detail or {}
                         cycle = json.loads(data.get("cycle_input", "{}"))
                         if (
                             evidence.kind == "review_evidence"
                             and evidence.status == "succeeded"
-                            and data.get("reviewed_head_sha") == head
                             and data.get("complete_review") == "true"
                             and data.get("publication_outstanding") != "true"
                             and cycle.get("reviewer_run_id") == continuation_run_id(dispatches[-1].operation_key)
                             and cycle.get("author_run_id") == dispatches[-1].detail.get("author_run_id")
                         ):
+                            # A live reviewer with no completed evidence needs no
+                            # provider read. Verify the current head only when an
+                            # otherwise eligible verdict could advance delivery.
+                            if head is None:
+                                head = await services.head(binding)
+                            if data.get("reviewed_head_sha") != head:
+                                continue
                             # Observe delivery as soon as review evidence exists.
                             # A missing terminal report after merge must not cause
                             # another reviewer to be scheduled.
