@@ -113,6 +113,45 @@ async def test_claim_and_task_transition_fences(session):  # noqa: F811
         await record_repair_pr(session, assignment(node, attempt=2), {"pull_number": 42, "head": "a" * 40, "base": "b" * 40})
 
 
+async def test_amended_plan_keeps_prior_repair_visible_without_advancing_current_work(session, session_factory):  # noqa: F811
+    node = await prepare(session)
+    previous = await cycle(session, node, 1)
+    await record_operations_task(session, assignment(node), stage="diagnose", state="done", diagnosis_code="release_failed")
+    await record_repair_pr(session, assignment(node), {"pull_number": 42, "head": "a" * 40, "base": "b" * 40})
+    previous.status = previous.phase = "concluded"
+    current_execution = await cycle(session, node, 2)
+    current_execution.accepted_plan_version = 3
+    current = assignment(node, attempt=2)
+    current.accepted_plan_version = 3
+    await session.commit()
+
+    async with session_factory() as recovered:
+        board = await read_operations_tasks(recovered, current)
+        assert [(item["cycle"], item["accepted_plan_version"]) for item in board["cycles"]] == [(1, 1), (2, 3)]
+        earlier, active = board["cycles"]
+        assert earlier["tasks"][0]["diagnosis_code"] == "release_failed"
+        assert [(item["kind"], item["pull_number"], item["head"]) for item in earlier["evidence"]] == [("operations_repair_pr", 42, "a" * 40)]
+        assert all(task["state"] == "open" for task in active["tasks"])
+        assert active["evidence"] == []
+        with pytest.raises(OperationRefusedError, match="ownership"):
+            await record_operations_task(recovered, assignment(node), stage="repair", state="done")
+
+
+@pytest.mark.parametrize("foreign_field", ["org_id", "flow_id", "node_id", "accepted_plan_version", "cycle"])
+async def test_history_excludes_foreign_scope_and_future_versions_or_attempts(session, foreign_field):  # noqa: F811
+    node = await prepare(session)
+    previous = await cycle(session, node, 1)
+    await record_repair_pr(session, assignment(node), {"pull_number": 42, "head": "a" * 40, "base": "b" * 40})
+    previous.status = previous.phase = "concluded"
+    await cycle(session, node, 2)
+    setattr(previous, foreign_field, 3 if foreign_field in {"accepted_plan_version", "cycle"} else "foreign")
+    await session.flush()
+
+    board = await read_operations_tasks(session, assignment(node, attempt=2))
+    assert [item["cycle"] for item in board["cycles"]] == [2]
+    assert board["cycles"][0]["evidence"] == []
+
+
 @pytest.mark.parametrize("repository_scope", [False, True])
 async def test_task_operation_uses_no_github_token(session, session_factory, monkeypatch, repository_scope):  # noqa: F811
     from src.agentauth.github_operation_routes import OperationRequest, _perform

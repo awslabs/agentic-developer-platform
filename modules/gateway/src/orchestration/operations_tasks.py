@@ -268,13 +268,18 @@ async def _recovery_note(session, assignment, node):
 
 async def read_operations_tasks(session, assignment):
     node, current = await _current_execution(session, assignment)
+    # This is recovery context, not effect authorization. A plan amendment must
+    # not hide an earlier repair that the dispatch gate still requires merged.
+    # Keep its original version visible; current authority and repair_revisions
+    # independently verify whether any historical receipt can advance pins.
     executions = (
         await session.scalars(
             select(OrchestrationExecution)
             .where(
                 OrchestrationExecution.org_id == assignment.tenant_id,
+                OrchestrationExecution.flow_id == node.flow_id,
                 OrchestrationExecution.node_id == node.id,
-                OrchestrationExecution.accepted_plan_version == assignment.accepted_plan_version,
+                OrchestrationExecution.accepted_plan_version <= assignment.accepted_plan_version,
                 OrchestrationExecution.cycle <= current.cycle,
             )
             .order_by(OrchestrationExecution.cycle)
@@ -338,6 +343,7 @@ async def read_operations_tasks(session, assignment):
             {
                 "cycle": execution.cycle,
                 "execution_id": execution.id,
+                "accepted_plan_version": execution.accepted_plan_version,
                 "tasks": [
                     {
                         "id": stage,
