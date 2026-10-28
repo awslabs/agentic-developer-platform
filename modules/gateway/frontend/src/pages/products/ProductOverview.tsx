@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { createScope, getProduct, linkScope, listProductScopes, listProjectBindings, listProjects, productPath, unlinkScope, updateProduct, updateProject, productReceipt, type GovernedProject, type ProductProfile } from '@/services/products';
 import { Button } from '@/components/ui';
 import { useAuth } from '@/hooks/useAuth';
@@ -8,6 +8,7 @@ import ProductSources from './ProductSources';
 import ProductOrganization from './ProductOrganization';
 import ProductPeople from './ProductPeople';
 import ProductBudget from './ProductBudget';
+import ProductServices from './services/ProductServices';
 import ProductGitlabHome from './ProductGitlabHome';
 import Knowledge from '@/pages/Knowledge';
 import type { ProductPeople as People } from '@/services/products';
@@ -30,6 +31,8 @@ const isDirty = (draft: Draft, baseline: ProductProfile) =>
 export default function ProductOverview() {
   const { productId, projectId } = useParams();
   const navigate = useNavigate();
+  const location = useLocation();
+  const securityRoute = location.pathname.endsWith('/services/security');
   const { user } = useAuth();
   const key = productDraftKey(user?.id, user?.orgId, `${productId}:${projectId}`);
   const bindingKey = productDraftKey(user?.id, user?.orgId, `binding:${productId}`);
@@ -48,8 +51,9 @@ export default function ProductOverview() {
   const [organizationOpen, setOrganizationOpen] = useState(false);
   const workspaceKey = `product-workspace:${user?.orgId}:${user?.id}:${productId}`;
   const savedWorkspace = (() => { try { return JSON.parse(sessionStorage.getItem(workspaceKey) || '{}'); } catch { return {}; } })();
-  const [tab, setTab] = useState<'overview' | 'setup' | 'services' | 'knowledge' | 'budget'>(['overview', 'setup', 'services', 'knowledge', 'budget'].includes(savedWorkspace.tab) ? savedWorkspace.tab : 'overview');
+  const [tab, setTab] = useState<'overview' | 'setup' | 'services' | 'knowledge' | 'budget'>(securityRoute ? 'services' : ['overview', 'setup', 'services', 'knowledge', 'budget'].includes(savedWorkspace.tab) ? savedWorkspace.tab : 'overview');
   const [section, setSection] = useState<'information' | 'basic' | 'advanced' | 'financials'>(['information', 'basic', 'advanced', 'financials'].includes(savedWorkspace.section) ? savedWorkspace.section : 'information');
+  useEffect(() => { if (securityRoute) setTab('services'); }, [securityRoute]);
   useEffect(() => {
     try { sessionStorage.setItem(workspaceKey, JSON.stringify({ tab, section })); } catch { /* Navigation still works without storage. */ }
   }, [workspaceKey, tab, section]);
@@ -384,7 +388,13 @@ export default function ProductOverview() {
       </header>
       <nav aria-label="Product workspace" className="product-tabs">
         {([['overview', 'Overview'], ['setup', 'Profile setup'], ['services', 'Context & services'], ['knowledge', 'Knowledge'], ['budget', 'Budget & spend']] as const).map(([value, label]) =>
-          <button type="button" key={value} aria-current={tab === value ? 'page' : undefined} onClick={() => setTab(value)}>{label}</button>)}
+          <button type="button" key={value} aria-current={tab === value ? 'page' : undefined} onClick={() => {
+            setTab(value);
+            if (productId && projectId) {
+              if (value === 'services') navigate(`${productPath(productId, projectId)}/services/security`);
+              else if (securityRoute) navigate(productPath(productId, projectId));
+            }
+          }}>{label}</button>)}
       </nav>
       {tab === 'knowledge' && productId && <Knowledge productId={productId} />}
       {tab === 'budget' && productId && projectId && <ProductBudget key={key} productId={productId} projectId={projectId} />}
@@ -527,6 +537,7 @@ export default function ProductOverview() {
                 <h3 className="font-semibold">{peer === 'context' ? 'Product Context' : 'L5 services'}: {server.peer_availability![peer].status}</h3><p className="product-muted">{server.peer_availability![peer].message}</p>
               </div>) : <p className="product-muted">Context and service availability has not been reported. Your saved product remains available.</p>}
             </section>
+            {tab === 'services' && productId && projectId && <ProductServices key={`${productId}:${projectId}`} productId={productId} projectId={projectId} tenantId={server.tenant_id} />}
           </div>
           <div hidden={tab === 'services' || (tab === 'setup' && section !== 'basic')}>
             {productId && projectId && user?.id && user?.orgId && <ProductPeople key={`${key}:people`} productId={productId} projectId={projectId} orgId={user.orgId} userId={user.id} revision={server.revision} onSaved={refresh} onPeople={setPeople} />}

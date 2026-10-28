@@ -1,0 +1,32 @@
+import { useCallback, useRef, useState } from 'react';
+import type { SecurityConfiguration as Configuration, Versioned } from '@/services/l5Services';
+import SecurityConfiguration from './SecurityConfiguration';
+import SecurityBindings from './SecurityBindings';
+import SecurityRuns from './SecurityRuns';
+import SecurityResults from './SecurityResults';
+
+interface Props { productId: string; projectId: string; tenantId: string }
+
+export default function ProductServices({ productId, projectId, tenantId }: Props) {
+  const [configuration, setConfiguration] = useState<Versioned<Configuration> | null>(null);
+  const [revoked, setRevoked] = useState(false);
+  const [accessEpoch, setAccessEpoch] = useState(0);
+  const accessDenied = useRef(false);
+  const onAccessDenied = useCallback(() => { accessDenied.current = true; setRevoked(true); setConfiguration(null); }, []);
+  const onRead = useCallback((value: Versioned<Configuration> | null) => {
+    if (!accessDenied.current) setConfiguration(value);
+  }, []);
+  return <div className="space-y-5">
+    <nav aria-label="Available Product services"><span aria-current="page">Security</span></nav>
+    {revoked ? <div role="alert">Security access is unavailable. Previously shown details have been removed.
+      <button type="button" onClick={() => { setConfiguration(null); setAccessEpoch(current => current + 1); accessDenied.current = false; setRevoked(false); }}>Refresh Security access</button>
+    </div> : <div key={accessEpoch} className="space-y-5">
+      <SecurityConfiguration productId={productId} projectId={projectId} tenantId={tenantId} onRead={onRead} onAccessDenied={onAccessDenied} />
+      {configuration && <>
+        <SecurityBindings productId={productId} projectId={projectId} configuration={configuration} onAccessDenied={onAccessDenied} />
+        <SecurityRuns productId={productId} projectId={projectId} configuration={configuration} onAccessDenied={onAccessDenied} />
+        <SecurityResults productId={productId} projectId={projectId} configuration={configuration} onAccessDenied={onAccessDenied} />
+      </>}
+    </div>}
+  </div>;
+}

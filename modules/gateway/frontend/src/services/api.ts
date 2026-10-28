@@ -65,8 +65,8 @@ export class ApiClient {
     }
   }
 
-  async request<T>(endpoint: string, options: RequestOptions = {}): Promise<T> {
-    const { method = 'GET', headers = {}, body, signal, preserveSessionOnUnauthorized } = options;
+  private async send(endpoint: string, options: RequestOptions = {}): Promise<Response> {
+    const { method = 'GET', headers = {}, body, signal } = options;
 
     const token = this.getToken();
     const requestHeaders: Record<string, string> = {
@@ -90,8 +90,20 @@ export class ApiClient {
     }
 
     // nosemgrep: tmp.gitlab.nodejs_scan.javascript-ssrf-rule-node_ssrf — browser-side fetch of own API base; SSRF is not a client-side vulnerability
-    const response = await fetch(`${this.baseUrl}${endpoint}`, config);
-    return this.handleResponse<T>(response, preserveSessionOnUnauthorized);
+    return fetch(`${this.baseUrl}${endpoint}`, config);
+  }
+
+  async request<T>(endpoint: string, options: RequestOptions = {}): Promise<T> {
+    const response = await this.send(endpoint, options);
+    return this.handleResponse<T>(response, options.preserveSessionOnUnauthorized);
+  }
+
+  async requestWithEtag<T>(endpoint: string, options: RequestOptions = {}): Promise<{ value: T; etag: string }> {
+    const response = await this.send(endpoint, options);
+    const value = await this.handleResponse<T>(response, options.preserveSessionOnUnauthorized);
+    const etag = response.headers.get('ETag');
+    if (!etag) throw new Error('The service did not return a revision token. Refresh before editing.');
+    return { value, etag };
   }
 
   async get<T>(endpoint: string, signal?: AbortSignal, preserveSessionOnUnauthorized = false): Promise<T> {

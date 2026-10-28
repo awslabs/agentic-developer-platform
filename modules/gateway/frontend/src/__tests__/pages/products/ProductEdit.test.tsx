@@ -22,6 +22,7 @@ const latest: ProductProfile = { ...first, revision: 2, product: { ...first.prod
 async function renderOverview() {
   const view = render(<MemoryRouter initialEntries={['/products/one/projects/two']}><Routes>
     <Route path="/products/:productId/projects/:projectId" element={<ProductOverview />} />
+    <Route path="/products/:productId/projects/:projectId/services/security" element={<ProductOverview />} />
   </Routes></MemoryRouter>);
   await userEvent.click(await screen.findByRole('button', { name: 'Profile setup' }));
   return view;

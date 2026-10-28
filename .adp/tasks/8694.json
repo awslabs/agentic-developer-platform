@@ -1,0 +1,621 @@
+{
+  "version": 2,
+  "issue": 8694,
+  "updated_at": "2026-10-28T00:18:43.287Z",
+  "node_address": "l5-security-8682/epic-8682/w03-assessments-clients/sa12-build",
+  "flow_id": "53b84f8a-1d18-4432-a195-dbd1f148bc1a",
+  "plan": [
+    {
+      "id": "setup",
+      "title": "Configure Security from the Product workspace without starting work",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-t1",
+        "AC-01-c2",
+        "AC-01-t2",
+        "SCN-01-c-wire",
+        "SCN-01-t1",
+        "AC-01-t3",
+        "R1-c1"
+      ],
+      "completed": 8,
+      "total": 8
+    },
+    {
+      "id": "assess",
+      "title": "Start an assessment explicitly and inspect truthful progress and results",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-c2",
+        "AC-02-t2",
+        "SCN-02-c-wire",
+        "SCN-02-t1",
+        "R2-c1"
+      ],
+      "completed": 7,
+      "total": 7
+    },
+    {
+      "id": "safety",
+      "title": "Prevent stale writes and remove data when access is revoked",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-c2",
+        "AC-03-t2",
+        "SCN-03-c-wire",
+        "SCN-03-t1",
+        "R3-c1"
+      ],
+      "completed": 7,
+      "total": 7
+    },
+    {
+      "id": "merge-compatibility",
+      "title": "Preserve Security and GitLab behavior in the combined Product workspace",
+      "status": "in_progress",
+      "taskIds": [
+        "merge-repair"
+      ],
+      "completed": 1,
+      "total": 1
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Connect Security configuration and Product navigation with typed reads and conditional saves",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/pages/products/services/SecurityConfiguration.tsx"
+      ],
+      "note": "Existing completion retained; related tests passed in the final affected suite.",
+      "planStep": {
+        "id": "setup",
+        "title": "Configure Security from the Product workspace without starting work"
+      },
+      "commits": [
+        "70c012b"
+      ],
+      "started_at": "2026-10-27T22:20:17.312Z",
+      "finished_at": "2026-10-27T22:25:25.704Z",
+      "run_id": "orch:aec07d66-72ea-5b22-92f6-75fa7ac3e672",
+      "attempt": 1,
+      "checkpoint_note": "Existing completion retained; related tests passed in the final affected suite."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Verify configuration readback and no side effects with frontend client/component fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/pages/products/services/ProductServices.test.tsx"
+      ],
+      "note": "Passed in the final 164-test affected suite.",
+      "planStep": {
+        "id": "setup",
+        "title": "Configure Security from the Product workspace without starting work"
+      },
+      "started_at": "2026-10-27T22:25:25.704Z",
+      "finished_at": "2026-10-27T22:25:25.704Z",
+      "run_id": "orch:aec07d66-72ea-5b22-92f6-75fa7ac3e672",
+      "attempt": 1,
+      "checkpoint_note": "Passed in the final 164-test affected suite."
+    },
+    {
+      "id": "AC-01-c2",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Expose binding choices, lifecycle, source selection and confirmation for owned cleanup",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/pages/products/services/SecurityBindings.tsx"
+      ],
+      "note": "Existing implementation retained; R1 selection safety and R3 denied-reconciliation handling repaired.",
+      "planStep": {
+        "id": "setup",
+        "title": "Configure Security from the Product workspace without starting work"
+      },
+      "commits": [
+        "1c042f9"
+      ],
+      "started_at": "2026-10-27T22:25:25.704Z",
+      "finished_at": "2026-10-27T22:31:53.727Z",
+      "run_id": "orch:aec07d66-72ea-5b22-92f6-75fa7ac3e672",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation retained; R1 selection safety and R3 denied-reconciliation handling repaired."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Verify binding lifecycle and missing-choice states with component fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c2",
+        "R1-c1"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/pages/products/services/SecurityBindings.test.tsx"
+      ],
+      "note": "Passed, including new reverse-order selection and refresh regressions verifying cleanup targets the current binding.",
+      "planStep": {
+        "id": "setup",
+        "title": "Configure Security from the Product workspace without starting work"
+      },
+      "started_at": "2026-10-27T22:31:53.727Z",
+      "finished_at": "2026-10-27T22:31:53.727Z",
+      "run_id": "orch:aec07d66-72ea-5b22-92f6-75fa7ac3e672",
+      "attempt": 1,
+      "checkpoint_note": "Passed, including new reverse-order selection and refresh regressions verifying cleanup targets the current binding."
+    },
+    {
+      "id": "SCN-01-c-wire",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Wire the configuration browser path to the Product workspace and shared API client",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/pages/products/ProductOverview.tsx"
+      ],
+      "note": "Existing completion retained; Product tests and production build passed.",
+      "planStep": {
+        "id": "setup",
+        "title": "Configure Security from the Product workspace without starting work"
+      },
+      "commits": [
+        "4a53763"
+      ],
+      "started_at": "2026-10-27T22:31:53.727Z",
+      "finished_at": "2026-10-27T22:42:45.611Z",
+      "run_id": "orch:aec07d66-72ea-5b22-92f6-75fa7ac3e672",
+      "attempt": 1,
+      "checkpoint_note": "Existing completion retained; Product tests and production build passed."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run configure_security browser scenario with isolated two-Product transport fixtures",
+      "status": "done",
+      "covers": [
+        "SCN-01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/frontend/tests/e2e/l5-security.spec.ts"
+      ],
+      "note": "Prior reported completion retained; browser scenario not rerun during this repair.",
+      "planStep": {
+        "id": "setup",
+        "title": "Configure Security from the Product workspace without starting work"
+      },
+      "started_at": "2026-10-27T22:42:45.611Z",
+      "finished_at": "2026-10-27T22:42:45.611Z",
+      "run_id": "orch:aec07d66-72ea-5b22-92f6-75fa7ac3e672",
+      "attempt": 1,
+      "checkpoint_note": "Prior reported completion retained; browser scenario not rerun during this repair."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Expose explicit assessment target and binding choices plus run and provider progress",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/pages/products/services/SecurityRuns.tsx"
+      ],
+      "note": "Existing completion retained; run component tests passed. Live backend admission was not evaluated.",
+      "planStep": {
+        "id": "assess",
+        "title": "Start an assessment explicitly and inspect truthful progress and results"
+      },
+      "commits": [
+        "f8c0d6e"
+      ],
+      "started_at": "2026-10-27T22:42:45.611Z",
+      "finished_at": "2026-10-27T22:57:22.829Z",
+      "run_id": "orch:aec07d66-72ea-5b22-92f6-75fa7ac3e672",
+      "attempt": 1,
+      "checkpoint_note": "Existing completion retained; run component tests passed. Live backend admission was not evaluated."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Verify run admission, monitoring and progress with frontend fixtures",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/pages/products/services/SecurityRuns.test.tsx"
+      ],
+      "note": "Passed in the final 164-test affected suite.",
+      "planStep": {
+        "id": "assess",
+        "title": "Start an assessment explicitly and inspect truthful progress and results"
+      },
+      "started_at": "2026-10-27T22:57:22.829Z",
+      "finished_at": "2026-10-27T22:57:22.829Z",
+      "run_id": "orch:aec07d66-72ea-5b22-92f6-75fa7ac3e672",
+      "attempt": 1,
+      "checkpoint_note": "Passed in the final 164-test affected suite."
+    },
+    {
+      "id": "AC-02-c2",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Display scoped findings, comparison, triage and publication recovery without claiming false success",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/pages/products/services/SecurityResults.tsx"
+      ],
+      "note": "Existing implementation retained; R2 triage identity and response-order defects repaired.",
+      "planStep": {
+        "id": "assess",
+        "title": "Start an assessment explicitly and inspect truthful progress and results"
+      },
+      "commits": [
+        "b05efca"
+      ],
+      "started_at": "2026-10-27T22:57:22.829Z",
+      "finished_at": "2026-10-27T23:06:41.759Z",
+      "run_id": "orch:aec07d66-72ea-5b22-92f6-75fa7ac3e672",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation retained; R2 triage identity and response-order defects repaired."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Verify partial, empty and source-denied results with accessible component fixtures",
+      "status": "done",
+      "covers": [
+        "AC-02-c2",
+        "R2-c1"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/pages/products/services/SecurityResults.test.tsx"
+      ],
+      "note": "Passed, including five new regressions covering equal-ETag selection races, delayed result detail and late triage-write success/conflict responses.",
+      "planStep": {
+        "id": "assess",
+        "title": "Start an assessment explicitly and inspect truthful progress and results"
+      },
+      "started_at": "2026-10-27T23:06:41.759Z",
+      "finished_at": "2026-10-27T23:06:41.759Z",
+      "run_id": "orch:aec07d66-72ea-5b22-92f6-75fa7ac3e672",
+      "attempt": 1,
+      "checkpoint_note": "Passed, including five new regressions covering equal-ETag selection races, delayed result detail and late triage-write success/conflict responses."
+    },
+    {
+      "id": "SCN-02-c-wire",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Connect run and results browser controls to real Product routes and API operations",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/pages/products/services/SecurityRuns.tsx"
+      ],
+      "note": "Existing completion retained; affected component tests and production build passed.",
+      "planStep": {
+        "id": "assess",
+        "title": "Start an assessment explicitly and inspect truthful progress and results"
+      },
+      "commits": [
+        "d895b7a"
+      ],
+      "started_at": "2026-10-27T23:06:41.759Z",
+      "finished_at": "2026-10-27T23:12:33.459Z",
+      "run_id": "orch:aec07d66-72ea-5b22-92f6-75fa7ac3e672",
+      "attempt": 1,
+      "checkpoint_note": "Existing completion retained; affected component tests and production build passed."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run run_and_inspect browser scenario with partial and denied-source fixtures",
+      "status": "done",
+      "covers": [
+        "SCN-02-c-wire"
+      ],
+      "files": [
+        "modules/gateway/frontend/tests/e2e/l5-security.spec.ts"
+      ],
+      "note": "Prior reported completion retained; browser scenario not rerun during this repair.",
+      "planStep": {
+        "id": "assess",
+        "title": "Start an assessment explicitly and inspect truthful progress and results"
+      },
+      "commits": [
+        "c818468"
+      ],
+      "started_at": "2026-10-27T23:12:33.459Z",
+      "finished_at": "2026-10-27T23:12:33.459Z",
+      "run_id": "orch:aec07d66-72ea-5b22-92f6-75fa7ac3e672",
+      "attempt": 1,
+      "checkpoint_note": "Prior reported completion retained; browser scenario not rerun during this repair."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Surface stale edits and refresh choices without replaying a conflicting mutation",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/pages/products/services/SecurityConfiguration.tsx"
+      ],
+      "note": "Existing completion retained; stale-write tests passed.",
+      "planStep": {
+        "id": "safety",
+        "title": "Prevent stale writes and remove data when access is revoked"
+      },
+      "commits": [
+        "bce69b8"
+      ],
+      "started_at": "2026-10-27T23:12:33.459Z",
+      "finished_at": "2026-10-27T23:18:28.788Z",
+      "run_id": "orch:aec07d66-72ea-5b22-92f6-75fa7ac3e672",
+      "attempt": 1,
+      "checkpoint_note": "Existing completion retained; stale-write tests passed."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Verify 412 conflict, fresh read and deliberate retry with client/component fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/pages/products/services/ProductServices.test.tsx"
+      ],
+      "note": "Passed in the final 164-test affected suite.",
+      "planStep": {
+        "id": "safety",
+        "title": "Prevent stale writes and remove data when access is revoked"
+      },
+      "started_at": "2026-10-27T23:18:28.788Z",
+      "finished_at": "2026-10-27T23:18:28.788Z",
+      "run_id": "orch:aec07d66-72ea-5b22-92f6-75fa7ac3e672",
+      "attempt": 1,
+      "checkpoint_note": "Passed in the final 164-test affected suite."
+    },
+    {
+      "id": "AC-03-c2",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Clear scoped Security state on revoked access and avoid rendering foreign counts",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/pages/products/services/ProductServices.tsx",
+        "modules/gateway/frontend/src/pages/products/services/SecurityResults.tsx"
+      ],
+      "note": "Existing revocation behavior retained and verified through the repaired reconciliation-denial path.",
+      "planStep": {
+        "id": "safety",
+        "title": "Prevent stale writes and remove data when access is revoked"
+      },
+      "commits": [
+        "797f2bb"
+      ],
+      "started_at": "2026-10-27T23:18:28.788Z",
+      "finished_at": "2026-10-27T23:33:10.888Z",
+      "run_id": "orch:aec07d66-72ea-5b22-92f6-75fa7ac3e672",
+      "attempt": 1,
+      "checkpoint_note": "Existing revocation behavior retained and verified through the repaired reconciliation-denial path."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Verify revoked and foreign-product results are hidden with client/component fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c2",
+        "R3-c1"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/pages/products/services/ProductServices.test.tsx",
+        "modules/gateway/frontend/src/__tests__/pages/products/services/SecurityResults.test.tsx"
+      ],
+      "note": "Passed, including HTTP 403 and 404 reconciliation regressions verifying all four Security panels and displayed counts disappear until explicit refresh.",
+      "planStep": {
+        "id": "safety",
+        "title": "Prevent stale writes and remove data when access is revoked"
+      },
+      "started_at": "2026-10-27T23:33:10.888Z",
+      "finished_at": "2026-10-27T23:33:10.888Z",
+      "run_id": "orch:aec07d66-72ea-5b22-92f6-75fa7ac3e672",
+      "attempt": 1,
+      "checkpoint_note": "Passed, including HTTP 403 and 404 reconciliation regressions verifying all four Security panels and displayed counts disappear until explicit refresh."
+    },
+    {
+      "id": "SCN-03-c-wire",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Wire stale-edit and revoked-read behavior across Product navigation and API requests",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/tests/e2e/l5-security.spec.ts"
+      ],
+      "note": "Existing completion retained; browser fixture unchanged.",
+      "planStep": {
+        "id": "safety",
+        "title": "Prevent stale writes and remove data when access is revoked"
+      },
+      "commits": [
+        "50a11c9"
+      ],
+      "started_at": "2026-10-27T23:33:10.888Z",
+      "finished_at": "2026-10-27T23:40:22.782Z",
+      "run_id": "orch:aec07d66-72ea-5b22-92f6-75fa7ac3e672",
+      "attempt": 1,
+      "checkpoint_note": "Existing completion retained; browser fixture unchanged."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run cross_client_and_revocation browser scenario with isolated tenant fixtures",
+      "status": "done",
+      "covers": [
+        "SCN-03-c-wire"
+      ],
+      "files": [
+        "modules/gateway/frontend/tests/e2e/l5-security.spec.ts"
+      ],
+      "note": "Prior reported completion retained; browser scenario not rerun. The concurrent writer remains an HTTP fixture, not the CLI binary.",
+      "planStep": {
+        "id": "safety",
+        "title": "Prevent stale writes and remove data when access is revoked"
+      },
+      "started_at": "2026-10-27T23:40:22.782Z",
+      "finished_at": "2026-10-27T23:40:22.782Z",
+      "run_id": "orch:aec07d66-72ea-5b22-92f6-75fa7ac3e672",
+      "attempt": 1,
+      "checkpoint_note": "Prior reported completion retained; browser scenario not rerun. The concurrent writer remains an HTTP fixture, not the CLI binary."
+    },
+    {
+      "id": "AC-01-t3",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Validate documented user workflow and public-document safety check",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c2"
+      ],
+      "files": [
+        "docs/l5-services/user-guide.md",
+        "docs/l5-services/README.md"
+      ],
+      "note": "Prior reported completion retained; documentation unchanged and documentation check not rerun.",
+      "planStep": {
+        "id": "setup",
+        "title": "Configure Security from the Product workspace without starting work"
+      },
+      "commits": [
+        "68a1700"
+      ],
+      "started_at": "2026-10-27T23:40:22.782Z",
+      "finished_at": "2026-10-27T23:49:25.820Z",
+      "run_id": "orch:aec07d66-72ea-5b22-92f6-75fa7ac3e672",
+      "attempt": 1,
+      "checkpoint_note": "Prior reported completion retained; documentation unchanged and documentation check not rerun."
+    },
+    {
+      "id": "merge-repair",
+      "kind": "code",
+      "criterion": "Preserve Security story and current base behavior",
+      "title": "Resolve the Product workspace import conflict without losing either panel",
+      "status": "done",
+      "covers": [
+        "SCN-01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/pages/products/ProductOverview.tsx"
+      ],
+      "note": "Prior resolution is present in inspected head 07b6685267c31589396c3c0e3d1e13ee272fe460. File unchanged in this repair; affected tests and build passed.",
+      "planStep": {
+        "id": "merge-compatibility",
+        "title": "Preserve Security and GitLab behavior in the combined Product workspace"
+      },
+      "started_at": "2026-10-28T00:08:53.141Z",
+      "finished_at": "2026-10-28T00:08:53.141Z",
+      "run_id": "e691578f-e884-587d-8cfa-94413a16035a",
+      "attempt": 1,
+      "checkpoint_note": "Prior resolution is present in inspected head 07b6685267c31589396c3c0e3d1e13ee272fe460. File unchanged in this repair; affected tests and build passed."
+    },
+    {
+      "id": "R1-c1",
+      "kind": "code",
+      "criterion": "R1 / AC-01",
+      "title": "Discard outdated binding reads and verify lifecycle targets",
+      "status": "done",
+      "covers": [
+        "AC-01-c2"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/pages/products/services/SecurityBindings.tsx"
+      ],
+      "note": "Mechanical repair verified by two reverse-order response regressions. Cleanup submits only the current binding and its ETag.",
+      "planStep": {
+        "id": "setup",
+        "title": "Configure Security from the Product workspace without starting work"
+      },
+      "started_at": "2026-10-28T00:18:43.287Z",
+      "finished_at": "2026-10-28T00:18:43.287Z",
+      "run_id": "e691578f-e884-587d-8cfa-94413a16035a",
+      "attempt": 1,
+      "checkpoint_note": "Mechanical repair verified by two reverse-order response regressions. Cleanup submits only the current binding and its ETag."
+    },
+    {
+      "id": "R2-c1",
+      "kind": "code",
+      "criterion": "R2 / AC-02 / AC-03",
+      "title": "Keep triage decisions and ETags tied to the selected result and finding",
+      "status": "done",
+      "covers": [
+        "AC-02-c2"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/pages/products/services/SecurityResults.tsx"
+      ],
+      "note": "Mechanical repair verified by five regressions. Selection changes invalidate pending responses, and saves check both result and finding identity.",
+      "planStep": {
+        "id": "assess",
+        "title": "Start an assessment explicitly and inspect truthful progress and results"
+      },
+      "started_at": "2026-10-28T00:18:43.287Z",
+      "finished_at": "2026-10-28T00:18:43.287Z",
+      "run_id": "e691578f-e884-587d-8cfa-94413a16035a",
+      "attempt": 1,
+      "checkpoint_note": "Mechanical repair verified by five regressions. Selection changes invalidate pending responses, and saves check both result and finding identity."
+    },
+    {
+      "id": "R3-c1",
+      "kind": "code",
+      "criterion": "R3 / AC-03",
+      "title": "Remove all Security state when reconciliation denies access",
+      "status": "done",
+      "covers": [
+        "AC-03-c2"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/pages/products/services/SecurityBindings.tsx"
+      ],
+      "note": "Mechanical repair verified by workspace-level HTTP 403 and 404 regressions, including explicit fresh-read recovery without another provider operation.",
+      "planStep": {
+        "id": "safety",
+        "title": "Prevent stale writes and remove data when access is revoked"
+      },
+      "started_at": "2026-10-28T00:18:43.287Z",
+      "finished_at": "2026-10-28T00:18:43.287Z",
+      "run_id": "e691578f-e884-587d-8cfa-94413a16035a",
+      "attempt": 1,
+      "checkpoint_note": "Mechanical repair verified by workspace-level HTTP 403 and 404 regressions, including explicit fresh-read recovery without another provider operation."
+    }
+  ]
+}
