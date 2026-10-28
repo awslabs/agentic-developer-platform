@@ -2,14 +2,14 @@
 
 ## Description
 
-Evaluate the code phase of the [POC flow](../README.md). Follow its [verification contract](../verification.md). This evaluation uses the existing tick-owned engine-repository-evidence-v1 reader, with the predecessor/check bindings in proposal.authored.json. It dispatches no custom runner or deployment. Named owners/delegation and private launch inputs are accepted before execution; S01 verifies them. No work is dispatched by creating this issue.
+Evaluate the code phase of the [POC flow](../README.md). Follow its [verification contract](../verification.md). This evaluation uses the existing tick-owned engine-repository-evidence-v1 reader, with the predecessor/check bindings in proposal.authored.json. It dispatches no custom runner or deployment. Code work starts after initial acceptance; S01 records readiness gaps. Named owners/delegation and private launch inputs must be verified before live operations. No work is dispatched by creating this issue.
 
 ## Checks (all must pass — no judgment calls)
 
 1. For each of the 12 direct code predecessors, the native reader resolves the current PR binding and independently verifies its merge receipt. Diagnostic equivalent: `gh api repos/aws-e/adp/pulls/"$PR_NUMBER" --jq '{merged,merge_commit_sha,head:.head.sha}'` returns `merged: true`, the accepted merge SHA and the bound PR head. Unknown or stale bindings fail.
 2. `gh api repos/aws-e/adp/commits/"$PR_HEAD"/check-runs` contains every required successful check declared for that predecessor, from app ID 15368 and the bound workflow where supplied. The machine reader performs these checks with the registered installation. Missing, pending, failed or skipped required checks do not pass. Source: all 12 stories' code/CI validation contracts.
 3. S01 requires existing Public Documentation `check`; S12 existing Gateway `Lint`/`Test` and Insights `verify`. S09 introduces `DevLake POC / verify`; its later consumers require that job alongside their declared component CI. Early stories cannot be blocked on a later-created job.
-4. The engine records 12 verified merge/check sources and automatically releases the campaign operation. This does not close live feature ACs. Accepted private launch inputs and S07 runner/repair/continuation self-checks are rechecked by the operation before cloud effects.
+4. The engine records 12 verified merge/check sources and releases the campaign operation only when its own admission requirements are satisfied. This does not close live feature ACs. Accepted private launch inputs and S07 runner/repair/continuation self-checks are rechecked by the operation before cloud effects.
 
 ## Defect protocol
 

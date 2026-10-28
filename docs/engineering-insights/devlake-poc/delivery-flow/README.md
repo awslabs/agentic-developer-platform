@@ -1,11 +1,15 @@
 # DevLake POC delivery flow — epic #8887
 
 **Prepare and merge the compatible code, then qualify one coordinated release.**
-There are no per-story deployment gates. This is an authored, inactive proposal;
-no flow has been registered, no agent dispatched and no deployment performed.
+There are no per-story deployment gates. Initial acceptance starts repository
+code work; private launch bindings remain mandatory before live operations.
+The initial registration incorrectly made S01 depend on a placeholder environment
+connection. The corrected proposal makes S01 consume the repository design and
+record unresolved launch facts without blocking independent implementation. See the
+[registration and parallel execution contract](parallel-execution.md).
 The 13 existing feature stories keep their acceptance criteria and native links.
-Three machine evaluations conclude the three waves. After initial launch admission
-and scoped acceptance, routine execution is unattended; see the
+Three machine evaluations conclude the three waves. Code delivery is unattended
+after initial acceptance; live execution also requires scoped launch admission. See the
 [unattended execution contract](unattended-execution.md).
 
 Evaluations: [code readiness #9110](https://github.com/aws-e/adp/issues/9110),
@@ -83,16 +87,23 @@ The pattern follows these recent repository precedents:
 | [Verification](verification.md) | Evidence, evaluation commands, shared harness ownership and operating/cleanup handoff. |
 | [Policy intent](policy-intent.json) | Proposed limits, machine acceptance and bounded repair authority. |
 | [Unattended execution](unattended-execution.md) | Initial launch admission, recovery, soak, recommendations and automatic closure. |
-| [Launch contract](launch-contract.json) | Required private bindings and initial owner decisions; unresolved means not launchable. |
+| [Launch contract](launch-contract.json) | Required private bindings and owner decisions; unresolved runtime facts block operations, not independent code work. |
 | [Repair scope](repair-scope.json) | Exact allowed files, required CI and exclusions enforced by mediated repair. |
 | [Validation](validation-results.md) | Executed authoring checks and their limits. |
 
 ## Before registration and execution
 
-Before initial acceptance, resolve the actual tenant, Product/Project/catalog identities,
-component, integration, operator and delegated acceptance owners, provider consents,
-evaluation rubric and default retention/removal. S01 verifies these accepted inputs;
-implementation generates disposable fixtures without asking users to prepare them.
+Registration may bind the verified tenant, Product/Project and repository while
+leaving runtime inputs explicitly unresolved. Initial approval admits repository
+code work only where its prerequisites are satisfied. The private receipt records the real flow ID and plan
+hash; neither is fabricated or published as example configuration.
+
+Before initial acceptance, verify tenant, Product/Project, repository and code
+actor identity. S01 records the scope, field maps, measurement plan and explicit
+readiness gaps. Before dependent live work, resolve catalog identities, component,
+integration, operator and delegated acceptance owners, provider consents,
+evaluation rubric and default retention/removal. Implementation generates
+disposable fixtures only under those verified consents.
 Do not derive access from an issue comment or substitute another flow's targets.
 The public proposal intentionally has blank `org_id`, omits unresolved `product_id`
 and has no authorized environment connection. `org-resolved-at-registration` in
@@ -100,7 +111,7 @@ the proposed policy is only an authoring sentinel; replace it and root `org_id`
 with the same verified tenant before submission. No `submission.json` or flow ID
 is invented.
 
-The two operations bindings name `unresolved-poc-target`. Before acceptance,
+The two operations bindings name `unresolved-poc-target`. Before live admission,
 replace it and the generic v2 contract sentinels with actual registered target,
 connection, resource and private launch-manifest references. Both operations now
 carry complete contract templates and resolve future workflow definitions through
@@ -108,7 +119,9 @@ verified predecessor receipts. Qualify the operations executor and durable
 continuation across gateway, worker and scheduler, and the existing self-hosted
 runner pool for short jobs and the workflow/engine for the 56-hour campaign window. S07 delivers the runner/checker and its CI/permission preflight before cloud
 effects; the actual repair/resumption exercise runs inside the admitted campaign
-before the timed soak and final acceptance. No human binding amendment is planned.
+before the timed soak and final acceptance. If code work was accepted with runtime
+bindings unresolved, use the native amendment path to bind the verified launch
+context without resetting progress or assuming new authority.
 
 S01 checks existing RDS IAM support/headroom, current #8373/#8374/#8375 capability
 readiness, #7295 requirements decisions and V13 live deferral. This flow does not
@@ -117,7 +130,7 @@ proof blocks the affected runtime action; reviewed interfaces can still unblock
 code work. The deployment operator confirms the AWS account and existing approval
 under the canonical deployment guide before any cloud mutation.
 
-Proposed bounds are $1,500 aggregate agent spend, 14 days, three concurrent actions,
+Proposed bounds are $1,500 aggregate agent spend, 14 days, two concurrent actions,
 three attempts per node stage and explicit expiry on 2026-11-10. These are review
 ceilings, not approved spend or delivery estimates. S01 separately sets cloud,
 provider and DB load budgets and resource expiry. Refresh expired bounds through

@@ -28,7 +28,7 @@
       "max_spend_usd": "1500",
       "max_wall_clock_seconds": 1209600,
       "max_attempts_per_node": 3,
-      "max_concurrent_actions": 3
+      "max_concurrent_actions": 2
     },
     "repair_paths": [
       ".github/workflows/devlake-poc-qualify.yml",
@@ -151,5 +151,5 @@
     "S09/S07 code and permission preflight precede cloud effects; actual repair/recovery proof runs inside the same admitted campaign before its timed soak/acceptance"
   ],
   "budget_basis": "Review ceiling only, not an estimate or approved spend. Includes descendants; S01 also bounds cloud/provider costs and 14-day resource expiry. Refresh explicit expiry through reviewed plan revision if execution starts later.",
-  "execution_mode": "Unattended after initial launch admission; zero routine human evaluations or adoption/cleanup approvals."
+  "execution_mode": "Code delivery unattended after initial approval; live operations also require verified private launch bindings and authority. Zero routine human evaluations or adoption/cleanup approvals."
 }

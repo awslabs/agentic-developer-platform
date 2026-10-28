@@ -1,6 +1,8 @@
 {
   "schema_version": 1,
-  "status": "unresolved-not-launchable",
+  "status": "runtime-unresolved; independent-code-work-admissible-after-initial-approval",
+  "code_admission": "Verified tenant/Product/Project/repository, code actor authority and initial flow approval. S01 reads the repository design and records readiness gaps; no environment connection is required for code-only work.",
+  "runtime_binding_handoff": "Coordinator resolves actual launch bindings and authority while code work runs. An accepted flow uses a native plan amendment preserving progress; unresolved operations remain blocked. Code approval does not grant environment access.",
   "private_bindings_required": [
     "org_id",
     "product_id",
@@ -32,5 +34,7 @@
     "S07 completion consumer only closes matching accepted requirements after final machine verdict"
   ],
   "exception_policy": "Stop affected action and finalize owned resources on revoked authority, out-of-scope changes, exhausted limits or failed recovery. Report an explicit blocked/failed outcome; never pass or silently expand scope.",
-  "future_definition_rule": "The fixed definition_revision is an authoring baseline. Each operations binding has definition_predecessor; the engine resolves the reviewed future workflow definition from that receipt without a mid-run policy amendment."
+  "future_definition_rule": "The fixed definition_revision is an authoring baseline. Each operations binding has definition_predecessor; the engine resolves the reviewed future workflow definition from that receipt without a mid-run policy amendment.",
+  "registration_status": "initial approval recorded; runtime bindings outstanding; see private flow receipts for execution status",
+  "parallel_execution_contract": "parallel-execution.md"
 }

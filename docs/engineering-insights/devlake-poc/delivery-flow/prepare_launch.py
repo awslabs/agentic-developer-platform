@@ -79,7 +79,7 @@ def main():
         # Do not echo private configuration, IDs, endpoints or paths in diagnostics.
         print("Private draft not produced: check binding fields, expiry, native schema and an unused output outside the repository.", file=sys.stderr)
         return 1
-    print("Private draft valid and still inert. Server readiness must verify registered bindings, actor authority and launch receipts before acceptance.")
+    print("Private draft valid and still inert. Server readiness must verify bindings, actor authority and launch receipts before live operations. Already accepted flows require a native amendment preserving their current plan and progress.")
     return 0
 
 

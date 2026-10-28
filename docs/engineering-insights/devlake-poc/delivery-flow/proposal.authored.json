@@ -1,10 +1,10 @@
 {
   "flow_slug": "devlake-poc-8887",
-  "title": "DevLake connector POC \u2014 build together, qualify one release",
+  "title": "DevLake connector POC \u2014 parallel build, one acceptance campaign",
   "org_id": "",
-  "spec_revision": "d35260e2c1030e08e726161db85dddffd2f96196",
+  "spec_revision": "d33abdf0b9ff245586fe98de7f9e3acb0ee571a7",
   "intent_ref": "8887",
-  "description": "INERT UNATTENDED-DESIGN PROPOSAL. Initial scoped acceptance only; machine evaluations, reviewed source delivery, bounded operations repair, one release campaign, durable soak and default finalization. Resolve private launch bindings before registration. Qualify actual actor paths automatically before cloud effects; document validation alone is not runtime proof.",
+  "description": "Two concurrent POC actions; reviewed source delivery, machine evaluations, bounded operations repair, one release campaign and default finalization. Initial acceptance permits repository code work. Private launch bindings and authority remain mandatory before live operations; unresolved runtime inputs do not block independent code work. Shared-file merge checks and runtime serialization follow the versioned parallel-execution contract; source access is not capability evidence.",
   "epic_metadata": [
     {
       "epic_ref": "epic-8887",
@@ -63,9 +63,9 @@
       "provider_repository_id": 1186991269,
       "required_inputs": [
         {
-          "name": "accepted-launch-contract",
-          "source": "environment:devlake-poc-launch-contract",
-          "description": "Preselected scope, owners/delegation, providers, private targets, rubric, retention, budget and authenticated approvals; no manual choice inside the run."
+          "name": "repository-design-contract",
+          "source": "repository:aws-e/adp",
+          "description": "Use the canonical architecture and S01 design under docs/engineering-insights/devlake-poc/. Deliver the reviewed scope, source-field map, measurement plan and readiness matrix. Record unresolved provider/owner/runtime facts explicitly; they block dependent live work, not this code-only story. Repository access supplies design inputs, not source consent or deployment authority."
         }
       ]
     },
@@ -129,7 +129,14 @@
           ]
         }
       ],
-      "provider_repository_id": 1186991269
+      "provider_repository_id": 1186991269,
+      "required_inputs": [
+        {
+          "name": "shared-file-ci-contract",
+          "source": "repository:aws-e/adp",
+          "description": "S09 implements the shared-file merge preflight in its existing verification script per docs/engineering-insights/devlake-poc/delivery-flow/parallel-execution.md. It checks current merge/CI receipts; declaration alone is not scheduler enforcement."
+        }
+      ]
     },
     {
       "address": "devlake-poc-8887/epic-8887/w01-build/s12",
@@ -371,7 +378,14 @@
           ]
         }
       ],
-      "provider_repository_id": 1186991269
+      "provider_repository_id": 1186991269,
+      "required_inputs": [
+        {
+          "name": "shared-cli-merge-order",
+          "source": "repository:aws-e/adp",
+          "description": "Before S11 merge, verify aws-e/adp PR #9132 is merged into current main with successful required CI, then rebase and check the shared CLI contract. S09 CI enforces this preflight. See docs/engineering-insights/devlake-poc/delivery-flow/parallel-execution.md. No cross-flow node dependency is implied."
+        }
+      ]
     },
     {
       "address": "devlake-poc-8887/epic-8887/w01-build/s03",
@@ -452,13 +466,13 @@
       "required_inputs": [
         {
           "name": "capability-8374",
-          "source": "repository:aws-e/adp#8374",
-          "description": "Reviewed interface/code handoff; required live capability proof is checked before release."
+          "source": "repository:aws-e/adp",
+          "description": "Repository access only. The developer must verify the reviewed interface/code handoff for https://github.com/aws-e/adp/issues/8374 before merging its consumer. S07 checks the required live capability proof before use. Issue closure and source access are not acceptance evidence."
         },
         {
           "name": "capability-8375",
-          "source": "repository:aws-e/adp#8375",
-          "description": "Reviewed interface/code handoff; required live capability proof is checked before release."
+          "source": "repository:aws-e/adp",
+          "description": "Repository access only. The developer must verify the reviewed interface/code handoff for https://github.com/aws-e/adp/issues/8375 before merging its consumer. S07 checks the required live capability proof before use. Issue closure and source access are not acceptance evidence."
         }
       ],
       "provider_repository_id": 1186991269
@@ -526,13 +540,13 @@
       "required_inputs": [
         {
           "name": "capability-8374",
-          "source": "repository:aws-e/adp#8374",
-          "description": "Reviewed interface/code handoff; required live capability proof is checked before release."
+          "source": "repository:aws-e/adp",
+          "description": "Repository access only. The developer must verify the reviewed interface/code handoff for https://github.com/aws-e/adp/issues/8374 before merging its consumer. S07 checks the required live capability proof before use. Issue closure and source access are not acceptance evidence."
         },
         {
           "name": "capability-8375",
-          "source": "repository:aws-e/adp#8375",
-          "description": "Reviewed interface/code handoff; required live capability proof is checked before release."
+          "source": "repository:aws-e/adp",
+          "description": "Repository access only. The developer must verify the reviewed interface/code handoff for https://github.com/aws-e/adp/issues/8375 before merging its consumer. S07 checks the required live capability proof before use. Issue closure and source access are not acceptance evidence."
         }
       ],
       "provider_repository_id": 1186991269
@@ -572,13 +586,13 @@
       "required_inputs": [
         {
           "name": "capability-8374",
-          "source": "repository:aws-e/adp#8374",
-          "description": "Reviewed interface/code handoff; required live capability proof is checked before release."
+          "source": "repository:aws-e/adp",
+          "description": "Repository access only. The developer must verify the reviewed interface/code handoff for https://github.com/aws-e/adp/issues/8374 before merging its consumer. S07 checks the required live capability proof before use. Issue closure and source access are not acceptance evidence."
         },
         {
           "name": "capability-8375",
-          "source": "repository:aws-e/adp#8375",
-          "description": "Reviewed interface/code handoff; required live capability proof is checked before release."
+          "source": "repository:aws-e/adp",
+          "description": "Repository access only. The developer must verify the reviewed interface/code handoff for https://github.com/aws-e/adp/issues/8375 before merging its consumer. S07 checks the required live capability proof before use. Issue closure and source access are not acceptance evidence."
         }
       ],
       "provider_repository_id": 1186991269
@@ -641,7 +655,14 @@
           ]
         }
       ],
-      "provider_repository_id": 1186991269
+      "provider_repository_id": 1186991269,
+      "required_inputs": [
+        {
+          "name": "cross-flow-runtime-coordination",
+          "source": "repository:aws-e/adp",
+          "description": "Implement campaign preflight in the existing S07 harness: fresh shared-capability receipts, compatible installed revisions, canonical target/state/migration locking, runner and DB headroom. Recheck before each mutation. Contract: docs/engineering-insights/devlake-poc/delivery-flow/parallel-execution.md."
+        }
+      ]
     },
     {
       "address": "devlake-poc-8887/epic-8887/w03-closure/s08",
@@ -675,9 +696,6 @@
       "kind": "eval",
       "title": "Automatically verify all reviewed code and required CI",
       "repository_identity": "aws-e/adp",
-      "evidence_expectations": [
-        "trusted-evaluation"
-      ],
       "evaluation": {
         "schema_version": 1,
         "acceptance_mode": "machine",
@@ -1617,17 +1635,17 @@
         },
         {
           "name": "registered-target",
-          "source": "environment:devlake-poc-target",
-          "description": "Resolve actual tenant/target and account approval before initial acceptance."
+          "source": "environment_connection:unresolved-poc-connection",
+          "description": "Resolve actual tenant/target and account approval before live operations."
         },
         {
           "name": "protected-connection",
-          "source": "environment_connection:devlake-poc-connection",
+          "source": "environment_connection:unresolved-poc-connection",
           "description": "Unresolved; no connection is authorized in the proposed policy."
         },
         {
           "name": "finalizer-ownership",
-          "source": "environment:devlake-poc-ledger",
+          "source": "environment_connection:unresolved-poc-connection",
           "description": "Private ledger, retention decisions and qualified independent failure/expiry finalizer."
         },
         {
@@ -1680,8 +1698,8 @@
         },
         {
           "name": "readiness",
-          "source": "environment:devlake-poc-release-readiness",
-          "description": "Initial accepted launch bindings; automatic S07 capability, CI/repair, runner-window and schema checks. No mid-flow human configuration."
+          "source": "environment_connection:unresolved-poc-connection",
+          "description": "Verified launch bindings and authority before live operations; automatic S07 capability, CI/repair, runner-window and schema checks. No mid-flow human configuration."
         }
       ],
       "evidence_expectations": [
@@ -1803,17 +1821,17 @@
         },
         {
           "name": "registered-target",
-          "source": "environment:devlake-poc-target",
-          "description": "Resolve actual tenant/target and account approval before initial acceptance."
+          "source": "environment_connection:unresolved-poc-connection",
+          "description": "Resolve actual tenant/target and account approval before live operations."
         },
         {
           "name": "protected-connection",
-          "source": "environment_connection:devlake-poc-connection",
+          "source": "environment_connection:unresolved-poc-connection",
           "description": "Unresolved; no connection is authorized in the proposed policy."
         },
         {
           "name": "finalizer-ownership",
-          "source": "environment:devlake-poc-ledger",
+          "source": "environment_connection:unresolved-poc-connection",
           "description": "Private ledger, retention decisions and qualified independent failure/expiry finalizer."
         },
         {
@@ -1826,8 +1844,8 @@
         },
         {
           "name": "readiness",
-          "source": "environment:devlake-poc-release-readiness",
-          "description": "Initial accepted launch bindings; automatic S07 capability, CI/repair, runner-window and schema checks. No mid-flow human configuration."
+          "source": "environment_connection:unresolved-poc-connection",
+          "description": "Verified launch bindings and authority before live operations; automatic S07 capability, CI/repair, runner-window and schema checks. No mid-flow human configuration."
         }
       ],
       "evidence_expectations": [
@@ -2077,7 +2095,7 @@
       "max_spend_usd": "1500",
       "max_wall_clock_seconds": 1209600,
       "max_attempts_per_node": 3,
-      "max_concurrent_actions": 3
+      "max_concurrent_actions": 2
     },
     "repair_paths": [
       ".github/workflows/devlake-poc-qualify.yml",

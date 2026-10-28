@@ -2,7 +2,7 @@
 
 ## Description
 
-Evaluate the closure phase of the [POC flow](../README.md). Follow its [verification contract](../verification.md). These commands are planned S07 deliverables, not installed tools today. A missing runner, field inventory or required input blocks evaluation; it is not permission to implement it here. Named owners/delegation and private launch inputs are accepted before execution; S01 verifies them. No work is dispatched by creating this issue.
+Evaluate the closure phase of the [POC flow](../README.md). Follow its [verification contract](../verification.md). These commands are planned S07 deliverables, not installed tools today. A missing runner, field inventory or required input blocks evaluation; it is not permission to implement it here. Code work starts after initial acceptance; S01 records readiness gaps. Named owners/delegation and private launch inputs must be verified before live operations. No work is dispatched by creating this issue.
 
 The operation runs the product checker before success; the machine evaluator independently verifies its exact Actions run/attempt and `summary.json` artifact using the accepted predicates. No manual dispatch or report acceptance is required.
 

@@ -1,25 +1,35 @@
 # Unattended execution contract
 
-After initial launch admission and owner acceptance, the flow must progress through
-implementation, review, CI, merge, one release campaign, evidence acceptance,
-recommendations and cleanup without routine human decisions. The earlier draft's
-three human evaluations and late configuration handoffs did not meet that requirement.
+Initial owner acceptance permits implementation, review, CI and merge using the
+registered repository. One release campaign, evidence acceptance, recommendations
+and cleanup proceed unattended only once their private launch bindings and
+authority are present. Missing runtime access must not prevent independent code
+work. No routine per-story human decision or deployment gate is introduced.
 
 This is an **unattended design**, not a claim of a qualified live run. Private
 launch bindings remain unresolved. The new connector code and product-specific
 runner are implementation deliverables of the flow; the installed engine/actor
-capabilities must be verified before admitting their effects. Never activate an
-unbound plan or replace missing evidence with a human pass.
+capabilities must be verified before admitting their effects. Never dispatch an
+unbound operation or replace missing evidence with a human pass. A code-start
+approval with an empty connection grant does not authorize cloud effects.
 
-## One launch boundary
+## Code admission and live launch admission
 
-Resolve the [launch contract](launch-contract.json) before initial acceptance:
+Before code admission, verify tenant/Product/Project and repository identity,
+initial approval and code actor authority. S01 consumes the repository design;
+it produces the scope, field map, measurement contract and a readiness matrix.
+Record missing facts with an owner/action and the precise dependent stage. Do
+not require a runtime connection merely to write or review those artifacts.
+
+Resolve the [launch contract](launch-contract.json) before live operations:
 tenant/Product/Project, registered target and connection, actual source/provider
 consents, scoped identities, accountable owners, delegated independent review,
 evaluation rubric, resource retention/removal, budgets and expiry. Credentials
-remain private references. S01 formalizes and verifies these accepted inputs; it
-does not stop mid-run to choose providers, ask for credentials or seek business
-approval. Agents generate disposable test data under those existing consents.
+remain private references. Prefer resolving these while code development runs.
+The coordinator owns the binding handoff; S07 revalidates it before effects.
+Agents generate disposable test data under actual source consents. Unresolved
+inputs keep the affected operation blocked; never label the whole campaign
+unattended-ready merely because its code phase can start.
 
 Preview must show only the registration-inserted acceptance gate. Set
 `ORCHESTRATION_AUTONOMY_GATE_EVERY_WAVE` off; verify all three evaluations and their
@@ -29,7 +39,7 @@ coordinator's access as a worker grant. Repository rules, provider authority and
 runtime capability checks must use the current registered installation/identity.
 
 Both operations nodes now carry the existing generic v2 delivery contract.
-Resolve its public `unresolved-*` values once before acceptance. Its fixed
+Resolve its public `unresolved-*` values before live admission. Its fixed
 definition revision is an authoring baseline; the existing
 `definition_predecessor` resolver obtains the future reviewed workflow from S07
 or the preceding verified release. Future SHAs are not guessed and no routine
@@ -40,11 +50,17 @@ Use [prepare_launch.py](prepare_launch.py) to materialize an inert private draft
 The private JSON must contain exactly `org_id`, `product_id`, `installation_id`,
 `connection_id`, `target`, `resource_id`, `launch_manifest` and `expires_at`.
 Values come from the verified launch context, not examples in another flow.
+This materializer is for a fully bound launch draft. An earlier inert registration
+may bind only verified tenant/Product/repository identity and retain unresolved
+runtime values; initial acceptance can start code work with no environment grant.
+For an already accepted flow, use a native plan amendment against the current
+version to bind verified runtime values and authority; never overwrite it with
+the materializer's fresh authored draft or infer a grant from earlier approval.
 Run it with `--config` pointing to that private file; add `--output` for a new
 file outside the repository, written with mode 0600. Without `--output` it only
 checks the document. It rejects placeholder bindings and an expiry that cannot
 cover the soak/recovery window. It never registers, approves or starts the flow.
-The remaining named environment inputs resolve through the registered launch
+The operations nodes' named environment inputs resolve through the registered launch
 manifest; server readiness must authenticate those bindings and receipts. A
 well-formed local configuration is not proof of permission or installed capability.
 
@@ -89,6 +105,15 @@ S11 derives the actual response-field inventory from reviewed TypeScript/backend
 schemas. S07 consumes that pinned artifact, checks real endpoint response keys
 and fixture provenance, and updates the issue's documentation automatically.
 Editing an issue is not a readiness gate or a source of acceptance authority.
+
+## Parallel work and prerequisite resolution
+
+Use the [parallel execution contract](parallel-execution.md), with at most two POC
+actions. Engine `repository:` inputs grant source availability, not issue or PR
+completion. Engine `environment_connection:` inputs identify admitted connections,
+not arbitrary readiness documents. S09 CI and S07 campaign checks supply the
+actual merge/capability/target evidence; their implementation is required before
+the respective shared merge or runtime effect.
 
 ## Repairs stay with the active operation
 

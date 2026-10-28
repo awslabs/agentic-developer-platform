@@ -8,7 +8,7 @@ broader capability. The POC informs that delivery without replacing its lineage,
 evidence or authorization contracts.
 
 This directory is the canonical home for the POC architecture, story designs and
-delivery flow. The flow is authored and inactive; implementation and live
+delivery flow. The flow is registered and inactive; implementation and live
 acceptance remain outstanding.
 
 | Start here | Purpose |

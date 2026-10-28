@@ -77,3 +77,11 @@ S09 qualifies repair CI coverage; S07 qualifies actual operations repair, the
 short-job credential renewal and 56-hour campaign window, restart recovery and post-verdict issue
 closure. S11's response fields come from reviewed schemas automatically. These
 checks add no application deployment stage. See [unattended execution](unattended-execution.md).
+
+## Coexistence with other flows
+
+The [parallel execution contract](parallel-execution.md) caps this POC at two
+concurrent actions, names the shared CLI merge ordering and records the engine
+input-resolution limits. S09 CI owns shared-file checks; S07 owns fresh capability
+evidence and shared-target serialization. These are implementation deliverables,
+not effects of adding a descriptive prerequisite.
