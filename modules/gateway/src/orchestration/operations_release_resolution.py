@@ -207,6 +207,7 @@ async def _retry_release(session, node, contract, plan, *, installation_id, repo
     """Require a settled, engine-authorized retry and its original release ledger."""
     from .developer_recovery import retry_context
     from .dispatch_pass import attempt_run_id
+    from .operations_release_retry_contract import settled_retry_contract
 
     try:
         recovery = await retry_context(session, node, node.attempts)
@@ -231,6 +232,7 @@ async def _retry_release(session, node, contract, plan, *, installation_id, repo
     ):
         raise CycleBlockedError("operations_release_retry_not_settled")
     previous_plan = await ancestor_plan(session, plan, execution.accepted_plan_version, node_id=node.id)
+    previous_contract = settled_retry_contract(contract, previous_plan) if previous_plan is not None else None
     unresolved = await session.scalar(
         select(OrchestrationAction.id)
         .where(
@@ -243,19 +245,20 @@ async def _retry_release(session, node, contract, plan, *, installation_id, repo
     report = await session.get(OrchestrationRunReport, run_id)
     if (
         previous_plan is None
+        or previous_contract is None
         or unresolved is not None
         or report is None
         or report.persona != contract.node.executor.persona
         or report.installation_id != installation_id
         or report.provider_repository_id != repository_id
         or not isinstance(report.dispatch_metadata, dict)
-        or await operational_execution_pins(session, node=node, execution=execution, contract=contract, run_id=run_id) is None
+        or await operational_execution_pins(session, node=node, execution=execution, contract=previous_contract, run_id=run_id) is None
     ):
         raise CycleBlockedError("operations_release_retry_evidence_unverified")
     recorded = report.dispatch_metadata["orchestration"]["release_binding"]
     if recorded.get("accepted_plan_hash") != previous_plan.plan_hash:
         raise CycleBlockedError("operations_release_retry_plan_changed")
-    return recorded
+    return recorded, previous_contract
 
 
 async def resolve_operations_release(session, node, *, installation_id, repository_id, provider=None, manifest_loader=None):
@@ -385,7 +388,13 @@ async def resolve_operations_release(session, node, *, installation_id, reposito
         # A preserved-node amendment can advance plan identity, never the release,
         # target, workflow or scoped predecessor receipts for a started node.
         plan_fields = {"accepted_plan_version", "accepted_plan_hash"}
-        original = {key: value for key, value in previous.items() if key not in plan_fields}
+        previous_record, previous_contract = previous
+        if previous_contract is not contract:
+            # _retry_release proved the only contract change is an explicitly
+            # accepted job-role addition. Preserve its old digest in history;
+            # the new attempt must carry and enforce the amended digest.
+            plan_fields.add("delivery_contract_digest")
+        original = {key: value for key, value in previous_record.items() if key not in plan_fields}
         resolved = {key: value for key, value in {**evidence, "pins": pins}.items() if key not in plan_fields}
         if original != resolved:
             raise CycleBlockedError("operations_release_retry_binding_changed")
