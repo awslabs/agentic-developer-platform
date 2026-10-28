@@ -134,10 +134,47 @@ Reference arrays use the six-field `RecordRef`; evidence uses `ArtifactRef`;
 timestamps use `Instant`; watermark/revision values are positive integers (initial
 invalidation watermark may be zero). IDs are bounded strings as in `Id`; reasons
 and topics are at most 1,000 characters. All objects reject additional fields.
+Producer `invalidation_pending` records a fenced, owed consumer invalidation;
+`invalidated` requires acknowledged removal or verified absence, never just a sent request.
+The L5 worker accepts a revocation only after a current Product verification callback
+confirms the exact source, scope and watermark. Publication of sourced private
+material remains disabled by default until the consumer's read fencing is qualified.
 Use non-enumerating 404, 410 expired revision and 503 unavailable consumer/schema.
 No silent fallback to an ungoverned knowledge write.
 Machine definitions are `ContextReceipt`, `ContextInvalidation`,
 `InvalidationReceipt`, `ContextQuery` and `ContextAnswer` respectively.
+
+Scheduled producer sweeps require a client bound to the currently verified
+delegation's tenant, Product and project. Filter owed SQL work to that scope before
+the batch limit and lease; another scope's publications and invalidations remain
+untouched for its own authorized worker. A client without a verified scope cannot
+run a sweep. The transport still checks current delegation on every request.
+Revocation queues invalidation even for an `unavailable` publication: a rejected
+receipt lookup does not prove that a previous timed-out POST was not admitted.
+
+Large results use bounded claim pages, not truncation. The producer freezes all
+claims in SQL and sends at most 100 claims and 100 evidence references per
+`Contribution` envelope. Single-page envelopes and receipts remain unchanged.
+Multi-page envelopes share the contribution ID, scope and result lineage, with
+`claim_page` containing zero-based `index`, page `count`, `total_claims` and
+`contribution_hash`. The hash is SHA-256 of the original complete producer payload
+(sorted JSON keys, compact separators, ASCII escaping), before paging. Reassemble
+claims and evidence in page-index order and remove `claim_page` to verify it.
+Each page's idempotency key appends `/pages/{index}` to the existing contribution
+key; retries send the same immutable pages. A conflicting page or inconsistent
+lineage, count or hash is rejected, never combined with another result.
+
+The consumer returns 202 while pages are incomplete, without a publication
+receipt or query-visible partial assessment. Only admission of every page with a
+matching full-payload hash and claim count creates the durable `ContextReceipt`.
+For multi-page admission it additionally requires `contribution_hash` and
+`claim_count`; producer validation rejects a partial or mismatched receipt.
+`record_refs` remains bounded and identifies the complete assessment's consumer
+records, not one record per claim. Receipt lookup recovers a lost final
+acknowledgement; otherwise retry replays pages without another Security run.
+Invalidation at the shared contribution ID fences both pending pages and admitted
+records, including late page replays. Compatible page admission/read fencing is
+part of the proposed #8149/SA15 consumer integration, not deployed proof.
 
 Context's existing snapshot v1 **business contribution** type is not an assessment
 record. The producer envelope retains Security evidence while #8149 implements a

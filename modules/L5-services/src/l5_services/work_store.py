@@ -170,13 +170,17 @@ async def finish_work(sessions, claim, *, state, provider_state=None, next_kind=
                                             observed_at=now, payload=observation))
         if result is not None:
             from l5_services.findings import normalize_result
+            from l5_services.publication.contributions import create_publication
 
             result_id = str(uuid4())
             detail, findings = normalize_result(run, result_id, 1, result, now)
-            session.add(AssessmentResult(tenant_id=claim.tenant_id, result_id=result_id,
-                                         run_id=claim.run_id, version=1, payload=result))
+            assessment = AssessmentResult(tenant_id=claim.tenant_id, result_id=result_id,
+                                          run_id=claim.run_id, version=1, payload=result)
+            session.add(assessment)
             session.add(detail)
             session.add_all(findings)
+            if run.service_id == "security":
+                session.add(create_publication(run, assessment, detail, findings, now=now))
         successor = None
         if next_kind is not None:
             successor = Work(tenant_id=claim.tenant_id, work_id=str(uuid4()),

@@ -23269,6 +23269,7 @@
                 "published",
                 "retry_wait",
                 "unavailable",
+                "invalidation_pending",
                 "invalidated"
               ]
             },
@@ -23443,6 +23444,7 @@
                 "published",
                 "retry_wait",
                 "unavailable",
+                "invalidation_pending",
                 "invalidated"
               ]
             },

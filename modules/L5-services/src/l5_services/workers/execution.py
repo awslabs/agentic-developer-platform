@@ -42,7 +42,8 @@ class ExecutionService:
     """One provider action per claimed message, with SQL-owned follow-up work."""
 
     def __init__(self, sessions, source_client, adapter, publish, authorize,
-                 *, archive_store=None, clock=None, binding_authorize=None, verify_event_target=None):
+                 *, archive_store=None, clock=None, binding_authorize=None, verify_event_target=None,
+                 context_client=None, verify_source_revocation=None):
         self.sessions = sessions
         self.source_client = source_client
         self.adapter = adapter
@@ -52,6 +53,13 @@ class ExecutionService:
         self.clock = clock or (lambda: datetime.now(UTC))
         self.binding_authorize = binding_authorize
         self.verify_event_target = verify_event_target
+        self.context_client = context_client
+        self.verify_source_revocation = verify_source_revocation
+
+    async def revoke_source(self, event):
+        from l5_services.publication.invalidation import receive_verified_revocation
+
+        return await receive_verified_revocation(self, event, now=self.clock())
 
     async def _authorize(self, run, claim, operation):
         import httpx

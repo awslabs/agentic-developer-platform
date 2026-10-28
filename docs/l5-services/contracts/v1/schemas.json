@@ -3998,6 +3998,7 @@
             "published",
             "retry_wait",
             "unavailable",
+            "invalidation_pending",
             "invalidated"
           ]
         },
@@ -4106,6 +4107,113 @@
         "invalidation_watermark": {
           "type": "integer",
           "minimum": 0
+        },
+        "claims": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "finding_id": {
+                "$ref": "#/$defs/Id"
+              },
+              "native_id": {
+                "$ref": "#/$defs/Id"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "candidate_threat",
+                  "static_finding"
+                ]
+              },
+              "claim": {
+                "type": "string",
+                "minLength": 1
+              },
+              "provider_severity": {
+                "type": "string",
+                "minLength": 1
+              },
+              "validation": {
+                "type": "string",
+                "enum": [
+                  "candidate",
+                  "supported",
+                  "contradicted",
+                  "unverified"
+                ]
+              },
+              "visibility": {
+                "$ref": "#/$defs/Visibility"
+              },
+              "source_refs": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/RecordRef"
+                },
+                "maxItems": 100
+              },
+              "evidence": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/ArtifactRef"
+                },
+                "maxItems": 100
+              },
+              "locations": {
+                "type": "array"
+              },
+              "assumptions": {
+                "type": "array"
+              },
+              "mitigations": {
+                "type": "array"
+              }
+            },
+            "required": [
+              "finding_id",
+              "native_id",
+              "kind",
+              "claim",
+              "provider_severity",
+              "validation",
+              "visibility",
+              "source_refs",
+              "evidence",
+              "locations",
+              "assumptions",
+              "mitigations"
+            ]
+          },
+          "maxItems": 100
+        },
+        "claim_page": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "index": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "count": {
+              "type": "integer",
+              "minimum": 2
+            },
+            "total_claims": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "contribution_hash": {
+              "$ref": "#/$defs/Hash"
+            }
+          },
+          "required": [
+            "index",
+            "count",
+            "total_claims",
+            "contribution_hash"
+          ]
         }
       },
       "required": [
@@ -4122,7 +4230,8 @@
         "observed_at",
         "causal_origin",
         "evidence",
-        "invalidation_watermark"
+        "invalidation_watermark",
+        "claims"
       ]
     },
     "ComparisonInput": {
@@ -4698,6 +4807,13 @@
             "$ref": "#/$defs/RecordRef"
           },
           "maxItems": 100
+        },
+        "contribution_hash": {
+          "$ref": "#/$defs/Hash"
+        },
+        "claim_count": {
+          "type": "integer",
+          "minimum": 1
         }
       },
       "required": [
@@ -4706,7 +4822,15 @@
         "admitted_schema",
         "consumer_revision",
         "record_refs"
-      ]
+      ],
+      "dependentRequired": {
+        "contribution_hash": [
+          "claim_count"
+        ],
+        "claim_count": [
+          "contribution_hash"
+        ]
+      }
     },
     "ContextInvalidation": {
       "type": "object",

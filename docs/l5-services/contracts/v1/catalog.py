@@ -372,9 +372,22 @@ def schemas():
          "then": {"properties": {"coverage": {"const": "unknown"}},
                   "not": {"anyOf": [{"required": ["findings_artifact"]}, {"required": ["publication_id"]}]}}},
     ]
-    definitions["Publication"] = obj({"publication_id": ref("Id"), "result_id": ref("Id"), "state": enum("pending", "publishing", "published", "retry_wait", "unavailable", "invalidated"), "contribution_hash": ref("Hash"), "receipt_id": ref("Id"), "consumer_revision": ref("Revision"), "invalidation_watermark": {"type": "integer", "minimum": 0}}, optional=("receipt_id", "consumer_revision"))
+    definitions["Publication"] = obj({"publication_id": ref("Id"), "result_id": ref("Id"), "state": enum("pending", "publishing", "published", "retry_wait", "unavailable", "invalidation_pending", "invalidated"), "contribution_hash": ref("Hash"), "receipt_id": ref("Id"), "consumer_revision": ref("Revision"), "invalidation_watermark": {"type": "integer", "minimum": 0}}, optional=("receipt_id", "consumer_revision"))
     definitions["Publication"]["allOf"] = [{"if": {"properties": {"state": {"const": "published"}}}, "then": {"required": ["receipt_id", "consumer_revision"]}}]
     definitions["Contribution"] = obj({"schema_version": {"const": "1.0"}, "contribution_id": ref("Id"), "scope": ref("Scope"), "result_ref": ref("RecordRef"), "run_id": ref("Id"), "native_job_ref": ref("RecordRef"), "manifest_ref": ref("ArtifactRef"), "source_refs": array(ref("RecordRef")), "classification": enum("public", "internal", "confidential", "restricted"), "validation": enum("candidate", "supported", "contradicted", "unverified"), "observed_at": ref("Instant"), "causal_origin": ref("Id"), "evidence": array(ref("ArtifactRef")), "invalidation_watermark": {"type": "integer", "minimum": 0}})
+    definitions["Contribution"]["properties"]["claims"] = array(obj({
+        "finding_id": ref("Id"), "native_id": ref("Id"), "kind": enum("candidate_threat", "static_finding"),
+        "claim": {"type": "string", "minLength": 1}, "provider_severity": {"type": "string", "minLength": 1},
+        "validation": enum("candidate", "supported", "contradicted", "unverified"),
+        "visibility": ref("Visibility"), "source_refs": array(ref("RecordRef")),
+        "evidence": array(ref("ArtifactRef")), "locations": {"type": "array"},
+        "assumptions": {"type": "array"}, "mitigations": {"type": "array"},
+    }))
+    definitions["Contribution"]["required"].append("claims")
+    definitions["Contribution"]["properties"]["claim_page"] = obj({
+        "index": {"type": "integer", "minimum": 0}, "count": {"type": "integer", "minimum": 2},
+        "total_claims": {"type": "integer", "minimum": 1}, "contribution_hash": ref("Hash"),
+    })
     definitions["ComparisonInput"] = obj({"baseline_result_id": ref("Id"), "candidate_result_id": ref("Id")})
     definitions["Comparison"] = obj({"comparability": enum("comparable", "partial", "incomparable"),
                                       "reasons": array(text(1000)), "artifact_ref": ref("ArtifactRef"),
@@ -410,7 +423,8 @@ def schemas():
     definitions["CredentialSessionRequest"] = obj({"delegation_id": ref("Id"), "delegation_revision": ref("Version"), "operation_id": ref("Id"), "attempt_id": ref("Id"), "connection_ref": ref("RecordRef")})
     definitions["Delegation"] = obj({"delegation_id": ref("Id"), "revision": ref("Version"), "scope": ref("Scope"), "registered_service_id": ref("Id"), "credential_id": ref("Id"), "operations": array(text(128)), "sources": array(ref("RecordRef")), "capabilities": array(ref("SharedCapability"), 4), "expires_at": ref("Instant"), "revoked_at": ref("Instant")}, optional=("revoked_at",))
     definitions["CredentialSession"] = obj({"access_key_id": text(255), "secret_access_key": text(4096), "session_token": text(16384), "expires_at": ref("Instant"), "provider_identity": ref("ProviderIdentity"), "delegation_revision": ref("Version"), "operation_id": ref("Id"), "attempt_id": ref("Id")})
-    definitions["ContextReceipt"] = obj({"receipt_id": ref("Id"), "contribution_id": ref("Id"), "admitted_schema": ref("Revision"), "consumer_revision": ref("Revision"), "record_refs": array(ref("RecordRef"))})
+    definitions["ContextReceipt"] = obj({"receipt_id": ref("Id"), "contribution_id": ref("Id"), "admitted_schema": ref("Revision"), "consumer_revision": ref("Revision"), "record_refs": array(ref("RecordRef")), "contribution_hash": ref("Hash"), "claim_count": {"type": "integer", "minimum": 1}}, optional=("contribution_hash", "claim_count"))
+    definitions["ContextReceipt"]["dependentRequired"] = {"contribution_hash": ["claim_count"], "claim_count": ["contribution_hash"]}
     definitions["ContextInvalidation"] = obj({"source_refs": array(ref("RecordRef")), "invalidation_watermark": {"type": "integer", "minimum": 0}, "reason": text(1000)})
     definitions["InvalidationReceipt"] = obj({"receipt_id": ref("Id"), "applied_watermark": {"type": "integer", "minimum": 0}, "record_refs": array(ref("RecordRef"))})
     definitions["ContextQuery"] = obj({"topic": text(1000), "source_refs": array(ref("RecordRef")), "max_records": {"type": "integer", "minimum": 1, "maximum": 100}, "required_freshness_seconds": {"type": "integer", "minimum": 0, "maximum": 86400}})

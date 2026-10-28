@@ -1,0 +1,722 @@
+{
+  "version": 2,
+  "issue": 8693,
+  "updated_at": "2026-10-28T02:22:54.568Z",
+  "node_address": "l5-security-8682/epic-8682/w03-assessments-clients/sa11-build",
+  "flow_id": "53b84f8a-1d18-4432-a195-dbd1f148bc1a",
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Publish each validated result once with proof from Context",
+      "status": "in_progress",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-t2",
+        "R3",
+        "R4"
+      ],
+      "completed": 6,
+      "total": 6
+    },
+    {
+      "id": "P2",
+      "title": "Repair Context outages without repeating Security work",
+      "status": "in_progress",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-c-wire",
+        "AC-02-t1",
+        "AC-02-t2",
+        "R1"
+      ],
+      "completed": 5,
+      "total": 5
+    },
+    {
+      "id": "P3",
+      "title": "Keep revoked or private evidence out of later answers",
+      "status": "in_progress",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-c-wire",
+        "AC-03-t1",
+        "AC-03-t2",
+        "R2"
+      ],
+      "completed": 5,
+      "total": 5
+    },
+    {
+      "id": "P4",
+      "title": "Prove the three scenarios with independent integration checks",
+      "status": "done",
+      "taskIds": [
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "SCN-03-c1",
+        "SCN-03-t1"
+      ],
+      "completed": 6,
+      "total": 6
+    },
+    {
+      "id": "P5",
+      "title": "Keep the Security changes compatible with the current base",
+      "status": "done",
+      "taskIds": [
+        "BASE-MERGE-C",
+        "BASE-MERGE-T",
+        "CI-GATEWAY-C",
+        "CI-GATEWAY-T"
+      ],
+      "completed": 4,
+      "total": 4
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Persist an identifiable, scoped contribution and require a durable receipt",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/publication/contributions.py"
+      ],
+      "note": "Prior implementation retained; gateway storage integration repaired separately under CI-GATEWAY-C.",
+      "planStep": {
+        "id": "P1",
+        "title": "Publish each validated result once with proof from Context"
+      },
+      "commits": [
+        "2d54d83"
+      ],
+      "started_at": "2026-10-28T00:01:04.653Z",
+      "finished_at": "2026-10-28T00:06:38.237Z",
+      "run_id": "orch:73e4b7e3-7aca-540f-abb8-378e96ef48af",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation retained; gateway storage integration repaired separately under CI-GATEWAY-C."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Wire result storage to publication and the consumer receipt contract",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/publication/client.py"
+      ],
+      "note": "Prior completion retained; publication client unchanged.",
+      "planStep": {
+        "id": "P1",
+        "title": "Publish each validated result once with proof from Context"
+      },
+      "commits": [
+        "94d1c98"
+      ],
+      "started_at": "2026-10-28T00:06:38.237Z",
+      "finished_at": "2026-10-28T00:12:42.501Z",
+      "run_id": "orch:73e4b7e3-7aca-540f-abb8-378e96ef48af",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; publication client unchanged."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run integration fixture for contribution identity and independent receipt readback",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_context_contributions.py",
+        "modules/L5-services/tests/test_execution_migrations.py"
+      ],
+      "note": "Identity/readback and module migration tests passed again.",
+      "planStep": {
+        "id": "P1",
+        "title": "Publish each validated result once with proof from Context"
+      },
+      "commits": [
+        "c9f3dda",
+        "f2fb17c",
+        "c4ca931"
+      ],
+      "started_at": "2026-10-28T00:06:38.237Z",
+      "finished_at": "2026-10-28T00:06:38.237Z",
+      "run_id": "orch:73e4b7e3-7aca-540f-abb8-378e96ef48af",
+      "attempt": 1,
+      "checkpoint_note": "Identity/readback and module migration tests passed again."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Reject a duplicate paid submission on replay and false published status without receipt",
+      "status": "done",
+      "covers": [
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_context_contributions.py"
+      ],
+      "note": "Existing replay and receipt regressions passed again.",
+      "planStep": {
+        "id": "P1",
+        "title": "Publish each validated result once with proof from Context"
+      },
+      "commits": [
+        "d3db255"
+      ],
+      "started_at": "2026-10-28T00:12:42.501Z",
+      "finished_at": "2026-10-28T00:12:42.501Z",
+      "run_id": "orch:73e4b7e3-7aca-540f-abb8-378e96ef48af",
+      "attempt": 1,
+      "checkpoint_note": "Existing replay and receipt regressions passed again."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Retain owed publication across failures and restarts",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/publication/recovery.py"
+      ],
+      "note": "Prior completion retained; recovery implementation unchanged.",
+      "planStep": {
+        "id": "P2",
+        "title": "Repair Context outages without repeating Security work"
+      },
+      "commits": [
+        "9146387"
+      ],
+      "started_at": "2026-10-28T00:12:42.501Z",
+      "finished_at": "2026-10-28T00:15:23.941Z",
+      "run_id": "orch:73e4b7e3-7aca-540f-abb8-378e96ef48af",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; recovery implementation unchanged."
+    },
+    {
+      "id": "AC-02-c-wire",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Connect the independent repair worker to existing scheduling",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/workers/recovery.py"
+      ],
+      "note": "Prior completion retained; scheduled recovery regressions passed again.",
+      "planStep": {
+        "id": "P2",
+        "title": "Repair Context outages without repeating Security work"
+      },
+      "commits": [
+        "3ee044e"
+      ],
+      "started_at": "2026-10-28T00:15:23.941Z",
+      "finished_at": "2026-10-28T00:17:42.387Z",
+      "run_id": "orch:73e4b7e3-7aca-540f-abb8-378e96ef48af",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; scheduled recovery regressions passed again."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run restart and later-repair integration fixture with independent result readback",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_context_contributions.py"
+      ],
+      "note": "Recovery scenario passed in the current local regression run.",
+      "planStep": {
+        "id": "P2",
+        "title": "Repair Context outages without repeating Security work"
+      },
+      "commits": [
+        "0cb1a31"
+      ],
+      "started_at": "2026-10-28T00:15:23.941Z",
+      "finished_at": "2026-10-28T00:15:23.941Z",
+      "run_id": "orch:73e4b7e3-7aca-540f-abb8-378e96ef48af",
+      "attempt": 1,
+      "checkpoint_note": "Recovery scenario passed in the current local regression run."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Prove failed repair and lost acknowledgement retain recoverable work",
+      "status": "done",
+      "covers": [
+        "AC-02-c-wire"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_context_contributions.py"
+      ],
+      "note": "Scheduled lost-acknowledgement regression passed again.",
+      "planStep": {
+        "id": "P2",
+        "title": "Repair Context outages without repeating Security work"
+      },
+      "commits": [
+        "4102ca1"
+      ],
+      "started_at": "2026-10-28T00:17:42.387Z",
+      "finished_at": "2026-10-28T00:17:42.387Z",
+      "run_id": "orch:73e4b7e3-7aca-540f-abb8-378e96ef48af",
+      "attempt": 1,
+      "checkpoint_note": "Scheduled lost-acknowledgement regression passed again."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Fence private source publication and persist revocation watermark",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/publication/invalidation.py"
+      ],
+      "note": "Prior completion retained; invalidation implementation unchanged.",
+      "planStep": {
+        "id": "P3",
+        "title": "Keep revoked or private evidence out of later answers"
+      },
+      "commits": [
+        "1b76d65"
+      ],
+      "started_at": "2026-10-28T00:17:42.387Z",
+      "finished_at": "2026-10-28T00:21:52.468Z",
+      "run_id": "orch:73e4b7e3-7aca-540f-abb8-378e96ef48af",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; invalidation implementation unchanged."
+    },
+    {
+      "id": "AC-03-c-wire",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Deliver acknowledged invalidation and ignore causal self-updates",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/publication/invalidation.py"
+      ],
+      "note": "Prior completion retained; deployed compatibility remains deferred.",
+      "planStep": {
+        "id": "P3",
+        "title": "Keep revoked or private evidence out of later answers"
+      },
+      "commits": [
+        "59c7637"
+      ],
+      "started_at": "2026-10-28T00:21:52.468Z",
+      "finished_at": "2026-10-28T00:28:12.865Z",
+      "run_id": "orch:73e4b7e3-7aca-540f-abb8-378e96ef48af",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; deployed compatibility remains deferred."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run two-scope private gate and revocation-intent integration fixture",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_context_contributions.py"
+      ],
+      "note": "Private publication gate and scoped revocation tests passed again.",
+      "planStep": {
+        "id": "P3",
+        "title": "Keep revoked or private evidence out of later answers"
+      },
+      "commits": [
+        "21d6345"
+      ],
+      "started_at": "2026-10-28T00:21:52.468Z",
+      "finished_at": "2026-10-28T00:21:52.468Z",
+      "run_id": "orch:73e4b7e3-7aca-540f-abb8-378e96ef48af",
+      "attempt": 1,
+      "checkpoint_note": "Private publication gate and scoped revocation tests passed again."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Reject wrong-scope read, replay after revocation and self-triggered assessment",
+      "status": "done",
+      "covers": [
+        "AC-03-c-wire"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_context_contributions.py"
+      ],
+      "note": "Synthetic isolation, invalidation, and causal-loop tests passed again.",
+      "planStep": {
+        "id": "P3",
+        "title": "Keep revoked or private evidence out of later answers"
+      },
+      "commits": [
+        "a1d247a"
+      ],
+      "started_at": "2026-10-28T00:28:12.865Z",
+      "finished_at": "2026-10-28T00:28:12.865Z",
+      "run_id": "orch:73e4b7e3-7aca-540f-abb8-378e96ef48af",
+      "attempt": 1,
+      "checkpoint_note": "Synthetic isolation, invalidation, and causal-loop tests passed again."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Provide deterministic producer and consumer identity fixtures",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/tests/integration/test_context_contributions.py"
+      ],
+      "note": "Existing fixture completion retained.",
+      "planStep": {
+        "id": "P4",
+        "title": "Prove the three scenarios with independent integration checks"
+      },
+      "commits": [
+        "16091cc"
+      ],
+      "started_at": "2026-10-28T00:28:12.865Z",
+      "finished_at": "2026-10-28T00:30:17.737Z",
+      "run_id": "orch:73e4b7e3-7aca-540f-abb8-378e96ef48af",
+      "attempt": 1,
+      "checkpoint_note": "Existing fixture completion retained."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run test_contribution_identity against isolated integration fixture",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_context_contributions.py"
+      ],
+      "note": "Named scenario passed in the current local regression run.",
+      "planStep": {
+        "id": "P4",
+        "title": "Prove the three scenarios with independent integration checks"
+      },
+      "commits": [
+        "98de5ce"
+      ],
+      "started_at": "2026-10-28T00:30:17.737Z",
+      "finished_at": "2026-10-28T00:30:17.737Z",
+      "run_id": "orch:73e4b7e3-7aca-540f-abb8-378e96ef48af",
+      "attempt": 1,
+      "checkpoint_note": "Named scenario passed in the current local regression run."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Provide restartable fault-injection fixture for recovery",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/tests/integration/test_context_contributions.py"
+      ],
+      "note": "Existing fixture completion retained.",
+      "planStep": {
+        "id": "P4",
+        "title": "Prove the three scenarios with independent integration checks"
+      },
+      "commits": [
+        "47108b7"
+      ],
+      "started_at": "2026-10-28T00:30:17.737Z",
+      "finished_at": "2026-10-28T00:32:07.583Z",
+      "run_id": "orch:73e4b7e3-7aca-540f-abb8-378e96ef48af",
+      "attempt": 1,
+      "checkpoint_note": "Existing fixture completion retained."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run test_publication_recovery and independently inspect owed work",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_context_contributions.py"
+      ],
+      "note": "Named scenario passed in the current local regression run.",
+      "planStep": {
+        "id": "P4",
+        "title": "Prove the three scenarios with independent integration checks"
+      },
+      "commits": [
+        "e0f0b65"
+      ],
+      "started_at": "2026-10-28T00:32:07.583Z",
+      "finished_at": "2026-10-28T00:32:07.583Z",
+      "run_id": "orch:73e4b7e3-7aca-540f-abb8-378e96ef48af",
+      "attempt": 1,
+      "checkpoint_note": "Named scenario passed in the current local regression run."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Provide two-scope revocation and causal update fixture",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/tests/integration/test_context_contributions.py"
+      ],
+      "note": "Existing fixture completion retained.",
+      "planStep": {
+        "id": "P4",
+        "title": "Prove the three scenarios with independent integration checks"
+      },
+      "commits": [
+        "dce0768"
+      ],
+      "started_at": "2026-10-28T00:32:07.583Z",
+      "finished_at": "2026-10-28T00:48:05.780Z",
+      "run_id": "orch:73e4b7e3-7aca-540f-abb8-378e96ef48af",
+      "attempt": 1,
+      "checkpoint_note": "Existing fixture completion retained."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run test_visibility_and_invalidation with independent answer readback",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_context_contributions.py"
+      ],
+      "note": "Named synthetic scenario passed; deployed acceptance was not attempted.",
+      "planStep": {
+        "id": "P4",
+        "title": "Prove the three scenarios with independent integration checks"
+      },
+      "commits": [
+        "0eddfd9"
+      ],
+      "started_at": "2026-10-28T00:48:05.780Z",
+      "finished_at": "2026-10-28T00:48:05.780Z",
+      "run_id": "orch:73e4b7e3-7aca-540f-abb8-378e96ef48af",
+      "attempt": 1,
+      "checkpoint_note": "Named synthetic scenario passed; deployed acceptance was not attempted."
+    },
+    {
+      "id": "R1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Restrict publication and invalidation sweeps to the authorized scope",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/publication/client.py",
+        "modules/L5-services/src/l5_services/publication/recovery.py",
+        "modules/L5-services/tests/integration/test_context_repairs.py"
+      ],
+      "note": "Prior repair retained; multi-scope regression passed again.",
+      "planStep": {
+        "id": "P2",
+        "title": "Repair Context outages without repeating Security work"
+      },
+      "started_at": "2026-10-28T01:23:26.920Z",
+      "finished_at": "2026-10-28T01:23:26.920Z",
+      "run_id": "9a7423d3-889e-5b42-b4b9-e30ad20c4f98",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair retained; multi-scope regression passed again."
+    },
+    {
+      "id": "R2",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Preserve invalidation obligations after ambiguous delivery",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/publication/invalidation.py",
+        "modules/L5-services/tests/integration/test_context_repairs.py"
+      ],
+      "note": "Prior repair retained; ambiguous-delivery invalidation regression passed again.",
+      "planStep": {
+        "id": "P3",
+        "title": "Keep revoked or private evidence out of later answers"
+      },
+      "started_at": "2026-10-28T01:23:26.920Z",
+      "finished_at": "2026-10-28T01:23:26.920Z",
+      "run_id": "9a7423d3-889e-5b42-b4b9-e30ad20c4f98",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair retained; ambiguous-delivery invalidation regression passed again."
+    },
+    {
+      "id": "R3",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Keep generated publication contracts consistent with their canonical definitions",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/l5-services/contracts/v1/catalog.py",
+        "docs/l5-services/contracts/v1/schemas.json",
+        "docs/l5-services/contracts/v1/mcp-tools.json"
+      ],
+      "note": "Canonical validation passes with the prepared base: 112 schemas, 33 operations, and 21 regression tests.",
+      "planStep": {
+        "id": "P1",
+        "title": "Publish each validated result once with proof from Context"
+      },
+      "started_at": "2026-10-28T01:23:26.920Z",
+      "finished_at": "2026-10-28T01:23:26.920Z",
+      "run_id": "9a7423d3-889e-5b42-b4b9-e30ad20c4f98",
+      "attempt": 1,
+      "checkpoint_note": "Canonical validation passes with the prepared base: 112 schemas, 33 operations, and 21 regression tests."
+    },
+    {
+      "id": "R4",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Publish complete large results through bounded claim pages",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/publication/contributions.py",
+        "modules/L5-services/src/l5_services/publication/client.py",
+        "docs/l5-services/contracts/v1/peer-contracts.md",
+        "modules/L5-services/tests/integration/test_context_repairs.py"
+      ],
+      "note": "Prior repair retained; large-result, complete-receipt, recovery, and invalidation regressions passed again. Deployed consumer support remains deferred.",
+      "planStep": {
+        "id": "P1",
+        "title": "Publish each validated result once with proof from Context"
+      },
+      "started_at": "2026-10-28T01:23:26.920Z",
+      "finished_at": "2026-10-28T01:23:26.920Z",
+      "run_id": "9a7423d3-889e-5b42-b4b9-e30ad20c4f98",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair retained; large-result, complete-receipt, recovery, and invalidation regressions passed again. Deployed consumer support remains deferred."
+    },
+    {
+      "id": "BASE-MERGE-C",
+      "kind": "code",
+      "criterion": "Merge compatibility",
+      "title": "Preserve both publication and prevention migration histories",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/migrations/versions/l5_publication_prevention_merge.py",
+        "modules/L5-services/tests/test_execution_migrations.py"
+      ],
+      "note": "Prior additive migration-head reconciliation retained. The newly prepared base merge has no content conflicts.",
+      "planStep": {
+        "id": "P5",
+        "title": "Keep the Security changes compatible with the current base"
+      },
+      "started_at": "2026-10-28T01:29:08.017Z",
+      "finished_at": "2026-10-28T01:29:08.017Z",
+      "run_id": "9a7423d3-889e-5b42-b4b9-e30ad20c4f98",
+      "attempt": 1,
+      "checkpoint_note": "Prior additive migration-head reconciliation retained. The newly prepared base merge has no content conflicts."
+    },
+    {
+      "id": "BASE-MERGE-T",
+      "kind": "test",
+      "criterion": "Merge compatibility",
+      "title": "Verify upgrades from both migration branches and affected integrations",
+      "status": "done",
+      "covers": [
+        "BASE-MERGE-C"
+      ],
+      "files": [
+        "modules/L5-services/tests/test_execution_migrations.py",
+        "modules/L5-services/tests/integration/test_context_contributions.py",
+        "modules/L5-services/tests/integration/test_context_repairs.py",
+        "modules/L5-services/tests/integration/test_devops_prevention.py",
+        "modules/gateway/tests/l5/test_devops_prevention_api.py"
+      ],
+      "note": "Prior completed checks retained. The 37 L5 migration tests and 18 publication integration tests passed again; gateway publication migration coverage is recorded separately.",
+      "planStep": {
+        "id": "P5",
+        "title": "Keep the Security changes compatible with the current base"
+      },
+      "started_at": "2026-10-28T01:29:08.017Z",
+      "finished_at": "2026-10-28T01:29:08.017Z",
+      "run_id": "9a7423d3-889e-5b42-b4b9-e30ad20c4f98",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed checks retained. The 37 L5 migration tests and 18 publication integration tests passed again; gateway publication migration coverage is recorded separately."
+    },
+    {
+      "id": "CI-GATEWAY-C",
+      "kind": "code",
+      "criterion": "AC-01 / AC-02; required CI",
+      "title": "Install publication storage through the gateway migration chain",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/alembic/versions/153_l5_publications.py"
+      ],
+      "note": "Added a forward migration using the existing publication DDL, preserving previous revisions and refusing destructive rollback. The gateway has one head: 153_l5_publications.",
+      "planStep": {
+        "id": "P5",
+        "title": "Keep the Security changes compatible with the current base"
+      },
+      "started_at": "2026-10-28T02:22:54.568Z",
+      "finished_at": "2026-10-28T02:22:54.568Z",
+      "run_id": "9a7423d3-889e-5b42-b4b9-e30ad20c4f98",
+      "attempt": 1,
+      "checkpoint_note": "Added a forward migration using the existing publication DDL, preserving previous revisions and refusing destructive rollback. The gateway has one head: 153_l5_publications."
+    },
+    {
+      "id": "CI-GATEWAY-T",
+      "kind": "test",
+      "criterion": "AC-01 / AC-02; required CI",
+      "title": "Verify gateway upgrades preserve scoped results and durable publication work",
+      "status": "done",
+      "covers": [
+        "CI-GATEWAY-C"
+      ],
+      "files": [
+        "modules/gateway/tests/migrations/test_153_l5_publications.py",
+        "modules/gateway/tests/migrations/test_142_l5_security_release.py",
+        "modules/gateway/tests/migrations/test_143_merge_l5_conversations.py"
+      ],
+      "note": "Reproduced the missing-table failures, then passed 13 focused gateway tests and 55 additional migration/head regressions. New PostgreSQL cases verify tenant foreign keys, contribution uniqueness, retry indexing, retained results/receipts, and rollback refusal. Updated latest-head assertions without weakening schema checks.",
+      "planStep": {
+        "id": "P5",
+        "title": "Keep the Security changes compatible with the current base"
+      },
+      "started_at": "2026-10-28T02:22:54.568Z",
+      "finished_at": "2026-10-28T02:22:54.568Z",
+      "run_id": "9a7423d3-889e-5b42-b4b9-e30ad20c4f98",
+      "attempt": 1,
+      "checkpoint_note": "Reproduced the missing-table failures, then passed 13 focused gateway tests and 55 additional migration/head regressions. New PostgreSQL cases verify tenant foreign keys, contribution uniqueness, retry indexing, retained results/receipts, and rollback refusal. Updated latest-head assertions without weakening schema checks."
+    }
+  ]
+}

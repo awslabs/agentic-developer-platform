@@ -3,6 +3,7 @@
 from l5_services.dispatcher import repair_owed_work
 from l5_services.events.recovery import repair_committed_events, repair_pending_events
 from l5_services.models.setup import SetupWork
+from l5_services.publication.recovery import repair_due_invalidations, repair_due_publications
 
 
 async def repair_once(service, *, now=None, limit=50):
@@ -12,4 +13,9 @@ async def repair_once(service, *, now=None, limit=50):
     runs = await repair_owed_work(service.sessions, service.publish, now=now, limit=limit)
     setups = await repair_owed_work(service.sessions, service.publish, now=now, limit=limit,
                                    work_model=SetupWork)
-    return runs + setups
+    context_client = getattr(service, "context_client", None)
+    publications = (await repair_due_publications(service.sessions, context_client, now=now, limit=limit)
+                    if context_client is not None else 0)
+    invalidations = (await repair_due_invalidations(service.sessions, context_client, now=now, limit=limit)
+                     if context_client is not None else 0)
+    return runs + setups + publications + invalidations

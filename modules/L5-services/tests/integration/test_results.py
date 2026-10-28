@@ -83,7 +83,7 @@ async def results_scenario(tmp_path):
 
 async def collect_result(scenario, run_id, *, capability, findings, coverage="complete", product_id="product-one",
                          tenant_id="tenant-one", owner_id="owner-one", source=None, files=None,
-                         provider_version="provider-v1", rule_version="rules-v1"):
+                         provider_version="provider-v1", rule_version="rules-v1", manifest_ref=None):
     sessions = scenario["sessions"]
     source = source or scenario["source"]
     suffix = {"product-one": "one", "product-other": "other", "product-two": "two"}[product_id]
@@ -110,6 +110,8 @@ async def collect_result(scenario, run_id, *, capability, findings, coverage="co
     result = {"native_job_ref": native, "coverage": coverage,
               "provider_version": provider_version, "rule_version": rule_version,
               "coverage_mode": "full_snapshot", "findings": findings}
+    if manifest_ref is not None:
+        result["manifest_ref"] = manifest_ref
     assert await finish_work(sessions, claim, state="succeeded", provider_state="completed", now=NOW,
                              result=result) == "completed"
     return claim, result
