@@ -809,12 +809,14 @@ async def release_work(
     pending = await outstanding_continuation(session, org_id=org_id, claim_id=claim.id, claim_generation=claim.generation)
     # A successful developer report is not the end of a bound review lane. If
     # handoff reporting failed, releasing would also remove its execution from
-    # the due scan. Failed developers still use the existing failure recovery.
+    # the due scan. A committed reviewer must also retain its lane until the
+    # engine observes its outcome, including after a preserving plan amendment.
+    # Failed developers still use the existing failure recovery.
     if (
         pending is not None
         or (reason is ReleaseReason.COMPLETED and await _unfinished_bound_review(session, claim))
         or (reason is ReleaseReason.COMPLETED and await unfinished_delivery(session, claim))
-        or (reason is ReleaseReason.FAILED and await _unfinished_committed_reviewer(session, claim))
+        or (reason in {ReleaseReason.COMPLETED, ReleaseReason.FAILED} and await _unfinished_committed_reviewer(session, claim))
     ):
         return ClaimReceipt(
             disposition=Disposition.BLOCKED,
