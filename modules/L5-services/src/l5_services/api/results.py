@@ -25,6 +25,8 @@ def create_results_router(backend_dependency):
                            cursor: str | None = Query(None, min_length=1, max_length=2048),
                            backend=Depends(backend_dependency)):
         store = await scoped(backend, product_id, project_id, service_id, cost_read=True)
+        if service_id == "finops" and cursor is not None:
+            await store.get(cursor)
         records = await store.list(cursor)
         page = records[:limit]
         response.headers["Cache-Control"] = "no-store"
@@ -136,7 +138,7 @@ def create_results_router(backend_dependency):
     @router.get("/publications/{publication_id}", operation_id="getPublication")
     async def get_publication(product_id: str, project_id: str, service_id: str, publication_id: str,
                               response: Response, backend=Depends(backend_dependency)):
-        store = await scoped(backend, product_id, project_id, service_id)
+        store = await scoped(backend, product_id, project_id, service_id, cost_read=True)
         publication, result = await store.publication(publication_id)
         response.headers["ETag"] = f'"{publication.revision}"'
         response.headers["Cache-Control"] = "no-store"
@@ -153,7 +155,7 @@ def create_results_router(backend_dependency):
                 or set(body) != {"reason"} or not isinstance(body["reason"], str)
                 or not 1 <= len(body["reason"].strip()) <= 1000):
             raise HTTPException(422, detail={"code": "validation_error"})
-        store = await scoped(backend, product_id, project_id, service_id)
+        store = await scoped(backend, product_id, project_id, service_id, cost_read=True)
         result = await store.retry_publication(publication_id, body, idempotency_key)
         response.headers["Cache-Control"] = "no-store"
         return result

@@ -24,7 +24,7 @@ def parser():
         leaf = group.add_parser(name)
         leaf.add_argument("--product", required=True)
         leaf.add_argument("--project", required=True)
-        leaf.add_argument("--service", choices=("security", "devops"), default="security")
+        leaf.add_argument("--service", choices=("security", "devops", "finops"), default="security")
         if target:
             leaf.add_argument("--" + target.replace("_", "-"), required=True)
         if input_file:
@@ -63,7 +63,7 @@ def parser():
     wait = groups.add_parser("wait")
     wait.add_argument("--product", required=True)
     wait.add_argument("--project", required=True)
-    wait.add_argument("--service", choices=("security", "devops"), default="security")
+    wait.add_argument("--service", choices=("security", "devops", "finops"), default="security")
     wait.add_argument("--run-id", required=True)
     wait.add_argument("--wait-seconds", type=int, required=True)
     wait.add_argument("--poll-seconds", type=int, default=5)
@@ -144,6 +144,13 @@ def page(args):
     return "?" + urlencode(values)
 
 
+FINOPS_RUN_STATES = {
+    "admitted", "materializing", "queued", "submitting", "running", "collecting",
+    "succeeded", "partial", "failed", "cancel_requested", "cancelled",
+    "outcome_unknown", "expired", "blocked",
+}
+
+
 def wait_for_run(args, client, path):
     if not 1 <= args.wait_seconds <= 3600 or not 1 <= args.poll_seconds <= 60:
         raise common.CliError("Wait must be 1–3600 seconds; poll interval must be 1–60 seconds.", "usage_error", 2)
@@ -151,10 +158,18 @@ def wait_for_run(args, client, path):
     receipt = {"run_id": args.run_id}
     try:
         while True:
-            receipt = client.request("GET", path)
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return common.envelope("pending", "service wait", receipt, "Read status using the same run ID; do not submit again.")
+            receipt = client.request("GET", path, timeout=min(remaining, 10))
             if not isinstance(receipt, dict) or receipt.get("run_id") != args.run_id or not isinstance(receipt.get("state"), str):
                 raise common.CliError("The server returned an invalid run receipt.", "invalid_response", 5)
             state = receipt["state"]
+            if args.service == "finops":
+                scope = receipt.get("scope")
+                if (state not in FINOPS_RUN_STATES or not isinstance(scope, dict)
+                        or scope.get("product_id") != args.product or scope.get("project_id") != args.project):
+                    raise common.CliError("The server returned an invalid scoped FinOps run receipt.", "invalid_response", 5)
             if state == "succeeded":
                 return common.envelope("ok", "service wait", receipt)
             if state in {"partial", "failed", "blocked", "cancelled", "expired"}:
@@ -242,14 +257,16 @@ def execute(args, client):
             method, body = "POST", input_json(args.input)
     elif args.category in {"run", "runs", "status", "wait", "cancel", "reconcile", "retry",
                            "results", "result", "findings", "triage", "compare", "publication", "artifact"}:
+        if args.service == "finops" and args.category in {"findings", "triage", "compare", "artifact"}:
+            raise common.CliError("This operation is unavailable for FinOps.", "unsupported_operation", 5)
         if args.category == "retry" and args.service != "security":
-            raise common.CliError("Run retry is unavailable for DevOps; reconcile the original run.",
+            raise common.CliError("Run retry is unavailable for this service; reconcile the original run.",
                                   "unsupported_operation", 5)
         if args.category == "run":
             path += "/runs"
             method, body = "POST", input_json(args.input)
-            if args.service == "devops" and body.get("service_id") != "devops":
-                raise common.CliError("DevOps run input must select service_id devops.", "usage_error", 2)
+            if args.service in {"devops", "finops"} and body.get("service_id") != args.service:
+                raise common.CliError("Run input service_id must match --service.", "usage_error", 2)
         elif args.category == "runs":
             path += "/runs" + page(args)
         elif args.category in {"status", "wait", "cancel", "reconcile", "retry"}:
@@ -330,7 +347,7 @@ def main(argv=None):
             return 7 if response["status"] == "pending" else 6
         return emitted
     except common.CliError as error:
-        common.report_error(error, "service", "--json" in argv)
+        common.report_error(error, "service", "--json" in argv, include_http_status=True)
         if error.code in {"usage_error", "validation_error"}:
             return 2
         if error.status_code in {409, 412}:

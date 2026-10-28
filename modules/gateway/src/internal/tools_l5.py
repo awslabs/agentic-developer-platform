@@ -75,9 +75,27 @@ def l5_operations() -> dict:
         raise HTTPException(503, "L5 API contract unavailable") from None
 
 
+FINOPS_UNSUPPORTED_TOOLS = frozenset(
+    {
+        "l5___get_devops_prevention",
+        "l5___configure_devops_prevention",
+        "l5___list_binding_events",
+        "l5___retry_run",
+        "l5___list_findings",
+        "l5___set_triage",
+        "l5___list_triage",
+        "l5___compare_results",
+        "l5___get_artifact_access",
+        "l5___download_artifact",
+    }
+)
+
+
 def l5_http_request(tool: str, arguments: dict) -> tuple:
     catalogue = {entry["name"].replace(".", "___", 1): entry for entry in l5_tool_catalogue()["tools"]}
     descriptor = catalogue.get(tool)
+    if isinstance(arguments, dict) and arguments.get("service_id") == "finops" and tool in FINOPS_UNSUPPORTED_TOOLS:
+        raise HTTPException(404, detail={"code": "not_found"})
     if descriptor is None or not isinstance(arguments, dict):
         raise HTTPException(422, "invalid L5 tool arguments")
     schema = descriptor["inputSchema"]

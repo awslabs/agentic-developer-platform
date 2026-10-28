@@ -72,6 +72,67 @@ class ReviewContractChecks(unittest.TestCase):
         errors = list(validator.iter_errors(value))
         self.assertEqual(not errors, expected, [error.message for error in errors])
 
+    def test_submit_run_service_variants_remain_disjoint(self):
+        examples = json.loads((ROOT / "examples.json").read_text())
+        runs = [example["value"] for example in examples
+                if example["schema"] == "RunInput" and example["valid"]]
+        security = next(run for run in runs if "service_id" not in run)
+        runs.append({**security, "service_id": "security"})
+        for run in runs:
+            original_service = run.get("service_id", "security")
+            arguments = {
+                "product_id": SCOPE["product_id"], "project_id": SCOPE["project_id"],
+                "service_id": original_service, "input": run,
+                "idempotency_key": "inquiry-key-123456",
+            }
+            with self.subTest(service=original_service, explicit="service_id" in run):
+                self.valid("RunInput", run)
+                self.tool_valid("submitRun", "input", arguments)
+            for service_id in self.schema["$defs"]["ServiceId"]["enum"]:
+                if service_id == original_service:
+                    continue
+                invalid = {**run, "service_id": service_id}
+                with self.subTest(original_service=original_service, service=service_id):
+                    self.valid("RunInput", invalid, False)
+                    self.tool_valid("submitRun", "input", {
+                        **arguments, "service_id": service_id, "input": invalid,
+                    }, False)
+
+    def test_finops_three_client_configuration_and_cost_result_contract(self):
+        choices = {"service_id": "finops", "finops": {"agent_mode": "create"}, "enabled": True}
+        self.valid("ConfigurationInput", choices)
+        self.tool_valid("saveConfiguration", "input", {
+            "product_id": SCOPE["product_id"], "project_id": SCOPE["project_id"],
+            "service_id": "finops", "input": choices, "idempotency_key": "configuration-key-123456",
+            "if_match": '"config-one"',
+        })
+        self.valid("ConfigurationInput", {**choices, "finops": {"agent_mode": "create", "secret_access_key": "invalid"}}, False)
+        self.valid("ConfigurationInput", {**choices, "capabilities": ["threat_model"]}, False)
+        config = {**CONFIGURATION, "settings": {**SETTINGS, **choices, "capabilities": [], "triggers": []}}
+        self.valid("Configuration", config)
+        self.tool_valid("getConfiguration", "output", {"data": config, "http_status": 200, "etag": '"config-one"'})
+
+        artifact = {"artifact_id": "answer-example", "version": "version-1", "sha256": "2" * 64}
+        measure = {"amount": None, "currency": "USD", "estimated": None,
+                   "source_refreshed_at": None, "freshness_reason": "not_reported", "coverage": "unavailable"}
+        query = {"start": "2026-01-01", "end": "2026-02-01", "metric": "UnblendedCost",
+                 "granularity": "MONTHLY", "group_by": ["SERVICE"], "currency": "USD"}
+        result = {"scope": SCOPE, "result_id": "result-example", "revision": 1, "kind": "finops_cost_inquiry",
+                  "run_id": "run-example", "query": query, "scope_digest": "3" * 64, "binding_generation": 1,
+                  "attribution": "unknown", "attribution_evidence": [],
+                  "native": {"status": "outcome_unknown", "conversation_id": None, "turn_id": None,
+                             "answer_artifact": artifact, "observed_at": None, "measure": measure},
+                  "oracle": {"collection_id": "collection-example", "query_hash": "4" * 64,
+                             "observed_at": None, "pages": [artifact], "measure": {
+                                 **measure, "amount": "-12.3400", "estimated": False, "coverage": "complete"}},
+                  "comparison": {"state": "incomparable", "delta": None, "display_quantum": None,
+                                 "reason": "native_unavailable"},
+                  "billing_scope": {"account_ids": ["000000000000"], "view_ref": "view-example",
+                                    "snapshot_artifact": artifact}}
+        self.valid("Result", result)
+        self.tool_valid("getResult", "output", {"data": result, "http_status": 200, "etag": '"1"'})
+        self.valid("Result", {**result, "coverage": "complete"}, False)
+
     def test_enabled_trigger_requires_a_complete_target(self):
         self.valid("Trigger", TRIGGER)
         for missing in (("capability",), ("binding_id",), ("capability", "binding_id")):

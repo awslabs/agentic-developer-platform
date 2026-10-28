@@ -359,3 +359,74 @@ export const retrySecurityPublication = (productId: string, projectId: string, p
   apiClient.request<SecurityPublication>(`${securityPath(productId, projectId)}/publications/${encodeURIComponent(publicationId)}/retry`, {
     method: 'POST', headers: { 'Idempotency-Key': receipt }, body: { reason },
   });
+
+export type FinOpsConfiguration = Omit<SecurityConfiguration, 'settings'> & {
+  settings: { service_id: 'finops'; enabled: boolean; finops: {
+    agent_mode?: 'create' | 'adopt'; native_agent_ref?: string;
+  }; [key: string]: unknown };
+};
+export type FinOpsBinding = SecurityBinding;
+export type FinOpsRun = SecurityRun;
+export interface FinOpsRunInput {
+  service_id: 'finops'; capability: 'cost_inquiry'; configuration_revision: number; binding_id: string;
+  question: string; query: {
+    start: string; end: string; metric: 'UnblendedCost'; granularity: 'DAILY' | 'MONTHLY';
+    group_by: ('SERVICE' | 'LINKED_ACCOUNT')[]; currency: string;
+  };
+}
+type FinOpsArtifact = { artifact_id: string; version: string; sha256: string };
+type FinOpsMeasure = { amount: string | null; currency: string | null; estimated: boolean | null;
+  source_refreshed_at: string | null; freshness_reason: string | null; coverage: 'complete' | 'partial' | 'unavailable' };
+export interface FinOpsResult {
+  scope: SecurityScope;
+  result_id: string;
+  revision: number;
+  kind: 'finops_cost_inquiry';
+  run_id: string;
+  query: FinOpsRunInput['query'];
+  scope_digest: string;
+  binding_generation: number;
+  attribution: 'account' | 'product_verified' | 'partial' | 'unknown';
+  attribution_evidence: FinOpsArtifact[];
+  publication_id?: string;
+  native: { status: 'answered' | 'refused' | 'failed' | 'outcome_unknown' | 'unavailable';
+    conversation_id: string | null; turn_id: string | null; answer_artifact: FinOpsArtifact | null;
+    observed_at: string | null; measure: FinOpsMeasure };
+  oracle: { collection_id: string; query_hash: string; observed_at: string | null;
+    measure: FinOpsMeasure; pages: FinOpsArtifact[] };
+  comparison: { state: 'exact' | 'rounded' | 'mismatch' | 'incomparable' | 'unavailable';
+    delta: string | null; display_quantum: string | null; reason: string | null };
+  billing_scope: { account_ids: string[]; view_ref: string; snapshot_artifact: FinOpsArtifact };
+}
+const finOpsPath = (productId: string, projectId: string) =>
+  `/v1/products/${encodeURIComponent(productId)}/projects/${encodeURIComponent(projectId)}/services/finops`;
+export const getFinOpsOptions = (productId: string, projectId: string) =>
+  apiClient.get<{ unavailable_reasons: string[]; connections?: RecordReference[]; regions?: string[] }>(`${finOpsPath(productId, projectId)}/configuration/options`);
+export const getFinOpsConfiguration = (productId: string, projectId: string) =>
+  apiClient.requestWithEtag<FinOpsConfiguration>(`${finOpsPath(productId, projectId)}/configuration`);
+export const saveFinOpsConfiguration = (productId: string, projectId: string, choices: Record<string, unknown>, etag?: string, receipt = productReceipt()) =>
+  apiClient.requestWithEtag<FinOpsConfiguration>(`${finOpsPath(productId, projectId)}/configuration`, {
+    method: 'PUT', headers: { 'Idempotency-Key': receipt, ...(etag ? { 'If-Match': etag } : { 'If-None-Match': '*' }) }, body: choices,
+  });
+export const listFinOpsBindings = (productId: string, projectId: string) =>
+  apiClient.get<{ items: FinOpsBinding[] }>(`${finOpsPath(productId, projectId)}/bindings`);
+export const startFinOpsBinding = (productId: string, projectId: string, request: BindingRequest, receipt = productReceipt()) =>
+  apiClient.requestWithEtag<SecurityBindingOperation>(`${finOpsPath(productId, projectId)}/binding-operations`, {
+    method: 'POST', headers: { 'Idempotency-Key': receipt }, body: request,
+  });
+export const getFinOpsBindingOperation = (productId: string, projectId: string, operationId: string) =>
+  apiClient.get<SecurityBindingOperation>(`${finOpsPath(productId, projectId)}/binding-operations/${encodeURIComponent(operationId)}`);
+export const listFinOpsRuns = (productId: string, projectId: string, cursor?: string) =>
+  apiClient.get<{ items: FinOpsRun[]; next_cursor?: string }>(`${finOpsPath(productId, projectId)}/runs${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`);
+export const getFinOpsRun = (productId: string, projectId: string, runId: string) =>
+  apiClient.requestWithEtag<FinOpsRun>(`${finOpsPath(productId, projectId)}/runs/${encodeURIComponent(runId)}`);
+export const submitFinOpsRun = (productId: string, projectId: string, input: FinOpsRunInput, receipt = productReceipt()) =>
+  apiClient.requestWithEtag<FinOpsRun>(`${finOpsPath(productId, projectId)}/runs`, {
+    method: 'POST', headers: { 'Idempotency-Key': receipt }, body: input,
+  });
+export const listFinOpsResults = (productId: string, projectId: string, cursor?: string) =>
+  apiClient.get<{ items: FinOpsResult[]; next_cursor?: string }>(`${finOpsPath(productId, projectId)}/results${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`);
+export const getFinOpsResult = (productId: string, projectId: string, resultId: string) =>
+  apiClient.requestWithEtag<FinOpsResult>(`${finOpsPath(productId, projectId)}/results/${encodeURIComponent(resultId)}`);
+export const getFinOpsPublication = (productId: string, projectId: string, publicationId: string) =>
+  apiClient.get<SecurityPublication>(`${finOpsPath(productId, projectId)}/publications/${encodeURIComponent(publicationId)}`);

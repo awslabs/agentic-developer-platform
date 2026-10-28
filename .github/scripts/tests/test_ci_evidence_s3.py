@@ -232,8 +232,6 @@ DEPLOY_POOL_JOBS = RUNNER_POOLS['arc-runner-deploy-jobs']
 def test_ordinary_ci_uploads_use_s3_and_handoffs_remain_explicit():
     # These transports have authenticated runtime readers or restore consumers.
     # Remove an exception only together with its reader migration and rollout.
-    # Identity also publishes correlated GitHub handoffs for the repository
-    # evaluator and generic delivery reader (modules/tools/adapters/README.md).
     # Product manifests and delivery readers now use signed S3 handoffs. Their
     # private attempt diagnostics use the ordinary runner evidence transport.
     handoffs = {
@@ -258,7 +256,6 @@ def test_ordinary_ci_uploads_use_s3_and_handoffs_remain_explicit():
         },
         'tools-platform-deploy.yml': {
             'atlassian-identity-${{ github.run_id }}-${{ github.run_attempt }}',
-            'delivery-evidence-${{ github.run_attempt }}',
         },
     }
     actual = {}
@@ -277,6 +274,27 @@ def test_ordinary_ci_uploads_use_s3_and_handoffs_remain_explicit():
     action = yaml.safe_load((ROOT / '.github/actions/upload-ci-evidence-s3/action.yml').read_text())
     # Composite's explicit shell retains IRSA while offline test shells scrub it.
     assert action['runs']['steps'][0]['shell'] == 'bash'
+
+
+@pytest.mark.parametrize('job_name,step_name,relative_path', [
+    ('adapter-handoff', 'Publish correlated generic handoff delivery evidence',
+     'adp-adapter-handoff/release/delivery.json'),
+    ('adapter-identity', 'Publish correlated generic delivery evidence',
+     'adp-adapter-stage/delivery.json'),
+])
+def test_tools_delivery_handoffs_keep_signed_s3_publication(job_name, step_name, relative_path):
+    workflow = yaml.safe_load((ROOT / '.github/workflows/tools-platform-deploy.yml').read_text())
+    assert workflow['env']['ADP_DELIVERY_EVIDENCE_STORE'] == 's3-oidc-v1'
+    step = next(step for step in workflow['jobs'][job_name]['steps'] if step.get('name') == step_name)
+    assert not step.get('continue-on-error')
+    assert 'uses' not in step
+    assert step['env']['ADP_WORKFLOW_REVISION'] == '${{ github.workflow_sha }}'
+    assert step['env']['ACCOUNT_ID'] == '${{ vars.ADP_TOOLS_ACCOUNT_ID }}'
+    assert step['run'] == (
+        '"$RUNNER_TEMP/adp-deployment-evidence/runtime/bin/python" '
+        '"$RUNNER_TEMP/adp-deployment-evidence/scripts/publish-deployment-evidence.py" '
+        f'delivery delivery-evidence "$RUNNER_TEMP/{relative_path}"'
+    )
 
 
 def test_required_workflows_keep_arc_and_mandatory_s3_evidence():

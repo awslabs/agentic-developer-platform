@@ -1550,11 +1550,14 @@ def backend(
         publish = sqs_publisher(queue_url) if queue_url else None
     elif service_id == "devops" and os.environ.get("L5_DEVOPS_WORK_QUEUE_URL"):
         publish = publish_l5_work
+    elif service_id == "finops" and getattr(request.app.state, "l5_finops_authority", None) is not None and os.environ.get("L5_WORK_QUEUE_URL"):
+        publish = sqs_publisher(os.environ["L5_WORK_QUEUE_URL"])
     return GatewayConfigurationBackend(
         db,
         actor,
         publish=publish,
         delegation_id=x_l5_delegation_id,
+        finops_authority=getattr(request.app.state, "l5_finops_authority", None) if service_id == "finops" else None,
         verification_reader=getattr(request.app.state, "l5_devops_verification_reader", None) if service_id == "devops" else None,
         transform_qualification_reader=getattr(request.app.state, "l5_transform_executor_qualification_reader", None)
         if service_id == "transform"
@@ -1623,7 +1626,7 @@ async def call_l5_mcp_tool(
     db: AsyncSession = Depends(get_db),
 ):
     arguments = body.arguments
-    if arguments.get("service_id") not in {"security", "devops"}:
+    if arguments.get("service_id") not in {"security", "devops", "finops"}:
         raise HTTPException(404, detail={"code": "not_found"})
     if body.tool not in {tool["name"].replace(".", "___", 1) for tool in available_l5_catalogue()["tools"]}:
         raise HTTPException(503, "L5 tool operation unavailable")

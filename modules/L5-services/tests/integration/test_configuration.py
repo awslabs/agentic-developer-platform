@@ -1065,6 +1065,17 @@ async def test_finops_configuration_uses_authorized_connection_without_repositor
                               {"field": "region", "value": "us-east-1", "reason": "Selected"}],
                 "finops": {"billing_scope": {"account_ids": ["123456789012"], "view_ref": "view-example"},
                            "agent_mode": "adopt", "native_agent_ref": "agent-example", "data_role_ref": "role-example"}}
+    for headers, status, code in (
+        ({}, 428, "precondition_required"),
+        ({"If-None-Match": "*"}, 428, "precondition_required"),
+        ({"Idempotency-Key": "finops_configuration_missing_etag_0001"}, 428, "precondition_required"),
+        ({"Idempotency-Key": "finops_configuration_conflicting_0001", "If-None-Match": "*",
+          "If-Match": '"stale"'}, 422, "conflicting_preconditions"),
+        ({"Idempotency-Key": "short", "If-None-Match": "*"}, 422, "validation_error"),
+    ):
+        rejected = await client.put(path, json=selected, headers=headers)
+        assert rejected.status_code == status and rejected.json() == {"detail": {"code": code}}
+    assert (await client.get(path)).status_code == 404
     created = await client.put(path, json=selected, headers={
         "Idempotency-Key": "finops_configuration_create_0001", "If-None-Match": "*"})
     assert created.status_code == 201, created.text
@@ -1076,6 +1087,18 @@ async def test_finops_configuration_uses_authorized_connection_without_repositor
     assert "billing_scope_unverified" in config["gaps"]
     assert "native_unqualified" in config["gaps"]
     assert (await client.get(path)).json() == config
+    replay_headers = {"Idempotency-Key": "finops_configuration_create_0001", "If-None-Match": "*"}
+    replay = await client.put(path, json=selected, headers=replay_headers)
+    assert replay.status_code == 201 and replay.json() == config
+    assert replay.headers["ETag"] == created.headers["ETag"]
+    conflict = await client.put(path, json={**selected, "enabled": True}, headers=replay_headers)
+    assert conflict.status_code == 409 and conflict.json() == {"detail": {"code": "idempotency_conflict"}}
+    assert (await client.get(path)).json() == config
+    async with scenario["sessions"]() as reader:
+        assert await reader.scalar(select(func.count()).select_from(ConfigurationVersion).where(
+            ConfigurationVersion.tenant_id == actor.org_id,
+            ConfigurationVersion.configuration_id == config["configuration_id"])) == 1
+        assert await reader.scalar(select(func.count()).select_from(ConfigurationReceipt)) == 1
     check = await client.post(path + "/check")
     assert check.status_code == 200 and check.json()["provider_contacted"] is False
     assert check.json()["ready"] is False

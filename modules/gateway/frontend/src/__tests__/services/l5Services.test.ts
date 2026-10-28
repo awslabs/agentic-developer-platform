@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { getSecurityBinding, getSecurityConfiguration, getSecurityOptions, saveSecurityConfiguration, startSecurityBindingOperation, listSecurityRuns, getSecurityRun, submitSecurityRun, mutateSecurityRun, listSecurityResults, getSecurityResult, listSecurityFindings, listSecurityTriage, setSecurityTriage, compareSecurityResults, getSecurityPublication, retrySecurityPublication } from '@/services/l5Services';
+import { listFinOpsRuns, listFinOpsResults } from '@/services/l5Services';
+import { getFinOpsConfiguration, saveFinOpsConfiguration, startFinOpsBinding, submitFinOpsRun, getFinOpsRun, getFinOpsResult, getSecurityBinding, getSecurityConfiguration, getSecurityOptions, saveSecurityConfiguration, startSecurityBindingOperation, listSecurityRuns, getSecurityRun, submitSecurityRun, mutateSecurityRun, listSecurityResults, getSecurityResult, listSecurityFindings, listSecurityTriage, setSecurityTriage, compareSecurityResults, getSecurityPublication, retrySecurityPublication } from '@/services/l5Services';
 
 const fetchMock = vi.fn();
 
@@ -108,4 +109,75 @@ describe('Security configuration transport', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+});
+
+
+describe('FinOps scoped Product transport', () => {
+  beforeEach(() => { vi.resetAllMocks(); globalThis.fetch = fetchMock; });
+
+  it('preserves opaque inquiry and result cursors on scoped page reads', async () => {
+    const cursor = 'page/next+cursor=';
+    for (const [list, path] of [[listFinOpsRuns, 'runs'], [listFinOpsResults, 'results']] as const) {
+      fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ items: [], next_cursor: cursor })));
+      const first = await list('product/a', 'project/b');
+      expect(first.next_cursor).toBe(cursor);
+      expect(fetchMock).toHaveBeenLastCalledWith(
+        expect.stringContaining(`/products/product%2Fa/projects/project%2Fb/services/finops/${path}`), expect.anything());
+      fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ items: [] })));
+      await list('product/a', 'project/b', first.next_cursor);
+      expect(fetchMock).toHaveBeenLastCalledWith(
+        expect.stringContaining(`/services/finops/${path}?cursor=page%2Fnext%2Bcursor%3D`), expect.anything());
+    }
+  });
+
+  it('retains server status and code on scoped FinOps failures', async () => {
+    for (const [status, code] of [[404, 'not_found'], [412, 'stale_revision']] as const) {
+      fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ detail: { code, message: 'private-provider-secret' } }), { status }));
+      await expect(getFinOpsConfiguration('product/a', 'project/b')).rejects.toMatchObject({
+        status, detail: { code, message: 'private-provider-secret' },
+      });
+    }
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(Array(2).fill(
+      expect.stringContaining('/products/product%2Fa/projects/project%2Fb/services/finops/configuration'),
+    ));
+  });
+
+  it('keeps configuration, setup, admission and readback on the same route without rewriting the typed result', async () => {
+    const scope = { tenant_id: 'tenant-example', product_id: 'product/a', project_id: 'project/b', relationship_revision: '1' };
+    const configuration = { scope, revision: 3, settings: { service_id: 'finops', enabled: true, finops: { agent_mode: 'create' } } };
+    const setup = { operation_id: 'operation-example', state: 'accepted' };
+    const run = { scope, run_id: 'run-example', revision: 1, state: 'admitted' };
+    const result = { scope, result_id: 'result-example', revision: 1, run_id: run.run_id,
+      kind: 'finops_cost_inquiry', attribution: 'unknown',
+      native: { status: 'outcome_unknown', answer_artifact: null, measure: { amount: null, coverage: 'unavailable' } },
+      oracle: { pages: [], measure: { amount: '-12.3400', coverage: 'complete' } },
+      comparison: { state: 'incomparable', delta: null, reason: 'native_unavailable' } };
+    for (const [value, etag, status] of [
+      [configuration, '"configuration-three"', 200], [configuration, '"configuration-four"', 200],
+      [setup, '"setup-one"', 202], [run, '"run-one"', 202],
+      [run, '"run-one"', 200], [result, '"result-one"', 200],
+    ] as const) fetchMock.mockResolvedValueOnce(new Response(JSON.stringify(value), { status, headers: { ETag: etag } }));
+    const read = await getFinOpsConfiguration('product/a', 'project/b');
+    const saved = await saveFinOpsConfiguration('product/a', 'project/b', configuration.settings, read.etag, 'configuration-key-123456');
+    const operation = await startFinOpsBinding('product/a', 'project/b', { action: 'create', configuration_revision: saved.value.revision }, 'setup-key-example-123456');
+    const input = { service_id: 'finops', capability: 'cost_inquiry', configuration_revision: 3, binding_id: 'binding-example',
+      question: 'Original question?', query: { start: '2026-01-01', end: '2026-02-01', metric: 'UnblendedCost',
+        granularity: 'MONTHLY', group_by: ['SERVICE'], currency: 'USD' } } as const;
+    const accepted = await submitFinOpsRun('product/a', 'project/b', { ...input, query: { ...input.query, group_by: [...input.query.group_by] } }, 'inquiry-key-example-123456');
+    const status = await getFinOpsRun('product/a', 'project/b', accepted.value.run_id);
+    const answer = await getFinOpsResult('product/a', 'project/b', 'result-example');
+    expect([read.etag, saved.etag, operation.etag, accepted.etag, status.etag, answer.etag]).toEqual([
+      '"configuration-three"', '"configuration-four"', '"setup-one"', '"run-one"', '"run-one"', '"result-one"',
+    ]);
+    expect(answer.value).toEqual(result);
+    expect(accepted.value.state).toBe('admitted');
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+      ...['configuration', 'configuration', 'binding-operations', 'runs', 'runs/run-example', 'results/result-example']
+        .map(segment => expect.stringContaining(`/products/product%2Fa/projects/project%2Fb/services/finops/${segment}`)),
+    ]);
+    expect(fetchMock.mock.calls[1][1]).toMatchObject({ method: 'PUT', headers: expect.objectContaining({ 'If-Match': read.etag, 'Idempotency-Key': 'configuration-key-123456' }) });
+    expect(fetchMock.mock.calls[2][1]).toMatchObject({ method: 'POST', headers: expect.objectContaining({ 'Idempotency-Key': 'setup-key-example-123456' }) });
+    expect(fetchMock.mock.calls[3][1]).toMatchObject({ method: 'POST', headers: expect.objectContaining({ 'Idempotency-Key': 'inquiry-key-example-123456' }), body: JSON.stringify(input) });
+    expect(fetchMock).toHaveBeenCalledTimes(6);
+  });
 });

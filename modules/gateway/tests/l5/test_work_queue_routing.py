@@ -75,6 +75,30 @@ async def test_unqualified_finops_submission_never_selects_queue_or_admits(queue
     client_factory.assert_not_called()
 
 
+async def test_finops_host_receives_only_server_selected_authority_and_shared_queue(queues, monkeypatch):
+    app = FastAPI()
+    authority = object()
+    app.state.l5_finops_authority = authority
+    request = Request({"type": "http", "app": app})
+    client = MagicMock()
+    monkeypatch.setattr(l5_integration.boto3, "client", MagicMock(return_value=client))
+    actor = SimpleNamespace(org_id="tenant-example", user_id="owner-example")
+
+    selected = l5_integration.backend("finops", request, SimpleNamespace(bind=None), actor, None)
+
+    assert selected.finops_authority is authority
+    if "security" in queues:
+        await selected.publish({"work_id": "example-work"}, 0)
+        client.send_message.assert_called_once()
+        assert client.send_message.call_args.kwargs["QueueUrl"] == queues["security"]
+    else:
+        assert selected.publish is None
+        client.send_message.assert_not_called()
+
+    other = l5_integration.backend("devops", request, SimpleNamespace(bind=None), actor, None)
+    assert other.finops_authority is None
+
+
 async def test_finops_options_use_profile_handoff_without_native_work():
     from unittest.mock import AsyncMock
 

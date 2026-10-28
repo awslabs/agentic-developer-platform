@@ -64,6 +64,8 @@ def create_runs_router(backend_dependency):
         reject_unqualified_transform(service_id)
         if service_id not in {"security", "devops", "finops"}:
             raise HTTPException(404, detail={"code": "not_found"})
+        if service_id == "finops" and cursor is not None:
+            await backend.get_run(product_id, project_id, service_id, cursor)
         runs = await backend.list_runs(product_id, project_id, service_id, cursor)
         page = runs[:limit]
         response.headers["Cache-Control"] = "no-store"

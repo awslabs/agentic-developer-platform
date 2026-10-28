@@ -42,8 +42,8 @@ def schemas():
     definitions["DevopsCapability"] = enum("investigation", "release_readiness", "release_verification", "prevention")
     definitions["TransformCapability"] = enum("refactor", "dependency_upgrade")
     definitions["WellArchitectedCapability"] = enum("architecture_review")
-    definitions["SharedCapability"] = enum(*definitions["Capability"]["enum"], *definitions["DevopsCapability"]["enum"], *definitions["TransformCapability"]["enum"], *definitions["WellArchitectedCapability"]["enum"])
-    definitions["ServiceId"] = enum("security", "devops", "transform", "well_architected")
+    definitions["SharedCapability"] = enum(*definitions["Capability"]["enum"], *definitions["DevopsCapability"]["enum"], *definitions["TransformCapability"]["enum"], *definitions["WellArchitectedCapability"]["enum"], "cost_inquiry")
+    definitions["ServiceId"] = enum("security", "devops", "transform", "well_architected", "finops")
     definitions["MonitoringPolicy"] = obj({"poll_interval_seconds": {"type": "integer", "minimum": 60, "maximum": 900, "default": 600}, "poll_grace_seconds": {"type": "integer", "minimum": 60, "maximum": 900, "default": 300}, "stall_after_seconds": {"type": "integer", "minimum": 600, "maximum": 86400}}, optional=("poll_interval_seconds", "poll_grace_seconds", "stall_after_seconds"))
     definitions["EffectiveMonitoringPolicy"] = {**definitions["MonitoringPolicy"], "required": ["poll_interval_seconds", "poll_grace_seconds"]}
     definitions["RecordRef"] = obj({key: ref("Id") for key in ("tenant_id", "project_id", "source_connection_id", "record_type", "record_id")} | {"record_revision": ref("Revision")})
@@ -234,7 +234,9 @@ def schemas():
     definitions["LegacyConfigurationInput"] = definitions.pop("ConfigurationInput")
     definitions["LegacyConfigurationInput"]["allOf"].append(
         {"not": {"required": ["service_id"], "properties": {"service_id": {"const": "transform"}}}})
-    definitions["ConfigurationInput"] = {"oneOf": [ref("LegacyConfigurationInput"), ref("TransformConfigurationDraftInput")]}
+    definitions["LegacyConfigurationInput"]["allOf"].append(
+        {"not": {"required": ["service_id"], "properties": {"service_id": {"const": "finops"}}}})
+    definitions["ConfigurationInput"] = {"oneOf": [ref("LegacyConfigurationInput"), ref("TransformConfigurationDraftInput"), ref("FinopsConfigurationInput")]}
     definitions["Configuration"] = obj({"configuration_id": ref("Id"), "revision": ref("Version"), "scope": ref("Scope"), "state": enum("draft", "needs_input", "ready", "disabled"), "settings": ref("ConfigurationInput"), "inherited_fields": array(text(255)), "gaps": array(text(255)), "handoff_state": enum("pending", "linked", "conflict", "unavailable"), "hash": ref("Hash")})
     definitions["RefreshInput"] = obj({"profile_ref": ref("RecordRef")})
     definitions["TransformReadinessGap"] = obj({"code": text(255), "field": text(255),
@@ -344,7 +346,7 @@ def schemas():
         for capability in definitions["TransformCapability"]["enum"]]
     definitions["LegacyRunInput"] = definitions.pop("RunInput")
     definitions["LegacyRunInput"]["allOf"].append(
-        {"not": {"required": ["service_id"], "properties": {"service_id": {"const": "transform"}}}})
+        {"not": {"required": ["service_id"], "properties": {"service_id": {"enum": ["transform", "finops"]}}}})
     definitions["RunInput"] = {"oneOf": [ref("LegacyRunInput"), ref("TransformRunInput")]}
     definitions["VerificationScenarioSpec"] = obj({
         "artifact": ref("ArtifactRef"), "max_requests": {"type": "integer", "minimum": 1, "maximum": 20},
@@ -511,8 +513,8 @@ def schemas():
         "transform_result": ref("TransformResultDetail")})
     definitions["LegacyResult"] = definitions.pop("Result")
     definitions["LegacyResult"]["allOf"].append(
-        {"not": {"required": ["service_id"], "properties": {"service_id": {"const": "transform"}}}})
-    definitions["Result"] = {"oneOf": [ref("LegacyResult"), ref("TransformResult")]}
+        {"not": {"required": ["service_id"], "properties": {"service_id": {"enum": ["transform", "finops"]}}}})
+    definitions["Result"] = {"oneOf": [ref("LegacyResult"), ref("TransformResult"), ref("FinopsResult")]}
     definitions["Publication"] = obj({"publication_id": ref("Id"), "result_id": ref("Id"), "state": enum("pending", "publishing", "published", "retry_wait", "unavailable", "invalidation_pending", "invalidated"), "contribution_hash": ref("Hash"), "receipt_id": ref("Id"), "consumer_revision": ref("Revision"), "invalidation_watermark": {"type": "integer", "minimum": 0}}, optional=("receipt_id", "consumer_revision"))
     definitions["Publication"]["allOf"] = [{"if": {"properties": {"state": {"const": "published"}}}, "then": {"required": ["receipt_id", "consumer_revision"]}}]
     definitions["Contribution"] = obj({"schema_version": {"const": "1.0"}, "contribution_id": ref("Id"), "scope": ref("Scope"), "result_ref": ref("RecordRef"), "run_id": ref("Id"), "native_job_ref": ref("RecordRef"), "manifest_ref": ref("ArtifactRef"), "source_refs": array(ref("RecordRef")), "classification": enum("public", "internal", "confidential", "restricted"), "validation": enum("candidate", "supported", "contradicted", "unverified"), "observed_at": ref("Instant"), "causal_origin": ref("Id"), "evidence": array(ref("ArtifactRef")), "invalidation_watermark": {"type": "integer", "minimum": 0}})
@@ -577,7 +579,50 @@ def schemas():
         definitions[name + "List"] = obj({"items": array(ref(name)), "next_cursor": text(2048)}, optional=("next_cursor",))
     finops = json.loads((HOME.parents[1] / "finops/contract.json").read_text())["$defs"]
     definitions.update({name: definition for name, definition in finops.items() if name != "RecordRef"})
+    definitions["FinopsSettings"] = obj({
+        "agent_mode": enum("create", "adopt"), "native_agent_ref": ref("Id"),
+        "data_role_ref": ref("Id"),
+        "billing_scope": obj({"account_ids": {**array({"type": "string", "pattern": "^[0-9]{12}$"}), "minItems": 1, "uniqueItems": True},
+                              "view_ref": text(2048)}),
+    }, optional=("agent_mode", "native_agent_ref", "data_role_ref", "billing_scope"))
+    definitions["FinopsConfigurationInput"] = obj({
+        **{name: value for name, value in definitions["LegacyConfigurationInput"]["properties"].items()
+           if name not in {"devops", "well_architected", "service_id", "capabilities"}},
+        "service_id": {"const": "finops"}, "finops": ref("FinopsSettings"),
+        "capabilities": {**array({"const": "cost_inquiry"}, 1), "uniqueItems": True},
+    }, optional=tuple(name for name in definitions["LegacyConfigurationInput"]["properties"]
+                      if name not in {"devops", "well_architected", "service_id", "capabilities"}) + ("capabilities",))
+    definitions["FinopsResult"] = obj({
+        "result_id": ref("Id"), "revision": ref("Version"), "scope": ref("Scope"),
+        **finops["FinopsCostResult"]["properties"], "publication_id": ref("Id"),
+    }, optional=("publication_id",))
     definitions["RunInput"] = {"oneOf": [definitions["RunInput"], ref("FinopsRunInput")]}
+    definitions["FinopsAgentRef"] = obj({
+        **definitions["RecordRef"]["properties"], "record_type": {"const": "finops_agent"},
+    }, optional=("source_connection_id", "record_revision"))
+    definitions["FinopsBillingScope"] = obj({
+        "scope_generation": {"type": "integer"},
+        "account_ids": definitions["FinopsSettings"]["properties"]["billing_scope"]["properties"]["account_ids"],
+        "view_ref": text(2048), "filter_digest": ref("Hash"), "role_policy_digest": ref("Hash"),
+        "observed_at": ref("Instant"), "scope_digest": ref("Hash"), "snapshot_artifact": ref("Artifact"),
+    }, optional=("account_ids", "view_ref", "filter_digest", "role_policy_digest", "observed_at",
+                 "scope_digest", "snapshot_artifact"))
+    definitions["FinopsAdmission"] = obj({
+        **{name: value for name, value in definitions["Admission"]["properties"].items()
+           if name in definitions["Admission"]["required"] or name == "event_id"},
+        "service_id": {"const": "finops"}, "native_agent_ref": ref("FinopsAgentRef"),
+        "billing_scope": ref("FinopsBillingScope"),
+    }, optional=("event_id",))
+    definitions["LegacyAdmission"] = definitions.pop("Admission")
+    definitions["LegacyAdmission"]["allOf"].append(
+        {"not": {"required": ["service_id"], "properties": {"service_id": {"const": "finops"}}}})
+    definitions["Admission"] = {"oneOf": [ref("LegacyAdmission"), ref("FinopsAdmission")]}
+    definitions["Run"]["allOf"].append({
+        "if": {"required": ["input"], "properties": {
+            "input": {"required": ["service_id"], "properties": {"service_id": {"const": "finops"}}}}},
+        "then": {"properties": {"admission": ref("FinopsAdmission"), "service_id": {"const": "finops"}}},
+        "else": {"properties": {"admission": ref("LegacyAdmission")}},
+    })
     definitions["FinopsCatalogMapping"] = obj({"status": {"const": "unresolved"},
                                                  "module_id": {"type": "null"}, "feature_id": {"type": "null"},
                                                  "owner": text(255)})

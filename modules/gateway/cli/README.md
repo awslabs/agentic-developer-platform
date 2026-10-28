@@ -109,6 +109,37 @@ context costs must be measured in each installed client before claiming deferral
 > Prefer to read what you run? `curl -fsSL https://<CLOUDFRONT_DOMAIN>/api/cli/install.sh -o install.sh`,
 > read it, then `sh install.sh --gateway-url https://<CLOUDFRONT_DOMAIN>/api`.
 
+## FinOps inquiry waiting and recovery
+
+After `adp login`, select the Product, project and FinOps service explicitly.
+Keep the run ID returned by an accepted inquiry (HTTP 202 is not an answer).
+Waiting only reads that run; it does not start another provider turn or invoke
+`reconcile`. If the submission response was lost, list scoped runs and identify
+its existing receipt before waiting; if it cannot be identified, retain the
+unknown outcome rather than resubmitting. Replace the example IDs with those
+from your authorized Product:
+
+```bash
+adp service runs --product example-product --project example-project --service finops --json
+adp service wait --product example-product --project example-project --service finops --run-id RUN_ID --wait-seconds 30 --poll-seconds 5 --json
+adp service status --product example-product --project example-project --service finops --run-id RUN_ID --json
+adp service results --product example-product --project example-project --service finops --json
+adp service result show --product example-product --project example-project --service finops --result-id RESULT_ID --json
+```
+
+The explicit wait is 1–3600 seconds with a 1–60 second poll interval; each
+network read is limited to the remaining wait (and at most 10 seconds). Exit 0
+means the wait observed `succeeded` or a read was accepted, **not** that an
+accepted submit finished. Exit 2 is invalid input, 3 denied, 4 a conflict or
+uncertain mutation, 5 missing/unavailable data or invalid host response, 6 a
+terminal incomplete run (`partial`, `failed`, `blocked`, `cancelled`, `expired`),
+and 7 elapsed/interrupted wait with the durable run ID. Inspect `detail.state`
+and `detail.provider_state` even when the read itself exits 0; an
+`outcome_unknown` run can remain unknown after a wait expires. Read `results`
+then `result show` with the returned result ID to recover an answer without
+resubmission. A transient gateway failure exits 5; it does not authorize a
+new inquiry or silently change the original question.
+
 ## Several deployments at once
 
 One installed CLI serves any number of ADP deployments — development,

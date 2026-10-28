@@ -2,16 +2,19 @@
 
 import unittest
 import json
+from copy import deepcopy
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from uuid import uuid4
 
 import httpx
 from fastapi import HTTPException
+from jsonschema import Draft202012Validator, FormatChecker
 from l5_services.admission import admit_run, persist_admission, submit_and_dispatch
 from l5_services.models.base import Base
 from l5_services.models.configuration import Configuration, ConfigurationVersion
 from l5_services.models.receipt import RunReceipt
-from l5_services.models.run import Run
+from l5_services.models.run import Run, view_run
 from l5_services.models.work import Work
 from l5_services.models.preparation import AdmissionPreparation
 from l5_services.product_client import ProductClient
@@ -139,6 +142,86 @@ class AtomicAdmissionTests(unittest.IsolatedAsyncioTestCase):
                                                            "poll_grace_seconds": 300},
         }
         return run_input, verified
+
+    async def test_finops_admitted_runs_match_mcp_output_schemas(self):
+        catalogue = Path(__file__).resolve().parents[3] / "docs/l5-services/contracts/v1/mcp-tools.json"
+        tools = {tool["x-http-operation"]: tool for tool in json.loads(catalogue.read_text())}
+        inputs, verified = self.submission()
+        source = inputs.pop("sources")[0]
+        inputs.update(service_id="finops", capability="cost_inquiry", question="What was spent in December?",
+                      query={"start": "2025-12-01", "end": "2026-01-01", "metric": "UnblendedCost",
+                             "granularity": "MONTHLY", "group_by": ["SERVICE"], "currency": "USD"})
+        verified.update(service_id="finops", native_qualified=True,
+                        native_agent_ref={"tenant_id": "tenant-a", "project_id": "project-a",
+                                          "record_type": "finops_agent", "record_id": "agent-example"},
+                        billing_scope={"scope_generation": 3})
+        verified["trigger"]["capability"] = "cost_inquiry"
+        async with self.sessions() as session:
+            configuration = await session.get(Configuration, ("tenant-a", "configuration-a"))
+            configuration.service_id = "finops"
+            await session.commit()
+
+        class Capturer:
+            async def pin_source(self, product_id, project_id, request, *, idempotency_key):
+                artifact = {"artifact_id": "snapshot-example", "version": "1", "sha256": "a" * 64,
+                            "media_type": "application/json", "bytes": 10}
+                return {"snapshot_id": "snapshot-example", "source_ref": request["source_ref"],
+                        "content": artifact, "file_manifest": artifact, "file_count": 1,
+                        "exclusions": request["exclusions"], "expires_at": request["retain_until"]}
+
+        async def budget_guard(session, limits, scope, now, replay):
+            return await replay()
+
+        for with_context in (False, True):
+            if with_context:
+                inputs["sources"] = [source]
+                verified["native_agent_ref"].update(source_connection_id="connection-a", record_revision="1")
+                verified["billing_scope"].update(
+                    account_ids=["123456789012"], view_ref="view-example", filter_digest="a" * 64,
+                    role_policy_digest="b" * 64, scope_digest="c" * 64, observed_at="2026-01-01T00:00:00Z",
+                    snapshot_artifact={"artifact_id": "billing-example", "version": "1", "sha256": "d" * 64})
+            async with self.sessions() as session:
+                admitted = await admit_run(session, Capturer(), inputs, verified,
+                                           f"finops-key-example-{with_context}", now=self.now,
+                                           budget_guard=budget_guard)
+                accepted = view_run(admitted)
+            async with self.sessions() as session:
+                stored = view_run(await session.get(Run, ("tenant-a", admitted.run_id)))
+                listed = [view_run(item) for item in (await session.scalars(
+                    select(Run).where(Run.service_id == "finops"))).all()]
+            self.assertEqual(accepted, stored)
+            self.assertEqual(len(stored["admission"]["source_snapshots"]), int(with_context))
+            for operation, status, data in (("submitRun", 202, accepted), ("getRun", 200, stored),
+                                            ("listRuns", 200, {"items": listed})):
+                validator = Draft202012Validator(tools[operation]["outputSchema"], format_checker=FormatChecker())
+                envelope = {"data": data, "http_status": status}
+                validator.validate(envelope)
+                if operation == "listRuns":
+                    continue
+                for field in ("native_agent_ref", "billing_scope"):
+                    invalid = deepcopy(envelope)
+                    del invalid["data"]["admission"][field]
+                    self.assertFalse(validator.is_valid(invalid), field)
+                invalid = deepcopy(envelope)
+                invalid["data"]["admission"]["billing_scope"]["provider_session"] = "forbidden"
+                self.assertFalse(validator.is_valid(invalid))
+                invalid = deepcopy(envelope)
+                invalid["data"]["admission"]["native_agent_ref"]["record_type"] = "devops_space"
+                self.assertFalse(validator.is_valid(invalid))
+                invalid = deepcopy(envelope)
+                invalid["data"]["input"] = self.submission()[0]
+                self.assertFalse(validator.is_valid(invalid))
+                legacy = deepcopy(envelope)
+                legacy["data"]["input"] = self.submission()[0]
+                legacy["data"]["admission"].pop("service_id")
+                legacy["data"]["admission"].pop("native_agent_ref")
+                legacy["data"]["admission"].pop("billing_scope")
+                self.assertEqual(validator.is_valid(legacy), with_context)
+                if not with_context:
+                    devops = deepcopy(legacy["data"]["admission"])
+                    devops["service_id"] = "devops"
+                    Draft202012Validator({"$ref": "#/$defs/Admission",
+                                          "$defs": tools[operation]["outputSchema"]["$defs"]}).validate(devops)
 
     async def test_transform_admits_pinned_inputs_and_dispatches_only_committed_work(self):
         async with self.sessions() as session:
