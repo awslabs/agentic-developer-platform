@@ -216,9 +216,14 @@ def test_privileged_jobs_have_protected_context_and_early_oidc(kind):
             elif (name, job_name) == ("tools-platform-deploy.yml", "adapter-handoff"):
                 binding = next(s for s in steps[:matching[0]]
                                if s.get("name") == "Bind handoff implementation to the reviewed workflow")
-                assert 'test "$(git rev-parse HEAD)" = "$ADP_SOURCE_REVISION"' in binding["run"]
-                assert "git merge-base --is-ancestor HEAD refs/remotes/origin/main" in binding["run"]
-                assert 'git show "$ADP_DEFINITION_REVISION:$file" | cmp - "$file"' in binding["run"]
+                checkout = [s for s in steps[:matching[0]] if s.get("uses", "").startswith("actions/checkout@")]
+                assert len(checkout) == 1
+                assert checkout[0]["with"]["ref"] == "${{ github.workflow_sha }}"
+                assert checkout[0]["with"]["persist-credentials"] is False
+                assert job["env"]["ADP_DEFINITION_REVISION"] == "${{ github.workflow_sha }}"
+                assert 'test "$(git rev-parse HEAD)" = "$ADP_DEFINITION_REVISION"' in binding["run"]
+                assert 'git merge-base --is-ancestor "$ADP_SOURCE_REVISION" refs/remotes/origin/main' in binding["run"]
+                assert 'git merge-base --is-ancestor "$ADP_SOURCE_REVISION" "$ADP_DEFINITION_REVISION"' in binding["run"]
                 assert any(s.get("run") == "python3 modules/tools/adapters/guard_release.py"
                            for s in steps[:matching[0]])
             else:
