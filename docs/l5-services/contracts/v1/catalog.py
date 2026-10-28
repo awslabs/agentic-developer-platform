@@ -291,6 +291,30 @@ def schemas():
                                          ("release_readiness", "DevopsReadinessInput"),
                                          ("release_verification", "DevopsVerificationInput"))),
     ]
+    definitions["VerificationScenarioSpec"] = obj({
+        "artifact": ref("ArtifactRef"), "max_requests": {"type": "integer", "minimum": 1, "maximum": 20},
+        "timeout_seconds": {"type": "integer", "minimum": 1, "maximum": 300},
+        "network_scope": ref("Id"), "positive_expected": text(128), "negative_expected": text(128),
+        "cleanup_ref": ref("RecordRef")})
+    definitions["VerificationObservation"] = obj({
+        "source_ref": ref("RecordRef"), "deployment_ref": ref("RecordRef"),
+        "target_ref": ref("RecordRef"), "credential_ref": ref("RecordRef"),
+        "deployed_sha": ref("Revision"), "isolated": {"const": True}, "admin": {"const": False},
+        "network_scope": ref("Id"), "deployment_adapter": ref("Id"),
+        "checked_at": ref("Instant"), "expires_at": ref("Instant"),
+        "scenario_specs": {**array(ref("VerificationScenarioSpec"), 20), "minItems": 1}})
+    definitions["VerificationCleanup"] = obj({
+        "fixture_ref": ref("RecordRef"), "state": {"const": "absent"},
+        "owner_run_id": ref("Id"), "deletion_token": ref("Hash")})
+    definitions["VerificationCheck"] = obj({
+        "expected_outcome": text(128), "observed_outcome": text(128),
+        "evidence_ref": ref("ArtifactRef")})
+    definitions["VerificationScenarioResult"] = obj({
+        "scenario_id": ref("Id"), "status": enum("passed", "failed"),
+        "evidence_ref": ref("ArtifactRef"), "positive": ref("VerificationCheck"),
+        "negative": ref("VerificationCheck"), "deployment_ref": ref("RecordRef"),
+        "deployed_sha": ref("Revision")},
+        optional=("positive", "negative", "deployment_ref", "deployed_sha"))
     definitions["Admission"] = obj({"scope": ref("Scope"), "profile_ref": ref("RecordRef"), "connection_ref": ref("RecordRef"), "delegation_id": ref("Id"), "delegation_version": ref("Version"), "binding_generation": ref("Version"), "actor_id": ref("Id"), "configuration_hash": ref("Hash"), "adapter_revision": ref("Revision"), "limits": ref("Limits"), "visibility": ref("Visibility"), "classification": enum("public", "internal", "confidential", "restricted"), "event_id": ref("Id"), "causal_origin": ref("Id"), "admitted_at": ref("Instant"), "expires_at": ref("Instant"), "exclusions": array(text(1024))}, optional=("event_id",))
     definitions["Admission"]["properties"].update({"native_space_ref": ref("RecordRef"),
                                                      "provider_identity": ref("ProviderIdentity")})
@@ -302,7 +326,8 @@ def schemas():
     definitions["SourceFileManifest"] = obj({"source_ref": ref("RecordRef"), "files": {**array(ref("FileEntry"), 100000), "minItems": 1}, "exclusions": array(text(1024))})
     definitions["SourceReadRequest"] = obj({"delegation_id": ref("Id"), "delegation_revision": ref("Version"), "operation_id": ref("Id"), "attempt_id": ref("Id"), "lease_fence": ref("Version")})
     definitions["Admission"]["properties"].update({"source_snapshots": array(ref("SourceSnapshot")),
-                                                     "service_id": ref("ServiceId")})
+                                                     "service_id": ref("ServiceId"),
+                                                     "verification": ref("VerificationObservation")})
     definitions["Admission"]["required"].append("source_snapshots")
     definitions["Admission"]["allOf"] = [
         {"if": {"required": ["service_id"], "properties": {"service_id": {"const": "devops"}}},
@@ -358,16 +383,29 @@ def schemas():
     definitions["Triage"] = obj({"finding_id": ref("Id"), "revision": ref("Version"), "actor_id": ref("Id"), "observed_at": ref("Instant"), "decision": ref("TriageInput")})
     definitions["Cost"] = obj({"kind": enum("unknown", "estimated", "observed"), "currency": enum("USD"), "amount": {"type": "string", "pattern": "^[0-9]+(\\.[0-9]{1,6})?$"}, "evidence_ref": ref("ArtifactRef")}, optional=("amount", "evidence_ref"))
     definitions["Cost"]["allOf"] = [{"if": {"properties": {"kind": {"const": "unknown"}}}, "then": {"not": {"required": ["amount"]}}, "else": {"required": ["amount"]}}]
-    definitions["Result"] = obj({"result_id": ref("Id"), "run_id": ref("Id"), "scope": ref("Scope"), "revision": ref("Version"), "manifest_ref": ref("ArtifactRef"), "native_job_ref": ref("RecordRef"), "observed_at": ref("Instant"), "coverage": enum("complete", "partial", "unknown"), "coverage_mode": enum("documents", "full_snapshot", "selected_files", "native_observation"), "findings_artifact": ref("ArtifactRef"), "finding_count": {"type": "integer", "minimum": 0}, "costs": array(ref("Cost"), 3), "publication_id": ref("Id")})
+    definitions["Result"] = obj({"result_id": ref("Id"), "run_id": ref("Id"), "scope": ref("Scope"), "revision": ref("Version"), "manifest_ref": ref("ArtifactRef"), "native_job_ref": ref("RecordRef"), "observed_at": ref("Instant"), "coverage": enum("complete", "partial", "unknown"), "coverage_mode": enum("documents", "full_snapshot", "selected_files", "native_observation", "deployment_verification"), "findings_artifact": ref("ArtifactRef"), "finding_count": {"type": "integer", "minimum": 0}, "costs": array(ref("Cost"), 3), "publication_id": ref("Id")})
     definitions["Result"]["properties"].update({"service_id": ref("ServiceId"),
                                                     "origin": enum("adp_submitted", "native"),
                                                     "admission": ref("Admission"),
                                                     "native_event_ref": ref("RecordRef"),
                                                     "provider_outcome": enum("completed", "failed", "stopped", "outcome_unknown"),
+                                                    "scenarios": array(ref("VerificationScenarioResult"), 20),
+                                                    "independent_observations": array({"allOf": [
+                                                        ref("VerificationScenarioResult"),
+                                                        {"required": ["positive", "negative", "deployment_ref", "deployed_sha"]}]}, 20),
+                                                    "cleanup": {**array(ref("VerificationCleanup"), 20), "minItems": 1},
+                                                    "deployment_ref": ref("RecordRef"), "source_ref": ref("RecordRef"),
+                                                    "deployed_sha": ref("Revision"), "native_task_id": ref("Id"),
                                                     "evidence_ref": ref("ArtifactRef")})
     definitions["Result"]["required"] = [key for key in definitions["Result"]["required"]
                                           if key not in {"manifest_ref", "findings_artifact", "finding_count", "publication_id"}]
     definitions["Result"]["allOf"] = [
+        {"if": {"required": ["provider_outcome", "coverage_mode", "coverage"],
+                "properties": {"provider_outcome": {"const": "failed"},
+                               "coverage_mode": {"const": "deployment_verification"},
+                               "coverage": {"enum": ["partial", "unknown"]}}},
+         "else": {"properties": {"scenarios": {"minItems": 1},
+                                  "independent_observations": {"minItems": 1}}}},
         {"if": {"required": ["origin"], "properties": {"origin": {"const": "native"}}},
          "then": {"required": ["service_id", "provider_outcome"],
                   "properties": {"service_id": {"const": "devops"}},
@@ -385,10 +423,17 @@ def schemas():
                            "then": {"required": ["manifest_ref"]}}}},
         {"if": {"properties": {"provider_outcome": {"enum": ["failed", "outcome_unknown"]}},
                 "required": ["provider_outcome"]},
-         "then": {"properties": {"coverage": {"enum": ["partial", "unknown"]}}}},
+         "then": {"if": {"required": ["coverage_mode"],
+                         "properties": {"provider_outcome": {"const": "failed"},
+                                        "coverage_mode": {"const": "deployment_verification"}}},
+                  "else": {"properties": {"coverage": {"enum": ["partial", "unknown"]}}}}},
         {"if": {"properties": {"provider_outcome": {"const": "completed"}},
                 "required": ["provider_outcome"]},
-         "then": {"required": ["evidence_ref"]}},
+         "then": {"if": {"required": ["coverage_mode"],
+                         "properties": {"coverage_mode": {"const": "deployment_verification"}}},
+                  "then": {"required": ["scenarios", "independent_observations", "cleanup",
+                                        "source_ref", "deployment_ref", "deployed_sha", "native_task_id"]},
+                  "else": {"required": ["evidence_ref"]}}},
         {"if": {"properties": {"provider_outcome": {"const": "outcome_unknown"}},
                 "required": ["provider_outcome"]},
          "then": {"properties": {"coverage": {"const": "unknown"}},

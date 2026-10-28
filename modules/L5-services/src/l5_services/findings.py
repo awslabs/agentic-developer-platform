@@ -87,6 +87,11 @@ def normalize_result(run, result_id, version, collected, now):
             "artifact_id": f"findings-{result_id}", "version": str(version),
             "sha256": sha256(exported).hexdigest(), "media_type": "application/json", "bytes": len(exported),
         }
+    if run.service_id == "devops" and run.input.get("capability") == "release_verification":
+        projection["service_id"] = "devops"
+        projection["admission"] = run.admission
+        for key in ("scenarios", "deployment_ref", "source_ref", "independent_observations", "provider_outcome", "cleanup", "deployed_sha", "native_task_id"):
+            projection[key] = collected[key]
     for key in ("manifest_ref", "evidence_ref"):
         if key in collected:
             projection[key] = collected[key]

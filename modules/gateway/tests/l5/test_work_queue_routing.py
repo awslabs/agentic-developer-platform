@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
+from fastapi import FastAPI, Request
 
 from src import l5_integration
 
@@ -29,6 +30,7 @@ async def test_service_uses_only_its_configured_queue(service_id, queues, monkey
     actor = SimpleNamespace(org_id="tenant-a", user_id="owner-a")
     selected = l5_integration.backend(
         service_id=service_id,
+        request=Request({"type": "http", "app": FastAPI()}),
         db=SimpleNamespace(bind=None),
         actor=actor,
         x_l5_delegation_id="delegation-a",
@@ -60,6 +62,7 @@ async def test_unqualified_finops_submission_never_selects_queue_or_admits(queue
     monkeypatch.setattr(l5_integration.boto3, "client", client_factory)
     selected = l5_integration.backend(
         service_id="finops",
+        request=Request({"type": "http", "app": FastAPI()}),
         db=SimpleNamespace(bind=None),
         actor=SimpleNamespace(org_id="tenant-example", user_id="owner-example"),
         x_l5_delegation_id="delegation-example",

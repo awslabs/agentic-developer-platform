@@ -2762,6 +2762,195 @@
         }
       ]
     },
+    "VerificationScenarioSpec": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "artifact": {
+          "$ref": "#/$defs/ArtifactRef"
+        },
+        "max_requests": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20
+        },
+        "timeout_seconds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 300
+        },
+        "network_scope": {
+          "$ref": "#/$defs/Id"
+        },
+        "positive_expected": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "negative_expected": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "cleanup_ref": {
+          "$ref": "#/$defs/RecordRef"
+        }
+      },
+      "required": [
+        "artifact",
+        "max_requests",
+        "timeout_seconds",
+        "network_scope",
+        "positive_expected",
+        "negative_expected",
+        "cleanup_ref"
+      ]
+    },
+    "VerificationObservation": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "source_ref": {
+          "$ref": "#/$defs/RecordRef"
+        },
+        "deployment_ref": {
+          "$ref": "#/$defs/RecordRef"
+        },
+        "target_ref": {
+          "$ref": "#/$defs/RecordRef"
+        },
+        "credential_ref": {
+          "$ref": "#/$defs/RecordRef"
+        },
+        "deployed_sha": {
+          "$ref": "#/$defs/Revision"
+        },
+        "isolated": {
+          "const": true
+        },
+        "admin": {
+          "const": false
+        },
+        "network_scope": {
+          "$ref": "#/$defs/Id"
+        },
+        "deployment_adapter": {
+          "$ref": "#/$defs/Id"
+        },
+        "checked_at": {
+          "$ref": "#/$defs/Instant"
+        },
+        "expires_at": {
+          "$ref": "#/$defs/Instant"
+        },
+        "scenario_specs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/VerificationScenarioSpec"
+          },
+          "maxItems": 20,
+          "minItems": 1
+        }
+      },
+      "required": [
+        "source_ref",
+        "deployment_ref",
+        "target_ref",
+        "credential_ref",
+        "deployed_sha",
+        "isolated",
+        "admin",
+        "network_scope",
+        "deployment_adapter",
+        "checked_at",
+        "expires_at",
+        "scenario_specs"
+      ]
+    },
+    "VerificationCleanup": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "fixture_ref": {
+          "$ref": "#/$defs/RecordRef"
+        },
+        "state": {
+          "const": "absent"
+        },
+        "owner_run_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "deletion_token": {
+          "$ref": "#/$defs/Hash"
+        }
+      },
+      "required": [
+        "fixture_ref",
+        "state",
+        "owner_run_id",
+        "deletion_token"
+      ]
+    },
+    "VerificationCheck": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "expected_outcome": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "observed_outcome": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "evidence_ref": {
+          "$ref": "#/$defs/ArtifactRef"
+        }
+      },
+      "required": [
+        "expected_outcome",
+        "observed_outcome",
+        "evidence_ref"
+      ]
+    },
+    "VerificationScenarioResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "scenario_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "passed",
+            "failed"
+          ]
+        },
+        "evidence_ref": {
+          "$ref": "#/$defs/ArtifactRef"
+        },
+        "positive": {
+          "$ref": "#/$defs/VerificationCheck"
+        },
+        "negative": {
+          "$ref": "#/$defs/VerificationCheck"
+        },
+        "deployment_ref": {
+          "$ref": "#/$defs/RecordRef"
+        },
+        "deployed_sha": {
+          "$ref": "#/$defs/Revision"
+        }
+      },
+      "required": [
+        "scenario_id",
+        "status",
+        "evidence_ref"
+      ]
+    },
     "Admission": {
       "type": "object",
       "additionalProperties": false,
@@ -2847,6 +3036,9 @@
         },
         "service_id": {
           "$ref": "#/$defs/ServiceId"
+        },
+        "verification": {
+          "$ref": "#/$defs/VerificationObservation"
         }
       },
       "required": [
@@ -3909,7 +4101,8 @@
             "documents",
             "full_snapshot",
             "selected_files",
-            "native_observation"
+            "native_observation",
+            "deployment_verification"
           ]
         },
         "findings_artifact": {
@@ -3954,6 +4147,52 @@
             "outcome_unknown"
           ]
         },
+        "scenarios": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/VerificationScenarioResult"
+          },
+          "maxItems": 20
+        },
+        "independent_observations": {
+          "type": "array",
+          "items": {
+            "allOf": [
+              {
+                "$ref": "#/$defs/VerificationScenarioResult"
+              },
+              {
+                "required": [
+                  "positive",
+                  "negative",
+                  "deployment_ref",
+                  "deployed_sha"
+                ]
+              }
+            ]
+          },
+          "maxItems": 20
+        },
+        "cleanup": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/VerificationCleanup"
+          },
+          "maxItems": 20,
+          "minItems": 1
+        },
+        "deployment_ref": {
+          "$ref": "#/$defs/RecordRef"
+        },
+        "source_ref": {
+          "$ref": "#/$defs/RecordRef"
+        },
+        "deployed_sha": {
+          "$ref": "#/$defs/Revision"
+        },
+        "native_task_id": {
+          "$ref": "#/$defs/Id"
+        },
         "evidence_ref": {
           "$ref": "#/$defs/ArtifactRef"
         }
@@ -3970,6 +4209,39 @@
         "costs"
       ],
       "allOf": [
+        {
+          "if": {
+            "required": [
+              "provider_outcome",
+              "coverage_mode",
+              "coverage"
+            ],
+            "properties": {
+              "provider_outcome": {
+                "const": "failed"
+              },
+              "coverage_mode": {
+                "const": "deployment_verification"
+              },
+              "coverage": {
+                "enum": [
+                  "partial",
+                  "unknown"
+                ]
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "scenarios": {
+                "minItems": 1
+              },
+              "independent_observations": {
+                "minItems": 1
+              }
+            }
+          }
+        },
         {
           "if": {
             "required": [
@@ -4093,12 +4365,27 @@
             ]
           },
           "then": {
-            "properties": {
-              "coverage": {
-                "enum": [
-                  "partial",
-                  "unknown"
-                ]
+            "if": {
+              "required": [
+                "coverage_mode"
+              ],
+              "properties": {
+                "provider_outcome": {
+                  "const": "failed"
+                },
+                "coverage_mode": {
+                  "const": "deployment_verification"
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "coverage": {
+                  "enum": [
+                    "partial",
+                    "unknown"
+                  ]
+                }
               }
             }
           }
@@ -4115,9 +4402,32 @@
             ]
           },
           "then": {
-            "required": [
-              "evidence_ref"
-            ]
+            "if": {
+              "required": [
+                "coverage_mode"
+              ],
+              "properties": {
+                "coverage_mode": {
+                  "const": "deployment_verification"
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "scenarios",
+                "independent_observations",
+                "cleanup",
+                "source_ref",
+                "deployment_ref",
+                "deployed_sha",
+                "native_task_id"
+              ]
+            },
+            "else": {
+              "required": [
+                "evidence_ref"
+              ]
+            }
           }
         },
         {

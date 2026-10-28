@@ -146,6 +146,49 @@ class DevOpsInvestigationInput(BaseModel):
         return self
 
 
+class ArtifactRef(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+    artifact_id: Identifier
+    version: Revision
+    sha256: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
+    media_type: Identifier
+    bytes: Annotated[int, Field(ge=0)]
+
+
+class VerificationOptions(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+    kind: Literal["release_verification"]
+    source_ref: RecordRef
+    deployment_ref: RecordRef
+    target_ref: RecordRef
+    credential_ref: RecordRef
+    scenarios: Annotated[list[ArtifactRef], Field(min_length=1, max_length=20)]
+
+
+class DevOpsVerificationInput(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+    service_id: Literal["devops"]
+    configuration_revision: Annotated[int, Field(ge=1)]
+    binding_id: Identifier
+    capability: Literal["release_verification"]
+    devops_input: VerificationOptions
+
+    @model_validator(mode="after")
+    def scoped_references(self):
+        references = (self.devops_input.source_ref, self.devops_input.deployment_ref,
+                      self.devops_input.target_ref, self.devops_input.credential_ref)
+        if any((reference.tenant_id, reference.project_id) != (
+            references[0].tenant_id, references[0].project_id,
+        ) for reference in references):
+            raise ValueError("verification references must share scope")
+        if len({scenario.artifact_id for scenario in self.devops_input.scenarios}) != len(self.devops_input.scenarios):
+            raise ValueError("verification scenarios must be distinct")
+        return self
+
+
 class ReleaseReadinessOptions(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid")
 
@@ -248,12 +291,16 @@ def validate_run_input(value):
         if not isinstance(value, dict):
             raise ValueError("run input must be an object")
         service_id = value.get("service_id")
-        validator = ({"devops": (DevOpsReleaseReadinessInput
-                                 if value.get("capability") == "release_readiness"
-                                 else DevOpsInvestigationInput),
-                      "finops": FinopsRunInput,
-                      "well_architected": WellArchitectedRunInput}.get(service_id, RunInput)
-                     if isinstance(service_id, str) else RunInput)
-        validator.model_validate(value)
+        if service_id == "finops":
+            model = FinopsRunInput
+        elif service_id == "devops":
+            model = (DevOpsReleaseReadinessInput if value.get("capability") == "release_readiness"
+                     else DevOpsVerificationInput if value.get("capability") == "release_verification"
+                     else DevOpsInvestigationInput)
+        elif service_id == "well_architected":
+            model = WellArchitectedRunInput
+        else:
+            model = RunInput
+        model.model_validate(value)
     except (ValidationError, ValueError):
         raise HTTPException(422, detail={"code": "validation_error"}) from None

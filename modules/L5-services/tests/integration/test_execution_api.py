@@ -740,8 +740,8 @@ async def test_mcp_lost_response_replays_one_stored_run(execution_scenario, monk
     target = {"product_id": fixture["product_id"], "project_id": fixture["project_id"],
               "service_id": "security"}
     arguments = {**target, "input": run_request(fixture), "idempotency_key": "lost_response_run_key_0001"}
-    actor = SimpleNamespace(account_type="service", org_id=fixture["tenant_id"],
-                            agent_registry_id="registered-principal")
+    current_actor = SimpleNamespace(account_type="service", org_id=fixture["tenant_id"],
+                                    agent_registry_id="registered-principal")
     grants = []
 
     class ProductGrants:
@@ -752,14 +752,16 @@ async def test_mcp_lost_response_replays_one_stored_run(execution_scenario, monk
             grants.append(values)
             return SimpleNamespace(all=lambda: ["authorized-grant"])
 
-    def selected_backend(service_id, db, current_actor, *, x_l5_delegation_id):
-        assert (service_id, current_actor, x_l5_delegation_id) == ("security", actor, "authorized-grant")
+    def selected_backend(service_id, *, request, db, actor, x_l5_delegation_id):
+        assert request.app is gateway
+        assert isinstance(db, ProductGrants)
+        assert (service_id, actor, x_l5_delegation_id) == ("security", current_actor, "authorized-grant")
         return scenario["backend"]
 
     monkeypatch.setattr(l5_integration, "backend", selected_backend)
     gateway = FastAPI()
     gateway.include_router(l5_integration.router)
-    gateway.dependency_overrides[l5_integration.get_current_user] = lambda: actor
+    gateway.dependency_overrides[l5_integration.get_current_user] = lambda: current_actor
     gateway.dependency_overrides[l5_integration.get_db] = ProductGrants
     original = httpx.ASGITransport.handle_async_request
     dropped = {"once": False}

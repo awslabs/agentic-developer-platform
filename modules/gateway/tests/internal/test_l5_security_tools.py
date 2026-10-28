@@ -4,12 +4,14 @@ import importlib.util
 import json
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 from uuid import UUID
 
 import boto3
 import httpx
 import pytest
 from fastapi import FastAPI, HTTPException
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from src.internal import tools_l5
 
@@ -199,8 +201,9 @@ async def test_tool_roundtrip(monkeypatch):
 
     delegation_ids = []
 
-    def selected(service_id, db, actor, *, x_l5_delegation_id):
+    def selected(service_id, *, request, db, actor, x_l5_delegation_id):
         assert service_id == "security"
+        assert request.app is application
         delegation_ids.append(x_l5_delegation_id)
         return Backend()
 
@@ -260,6 +263,90 @@ async def test_tool_roundtrip(monkeypatch):
             assert delegated.status_code == 200
             assert delegation_ids == [None, "verified-grant"]
     finally:
+        tools_l5.l5_tool_catalogue.cache_clear()
+        tools_l5.l5_operations.cache_clear()
+
+
+@pytest.mark.parametrize(
+    "path,account_type,grants,status",
+    [
+        ("/v1/l5/mcp/tools/call", "human", [], 200),
+        ("/v1/l5/mcp/tools/call", "service", ["verified-grant"], 200),
+        ("/v1/l5/mcp/tools/call", "service", [], 404),
+        ("/v1/l5/mcp/tools/call", "service", ["grant-one", "grant-two"], 404),
+        ("/internal/v1/tools/l5-call", "human", [], 200),
+    ],
+)
+async def test_security_tool_routes_construct_real_backend(monkeypatch, path, account_type, grants, status):
+    monkeypatch.syspath_prepend(str(CONTRACT.parents[4] / "modules/L5-services/src"))
+    with monkeypatch.context() as isolated:
+        isolated.setattr(boto3, "client", lambda *args, **kwargs: object())
+        from src import l5_integration
+        from src.internal import tools_authorize
+
+    monkeypatch.setattr(tools_l5, "files", lambda package: CONTRACT.parents[4] / "docs/l5-services")
+    tools_l5.l5_tool_catalogue.cache_clear()
+    tools_l5.l5_operations.cache_clear()
+    monkeypatch.delenv("L5_WORK_QUEUE_URL", raising=False)
+    monkeypatch.setenv("ADP_TOOLS_FACADE_ROLE_ARN", "arn:aws:iam::123456789012:role/tools-facade")
+    monkeypatch.setattr(
+        tools_authorize,
+        "verified_caller_identity",
+        lambda request, settings: "arn:aws:sts::123456789012:assumed-role/tools-facade/pod",
+    )
+    actor = SimpleNamespace(
+        account_type=account_type,
+        auth_source="jwt",
+        org_id="tenant-one",
+        user_id="owner-one",
+        agent_registry_id="registered-principal" if account_type == "service" else None,
+    )
+    member = SimpleNamespace(user_kind="human", is_shadow=False, team_id="team-one")
+    monkeypatch.setattr(tools_authorize, "validate_cognito_jwt", AsyncMock(return_value=actor))
+    monkeypatch.setattr(tools_authorize, "membership", AsyncMock(return_value=(member, None, None)))
+    application = FastAPI()
+    application.include_router(l5_integration.router)
+    application.include_router(tools_authorize.router, prefix="/internal/v1")
+    application.state.l5_devops_verification_reader = object()
+    application.dependency_overrides[l5_integration.get_current_user] = lambda: actor
+    application.dependency_overrides[tools_authorize.require_agent_transport] = lambda: None
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    calls = []
+    try:
+        async with async_sessionmaker(engine)() as session:
+            application.dependency_overrides[l5_integration.get_db] = lambda: session
+            monkeypatch.setattr(session, "scalars", AsyncMock(return_value=SimpleNamespace(all=lambda: grants)))
+
+            async def get(selected, product_id, project_id, service_id):
+                assert selected.db is session and selected.actor is actor
+                assert selected.store.tenant_id == actor.org_id
+                assert selected.verification_reader is None
+                assert selected.delegation_id == (grants[0] if account_type == "service" else None)
+                calls.append((product_id, project_id, service_id))
+                return {"configuration_id": "config-one", "hash": "private-etag"}
+
+            monkeypatch.setattr(l5_integration.GatewayConfigurationBackend, "get", get)
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=application), base_url="http://test") as client:
+                response = await client.post(
+                    path,
+                    headers={"x-adp-user-authorization": "Bearer verified-login", "X-L5-Delegation-ID": "forged"},
+                    json={
+                        "tool": "l5___get_configuration",
+                        "arguments": {"product_id": "product-one", "project_id": "project-one", "service_id": "security"},
+                    },
+                )
+            assert response.status_code == status, response.text
+            if status == 200:
+                assert response.json()["structuredContent"] == {
+                    "data": {"configuration_id": "config-one", "hash": "private-etag"},
+                    "http_status": 200,
+                    "etag": '"private-etag"',
+                }
+                assert calls == [("product-one", "project-one", "security")]
+            else:
+                assert calls == []
+    finally:
+        await engine.dispose()
         tools_l5.l5_tool_catalogue.cache_clear()
         tools_l5.l5_operations.cache_clear()
 
@@ -542,8 +629,9 @@ async def test_tool_authority(monkeypatch):
                 404, detail={"code": "private_leak", "message": "private-source.py", "count": 17, "source_ref": "confidential-repository"}
             )
 
-    def select_backend(service_id, db, actor, *, x_l5_delegation_id):
+    def select_backend(service_id, *, request, db, actor, x_l5_delegation_id):
         assert service_id == "security"
+        assert request.app is app
         selected.append(x_l5_delegation_id)
         return Backend(x_l5_delegation_id, actor)
 

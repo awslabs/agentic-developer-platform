@@ -1005,4 +1005,4 @@ async def facade_l5_call(body: dict, request: Request, db: AsyncSession = Depend
 
     require_facade(request)
     actor, _, _ = await authenticate_human(request, db)
-    return await call_l5_mcp_tool(L5ToolCall.model_validate(body), actor, db)
+    return await call_l5_mcp_tool(L5ToolCall.model_validate(body), request=request, actor=actor, db=db)

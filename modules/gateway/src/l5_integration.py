@@ -97,6 +97,7 @@ class GatewayConfigurationBackend:
         publish=None,
         delegation_id=None,
         devops_integration_observer=None,
+        verification_reader=None,
         release_authority=None,
         prevention_provider=None,
     ):
@@ -108,6 +109,7 @@ class GatewayConfigurationBackend:
         self.sessions = async_sessionmaker(db.bind, expire_on_commit=False)
         self.publish = publish
         self.devops_integration_observer = devops_integration_observer
+        self.verification_reader = verification_reader
         self.release_authority = release_authority
         self.prevention_provider = prevention_provider
 
@@ -472,12 +474,12 @@ class GatewayConfigurationBackend:
                 trigger.get("kind") == "manual"
                 and trigger.get("enabled") is True
                 and trigger.get("capability") == capability
-                and capability in {"investigation", "release_readiness"}
+                and capability in {"investigation", "release_verification", "release_readiness"}
                 and trigger.get("binding_id") == (run_input or {}).get("binding_id")
                 and (
-                    capability == "investigation"
-                    and trigger.get("resource_refs") == options.get("resource_refs")
-                    and trigger.get("telemetry_refs") == options.get("telemetry_refs")
+                    capability in {"investigation", "release_verification"}
+                    and trigger.get("resource_refs") == options.get("resource_refs", [])
+                    and trigger.get("telemetry_refs") == options.get("telemetry_refs", [])
                     or capability == "release_readiness"
                     and selected_repository(trigger, options.get("repository_ref"))
                 )
@@ -674,7 +676,9 @@ class GatewayConfigurationBackend:
                 "delegation_version": grant.revision,
                 "delegation_active": True,
                 "trigger": trigger,
-                "adapter_revision": "devops-investigation-v1",
+                "adapter_revision": "devops-release-verification-v1"
+                if trigger["capability"] == "release_verification"
+                else "devops-investigation-v1",
                 "limits": limits,
                 "visibility": version.settings["visibility"],
                 "classification": version.settings["classification"],
@@ -798,7 +802,15 @@ class GatewayConfigurationBackend:
                 return run
         verified, source_client = await self.admission_authority(product_id, project_id, service_id, run_input)
         return await submit_and_dispatch(
-            self.db, self.sessions, source_client, self.publish, run_input, verified, idempotency_key, budget_guard=self._require_devops_budget
+            self.db,
+            self.sessions,
+            source_client,
+            self.publish,
+            run_input,
+            verified,
+            idempotency_key,
+            budget_guard=self._require_devops_budget,
+            verification_reader=self.verification_reader,
         )
 
     async def run_store(self, product_id, project_id, service_id):
@@ -1194,6 +1206,7 @@ async def publish_l5_work(envelope, delay):
 
 def backend(
     service_id: str,
+    request: Request,
     db: AsyncSession = Depends(get_db),
     actor: TokenContext = Depends(get_current_user),
     x_l5_delegation_id: str | None = Header(None, alias="X-L5-Delegation-ID"),
@@ -1204,7 +1217,13 @@ def backend(
         publish = sqs_publisher(queue_url) if queue_url else None
     elif service_id == "devops" and os.environ.get("L5_DEVOPS_WORK_QUEUE_URL"):
         publish = publish_l5_work
-    return GatewayConfigurationBackend(db, actor, publish=publish, delegation_id=x_l5_delegation_id)
+    return GatewayConfigurationBackend(
+        db,
+        actor,
+        publish=publish,
+        delegation_id=x_l5_delegation_id,
+        verification_reader=getattr(request.app.state, "l5_devops_verification_reader", None) if service_id == "devops" else None,
+    )
 
 
 def load_incident_secret():
@@ -1263,6 +1282,7 @@ async def list_l5_mcp_tools(actor: TokenContext = Depends(get_current_user)):
 @router.post("/v1/l5/mcp/tools/call")
 async def call_l5_mcp_tool(
     body: L5ToolCall,
+    request: Request,
     actor: TokenContext = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -1291,7 +1311,7 @@ async def call_l5_mcp_tool(
         if len(grants) != 1:
             raise HTTPException(404, detail={"code": "not_found"})
         delegation_id = grants[0]
-    selected_backend = backend("security", db, actor, x_l5_delegation_id=delegation_id)
+    selected_backend = backend("security", request=request, db=db, actor=actor, x_l5_delegation_id=delegation_id)
     return await dispatch_l5(body.tool, arguments, selected_backend)
 
 

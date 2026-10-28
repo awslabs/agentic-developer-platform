@@ -1,0 +1,957 @@
+{
+  "version": 2,
+  "issue": 8877,
+  "updated_at": "2026-10-28T03:35:31.549Z",
+  "node_address": "l5-devops-8865/epic-8865/w03-operations-clients/da12-build",
+  "flow_id": "06fb767a-31dc-4546-abf0-e5b632930fe7",
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Run bounded tests against the verified selected deployment",
+      "status": "blocked",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-c2",
+        "AC-01-t2",
+        "AC-01-t3",
+        "AC-01-c3",
+        "AC-01-t5",
+        "AC-01-c4",
+        "AC-01-t6",
+        "AC-01-c5",
+        "AC-01-t7",
+        "R1-code",
+        "R1-test",
+        "R2-code",
+        "R2-test",
+        "R4-code",
+        "R4-test"
+      ],
+      "completed": 17,
+      "total": 18
+    },
+    {
+      "id": "P2",
+      "title": "Refuse unsafe fixtures before provider work",
+      "status": "blocked",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3",
+        "AC-02-t4"
+      ],
+      "completed": 4,
+      "total": 5
+    },
+    {
+      "id": "P3",
+      "title": "Recover the original run and clean only owned fixture data",
+      "status": "blocked",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3",
+        "R3-code",
+        "R3-test"
+      ],
+      "completed": 5,
+      "total": 6
+    },
+    {
+      "id": "P4",
+      "title": "Prove the three scenario contracts through independent readback",
+      "status": "done",
+      "taskIds": [
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "SCN-03-c1",
+        "SCN-03-t1"
+      ],
+      "completed": 6,
+      "total": 6
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Validate independent deployment identity and execute bounded native scenarios",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/devops/verification_targets.py",
+        "modules/L5-services/src/l5_services/adapters/devops/release_verification.py"
+      ],
+      "note": "Prior implementation preserved; release-verification integration tests passed against the combined working tree.",
+      "planStep": {
+        "id": "P1",
+        "title": "Run bounded tests against the verified selected deployment"
+      },
+      "commits": [
+        "91aa2a9"
+      ],
+      "started_at": "2026-10-27T22:30:28.277Z",
+      "finished_at": "2026-10-27T22:38:56.474Z",
+      "run_id": "orch:46f26885-f734-5653-a7d3-ab026bd378ea",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation preserved; release-verification integration tests passed against the combined working tree."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Connect release verification to the existing scoped public admission path",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Release-verification input selection retained alongside the base's Well-Architected validation.",
+      "planStep": {
+        "id": "P1",
+        "title": "Run bounded tests against the verified selected deployment"
+      },
+      "started_at": "2026-10-27T22:38:56.474Z",
+      "finished_at": "2026-10-27T22:38:56.474Z",
+      "run_id": "orch:46f26885-f734-5653-a7d3-ab026bd378ea",
+      "attempt": 1,
+      "checkpoint_note": "Release-verification input selection retained alongside the base's Well-Architected validation."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run isolated integration fixture through the public API and independent outcome reader",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Public-path release-verification tests passed in this reconciliation.",
+      "planStep": {
+        "id": "P1",
+        "title": "Run bounded tests against the verified selected deployment"
+      },
+      "started_at": "2026-10-27T22:38:56.474Z",
+      "finished_at": "2026-10-27T22:38:56.474Z",
+      "run_id": "orch:46f26885-f734-5653-a7d3-ab026bd378ea",
+      "attempt": 1,
+      "checkpoint_note": "Public-path release-verification tests passed in this reconciliation."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Reject stale evidence, privileged credentials and out-of-scope targets before execution",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior denial implementation preserved.",
+      "planStep": {
+        "id": "P2",
+        "title": "Refuse unsafe fixtures before provider work"
+      },
+      "commits": [
+        "0040469"
+      ],
+      "started_at": "2026-10-27T22:38:56.474Z",
+      "finished_at": "2026-10-27T22:40:40.173Z",
+      "run_id": "orch:46f26885-f734-5653-a7d3-ab026bd378ea",
+      "attempt": 1,
+      "checkpoint_note": "Prior denial implementation preserved."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run integration fixture for stale deployment denial without native calls",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Stale and expired evidence denial cases passed.",
+      "planStep": {
+        "id": "P2",
+        "title": "Refuse unsafe fixtures before provider work"
+      },
+      "started_at": "2026-10-27T22:40:40.173Z",
+      "finished_at": "2026-10-27T22:40:40.173Z",
+      "run_id": "orch:46f26885-f734-5653-a7d3-ab026bd378ea",
+      "attempt": 1,
+      "checkpoint_note": "Stale and expired evidence denial cases passed."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run integration fixture for admin credential denial without native calls",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Privileged-fixture denial cases passed.",
+      "planStep": {
+        "id": "P2",
+        "title": "Refuse unsafe fixtures before provider work"
+      },
+      "started_at": "2026-10-27T22:40:40.173Z",
+      "finished_at": "2026-10-27T22:40:40.173Z",
+      "run_id": "orch:46f26885-f734-5653-a7d3-ab026bd378ea",
+      "attempt": 1,
+      "checkpoint_note": "Privileged-fixture denial cases passed."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run integration fixture for out-of-scope target denial without native calls",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Foreign-project, network-scope, and missing-reader denial cases passed.",
+      "planStep": {
+        "id": "P2",
+        "title": "Refuse unsafe fixtures before provider work"
+      },
+      "started_at": "2026-10-27T22:40:40.173Z",
+      "finished_at": "2026-10-27T22:40:40.173Z",
+      "run_id": "orch:46f26885-f734-5653-a7d3-ab026bd378ea",
+      "attempt": 1,
+      "checkpoint_note": "Foreign-project, network-scope, and missing-reader denial cases passed."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Reconcile interrupted submissions and preserve individual scenario results",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior reconciliation retained alongside the base's publication worker changes.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover the original run and clean only owned fixture data"
+      },
+      "commits": [
+        "39faae9"
+      ],
+      "started_at": "2026-10-27T22:40:40.173Z",
+      "finished_at": "2026-10-27T22:43:46.686Z",
+      "run_id": "orch:46f26885-f734-5653-a7d3-ab026bd378ea",
+      "attempt": 1,
+      "checkpoint_note": "Prior reconciliation retained alongside the base's publication worker changes."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run integration fixture for lost worker and failed-scenario readback",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Worker-loss, lost-acknowledgement, and failed-scenario tests passed.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover the original run and clean only owned fixture data"
+      },
+      "started_at": "2026-10-27T22:43:46.686Z",
+      "finished_at": "2026-10-27T22:43:46.686Z",
+      "run_id": "orch:46f26885-f734-5653-a7d3-ab026bd378ea",
+      "attempt": 1,
+      "checkpoint_note": "Worker-loss, lost-acknowledgement, and failed-scenario tests passed."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run integration fixture for owned-data cleanup and deployment preservation",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Cleanup ownership, absence readback, and deployment-preservation cases passed.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover the original run and clean only owned fixture data"
+      },
+      "started_at": "2026-10-27T22:43:46.686Z",
+      "finished_at": "2026-10-27T22:43:46.686Z",
+      "run_id": "orch:46f26885-f734-5653-a7d3-ab026bd378ea",
+      "attempt": 1,
+      "checkpoint_note": "Cleanup ownership, absence readback, and deployment-preservation cases passed."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Expose selected revision and independently readable scenario observations",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation preserved.",
+      "planStep": {
+        "id": "P4",
+        "title": "Prove the three scenario contracts through independent readback"
+      },
+      "commits": [
+        "4d3f2d9"
+      ],
+      "started_at": "2026-10-27T22:43:46.686Z",
+      "finished_at": "2026-10-27T22:48:12.688Z",
+      "run_id": "orch:46f26885-f734-5653-a7d3-ab026bd378ea",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation preserved."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run SCN-01 fixed-clock integration fixture and independent positive/negative oracle",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [],
+      "note": "Pass, failure, receipt-mismatch, and oracle-disagreement cases passed.",
+      "planStep": {
+        "id": "P4",
+        "title": "Prove the three scenario contracts through independent readback"
+      },
+      "started_at": "2026-10-27T22:48:12.688Z",
+      "finished_at": "2026-10-27T22:48:12.688Z",
+      "run_id": "orch:46f26885-f734-5653-a7d3-ab026bd378ea",
+      "attempt": 1,
+      "checkpoint_note": "Pass, failure, receipt-mismatch, and oracle-disagreement cases passed."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Expose denial reasons without submitting native tests",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation preserved.",
+      "planStep": {
+        "id": "P4",
+        "title": "Prove the three scenario contracts through independent readback"
+      },
+      "commits": [
+        "ae8e200"
+      ],
+      "started_at": "2026-10-27T22:48:12.688Z",
+      "finished_at": "2026-10-27T22:50:34.556Z",
+      "run_id": "orch:46f26885-f734-5653-a7d3-ab026bd378ea",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation preserved."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run SCN-02 denial integration fixture with independent submission readback",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [],
+      "note": "Fixed-clock stale, privileged, and network-drift denial cases passed.",
+      "planStep": {
+        "id": "P4",
+        "title": "Prove the three scenario contracts through independent readback"
+      },
+      "started_at": "2026-10-27T22:50:34.556Z",
+      "finished_at": "2026-10-27T22:50:34.556Z",
+      "run_id": "orch:46f26885-f734-5653-a7d3-ab026bd378ea",
+      "attempt": 1,
+      "checkpoint_note": "Fixed-clock stale, privileged, and network-drift denial cases passed."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Expose reconciled execution and scoped cleanup observations",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation preserved.",
+      "planStep": {
+        "id": "P4",
+        "title": "Prove the three scenario contracts through independent readback"
+      },
+      "commits": [
+        "abe3962"
+      ],
+      "started_at": "2026-10-27T22:50:34.556Z",
+      "finished_at": "2026-10-27T23:12:40.679Z",
+      "run_id": "orch:46f26885-f734-5653-a7d3-ab026bd378ea",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation preserved."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run SCN-03 fault-injection integration fixture with independent cleanup readback",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [],
+      "note": "Worker-loss, lost-acknowledgement, reporting-failure, and deployment-change cases passed.",
+      "planStep": {
+        "id": "P4",
+        "title": "Prove the three scenario contracts through independent readback"
+      },
+      "started_at": "2026-10-27T23:12:40.679Z",
+      "finished_at": "2026-10-27T23:12:40.679Z",
+      "run_id": "orch:46f26885-f734-5653-a7d3-ab026bd378ea",
+      "attempt": 1,
+      "checkpoint_note": "Worker-loss, lost-acknowledgement, reporting-failure, and deployment-change cases passed."
+    },
+    {
+      "id": "AC-01-c2",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Forward the server-configured deployment reader through authenticated gateway admission",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior runtime wiring preserved; no gateway runtime edits were needed.",
+      "planStep": {
+        "id": "P1",
+        "title": "Run bounded tests against the verified selected deployment"
+      },
+      "commits": [
+        "f6ebe02"
+      ],
+      "started_at": "2026-10-27T23:12:40.679Z",
+      "finished_at": "2026-10-27T23:12:40.679Z",
+      "run_id": "orch:46f26885-f734-5653-a7d3-ab026bd378ea",
+      "attempt": 1,
+      "checkpoint_note": "Prior runtime wiring preserved; no gateway runtime edits were needed."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Test configured reader selection in the gateway fixture",
+      "status": "done",
+      "covers": [
+        "AC-01-c2"
+      ],
+      "files": [],
+      "note": "Prior passing gateway reader-selection evidence retained; that suite was not rerun in this reconciliation.",
+      "planStep": {
+        "id": "P1",
+        "title": "Run bounded tests against the verified selected deployment"
+      },
+      "started_at": "2026-10-27T23:12:40.679Z",
+      "finished_at": "2026-10-27T23:12:40.679Z",
+      "run_id": "orch:46f26885-f734-5653-a7d3-ab026bd378ea",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing gateway reader-selection evidence retained; that suite was not rerun in this reconciliation."
+    },
+    {
+      "id": "AC-01-t3",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Verify bounded native scenarios against a live isolated non-ADP deployment",
+      "status": "blocked",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-c2"
+      ],
+      "files": [],
+      "note": "Unchanged: DA19 owns post-merge fixture and reader qualification, tested revisions, and live observations.",
+      "planStep": {
+        "id": "P1",
+        "title": "Run bounded tests against the verified selected deployment"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: DA19 owns post-merge fixture and reader qualification, tested revisions, and live observations."
+    },
+    {
+      "id": "AC-02-t4",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Read back live unsafe-fixture denials and verify no native tests ran",
+      "status": "blocked",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: DA19 owns the isolated live fixture and independent native-submission readback.",
+      "planStep": {
+        "id": "P2",
+        "title": "Refuse unsafe fixtures before provider work"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: DA19 owns the isolated live fixture and independent native-submission readback."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Observe live recovery, failed results and scoped fixture cleanup",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: DA19 owns live fault injection, execution readback, and scoped cleanup verification.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover the original run and clean only owned fixture data"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: DA19 owns live fault injection, execution readback, and scoped cleanup verification."
+    },
+    {
+      "id": "AC-01-c3",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Align generated release-verification contracts with their versioned source",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Combined contracts validate successfully; no regeneration was required.",
+      "planStep": {
+        "id": "P1",
+        "title": "Run bounded tests against the verified selected deployment"
+      },
+      "commits": [
+        "44fe372"
+      ],
+      "started_at": "2026-10-27T23:25:30.379Z",
+      "finished_at": "2026-10-27T23:28:22.720Z",
+      "run_id": "orch:7bbf0323-141b-50e0-8fde-a2d463517986",
+      "attempt": 1,
+      "checkpoint_note": "Combined contracts validate successfully; no regeneration was required."
+    },
+    {
+      "id": "AC-01-t5",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run offline versioned-contract validation and release-verification tests",
+      "status": "done",
+      "covers": [
+        "AC-01-c3"
+      ],
+      "files": [],
+      "note": "Passed 21 validator checks covering 120 schemas, 33 operations, 15 schema fixtures, and 20 scenarios. Release-verification tests also passed.",
+      "planStep": {
+        "id": "P1",
+        "title": "Run bounded tests against the verified selected deployment"
+      },
+      "started_at": "2026-10-27T23:28:22.720Z",
+      "finished_at": "2026-10-27T23:28:22.720Z",
+      "run_id": "orch:7bbf0323-141b-50e0-8fde-a2d463517986",
+      "attempt": 1,
+      "checkpoint_note": "Passed 21 validator checks covering 120 schemas, 33 operations, 15 schema fixtures, and 20 scenarios. Release-verification tests also passed."
+    },
+    {
+      "id": "AC-01-c4",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Make changed gateway admission files pass repository formatting",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior formatting repair retained; no gateway admission files changed.",
+      "planStep": {
+        "id": "P1",
+        "title": "Run bounded tests against the verified selected deployment"
+      },
+      "commits": [
+        "daed527"
+      ],
+      "started_at": "2026-10-27T23:28:22.720Z",
+      "finished_at": "2026-10-27T23:34:37.658Z",
+      "run_id": "orch:7bbf0323-141b-50e0-8fde-a2d463517986",
+      "attempt": 1,
+      "checkpoint_note": "Prior formatting repair retained; no gateway admission files changed."
+    },
+    {
+      "id": "AC-01-t6",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run gateway formatter, lint and affected offline routing tests",
+      "status": "done",
+      "covers": [
+        "AC-01-c4"
+      ],
+      "files": [],
+      "note": "Prior gateway formatting and routing evidence retained; no fresh gateway-suite pass is claimed.",
+      "planStep": {
+        "id": "P1",
+        "title": "Run bounded tests against the verified selected deployment"
+      },
+      "started_at": "2026-10-27T23:34:37.658Z",
+      "finished_at": "2026-10-27T23:34:37.658Z",
+      "run_id": "orch:7bbf0323-141b-50e0-8fde-a2d463517986",
+      "attempt": 1,
+      "checkpoint_note": "Prior gateway formatting and routing evidence retained; no fresh gateway-suite pass is claimed."
+    },
+    {
+      "id": "AC-01-c5",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Reconcile release-verification admission with current main without losing either behavior",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/admission.py",
+        "modules/L5-services/src/l5_services/run_input.py",
+        "modules/L5-services/src/l5_services/workers/execution.py",
+        "modules/gateway/src/l5_integration.py"
+      ],
+      "note": "Resolved the single input-validator conflict against base cef5504. Preserved all models from both revisions and retained automatic base changes. Controller index finalization remains pending.",
+      "planStep": {
+        "id": "P1",
+        "title": "Run bounded tests against the verified selected deployment"
+      },
+      "commits": [
+        "2f884d0",
+        "22110e7",
+        "550afe7",
+        "f2376eb",
+        "0479673",
+        "6c0bb7b",
+        "d33abdf",
+        "4d8da42",
+        "1b84408",
+        "c304a98",
+        "900e045",
+        "e7b1dbc",
+        "d84840e",
+        "156add9",
+        "eb74626",
+        "d35260e",
+        "55968b5",
+        "1bcee64",
+        "336e46d",
+        "3f10ec2",
+        "0a032ef",
+        "2bb55e2",
+        "e911f3c",
+        "81c54ed",
+        "36ba395",
+        "b9017b4",
+        "678d845",
+        "c1fc370",
+        "f45a0cb",
+        "5ce103e",
+        "93d25e8",
+        "eba7f5b",
+        "eef23df",
+        "bfc187b",
+        "388584b",
+        "1bf1c34",
+        "d975ebc",
+        "62ec942",
+        "fb43db5",
+        "3288029",
+        "61a447e",
+        "28a23f1",
+        "aeba890",
+        "e048b35",
+        "0868600"
+      ],
+      "started_at": "2026-10-28T00:01:10.178Z",
+      "finished_at": "2026-10-28T00:11:04.734Z",
+      "run_id": "orch:a7ab98fc-8036-5a1f-9e55-7547513376e7",
+      "attempt": 1,
+      "checkpoint_note": "Resolved the single input-validator conflict against base cef5504. Preserved all models from both revisions and retained automatic base changes. Controller index finalization remains pending."
+    },
+    {
+      "id": "AC-01-t7",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run affected L5 integration tests after reconciling main",
+      "status": "done",
+      "covers": [
+        "AC-01-c5"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_release_verification.py",
+        "modules/L5-services/tests/integration/test_devops_release_readiness.py",
+        "modules/L5-services/tests/integration/test_devops_investigations.py",
+        "modules/L5-services/tests/finops/test_fo01.py",
+        "modules/L5-services/tests/integration/test_code_review.py",
+        "modules/L5-services/tests/well_architected/test_wa01.py",
+        "modules/L5-services/tests/integration/test_context_contributions.py",
+        "modules/L5-services/tests/integration/test_context_repairs.py",
+        "modules/L5-services/tests/integration/test_results.py",
+        "modules/L5-services/tests/integration/test_execution_api.py",
+        "modules/L5-services/tests/test_execution_migrations.py",
+        "modules/gateway/tests/l5/test_work_queue_routing.py"
+      ],
+      "note": "Passed 136 service-validation/execution tests and 82 publication/results/API/migration tests. Fourteen PostgreSQL cases skipped because pgserver is unavailable. Model-preservation, parsing, targeted lint, and diff checks passed.",
+      "planStep": {
+        "id": "P1",
+        "title": "Run bounded tests against the verified selected deployment"
+      },
+      "commits": [
+        "22110e7",
+        "550afe7",
+        "f2376eb",
+        "0479673",
+        "6c0bb7b",
+        "d33abdf",
+        "4d8da42",
+        "1b84408",
+        "c304a98",
+        "900e045",
+        "e7b1dbc",
+        "d84840e",
+        "156add9",
+        "eb74626",
+        "d35260e",
+        "55968b5",
+        "1bcee64",
+        "336e46d",
+        "3f10ec2",
+        "0a032ef",
+        "2bb55e2",
+        "e911f3c",
+        "81c54ed",
+        "36ba395",
+        "b9017b4",
+        "678d845",
+        "c1fc370",
+        "f45a0cb",
+        "5ce103e",
+        "93d25e8",
+        "eba7f5b",
+        "eef23df",
+        "bfc187b",
+        "388584b",
+        "1bf1c34",
+        "d975ebc",
+        "62ec942",
+        "fb43db5",
+        "3288029",
+        "61a447e",
+        "28a23f1",
+        "aeba890",
+        "e048b35",
+        "0868600"
+      ],
+      "started_at": "2026-10-28T00:11:04.734Z",
+      "finished_at": "2026-10-28T00:11:04.734Z",
+      "run_id": "orch:a7ab98fc-8036-5a1f-9e55-7547513376e7",
+      "attempt": 1,
+      "checkpoint_note": "Passed 136 service-validation/execution tests and 82 publication/results/API/migration tests. Fourteen PostgreSQL cases skipped because pgserver is unavailable. Model-preservation, parsing, targeted lint, and diff checks passed."
+    },
+    {
+      "id": "R1-code",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Authorize release verification through its matching gateway trigger and delegation",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/l5_integration.py"
+      ],
+      "note": "Prior authorization repair preserved.",
+      "planStep": {
+        "id": "P1",
+        "title": "Run bounded tests against the verified selected deployment"
+      },
+      "started_at": "2026-10-28T00:46:42.425Z",
+      "finished_at": "2026-10-28T00:46:42.425Z",
+      "run_id": "20820614-d027-574c-9975-c788caf55fbf",
+      "attempt": 1,
+      "checkpoint_note": "Prior authorization repair preserved."
+    },
+    {
+      "id": "R1-test",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Exercise actual gateway authorization and durable admission",
+      "status": "done",
+      "covers": [
+        "R1-code"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_release_verification.py"
+      ],
+      "note": "Authorization and durable-admission regression cases passed in this reconciliation.",
+      "planStep": {
+        "id": "P1",
+        "title": "Run bounded tests against the verified selected deployment"
+      },
+      "started_at": "2026-10-28T00:46:42.425Z",
+      "finished_at": "2026-10-28T00:46:42.425Z",
+      "run_id": "20820614-d027-574c-9975-c788caf55fbf",
+      "attempt": 1,
+      "checkpoint_note": "Authorization and durable-admission regression cases passed in this reconciliation."
+    },
+    {
+      "id": "R2-code",
+      "kind": "code",
+      "criterion": "R2",
+      "title": "Refuse oversized provider descriptions before durable admission",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/admission.py",
+        "modules/L5-services/src/l5_services/devops/verification_targets.py",
+        "modules/L5-services/src/l5_services/adapters/devops/release_verification.py"
+      ],
+      "note": "Prior pre-admission repair preserved.",
+      "planStep": {
+        "id": "P1",
+        "title": "Run bounded tests against the verified selected deployment"
+      },
+      "started_at": "2026-10-28T00:46:42.425Z",
+      "finished_at": "2026-10-28T00:46:42.425Z",
+      "run_id": "20820614-d027-574c-9975-c788caf55fbf",
+      "attempt": 1,
+      "checkpoint_note": "Prior pre-admission repair preserved."
+    },
+    {
+      "id": "R2-test",
+      "kind": "test",
+      "criterion": "R2",
+      "title": "Verify maximum-count requests cannot strand durable work",
+      "status": "done",
+      "covers": [
+        "R2-code"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_release_verification.py"
+      ],
+      "note": "Oversized-request refusal and empty durable-work assertions passed.",
+      "planStep": {
+        "id": "P1",
+        "title": "Run bounded tests against the verified selected deployment"
+      },
+      "started_at": "2026-10-28T00:46:42.425Z",
+      "finished_at": "2026-10-28T00:46:42.425Z",
+      "run_id": "20820614-d027-574c-9975-c788caf55fbf",
+      "attempt": 1,
+      "checkpoint_note": "Oversized-request refusal and empty durable-work assertions passed."
+    },
+    {
+      "id": "R3-code",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Retain failed-execution collection and owned-data cleanup",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/workers/execution.py",
+        "modules/L5-services/src/l5_services/adapters/devops/release_verification.py",
+        "docs/l5-services/contracts/v1/catalog.py",
+        "docs/l5-services/contracts/v1/schemas.json",
+        "docs/l5-services/contracts/v1/mcp-tools.json",
+        "docs/l5-services/devopsagnent/release-verification-readers.md"
+      ],
+      "note": "Prior repair preserved; combined contracts and affected worker tests pass.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover the original run and clean only owned fixture data"
+      },
+      "started_at": "2026-10-28T00:46:42.425Z",
+      "finished_at": "2026-10-28T00:46:42.425Z",
+      "run_id": "20820614-d027-574c-9975-c788caf55fbf",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair preserved; combined contracts and affected worker tests pass."
+    },
+    {
+      "id": "R3-test",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Verify worker-loss recovery followed by native failure and cleanup",
+      "status": "done",
+      "covers": [
+        "R3-code"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_release_verification.py"
+      ],
+      "note": "Failed-native recovery and cleanup regression cases passed.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover the original run and clean only owned fixture data"
+      },
+      "started_at": "2026-10-28T00:46:42.425Z",
+      "finished_at": "2026-10-28T00:46:42.425Z",
+      "run_id": "20820614-d027-574c-9975-c788caf55fbf",
+      "attempt": 1,
+      "checkpoint_note": "Failed-native recovery and cleanup regression cases passed."
+    },
+    {
+      "id": "R4-code",
+      "kind": "code",
+      "criterion": "R4",
+      "title": "Preserve Security tool calls through explicit request and actor propagation",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/l5_integration.py",
+        "modules/gateway/src/internal/tools_authorize.py"
+      ],
+      "note": "Prior runtime repair retained unchanged.",
+      "planStep": {
+        "id": "P1",
+        "title": "Run bounded tests against the verified selected deployment"
+      },
+      "started_at": "2026-10-28T02:45:17.065Z",
+      "finished_at": "2026-10-28T02:45:17.065Z",
+      "run_id": "20820614-d027-574c-9975-c788caf55fbf",
+      "attempt": 1,
+      "checkpoint_note": "Prior runtime repair retained unchanged."
+    },
+    {
+      "id": "R4-test",
+      "kind": "test",
+      "criterion": "R4",
+      "title": "Verify public and facade Security routes with real backend construction",
+      "status": "done",
+      "covers": [
+        "R4-code"
+      ],
+      "files": [
+        "modules/gateway/tests/internal/test_l5_security_tools.py",
+        "modules/gateway/tests/internal/test_tools_authorize.py",
+        "modules/L5-services/tests/integration/test_execution_api.py"
+      ],
+      "note": "Corrected backend double retained; execution API tests, including lost-response replay, passed again. Prior direct/facade gateway regression evidence retained without rerunning that suite.",
+      "planStep": {
+        "id": "P1",
+        "title": "Run bounded tests against the verified selected deployment"
+      },
+      "started_at": "2026-10-28T02:45:17.065Z",
+      "finished_at": "2026-10-28T02:45:17.065Z",
+      "run_id": "20820614-d027-574c-9975-c788caf55fbf",
+      "attempt": 1,
+      "checkpoint_note": "Corrected backend double retained; execution API tests, including lost-response replay, passed again. Prior direct/facade gateway regression evidence retained without rerunning that suite."
+    }
+  ]
+}

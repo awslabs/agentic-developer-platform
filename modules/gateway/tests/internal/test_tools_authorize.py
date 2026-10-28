@@ -2298,7 +2298,10 @@ def test_signed_l5_facade_uses_verified_human_and_http_adapter(decision_api, mon
     assert response.status_code == 200
     assert response.json() == called.return_value
     assert called.await_args.args[0].arguments == arguments
-    assert called.await_args.args[1:] == (actor, db)
+    assert len(called.await_args.args) == 1
+    assert called.await_args.kwargs["request"].url.path == "/internal/v1/tools/l5-call"
+    assert called.await_args.kwargs["actor"] is actor
+    assert called.await_args.kwargs["db"] is db
     assert listing.await_args.args == (actor,)
     refused = client.post(
         "/internal/v1/tools/l5-call",

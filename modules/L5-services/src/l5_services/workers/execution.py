@@ -141,13 +141,19 @@ class ExecutionService:
                     return {"state": "outcome_unknown", "provider_state": run.provider_state}
                 if claim.kind == "execute":
                     await self._authorize(run, claim, "materialize")
-                    if run.service_id == "devops" and run.input["capability"] == "investigation":
+                    if run.service_id == "devops" and run.input["capability"] in {"investigation", "release_verification"}:
+                        options = run.input["devops_input"]
                         manifest = {"schema_version": "1.0", "scope": run.admission["scope"],
                                     "run_id": run.run_id, "configuration_revision": run.configuration_revision,
                                     "binding_generation": run.binding_generation,
-                                    "resource_refs": run.input["devops_input"]["resource_refs"],
-                                    "telemetry_refs": run.input["devops_input"]["telemetry_refs"],
                                     "sources": [], "coverage_mode": "aws_only"}
+                        if run.input["capability"] == "release_verification":
+                            manifest.update(verification=run.admission["verification"],
+                                            scenarios=options["scenarios"],
+                                            coverage_mode="deployment_verification")
+                        else:
+                            manifest.update(resource_refs=options["resource_refs"],
+                                            telemetry_refs=options["telemetry_refs"])
                     else:
                         try:
                             if run.input.get("capability") == "code_review":
@@ -229,6 +235,11 @@ class ExecutionService:
                                     seconds=run.admission["monitoring_policy"]["poll_interval_seconds"]),
                                     run.deadline_at.replace(tzinfo=run.deadline_at.tzinfo or UTC))}
                     if outcome is not None and outcome.classification == "definitive_failure":
+                        if run.service_id == "devops" and run.input.get("capability") == "release_verification":
+                            return {"state": "failed", "provider_state": "not_started",
+                                    "attempt_id": attempt.attempt_id, "attempt_status": "definitive_failure",
+                                    "poll_error": {"code": (outcome.observation or {}).get(
+                                        "code", "verification_target_unverified")}}
                         if run.service_id == "devops" and run.input.get("capability") == "release_readiness":
                             return {"state": "blocked", "provider_state": "not_started",
                                     "attempt_id": attempt.attempt_id, "attempt_status": "definitive_failure"}
@@ -265,6 +276,9 @@ class ExecutionService:
                     if outcome.observation.get("outcome") != outcome.classification:
                         raise ValueError("provider status classification does not match observation")
                     if outcome.classification == "failed":
+                        if run.service_id == "devops" and run.input.get("capability") == "release_verification":
+                            return {"state": "collecting", "provider_state": "failed",
+                                    "observation": outcome.observation, "next_kind": "collect", "due_at": now}
                         return {"state": "failed", "provider_state": "failed",
                                 "observation": outcome.observation}
                     if outcome.classification == "stopped":
@@ -293,8 +307,13 @@ class ExecutionService:
                             or outcome.observation is not None
                             and outcome.observation.get("native_job_ref") != claim.native_job_ref):
                         raise ValueError("result does not match pinned job")
-                    return {"state": "succeeded", "provider_state": "completed",
-                            "observation": outcome.observation, "result": outcome.result}
+                    verification = (run.service_id == "devops"
+                                    and run.input.get("capability") == "release_verification")
+                    native_failed = verification and run.provider_state == "failed"
+                    failed_scenarios = verification and (native_failed or outcome.result.get("provider_outcome") == "failed")
+                    return {"state": "failed" if failed_scenarios else "succeeded",
+                            "provider_state": "failed" if native_failed else "completed", "observation": outcome.observation,
+                            "result": outcome.result}
                 raise ValueError("unsupported work kind")
 
         try:

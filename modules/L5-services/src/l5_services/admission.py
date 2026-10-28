@@ -10,12 +10,16 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from l5_services.devops.release_prerequisites import release_eligible, selected_repository
+from l5_services.devops.verification_targets import (
+    verification_description,
+    verify_target,
+)
 from l5_services.dispatcher import dispatch_work
 from l5_services.models.preparation import AdmissionPreparation
 from l5_services.models.receipt import RunReceipt
 from l5_services.models.run import Run, view_run
 from l5_services.models.work import Work
-from l5_services.devops.release_prerequisites import release_eligible, selected_repository
 from l5_services.run_access import RunStore
 from l5_services.run_input import validate_run_input
 
@@ -119,10 +123,10 @@ def _validate_target(run_input, verified):
                        != (scope.get("tenant_id"), scope.get("project_id"))
                        for reference in resources + telemetry)
                 or not isinstance(trigger, dict)
-                or (run_input.get("capability") == "investigation"
+                or (run_input.get("capability") in {"investigation", "release_verification"}
                     and trigger.get("resource_refs") != resources)
                 or (run_input.get("capability") == "release_readiness" and not selected_repository(trigger, options.get("repository_ref")))
-                or (run_input.get("capability") == "investigation"
+                or (run_input.get("capability") in {"investigation", "release_verification"}
                     and trigger.get("telemetry_refs") != telemetry)):
             raise HTTPException(404, detail={"code": "not_found"})
     elif verified.get("service_id") != "security" or run_input.get("service_id", "security") != "security":
@@ -170,7 +174,7 @@ def _validate_target(run_input, verified):
 async def admit_run(
     session: AsyncSession, source_client, run_input: dict, verified: dict, idempotency_key: str,
     *, now: datetime | None = None, retry_of: str | None = None, reason: str | None = None,
-    budget_guard=None,
+    budget_guard=None, verification_reader=None,
 ) -> Run:
     """Admit a request after the caller has verified scope, binding and delegation."""
     now = now or datetime.now(UTC)
@@ -216,6 +220,18 @@ async def admit_run(
             await store.retryable(retry_of)
     if previous is not None:
         return previous
+    run_id = str(uuid4())
+    verification = None
+    if run_input.get("capability") == "release_verification":
+        verification = await verify_target(
+            run_input["devops_input"], scope, verification_reader, now=now,
+            deadline=now + timedelta(seconds=verified["limits"]["deadline_seconds"]),
+        )
+        try:
+            verification_description(scope, verification, run_input["devops_input"]["scenarios"],
+                                     run_id=run_id, attempt_id=str(uuid4()), token="0" * 64)
+        except ValueError:
+            raise HTTPException(422, detail={"code": "verification_description_too_large"}) from None
     sources = _exact_sources(run_input, scope)
     if (run_input.get("configuration_revision") != verified["configuration_revision"]
             or run_input.get("binding_id") != verified["binding_id"]):
@@ -265,7 +281,6 @@ async def admit_run(
         )
         _verify_snapshot(snapshot, source, exclusions, deadline)
         snapshots.append(snapshot)
-    run_id = str(uuid4())
     fields = (
         "scope", "profile_ref", "connection_ref", "delegation_id", "delegation_version",
         "binding_generation", "actor_id", "configuration_hash", "adapter_revision", "limits",
@@ -276,6 +291,8 @@ async def admit_run(
         admission["service_id"] = "devops"
         admission["native_space_ref"] = verified["native_space_ref"]
         admission["provider_identity"] = verified["provider_identity"]
+        if verification is not None:
+            admission["verification"] = verification
         if run_input["capability"] == "release_readiness":
             admission["release_eligibility"] = verified["release_eligibility"]
     elif run_input.get("capability") == "code_review":
@@ -368,11 +385,12 @@ async def reconcile_and_dispatch(store, sessions, publish, run_id, reason, idemp
 async def submit_and_dispatch(
     session: AsyncSession, sessions, source_client, publish, run_input: dict, verified: dict,
     idempotency_key: str, *, now: datetime | None = None,
-    retry_of: str | None = None, reason: str | None = None, budget_guard=None,
+    retry_of: str | None = None, reason: str | None = None, budget_guard=None, verification_reader=None,
 ) -> Run:
     """Attempt immediate publication only after a durable admission or replay."""
     run = await admit_run(session, source_client, run_input, verified, idempotency_key, now=now,
-                          retry_of=retry_of, reason=reason, budget_guard=budget_guard)
+                          retry_of=retry_of, reason=reason, budget_guard=budget_guard,
+                          verification_reader=verification_reader)
     try:
         async with sessions() as independent:
             work_id = await independent.scalar(select(Work.work_id).where(
