@@ -12,6 +12,10 @@
     {
       "path": "0001-require-provisioned-raw-tables.patch",
       "sha256": "3509a77beffb9f890896eaec22a1d626f6cb765ef52a68155306b8e4b7126614"
+    },
+    {
+      "path": "0002-injected-discovery.patch",
+      "sha256": "41dad7a77043276489e5e0abc77fb4d66a37626a04e35ebbc54161d4715c5d99"
     }
   ],
   "images": {

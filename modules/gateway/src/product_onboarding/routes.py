@@ -44,6 +44,7 @@ class DiscoveryRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     binding_ids: list[str] = Field(min_length=1, max_length=10)
     cursor: str | None = Field(default=None, max_length=2048)
+    adapter: Literal["native", "devlake"] = "native"
 
     @model_validator(mode="after")
     def unique_bindings(self):
@@ -463,14 +464,33 @@ async def discover_sources(
     db: AsyncSession = Depends(get_db),
     actor: TokenContext = Depends(get_current_user),
 ):
-    from src.product_onboarding.discovery import progress, run_attempt
+    from src.product_onboarding.discovery import connector_enabled, progress, run_attempt
     from src.products.models import ProductSourceBinding
     from src.products.source_routes import connection_access
 
     member, product, _, session = await scoped_session(db, actor, product_id, project_id, session_id)
     preconditions(idempotency_key, expected_revision)
+    if request.adapter == "devlake":
+        for binding_id in request.binding_ids:
+            binding = await db.get(ProductSourceBinding, (actor.org_id, binding_id))
+            if (
+                binding is None
+                or binding.project_id != project_id
+                or binding.unlinked_at is not None
+                or await connection_access(db, actor, binding) is None
+            ):
+                raise HTTPException(404, detail={"code": "not_found"})
+        if not await connector_enabled(db, actor.org_id):
+            raise HTTPException(503, detail={"code": "feature_disabled"})
+        raise HTTPException(503, detail={"code": "connector_unavailable"})
     digest = fingerprint(
-        {"product_id": product_id, "project_id": project_id, "session_id": session_id, "revision": expected_revision, "request": request.model_dump()}
+        {
+            "product_id": product_id,
+            "project_id": project_id,
+            "session_id": session_id,
+            "revision": expected_revision,
+            "request": request.model_dump(exclude={"adapter"}),
+        }
     )
     key_hash = fingerprint({"key": idempotency_key})
     previous = await db.scalar(
