@@ -10,7 +10,7 @@ from urllib.parse import quote
 from uuid import uuid4
 
 import httpx
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 
 from src.agentauth.task_tool_policy import TOOL_PATTERN
 
@@ -165,6 +165,22 @@ def l5_http_request(tool: str, arguments: dict) -> tuple:
     return method, path, query, headers, arguments.get("input")
 
 
+async def _request_backend(request: Request):
+    # Only the in-process transport supplies this object, after caller admission.
+    # Never keep it on the shared application or in dependency_overrides.
+    if "adp.l5_backend" not in request.scope:
+        raise HTTPException(503, "L5 backend unavailable")
+    return request.scope["adp.l5_backend"]
+
+
+@lru_cache(maxsize=1)
+def _l5_application(router_factory) -> FastAPI:
+    """Compile the canonical routes once, without capturing a caller's backend."""
+    application = FastAPI()
+    application.include_router(router_factory(_request_backend))
+    return application
+
+
 def available_l5_catalogue() -> dict:
     try:
         from l5_services.api.router import create_router
@@ -176,8 +192,8 @@ def available_l5_catalogue() -> dict:
         return {"tools": [], "connectors": []}
     except ImportError:
         return {"tools": [], "connectors": []}
-    routes = create_router(lambda: None).routes
-    implemented = {route.operation_id for route in routes if route.operation_id}
+    routes = _l5_application(create_router).routes
+    implemented = {route.operation_id for route in routes if getattr(route, "operation_id", None)}
     supported = []
     for tool in l5_tool_catalogue()["tools"]:
         operation = tool["http_operation"]
@@ -195,10 +211,15 @@ async def dispatch_l5(tool: str, arguments: dict, backend) -> dict:
     if tool not in {entry["name"].replace(".", "___", 1) for entry in available_l5_catalogue()["tools"]}:
         raise HTTPException(503, "L5 tool operation unavailable")
     method, path, query, headers, body = l5_http_request(tool, arguments)
-    application = FastAPI()
-    application.include_router(create_router(lambda: backend))
+    application = _l5_application(create_router)
+
+    async def scoped_application(scope, receive, send):
+        # A new ASGI scope per request keeps concurrent callers, cancellations,
+        # and the artifact follow-up request on their own admitted backend.
+        await application({**scope, "adp.l5_backend": backend}, receive, send)
+
     async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=application), base_url="http://l5.internal", trust_env=False, follow_redirects=False
+        transport=httpx.ASGITransport(app=scoped_application), base_url="http://l5.internal", trust_env=False, follow_redirects=False
     ) as client:
         response = await client.request(method, path, params=query, headers=headers, json=body)
         if tool == "l5___download_artifact" and arguments.get("service_id") == "transform" and response.status_code < 400:

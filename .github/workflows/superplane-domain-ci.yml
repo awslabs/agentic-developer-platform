@@ -382,7 +382,7 @@ jobs:
           # to install this too, and this is that step.
           # This isolated job cannot inherit the gateway's PostgreSQL fixture
           # dependency. API PostgreSQL tests import pgserver directly.
-          pip install 'pgserver>=0.1.4' -c ../../releases/transfer-constraints.txt
+          pip install 'pgserver>=0.1.4' 'pytest-xdist>=3.6,<4' -c ../../releases/transfer-constraints.txt
           pip install -e ../../auth
           pip install -e ".[dev]" \
             -c ../../releases/transfer-constraints.txt
@@ -413,7 +413,17 @@ jobs:
           fi
           COUNT=$(tail -1 /tmp/superplane-api-collection.log)
           echo "Collected: ${COUNT}"
-          python3 -m pytest tests/ -v --tb=short
+          # Workers have separate application globals and disposable PostgreSQL
+          # directories. Keep each file ordered within its worker.
+          python3 -m pytest tests/ -q --tb=short -n 4 --dist loadfile --durations=25 \
+            --junitxml="$RUNNER_TEMP/superplane-api.xml"
+
+      - name: Retain API test timing and selection evidence
+        if: ${{ always() && matrix.component == 'api' }}
+        uses: ./.github/actions/upload-ci-evidence-s3
+        with:
+          name: superplane-api-tests
+          path: ${{ runner.temp }}/superplane-api.xml
 
       - name: Enforce coverage on the observation receiver
         if: ${{ matrix.component == 'api' }}

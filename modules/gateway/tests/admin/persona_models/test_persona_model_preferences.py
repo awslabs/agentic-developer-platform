@@ -146,10 +146,9 @@ TEST_ADMIN_USER_ID = "user-admin-001"
 
 
 @pytest.fixture
-async def engine():
+async def engine(sqlite_schemas):
     e = create_async_engine("sqlite+aiosqlite:///:memory:", poolclass=StaticPool, connect_args={"check_same_thread": False})
-    async with e.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
+    await sqlite_schemas.create_all(e, Base.metadata)
     yield e
     await e.dispose()
 

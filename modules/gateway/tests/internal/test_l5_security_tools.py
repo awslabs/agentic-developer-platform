@@ -1,5 +1,6 @@
 """L5 tool contract and authenticated MCP integration checks."""
 
+import asyncio
 import importlib.util
 import json
 from pathlib import Path
@@ -769,3 +770,93 @@ async def test_tool_unsupported_version_is_not_advertised_or_dispatched(monkeypa
     finally:
         tools_l5.l5_tool_catalogue.cache_clear()
         tools_l5.l5_operations.cache_clear()
+
+
+DISPATCH_ARGUMENTS = {"product_id": "product-example", "project_id": "project-example", "service_id": "finops"}
+
+
+@pytest.fixture
+def compiled_dispatch_catalogue(monkeypatch):
+    monkeypatch.syspath_prepend(str(CONTRACT.parents[4] / "modules/L5-services/src"))
+    monkeypatch.setattr(tools_l5, "files", lambda _: Path(__file__).resolve().parents[4] / "docs/l5-services")
+    for cache in (tools_l5.l5_tool_catalogue, tools_l5.l5_operations, tools_l5._l5_application):
+        cache.cache_clear()
+    yield
+    for cache in (tools_l5.l5_tool_catalogue, tools_l5.l5_operations, tools_l5._l5_application):
+        cache.cache_clear()
+
+
+async def test_concurrent_calls_keep_their_admitted_backend(compiled_dispatch_catalogue, monkeypatch):
+    from l5_services.api.router import create_router
+
+    entered = 0
+    both_entered = asyncio.Event()
+    built = []
+
+    def build(dependency):
+        built.append(dependency)
+        return create_router(dependency)
+
+    monkeypatch.setattr("l5_services.api.router.create_router", build)
+
+    class Backend:
+        def __init__(self, tenant):
+            self.tenant = tenant
+            self.calls = []
+
+        async def get(self, product_id, project_id, service_id):
+            nonlocal entered
+            self.calls.append((product_id, project_id, service_id))
+            entered += 1
+            if entered == 2:
+                both_entered.set()
+            await both_entered.wait()
+            return {"hash": self.tenant, "tenant_id": self.tenant}
+
+    first, second = Backend("tenant-first"), Backend("tenant-second")
+    results = await asyncio.gather(
+        tools_l5.dispatch_l5("l5___get_configuration", DISPATCH_ARGUMENTS, first),
+        tools_l5.dispatch_l5("l5___get_configuration", DISPATCH_ARGUMENTS, second),
+    )
+    for backend, result in zip((first, second), results, strict=True):
+        assert result["structuredContent"]["data"]["tenant_id"] == backend.tenant
+        assert result["structuredContent"]["etag"] == f'"{backend.tenant}"'
+        assert backend.calls == [("product-example", "project-example", "finops")]
+    assert len(built) == 1
+
+
+async def test_cancelled_or_failed_call_cannot_supply_the_next_backend(compiled_dispatch_catalogue):
+    from l5_services.api.router import create_router
+
+    started = asyncio.Event()
+
+    class Cancelled:
+        async def get(self, *args):
+            started.set()
+            await asyncio.Event().wait()
+
+    pending = asyncio.create_task(tools_l5.dispatch_l5("l5___get_configuration", DISPATCH_ARGUMENTS, Cancelled()))
+    await started.wait()
+    pending.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await pending
+
+    class Denied:
+        async def get(self, *args):
+            raise HTTPException(403, detail={"code": "forbidden", "private": "must-not-escape"})
+
+    refused = await tools_l5.dispatch_l5("l5___get_configuration", DISPATCH_ARGUMENTS, Denied())
+    assert refused["structuredContent"]["http_status"] == 403
+    assert "must-not-escape" not in str(refused)
+
+    class Allowed:
+        async def get(self, *args):
+            return {"hash": "next-tenant", "tenant_id": "next-tenant"}
+
+    accepted = await tools_l5.dispatch_l5("l5___get_configuration", DISPATCH_ARGUMENTS, Allowed())
+    assert accepted["structuredContent"]["data"]["tenant_id"] == "next-tenant"
+
+    # Calling the shared router without a transport-bound backend must fail.
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=tools_l5._l5_application(create_router)), base_url="http://test") as client:
+        response = await client.get("/v1/products/product-example/projects/project-example/services/finops/configuration")
+    assert response.status_code == 503
