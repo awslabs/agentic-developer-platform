@@ -4,6 +4,7 @@
 import argparse
 import json
 import os
+import re
 import subprocess
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -14,7 +15,7 @@ BEGIN = "# BEGIN ADP PORTAL SSO"
 END = "# END ADP PORTAL SSO"
 
 
-def configure(environment, region, portal_url, guard_file):
+def configure(environment, region, portal_url, guard_file, cli_guard_file=None):
     parsed = urlsplit(portal_url)
     if (
         parsed.scheme != "https"
@@ -28,22 +29,47 @@ def configure(environment, region, portal_url, guard_file):
         raise ValueError("portal-url must be the HTTPS ADP origin")
     portal_url = portal_url.rstrip("/")
     ssm = boto3.client("ssm", region_name=region)
-    public = ssm.get_parameter(Name=f"/adp/{environment}/gitlab/jwt-public-key")["Parameter"]["Value"]
+    public = ssm.get_parameter(Name=f"/adp/{environment}/gitlab/jwt-public-key")[
+        "Parameter"
+    ]["Value"]
     Path("/etc/gitlab/adp-jwt-public-key.pem").write_text(public)
-    gitlab_url = ssm.get_parameter(Name=f"/adp/{environment}/gitlab/url")["Parameter"]["Value"]
+    gitlab_url = ssm.get_parameter(Name=f"/adp/{environment}/gitlab/url")["Parameter"][
+        "Value"
+    ]
     config = {
         "issuer": f"urn:adp:gateway:{environment}",
         "audience": f"adp-gitlab-{environment}",
         "relative_root": urlsplit(gitlab_url).path.rstrip("/"),
+        "cli_audience": f"adp-gitlab-cli-{environment}",
     }
-    runtime_config = Path("/opt/gitlab/embedded/service/gitlab-rails/config/adp-sso.json")
+    runtime_config = Path(
+        "/opt/gitlab/embedded/service/gitlab-rails/config/adp-sso.json"
+    )
+    if runtime_config.exists():
+        previous = json.loads(runtime_config.read_text())
+        if previous.get("cli_application_id"):
+            config["cli_application_id"] = previous["cli_application_id"]
     runtime_config.write_text(json.dumps(config))
     runtime_config.chmod(0o644)
     for file in ("adp-jwt-public-key.pem",):
         os.chmod("/etc/gitlab/" + file, 0o644)
-    destination = Path("/opt/gitlab/embedded/service/gitlab-rails/config/initializers/adp_jwt_validation.rb")
+    destination = Path(
+        "/opt/gitlab/embedded/service/gitlab-rails/config/initializers/adp_jwt_validation.rb"
+    )
     destination.write_bytes(Path(guard_file).read_bytes())
     os.chmod(destination, 0o644)
+    cli_guard = (
+        Path(cli_guard_file)
+        if cli_guard_file
+        else Path(guard_file).with_name("adp_cli_oauth.rb")
+    )
+    if not cli_guard.is_file():
+        raise ValueError(
+            "The GitLab CLI OAuth initializer must accompany the browser guard"
+        )
+    cli_destination = destination.with_name("adp_cli_oauth.rb")
+    cli_destination.write_bytes(cli_guard.read_bytes())
+    cli_destination.chmod(0o644)
     path = Path("/etc/gitlab/gitlab.rb")
     source = path.read_text()
     if BEGIN in source:
@@ -73,7 +99,7 @@ gitlab_rails['omniauth_providers'] << {{
     path.write_text(source.rstrip() + "\n\n" + block)
     os.chmod(path, 0o600)
     subprocess.run(["gitlab-ctl", "reconfigure"], check=True)
-    subprocess.run(
+    seeded = subprocess.run(
         [
             "gitlab-rails",
             "runner",
@@ -81,12 +107,48 @@ gitlab_rails['omniauth_providers'] << {{
 settings = ApplicationSetting.current
 settings.update!(signup_enabled: false, default_project_visibility: 0, default_group_visibility: 0,
   restricted_visibility_levels: [10, 20], user_default_external: true)
+path = Rails.root.join('config/adp-sso.json')
+config = JSON.parse(File.read(path))
+app = if config['cli_application_id']
+  Doorkeeper.config.application_model.find(config['cli_application_id'])
+else
+  # Recover a completed create if a previous root-side config write failed.
+  model = Doorkeeper.config.application_model
+  matches = model.where(name: 'ADP CLI', owner_id: nil, owner_type: nil,
+    organization_id: Organizations::Organization.default_organization.id)
+  raise 'Ambiguous ADP CLI application' if matches.count > 1
+  matches.first || model.create!(name: 'ADP CLI',
+    redirect_uri: 'http://localhost:7171/auth/redirect', confidential: false,
+    scopes: AdpCliOauth::SCOPES, organization_id: Organizations::Organization.default_organization.id)
+end
+raise 'Unexpected ADP CLI application' unless app.name == 'ADP CLI' && !app.confidential? &&
+  app.owner_id.nil? && app.scopes.to_s == AdpCliOauth::SCOPES && app.redirect_uri == 'http://localhost:7171/auth/redirect'
+puts "ADP_CLI_APPLICATION_ID=#{app.id}"
 """,
         ],
         check=True,
+        capture_output=True,
+        text=True,
     )
-    subprocess.run(["gitlab-ctl", "restart", "puma"], check=True)
-    print("ADP portal sign-in configured. Verify login before enabling the frontend feature.")
+    # gitlab-rails drops to the git service account. Keep the issuer/public-key
+    # configuration root-owned; only the root bootstrap process may update it.
+    matches = re.findall(
+        r"^ADP_CLI_APPLICATION_ID=([1-9][0-9]*)$", seeded.stdout, re.MULTILINE
+    )
+    if len(matches) != 1:
+        raise RuntimeError("GitLab did not return one CLI application identifier")
+    config["cli_application_id"] = int(matches[0])
+    runtime_config.write_text(json.dumps(config))
+    runtime_config.chmod(0o644)
+    # runit's default wait is shorter than Puma's graceful shutdown under load.
+    subprocess.run(
+        ["gitlab-ctl", "restart", "puma"],
+        check=True,
+        env={**os.environ, "SVWAIT": "120"},
+    )
+    print(
+        "ADP portal sign-in configured. Verify login before enabling the frontend feature."
+    )
 
 
 if __name__ == "__main__":
@@ -95,5 +157,14 @@ if __name__ == "__main__":
     parser.add_argument("--region", default="us-east-1")
     parser.add_argument("--portal-url", required=True)
     parser.add_argument("--guard-file", required=True)
+    parser.add_argument(
+        "--cli-guard-file", help="Defaults to adp_cli_oauth.rb beside the browser guard"
+    )
     args = parser.parse_args()
-    configure(args.environment, args.region, args.portal_url, args.guard_file)
+    configure(
+        args.environment,
+        args.region,
+        args.portal_url,
+        args.guard_file,
+        args.cli_guard_file,
+    )

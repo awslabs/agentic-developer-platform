@@ -190,6 +190,13 @@ spec:
                 name: adp-tool-adapter-runtime
                 optional: true
           env:
+            # Optional GitLab module owns activation so gateway updates preserve it.
+            - name: FEATURE_GITLAB_ENABLED
+              valueFrom:
+                configMapKeyRef:
+                  name: adp-gitlab-runtime
+                  key: FEATURE_GITLAB_ENABLED
+                  optional: true
             # Published through protected Knowledge deployment configuration.
             # The default configuration leaves the mediator disabled; its private
             # provenance proof never belongs in the public/default ConfigMap.

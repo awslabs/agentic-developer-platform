@@ -32,6 +32,7 @@ resource "aws_instance" "gitlab" {
     portal_sso_enabled     = var.portal_sso_enabled
     portal_sso_setup       = file("${path.module}/../scripts/configure-portal-sso.py")
     portal_sso_guard       = file("${path.module}/templates/adp_jwt_validation.rb")
+    cli_oauth_guard        = file("${path.module}/templates/adp_cli_oauth.rb")
     # Scopes GitLab's monitoring_whitelist to the VPC instead of 0.0.0.0/0
     # (issue #5685). The ALB's own health check probes nginx's /-/health and does
     # not consult this allowlist, so narrowing it cannot affect target health.

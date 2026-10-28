@@ -9563,6 +9563,36 @@
       ]
     },
     {
+      "command": "adp gitlab setup",
+      "helper": "adp-gitlab.py",
+      "status": "shipped",
+      "mutates": true,
+      "operation": "auth.session.read",
+      "flags": [],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "POST"
+        ],
+        "paths": [
+          "/auth/gitlab-cli"
+        ],
+        "schema": "ADP purpose-bound assertion; native GitLab OAuth exchange"
+      },
+      "response": {
+        "stream": "human-text",
+        "schema": "Local setup result; credentials are never printed"
+      },
+      "tests": [
+        "tests/cli/test_gitlab_native_auth.py",
+        "tests/auth/test_gitlab_sso.py"
+      ],
+      "required_capabilities": [
+        "auth.session.read"
+      ]
+    },
+    {
       "command": "adp gitlab status",
       "helper": "adp-gitlab.py",
       "status": "shipped",

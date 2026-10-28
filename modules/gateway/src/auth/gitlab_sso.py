@@ -190,6 +190,42 @@ def _mint_gitlab_jwt(
     return jwt.encode(payload, private_key_pem, algorithm="RS256")
 
 
+@router.post("/auth/gitlab-cli", operation_id="authorizeGitlabCli")
+async def gitlab_cli_authorize(current_user: TokenContext = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    """One-use CLI handoff. Cognito credentials never leave the ADP gateway."""
+    from src.gitlab import homes
+    from src.gitlab.config import host
+
+    url = await asyncio.to_thread(_discover_gitlab_url) if homes.enabled() else None
+    if not url:
+        return JSONResponse({"detail": {"code": "gitlab_not_configured"}}, status_code=404)
+    # Same deployment-controlled HTTPS authority used by Product homes.
+    url = host(url)
+    identity = await homes.managed_login(db, current_user, url)
+    key = await asyncio.to_thread(_load_signing_key)
+    if not key:
+        return JSONResponse({"detail": {"code": "gitlab_unavailable"}}, status_code=503)
+    now = int(time.time())
+    assertion = jwt.encode(
+        {
+            "iss": f"urn:adp:gateway:{_get_environment()}",
+            "aud": f"adp-gitlab-cli-{_get_environment()}",
+            "purpose": "cli_oauth_bootstrap",
+            "sub": identity["id"],
+            "tenant_id": current_user.org_id,
+            "iat": now,
+            "exp": now + 60,
+            "jti": str(uuid.uuid4()),
+        },
+        key,
+        algorithm="RS256",
+    )
+    return JSONResponse(
+        {"gitlab_url": url, "subject": identity["id"], "assertion": assertion},
+        headers={"Cache-Control": "no-store", "Pragma": "no-cache"},
+    )
+
+
 # ---------------------------------------------------------------------------
 # User profile resolution
 # ---------------------------------------------------------------------------

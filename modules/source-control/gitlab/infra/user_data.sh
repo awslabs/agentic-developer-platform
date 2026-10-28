@@ -179,6 +179,9 @@ ADP_SSO_SETUP
 cat > /opt/adp-gitlab/adp_jwt_validation.rb <<'ADP_SSO_GUARD'
 ${portal_sso_guard}
 ADP_SSO_GUARD
+cat > /opt/adp-gitlab/adp_cli_oauth.rb <<'ADP_CLI_GUARD'
+${cli_oauth_guard}
+ADP_CLI_GUARD
 python3 /opt/adp-gitlab/configure-portal-sso.py \
   --environment '${environment}' --region '${aws_region}' \
   --portal-url 'https://${cloudfront_domain}' \

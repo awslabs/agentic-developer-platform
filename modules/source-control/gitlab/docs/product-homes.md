@@ -44,7 +44,10 @@ plans, backups, and deployment receipts outside public source control.
    Install `python3-boto3` on the host, then run `scripts/configure-portal-sso.py` as root on
    the GitLab host, with `--environment`, `--region`, `--portal-url` (the HTTPS
    ADP origin), and `--guard-file` pointing to
-   `infra/templates/adp_jwt_validation.rb`. This reconfigures GitLab and restarts
+   `infra/templates/adp_jwt_validation.rb`. Place `adp_cli_oauth.rb` beside that
+   guard (or pass `--cli-guard-file`). The script installs both receivers and
+   creates or preserves the dedicated public ADP CLI OAuth application. It
+   reconfigures GitLab and restarts
    Puma. Re-run it after GitLab package upgrades so the validation initializer
    and public runtime configuration remain installed. `portal_sso_enabled` also
    supports installing this configuration at first boot when the key is already
@@ -63,8 +66,13 @@ plans, backups, and deployment receipts outside public source control.
    `/gitlab/*` behavior using the discovered ALB configuration. Preserve other
    origins and behaviors. Verify a real GitLab response through the public URL,
    not just a 200 response from the ADP frontend.
-8. Set `FEATURE_GITLAB_ENABLED=true` for the gateway only after configuration
-   and reconciliation succeed. Publish the matching frontend. Verify the full
+8. After configuration and reconciliation succeed, apply
+   `infra/portal-runtime.yaml` in the target cluster and roll out the gateway.
+   Its Deployment reads `FEATURE_GITLAB_ENABLED` from this GitLab-owned
+   ConfigMap. An installation without this ConfigMap stays disabled; ordinary
+   gateway releases preserve the optional module's activation. Avoid an
+   imperative `kubectl set env` flag that the next gateway release can remove.
+   Publish the matching frontend. Verify the full
    authenticated browser journey and cross-Product access before announcing
    availability. Record the deployed source/image, migrations, infrastructure
    plan, reconciliation results, and acceptance evidence privately.
@@ -96,8 +104,13 @@ administration.
 Repository connections and agent execution retain their existing explicit,
 instance-qualified project approvals. Creating a Product home does not move
 existing repositories, create a new repository, or authorize an agent producer.
-GitLab web SSO is separate from Git/API credentials and the existing Product
-source-binding workflow.
+ADP CLI login also bootstraps native GitLab OAuth for `glab` and HTTPS Git;
+see [the terminal workflow](../../../../docs/adp-cli/gitlab.md#use-hosted-gitlab-after-adp-login).
+Browser and terminal assertions have different audiences and cannot be exchanged
+for one another. The terminal receiver issues credentials only for pre-provisioned,
+active, external human users with managed group membership. Normal GitLab OAuth
+refresh and revocation own the resulting grant lifecycle. The existing Product
+source-binding workflow still requires its explicit project approvals.
 
 ## Verification
 
