@@ -13,9 +13,9 @@ from l5_services.triage import append_triage, triage_history
 def create_results_router(backend_dependency):
     router = APIRouter(tags=["l5-security"])
 
-    async def scoped(backend, product_id, project_id, service_id):
+    async def scoped(backend, product_id, project_id, service_id, *, cost_read=False):
         reject_unqualified_transform(service_id)
-        if service_id not in {"security", "devops"}:
+        if service_id not in ({"security", "devops", "finops"} if cost_read else {"security", "devops"}):
             raise HTTPException(404, detail={"code": "not_found"})
         return await backend.result_store(product_id, project_id, service_id)
 
@@ -24,7 +24,7 @@ def create_results_router(backend_dependency):
                            limit: int = Query(25, ge=1, le=100),
                            cursor: str | None = Query(None, min_length=1, max_length=2048),
                            backend=Depends(backend_dependency)):
-        store = await scoped(backend, product_id, project_id, service_id)
+        store = await scoped(backend, product_id, project_id, service_id, cost_read=True)
         records = await store.list(cursor)
         page = records[:limit]
         response.headers["Cache-Control"] = "no-store"
@@ -36,7 +36,7 @@ def create_results_router(backend_dependency):
     @router.get("/results/{result_id}", operation_id="getResult")
     async def get_result(product_id: str, project_id: str, service_id: str, result_id: str,
                          response: Response, backend=Depends(backend_dependency)):
-        store = await scoped(backend, product_id, project_id, service_id)
+        store = await scoped(backend, product_id, project_id, service_id, cost_read=True)
         result = await store.get(result_id)
         response.headers["ETag"] = f'"{result["revision"]}"'
         response.headers["Cache-Control"] = "no-store"

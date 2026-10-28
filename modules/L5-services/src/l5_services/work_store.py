@@ -178,17 +178,35 @@ async def finish_work(sessions, claim, *, state, provider_state=None, next_kind=
                                             run_id=claim.run_id, work_id=claim.work_id,
                                             observed_at=now, payload=observation))
         if result is not None:
-            from l5_services.findings import normalize_result
-            from l5_services.publication.contributions import create_publication
-
             result_id = str(uuid4())
-            detail, findings = normalize_result(run, result_id, 1, result, now)
+            if run.service_id == "finops":
+                from l5_services.finops_reconciliation import normalize_cost_result
+                from l5_services.models.result import ResultDetail
+
+                if set(result) != {"native", "billing"}:
+                    raise ValueError("finops result requires native and independent billing evidence")
+                cost = normalize_cost_result(run, result["native"], result["billing"])
+                detail = ResultDetail(tenant_id=claim.tenant_id, result_id=result_id,
+                                      payload={"result_id": result_id, "revision": 1,
+                                               "scope": run.admission["scope"], **cost})
+                evidence = {"native_series": result["native"].get("series"),
+                            "billing_series": result["billing"].get("series"),
+                            "native_artifact": cost["native"]["answer_artifact"],
+                            "billing_pages": cost["oracle"]["pages"]}
+                findings = []
+            else:
+                from l5_services.findings import normalize_result
+
+                detail, findings = normalize_result(run, result_id, 1, result, now)
+                evidence = result
             assessment = AssessmentResult(tenant_id=claim.tenant_id, result_id=result_id,
-                                          run_id=claim.run_id, version=1, payload=result)
+                                          run_id=claim.run_id, version=1, payload=evidence)
             session.add(assessment)
             session.add(detail)
             session.add_all(findings)
             if run.service_id == "security":
+                from l5_services.publication.contributions import create_publication
+
                 session.add(create_publication(run, assessment, detail, findings, now=now))
         successor = None
         if next_kind is not None:

@@ -2,6 +2,7 @@
 
 from .attempt import WorkerAttempt
 from .binding import Binding, RetainedAgentScope
+from .collection import CostCollection
 from .configuration import Configuration, ConfigurationReceipt, ConfigurationVersion
 from .devops_knowledge import DevopsKnowledgePublication
 from .devops_event import NativeEventReceipt
@@ -20,4 +21,4 @@ from .setup import BindingOperation, SetupIntent, SetupResourceReceipt, SetupWor
 from .triage import Triage
 from .work import Work
 
-__all__ = ("AdmissionPreparation", "AssessmentResult", "ProviderObservation", "Binding", "BindingOperation", "Configuration", "ConfigurationReceipt", "ConfigurationVersion", "DevopsSpaceIntent", "DevopsKnowledgePublication", "EventReceipt", "Finding", "Publication", "PublicationRetryReceipt", "ResultDetail", "Run", "RunReceipt", "RetainedAgentScope", "SetupIntent", "SetupResourceReceipt", "SetupWork", "Triage", "Work", "WorkerAttempt")
+__all__ = ("AdmissionPreparation", "AssessmentResult", "ProviderObservation", "Binding", "BindingOperation", "Configuration", "ConfigurationReceipt", "ConfigurationVersion", "CostCollection", "DevopsSpaceIntent", "DevopsKnowledgePublication", "EventReceipt", "Finding", "Publication", "PublicationRetryReceipt", "ResultDetail", "Run", "RunReceipt", "RetainedAgentScope", "SetupIntent", "SetupResourceReceipt", "SetupWork", "Triage", "Work", "WorkerAttempt")

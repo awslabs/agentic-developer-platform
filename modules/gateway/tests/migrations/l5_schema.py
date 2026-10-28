@@ -6,7 +6,7 @@ from alembic.script import ScriptDirectory
 from tests.migrations.conftest_postgres import GATEWAY_ROOT
 
 
-def upgrade_l5_gateway_schema(connection):
+def upgrade_l5_gateway_schema(connection, *, through_revision=None):
     scripts = ScriptDirectory(str(GATEWAY_ROOT / "alembic"))
     with Operations.context(MigrationContext.configure(connection)):
         for revision in (
@@ -21,5 +21,8 @@ def upgrade_l5_gateway_schema(connection):
             "154_l5_transform_cleanup",
             "155_l5_publication_retry",
             "156_l5_finops_inquiry",
+            "158_l5_cost_collections",
         ):
             scripts.get_revision(revision).module.upgrade()
+            if revision == through_revision:
+                break

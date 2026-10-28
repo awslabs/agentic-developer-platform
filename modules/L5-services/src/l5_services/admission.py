@@ -212,10 +212,18 @@ async def admit_run(
                 or any(not isinstance(value, str) or not value for value in agent.values())
                 or not isinstance(billing, dict)
                 or set(billing) - {"account_ids", "view_ref", "filter_digest", "role_policy_digest",
-                                   "observed_at", "scope_generation", "scope_digest"}
+                                   "observed_at", "scope_generation", "scope_digest", "snapshot_artifact"}
                 or type(billing.get("scope_generation")) is not int
                 or any(not isinstance(value, str) or not value for key, value in billing.items()
-                       if key not in {"scope_generation", "account_ids"})
+                       if key not in {"scope_generation", "account_ids", "snapshot_artifact"})
+                or ("snapshot_artifact" in billing and (
+                    not isinstance(billing["snapshot_artifact"], dict)
+                    or set(billing["snapshot_artifact"]) != {"artifact_id", "version", "sha256"}
+                    or any(not isinstance(value, str) or not value
+                           for value in billing["snapshot_artifact"].values())
+                    or len(billing["snapshot_artifact"]["sha256"]) != 64
+                    or any(character not in "0123456789abcdef"
+                           for character in billing["snapshot_artifact"]["sha256"])))
                 or ("account_ids" in billing and (not isinstance(billing["account_ids"], list)
                     or any(not isinstance(account, str) or not account for account in billing["account_ids"])))):
             raise HTTPException(409, detail={"code": "native_unqualified"})

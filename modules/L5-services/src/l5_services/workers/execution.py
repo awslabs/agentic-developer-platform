@@ -57,6 +57,75 @@ class ExecutionService:
         self.verify_source_revocation = verify_source_revocation
         self.finops_adapter = finops_adapter
 
+    async def _collect_billing_page(self, run, claim, now):
+        from l5_services.adapters.finops.billing import normalize_pages
+        from l5_services.billing_collection import (BillingCursorExpired, BillingUnavailable, active_collection,
+            checkpoint_page, close_collection, query_identity, request_limit, reserve_request, supersede)
+        from l5_services.finops_reconciliation import compare_cost_series
+
+        adapter = self.finops_adapter
+        limit = request_limit(run)
+        if (limit is None or not all(hasattr(adapter, method) for method in
+                                     ("collect_billing_page", "read_billing_page", "read_native_cost"))):
+            return {"state": "partial", "provider_state": "completed"}
+        provider_session = await self._authorize(run, claim, "collect")
+        request, digest = query_identity(run)
+        async with self.sessions() as session:
+            collection = await active_collection(session, run, now)
+            if collection.status not in {"collecting", "complete", "partial"}:
+                raise ValueError("billing collection cannot be resumed")
+            references = (collection.checkpoint_ref or {"pages": []})["pages"]
+            pages = []
+            for reference in references:
+                page = await adapter.read_billing_page(run, claim, provider_session,
+                                                       collection.collection_id, reference)
+                if page.get("collection_id") != collection.collection_id or page.get("artifact") != reference:
+                    raise ValueError("billing page belongs to another collection")
+                pages.append(page)
+            billing = normalize_pages(run.input["query"], collection.scope_digest, digest,
+                                      collection.collection_id, pages, now.isoformat())
+            if collection.status == "collecting":
+                cursor = pages[-1]["response"].get("NextPageToken") if pages else None
+                if pages and cursor is None:
+                    raise ValueError("open collection has a terminal page")
+                page = None
+                reserved = await reserve_request(session, collection, limit)
+                if reserved:
+                    try:
+                        page = await adapter.collect_billing_page(run, claim, provider_session,
+                                                                  request, cursor, collection.collection_id)
+                    except BillingUnavailable:
+                        page = None
+                    except BillingCursorExpired:
+                        if cursor is None:
+                            raise ValueError("initial billing request has no cursor") from None
+                        await supersede(session, collection, now)
+                        return {"state": "collecting", "provider_state": "completed",
+                                "next_kind": "billing", "due_at": now}
+                    if page is not None:
+                        if page.get("collection_id") != collection.collection_id or page.get("request_token") != cursor:
+                            raise ValueError("billing page differs from reserved collection request")
+                        billing = normalize_pages(run.input["query"], collection.scope_digest, digest,
+                                                  collection.collection_id, [*pages, page], now.isoformat())
+                        await checkpoint_page(session, collection, page, now, billing["coverage"])
+                        if collection.status == "collecting" and collection.request_count < limit:
+                            return {"state": "collecting", "provider_state": "completed",
+                                    "next_kind": "billing", "due_at": now}
+                elif not pages:
+                    billing = normalize_pages(run.input["query"], collection.scope_digest, digest,
+                                              collection.collection_id, [], now.isoformat())
+                if collection.status == "collecting":
+                    await close_collection(session, collection, now,
+                                           "request_limit" if not reserved or page is not None else "billing_unavailable")
+            native = await adapter.read_native_cost(run, claim, provider_session)
+            if hasattr(adapter, "read_billing_metadata"):
+                billing.update(await adapter.read_billing_metadata(run, claim, provider_session,
+                                                                  collection.collection_id))
+            comparison = compare_cost_series(run.input["query"], native, billing,
+                                             display_quantum=native.get("display_quantum"))
+            return {"state": "succeeded" if comparison["state"] in {"exact", "rounded"} else "partial",
+                    "provider_state": "completed", "result": {"native": native, "billing": billing}}
+
     async def revoke_source(self, event):
         from l5_services.publication.invalidation import receive_verified_revocation
 
@@ -120,7 +189,7 @@ class ExecutionService:
                     return {"state": "blocked", "provider_state": initial.provider_state}
                 if initial.service_id == "finops" and self.finops_adapter is None:
                     return {"state": "blocked", "provider_state": "not_started"}
-                if initial.service_id == "finops" and initial.provider_readback_ref is not None:
+                if initial.service_id == "finops" and initial.provider_readback_ref is not None and claim.kind != "billing":
                     return {"state": initial.state, "provider_state": initial.provider_state}
                 has_finops_attempt = (await session.scalar(select(WorkerAttempt.attempt_id).where(
                     WorkerAttempt.tenant_id == claim.tenant_id,
@@ -407,6 +476,10 @@ class ExecutionService:
                         return retry_poll("status_unknown", outcome.observation)
                     return {"state": "running", "provider_state": "running",
                             "observation": outcome.observation, "next_kind": "poll", "due_at": due_at}
+                if run.service_id == "finops" and claim.kind == "billing":
+                    if run.provider_readback_ref is None or not run.admission["billing_scope"].get("snapshot_artifact"):
+                        raise ValueError("billing collection requires retained native and scope evidence")
+                    return await self._collect_billing_page(run, claim, now)
                 if claim.kind == "collect":
                     provider_session = await self._authorize(run, claim, "collect")
                     adapter = self.finops_adapter if run.service_id == "finops" else self.adapter
@@ -432,8 +505,14 @@ class ExecutionService:
                             raise ValueError("native answer lacks an observed time") from None
                         if observed_at.tzinfo is None:
                             raise ValueError("native answer lacks an observed time")
-                        return {"state": run.state if finops_late else "partial", "provider_state": "completed",
-                                "provider_readback_ref": answer}
+                        from l5_services.billing_collection import request_limit
+
+                        billing_ready = (not finops_late and hasattr(adapter, "collect_billing_page")
+                                         and request_limit(run) is not None
+                                         and bool(run.admission["billing_scope"].get("snapshot_artifact")))
+                        return {"state": run.state if finops_late else "collecting" if billing_ready else "partial",
+                                "provider_state": "completed", "provider_readback_ref": answer,
+                                **({"next_kind": "billing", "due_at": now} if billing_ready else {})}
                     if outcome.classification != "completed" or outcome.result is None:
                         raise ValueError("incomplete result collection")
                     if (outcome.result.get("native_job_ref") not in (None, claim.native_job_ref)

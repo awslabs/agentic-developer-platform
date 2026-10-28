@@ -14,7 +14,7 @@ def test_finops_and_transform_histories_join_without_rewriting_parents():
     config = Config(str(GATEWAY_ROOT / "alembic.ini"))
     config.set_main_option("script_location", str(GATEWAY_ROOT / "alembic"))
     scripts = ScriptDirectory.from_config(config)
-    assert scripts.get_heads() == ["157_merge_transform_inquiry"]
+    assert scripts.get_heads() == ["158_l5_cost_collections"]
     assert scripts.get_revision("157_merge_transform_inquiry").down_revision == ("156_merge_transform_retry", "156_l5_finops_inquiry")
     assert scripts.get_revision("156_merge_transform_retry").down_revision == ("155_merge_finops_transform", "155_l5_publication_retry")
     assert scripts.get_revision("155_merge_finops_transform").down_revision == ("154_l5_finops_ownership", "154_l5_transform_cleanup")
@@ -103,7 +103,7 @@ def test_upgrade_from_either_history_preserves_operations(pg_url, initial_revisi
                 retry_before = connection.execute(select(PublicationRetryReceipt)).mappings().all()
         upgrade(pg_url)
         with engine.connect() as connection:
-            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "157_merge_transform_inquiry"
+            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "158_l5_cost_collections"
             operations = Table("l5_service_binding_operations", MetaData(), autoload_with=connection)
             after = dict(connection.execute(select(operations)).mappings().one())
             assert {key: after[key] for key in before} == before
