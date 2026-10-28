@@ -102,13 +102,43 @@ def read_artifacts(wheel, archive, context, environment, *, read=aws):
     }
 
 
+def image_evidence(result):
+    """State the executor-image disposition of this shared publication.
+
+    Only the Transform release publishes executor images, and it writes its own
+    descriptor. The shared workflow retains one evidence set for every service,
+    so another service must record that it published no image instead of
+    omitting the file and failing the retention of its real release evidence.
+    """
+    if result["service"] == "transform":
+        return None
+    return {
+        "schema_version": 1,
+        "phase": "artifacts",
+        "service": result["service"],
+        "source_revision": result["source_revision"],
+        "run_id": result["run_id"],
+        "wheel_sha256": result["artifacts"]["wheel"]["sha256"],
+        "archive_sha256": result["artifacts"]["archive"]["sha256"],
+        "images_published": False,
+        "images": {},
+    }
+
+
+def write_private(destination, payload):
+    descriptor = os.open(destination, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(descriptor, "w") as output:
+        json.dump(payload, output, sort_keys=True)
+        output.write("\n")
+
+
 if __name__ == "__main__":
     try:
         wheel, archive, context_path, destination = sys.argv[1:]
         result = read_artifacts(wheel, archive, json.loads(Path(context_path).read_bytes()), os.environ)
-        descriptor = os.open(destination, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-        with os.fdopen(descriptor, "w") as output:
-            json.dump(result, output, sort_keys=True)
-            output.write("\n")
+        write_private(destination, result)
+        images = image_evidence(result)
+        if images is not None:
+            write_private(str(Path(destination).with_name("validation-images.json")), images)
     except Exception:
         raise SystemExit("Shared release artifact readback failed; no qualification was recorded") from None
