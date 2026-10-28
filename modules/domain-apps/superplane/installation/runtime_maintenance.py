@@ -8,10 +8,11 @@ import argparse
 import copy
 import hashlib
 import json
-from pathlib import Path
 import re
 import time
+from pathlib import Path
 
+from . import paid_worker
 from .config import LABEL, Refusal, digest, image, load, require, validate
 from .lifecycle_worker import expected_binding
 from .runner import Installer, atomic, local_lock
@@ -303,7 +304,33 @@ def verify_schema(installer, api):
     return expected
 
 
-def plan(installer, before, transport_mode="preserve", transport_qualification=None):
+def plan(
+    installer,
+    before,
+    transport_mode="preserve",
+    transport_qualification=None,
+    *,
+    retain_worker=False,
+    worker_active_deadline_seconds=None,
+):
+    require(type(retain_worker) is bool, "retain_worker must be a boolean")
+    projected = {}
+    if retain_worker or worker_active_deadline_seconds is not None:
+        require(
+            bool(installer.env.get("paid_worker")),
+            "Maintenance requires a selected native worker",
+        )
+        paid_worker.validate(installer.env, installer.lock, retain_worker=retain_worker)
+        docs = [{"metadata": {"labels": {LABEL: installer.owner}}}]
+        paid_worker.project(installer.env, installer.lock, docs)
+        projected = {(v["kind"], v["metadata"]["name"]): v for v in docs[1:]}
+    if worker_active_deadline_seconds is not None:
+        require(
+            type(worker_active_deadline_seconds) is int
+            and worker_active_deadline_seconds
+            == projected[TARGETS[1]]["spec"]["jobTargetRef"]["activeDeadlineSeconds"],
+            "Worker deadline must equal the reviewed native environment projection",
+        )
     require(
         transport_mode in {"preserve", "matched-api"}, "Unknown transport selection"
     )
@@ -349,13 +376,18 @@ def plan(installer, before, transport_mode="preserve", transport_qualification=N
     old_image = native["image"]
     native["image"] = image(installer.lock, "superplane-paid-worker")
     require("@sha256:" in old_image, "Current worker image must be immutable")
+    require(
+        not retain_worker or old_image == native["image"],
+        "Retained worker image differs from the installed immutable image",
+    )
     current = json.loads(binding["data"]["binding.json"])
     desired = expected_binding(installer.env, installer.lock)
     require(
         current == dict(desired, worker_image_digest=old_image.rsplit("@", 1)[1]),
         "Existing worker binding differs beyond its image digest",
     )
-    binding["data"]["binding.json"] = json.dumps(desired, sort_keys=True)
+    if not retain_worker:
+        binding["data"]["binding.json"] = json.dumps(desired, sort_keys=True)
     settings = worker_config["data"]
     require(
         settings.get("SUPERPLANE_DOMAIN_SCHEMA") == installer.env["database"]["schema"]
@@ -364,10 +396,24 @@ def plan(installer, before, transport_mode="preserve", transport_qualification=N
         and isinstance(settings.get("SUPERPLANE_DOMAIN_SCHEMA_HEAD"), str),
         "Existing worker schema identities differ from the selected installation",
     )
-    settings["SUPERPLANE_DOMAIN_SCHEMA_HEAD"] = installer.lock["schema"]["observed"][
-        "head"
-    ]
-    return {
+    if retain_worker:
+        require(
+            all(settings.get(k) == v for k, v in projected[TARGETS[3]]["data"].items()),
+            "Retained worker configuration differs from the reviewed environment and schema",
+        )
+    else:
+        settings["SUPERPLANE_DOMAIN_SCHEMA_HEAD"] = installer.lock["schema"][
+            "observed"
+        ]["head"]
+    if worker_active_deadline_seconds is not None:
+        require(
+            type(worker["spec"]["jobTargetRef"].get("activeDeadlineSeconds")) is int,
+            "Maintenance requires the existing explicit worker deadline",
+        )
+        worker["spec"]["jobTargetRef"]["activeDeadlineSeconds"] = projected[TARGETS[1]][
+            "spec"
+        ]["jobTargetRef"]["activeDeadlineSeconds"]
+    result = {
         "kind": KIND,
         "version": 1,
         "installation_id": installer.owner,
@@ -384,6 +430,12 @@ def plan(installer, before, transport_mode="preserve", transport_qualification=N
         "before": before,
         "after": after,
     }
+    # Preserve byte-for-byte replay of plans created before these opt-in changes.
+    if retain_worker:
+        result["retain_worker"] = True
+    if worker_active_deadline_seconds is not None:
+        result["worker_active_deadline_seconds"] = worker_active_deadline_seconds
+    return result
 
 
 def replacements(before, after, path=""):
@@ -421,6 +473,8 @@ def reviewed(installer, value, approved):
             value["before"],
             value["transport_mode"],
             value["transport_qualification_sha256"],
+            retain_worker=value.get("retain_worker", False),
+            worker_active_deadline_seconds=value.get("worker_active_deadline_seconds"),
         ),
         "Maintenance plan differs from the closed image/binding change",
     )
@@ -556,13 +610,33 @@ def main(argv=None):
         "--transport-mode", choices=("preserve", "matched-api"), default="preserve"
     )
     parser.add_argument("--transport-qualification-sha256")
+    parser.add_argument("--retain-worker", action="store_true")
+    parser.add_argument("--worker-active-deadline-seconds", type=int)
     args = parser.parse_args(argv)
     try:
         env, lock = load(args.environment), load(args.release_lock)
-        validate(env, lock, control_plane_only=env.get("control_plane_only", False))
         with local_lock(args.output):
-            installer = Installer(env, lock, args.output.resolve())
             path = args.output / "maintenance-plan.json"
+            value = None if args.plan else load(path)
+            if value is not None:
+                require(
+                    digest(value) == args.approved_plan_sha256,
+                    "Exact saved maintenance plan approval required",
+                )
+                require(
+                    not args.retain_worker
+                    and args.worker_active_deadline_seconds is None,
+                    "Worker selections are plan-only; replay uses the exact saved plan",
+                )
+            validate(
+                env,
+                lock,
+                control_plane_only=env.get("control_plane_only", False),
+                retain_worker=args.retain_worker
+                if args.plan
+                else value.get("retain_worker", False),
+            )
+            installer = Installer(env, lock, args.output.resolve())
             if args.plan:
                 require(
                     not path.exists() and not installer.receipt_path.exists(),
@@ -576,6 +650,8 @@ def main(argv=None):
                     before,
                     args.transport_mode,
                     args.transport_qualification_sha256,
+                    retain_worker=args.retain_worker,
+                    worker_active_deadline_seconds=args.worker_active_deadline_seconds,
                 )
                 atomic(path, value)
                 installer.receipt["runtime_maintenance"] = {
@@ -583,11 +659,6 @@ def main(argv=None):
                 }
                 installer.save()
             else:
-                value = load(path)
-                require(
-                    digest(value) == args.approved_plan_sha256,
-                    "Exact saved maintenance plan approval required",
-                )
                 previous = load(installer.receipt_path)
                 require(
                     previous.get("installation_id") == installer.owner

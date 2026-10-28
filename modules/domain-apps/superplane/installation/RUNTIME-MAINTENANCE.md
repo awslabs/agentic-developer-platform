@@ -12,6 +12,24 @@ digest within `superplane-paid-worker-binding`'s `binding.json`; and
 `SUPERPLANE_DOMAIN_SCHEMA_HEAD` within `superplane-paid-worker-config`. All other
 configurable fields, identities, state, TLS references and launch fences remain.
 
+For an API update that retains an independently sourced worker, add
+`--retain-worker` when creating the plan. Keep the worker's actual build revision
+in the release lock. The selected immutable worker image must already be installed,
+its binding must match the selected installation, and its maintained configuration
+values (including schema head) must match the reviewed environment. This mode
+preserves the worker image, exact binding bytes and all worker configuration. The
+normal installation and maintenance defaults still require the worker's source to
+match the release. API build-context and clean-checkout verification remain in force.
+
+Optionally include `--worker-active-deadline-seconds` when creating the same plan.
+The value must equal the reviewed environment's `paid_worker.active_deadline_seconds`
+and satisfy its mode-specific bounds. The maintained worker projection supplies the
+value; only the existing ScaledJob `spec.jobTargetRef.activeDeadlineSeconds` field
+changes. Without this option the current deadline is preserved. Both selections
+are bound into the saved plan and its digest; apply, observation and lock recovery
+use those saved selections without repeating the plan-only flags. Existing worker
+Jobs must already be terminal; the option does not alter a running Job's deadline.
+
 First complete any required real schema migration through its existing owner.
 The maintained `Installer.migrate()` primitive runs only its exact run-ID Job
 under the native installation lock, using the scoped migration Secret and selected

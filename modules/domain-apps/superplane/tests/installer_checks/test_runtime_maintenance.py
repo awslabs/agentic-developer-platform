@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from installation import paid_worker
 from installation.config import LABEL, Refusal, digest, image
 from installation.lifecycle_worker import expected_binding
 from installation.runner import Installer
@@ -18,6 +19,10 @@ from installation.runtime_maintenance import (
     plan,
     reviewed,
 )
+
+from .test_paid_worker import lifecycle_config, native
+
+__all__ = ["native"]
 
 
 class Server:
@@ -740,3 +745,168 @@ def test_schema_config_change_preserves_other_values_and_does_not_claim_migratio
     assert config["SUPERPLANE_DOMAIN_SCHEMA_HEAD"] == value["database"]["revision"]
     assert config["unrelated"] == "preserve-this-too"
     assert "migration" not in installer.receipt and installer.receipt["completed"] == []
+
+
+@pytest.fixture
+def retained(maintenance, native):
+    installer, server, values = maintenance
+    env, lock = native
+    lifecycle_config(env)
+    installer.env.update(copy.deepcopy(env))
+    installer.env["paid_worker"]["active_deadline_seconds"] = 10800
+    lock["image_sources"]["superplane-paid-worker"]["source_revision"] = "b" * 40
+    installer.release = digest(lock)
+    installer.receipt["release_id"] = installer.release
+    worker = values[1]["spec"]["jobTargetRef"]
+    worker["activeDeadlineSeconds"] = 3600
+    worker["template"]["spec"]["containers"][0]["image"] = image(
+        lock, "superplane-paid-worker"
+    )
+    # Noncanonical whitespace must survive retained mode byte for byte.
+    values[2]["data"]["binding.json"] = json.dumps(
+        expected_binding(installer.env, lock), indent=2
+    )
+    docs = [{"metadata": {"labels": {LABEL: installer.owner}}}]
+    paid_worker.project(installer.env, lock, docs)
+    values[3]["data"].update(
+        next(
+            d["data"]
+            for d in docs
+            if d.get("kind") == "ConfigMap"
+            and d["metadata"]["name"] == "superplane-paid-worker-config"
+        )
+    )
+    server.values = {t: copy.deepcopy(v) for t, v in zip(TARGETS, values, strict=True)}
+    return installer, server, values
+
+
+@pytest.mark.parametrize("deadline", [None, 10800])
+def test_retained_worker_maintenance_changes_only_explicit_deadline(retained, deadline):
+    installer, server, values = retained
+    original_lock = copy.deepcopy(installer.lock)
+    value = plan(
+        installer, values, retain_worker=True, worker_active_deadline_seconds=deadline
+    )
+    assert value["retain_worker"] is True
+    assert value.get("worker_active_deadline_seconds") == deadline
+    expected_worker = copy.deepcopy(value["before"][1])
+    if deadline:
+        expected_worker["spec"]["jobTargetRef"]["activeDeadlineSeconds"] = deadline
+    assert value["after"][1] == expected_worker
+    assert value["after"][2:] == value["before"][2:]
+    assert (
+        value["after"][0]["spec"]["template"]["spec"]["containers"][1]
+        == values[0]["spec"]["template"]["spec"]["containers"][1]
+    )
+    apply(installer, value, digest(value))
+    assert len(server.patches) == (2 if deadline else 1)
+    assert not server.lock
+    assert installer.lock == original_lock
+    apply(installer, value, digest(value))
+    assert len(server.patches) == (2 if deadline else 1)
+
+
+@pytest.mark.parametrize(
+    "fault", ["image", "binding", "schema", "config", "deadline", "missing-deadline"]
+)
+def test_retained_worker_refuses_incompatible_existing_worker(retained, fault):
+    installer, server, values = retained
+    deadline = 10800
+    if fault == "image":
+        values[1]["spec"]["jobTargetRef"]["template"]["spec"]["containers"][0][
+            "image"
+        ] = image(installer.lock, "superplane-api")
+    elif fault == "binding":
+        binding = json.loads(values[2]["data"]["binding.json"])
+        binding["worker_image_digest"] = "sha256:" + "c" * 64
+        values[2]["data"]["binding.json"] = json.dumps(binding)
+    elif fault == "schema":
+        values[3]["data"]["SUPERPLANE_DOMAIN_SCHEMA_HEAD"] = "old-schema"
+    elif fault == "config":
+        values[3]["data"]["ADP_EXECUTION_AUTHORITY_ENDPOINT"] = (
+            "https://foreign.example.test"
+        )
+    elif fault == "deadline":
+        deadline = 7200
+    else:
+        del values[1]["spec"]["jobTargetRef"]["activeDeadlineSeconds"]
+    with pytest.raises(Refusal):
+        plan(
+            installer,
+            values,
+            retain_worker=True,
+            worker_active_deadline_seconds=deadline,
+        )
+    assert not server.patches and not server.lock
+
+
+@pytest.mark.parametrize(
+    "fault", ["image", "binding", "config", "deadline", "remove-option", "type"]
+)
+def test_retained_plan_replay_refuses_changes_outside_its_saved_selection(
+    retained, fault
+):
+    installer, server, values = retained
+    value = plan(
+        installer, values, retain_worker=True, worker_active_deadline_seconds=10800
+    )
+    if fault == "image":
+        value["after"][1]["spec"]["jobTargetRef"]["template"]["spec"]["containers"][0][
+            "image"
+        ] = image(installer.lock, "superplane-api")
+    elif fault == "binding":
+        value["after"][2]["data"]["binding.json"] += " "
+    elif fault == "config":
+        value["after"][3]["data"]["unrelated"] = "changed"
+    elif fault == "deadline":
+        value["after"][1]["spec"]["jobTargetRef"]["activeDeadlineSeconds"] = 7200
+    elif fault == "remove-option":
+        del value["worker_active_deadline_seconds"]
+    else:
+        value["retain_worker"] = "true"
+    with pytest.raises(Refusal):
+        apply(installer, value, digest(value))
+    assert not server.patches and not server.lock
+
+
+def test_cli_retained_selection_is_saved_and_used_without_relaxing_default(
+    retained, maintenance_cli, tmp_path, monkeypatch
+):
+    installer, _, _ = retained
+    command, args, server, instances = maintenance_cli
+    (tmp_path / "environment.json").write_text(json.dumps(installer.env))
+    (tmp_path / "release.json").write_text(json.dumps(installer.lock))
+    monkeypatch.setattr(
+        command,
+        "validate",
+        lambda env, lock, **kwargs: paid_worker.validate(
+            env, lock, retain_worker=kwargs.get("retain_worker", False)
+        ),
+    )
+    assert command.main([*args, "--plan"]) == 2
+    assert not instances and not server.patches
+    assert (
+        command.main(
+            [
+                *args,
+                "--plan",
+                "--retain-worker",
+                "--worker-active-deadline-seconds",
+                "10800",
+            ]
+        )
+        == 0
+    )
+    path = tmp_path / "maintenance-plan.json"
+    original = path.read_bytes()
+    approved = digest(json.loads(original))
+    assert (
+        command.main(
+            [*args, "--apply", "--approved-plan-sha256", approved, "--retain-worker"]
+        )
+        == 2
+    )
+    assert not server.patches
+    assert command.main([*args, "--observe", "--approved-plan-sha256", approved]) == 0
+    assert command.main([*args, "--apply", "--approved-plan-sha256", approved]) == 0
+    assert len(server.patches) == 2 and path.read_bytes() == original

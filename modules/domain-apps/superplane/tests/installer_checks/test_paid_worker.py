@@ -118,6 +118,41 @@ def test_paid_image_is_a_separate_reviewed_release(native, problem):
         paid_worker.validate(env, lock)
 
 
+@pytest.mark.parametrize(
+    "fault",
+    [None, "registry", "repository", "source", "digest", "pending", "reused", "flag"],
+)
+def test_retained_worker_keeps_truthful_independent_source_and_image_guards(
+    native, fault
+):
+    env, lock = native
+    source = lock["image_sources"][paid_worker.COMPONENT]
+    source["source_revision"] = "b" * 40
+    with pytest.raises(Refusal):
+        paid_worker.validate(env, lock)
+    if fault == "registry":
+        source["registry"] = "foreign.example.test"
+    elif fault == "repository":
+        source["repository"] = "adp-superplane-api"
+    elif fault == "source":
+        source["source_revision"] = "unreviewed"
+    elif fault == "digest":
+        lock["images"][paid_worker.COMPONENT] = "sha256:" + "0" * 64
+    elif fault == "pending":
+        lock["pending_images"][paid_worker.COMPONENT] = {}
+    elif fault == "reused":
+        lock["images"][paid_worker.COMPONENT] = lock["images"]["superplane-executor"]
+    before = copy.deepcopy(lock)
+    if fault:
+        with pytest.raises(Refusal):
+            paid_worker.validate(
+                env, lock, retain_worker=1 if fault == "flag" else True
+            )
+    else:
+        paid_worker.validate(env, lock, retain_worker=True)
+    assert lock == before
+
+
 def test_native_source_projection_is_paused_without_lifecycle_mounts(native):
     env, lock = native
     paid_worker.validate(env, lock)
@@ -305,14 +340,17 @@ def test_native_activation_repeats_proof_before_worker_enable(native, monkeypatc
     monkeypatch.setattr(
         lifecycle_worker,
         "installed_snapshot",
-        lambda _, active=False: events.append(("snapshot", active))
-        or {"uid": "selected"},
+        lambda _, active=False: (
+            events.append(("snapshot", active)) or {"uid": "selected"}
+        ),
     )
     monkeypatch.setattr(
         lifecycle_worker,
         "proof",
-        lambda _, state: events.append(("proof", state))
-        or {"state": state, "binding_sha256": "a" * 64},
+        lambda _, state: (
+            events.append(("proof", state))
+            or {"state": state, "binding_sha256": "a" * 64}
+        ),
     )
     monkeypatch.setattr(
         lifecycle_worker,

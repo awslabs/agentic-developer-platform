@@ -173,6 +173,7 @@ def validate(
     *,
     control_plane_only: bool = False,
     preparation: bool = False,
+    retain_worker: bool = False,
 ) -> None:
     """No credentials, shell fragments, caller-selected commands or guessed targets.
 
@@ -254,7 +255,9 @@ def validate(
     validate_api_adapters(env)
     from .paid_worker import validate as validate_paid_worker
 
-    validate_paid_worker(env, lock)
+    # Only paused runtime maintenance exposes this option; it separately proves
+    # that the installed worker image, binding and configuration are retained.
+    validate_paid_worker(env, lock, retain_worker=retain_worker)
     from .lifecycle_foundations import validate as validate_lifecycle_foundations
 
     validate_lifecycle_foundations(env)

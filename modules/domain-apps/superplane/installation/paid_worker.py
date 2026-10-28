@@ -18,7 +18,8 @@ WORKER = "superplane-paid-worker"
 UNAVAILABLE = "paid-worker-binding-attestation-unavailable"
 
 
-def validate(env, lock):
+def validate(env, lock, *, retain_worker=False):
+    require(type(retain_worker) is bool, "retain_worker must be a boolean")
     if "paid_worker" not in env:
         return
     config = env["paid_worker"]
@@ -217,7 +218,10 @@ def validate(env, lock):
     require(
         source.get("registry") == f"{account}.dkr.ecr.{region}.amazonaws.com"
         and source.get("repository") == "adp-" + COMPONENT
-        and source.get("source_revision") == lock.get("source_revision")
+        and (
+            retain_worker
+            or source.get("source_revision") == lock.get("source_revision")
+        )
         and re.fullmatch(r"[a-f0-9]{40}", str(source.get("source_revision", ""))),
         "paid_worker image must come from the exact reviewed release source and dedicated repository",
     )
