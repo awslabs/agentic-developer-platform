@@ -185,6 +185,7 @@ def collect(
         now=now,
         management_region=region,
         historical_bootstrap=context is not None,
+        bootstrap_diagnostics=True,
     )
     worker = pod["spec"]["containers"][0]
     image = worker["image"]

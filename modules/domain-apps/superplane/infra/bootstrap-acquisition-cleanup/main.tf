@@ -81,6 +81,21 @@ resource "aws_iam_role" "cleanup" {
     }]
   })
   tags = { "superplane-cleanup-generation" = var.generation }
+  # The enrolled operator need not trust itself for sts:AssumeRole. Native
+  # deletion assumes this disposable role with a further per-entry session
+  # policy, so EKS cannot delete a replacement at the same principal alias.
+  inline_policy {
+    name = local.name
+    policy = jsonencode({
+      Version = "2012-10-17"
+      Statement = [{
+        Effect    = "Allow"
+        Action    = ["eks:DeleteAccessEntry", "eks:DisassociateAccessPolicy"]
+        Resource  = sort(tolist(var.entry_arns))
+        Condition = { DateLessThan = { "aws:CurrentTime" = var.expires_at } }
+      }]
+    })
+  }
   lifecycle {
     precondition {
       condition     = local.installer_verified

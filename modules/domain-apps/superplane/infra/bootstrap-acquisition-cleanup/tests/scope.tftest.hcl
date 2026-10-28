@@ -55,6 +55,15 @@ run "enrolled_local_operator_has_exact_temporary_authority" {
   }
   assert {
     condition = (
+      length(aws_iam_role.cleanup.inline_policy) == 1 &&
+      toset(jsondecode(one(aws_iam_role.cleanup.inline_policy).policy).Statement[0].Resource) == var.entry_arns &&
+      toset(jsondecode(one(aws_iam_role.cleanup.inline_policy).policy).Statement[0].Action) == toset(["eks:DeleteAccessEntry", "eks:DisassociateAccessPolicy"]) &&
+      jsondecode(one(aws_iam_role.cleanup.inline_policy).policy).Statement[0].Condition.DateLessThan["aws:CurrentTime"] == var.expires_at
+    )
+    error_message = "The disposable role must support native immutable-entry session restriction without requiring the owner to self-assume."
+  }
+  assert {
+    condition = (
       aws_eks_access_entry.cleanup.principal_arn == local.cleanup_arn &&
       aws_eks_access_entry.cleanup.cluster_name == var.cluster_name &&
       aws_eks_access_policy_association.cleanup.cluster_name == var.cluster_name &&
