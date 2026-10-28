@@ -321,6 +321,9 @@ def test_publication_resumes_a_lost_attempt_and_rejects_stored_drift(
         / hashlib.sha256(wheel.read_bytes()).hexdigest()
     )
     published = json.loads((prefix / "manifest.json").read_text())
+    coordinates = next(
+        line for line in first.stdout.splitlines() if line.startswith("release ")
+    )
     if tampered:
         (prefix / "workers.zip").write_bytes(b"replaced in storage")
     resumed = subprocess.run(command, env=env, capture_output=True, text=True)
@@ -329,3 +332,4 @@ def test_publication_resumes_a_lost_attempt_and_rejects_stored_drift(
         assert "differs from local bytes" in resumed.stderr
     else:
         assert json.loads((prefix / "manifest.json").read_text()) == published
+        assert coordinates in resumed.stdout.splitlines()
