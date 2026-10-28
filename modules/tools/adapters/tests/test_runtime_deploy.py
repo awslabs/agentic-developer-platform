@@ -1230,9 +1230,7 @@ def runtime_runner(deploy_module, deployment, state, calls, monkeypatch):
 def test_stale_handoff_environment_is_retired_before_replacement_apply(backend, deploy_module, monkeypatch, tmp_path):
     """The leftover handoff variable is removed, so the rendered spec can hold."""
     calls = []
-    state = runtime_runner(
-        deploy_module, backend.deployment, {"live": handoff_owned_deployment()}, calls, monkeypatch
-    )
+    state = runtime_runner(deploy_module, backend.deployment, {"live": handoff_owned_deployment()}, calls, monkeypatch)
     evidence = backend.deployment.runtime(tmp_path, apply=True)
     assert evidence["observation_kind"] == "adapter_foundation"
     assert [kind for kind, _ in calls] == ["get", "get", "patch", "apply"]
