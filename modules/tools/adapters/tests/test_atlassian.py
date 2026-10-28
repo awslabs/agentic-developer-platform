@@ -439,8 +439,9 @@ def test_approved_jira_writes_private_route_bind_dispatch_and_receipt(release, m
 
 @pytest.mark.parametrize("assumed_role", [False, True])
 @pytest.mark.parametrize("protocol_version", ["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"])
+@pytest.mark.parametrize("transport_id", ["relay-7", "agentcore-target-8", 8])
 def test_authenticated_private_route_uses_pinned_catalogue_and_core_receipt(
-    release, monkeypatch, assumed_role, protocol_version
+    release, monkeypatch, assumed_role, protocol_version, transport_id
 ):
     import base64
     import json
@@ -621,14 +622,34 @@ def test_authenticated_private_route_uses_pinned_catalogue_and_core_receipt(
             headers=headers,
             json={
                 "jsonrpc": "2.0",
-                "id": "relay-7",
+                "id": transport_id,
                 "method": "tools/call",
                 "params": {"name": "get_jira_issue", "arguments": {**arguments, "adp_assertion": assertion}},
             },
         )
         packet = json.loads(response.request.content)
-        refused = client.post("/internal/v1/tools/atlassian/mcp", headers=headers, json={**packet, "id": "other-rpc"})
-        assert refused.status_code == 400
+        assert response.status_code == 200, response.text
+        assert response.json()["id"] == transport_id
+        assert authorization.await_args.args[0] == assertion
+        assert authorization.await_args.args[1].operation_id == claims["rpc_id"]
+        for invalid_id in (None, True, "", "x" * 257, [], {}):
+            refused = client.post(path, headers=headers, json={**packet, "id": invalid_id})
+            assert refused.status_code == 400
+        for invalid_claims in (
+            {**claims, "rpc_id": True},
+            {**claims, "rpc_id": ""},
+            {**claims, "rpc_id": "x" * 257},
+            {**claims, "binding": {**binding, "operation_id": str(transport_id) + "-forged"}},
+            {**claims, "arguments_sha256": "0" * 64},
+        ):
+            invalid_assertion = (
+                base64.urlsafe_b64encode(json.dumps({"claims": invalid_claims}).encode()).decode().rstrip("=")
+            )
+            changed = {
+                **packet,
+                "params": {**packet["params"], "arguments": {**arguments, "adp_assertion": invalid_assertion}},
+            }
+            assert client.post(path, headers=headers, json=changed).status_code == 400
         authorization.assert_awaited_once()
         drifted_contexts = (
             ("tenant_id", "tenant-other"),
@@ -1150,23 +1171,50 @@ def test_jira_uncertain_readback_is_core_authorized_on_original_backend_only(rel
     assert reads == [arguments] and authorize.await_count == 1 and dispatch.await_count == 0
 
 
-def test_write_denials(release, monkeypatch):
+@pytest.mark.parametrize("transport_id", [None, "agentcore-write-target", 42])
+def test_write_denials(release, monkeypatch, transport_id):
     from atlassian_write_scenarios import DENIALS, WriteDenialRoute
 
     with WriteDenialRoute(release, monkeypatch) as scenario:
         for alias in WRITE_TOOLS:
-            approved = scenario.call(alias)
+            approved = scenario.call(alias, transport_id=transport_id)
             assert approved.status_code == 200, (alias, approved.text)
             before = scenario.provider_readback()
             assert approved.json()["result"]["structuredContent"]["id"] in before["issues"]
             dispatched = scenario.dispatch.await_count
             for change in DENIALS:
-                denied = scenario.call(alias, change)
+                denied = scenario.call(alias, change, transport_id=transport_id)
                 assert denied.status_code in {400, 403}, (alias, change, denied.text)
                 assert scenario.provider_readback() == before, (alias, change)
                 assert scenario.dispatch.await_count == dispatched, (alias, change)
         assert scenario.provider_readback()["effects"] == len(WRITE_TOOLS)
         assert scenario.identity.await_count == len(WRITE_TOOLS)
+
+
+def test_relay_id_change_cannot_avoid_original_write_dispatch(release, monkeypatch):
+    from atlassian_write_scenarios import WriteDenialRoute
+    from fastapi import HTTPException
+
+    consumed = set()
+
+    async def dispatch(admission, configuration):
+        assert admission.binding.release == configuration.release
+        identifier = admission.binding.operation_id
+        assert identifier == "relay-create_jira_issue"
+        if identifier in consumed:
+            raise HTTPException(503, detail={"error": "authority_unavailable"})
+        consumed.add(identifier)
+
+    with WriteDenialRoute(release, monkeypatch) as scenario:
+        scenario.dispatch.side_effect = dispatch
+        first = scenario.call("create_jira_issue", transport_id="target-one")
+        assert first.status_code == 200 and first.json()["id"] == "target-one"
+        before = scenario.provider_readback()
+        replay = scenario.call("create_jira_issue", transport_id="target-two")
+        assert replay.status_code == 503
+        assert scenario.provider_readback() == before
+        assert before["effects"] == scenario.identity.await_count == 1
+        assert scenario.dispatch.await_count == 2
 
 
 def test_uncertain_write_recovery(release, monkeypatch):

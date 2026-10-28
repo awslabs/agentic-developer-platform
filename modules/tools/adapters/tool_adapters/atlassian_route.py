@@ -225,7 +225,7 @@ async def atlassian_mcp(request: Request, configuration):
             and packet.get("params", {}) == {}
         ):
             return Response(status_code=202)
-        if type(packet.get("id")) not in (str, int):
+        if type(packet.get("id")) not in (str, int) or not 0 < len(str(packet["id"])) <= 256:
             raise ValueError("invalid packet")
         method = packet.get("method")
         params = packet.get("params", {})
@@ -277,10 +277,12 @@ async def atlassian_mcp(request: Request, configuration):
             arguments = {name: value for name, value in supplied.items() if name != "adp_assertion"}
             claims = json.loads(decode(assertion))["claims"]
             binding = OperationBinding.model_validate(claims["binding"])
+            # The interceptor verifies the signed ingress ID before AgentCore
+            # creates a separate target request. Keep authority and dispatch
+            # bound to that signed ID; the target's transport ID is only echoed.
             if (
                 type(claims.get("rpc_id")) not in (str, int)
-                or type(claims["rpc_id"]) is not type(packet["id"])
-                or claims["rpc_id"] != packet["id"]
+                or not 0 < len(str(claims["rpc_id"])) <= 256
                 or binding.operation_id != str(claims["rpc_id"])
                 or claims.get("tool") != "atlassian___" + alias
                 or claims.get("arguments_sha256") != hashlib.sha256(canonical(arguments)).hexdigest()

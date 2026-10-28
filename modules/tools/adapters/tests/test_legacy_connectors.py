@@ -81,8 +81,9 @@ def test_unapproved_connector_is_not_advertised_or_called(configuration):
         ),
     ],
 )
+@pytest.mark.parametrize("transport_id", ["rpc-1", "agentcore-target-2", 2])
 def test_private_legacy_route_requires_core_admission_before_provider(
-    release, monkeypatch, connector, operation, arguments, scopes, account, site
+    release, monkeypatch, connector, operation, arguments, scopes, account, site, transport_id
 ):
     import asyncio
     import base64
@@ -179,6 +180,8 @@ def test_private_legacy_route_requires_core_admission_before_provider(
     async def authorize(*args, **kwargs):
         events.append("authorize")
         assert kwargs == {"connector": connector}
+        assert args[0] == assertion
+        assert args[1].operation_id == claims["rpc_id"]
         return admission
 
     async def dispatch(*args):
@@ -201,7 +204,7 @@ def test_private_legacy_route_requires_core_admission_before_provider(
     monkeypatch.setattr(legacy_route, "execute_legacy", provider)
     packet = {
         "jsonrpc": "2.0",
-        "id": "rpc-1",
+        "id": transport_id,
         "method": "tools/call",
         "params": {"name": operation, "arguments": {**arguments, "adp_assertion": assertion}},
     }
@@ -209,6 +212,7 @@ def test_private_legacy_route_requires_core_admission_before_provider(
     with TestClient(create_app(config, source_revision="a" * 40)) as client:
         response = client.post(f"/internal/v1/tools/{connector}/mcp", json=packet, headers=headers)
         assert response.status_code == 200, response.text
+        assert response.json()["id"] == transport_id
         assert json.loads(response.json()["result"]["content"][0]["text"]) == {"id": "fixture-result"}
         assert events == ["authorize", "dispatch", "identity", "provider"]
         events.clear()
@@ -277,7 +281,7 @@ def test_private_legacy_route_requires_core_admission_before_provider(
         events.clear()
         monkeypatch.setattr(legacy_route, "execute_legacy", provider)
         for changed in (
-            {**packet, "id": "forged-rpc"},
+            *({**packet, "id": invalid_id} for invalid_id in (None, True, "", "x" * 257, [], {})),
             {
                 **packet,
                 "params": {**packet["params"], "arguments": {**packet["params"]["arguments"], "forged": "value"}},
