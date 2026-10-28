@@ -1,7 +1,7 @@
 {
   "version": 2,
   "issue": 8698,
-  "updated_at": "2026-10-28T12:56:09.510Z",
+  "updated_at": "2026-10-28T13:05:03.300Z",
   "node_address": "l5-security-8682/epic-8682/w04-release-qualification/sa15-production-integration",
   "flow_id": "53b84f8a-1d18-4432-a195-dbd1f148bc1a",
   "plan": [
@@ -95,16 +95,16 @@
       "status": "done",
       "covers": [],
       "files": [],
-      "note": "Previously implemented and retained.",
+      "note": "Previously implemented and covered by offline packaging checks.",
       "planStep": {
         "id": "release",
         "title": "Install one verifiable Security release across gateway and workers"
       },
-      "started_at": "2026-10-28T12:56:09.510Z",
-      "finished_at": "2026-10-28T12:56:09.510Z",
-      "run_id": "orch:569bc41b-09d0-578a-8eea-4e1a0d14d539",
+      "started_at": "2026-10-28T13:05:03.300Z",
+      "finished_at": "2026-10-28T13:05:03.300Z",
+      "run_id": "orch:48767ec6-9f4f-55b5-8949-885df2834d8c",
       "attempt": 1,
-      "checkpoint_note": "Previously implemented and retained."
+      "checkpoint_note": "Previously implemented and covered by offline packaging checks."
     },
     {
       "id": "AC-01-c3",
@@ -114,16 +114,16 @@
       "status": "done",
       "covers": [],
       "files": [],
-      "note": "Previously implemented; deployed readback is pending.",
+      "note": "Previously implemented; deployed readback remains pending.",
       "planStep": {
         "id": "release",
         "title": "Install one verifiable Security release across gateway and workers"
       },
-      "started_at": "2026-10-28T12:56:09.510Z",
-      "finished_at": "2026-10-28T12:56:09.510Z",
-      "run_id": "orch:569bc41b-09d0-578a-8eea-4e1a0d14d539",
+      "started_at": "2026-10-28T13:05:03.300Z",
+      "finished_at": "2026-10-28T13:05:03.300Z",
+      "run_id": "orch:48767ec6-9f4f-55b5-8949-885df2834d8c",
       "attempt": 1,
-      "checkpoint_note": "Previously implemented; deployed readback is pending."
+      "checkpoint_note": "Previously implemented; deployed readback remains pending."
     },
     {
       "id": "AC-01-c-wire",
@@ -138,9 +138,9 @@
         "id": "release",
         "title": "Install one verifiable Security release across gateway and workers"
       },
-      "started_at": "2026-10-28T12:56:09.510Z",
-      "finished_at": "2026-10-28T12:56:09.510Z",
-      "run_id": "orch:569bc41b-09d0-578a-8eea-4e1a0d14d539",
+      "started_at": "2026-10-28T13:05:03.300Z",
+      "finished_at": "2026-10-28T13:05:03.300Z",
+      "run_id": "orch:48767ec6-9f4f-55b5-8949-885df2834d8c",
       "attempt": 1,
       "checkpoint_note": "Previously implemented and retained."
     },
@@ -157,16 +157,16 @@
         "AC-01-c-wire"
       ],
       "files": [],
-      "note": "Prior completion retained; focused release checks passed this run.",
+      "note": "Prior evidence retained; focused release checks passed in this run.",
       "planStep": {
         "id": "release",
         "title": "Install one verifiable Security release across gateway and workers"
       },
-      "started_at": "2026-10-28T12:56:09.510Z",
-      "finished_at": "2026-10-28T12:56:09.510Z",
-      "run_id": "orch:569bc41b-09d0-578a-8eea-4e1a0d14d539",
+      "started_at": "2026-10-28T13:05:03.300Z",
+      "finished_at": "2026-10-28T13:05:03.300Z",
+      "run_id": "orch:48767ec6-9f4f-55b5-8949-885df2834d8c",
       "attempt": 1,
-      "checkpoint_note": "Prior completion retained; focused release checks passed this run."
+      "checkpoint_note": "Prior evidence retained; focused release checks passed in this run."
     },
     {
       "id": "AC-01-t2",
@@ -181,7 +181,7 @@
         "AC-01-c-wire"
       ],
       "files": [],
-      "note": "deployed-target: delivery owner and implementer need an authorized private target, release authority, bounded fixtures and working credential-broker access.",
+      "note": "deployed-target: delivery owner and implementer need an approved private target, exact role, release authority, bounded fixtures and working credential-broker access.",
       "planStep": {
         "id": "release",
         "title": "Install one verifiable Security release across gateway and workers"
@@ -190,7 +190,7 @@
       "finished_at": null,
       "run_id": null,
       "attempt": 0,
-      "checkpoint_note": "deployed-target: delivery owner and implementer need an authorized private target, release authority, bounded fixtures and working credential-broker access."
+      "checkpoint_note": "deployed-target: delivery owner and implementer need an approved private target, exact role, release authority, bounded fixtures and working credential-broker access."
     },
     {
       "id": "AC-01-t3",
@@ -202,16 +202,16 @@
         "AC-01-c1"
       ],
       "files": [],
-      "note": "Packaging checks passed this run with both CI package dependencies installed.",
+      "note": "Prior completion retained; focused package checks passed in this run.",
       "planStep": {
         "id": "release",
         "title": "Install one verifiable Security release across gateway and workers"
       },
-      "started_at": "2026-10-28T12:56:09.510Z",
-      "finished_at": "2026-10-28T12:56:09.510Z",
-      "run_id": "orch:569bc41b-09d0-578a-8eea-4e1a0d14d539",
+      "started_at": "2026-10-28T13:05:03.300Z",
+      "finished_at": "2026-10-28T13:05:03.300Z",
+      "run_id": "orch:48767ec6-9f4f-55b5-8949-885df2834d8c",
       "attempt": 1,
-      "checkpoint_note": "Packaging checks passed this run with both CI package dependencies installed."
+      "checkpoint_note": "Prior completion retained; focused package checks passed in this run."
     },
     {
       "id": "AC-01-t5",
@@ -223,16 +223,16 @@
         "AC-01-c3"
       ],
       "files": [],
-      "note": "Prior completion retained; release-identity checks passed this run.",
+      "note": "Prior completion retained; focused release identity checks passed in this run.",
       "planStep": {
         "id": "release",
         "title": "Install one verifiable Security release across gateway and workers"
       },
-      "started_at": "2026-10-28T12:56:09.510Z",
-      "finished_at": "2026-10-28T12:56:09.510Z",
-      "run_id": "orch:569bc41b-09d0-578a-8eea-4e1a0d14d539",
+      "started_at": "2026-10-28T13:05:03.300Z",
+      "finished_at": "2026-10-28T13:05:03.300Z",
+      "run_id": "orch:48767ec6-9f4f-55b5-8949-885df2834d8c",
       "attempt": 1,
-      "checkpoint_note": "Prior completion retained; release-identity checks passed this run."
+      "checkpoint_note": "Prior completion retained; focused release identity checks passed in this run."
     },
     {
       "id": "AC-01-c4",
@@ -242,16 +242,16 @@
       "status": "done",
       "covers": [],
       "files": [],
-      "note": "Previously merged; no reconciliation edit was needed this run.",
+      "note": "Previously merged; no reconciliation edit was needed.",
       "planStep": {
         "id": "release",
         "title": "Install one verifiable Security release across gateway and workers"
       },
-      "started_at": "2026-10-28T12:56:09.510Z",
-      "finished_at": "2026-10-28T12:56:09.510Z",
-      "run_id": "orch:569bc41b-09d0-578a-8eea-4e1a0d14d539",
+      "started_at": "2026-10-28T13:05:03.300Z",
+      "finished_at": "2026-10-28T13:05:03.300Z",
+      "run_id": "orch:48767ec6-9f4f-55b5-8949-885df2834d8c",
       "attempt": 1,
-      "checkpoint_note": "Previously merged; no reconciliation edit was needed this run."
+      "checkpoint_note": "Previously merged; no reconciliation edit was needed."
     },
     {
       "id": "AC-01-t6",
@@ -263,16 +263,16 @@
         "AC-01-c4"
       ],
       "files": [],
-      "note": "Prior completion retained; focused isolated-wheel checks passed this run.",
+      "note": "Focused isolated-import checks passed with both package dependencies installed.",
       "planStep": {
         "id": "release",
         "title": "Install one verifiable Security release across gateway and workers"
       },
-      "started_at": "2026-10-28T12:56:09.510Z",
-      "finished_at": "2026-10-28T12:56:09.510Z",
-      "run_id": "orch:569bc41b-09d0-578a-8eea-4e1a0d14d539",
+      "started_at": "2026-10-28T13:05:03.300Z",
+      "finished_at": "2026-10-28T13:05:03.300Z",
+      "run_id": "orch:48767ec6-9f4f-55b5-8949-885df2834d8c",
       "attempt": 1,
-      "checkpoint_note": "Prior completion retained; focused isolated-wheel checks passed this run."
+      "checkpoint_note": "Focused isolated-import checks passed with both package dependencies installed."
     },
     {
       "id": "AC-01-c5",
@@ -287,9 +287,9 @@
         "id": "release",
         "title": "Install one verifiable Security release across gateway and workers"
       },
-      "started_at": "2026-10-28T12:56:09.510Z",
-      "finished_at": "2026-10-28T12:56:09.510Z",
-      "run_id": "orch:569bc41b-09d0-578a-8eea-4e1a0d14d539",
+      "started_at": "2026-10-28T13:05:03.300Z",
+      "finished_at": "2026-10-28T13:05:03.300Z",
+      "run_id": "orch:48767ec6-9f4f-55b5-8949-885df2834d8c",
       "attempt": 1,
       "checkpoint_note": "Previously implemented and retained."
     },
@@ -303,16 +303,16 @@
         "AC-01-c5"
       ],
       "files": [],
-      "note": "Prior migration verification retained; not rerun this turn.",
+      "note": "Prior migration verification retained; not rerun in this run.",
       "planStep": {
         "id": "release",
         "title": "Install one verifiable Security release across gateway and workers"
       },
-      "started_at": "2026-10-28T12:56:09.510Z",
-      "finished_at": "2026-10-28T12:56:09.510Z",
-      "run_id": "orch:569bc41b-09d0-578a-8eea-4e1a0d14d539",
+      "started_at": "2026-10-28T13:05:03.300Z",
+      "finished_at": "2026-10-28T13:05:03.300Z",
+      "run_id": "orch:48767ec6-9f4f-55b5-8949-885df2834d8c",
       "attempt": 1,
-      "checkpoint_note": "Prior migration verification retained; not rerun this turn."
+      "checkpoint_note": "Prior migration verification retained; not rerun in this run."
     },
     {
       "id": "AC-01-t8",
@@ -325,16 +325,16 @@
         "AC-01-c5"
       ],
       "files": [],
-      "note": "Prior verification retained; not rerun this turn.",
+      "note": "Prior verification retained; not rerun in this run.",
       "planStep": {
         "id": "release",
         "title": "Install one verifiable Security release across gateway and workers"
       },
-      "started_at": "2026-10-28T12:56:09.510Z",
-      "finished_at": "2026-10-28T12:56:09.510Z",
-      "run_id": "orch:569bc41b-09d0-578a-8eea-4e1a0d14d539",
+      "started_at": "2026-10-28T13:05:03.300Z",
+      "finished_at": "2026-10-28T13:05:03.300Z",
+      "run_id": "orch:48767ec6-9f4f-55b5-8949-885df2834d8c",
       "attempt": 1,
-      "checkpoint_note": "Prior verification retained; not rerun this turn."
+      "checkpoint_note": "Prior verification retained; not rerun in this run."
     },
     {
       "id": "CI-t1",
@@ -349,9 +349,9 @@
         "id": "release",
         "title": "Install one verifiable Security release across gateway and workers"
       },
-      "started_at": "2026-10-28T12:56:09.510Z",
-      "finished_at": "2026-10-28T12:56:09.510Z",
-      "run_id": "orch:569bc41b-09d0-578a-8eea-4e1a0d14d539",
+      "started_at": "2026-10-28T13:05:03.300Z",
+      "finished_at": "2026-10-28T13:05:03.300Z",
+      "run_id": "orch:48767ec6-9f4f-55b5-8949-885df2834d8c",
       "attempt": 1,
       "checkpoint_note": "Prior repair and verification retained."
     },
@@ -368,9 +368,9 @@
         "id": "release",
         "title": "Install one verifiable Security release across gateway and workers"
       },
-      "started_at": "2026-10-28T12:56:09.510Z",
-      "finished_at": "2026-10-28T12:56:09.510Z",
-      "run_id": "orch:569bc41b-09d0-578a-8eea-4e1a0d14d539",
+      "started_at": "2026-10-28T13:05:03.300Z",
+      "finished_at": "2026-10-28T13:05:03.300Z",
+      "run_id": "orch:48767ec6-9f4f-55b5-8949-885df2834d8c",
       "attempt": 1,
       "checkpoint_note": "Prior repair and verification retained."
     },
@@ -387,9 +387,9 @@
         "id": "dispatch",
         "title": "Start queued work promptly and keep its infrastructure durable"
       },
-      "started_at": "2026-10-28T12:56:09.510Z",
-      "finished_at": "2026-10-28T12:56:09.510Z",
-      "run_id": "orch:569bc41b-09d0-578a-8eea-4e1a0d14d539",
+      "started_at": "2026-10-28T13:05:03.300Z",
+      "finished_at": "2026-10-28T13:05:03.300Z",
+      "run_id": "orch:48767ec6-9f4f-55b5-8949-885df2834d8c",
       "attempt": 1,
       "checkpoint_note": "Previously implemented; live dispatch remains unverified."
     },
@@ -403,16 +403,16 @@
         "AC-01-c2"
       ],
       "files": [],
-      "note": "Prior Terraform verification retained; focused dispatch tests passed this run.",
+      "note": "Prior Terraform verification retained; focused offline dispatch checks passed in this run.",
       "planStep": {
         "id": "dispatch",
         "title": "Start queued work promptly and keep its infrastructure durable"
       },
-      "started_at": "2026-10-28T12:56:09.510Z",
-      "finished_at": "2026-10-28T12:56:09.510Z",
-      "run_id": "orch:569bc41b-09d0-578a-8eea-4e1a0d14d539",
+      "started_at": "2026-10-28T13:05:03.300Z",
+      "finished_at": "2026-10-28T13:05:03.300Z",
+      "run_id": "orch:48767ec6-9f4f-55b5-8949-885df2834d8c",
       "attempt": 1,
-      "checkpoint_note": "Prior Terraform verification retained; focused dispatch tests passed this run."
+      "checkpoint_note": "Prior Terraform verification retained; focused offline dispatch checks passed in this run."
     },
     {
       "id": "AC-02-c1",
@@ -427,9 +427,9 @@
         "id": "recovery",
         "title": "Restore failed delivery without repeating work or losing history"
       },
-      "started_at": "2026-10-28T12:56:09.510Z",
-      "finished_at": "2026-10-28T12:56:09.510Z",
-      "run_id": "orch:569bc41b-09d0-578a-8eea-4e1a0d14d539",
+      "started_at": "2026-10-28T13:05:03.300Z",
+      "finished_at": "2026-10-28T13:05:03.300Z",
+      "run_id": "orch:48767ec6-9f4f-55b5-8949-885df2834d8c",
       "attempt": 1,
       "checkpoint_note": "Previously implemented; live recovery remains unverified."
     },
@@ -441,16 +441,16 @@
       "status": "done",
       "covers": [],
       "files": [],
-      "note": "Previously implemented; no live rollout or rollback occurred this run.",
+      "note": "Previously implemented; no live rollout or rollback occurred in this run.",
       "planStep": {
         "id": "recovery",
         "title": "Restore failed delivery without repeating work or losing history"
       },
-      "started_at": "2026-10-28T12:56:09.510Z",
-      "finished_at": "2026-10-28T12:56:09.510Z",
-      "run_id": "orch:569bc41b-09d0-578a-8eea-4e1a0d14d539",
+      "started_at": "2026-10-28T13:05:03.300Z",
+      "finished_at": "2026-10-28T13:05:03.300Z",
+      "run_id": "orch:48767ec6-9f4f-55b5-8949-885df2834d8c",
       "attempt": 1,
-      "checkpoint_note": "Previously implemented; no live rollout or rollback occurred this run."
+      "checkpoint_note": "Previously implemented; no live rollout or rollback occurred in this run."
     },
     {
       "id": "AC-02-t1",
@@ -463,16 +463,16 @@
         "AC-02-c2"
       ],
       "files": [],
-      "note": "Worker lifecycle tests passed this run.",
+      "note": "Prior completion retained; focused worker lifecycle checks passed in this run.",
       "planStep": {
         "id": "recovery",
         "title": "Restore failed delivery without repeating work or losing history"
       },
-      "started_at": "2026-10-28T12:56:09.510Z",
-      "finished_at": "2026-10-28T12:56:09.510Z",
-      "run_id": "orch:569bc41b-09d0-578a-8eea-4e1a0d14d539",
+      "started_at": "2026-10-28T13:05:03.300Z",
+      "finished_at": "2026-10-28T13:05:03.300Z",
+      "run_id": "orch:48767ec6-9f4f-55b5-8949-885df2834d8c",
       "attempt": 1,
-      "checkpoint_note": "Worker lifecycle tests passed this run."
+      "checkpoint_note": "Prior completion retained; focused worker lifecycle checks passed in this run."
     },
     {
       "id": "AC-02-t2",
@@ -506,16 +506,16 @@
         "AC-02-c1"
       ],
       "files": [],
-      "note": "Focused repair-schedule tests passed this run.",
+      "note": "Prior completion retained; focused recovery checks passed in this run.",
       "planStep": {
         "id": "recovery",
         "title": "Restore failed delivery without repeating work or losing history"
       },
-      "started_at": "2026-10-28T12:56:09.510Z",
-      "finished_at": "2026-10-28T12:56:09.510Z",
-      "run_id": "orch:569bc41b-09d0-578a-8eea-4e1a0d14d539",
+      "started_at": "2026-10-28T13:05:03.300Z",
+      "finished_at": "2026-10-28T13:05:03.300Z",
+      "run_id": "orch:48767ec6-9f4f-55b5-8949-885df2834d8c",
       "attempt": 1,
-      "checkpoint_note": "Focused repair-schedule tests passed this run."
+      "checkpoint_note": "Prior completion retained; focused recovery checks passed in this run."
     },
     {
       "id": "AC-03-c1",
@@ -525,16 +525,16 @@
       "status": "done",
       "covers": [],
       "files": [],
-      "note": "Previously implemented; effective permissions remain unverified.",
+      "note": "Previously implemented; effective live permissions remain unverified.",
       "planStep": {
         "id": "scope",
         "title": "Limit runtime access and make cleanup independently auditable"
       },
-      "started_at": "2026-10-28T12:56:09.510Z",
-      "finished_at": "2026-10-28T12:56:09.510Z",
-      "run_id": "orch:569bc41b-09d0-578a-8eea-4e1a0d14d539",
+      "started_at": "2026-10-28T13:05:03.300Z",
+      "finished_at": "2026-10-28T13:05:03.300Z",
+      "run_id": "orch:48767ec6-9f4f-55b5-8949-885df2834d8c",
       "attempt": 1,
-      "checkpoint_note": "Previously implemented; effective permissions remain unverified."
+      "checkpoint_note": "Previously implemented; effective live permissions remain unverified."
     },
     {
       "id": "AC-03-c2",
@@ -549,9 +549,9 @@
         "id": "scope",
         "title": "Limit runtime access and make cleanup independently auditable"
       },
-      "started_at": "2026-10-28T12:56:09.510Z",
-      "finished_at": "2026-10-28T12:56:09.510Z",
-      "run_id": "orch:569bc41b-09d0-578a-8eea-4e1a0d14d539",
+      "started_at": "2026-10-28T13:05:03.300Z",
+      "finished_at": "2026-10-28T13:05:03.300Z",
+      "run_id": "orch:48767ec6-9f4f-55b5-8949-885df2834d8c",
       "attempt": 1,
       "checkpoint_note": "Previously implemented; live operations readback remains pending."
     },
@@ -566,16 +566,16 @@
         "AC-03-c2"
       ],
       "files": [],
-      "note": "Focused policy and scope checks passed this run.",
+      "note": "Prior verification retained; focused offline scope checks passed in this run.",
       "planStep": {
         "id": "scope",
         "title": "Limit runtime access and make cleanup independently auditable"
       },
-      "started_at": "2026-10-28T12:56:09.510Z",
-      "finished_at": "2026-10-28T12:56:09.510Z",
-      "run_id": "orch:569bc41b-09d0-578a-8eea-4e1a0d14d539",
+      "started_at": "2026-10-28T13:05:03.300Z",
+      "finished_at": "2026-10-28T13:05:03.300Z",
+      "run_id": "orch:48767ec6-9f4f-55b5-8949-885df2834d8c",
       "attempt": 1,
-      "checkpoint_note": "Focused policy and scope checks passed this run."
+      "checkpoint_note": "Prior verification retained; focused offline scope checks passed in this run."
     },
     {
       "id": "AC-03-t2",
@@ -609,16 +609,16 @@
         "AC-03-c1"
       ],
       "files": [],
-      "note": "Prior completion retained; focused policy checks passed this run.",
+      "note": "Prior completion retained; focused offline policy checks passed in this run.",
       "planStep": {
         "id": "scope",
         "title": "Limit runtime access and make cleanup independently auditable"
       },
-      "started_at": "2026-10-28T12:56:09.510Z",
-      "finished_at": "2026-10-28T12:56:09.510Z",
-      "run_id": "orch:569bc41b-09d0-578a-8eea-4e1a0d14d539",
+      "started_at": "2026-10-28T13:05:03.300Z",
+      "finished_at": "2026-10-28T13:05:03.300Z",
+      "run_id": "orch:48767ec6-9f4f-55b5-8949-885df2834d8c",
       "attempt": 1,
-      "checkpoint_note": "Prior completion retained; focused policy checks passed this run."
+      "checkpoint_note": "Prior completion retained; focused offline policy checks passed in this run."
     },
     {
       "id": "SCN-01-c1",
@@ -633,9 +633,9 @@
         "id": "proof",
         "title": "Prove release, recovery and isolation against authorized live fixtures"
       },
-      "started_at": "2026-10-28T12:56:09.510Z",
-      "finished_at": "2026-10-28T12:56:09.510Z",
-      "run_id": "orch:569bc41b-09d0-578a-8eea-4e1a0d14d539",
+      "started_at": "2026-10-28T13:05:03.300Z",
+      "finished_at": "2026-10-28T13:05:03.300Z",
+      "run_id": "orch:48767ec6-9f4f-55b5-8949-885df2834d8c",
       "attempt": 1,
       "checkpoint_note": "Previously implemented; synthetic checks are not live evidence."
     },
@@ -673,9 +673,9 @@
         "id": "proof",
         "title": "Prove release, recovery and isolation against authorized live fixtures"
       },
-      "started_at": "2026-10-28T12:56:09.510Z",
-      "finished_at": "2026-10-28T12:56:09.510Z",
-      "run_id": "orch:569bc41b-09d0-578a-8eea-4e1a0d14d539",
+      "started_at": "2026-10-28T13:05:03.300Z",
+      "finished_at": "2026-10-28T13:05:03.300Z",
+      "run_id": "orch:48767ec6-9f4f-55b5-8949-885df2834d8c",
       "attempt": 1,
       "checkpoint_note": "Previously implemented; synthetic checks are not live evidence."
     },
@@ -713,9 +713,9 @@
         "id": "proof",
         "title": "Prove release, recovery and isolation against authorized live fixtures"
       },
-      "started_at": "2026-10-28T12:56:09.510Z",
-      "finished_at": "2026-10-28T12:56:09.510Z",
-      "run_id": "orch:569bc41b-09d0-578a-8eea-4e1a0d14d539",
+      "started_at": "2026-10-28T13:05:03.300Z",
+      "finished_at": "2026-10-28T13:05:03.300Z",
+      "run_id": "orch:48767ec6-9f4f-55b5-8949-885df2834d8c",
       "attempt": 1,
       "checkpoint_note": "Previously implemented; no live denied calls occurred."
     },
@@ -750,16 +750,16 @@
         "SCN-01-c1"
       ],
       "files": [],
-      "note": "Focused probe tests passed this run.",
+      "note": "Focused offline probe tests passed in this run.",
       "planStep": {
         "id": "proof",
         "title": "Prove release, recovery and isolation against authorized live fixtures"
       },
-      "started_at": "2026-10-28T12:56:09.510Z",
-      "finished_at": "2026-10-28T12:56:09.510Z",
-      "run_id": "orch:569bc41b-09d0-578a-8eea-4e1a0d14d539",
+      "started_at": "2026-10-28T13:05:03.300Z",
+      "finished_at": "2026-10-28T13:05:03.300Z",
+      "run_id": "orch:48767ec6-9f4f-55b5-8949-885df2834d8c",
       "attempt": 1,
-      "checkpoint_note": "Focused probe tests passed this run."
+      "checkpoint_note": "Focused offline probe tests passed in this run."
     },
     {
       "id": "SCN-02-t2",
@@ -771,16 +771,16 @@
         "SCN-02-c1"
       ],
       "files": [],
-      "note": "Focused probe tests passed this run.",
+      "note": "Focused offline probe tests passed in this run.",
       "planStep": {
         "id": "proof",
         "title": "Prove release, recovery and isolation against authorized live fixtures"
       },
-      "started_at": "2026-10-28T12:56:09.510Z",
-      "finished_at": "2026-10-28T12:56:09.510Z",
-      "run_id": "orch:569bc41b-09d0-578a-8eea-4e1a0d14d539",
+      "started_at": "2026-10-28T13:05:03.300Z",
+      "finished_at": "2026-10-28T13:05:03.300Z",
+      "run_id": "orch:48767ec6-9f4f-55b5-8949-885df2834d8c",
       "attempt": 1,
-      "checkpoint_note": "Focused probe tests passed this run."
+      "checkpoint_note": "Focused offline probe tests passed in this run."
     },
     {
       "id": "SCN-03-t2",
@@ -792,16 +792,16 @@
         "SCN-03-c1"
       ],
       "files": [],
-      "note": "Focused probe tests passed this run.",
+      "note": "Focused offline probe tests passed in this run.",
       "planStep": {
         "id": "proof",
         "title": "Prove release, recovery and isolation against authorized live fixtures"
       },
-      "started_at": "2026-10-28T12:56:09.510Z",
-      "finished_at": "2026-10-28T12:56:09.510Z",
-      "run_id": "orch:569bc41b-09d0-578a-8eea-4e1a0d14d539",
+      "started_at": "2026-10-28T13:05:03.300Z",
+      "finished_at": "2026-10-28T13:05:03.300Z",
+      "run_id": "orch:48767ec6-9f4f-55b5-8949-885df2834d8c",
       "attempt": 1,
-      "checkpoint_note": "Focused probe tests passed this run."
+      "checkpoint_note": "Focused offline probe tests passed in this run."
     }
   ]
 }
