@@ -5191,7 +5191,10 @@
           "$ref": "#/$defs/Configuration"
         },
         "http_status": {
-          "const": 200
+          "enum": [
+            200,
+            201
+          ]
         },
         "etag": {
           "$ref": "#/$defs/ETag"

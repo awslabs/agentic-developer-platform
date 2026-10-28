@@ -987,3 +987,22 @@ async def tools_authorize(
         # Read again as the last awaited work before returning an allow receipt.
         await check_native_designation()
     return decision
+
+
+@router.post("/tools/l5-list")
+async def facade_l5_list(request: Request, db: AsyncSession = Depends(get_db)):
+    from src.l5_integration import list_l5_mcp_tools
+
+    require_facade(request)
+    actor, user, _ = await authenticate_human(request, db)
+    listing = await list_l5_mcp_tools(actor)
+    return {**listing, "root_human_id": user.id}
+
+
+@router.post("/tools/l5-call")
+async def facade_l5_call(body: dict, request: Request, db: AsyncSession = Depends(get_db)):
+    from src.l5_integration import L5ToolCall, call_l5_mcp_tool
+
+    require_facade(request)
+    actor, _, _ = await authenticate_human(request, db)
+    return await call_l5_mcp_tool(L5ToolCall.model_validate(body), actor, db)

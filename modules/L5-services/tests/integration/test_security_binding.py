@@ -1,11 +1,14 @@
 """Exercise binding operations through the HTTP handler and persisted state."""
 
+import json
 from datetime import UTC, datetime
 from datetime import timedelta
+from pathlib import Path
 
 import pytest
 from fastapi import FastAPI, HTTPException
 from httpx import ASGITransport, AsyncClient
+from jsonschema import Draft202012Validator
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
@@ -1000,7 +1003,7 @@ async def test_link_and_replay(tmp_path, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_gateway_binding_dispatch(gateway_configuration_scenario, app, monkeypatch):
+async def test_gateway_binding_dispatch(gateway_configuration_scenario, app, monkeypatch, request):
     from datetime import timedelta
 
     from l5_services.dispatcher import repair_owed_work
@@ -1108,7 +1111,7 @@ async def test_gateway_binding_dispatch(gateway_configuration_scenario, app, mon
                               connection_ref=reference, connection_key="a" * 64,
                               native_resource_ref=body["native_resource_ref"], native_key="b" * 64,
                               provider_identity={"account_id": verified["account_id"], "role_arn": verified["role_arn"],
-                                                 "region": verified["region"], "verified_at": datetime.now(UTC).isoformat()},
+                                                 "region": verified["region"], "verified_at": datetime.now(UTC).isoformat().replace("+00:00", "Z")},
                               readiness=[], gaps=["source_readiness_unverified"])
             session.add(binding)
             await session.commit()
@@ -1133,7 +1136,44 @@ async def test_gateway_binding_dispatch(gateway_configuration_scenario, app, mon
             scenario["switch"](actor)
             app.dependency_overrides[l5_integration.backend] = lambda: gateway
 
+            from src.internal import tools_l5
+
+            monkeypatch.setattr(tools_l5, "files", lambda package: Path(__file__).resolve().parents[4] / "docs/l5-services")
+            tools_l5.l5_tool_catalogue.cache_clear()
+            tools_l5.l5_operations.cache_clear()
+            request.addfinalizer(tools_l5.l5_tool_catalogue.cache_clear)
+            request.addfinalizer(tools_l5.l5_operations.cache_clear)
+            operations = {item["name"]: item["outputSchema"] for item in tools_l5.available_l5_catalogue()["tools"]}
+            scope = {"product_id": product["product_id"], "project_id": product["project_id"],
+                     "service_id": "security"}
+            read = await tools_l5.dispatch_l5("l5___get_binding", {**scope, "binding_id": binding.binding_id}, gateway)
+            assert read["structuredContent"]["etag"] == etag
+            assert json.loads(read["content"][0]["text"]) == read["structuredContent"]
+            Draft202012Validator(operations["l5.get_binding"]).validate(read["structuredContent"])
+            required = await tools_l5.dispatch_l5("l5___start_binding_operation", {
+                **scope, "input": control, "idempotency_key": "binding_missing_etag_00001",
+            }, gateway)
+            assert required["structuredContent"]["http_status"] == 428
+            assert required["structuredContent"]["error"]["code"] == "precondition_required"
+            tool_admitted = await tools_l5.dispatch_l5("l5___start_binding_operation", {
+                **scope, "input": control, "idempotency_key": "gateway_control_check_0001", "if_match": etag,
+            }, gateway)
+            assert json.loads(tool_admitted["content"][0]["text"]) == tool_admitted["structuredContent"]
+            Draft202012Validator(operations["l5.start_binding_operation"]).validate(tool_admitted["structuredContent"])
             admitted = await scenario["client"].post(path + "/binding-operations", json=control, headers=headers)
+            assert admitted.json() == tool_admitted["structuredContent"]["data"]
+            stale = await tools_l5.dispatch_l5("l5___start_binding_operation", {
+                **scope, "input": control, "idempotency_key": "gateway_stale_check_0001", "if_match": etag,
+            }, gateway)
+            direct_stale = await scenario["client"].post(path + "/binding-operations", json=control, headers={
+                "If-Match": etag, "Idempotency-Key": "gateway_direct_stale_00001",
+            })
+            assert direct_stale.status_code == 412
+            assert stale["structuredContent"]["http_status"] == 412
+            assert stale["structuredContent"]["error"]["code"] == direct_stale.json()["detail"]["code"]
+            async with scenario["sessions"]() as independent:
+                stored = await independent.get(Binding, (actor.org_id, binding.binding_id))
+                assert stored.revision == 2 and stored.generation == 2
             assert admitted.status_code == 202, admitted.text
             assert admitted.json()["state"] == "accepted"
             async with scenario["sessions"]() as reader:

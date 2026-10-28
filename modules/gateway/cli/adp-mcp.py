@@ -104,6 +104,8 @@ def gateway_context():
 
 def gateway_request(path, body=None, *, context=None):
     context = context if context is not None else gateway_context()
+    if path.startswith("/v1/l5/mcp/") and (context["proxy"] or context["binding"]["mode"] != "bearer"):
+        raise GatewayHTTPError(404)
     url = context["url"] + (path.removeprefix("/agent") if context["proxy"] else path)
     headers = dict(context["headers"])
     if body is not None:
@@ -361,6 +363,42 @@ def submit_operation(record, *, recover=False):
     return operation_result(receipt, record["request_id"])
 
 
+def l5_run_operation(record):
+    try:
+        context = gateway_context()
+        if record.get("binding") != context["binding"]:
+            return operation_result({"status": "rejected", "message":
+                "Original login, deployment or run binding changed; restore it before recovery."}, record["request_id"])
+        assessment_ref = record.get("assessment_ref")
+        if assessment_ref:
+            tool = "l5___get_run"
+            arguments = {key: record["arguments"][key] for key in ("product_id", "project_id", "service_id")}
+            arguments["assessment_ref"] = assessment_ref
+        else:
+            tool, arguments = record["tool"], record["arguments"]
+        result = gateway_request("/v1/l5/mcp/tools/call", {"tool": tool, "arguments": arguments}, context=context)
+        if not isinstance(result, dict) or not isinstance(result.get("structuredContent"), dict):
+            raise ToolError("L5 tool result unavailable")
+        content = result["structuredContent"]
+        if not result.get("isError"):
+            data = content.get("data")
+            run_id = data.get("run_id") if isinstance(data, dict) else None
+            if not isinstance(run_id, str) or not run_id:
+                raise ToolError("L5 run identity unavailable")
+            if assessment_ref and run_id != assessment_ref:
+                raise ToolError("L5 run identity changed; keep the original operation reference")
+            record["assessment_ref"] = run_id
+            record["status"] = "confirmed"
+        else:
+            record["status"] = "unknown"
+        store_operation(record)
+        return result
+    except (ToolError, KeyError, TypeError) as error:
+        record["status"] = "unknown"
+        store_operation(record)
+        return operation_result({"status": "unknown", "message": str(error)}, record["request_id"])
+
+
 def recent_operations(binding=None):
     records = []
     for filename in sorted(os.listdir(operation_directory())):
@@ -438,6 +476,11 @@ def lifecycle_call(name, arguments):
     if record.get("binding") != binding:
         return operation_result({"status": "rejected", "message":
             "Original login, deployment or run binding is missing or changed; restore it before recovery."}, request_id)
+    if name == "adp___operation_status" and record["tool"] == "l5___submit_run":
+        if record.get("assessment_ref"):
+            return l5_run_operation(record)
+        return operation_result({"status": "unknown", "message":
+            "Run identity not received; use explicit retry with the original request."}, request_id)
     execution_id = record.get("execution_id")
     if name == "adp___operation_status" and record["tool"].startswith("atlassian___") and NativeTransport.configured() is not None:
         return submit_operation(record, recover=True)
@@ -544,7 +587,23 @@ def handle(message):
     if method == "ping":
         return {}
     if method == "tools/list":
-        listing = gateway_request("/agent/tools")
+        try:
+            security_listing = gateway_request("/v1/l5/mcp/tools/list", {})
+        except GatewayHTTPError as error:
+            if error.status != 404:
+                raise
+            security_listing = {"tools": []}
+        if not isinstance(security_listing, dict) or not isinstance(security_listing.get("tools"), list):
+            raise ToolError("L5 tool discovery unavailable")
+        security_tools = [tool for tool in security_listing["tools"]
+                          if isinstance(tool, dict) and isinstance(tool.get("name"), str)
+                          and tool["name"].startswith("l5___")]
+        try:
+            listing = gateway_request("/agent/tools")
+        except GatewayHTTPError as error:
+            if error.status != 403 or not security_tools:
+                raise
+            listing = {"tools": []}
         tools = []
         for tool in listing["tools"]:
             if tool["name"] in native_handoff.PRIVATE_TOOLS:
@@ -558,11 +617,12 @@ def handle(message):
             tools += native_handoff.descriptors(native_handoff.ready()["result"]["tools"])
         except native_handoff.UnavailableError:
             pass
-        definitions = tools + LOCAL_TOOLS
+        definitions = tools + security_tools + LOCAL_TOOLS
         size = len(json.dumps(definitions, ensure_ascii=True, separators=(",", ":")).encode("utf-8"))
-        if size > MAX_EAGER_MCP_SCHEMA_BYTES:
+        capacity = MAX_EAGER_MCP_SCHEMA_BYTES + (384 * 1024 if security_tools else 0)
+        if size > capacity:
             raise ToolError(f"Unsupported eager tool capacity: {len(definitions)} MCP descriptors use {size} UTF-8 bytes "
-                            f"(limit {MAX_EAGER_MCP_SCHEMA_BYTES}); native schema deferral is unverified. "
+                            f"(limit {capacity}); native schema deferral is unverified. "
                             "Reduce approved tools; no tools were silently omitted.")
         return {"tools": definitions}
     if method == "tools/call":
@@ -588,10 +648,25 @@ def handle(message):
                                         arguments["arguments"] != record.get("client_arguments", record["arguments"])):
                 return operation_result({"status": "rejected", "message": "Operation reference conflicts with stored tool or input"},
                                         record["request_id"])
+            if record["tool"] == "l5___submit_run":
+                return l5_run_operation(record)
             return submit_operation(record, recover=True)
         if tool in {"adp___operation_status", "adp___artifact_read", "adp___execution_close"}:
             return lifecycle_call(tool, arguments)
         validate_arguments(tool, arguments)
+        if tool == "l5___submit_run":
+            if not isinstance(arguments.get("idempotency_key"), str) or not re.fullmatch(
+                    r"[A-Za-z0-9_-]{16,128}", arguments["idempotency_key"]):
+                raise ToolError("A valid idempotency_key is required for recoverable run submissions")
+            record = {"request_id": str(uuid4()), "tool": tool, "arguments": arguments,
+                      "binding": gateway_context()["binding"], "status": "unknown"}
+            store_operation(record, create=True)
+            return l5_run_operation(record)
+        if tool.startswith("l5___"):
+            result = gateway_request("/v1/l5/mcp/tools/call", {"tool": tool, "arguments": arguments})
+            if not isinstance(result, dict) or not isinstance(result.get("structuredContent"), dict):
+                raise ToolError("L5 tool result unavailable")
+            return result
         if tool in native_handoff.PRIVATE_TOOLS:
             try:
                 native_handoff.validate_arguments(tool, arguments)

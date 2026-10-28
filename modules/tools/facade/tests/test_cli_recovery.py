@@ -47,11 +47,17 @@ def shim_client(tmp_path, monkeypatch):
 
     def open_request(request, timeout):
         transport.requests.append(request)
-        if request.get_method() == "POST":
+        l5_discovery = request.full_url.endswith("/v1/l5/mcp/tools/list")
+        if l5_discovery:
+            assert request.get_method() == "POST" and json.loads(request.data) == {}
+        elif request.get_method() == "POST":
             transport.saved.append(shim.load_operation(CALL["request_id"]))
         response = client.request(
             request.get_method(), request.full_url, content=request.data, headers=dict(request.header_items()),
         )
+        if l5_discovery:
+            assert response.status_code == 404, response.text
+            raise shim.HTTPError(request.full_url, response.status_code, "Not Found", response.headers, None)
         assert response.status_code == 200, response.text
         if transport.drop:
             transport.drop = False
@@ -164,10 +170,18 @@ def test_known_422_is_rejected_without_retrying(shim_client, monkeypatch):
 
 def test_local_tools_advertise_versioned_operation_reference(shim_client, monkeypatch):
     shim, _, _, _, _ = shim_client
-    monkeypatch.setattr(shim, "gateway_request", lambda path: {"tools": [
-        {"name": "websearch___search", "description": "Search", "inputSchema": {"type": "object",
-          "properties": {"query": {"type": "string"}}, "required": ["query"],
-          "additionalProperties": False, "x-adp-schema-version": "1.0"}}]})
+
+    def gateway_request(path, body=None, *, context=None):
+        if path == "/v1/l5/mcp/tools/list":
+            assert body == {}
+            return {"tools": []}
+        assert path == "/agent/tools" and body is None
+        return {"tools": [
+            {"name": "websearch___search", "description": "Search", "inputSchema": {"type": "object",
+              "properties": {"query": {"type": "string"}}, "required": ["query"],
+              "additionalProperties": False, "x-adp-schema-version": "1.0"}}]}
+
+    monkeypatch.setattr(shim, "gateway_request", gateway_request)
     listing = shim.handle({"method": "tools/list"})["tools"]
     assert listing[0]["inputSchema"]["required"] == ["query"]
     for tool in listing:
@@ -228,7 +242,11 @@ def test_discovery_omits_provider_recovery_but_keeps_public_tools_and_local_help
     for tool in connector_tools:
         assert tool in listing
     assert provider.calls == 0
-    assert len(transport.requests) == 1 and transport.requests[0].get_method() == "GET"
+    assert [(request.get_method(), request.full_url) for request in transport.requests] == [
+        ("POST", "https://gateway.example.invalid/api/v1/l5/mcp/tools/list"),
+        ("GET", "https://gateway.example.invalid/api/agent/tools"),
+    ]
+    assert transport.saved == [] and shim.recent_operations() == []
 
 
 def test_advertised_operation_reference_recovers_without_manual_id_translation(shim_client):

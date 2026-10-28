@@ -421,6 +421,26 @@
               }
             }
           },
+          "201": {
+            "description": "Authorized result",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string",
+                  "pattern": "^\"[!#-~]+\"$",
+                  "maxLength": 128
+                },
+                "description": "Opaque strong token copied verbatim into MCP etag. Required for Configuration, Binding, Triage and TriageList; triage history uses the current triage head, including its empty initial state."
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./schemas.json#/$defs/Configuration"
+                }
+              }
+            }
+          },
           "401": {
             "description": "See architecture error contract",
             "content": {

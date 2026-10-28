@@ -512,6 +512,8 @@ def artifacts():
         status = "202" if effect in {"mutate", "binding"} else "200"
         operation = {"operationId": name, "summary": ui, "parameters": parameters, "x-effect": effect,
                      "responses": {status: {"description": "Durable accepted intent" if status == "202" else "Authorized result", "headers": {"ETag": {"schema": schema["$defs"]["ETag"], "description": "Opaque strong token copied verbatim into MCP etag. Required for Configuration, Binding, Triage and TriageList; triage history uses the current triage head, including its empty initial state."}}, "content": {"application/json": {"schema": {"$ref": f"./schemas.json#/$defs/{response}"}}}}}}
+        if name == "saveConfiguration":
+            operation["responses"]["201"] = operation["responses"]["200"]
         if request:
             operation["requestBody"] = {"required": True, "content": {"application/json": {"schema": {"$ref": f"./schemas.json#/$defs/{request}"}}}}
         if name == "downloadArtifact":
@@ -537,7 +539,7 @@ def artifacts():
             arguments.update({"limit": {"type": "integer", "minimum": 1, "maximum": 100}, "cursor": text(2048)})
             optional.extend(["limit", "cursor"])
         input_schema = with_definitions(obj(arguments, optional), schema["$defs"])
-        output_schema = with_definitions(obj({"data": ref(response), "http_status": {"const": int(status)}, "etag": ref("ETag")}, optional=() if response in {"Configuration", "Binding", "Triage", "TriageList"} else ("etag",)), schema["$defs"])
+        output_schema = with_definitions(obj({"data": ref(response), "http_status": {"enum": [200, 201]} if name == "saveConfiguration" else {"const": int(status)}, "etag": ref("ETag")}, optional=() if response in {"Configuration", "Binding", "Triage", "TriageList"} else ("etag",)), schema["$defs"])
         if effect != "launch":
             tools.append({"name": tool_name, "description": ui, "inputSchema": input_schema, "outputSchema": output_schema, "annotations": {"readOnlyHint": effect == "read", "destructiveHint": name in {"startBindingOperation", "cancelRun"}}, "x-http-operation": name})
         matrix.append([name, method.upper(), suffix or "../services", request or "-", "binary" if name == "downloadArtifact" else response, effect, ui, cli, tool_name])

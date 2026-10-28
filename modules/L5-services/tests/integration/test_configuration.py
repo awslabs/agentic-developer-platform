@@ -1,9 +1,12 @@
 """Mounted Security configuration scenarios with isolated Product and L5 state."""
 
+import json
 from datetime import UTC, datetime
+from pathlib import Path
 
 import httpx
 import pytest
+from jsonschema import Draft202012Validator
 from sqlalchemy import func, select
 
 from l5_services.models.base import Base as L5Base
@@ -534,3 +537,71 @@ async def test_configuration_options(configuration_scenario, monkeypatch):
     assert scenario["provider_attempts"] == []
     async with scenario["sessions"]() as reader:
         assert await reader.scalar(select(func.count()).select_from(ConfigurationVersion)) == 1
+
+
+@pytest.mark.asyncio
+async def test_mcp_configuration_edit_preserves_http_etags(configuration_scenario, monkeypatch, request):
+    from src.internal import tools_l5
+
+    contract = Path(__file__).resolve().parents[4] / "docs/l5-services"
+    monkeypatch.setattr(tools_l5, "files", lambda package: contract)
+    tools_l5.l5_tool_catalogue.cache_clear()
+    tools_l5.l5_operations.cache_clear()
+    request.addfinalizer(tools_l5.l5_tool_catalogue.cache_clear)
+    request.addfinalizer(tools_l5.l5_operations.cache_clear)
+    scenario = configuration_scenario
+    first_actor, second_actor = scenario["actors"]
+    products = [await scenario["prepare"](first_actor, "mcp-first", "confidential", ["threat_model"]),
+                await scenario["prepare"](second_actor, "mcp-second", "internal", ["threat_model"])]
+    client = scenario["client"]
+    operations = {item["name"]: item for item in tools_l5.available_l5_catalogue()["tools"]}
+
+    async def invoke(tool, arguments):
+        response = await client.post("/v1/l5/mcp/tools/call", json={"tool": tool, "arguments": arguments})
+        assert response.status_code == 200, response.text
+        result = response.json()
+        assert json.loads(result["content"][0]["text"]) == result["structuredContent"]
+        return result
+
+    for product in products:
+        scenario["switch"](product["actor"])
+        scope = {"product_id": product["product_id"], "project_id": product["project_id"],
+                 "service_id": "security"}
+        created = await invoke("l5___save_configuration", {
+            **scope, "input": {"capabilities": product["capabilities"]},
+            "idempotency_key": "mcp-create-configuration-0001", "create_only": True,
+        })
+        assert created["structuredContent"]["http_status"] == 201
+        assert created["structuredContent"]["etag"].startswith('"')
+        Draft202012Validator(operations["l5.save_configuration"]["outputSchema"]).validate(created["structuredContent"])
+        read = await invoke("l5___get_configuration", scope)
+        etag = read["structuredContent"]["etag"]
+        direct = await client.get(product["path"])
+        assert etag == direct.headers["etag"] and read["structuredContent"]["data"] == direct.json()
+        edited = await invoke("l5___save_configuration", {
+            **scope, "input": {"exclusions": ["mcp-edited/"]},
+            "idempotency_key": "mcp-edit-configuration-00001", "if_match": etag,
+        })
+        assert edited["structuredContent"]["http_status"] == 200
+        assert edited["structuredContent"]["etag"] != etag
+        assert edited["structuredContent"]["data"]["revision"] == 2
+        Draft202012Validator(operations["l5.save_configuration"]["outputSchema"]).validate(edited["structuredContent"])
+        stale = await invoke("l5___save_configuration", {
+            **scope, "input": {"exclusions": ["stale/"]},
+            "idempotency_key": "mcp-stale-configuration-0001", "if_match": etag,
+        })
+        assert stale["isError"] is True
+        assert stale["structuredContent"]["http_status"] == 412
+        assert stale["structuredContent"]["error"]["code"] == "stale_revision"
+        async with scenario["sessions"]() as independent:
+            configuration = (await independent.scalars(select(Configuration).where(
+                Configuration.tenant_id == product["actor"].org_id,
+                Configuration.product_id == product["product_id"],
+            ))).one()
+            versions = (await independent.scalars(select(ConfigurationVersion).where(
+                ConfigurationVersion.tenant_id == product["actor"].org_id,
+                ConfigurationVersion.configuration_id == configuration.configuration_id,
+            ).order_by(ConfigurationVersion.revision))).all()
+            assert [version.revision for version in versions] == [1, 2]
+            assert edited["structuredContent"]["etag"] == f'"{versions[-1].hash}"'
+    assert scenario["provider_attempts"] == []

@@ -36,6 +36,7 @@ from l5_services.models.setup import SetupWork
 from l5_services.profile_handoff import link_configuration
 from l5_services.queue_transport import sqs_publisher
 from l5_services.run_access import RunStore
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from starlette.concurrency import run_in_threadpool
@@ -45,6 +46,7 @@ from src.auth.dependencies import get_current_user
 from src.auth.native_launch_revocation import require_native_launch_session
 from src.budget.utils import get_period_start_end
 from src.internal.sts_assume_service import assume_role
+from src.internal.tools_l5 import available_l5_catalogue, dispatch_l5, l5_http_request
 from src.product_onboarding.handoffs import link_l5_configuration
 from src.product_onboarding.source_discovery import authorized_connections
 from src.products import routes as product_routes
@@ -1178,6 +1180,64 @@ def incident_work_backend():
 
 router = APIRouter()
 router.include_router(create_router(backend))
+
+
+class L5ToolCall(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    tool: str = Field(pattern=r"^l5___[a-z][a-z0-9_]{0,63}$")
+    arguments: dict
+
+
+@router.post("/v1/l5/mcp/tools/list")
+async def list_l5_mcp_tools(actor: TokenContext = Depends(get_current_user)):
+    catalogue = available_l5_catalogue()
+    return {
+        "tools": [
+            {
+                "name": tool["name"].replace(".", "___", 1),
+                "description": tool["description"],
+                "inputSchema": tool["inputSchema"],
+                "outputSchema": tool["outputSchema"],
+                "annotations": tool["annotations"],
+            }
+            for tool in catalogue["tools"]
+        ]
+    }
+
+
+@router.post("/v1/l5/mcp/tools/call")
+async def call_l5_mcp_tool(
+    body: L5ToolCall,
+    actor: TokenContext = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    arguments = body.arguments
+    if arguments.get("service_id") != "security":
+        raise HTTPException(404, detail={"code": "not_found"})
+    if body.tool not in {tool["name"].replace(".", "___", 1) for tool in available_l5_catalogue()["tools"]}:
+        raise HTTPException(503, "L5 tool operation unavailable")
+    l5_http_request(body.tool, arguments)
+    delegation_id = None
+    if actor.account_type == "service":
+        if not actor.agent_registry_id:
+            raise HTTPException(404, detail={"code": "not_found"})
+        grants = (
+            await db.scalars(
+                select(CredentialServiceDelegation.id).where(
+                    CredentialServiceDelegation.tenant_id == actor.org_id,
+                    CredentialServiceDelegation.service_id == actor.agent_registry_id,
+                    CredentialServiceDelegation.product_id == arguments.get("product_id"),
+                    CredentialServiceDelegation.project_id == arguments.get("project_id"),
+                    CredentialServiceDelegation.revoked_at.is_(None),
+                    CredentialServiceDelegation.expires_at > datetime.now(UTC),
+                )
+            )
+        ).all()
+        if len(grants) != 1:
+            raise HTTPException(404, detail={"code": "not_found"})
+        delegation_id = grants[0]
+    selected_backend = backend("security", db, actor, x_l5_delegation_id=delegation_id)
+    return await dispatch_l5(body.tool, arguments, selected_backend)
 
 
 @router.post("/v1/devops/incident-sources/{source_id}/events", status_code=202, operation_id="receiveDevopsIncident")

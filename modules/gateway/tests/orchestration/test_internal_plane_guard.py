@@ -77,6 +77,8 @@ INTERNAL_ROUTE_MODULES = (
 # confirm the route does not read or write promotion state.
 EXPECTED_INTERNAL_ROUTES = {
     ("/internal/v1/tools/authorize", "POST"),
+    ("/internal/v1/tools/l5-list", "POST"),
+    ("/internal/v1/tools/l5-call", "POST"),
     ("/internal/v1/tools/outcome", "POST"),
     ("/internal/v1/tools/outcome-repair", "POST"),
     # Native tool dispatch and cleanup consume existing owner-approved authority

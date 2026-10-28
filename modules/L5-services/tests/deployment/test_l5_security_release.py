@@ -4,6 +4,7 @@ import hashlib
 import os
 import json
 import subprocess
+import sys
 import zipfile
 from pathlib import Path
 
@@ -47,6 +48,73 @@ def test_packaged_contracts_match_reviewed_sources_and_import_in_isolation(tmp_p
         check=True, cwd=tmp_path, capture_output=True, text=True,
         env={**os.environ, "PYTHONPATH": ""},
     )
+
+
+def test_packaged_security_mcp_excludes_devops_only_operations(tmp_path):
+    wheel = build_wheel(tmp_path)
+    program = """
+import asyncio
+import sys
+from importlib.resources import files
+from types import SimpleNamespace
+from unittest.mock import patch
+
+sys.path.insert(0, sys.argv[1])
+sys.path.insert(1, sys.argv[2])
+
+import httpx
+from fastapi import FastAPI
+with patch("boto3.client", return_value=object()):
+    from src import l5_integration
+from src.internal import tools_l5
+
+assert str(files("l5_services")).startswith(sys.argv[1])
+devops_tools = {"l5___get_devops_prevention", "l5___configure_devops_prevention"}
+packaged_tools = {tool["name"].replace(".", "___", 1) for tool in tools_l5.l5_tool_catalogue()["tools"]}
+assert devops_tools <= packaged_tools
+
+class NoProductData:
+    def __getattr__(self, name):
+        raise AssertionError("Unavailable operations must not access Product data: " + name)
+
+app = FastAPI()
+app.include_router(l5_integration.router)
+app.dependency_overrides[l5_integration.get_current_user] = lambda: SimpleNamespace(
+    account_type="service", org_id="tenant-example", agent_registry_id="registry-example")
+app.dependency_overrides[l5_integration.get_db] = NoProductData
+
+async def verify():
+    with patch.object(l5_integration, "backend", side_effect=AssertionError("Unavailable backend")) as backend:
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            listing = await client.post("/v1/l5/mcp/tools/list")
+            assert listing.status_code == 200, listing.text
+            advertised = {tool["name"] for tool in listing.json()["tools"]}
+            assert not devops_tools & advertised, advertised
+            assert {"l5___get_configuration", "l5___submit_run"} <= advertised
+            for tool in sorted(devops_tools):
+                for service_id in ("security", "devops"):
+                    arguments = {"product_id": "product-example", "project_id": "project-example",
+                                 "service_id": service_id, "binding_id": "binding-example"}
+                    if tool == "l5___configure_devops_prevention":
+                        arguments.update(input={"configuration_revision": 1, "action": "enable"},
+                                         idempotency_key="prevention-example-key", if_match="opaque-etag")
+                    response = await client.post("/v1/l5/mcp/tools/call", json={"tool": tool, "arguments": arguments})
+                    assert response.status_code == (503 if service_id == "security" else 404), response.text
+                    assert response.json()["detail"] == (
+                        "L5 tool operation unavailable" if service_id == "security" else {"code": "not_found"})
+        backend.assert_not_called()
+
+asyncio.run(verify())
+"""
+    result = subprocess.run(
+        [sys.executable, "-I", "-c", program, str(wheel), str(ROOT / "modules/gateway")],
+        cwd=tmp_path, capture_output=True, text=True,
+        env={**os.environ, "BG_TOKEN_SECRET_KEY": "offline-test-secret-not-for-production",
+             "BG_DATABASE_URL": "sqlite+aiosqlite:///:memory:", "AWS_REGION": "us-east-1",
+             "AWS_CONFIG_FILE": "/dev/null", "AWS_SHARED_CREDENTIALS_FILE": "/dev/null",
+             "AWS_EC2_METADATA_DISABLED": "true"},
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
 
 
 def test_gateway_release_readback_rejects_mismatched_artifacts(tmp_path):

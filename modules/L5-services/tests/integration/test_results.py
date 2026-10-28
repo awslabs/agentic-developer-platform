@@ -75,7 +75,8 @@ async def results_scenario(tmp_path):
     app.include_router(create_router(backend))
     try:
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://local.test") as client:
-            yield {"client": client, "sessions": sessions, "source": source, "current": current}
+            yield {"client": client, "sessions": sessions, "source": source, "current": current,
+                   "backend_factory": Backend}
     finally:
         await engine.dispose()
 
@@ -445,3 +446,94 @@ async def test_denied_artifact_and_pagination(results_scenario):
         await independent.commit()
     corrupted = await client.get(access.json()["download_path"])
     assert corrupted.status_code == 503 and "tampered private bytes" not in corrupted.text
+
+
+async def test_tool_revoked_artifact_access(results_scenario, monkeypatch, request):
+    from src.internal import tools_l5
+
+    monkeypatch.setattr(tools_l5, "files", lambda package: Path(__file__).resolve().parents[4] / "docs/l5-services")
+    tools_l5.l5_tool_catalogue.cache_clear()
+    tools_l5.l5_operations.cache_clear()
+    request.addfinalizer(tools_l5.l5_tool_catalogue.cache_clear)
+    request.addfinalizer(tools_l5.l5_operations.cache_clear)
+    scenario = results_scenario
+    source = scenario["source"]
+    finding = {"native_id": "private-findings", "kind": "candidate_threat", "claim": "private evidence",
+               "provider_severity": "high", "source_refs": [source]}
+    await collect_result(scenario, "run-mcp", capability="threat_model", findings=[finding])
+    path = "/v1/products/product-one/projects/project-one/services/security"
+    readback = await scenario["client"].get(path + "/results")
+    assert readback.status_code == 200
+    artifact_id = readback.json()["items"][0]["findings_artifact"]["artifact_id"]
+    arguments = {"product_id": "product-one", "project_id": "project-one", "service_id": "security",
+                 "artifact_id": artifact_id}
+    async with scenario["sessions"]() as session:
+        backend = scenario["backend_factory"](session)
+        metadata = await tools_l5.dispatch_l5("l5___get_artifact_access", arguments, backend)
+        assert metadata["structuredContent"]["data"]["artifact"]["artifact_id"] == artifact_id
+        assert json.loads(metadata["content"][0]["text"]) == metadata["structuredContent"]
+        scenario["current"]["permitted_sources"] = set()
+        for tool in ("l5___get_artifact_access", "l5___download_artifact"):
+            denied = await tools_l5.dispatch_l5(tool, arguments, backend)
+            assert denied["isError"] is True
+            assert denied["structuredContent"]["http_status"] == 404
+            assert denied["structuredContent"]["error"]["code"] == "not_found"
+            schema = json.loads((Path(__file__).resolve().parents[4] /
+                                 "docs/l5-services/contracts/v1/schemas.json").read_text())
+            Draft202012Validator({**schema, "$ref": "#/$defs/McpError"}).validate(denied["structuredContent"])
+            assert json.loads(denied["content"][0]["text"]) == denied["structuredContent"]
+            assert "private evidence" not in str(denied)
+        direct = await scenario["client"].get(path + "/artifacts/" + artifact_id)
+        assert direct.status_code == 404
+    async with scenario["sessions"]() as independent:
+        stored = (await independent.scalars(select(ResultDetail))).one()
+        assert stored.payload["findings_artifact"]["artifact_id"] == artifact_id
+
+
+@pytest.mark.asyncio
+async def test_tool_empty_triage_head_and_edit(results_scenario, monkeypatch, request):
+    from src.internal import tools_l5
+
+    monkeypatch.setattr(tools_l5, "files", lambda package: Path(__file__).resolve().parents[4] / "docs/l5-services")
+    tools_l5.l5_tool_catalogue.cache_clear()
+    tools_l5.l5_operations.cache_clear()
+    request.addfinalizer(tools_l5.l5_tool_catalogue.cache_clear)
+    request.addfinalizer(tools_l5.l5_operations.cache_clear)
+    scenario = results_scenario
+    await collect_result(scenario, "run-triage-mcp", capability="threat_model", findings=[
+        {"native_id": "native-triage", "kind": "candidate_threat", "claim": "candidate",
+         "provider_severity": "low", "source_refs": [scenario["source"]]},
+    ])
+    path = "/v1/products/product-one/projects/project-one/services/security/results"
+    result_id = (await scenario["client"].get(path)).json()["items"][0]["result_id"]
+    finding_id = (await scenario["client"].get(f"{path}/{result_id}/findings")).json()["items"][0]["finding_id"]
+    triage_path = f"{path}/{result_id}/findings/{finding_id}/triage"
+    scope = {"product_id": "product-one", "project_id": "project-one", "service_id": "security",
+             "result_id": result_id, "finding_id": finding_id}
+    operations = {item["name"]: item["outputSchema"] for item in tools_l5.available_l5_catalogue()["tools"]}
+
+    async with scenario["sessions"]() as session:
+        backend = scenario["backend_factory"](session)
+
+        async def invoke(tool, arguments):
+            result = await tools_l5.dispatch_l5(tool, arguments, backend)
+            assert json.loads(result["content"][0]["text"]) == result["structuredContent"]
+            if not result.get("isError"):
+                Draft202012Validator(operations[tool.replace("___", ".", 1)]).validate(result["structuredContent"])
+            return result["structuredContent"]
+
+        head = await invoke("l5___list_triage", scope)
+        assert head["etag"] == '"0"' and head["data"]["items"] == []
+        assert head["etag"] == (await scenario["client"].get(triage_path)).headers["etag"]
+        first = await invoke("l5___set_triage", {**scope, "input": {"decision": "open", "reason": "first review"},
+                                                   "idempotency_key": "mcp_triage_first_00001", "if_match": head["etag"]})
+        assert first["etag"] == '"1"'
+        stale = await invoke("l5___set_triage", {**scope, "input": {"decision": "resolved", "reason": "stale"},
+                                                   "idempotency_key": "mcp_triage_stale_00001", "if_match": head["etag"]})
+        assert stale["http_status"] == 412 and stale["error"]["code"] == "stale_revision"
+        readback = await scenario["client"].get(triage_path)
+        assert readback.headers["etag"] == first["etag"]
+        assert readback.json()["items"] == [first["data"]]
+    async with scenario["sessions"]() as independent:
+        history = (await independent.scalars(select(Triage).where(Triage.tenant_id == "tenant-one"))).all()
+        assert [(entry.finding_id, entry.revision) for entry in history] == [(finding_id, 1)]
