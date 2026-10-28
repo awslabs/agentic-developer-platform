@@ -245,6 +245,7 @@ def test_gateway_smoke_refuses_missing_l5_schemas(gateway_source_archive, tmp_pa
 def test_exact_case_host_filters():
     import fnmatch
     import re
+    import yaml
 
     deploy = (ROOT / ".github/workflows/gateway-deploy.yml").read_text()
     gateway_ci = (ROOT / ".github/workflows/gateway-ci.yml").read_text()
@@ -252,9 +253,11 @@ def test_exact_case_host_filters():
     frontend = (ROOT / ".github/workflows/gateway-frontend-deploy.yml").read_text()
 
     def selected(text, event, filename):
-        section = text.split(f"  {event}:\n", 1)[1]
-        section = re.split(r"(?m)^  (?:push|pull_request|workflow_dispatch|workflow_call):\s*$", section, maxsplit=1)[0]
-        patterns = re.findall(r"^\s+- '([^']+)'$", section, flags=re.MULTILINE)
+        trigger = yaml.load(text, Loader=yaml.BaseLoader)["on"][event] or {}
+        patterns = trigger.get("paths")
+        if patterns is None:
+            return not any(fnmatch.fnmatchcase(filename, pattern)
+                           for pattern in trigger.get("paths-ignore", []))
         matched = False
         for pattern in patterns:
             if fnmatch.fnmatchcase(filename, pattern.removeprefix("!")):
@@ -280,6 +283,9 @@ def test_exact_case_host_filters():
     assert not selected(deploy, "push", worker_only) and not backend.search(worker_only)
     for filename in ("platform/scripts/zip-source.sh", "codebuild/bs-gateway-build.yml",
                      "codebuild/bs-gateway-smoke.yml"):
+        assert selected(l5_ci, "pull_request", filename)
+    for filename in (".github/workflows/l5-services-release.yml",
+                     "modules/gateway/src/orchestration/operations_repair.py"):
         assert selected(l5_ci, "pull_request", filename)
     assert selected(frontend, "push", "modules/gateway/frontend/src/App.tsx")
     assert not selected(frontend, "push", "modules/L5-services/src/l5_services/api/router.py")

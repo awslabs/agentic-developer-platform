@@ -3,29 +3,9 @@ name: L5 Services CI
 on:
   pull_request:
     branches: [main]
-    paths:
-      - 'modules/L5-services/**'
-      - 'docs/l5-services/contracts/v1/**'
-      - 'modules/gateway/src/l5_integration.py'
-      # Client-only stories also need the L5 check consumed by delivery evaluations.
-      - 'modules/gateway/frontend/src/pages/products/services/**'
-      - 'modules/gateway/frontend/src/services/l5Services.ts'
-      - 'modules/gateway/frontend/src/__tests__/pages/products/services/**'
-      - 'modules/gateway/frontend/src/__tests__/services/l5Services.test.ts'
-      - 'modules/gateway/frontend/tests/e2e/l5-*.ts'
-      - 'modules/gateway/cli/adp-service*.py'
-      - 'modules/gateway/tests/cli/test_l5*.py'
-      - 'modules/gateway/tests/cli/test_adp_service*.py'
-      - 'modules/gateway/Dockerfile'
-      - 'modules/gateway/scripts/stage-l5-wheel.sh'
-      - 'platform/scripts/publish-shared-image.sh'
-      - 'platform/scripts/zip-source.sh'
-      - 'codebuild/bs-gateway-build.yml'
-      - 'codebuild/bs-gateway-smoke.yml'
-      - '.github/workflows/l5-services-ci.yml'
-      - '.github/workflows/gateway-deploy.yml'
-      - '.github/workflows/gateway-ci.yml'
-      - '.github/workflows/gateway-frontend-deploy.yml'
+    # Delivery evaluations and repository repairs require this check even when
+    # their implementation changes files outside the optional planning map.
+    # Keep this unprivileged offline check on every PR; it never deploys.
   workflow_dispatch:
 
 permissions:
