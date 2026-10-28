@@ -29,7 +29,8 @@
  * `utils/cost.ts`. There is no formatter in this file: five of them existed before
  * #4207 consolidated the lot, and they disagreed on exactly this case.
  *
- * The status chips are **unfiltered and tenant-wide** by design — they describe
+ * The status chips cover the selected Product or tenant, before search/status
+ * filtering — they describe
  * the population being chosen among, so with a filter on the summary reads
  * "Showing 3 of 5" while the chips still total 5. A chip scoped to the filtered
  * set would read 0 for every unselected status, which is noise.
@@ -331,7 +332,9 @@ function FlowCard({ flow }: { flow: FlowSummary }) {
   return (
     <li className="blueprint-flow-card min-w-0 overflow-hidden rounded-lg border border-gray-200 dark:border-gray-700">
       <Link to={`/flows/${flow.id}`} state={{ flowsReturn: `${location.pathname}${location.search}`, flowsScroll: window.scrollY }}
-        onClick={() => sessionStorage.setItem(`flows-scroll:${location.search}`, String(window.scrollY))}
+        onClick={() => {
+          try { sessionStorage.setItem(`flows-scroll:${location.pathname}${location.search}`, String(window.scrollY)); } catch { /* Navigation still works without storage. */ }
+        }}
         data-testid={`flow-card-${flow.id}`}
         className="block space-y-2 p-4 transition-colors hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-primary-500 dark:hover:bg-gray-800">
         <div className="flex items-start justify-between gap-3">
@@ -402,38 +405,42 @@ function hasActiveFilters(filters: FlowFilters): boolean {
   return Boolean(filters.q) || Boolean(filters.status) || filters.needsMe;
 }
 
-export function FlowsList() {
+export function FlowsList({ productId }: { productId?: string } = {}) {
   const { filters, setFilters } = useFlowFilters();
-  const { data, isPending, isError, error, dataUpdatedAt, isFetching, refetch } = useFlows(filters);
+  const { data, isPending, isError, error, dataUpdatedAt, isFetching, refetch } = useFlows(filters, productId);
   const location = useLocation();
   useEffect(() => {
-    const saved = sessionStorage.getItem(`flows-scroll:${location.search}`);
-    if (data && saved !== null) {
-      window.scrollTo(0, Number(saved));
-      sessionStorage.removeItem(`flows-scroll:${location.search}`);
-    }
-  }, [data, location.search]);
+    try {
+      const key = `flows-scroll:${location.pathname}${location.search}`;
+      const saved = sessionStorage.getItem(key);
+      if (data && saved !== null) {
+        window.scrollTo(0, Number(saved));
+        sessionStorage.removeItem(key);
+      }
+    } catch { /* The list remains usable without storage. */ }
+  }, [data, location.pathname, location.search]);
   const clearFilters = () => setFilters({ q: '', status: undefined, needsMe: false, includeArchived: false, offset: 0 });
 
   const total = data?.total ?? 0;
   const shown = data?.flows.length ?? 0;
   const filtered = hasActiveFilters(filters);
+  const Heading = productId ? 'h2' : 'h1';
 
   return (
     <div className="space-y-4">
       <header className="space-y-3">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
-            <h1 className="text-xl font-semibold text-gray-900 dark:text-gray-100">Delivery Flows</h1>
-            <div className="flex gap-4 text-sm text-primary-700 dark:text-primary-300"><Link className="underline" to="/flows/new">New flow</Link><Link className="underline" to="/flows?needs_me=true&sort=stalled">Attention view</Link></div>
+            <Heading className="text-xl font-semibold text-gray-900 dark:text-gray-100">Delivery Flows</Heading>
+            <div className="flex gap-4 text-sm text-primary-700 dark:text-primary-300"><Link className="underline" to={productId ? `/flows/new?product=${encodeURIComponent(productId)}` : '/flows/new'}>New flow</Link><Link className="underline" to={`${location.pathname}?needs_me=true&sort=stalled`}>Attention view</Link></div>
             <p className="mt-1 text-sm text-gray-600 dark:text-gray-400">
-              Track delivery, review decisions and inspect agent spend.
+              {productId ? 'Track delivery across all projects in this product.' : 'Track delivery, review decisions and inspect agent spend.'}
             </p>
           </div>
           <LastUpdated dataUpdatedAt={dataUpdatedAt} isFetching={isFetching} />
         </div>
 
-        {/* Chips: tenant-wide counts, never scoped to the active filter. Clicking
+        {/* Chips: Product/tenant counts, never scoped to the active filter. Clicking
             one filters; clicking the selected one clears it, so a chip is not a
             trap you can only leave via the sort control. */}
         {data && (
@@ -538,13 +545,13 @@ export function FlowsList() {
             (filtered ? (
               <div data-testid="flows-empty-filtered">
                 <Alert variant="info" title="No flows match these filters">
-                  Nothing in your organisation matches this search. Clear the filters to see every flow.
+                  {productId ? 'No flows in this product match your filters. Clear the filters to see all its flows.' : 'Nothing in your organisation matches this search. Clear the filters to see every flow.'}
                 </Alert>
               </div>
             ) : (
               <div data-testid="flows-empty">
                 <Alert variant="info" title="No delivery flows yet">
-                  Your organisation has no delivery plans. One appears here as soon as a plan is registered.
+                  {productId ? 'No delivery flows are linked to this product yet.' : 'Your organisation has no delivery plans. One appears here as soon as a plan is registered.'}
                 </Alert>
               </div>
             ))}

@@ -129,6 +129,65 @@ async function installFixture(page: Page) {
   return { profiles, receipts, createReceipts, readCount: () => reads, dropNextSaveResponse: () => { dropNextResponse = true; } };
 }
 
+for (const width of [390, 1440]) {
+  test(`product delivery flows at ${width}px retain scope through filters and details`, async ({ page }, testInfo) => {
+    const api = await installFixture(page);
+    const profile = {
+      tenant_id: 'tenant-a', product_id: 'product-1', project_id: 'project-1', revision: 1, configuration: {},
+      product: { name: 'Release Planner', purpose: 'Plan the next release', intended_users: ['Maintainers'], owner_ref: { kind: 'user', id: 'actor-a' } },
+    };
+    api.profiles.set('product-1', profile);
+    const cost = { status: 'known', amount_usd: '0.15', scope: 'agent run costs only; excludes build/infra' };
+    const flow = {
+      id: 'flow-1', slug: 'checkout-release', title: 'Checkout release', product_id: 'product-1', project_id: 'project-2',
+      description: 'Ship the next checkout release', intent_ref: null, design_history: null, status: 'running',
+      awaiting_gate_count: 0, stalled_count: 0, total_nodes: 3, story_count: 3, completed_story_count: 1,
+      display_counts: { queued: 1, in_progress: 1, gate: 0, stalled: 0, complete: 1 },
+      epic_count: 1, wave_count: 0, current_wave_ref: null, waves: [], delivery_cost: cost,
+      created_at: '2026-10-28T00:00:00Z', updated_at: null,
+    };
+    const queries: URLSearchParams[] = [];
+    await page.route('**/api/**', async route => {
+      const url = new URL(route.request().url());
+      const respond = (body: unknown) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
+      if (url.pathname === '/api/features') return respond({ features: { product_profile: true, orchestration_engine: true } });
+      if (url.pathname === '/api/orchestration/flows') {
+        queries.push(url.searchParams);
+        expect(url.searchParams.get('product_id')).toBe('product-1');
+        expect(url.searchParams.has('project_id')).toBe(false);
+        return respond({ product_id: 'product-1', flows: [flow], total: 1, limit: 25, offset: 0,
+          status_counts: { running: 1, queued: 0, complete: 0, attention_needed: 0, awaiting_you: 0, empty: 0, archived: 0 } });
+      }
+      if (url.pathname === '/api/orchestration/flows/flow-1') return respond({
+        flow_id: flow.id, title: flow.title, slug: flow.slug, state: 'running', nodes: [], edges: [], cost,
+        product_id: 'product-1', product_name: 'Release Planner', product_status: 'accessible',
+      });
+      return route.fallback();
+    });
+    await page.setViewportSize({ width, height: 1000 });
+    const path = '/products/product-1/projects/project-1/flows';
+    await page.goto('/products/product-1/projects/project-1');
+    expect(queries).toHaveLength(0);
+    await page.getByRole('button', { name: 'Delivery flows', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Checkout release' })).toBeVisible();
+    await expect(page).toHaveURL(new RegExp(`${path}$`));
+    await page.getByTestId('status-chip-running').click();
+    await expect(page).toHaveURL(new RegExp(`${path}\\?status=running$`));
+    await expect.poll(() => queries.at(-1)?.get('status')).toBe('running');
+    await expect(page.getByRole('link', { name: 'New flow', exact: true })).toHaveAttribute('href', '/flows/new?product=product-1');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await expect(page.getByTestId('needs-me-filter').locator('..')).toHaveCSS('display', 'flex');
+    await page.screenshot({ path: testInfo.outputPath(`product-flows-${width}.png`), fullPage: true });
+    await page.getByTestId('flow-card-flow-1').click();
+    await expect(page.getByRole('heading', { name: 'Checkout release' })).toBeVisible();
+    await page.getByRole('link', { name: '← Delivery flows', exact: true }).click();
+    await expect(page).toHaveURL(new RegExp(`${path}\\?status=running$`));
+    await expect(page.getByRole('button', { name: 'Delivery flows', exact: true })).toHaveAttribute('aria-current', 'page');
+    await page.reload();
+    await expect(page.getByTestId('flow-card-flow-1')).toBeVisible();
+  });
+}
+
 test('ui_minimal_save: create from three fields, independently read and reload', async ({ page }) => {
   const api = await installFixture(page);
   await page.goto('/products');

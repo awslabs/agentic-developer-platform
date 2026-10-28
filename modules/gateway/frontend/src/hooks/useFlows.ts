@@ -11,11 +11,9 @@
  * a different page from the one described. `useSearchParams` makes the URL the
  * single source of truth, so back/forward and reload also behave.
  *
- * **2. `placeholderData: keepPreviousData` is the named v5 import**, exactly as in
- * `useFlowGraph`. The v4 spelling (`keepPreviousData: true` as a boolean option)
- * is a **silent no-op** on the pinned 5.62.0 — it type-errors nowhere and simply
- * stops working, so every poll and every filter change would blank the list back
- * to skeletons. On a 30-second cadence that is a visible flash twice a minute.
+ * **2. Placeholder data is retained only within the same Product scope.** Filter
+ * changes keep the current list while loading, but switching Products must not
+ * temporarily display another Product's flows.
  *
  * The 30s `refetchInterval` is explicit for the reason `useFlowGraph` documents:
  * the app sets a global `staleTime` of five minutes, so a query relying on cache
@@ -26,7 +24,7 @@
 
 import { useCallback, useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { useQuery, keepPreviousData } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { listFlows } from '@/services/orchestration';
 import type { FlowList, FlowListParams, FlowStatus } from '@/types/orchestration';
 import { useFlowPollInterval } from '@/hooks/useFlowPollInterval';
@@ -149,8 +147,8 @@ export function toFlowListParams(filters: FlowFilters): FlowListParams {
   };
 }
 
-export function useFlows(filters: FlowFilters) {
-  const params = toFlowListParams(filters);
+export function useFlows(filters: FlowFilters, productId?: string) {
+  const params = { ...toFlowListParams(filters), ...(productId ? { product_id: productId } : {}) };
   const interval = useFlowPollInterval(FLOWS_REFETCH_INTERVAL_MS);
 
   return useQuery<FlowList>({
@@ -164,8 +162,9 @@ export function useFlows(filters: FlowFilters) {
     // arrival, not on the next tick. `'always'` refetches even while fresh —
     // plain `true` defers to the global `staleTime` and would do nothing.
     refetchOnWindowFocus: 'always',
-    // The named v5 import. See the module docstring: the v4 boolean is a silent
-    // no-op here and would blank the list to skeletons on every poll.
-    placeholderData: keepPreviousData,
+    // Keep pagination/filter changes smooth, but never show another Product's
+    // previous page while the new Product's request is pending or denied.
+    placeholderData: (previous, query) =>
+      (query?.queryKey[2] as FlowListParams | undefined)?.product_id === productId ? previous : undefined,
   });
 }

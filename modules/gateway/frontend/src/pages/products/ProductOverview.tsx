@@ -8,6 +8,7 @@ import ProductSources from './ProductSources';
 import ProductOrganization from './ProductOrganization';
 import ProductPeople from './ProductPeople';
 import ProductBudget from './ProductBudget';
+import ProductDeliveryFlows from './ProductDeliveryFlows';
 import ProductServices from './services/ProductServices';
 import ProductGitlabHome from './ProductGitlabHome';
 import Knowledge from '@/pages/Knowledge';
@@ -33,6 +34,7 @@ export default function ProductOverview() {
   const navigate = useNavigate();
   const location = useLocation();
   const securityRoute = location.pathname.endsWith('/services/security') || location.pathname.endsWith('/services/devops');
+  const flowsRoute = location.pathname.endsWith('/flows');
   const { user } = useAuth();
   const key = productDraftKey(user?.id, user?.orgId, `${productId}:${projectId}`);
   const bindingKey = productDraftKey(user?.id, user?.orgId, `binding:${productId}`);
@@ -51,9 +53,13 @@ export default function ProductOverview() {
   const [organizationOpen, setOrganizationOpen] = useState(false);
   const workspaceKey = `product-workspace:${user?.orgId}:${user?.id}:${productId}`;
   const savedWorkspace = (() => { try { return JSON.parse(sessionStorage.getItem(workspaceKey) || '{}'); } catch { return {}; } })();
-  const [tab, setTab] = useState<'overview' | 'setup' | 'services' | 'knowledge' | 'budget'>(securityRoute ? 'services' : ['overview', 'setup', 'services', 'knowledge', 'budget'].includes(savedWorkspace.tab) ? savedWorkspace.tab : 'overview');
+  const [tab, setTab] = useState<'overview' | 'setup' | 'services' | 'knowledge' | 'budget' | 'flows'>(flowsRoute ? 'flows' : securityRoute ? 'services' : ['overview', 'setup', 'services', 'knowledge', 'budget'].includes(savedWorkspace.tab) ? savedWorkspace.tab : 'overview');
   const [section, setSection] = useState<'information' | 'basic' | 'advanced' | 'financials'>(['information', 'basic', 'advanced', 'financials'].includes(savedWorkspace.section) ? savedWorkspace.section : 'information');
   useEffect(() => { if (securityRoute) setTab('services'); }, [securityRoute]);
+  useEffect(() => {
+    if (flowsRoute) setTab('flows');
+    else setTab(current => current === 'flows' ? 'overview' : current);
+  }, [flowsRoute]);
   useEffect(() => {
     try { sessionStorage.setItem(workspaceKey, JSON.stringify({ tab, section })); } catch { /* Navigation still works without storage. */ }
   }, [workspaceKey, tab, section]);
@@ -379,7 +385,7 @@ export default function ProductOverview() {
         </div></div>
       {scopes.length > 1 && <label className="block">Delivery scope
         <select className="mt-1 block w-full rounded border p-2" value={projectId} disabled={projectSaving || saving || !!pending} onChange={(event) => {
-          if (productId && scopes.includes(event.target.value)) navigate(productPath(productId, event.target.value));
+          if (productId && scopes.includes(event.target.value)) navigate(`${productPath(productId, event.target.value)}${tab === 'flows' ? `/flows${location.search}` : ''}`);
         }}>
           {scopes.map((scope, index) => <option key={scope} value={scope}>{scope === projectId ? server.project?.name ?? 'Current scope' : scopeNames[scope] ?? `Delivery scope ${index + 1}`}{scope === baseProjectId ? ' (Base)' : ''}</option>)}
         </select>
@@ -387,18 +393,20 @@ export default function ProductOverview() {
 
       </header>
       <nav aria-label="Product workspace" className="product-tabs">
-        {([['overview', 'Overview'], ['setup', 'Profile setup'], ['services', 'Context & services'], ['knowledge', 'Knowledge'], ['budget', 'Budget & spend']] as const).map(([value, label]) =>
+        {([['overview', 'Overview'], ['setup', 'Profile setup'], ['services', 'Context & services'], ['flows', 'Delivery flows'], ['knowledge', 'Knowledge'], ['budget', 'Budget & spend']] as const).map(([value, label]) =>
           <button type="button" key={value} aria-current={tab === value ? 'page' : undefined} onClick={() => {
             setTab(value);
             if (productId && projectId) {
               if (value === 'services') navigate(`${productPath(productId, projectId)}/services/security`);
-              else if (securityRoute) navigate(productPath(productId, projectId));
+              else if (value === 'flows') navigate(`${productPath(productId, projectId)}/flows`);
+              else if (securityRoute || flowsRoute) navigate(productPath(productId, projectId));
             }
           }}>{label}</button>)}
       </nav>
       {tab === 'knowledge' && productId && <Knowledge productId={productId} />}
       {tab === 'budget' && productId && projectId && <ProductBudget key={key} productId={productId} projectId={projectId} />}
-      <div hidden={tab === 'knowledge' || tab === 'budget'} className={tab === 'knowledge' || tab === 'budget' ? undefined : 'product-content-grid'}>
+      {tab === 'flows' && productId && <ProductDeliveryFlows key={productId} productId={productId} />}
+      <div hidden={tab === 'knowledge' || tab === 'budget' || tab === 'flows'} className={tab === 'knowledge' || tab === 'budget' || tab === 'flows' ? undefined : 'product-content-grid'}>
         <div className="min-w-0 space-y-5">
           <div hidden={tab !== 'overview'} className="space-y-5">
             <section className="blueprint-card product-card product-hero"><p className="product-eyebrow">One home for your product</p>
