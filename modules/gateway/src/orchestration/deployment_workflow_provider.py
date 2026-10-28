@@ -233,8 +233,17 @@ class WorkflowProvider:
             dispatch_revision = branch.get("commit", {}).get("sha")
             if not isinstance(dispatch_revision, str) or len(dispatch_revision) != 40:
                 raise CycleBlockedError("deployment_dispatch_revision_missing")
+        # A generic contract approves the workflow independently of the artifact
+        # source. The approved workflow owns artifact compatibility checks; a
+        # deployment-only repair must not require rebuilding a verified artifact.
+        # The workflow actually dispatched must still match the approved bytes.
+        revisions = [workflow.definition_revision]
+        if not generic_delivery:
+            revisions.append(source_revision)
+        if for_dispatch:
+            revisions.append(dispatch_revision)
         blobs = []
-        for revision in (workflow.definition_revision, source_revision, dispatch_revision):
+        for revision in revisions:
             response = await self.request(
                 binding, "GET", f"/repos/{binding.repo}/contents/{workflow.path}", max_bytes=MAX_WORKFLOW_RESPONSE_BYTES, params={"ref": revision}
             )

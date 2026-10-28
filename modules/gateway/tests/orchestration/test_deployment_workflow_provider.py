@@ -80,9 +80,10 @@ async def provider(monkeypatch):
         if path == "/repos/org/repo":
             return httpx.Response(200, json={"id": 17, "default_branch": "main"})
         if path == "/repos/org/repo/branches/main":
-            return httpx.Response(200, json={"commit": {"sha": SOURCE}})
+            return httpx.Response(200, json={"commit": {"sha": getattr(ctx, "dispatch_revision", SOURCE)}})
         if "/contents/" in path:
             content = YAML + (b"# modified" if ctx.changed and request.url.params["ref"] == SOURCE else b"")
+            content = getattr(ctx, "workflow_contents", {}).get(request.url.params["ref"], content)
             return httpx.Response(
                 200,
                 json=dict(
@@ -417,6 +418,33 @@ async def test_product_owned_workflow_name_does_not_select_a_platform_caller(pro
     definition = await provider.provider.definition(provider.binding, workflow, SOURCE, for_dispatch=False, generic_delivery=True)
     assert definition.caller_path is None
     assert not any(path.endswith("/gateway-deploy.yml") for _, path in provider.calls)
+
+
+@pytest.mark.parametrize("for_dispatch", [True, False])
+async def test_generic_delivery_can_repair_workflow_without_rebuilding_artifact(provider, for_dispatch):
+    provider.dispatch_revision = "c" * 40
+    provider.workflow_contents = {SOURCE: YAML + b"# older workflow at the verified artifact source\n"}
+    definition = await provider.provider.definition(
+        provider.binding, provider.workflow, SOURCE, for_dispatch=for_dispatch, generic_delivery=True
+    )
+    assert definition.approved_revision == APPROVED
+    assert definition.source_revision == SOURCE
+    assert definition.blob_sha == provider.definition.blob_sha
+
+
+async def test_generic_delivery_still_refuses_unapproved_dispatch_workflow(provider):
+    provider.dispatch_revision = "c" * 40
+    provider.workflow_contents = {provider.dispatch_revision: YAML + b"# unapproved change\n"}
+    with pytest.raises(CycleBlockedError, match="deployment_workflow_revision_mismatch"):
+        await provider.provider.definition(provider.binding, provider.workflow, SOURCE, generic_delivery=True)
+    assert not any(method == "POST" for method, _ in provider.calls)
+
+
+async def test_legacy_delivery_still_requires_source_workflow_match(provider):
+    provider.dispatch_revision = "c" * 40
+    provider.workflow_contents = {SOURCE: YAML + b"# older workflow at the artifact source\n"}
+    with pytest.raises(CycleBlockedError, match="deployment_workflow_revision_mismatch"):
+        await provider.provider.definition(provider.binding, provider.workflow, SOURCE)
 
 
 @pytest.mark.parametrize("generic_delivery,expected", [(True, "false"), (False, "False")])
