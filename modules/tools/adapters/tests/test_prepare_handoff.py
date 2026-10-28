@@ -13,6 +13,8 @@ from botocore.exceptions import ClientError
 from test_handoff_release import Transitions, configuration
 
 ROOT = Path(__file__).parents[1]
+ADAPTER_EDGE = "A" * 64
+KNOWLEDGE_EDGE = "K" * 64
 
 
 def missing(code):
@@ -42,7 +44,7 @@ def runtime_configuration(release):
             "core_authorize_url": "https://core.internal.example/internal/v1/tool-adapters/authorize",
             "core_role_arn": "arn:aws:iam::123456789012:role/adp-dev-core",
             "assertion_key_arn": "arn:aws:kms:us-east-1:123456789012:key/11111111-1111-1111-1111-111111111111",
-            "edge_provenance_sha256": "f" * 64,
+            "edge_provenance_sha256": hashlib.sha256(ADAPTER_EDGE.encode()).hexdigest(),
             "identity_workload": "adp-dev-atlassian-mcp-oauth-user",
             "identity_provider": "adp-dev-atlassian-mcp-user",
             "legacy_identity_workload": "adp-dev-oauth-user",
@@ -105,7 +107,10 @@ class Cloud:
                 "connectionId": "link123",
                 "integrationTarget": self.balancers[0]["LoadBalancerArn"],
                 "uri": "http://internal-legacy.elb.amazonaws.com/internal/v1/tools/knowledge/mcp",
-                "requestParameters": {"integration.request.header.X-Caller-Identity": "context.identity.userArn"},
+                "requestParameters": {
+                    "integration.request.header.X-Caller-Identity": "context.identity.userArn",
+                    "integration.request.header.X-Adp-Edge-Provenance": "'" + KNOWLEDGE_EDGE + "'",
+                },
             },
         }
         self.document = {
@@ -222,8 +227,19 @@ class Cloud:
                             "hostname": self.balancers[1]["DNSName"],
                             "paths": [f"/internal/v1/tools/{name}/mcp" for name in self.module.CONNECTORS],
                         }
+                    },
+                    "observation_runtime": {
+                        "value": {"edge_provenance_sha256": hashlib.sha256(ADAPTER_EDGE.encode()).hexdigest()}
+                    },
+                },
+                "resources": [
+                    {
+                        "mode": "managed",
+                        "type": "random_password",
+                        "name": "observation_edge",
+                        "instances": [{"index_key": "runtime", "attributes": {"result": ADAPTER_EDGE}}],
                     }
-                }
+                ],
             }
             return {"Body": io.BytesIO(json.dumps(value).encode()), "ServerSideEncryption": "AES256"}
         value = self.objects[Key]
@@ -433,6 +449,79 @@ def test_prepares_private_targets_and_stages_without_switching_to_adapter(cloud)
     before_calls = list(cloud.calls)
     assert cloud.preparer().prepare() == result
     assert cloud.calls[len(before_calls) :] == ["journal"]
+
+
+def test_prepared_connector_headers_pass_the_actual_adapter_authorization(cloud):
+    from fastapi import HTTPException
+    from starlette.requests import Request
+
+    from tool_adapters.atlassian_route import require_gateway
+    from tool_adapters.config import AdapterConfiguration
+
+    result = cloud.preparer().prepare()
+    candidate = cloud.deployments[result["plan"]["after"]["deployment_id"]]["document"]
+    configured = AdapterConfiguration.model_validate(cloud.runtime_settings)
+
+    def request(proof):
+        return Request(
+            {
+                "type": "http",
+                "headers": [
+                    (b"x-adp-edge-provenance", proof.encode()),
+                    (b"x-caller-identity", b"arn:aws:sts::123456789012:assumed-role/adp-dev-gateway/agentcore"),
+                ],
+            }
+        )
+
+    # The old knowledge header is a valid, distinct edge secret, but the
+    # destination adapter must reject it. The prepared four routes must work.
+    with pytest.raises(HTTPException) as error:
+        require_gateway(request(KNOWLEDGE_EDGE), configured)
+    assert error.value.status_code == 403
+    for name in cloud.module.CONNECTORS:
+        integration = candidate["paths"][f"/internal/v1/tools/{name}/mcp"]["post"]["x-amazon-apigateway-integration"]
+        headers = integration["requestParameters"]
+        assert headers["integration.request.header.X-Caller-Identity"] == "context.identity.userArn"
+        require_gateway(request(headers["integration.request.header.X-Adp-Edge-Provenance"].strip("'")), configured)
+    assert (
+        candidate["paths"]["/internal/v1/tools/knowledge/mcp"]
+        == cloud.document["paths"]["/internal/v1/tools/knowledge/mcp"]
+    )
+
+
+def test_preparation_refuses_edge_secret_that_differs_from_the_running_adapter(cloud):
+    cloud.runtime_settings["observation"]["edge_provenance_sha256"] = hashlib.sha256(
+        KNOWLEDGE_EDGE.encode()
+    ).hexdigest()
+    with pytest.raises(ValueError, match="adapter_handoff_refused"):
+        cloud.preparer().prepare()
+    assert not set(cloud.calls) - {"journal"}
+    assert set(cloud.targets) == {"knowledge"}
+
+
+@pytest.mark.parametrize("fault", ["missing", "ambiguous", "changed", "unsafe"])
+def test_preparation_refuses_unverified_foundation_edge_secret(cloud, monkeypatch, fault):
+    original = cloud.get_object
+
+    def read(Key, **kwargs):
+        result = original(Key, **kwargs)
+        if Key == cloud.config["foundation_state"]["key"]:
+            state = json.loads(result["Body"].read())
+            if fault == "missing":
+                state["resources"] = []
+            elif fault == "ambiguous":
+                state["resources"] *= 2
+            else:
+                state["resources"][0]["instances"][0]["attributes"]["result"] = (
+                    KNOWLEDGE_EDGE if fault == "changed" else "'" * 64
+                )
+            result["Body"] = io.BytesIO(json.dumps(state).encode())
+        return result
+
+    monkeypatch.setattr(cloud, "get_object", read)
+    with pytest.raises(ValueError, match="adapter_handoff_refused"):
+        cloud.preparer().prepare()
+    assert cloud.calls == []
 
 
 def test_prepares_against_configured_foundation_image_before_the_fenced_group_change(cloud):

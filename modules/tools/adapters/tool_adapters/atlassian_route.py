@@ -3,6 +3,7 @@
 import asyncio
 import hashlib
 import json
+import re
 import secrets
 import time
 
@@ -228,12 +229,22 @@ async def atlassian_mcp(request: Request, configuration):
             raise ValueError("invalid packet")
         method = packet.get("method")
         params = packet.get("params", {})
-        if method == "initialize" and params.get("protocolVersion") == "2025-03-26":
+        if (
+            method == "initialize"
+            and type(params) is dict
+            and type(params.get("protocolVersion")) is str
+            and re.fullmatch(r"\d{4}-\d{2}-\d{2}", params["protocolVersion"])
+        ):
+            # MCP clients propose a version; servers select a supported version.
+            # AgentCore's target handshake can differ from the user CLI's version.
+            proposed = params["protocolVersion"]
             result = {
-                "protocolVersion": "2025-03-26",
+                "protocolVersion": proposed if proposed in {"2024-11-05", "2025-03-26", "2025-06-18"} else "2025-06-18",
                 "capabilities": {"tools": {}},
                 "serverInfo": {"name": "adp-private-atlassian", "version": "1.0"},
             }
+        elif method == "ping" and params == {}:
+            result = {}
         elif method == "tools/list" and params == {}:
             await publish_reads(configuration)
             schemas = dict(configuration.observation.read_schemas)

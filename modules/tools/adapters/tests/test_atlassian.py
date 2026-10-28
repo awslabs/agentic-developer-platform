@@ -438,7 +438,10 @@ def test_approved_jira_writes_private_route_bind_dispatch_and_receipt(release, m
 
 
 @pytest.mark.parametrize("assumed_role", [False, True])
-def test_authenticated_private_route_uses_pinned_catalogue_and_core_receipt(release, monkeypatch, assumed_role):
+@pytest.mark.parametrize("protocol_version", ["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"])
+def test_authenticated_private_route_uses_pinned_catalogue_and_core_receipt(
+    release, monkeypatch, assumed_role, protocol_version
+):
     import base64
     import json
     from unittest.mock import AsyncMock
@@ -560,6 +563,40 @@ def test_authenticated_private_route_uses_pinned_catalogue_and_core_receipt(rele
 
     monkeypatch.setattr(atlassian_route, "read_tool", read)
     with TestClient(create_app(config, source_revision="a" * 40)) as client:
+        path = "/internal/v1/tools/atlassian/mcp"
+        initialize = {
+            "jsonrpc": "2.0",
+            "id": "gateway-initialize",
+            "method": "initialize",
+            "params": {
+                "protocolVersion": protocol_version,
+                "capabilities": {},
+                "clientInfo": {"name": "gateway", "version": "1"},
+            },
+        }
+        assert client.post(path, json=initialize).status_code == 403
+        initialized = client.post(path, headers=headers, json=initialize)
+        assert initialized.status_code == 200
+        assert initialized.json() == {
+            "jsonrpc": "2.0",
+            "id": "gateway-initialize",
+            "result": {
+                "protocolVersion": "2025-06-18" if protocol_version == "2025-11-25" else protocol_version,
+                "capabilities": {"tools": {}},
+                "serverInfo": {"name": "adp-private-atlassian", "version": "1.0"},
+            },
+        }
+        notification = client.post(
+            path, headers=headers, json={"jsonrpc": "2.0", "method": "notifications/initialized", "params": {}}
+        )
+        assert notification.status_code == 202 and not notification.content
+        ping = client.post(path, headers=headers, json={"jsonrpc": "2.0", "id": 2, "method": "ping"})
+        assert ping.status_code == 200 and ping.json() == {"jsonrpc": "2.0", "id": 2, "result": {}}
+        for invalid_params in (None, [], {}, {"protocolVersion": 20250618}, {"protocolVersion": "invalid"}):
+            assert client.post(path, headers=headers, json={**initialize, "params": invalid_params}).status_code == 400
+        publication.assert_not_awaited()
+        authorization.assert_not_awaited()
+        identity.assert_not_awaited()
         assert (
             client.post(
                 "/internal/v1/tools/atlassian/mcp",

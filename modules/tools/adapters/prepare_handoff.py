@@ -50,6 +50,23 @@ def private_write(path, value):
         stream.write(encoded(value))
 
 
+def adapter_edge_provenance(state):
+    """Read the adapter's existing edge secret from its protected foundation state."""
+    expected = state["outputs"]["observation_runtime"]["value"]["edge_provenance_sha256"]
+    values = [
+        instance.get("attributes", {}).get("result")
+        for resource in state.get("resources", [])
+        if resource.get("mode") == "managed"
+        and resource.get("type") == "random_password"
+        and resource.get("name") == "observation_edge"
+        for instance in resource.get("instances", [])
+        if instance.get("index_key") == "runtime"
+    ]
+    require(len(values) == 1 and isinstance(values[0], str) and re.fullmatch(r"[A-Za-z0-9]{64}", values[0]))
+    require(hashlib.sha256(values[0].encode()).hexdigest() == expected)
+    return values[0]
+
+
 def restored_release(snapshot):
     """Read the consistent, disabled release retained by a completed rollback."""
     from adp_tools.adapter_contracts import AdapterRelease
@@ -216,7 +233,9 @@ class Preparer:
         require(self.encryption in {"aws:kms", "AES256"})
         self.kms_key = state.get("SSEKMSKeyId")
         require(self.encryption != "aws:kms" or self.kms_key)
-        retained = read_stream(state["Body"])["outputs"]["private_edge"]["value"]
+        foundation = read_stream(state["Body"])
+        edge_provenance = adapter_edge_provenance(foundation)
+        retained = foundation["outputs"]["private_edge"]["value"]
         require(
             retained["namespace"] == self.config["adapter_namespace"] and retained["ingress"] == "tool-adapters-private"
         )
@@ -258,6 +277,7 @@ class Preparer:
             "original_stage": {"deploymentId": selected["deploymentId"]},
             "original_document": document,
             "method": method,
+            "adapter_edge_provenance": edge_provenance,
             "adapter": adapter,
             "legacy": legacy,
             "link": {key: link[key] for key in ("VpcLinkId", "SecurityGroupIds", "SubnetIds")},
@@ -458,7 +478,7 @@ class Preparer:
             require(
                 all(
                     inputs[key] == self.journal["inputs"][key]
-                    for key in ("adapter", "legacy", "link", "private", "unrelated_targets")
+                    for key in ("adapter", "legacy", "link", "private", "unrelated_targets", "adapter_edge_provenance")
                 )
             )
             inputs = self.journal["inputs"]
@@ -492,7 +512,11 @@ class Preparer:
             and endpoints[0].get("hostname") == selectors["adapter_host"]
             and not endpoints[0].get("ip")
         )
-        self.verify_runtime(backend)
+        configured = self.verify_runtime(backend)
+        require(
+            hashlib.sha256(inputs["adapter_edge_provenance"].encode()).hexdigest()
+            == configured.observation.edge_provenance_sha256
+        )
         # Retain the first snapshot across retries and interrupted preparation.
         # It is stored with the protected plan before any route/network change.
         if "runtime_before" not in self.journal:
@@ -535,6 +559,12 @@ class Preparer:
             method["x-amazon-apigateway-integration"].update(
                 uri=f"http://{selectors['adapter_host']}{path}", integrationTarget=inputs["adapter"]["LoadBalancerArn"]
             )
+            # Knowledge and the standalone adapter have distinct private-edge
+            # secrets. Retain the IAM caller mapping, but bind these four routes
+            # to the secret actually configured in the destination adapter.
+            method["x-amazon-apigateway-integration"].setdefault("requestParameters", {})[
+                "integration.request.header.X-Adp-Edge-Provenance"
+            ] = "'" + inputs["adapter_edge_provenance"] + "'"
             candidate["paths"][path] = {"post": method}
         after_id = self.ensure_stage(selectors["candidate_stage"], candidate)
         routes = {
@@ -641,6 +671,7 @@ class Preparer:
                 for volume in spec["template"]["spec"]["volumes"]
             )
         )
+        return configured
 
 
 def main():
