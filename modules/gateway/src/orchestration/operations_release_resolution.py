@@ -107,7 +107,7 @@ async def _retry_repair_definition(session, node, contract, provider, binding, w
         admission.refusal is not None
         or admission.plan_version != contract.plan_version
         or policy is None
-        or not policy.repair_paths
+        or not (policy.repair_paths or getattr(policy, "repair_scope", None) == "repository")
         or not {Action.OPERATE, Action.REPAIR, Action.MERGE} <= set(policy.allowed_actions)
     ):
         raise CycleBlockedError("deployment_workflow_revision_mismatch")

@@ -141,7 +141,13 @@ async def _dispatched_release(session, monkeypatch, *, retry=False, repair_autho
             allowed_actions=["operate", "repair", "merge"] if repair_authority else ["operate", "repair"] if retry else ["operate"],
             human_gates=[],
             environment_connection_ids=["conn-1"],
-            **({"schema_version": 3, "repair_paths": ["docs/release.md"]} if repair_authority else {}),
+            **(
+                {"schema_version": 3, "repair_scope": "repository"}
+                if repair_authority == "repository"
+                else {"schema_version": 3, "repair_paths": ["docs/release.md"]}
+                if repair_authority
+                else {}
+            ),
         ),
     )
     plan = await session.scalar(select(OrchestrationAcceptedPlan).where(OrchestrationAcceptedPlan.flow_id == flow.id))
@@ -859,6 +865,7 @@ async def test_refused_ancestry_drains_sibling_reads():
         "changed_plan_hash",
         "preserved_plan",
         "workflow_drift_repair",
+        "workflow_drift_repository_repair",
         "workflow_drift_no_repair",
         "workflow_drift_foreign_repo",
         "workflow_drift_branch",
@@ -878,7 +885,9 @@ async def test_settled_release_retries_with_identical_pins(  # noqa: F811
         session,
         monkeypatch,
         retry=True,
-        repair_authority=bool(invalid and invalid.startswith("workflow_drift_") and invalid != "workflow_drift_no_repair"),
+        repair_authority="repository"
+        if invalid == "workflow_drift_repository_repair"
+        else bool(invalid and invalid.startswith("workflow_drift_") and invalid != "workflow_drift_no_repair"),
     )
     node = fixture.node
     node.state = initial_state
@@ -1091,7 +1100,7 @@ async def test_settled_release_retries_with_identical_pins(  # noqa: F811
             fixture.provider.contains.side_effect = contains
     await session.commit()
     retried = await run_dispatch_pass(session, _config())
-    if invalid and invalid not in {"preserved_plan", "workflow_drift_repair"}:
+    if invalid and invalid not in {"preserved_plan", "workflow_drift_repair", "workflow_drift_repository_repair"}:
         assert retried.dispatched == 0 and retried.pending == [], retried.per_org
         assert node.state == ("halted" if invalid == "later_halt" else "ready") and node.attempts == 1
         assert len((await session.scalars(select(OrchestrationExecution).where(OrchestrationExecution.node_id == node.id))).all()) == 1
@@ -1110,7 +1119,7 @@ async def test_settled_release_retries_with_identical_pins(  # noqa: F811
     assert second["orchestration"]["operations_recovery"]["previous_run_id"] == run_id
     assert released.detail == first["orchestration"]["release_binding"]
     assert previous.status == "concluded" and previous.cycle == 1
-    if invalid == "workflow_drift_repair":
+    if invalid in {"workflow_drift_repair", "workflow_drift_repository_repair"}:
         # Admission retained old pins; current-main workflow is still not
         # dispatchable under them until the native repair merge advances source.
         binding = SimpleNamespace(repo=REPO, provider_repository_id=12345)

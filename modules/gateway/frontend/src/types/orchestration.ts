@@ -449,6 +449,8 @@ export interface PolicySummary {
    * release, whose payload omits the key, type-checks unchanged.
    */
   coordination?: CoordinationSummary | null;
+  repair_scope?: 'repository' | 'paths' | null;
+  repair_path_count?: number;
   expires_at: string;
   limits: PolicyLimits;
 }

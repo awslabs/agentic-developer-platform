@@ -361,6 +361,8 @@ async def _perform(body: OperationRequest, authorized, authorize, *, now: dateti
                 await session.commit()
             tasks = await read_operations_tasks(session, assignment)
             tasks["repair_paths"] = sorted(authorized.policy.repair_paths)
+            if getattr(authorized.policy, "repair_scope", None) is not None:
+                tasks["repair_scope"] = authorized.policy.repair_scope
             return {"operations_tasks": tasks}
     if body.operation is GitHubOperation.VALIDATE_REPAIR_EDIT:
         from hashlib import sha256

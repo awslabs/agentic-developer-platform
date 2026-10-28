@@ -118,14 +118,15 @@ node and at most three concurrent actions. The one operations node serializes
 the planned L5 release. These are proposed bounds until initial acceptance; no
 credential, spending authority or deployment is activated by registration.
 
-There is one existing engine limitation to resolve in SA15/SA16's recovery
-qualification: the special operations source-repair path currently requires a
-fixed `repair_paths` policy. This proposal deliberately omits that restriction.
-Normal development/review repair remains available. Fully autonomous source
-repair during the live operation must be qualified under the accepted repository
-and action scope, without turning the human file map into a restriction. Until
-that is supported, such a failure is an explicit recovery blocker; a retry must
-not claim to have repaired it or quietly add a human checkpoint.
+The operations source-repair path supports an explicit schema-v3
+`repair_scope: repository` policy with the existing `operate`, `repair` and
+`merge` actions and required CI checks. The owner can accept that scope through
+the existing plan amendment API; this does not derive authority from the human
+file map or introduce another checkpoint. Previously accepted policies are not
+silently expanded. Until the flow has accepted this scope, omitted
+`repair_paths` still grants no operations file edits. Recovery qualification
+must prove that repository, workflow, credential, CI and merge boundaries remain
+enforced and that native repair receipts advance the pinned release revisions.
 
 ## Registration and verification
 

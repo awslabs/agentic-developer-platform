@@ -154,6 +154,7 @@ async def repair_revisions(session, *, node_id, org_id, plan_version, cycle, pin
             or not policy_matches
             or detail.get("workflows") != _workflows(contract)
             or detail.get("repair_paths") != sorted(receipt_policy.repair_paths)
+            or detail.get("repair_scope") != getattr(receipt_policy, "repair_scope", None)
             or detail.get("before_source_revision") != result["source_revision"]
             or detail.get("before_definition_revision") != result["definition_revision"]
             or type(detail.get("claim_generation")) is not int
@@ -208,7 +209,7 @@ async def record_repair_merge(session, assignment, *, pull_number, head, merged,
         or pins is None
         or pins["default_branch"] != assignment.default_branch
         or not policy.policy_hash
-        or not policy.repair_paths
+        or not (policy.repair_paths or getattr(policy, "repair_scope", None) == "repository")
         or _workflows(contract) != sorted(authorized.workflow_allowlist)
     ):
         raise OperationRefusedError("repair scope changed")
@@ -252,6 +253,7 @@ async def record_repair_merge(session, assignment, *, pull_number, head, merged,
                 "default_branch": assignment.default_branch,
                 "policy_hash": policy.policy_hash,
                 "repair_paths": sorted(policy.repair_paths),
+                **({"repair_scope": policy.repair_scope} if getattr(policy, "repair_scope", None) is not None else {}),
                 "workflows": _workflows(contract),
                 "before_source_revision": before["source_revision"],
                 "before_definition_revision": before["definition_revision"],

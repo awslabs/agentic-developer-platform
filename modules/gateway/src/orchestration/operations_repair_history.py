@@ -13,11 +13,15 @@ def compatible_repair_scope(before, after):
     Current admission still enforces the current limits. A historical receipt
     grants neither attempts nor spend and never authorizes a new mutation.
     """
-    if before.principal_id != after.principal_id or not set(before.repair_paths) <= set(after.repair_paths):
+    if before.principal_id != after.principal_id:
+        return False
+    before_repository = getattr(before, "repair_scope", None) == "repository"
+    after_repository = getattr(after, "repair_scope", None) == "repository"
+    if before_repository and not after_repository or not after_repository and not set(before.repair_paths) <= set(after.repair_paths):
         return False
     # Downstream evaluation ownership does not retroactively change a merged
     # repair. Current evaluation admission still enforces its accepted policy.
-    excluded = {"policy_id", "policy_hash", "limits", "expires_at", "repair_paths", "evaluation_acceptance"}
+    excluded = {"policy_id", "policy_hash", "limits", "expires_at", "repair_paths", "repair_scope", "evaluation_acceptance"}
     return before.model_dump(mode="json", exclude=excluded) == after.model_dump(mode="json", exclude=excluded)
 
 
@@ -55,7 +59,11 @@ async def historical_repair_policy(session, *, node, execution, action, contract
             return None
         # The attributed closure carries its independently verified supplements.
         # Its scope must still be exactly that of the historical accepted plan.
-        if not compatible_repair_scope(policy, recorded) or policy.repair_paths != recorded.repair_paths:
+        if (
+            not compatible_repair_scope(policy, recorded)
+            or policy.repair_paths != recorded.repair_paths
+            or policy.repair_scope != recorded.repair_scope
+        ):
             return None
         policy = recorded
     else:

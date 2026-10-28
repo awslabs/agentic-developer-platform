@@ -113,7 +113,8 @@ async def test_claim_and_task_transition_fences(session):  # noqa: F811
         await record_repair_pr(session, assignment(node, attempt=2), {"pull_number": 42, "head": "a" * 40, "base": "b" * 40})
 
 
-async def test_task_operation_uses_no_github_token(session, session_factory, monkeypatch):  # noqa: F811
+@pytest.mark.parametrize("repository_scope", [False, True])
+async def test_task_operation_uses_no_github_token(session, session_factory, monkeypatch, repository_scope):  # noqa: F811
     from src.agentauth.github_operation_routes import OperationRequest, _perform
 
     node = await prepare(session)
@@ -122,7 +123,8 @@ async def test_task_operation_uses_no_github_token(session, session_factory, mon
     monkeypatch.setattr("src.shared.database.get_session_factory", lambda: session_factory)
     monkeypatch.setattr("src.agentauth.github_operation_routes.installation_token", lambda **_: pytest.fail("no provider token for progress"))
     current = assignment(node)
-    authorized = SimpleNamespace(operations_repair=True, assignment=current, policy=SimpleNamespace(repair_paths=["docs/rollout.md"]))
+    policy = SimpleNamespace(repair_paths=[] if repository_scope else ["docs/rollout.md"], repair_scope="repository" if repository_scope else None)
+    authorized = SimpleNamespace(operations_repair=True, assignment=current, policy=policy)
 
     async def authorize():
         return authorized
@@ -131,10 +133,12 @@ async def test_task_operation_uses_no_github_token(session, session_factory, mon
         OperationRequest(operation="record_repair_task", task_stage="diagnose", task_state="in_progress"), authorized, authorize, now=None
     )
     assert result["operations_tasks"]["cycles"][0]["tasks"][0]["state"] == "in_progress"
-    assert result["operations_tasks"]["repair_paths"] == ["docs/rollout.md"]
+    assert result["operations_tasks"]["repair_paths"] == policy.repair_paths
+    assert result["operations_tasks"].get("repair_scope") == policy.repair_scope
     result = await _perform(OperationRequest(operation="read_repair_tasks"), authorized, authorize, now=None)
     assert result["operations_tasks"]["cycles"][0]["tasks"][0]["state"] == "in_progress"
-    assert result["operations_tasks"]["repair_paths"] == ["docs/rollout.md"]
+    assert result["operations_tasks"]["repair_paths"] == policy.repair_paths
+    assert result["operations_tasks"].get("repair_scope") == policy.repair_scope
     with pytest.raises(OperationRefusedError, match="operations executor"):
         await _perform(
             OperationRequest(operation="read_repair_tasks"), SimpleNamespace(operations_repair=False, assignment=current), authorize, now=None

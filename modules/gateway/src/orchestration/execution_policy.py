@@ -546,6 +546,9 @@ class ExecutionPolicy(BaseModel):
     # serializer below drops the key entirely so an older accepted document's bytes
     # and hash are unchanged by this field existing (#5224).
     coordination: CoordinationScope | None = None
+    # Explicit repository scope is independent of optional human file plans.
+    # Absence retains the existing exact-path authority and policy hash.
+    repair_scope: Literal["repository"] | None = None
     repair_paths: list[str] = Field(default_factory=list, max_length=256)
     repair_required_checks: list[str] = Field(default_factory=list, max_length=64)
 
@@ -624,6 +627,8 @@ class ExecutionPolicy(BaseModel):
             document.pop("user_credentials", None)
         if self.coordination is None:
             document.pop("coordination", None)
+        if self.repair_scope is None:
+            document.pop("repair_scope", None)
         if not self.repair_paths:
             document.pop("repair_paths", None)
         if not self.repair_required_checks:
@@ -632,6 +637,11 @@ class ExecutionPolicy(BaseModel):
 
     @model_validator(mode="after")
     def _bound_repair_paths(self) -> ExecutionPolicy:
+        if self.repair_scope is not None:
+            if self.schema_version != 3 or not {Action.OPERATE, Action.REPAIR} <= set(self.allowed_actions):
+                raise ValueError("repository repair scope requires a v3 operations repair policy")
+            if self.repair_paths:
+                raise ValueError("select repository repair scope or exact repair paths, not both")
         if self.repair_paths:
             if self.schema_version != 3 or not {Action.OPERATE, Action.REPAIR} <= set(self.allowed_actions):
                 raise ValueError("repair paths require a v3 operations repair policy")
@@ -641,7 +651,7 @@ class ExecutionPolicy(BaseModel):
             ):
                 raise ValueError("repair paths must be unique, exact repository-relative files")
         if self.repair_required_checks:
-            if self.schema_version != 3 or not self.repair_paths:
+            if self.schema_version != 3 or not (self.repair_paths or self.repair_scope):
                 raise ValueError("required repair checks need a v3 scoped repair policy")
             if len(set(self.repair_required_checks)) != len(self.repair_required_checks) or any(
                 not name or len(name) > 128 or any(ord(char) < 32 for char in name) for name in self.repair_required_checks
@@ -840,6 +850,8 @@ class PolicySummary(BaseModel):
     # which is a different fact from "no coordinator was accepted" and would be the
     # more alarming of the two to show an owner who accepted neither.
     coordination: CoordinationSummary | None = None
+    repair_scope: Literal["repository", "paths"] | None = None
+    repair_path_count: int = 0
     expires_at: datetime
     limits: PolicyLimits
 
@@ -888,6 +900,8 @@ def summarize_policy(policy: ExecutionPolicy) -> PolicySummary:
             if policy.coordination is not None
             else None
         ),
+        repair_scope=policy.repair_scope or ("paths" if policy.repair_paths else None),
+        repair_path_count=len(policy.repair_paths),
         expires_at=policy.expires_at,
         limits=policy.limits,
     )

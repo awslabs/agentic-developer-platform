@@ -151,6 +151,16 @@ export function PlanSummary({ stories, waves, bolts = 0, gates, evaluations, eva
             {policy.autonomous_actions.length > 0 ? actionList(policy.autonomous_actions) : 'nothing — every action needs a person'}
           </p>
 
+          {policy.repair_scope && (
+            <p data-testid="policy-repair-scope">
+              <span className="text-gray-500 dark:text-gray-400">Repair scope: </span>
+              {policy.repair_scope === 'repository'
+                ? 'files in the authorized repositories'
+                : `${policy.repair_path_count ?? 0} specified files`}.
+              {' '}Existing CI, workflow, credential and merge rules still apply.
+            </p>
+          )}
+
           {/* Rendered only when the policy actually gates something. An empty
               "waits for you: none" line reads as reassurance that a control exists,
               on the policy where none does. */}

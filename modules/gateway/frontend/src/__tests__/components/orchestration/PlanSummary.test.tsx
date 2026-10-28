@@ -55,6 +55,15 @@ function makePolicy(overrides: Partial<PolicySummary> = {}): PolicySummary {
 
 const COUNTS = { stories: 4, waves: 2, gates: 1, evaluations: 3, evaluationStories: 2 };
 
+it('shows repository repair authority separately from a fixed file scope', () => {
+  const { rerender } = render(<PlanSummary {...COUNTS} policy={makePolicy({ repair_scope: 'repository', repair_path_count: 0 })} />);
+  expect(screen.getByTestId('policy-repair-scope')).toHaveTextContent('files in the authorized repositories');
+  rerender(<PlanSummary {...COUNTS} policy={makePolicy({ repair_scope: 'paths', repair_path_count: 3 })} />);
+  expect(screen.getByTestId('policy-repair-scope')).toHaveTextContent('3 specified files');
+  rerender(<PlanSummary {...COUNTS} policy={makePolicy()} />);
+  expect(screen.queryByTestId('policy-repair-scope')).not.toBeInTheDocument();
+});
+
 // ---------------------------------------------------------------------------
 
 describe('the plan counts', () => {
