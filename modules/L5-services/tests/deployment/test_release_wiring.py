@@ -121,10 +121,13 @@ def test_worker_publication_is_explicit_protected_and_reviewed():
         step for step in steps if step.get("uses", "").startswith("actions/checkout@")
     )
     assert checkout["with"]["ref"] == "${{ inputs.adp_source_revision || inputs.reviewed_source_sha }}"
+    assert checkout["with"]["fetch-depth"] == "0"
+    assert checkout["with"]["persist-credentials"] == "false"
     assert any(
-        "git merge-base --is-ancestor HEAD FETCH_HEAD" in step.get("run", "")
+        "git merge-base --is-ancestor HEAD refs/remotes/origin/main" in step.get("run", "")
         for step in steps
     )
+    assert not any("git fetch" in step.get("run", "") for step in steps)
     assert any(
         step.get("uses") == "./.github/actions/trusted-deployment" for step in steps
     )

@@ -77,8 +77,8 @@ jobs:
           set -euo pipefail
           [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
           test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
-          git fetch --no-tags origin main
-          git merge-base --is-ancestor HEAD FETCH_HEAD
+          # checkout's authenticated full-history fetch already populated main.
+          git merge-base --is-ancestor HEAD refs/remotes/origin/main
           test -n "$RELEASE_BUCKET"
           test -n "$L5_RELEASE_ROLE_ARN"
           L5_CHECKOUT_REVISION="$(git rev-parse HEAD)"
