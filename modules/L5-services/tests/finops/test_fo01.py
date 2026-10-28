@@ -525,6 +525,10 @@ async def test_readiness_exposes_unresolved_catalog_and_relevant_options():
             assert (product_id, project_id, service_id) == ("product-example", "project-example", "finops")
             return options
 
+        async def get(self, product_id, project_id, service_id):
+            assert (product_id, project_id, service_id) == ("product-example", "project-example", "finops")
+            return {"hash": "version-example"}
+
     app = FastAPI()
     app.include_router(create_router(lambda: Backend()))
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://local.test") as client:
@@ -532,7 +536,7 @@ async def test_readiness_exposes_unresolved_catalog_and_relevant_options():
         response = await client.get(path + "/options")
         closed = await client.get(path)
     assert response.status_code == 200 and response.json() == options
-    assert closed.status_code == 404
+    assert closed.status_code == 200 and closed.headers["ETag"] == '"version-example"'
 
     unselected = configuration_options({**profile, "configuration": {}}, available, "finops")
     assert unselected["capabilities"] == []

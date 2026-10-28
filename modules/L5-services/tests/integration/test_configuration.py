@@ -540,6 +540,113 @@ async def test_configuration_options(configuration_scenario, monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_finops_configuration_uses_authorized_connection_without_repository(configuration_scenario):
+    scenario = configuration_scenario
+    client = scenario["client"]
+    actor = scenario["actors"][0]
+    product = await scenario["prepare"](actor, "finops", "internal", ["finops"])
+    path = product["path"].replace("/security/", "/finops/")
+    scenario["typed_connections"].update(enabled=True, project_id=product["project_id"])
+    scenario["permissions"][(actor.org_id, product["project_id"])].clear()
+    original_profile = (await client.get(product["profile_path"])).json()
+    updated = await client.patch(product["profile_path"] + "/configuration", json={"configuration": {
+        **original_profile["configuration"], "basic": {},
+    }}, headers={"Idempotency-Key": "finops_profile_remove_sources_0001",
+                "If-Profile-Revision": str(original_profile["revision"])})
+    assert updated.status_code == 200, updated.text
+    options = await client.get(path + "/options")
+    assert options.status_code == 200, options.text
+    assert options.json()["sources"] == []
+    connection = options.json()["connections"][0]
+    selected = {"service_id": "finops", "capabilities": ["cost_inquiry"], "enabled": False,
+                "connection_ref": connection, "region": "us-east-1",
+                "limits": {"deadline_seconds": 3600},
+                "overrides": [{"field": "connection_ref", "value": connection, "reason": "Selected"},
+                              {"field": "region", "value": "us-east-1", "reason": "Selected"}],
+                "finops": {"billing_scope": {"account_ids": ["123456789012"], "view_ref": "view-example"},
+                           "agent_mode": "adopt", "native_agent_ref": "agent-example", "data_role_ref": "role-example"}}
+    created = await client.put(path, json=selected, headers={
+        "Idempotency-Key": "finops_configuration_create_0001", "If-None-Match": "*"})
+    assert created.status_code == 201, created.text
+    config = created.json()
+    assert config["settings"]["source_refs"] == []
+    assert config["settings"]["profile_ref"]["record_revision"] == str(updated.json()["revision"])
+    assert config["settings"]["finops"] == selected["finops"]
+    assert "source_refs" not in config["gaps"]
+    assert "billing_scope_unverified" in config["gaps"]
+    assert "native_unqualified" in config["gaps"]
+    assert (await client.get(path)).json() == config
+    check = await client.post(path + "/check")
+    assert check.status_code == 200 and check.json()["provider_contacted"] is False
+    assert check.json()["ready"] is False
+    assert (await client.put(path, json={"region": "us-west-2"}, headers={
+        "Idempotency-Key": "finops_configuration_update_0001", "If-Match": '"stale"'})).status_code == 412
+    assert (await client.get(path)).json()["settings"]["finops"] == selected["finops"]
+    revised = await scenario["revise_profile"](product, "restricted")
+    revised_ref = {**config["settings"]["profile_ref"], "record_revision": str(revised["revision"])}
+    refreshed = await client.post(path + "/refresh", json={"profile_ref": revised_ref}, headers={
+        "Idempotency-Key": "finops_configuration_refresh_0001", "If-Match": created.headers["ETag"]})
+    assert refreshed.status_code == 200, refreshed.text
+    assert refreshed.json()["settings"]["profile_ref"] == revised_ref
+    assert refreshed.json()["settings"]["finops"] == selected["finops"]
+    assert refreshed.json()["settings"]["connection_ref"] == connection
+    assert refreshed.json()["settings"]["source_refs"] == []
+    stale = await client.post(path + "/refresh", json={"profile_ref": revised_ref}, headers={
+        "Idempotency-Key": "finops_configuration_refresh_0002", "If-Match": created.headers["ETag"]})
+    assert stale.status_code == 412
+    assert scenario["provider_attempts"] == []
+    async with scenario["sessions"]() as reader:
+        version = await reader.get(ConfigurationVersion, (actor.org_id, config["configuration_id"], 1))
+        assert version.settings["finops"] == selected["finops"]
+
+
+@pytest.mark.asyncio
+async def test_finops_configuration_isolated_by_project_and_tenant(configuration_scenario):
+    scenario = configuration_scenario
+    client = scenario["client"]
+    first_actor, second_actor = scenario["actors"]
+    products = [
+        await scenario["prepare"](actor, label, "internal", ["finops"])
+        for actor, label in ((first_actor, "finops-project-one"),
+                             (first_actor, "finops-project-two"),
+                             (second_actor, "finops-other-tenant"))
+    ]
+    stored = []
+    for index, product in enumerate(products):
+        scenario["switch"](product["actor"])
+        scenario["typed_connections"].update(enabled=True, project_id=product["project_id"])
+        scenario["permissions"][(product["actor"].org_id, product["project_id"])].clear()
+        path = product["path"].replace("/security/", "/finops/")
+        options = await client.get(path + "/options")
+        assert options.status_code == 200, options.text
+        connection = options.json()["connections"][0]
+        scope = {"account_ids": [f"{index + 1:012d}"], "view_ref": f"view-{index + 1}"}
+        created = await client.put(path, json={
+            "service_id": "finops", "capabilities": ["cost_inquiry"], "enabled": False,
+            "connection_ref": connection, "region": "us-east-1", "finops": {"billing_scope": scope},
+            "overrides": [{"field": "connection_ref", "value": connection, "reason": "Selected"},
+                          {"field": "region", "value": "us-east-1", "reason": "Selected"}],
+        }, headers={"Idempotency-Key": "finops_isolated_config_0001", "If-None-Match": "*"})
+        assert created.status_code == 201, created.text
+        assert created.json()["settings"]["finops"]["billing_scope"] == scope
+        stored.append((path, scope))
+    scenario["switch"](first_actor)
+    for product, (path, scope) in zip(products[:2], stored[:2]):
+        scenario["typed_connections"]["project_id"] = product["project_id"]
+        view = await client.get(path)
+        assert view.status_code == 200, view.text
+        assert view.json()["settings"]["finops"]["billing_scope"] == scope
+        check = await client.post(path + "/check")
+        assert check.status_code == 200 and check.json()["ready"] is False
+    assert (await client.get(stored[2][0])).status_code == 404
+    scenario["switch"](second_actor)
+    for path, _ in stored[:2]:
+        assert (await client.get(path)).status_code == 404
+        assert (await client.post(path + "/check")).status_code == 404
+    assert scenario["provider_attempts"] == []
+
+
+@pytest.mark.asyncio
 async def test_mcp_configuration_edit_preserves_http_etags(configuration_scenario, monkeypatch, request):
     from src.internal import tools_l5
 

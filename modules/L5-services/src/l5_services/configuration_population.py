@@ -13,7 +13,7 @@ SOURCE_TYPES = frozenset({"document", "repository_commit"})
 CHOICE_FIELDS = frozenset({
     "source_refs", "connection_ref", "region", "capabilities", "enabled",
     "visibility", "exclusions", "overrides", "triggers", "limits",
-    "purpose", "classification", "monitoring", "service_id", "devops", "well_architected",
+    "purpose", "classification", "monitoring", "service_id", "devops", "finops", "well_architected",
 })
 
 
@@ -127,6 +127,12 @@ def populate_settings(
     ):
         raise ValueError("DevOps must be explicitly selected")
 
+    if service_id == "finops" and not any(
+        isinstance(choice, dict) and choice.get("capability") == "finops"
+        and choice.get("ownership_mode") != "not_applicable"
+        for choice in (profile.get("configuration") or {}).get("selected_capabilities") or []
+    ):
+        raise ValueError("FinOps must be explicitly selected")
     tenant_id, project_id = profile["tenant_id"], profile["project_id"]
     if not _scoped_ref(profile_ref, tenant_id, project_id) or (
         profile_ref["record_type"] != "product"
@@ -136,7 +142,38 @@ def populate_settings(
         raise ValueError("profile_ref must identify the authorized Profile revision")
     if set(choices) - CHOICE_FIELDS:
         raise ValueError("unsupported configuration choice")
-    if service_id == "devops":
+    if service_id == "finops":
+        if choices.get("service_id") != "finops" or not isinstance(choices.get("finops"), dict):
+            raise ValueError("FinOps settings and service_id are required")
+        if "devops" in choices:
+            raise ValueError("DevOps choices require the DevOps service")
+        if "well_architected" in choices:
+            raise ValueError("Well-Architected choices require the Well-Architected service")
+        finops = choices["finops"]
+        if set(finops) - {"billing_scope", "agent_mode", "native_agent_ref", "data_role_ref"}:
+            raise ValueError("unsupported FinOps setting")
+        if "agent_mode" in finops and finops["agent_mode"] not in ("create", "adopt"):
+            raise ValueError("unsupported FinOps agent mode")
+        if "native_agent_ref" in finops and (
+            finops.get("agent_mode") != "adopt" or not isinstance(finops["native_agent_ref"], str)
+            or not finops["native_agent_ref"].strip()
+        ):
+            raise ValueError("native_agent_ref requires an explicit adopt selection")
+        if "data_role_ref" in finops and (
+            not isinstance(finops["data_role_ref"], str) or not finops["data_role_ref"].strip()
+        ):
+            raise ValueError("data_role_ref must be an explicit selection")
+        scope = finops.get("billing_scope")
+        if scope is not None and (
+            not isinstance(scope, dict) or set(scope) != {"account_ids", "view_ref"}
+            or not isinstance(scope["account_ids"], list) or not scope["account_ids"]
+            or any(not isinstance(account, str) or not account.isascii() or not account.isdigit()
+                   or len(account) != 12 for account in scope["account_ids"])
+            or len(set(scope["account_ids"])) != len(scope["account_ids"])
+            or not isinstance(scope["view_ref"], str) or not scope["view_ref"].strip()
+        ):
+            raise ValueError("billing_scope requires distinct account IDs and an explicit view")
+    elif service_id == "devops":
         if choices.get("service_id") != "devops" or not isinstance(choices.get("devops"), dict):
             raise ValueError("DevOps settings and service_id are required")
     elif service_id == "well_architected":
@@ -144,7 +181,9 @@ def populate_settings(
             raise ValueError("Well-Architected settings and service_id are required")
         if "devops" in choices:
             raise ValueError("DevOps choices require the DevOps service")
-    elif "devops" in choices or "well_architected" in choices or "service_id" in choices:
+        if "finops" in choices:
+            raise ValueError("FinOps choices require the FinOps service")
+    elif "devops" in choices or "finops" in choices or "well_architected" in choices or "service_id" in choices:
         raise ValueError("service-specific choices require their selected service")
     overrides = choices.get("overrides", [])
     if not isinstance(overrides, list) or any(
@@ -174,7 +213,7 @@ def populate_settings(
     configuration = profile.get("configuration") or {}
     section = (configuration.get("advanced") if service_id == "devops" else configuration.get("basic")) or {}
     inherited_sources = []
-    for field in (("environments",) if service_id == "devops" else ("repositories", "documents")):
+    for field in (("environments",) if service_id == "devops" else () if service_id == "finops" else ("repositories", "documents")):
         for reference in section.get(field) or []:
             if _scoped_ref(reference, tenant_id, project_id) and _ref_key(reference) in authorized and reference not in inherited_sources:
                 inherited_sources.append(deepcopy(reference))
@@ -243,6 +282,9 @@ def populate_settings(
     if service_id == "devops":
         settings["service_id"] = "devops"
         settings["devops"] = deepcopy(choices["devops"])
+    elif service_id == "finops":
+        settings["service_id"] = "finops"
+        settings["finops"] = deepcopy(choices["finops"])
     elif service_id == "well_architected":
         settings["service_id"] = "well_architected"
         settings["well_architected"] = deepcopy(choices["well_architected"])

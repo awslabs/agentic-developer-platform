@@ -19,6 +19,7 @@ from l5_services.adapters.transform.qualification import (
     NativeReadback, ProviderQualification, reconcile_attempt, remote_cancel_verdict,
 )
 from l5_services.api.router import create_router
+from l5_services.configuration_population import finops_configuration_options
 from l5_services.run_input import validate_run_input
 from l5_services.transform_contract import TransformConfigurationInput, TransformResultDetail
 from l5_services.workers.execution import ExecutionService
@@ -106,6 +107,9 @@ class TransformContractTests(unittest.TestCase):
             {"http_status": 200, "data": {**envelope, "finding_count": 0}}))
 
         async def options(product_id, project_id, service_id):
+            if service_id == "finops":
+                return finops_configuration_options(
+                    {"tenant_id": "example-team", "project_id": project_id}, {"items": []})
             return {"connections": [], "sources": [], "regions": [],
                     "capabilities": [], "unavailable_reasons": [], "service_id": service_id}
 
@@ -114,7 +118,7 @@ class TransformContractTests(unittest.TestCase):
         app.include_router(create_router(lambda: backend))
         client = TestClient(app)
         root = "/v1/products/example-product/projects/example-project/services"
-        for service_id in ("security", "devops"):
+        for service_id in ("security", "devops", "finops"):
             response = client.get(f"{root}/{service_id}/configuration/options")
             self.assertEqual(response.status_code, 200)
             self.assertTrue(contract_accepts("Options", response.json()))
@@ -125,7 +129,8 @@ class TransformContractTests(unittest.TestCase):
         self.assertEqual(client.get(f"{root}/unknown/configuration/options").status_code, 404)
         self.assertEqual([invocation.args for invocation in backend.options.await_args_list], [
             ("example-product", "example-project", "security"),
-            ("example-product", "example-project", "devops")])
+            ("example-product", "example-project", "devops"),
+            ("example-product", "example-project", "finops")])
 
     def test_cross_service_and_extra_fields_are_rejected(self):
         invalid_runs = [

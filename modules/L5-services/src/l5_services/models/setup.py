@@ -85,3 +85,22 @@ class SetupWork(Base):
     redeliver_after: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     last_error: Mapped[str | None] = mapped_column(String(1024))
+
+
+class SetupResourceReceipt(Base):
+    __tablename__ = "l5_service_setup_resource_receipts"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["tenant_id", "operation_id"],
+            ["l5_service_setup_intents.tenant_id", "l5_service_setup_intents.operation_id"],
+        ),
+    )
+
+    tenant_id: Mapped[str] = mapped_column(String(255), primary_key=True)
+    operation_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    resource_kind: Mapped[str] = mapped_column(String(32), primary_key=True)
+    ownership: Mapped[str] = mapped_column(String(32), nullable=False)
+    state: Mapped[str] = mapped_column(String(32), nullable=False)
+    revision: Mapped[int] = mapped_column(Integer, nullable=False)
+    native_resource_ref: Mapped[dict | None] = mapped_column(Payload)
+    evidence_digest: Mapped[str | None] = mapped_column(String(64))

@@ -2,7 +2,7 @@
 
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKeyConstraint, Index, Integer, String, UniqueConstraint
+from sqlalchemy import Boolean, DateTime, ForeignKeyConstraint, Index, Integer, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from .base import Base
@@ -40,3 +40,15 @@ class Binding(Base):
     readiness: Mapped[list] = mapped_column(Payload, nullable=False)
     gaps: Mapped[list] = mapped_column(Payload, nullable=False)
     next_check_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class RetainedAgentScope(Base):
+    __tablename__ = "l5_service_retained_agent_scopes"
+
+    service_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    identity_digest: Mapped[str] = mapped_column(String(64), primary_key=True)
+    tenant_id: Mapped[str | None] = mapped_column(String(255))
+    product_id: Mapped[str | None] = mapped_column(String(255))
+    project_id: Mapped[str | None] = mapped_column(String(255))
+    binding_id: Mapped[str | None] = mapped_column(String(36))
+    conflicted: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)

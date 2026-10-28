@@ -115,3 +115,59 @@ class ConfigurationPopulationTests(unittest.TestCase):
             self.sources["items"][0], {**self.sources["items"][1], "record_ref": {**connection, "record_revision": "latest"}},
         ]}
         self.assertEqual(configuration_options(self.profile, invalid_sources)["connections"], [])
+
+    def test_finops_and_well_architected_choices_stay_disjoint(self):
+        self.profile["configuration"]["selected_capabilities"] = [{"capability": "finops"}]
+        cases = (
+            ("finops", "well_architected", {"service_id": "finops", "finops": {}}),
+            ("well_architected", "finops", {
+                "service_id": "well_architected", "capabilities": ["architecture_review"],
+                "well_architected": {"review_mode": "source_only", "pillars": ["SECURITY"]},
+            }),
+        )
+        for service_id, foreign_service, choices in cases:
+            with self.subTest(service_id=service_id):
+                settings, _ = populate_settings(
+                    self.profile, self.profile_ref, self.sources, choices, service_id,
+                )
+                self.assertEqual(settings["service_id"], service_id)
+                self.assertEqual(settings[service_id], choices[service_id])
+                self.assertNotIn(foreign_service, settings)
+                with self.assertRaises(ValueError):
+                    populate_settings(self.profile, self.profile_ref, self.sources,
+                                      {**choices, foreign_service: {}}, service_id)
+
+    def test_finops_preserves_explicit_scope_without_inheriting_repository(self):
+        self.profile["configuration"]["selected_capabilities"] = [{"capability": "finops"}]
+        connection = self.reference("connection", "connection-b", "2", "connection-b")
+        selections = {
+            "service_id": "finops", "connection_ref": connection, "region": "us-east-1",
+            "overrides": [
+                {"field": "connection_ref", "value": connection, "reason": "Chosen billing connection"},
+                {"field": "region", "value": "us-east-1", "reason": "Chosen billing region"},
+            ],
+            "finops": {"agent_mode": "adopt", "native_agent_ref": "agent-example",
+                       "data_role_ref": "role-example",
+                       "billing_scope": {"account_ids": ["123456789012"], "view_ref": "view-example"}},
+        }
+        settings, inherited = populate_settings(
+            self.profile, self.profile_ref, self.sources, selections, "finops",
+        )
+        self.assertEqual(settings["profile_ref"], self.profile_ref)
+        self.assertEqual(settings["source_refs"], [])
+        self.assertEqual(settings["finops"], selections["finops"])
+        self.assertNotIn("finops", inherited)
+        selections["finops"]["billing_scope"]["account_ids"].append("999999999999")
+        self.assertEqual(settings["finops"]["billing_scope"]["account_ids"], ["123456789012"])
+        for invalid in (
+            {"billing_scope": {"account_ids": ["123456789012"], "view_ref": ""}},
+            {"billing_scope": {"account_ids": ["123456789012", "123456789012"], "view_ref": "view-example"}},
+            {"agent_mode": "adopt", "native_agent_ref": ""},
+            {"provider_credentials": "not allowed"},
+        ):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                populate_settings(self.profile, self.profile_ref, self.sources,
+                                  {**selections, "finops": invalid}, "finops")
+        with self.assertRaises(ValueError):
+            populate_settings(self.profile, {**self.profile_ref, "record_revision": "HEAD"},
+                              self.sources, selections, "finops")

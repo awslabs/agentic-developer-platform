@@ -1,0 +1,1110 @@
+{
+  "version": 2,
+  "issue": 9084,
+  "updated_at": "2026-10-28T05:07:48.675Z",
+  "node_address": "l5-finops-9079/epic-9079/w01-contracts-setup/fo02-build",
+  "flow_id": "6fe99172-b081-48ce-976b-583b72bcc9e4",
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Save scoped billing choices without provisioning resources",
+      "status": "blocked",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-t2",
+        "AC-01-t3",
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "SCN-01-t2",
+        "AC-01-t0"
+      ],
+      "completed": 7,
+      "total": 9
+    },
+    {
+      "id": "P2",
+      "title": "Bind one verified native agent to exactly one project scope",
+      "status": "blocked",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-c2",
+        "AC-02-c-wire",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3",
+        "AC-02-t4",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "SCN-02-t2",
+        "AC-02-t0",
+        "AC-02-t3a",
+        "SCN-02-t0"
+      ],
+      "completed": 7,
+      "total": 13
+    },
+    {
+      "id": "P3",
+      "title": "Recover interrupted setup and retire only owned resources",
+      "status": "blocked",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-c2",
+        "AC-03-c-wire",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3",
+        "SCN-03-c1",
+        "SCN-03-t1",
+        "SCN-03-t2",
+        "AC-03-t0",
+        "AC-03-t0b",
+        "SCN-03-t0"
+      ],
+      "completed": 6,
+      "total": 12
+    },
+    {
+      "id": "R1",
+      "title": "Preserve FinOps and current base behavior through the merge",
+      "status": "done",
+      "taskIds": [
+        "REPAIR-merge",
+        "REPAIR-tests"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "R2",
+      "title": "Restore required gateway CI without changing behavior",
+      "status": "done",
+      "taskIds": [
+        "REPAIR-ci-format",
+        "REPAIR-ci-verify"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "R3",
+      "title": "Keep FinOps and Well-Architected configuration separate after the base update",
+      "status": "done",
+      "taskIds": [
+        "REPAIR-configuration-merge",
+        "REPAIR-configuration-tests"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "R4",
+      "title": "Make gateway upgrades install and preserve FinOps ownership storage",
+      "status": "done",
+      "taskIds": [
+        "REPAIR-gateway-migration",
+        "REPAIR-gateway-migration-tests"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "R5",
+      "title": "Keep FinOps configuration accessible while unqualified Transform stays blocked",
+      "status": "done",
+      "taskIds": [
+        "REPAIR-router-merge",
+        "REPAIR-router-tests"
+      ],
+      "completed": 2,
+      "total": 2
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Preserve explicit billing selections and immutable Profile provenance in configuration",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation retained unchanged; mounted configuration regressions passed in this batch.",
+      "planStep": {
+        "id": "P1",
+        "title": "Save scoped billing choices without provisioning resources"
+      },
+      "commits": [
+        "64e6a06"
+      ],
+      "started_at": "2026-10-28T01:54:27.644Z",
+      "finished_at": "2026-10-28T01:57:18.563Z",
+      "run_id": "orch:60ff477c-5651-58bc-ba8d-6a87a14cfd0e",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation retained unchanged; mounted configuration regressions passed in this batch."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Connect FinOps configuration and readiness to authorized host APIs",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing implementation retained. The merge repair preserves FinOps access through the shared router.",
+      "planStep": {
+        "id": "P1",
+        "title": "Save scoped billing choices without provisioning resources"
+      },
+      "commits": [
+        "9eb105a",
+        "b1b0d6e"
+      ],
+      "started_at": "2026-10-28T01:57:18.563Z",
+      "finished_at": "2026-10-28T02:03:29.039Z",
+      "run_id": "orch:60ff477c-5651-58bc-ba8d-6a87a14cfd0e",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation retained. The merge repair preserves FinOps access through the shared router."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run configuration API and storage tests for absent optional fields, stale ETags and billing readiness",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Mounted configuration suite passed again, including explicit FinOps choices, stale revisions, and readiness.",
+      "planStep": {
+        "id": "P1",
+        "title": "Save scoped billing choices without provisioning resources"
+      },
+      "started_at": "2026-10-28T02:03:29.039Z",
+      "finished_at": "2026-10-28T02:03:29.039Z",
+      "run_id": "orch:60ff477c-5651-58bc-ba8d-6a87a14cfd0e",
+      "attempt": 1,
+      "checkpoint_note": "Mounted configuration suite passed again, including explicit FinOps choices, stale revisions, and readiness."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Assert save and check issue zero provider setup calls",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Provider-call assertions passed again in the mounted configuration suite.",
+      "planStep": {
+        "id": "P1",
+        "title": "Save scoped billing choices without provisioning resources"
+      },
+      "started_at": "2026-10-28T02:03:29.039Z",
+      "finished_at": "2026-10-28T02:03:29.039Z",
+      "run_id": "orch:60ff477c-5651-58bc-ba8d-6a87a14cfd0e",
+      "attempt": 1,
+      "checkpoint_note": "Provider-call assertions passed again in the mounted configuration suite."
+    },
+    {
+      "id": "AC-01-t3",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Verify selected billing scope and readiness on the deployed native target",
+      "status": "blocked",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Unchanged: FO02/FO07 need qualified private fixtures and integrated release. Outside this repair.",
+      "planStep": {
+        "id": "P1",
+        "title": "Save scoped billing choices without provisioning resources"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: FO02/FO07 need qualified private fixtures and integrated release. Outside this repair."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Expose configuration through the existing installed host flow",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing installed-host behavior preserved by the router merge resolution.",
+      "planStep": {
+        "id": "P1",
+        "title": "Save scoped billing choices without provisioning resources"
+      },
+      "started_at": "2026-10-28T02:03:29.039Z",
+      "finished_at": "2026-10-28T02:05:23.310Z",
+      "run_id": "orch:60ff477c-5651-58bc-ba8d-6a87a14cfd0e",
+      "attempt": 1,
+      "checkpoint_note": "Existing installed-host behavior preserved by the router merge resolution."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run installed-host configuration integration test with isolated scoped fixtures",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [],
+      "note": "Mounted configuration suite passed again, including project and tenant isolation.",
+      "planStep": {
+        "id": "P1",
+        "title": "Save scoped billing choices without provisioning resources"
+      },
+      "commits": [
+        "31952c5"
+      ],
+      "started_at": "2026-10-28T02:05:23.310Z",
+      "finished_at": "2026-10-28T02:05:23.310Z",
+      "run_id": "orch:60ff477c-5651-58bc-ba8d-6a87a14cfd0e",
+      "attempt": 1,
+      "checkpoint_note": "Mounted configuration suite passed again, including project and tenant isolation."
+    },
+    {
+      "id": "SCN-01-t2",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Record deployed configuration scenario evidence",
+      "status": "blocked",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: FO02/FO07 need private deployed fixtures and provider readback.",
+      "planStep": {
+        "id": "P1",
+        "title": "Save scoped billing choices without provisioning resources"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: FO02/FO07 need private deployed fixtures and provider readback."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Authorize explicit create or adopt intent against the selected project and native scope",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing authorization retained; mounted binding tests passed again. Native effects remain unverified.",
+      "planStep": {
+        "id": "P2",
+        "title": "Bind one verified native agent to exactly one project scope"
+      },
+      "commits": [
+        "8ca70a2"
+      ],
+      "started_at": "2026-10-28T02:05:23.310Z",
+      "finished_at": "2026-10-28T02:10:38.233Z",
+      "run_id": "orch:60ff477c-5651-58bc-ba8d-6a87a14cfd0e",
+      "attempt": 1,
+      "checkpoint_note": "Existing authorization retained; mounted binding tests passed again. Native effects remain unverified."
+    },
+    {
+      "id": "AC-02-c2",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Enforce retained-agent scope uniqueness across projects and tenants in PostgreSQL",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior guard, backfill, and gateway migration repair retained unchanged. Dedicated concurrent-claim race remains incomplete.",
+      "planStep": {
+        "id": "P2",
+        "title": "Bind one verified native agent to exactly one project scope"
+      },
+      "commits": [
+        "a136a30"
+      ],
+      "started_at": "2026-10-28T02:10:38.233Z",
+      "finished_at": "2026-10-28T02:14:33.570Z",
+      "run_id": "orch:60ff477c-5651-58bc-ba8d-6a87a14cfd0e",
+      "attempt": 1,
+      "checkpoint_note": "Prior guard, backfill, and gateway migration repair retained unchanged. Dedicated concurrent-claim race remains incomplete."
+    },
+    {
+      "id": "AC-02-c-wire",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Wire authorized binding operations into the shared worker and scope readback",
+      "status": "blocked",
+      "covers": [],
+      "files": [],
+      "note": "Unchanged: FO01 native setup/readback remains unqualified; native_ready remains false.",
+      "planStep": {
+        "id": "P2",
+        "title": "Bind one verified native agent to exactly one project scope"
+      },
+      "started_at": "2026-10-28T02:14:33.570Z",
+      "finished_at": null,
+      "run_id": "orch:60ff477c-5651-58bc-ba8d-6a87a14cfd0e",
+      "attempt": 1,
+      "checkpoint_note": "Unchanged: FO01 native setup/readback remains unqualified; native_ready remains false."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run binding API and worker tests for selected role, view and scope verification",
+      "status": "blocked",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "Unchanged: qualified provider readback and native worker wiring remain unavailable.",
+      "planStep": {
+        "id": "P2",
+        "title": "Bind one verified native agent to exactly one project scope"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: qualified provider readback and native worker wiring remain unavailable."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Deny foreign tenant, project and view without leaking credentials in API tests",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "Mounted binding denial tests passed again; native denial remains deferred.",
+      "planStep": {
+        "id": "P2",
+        "title": "Bind one verified native agent to exactly one project scope"
+      },
+      "commits": [
+        "434b1c0"
+      ],
+      "started_at": "2026-10-28T02:15:36.631Z",
+      "finished_at": "2026-10-28T02:17:07.703Z",
+      "run_id": "orch:60ff477c-5651-58bc-ba8d-6a87a14cfd0e",
+      "attempt": 1,
+      "checkpoint_note": "Mounted binding denial tests passed again; native denial remains deferred."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run PostgreSQL concurrent cross-project agent-claim race test",
+      "status": "blocked",
+      "covers": [
+        "AC-02-c2"
+      ],
+      "files": [],
+      "note": "Previously skipped because L5_FINOPS_TEST_POSTGRES_URL was unset. Not rerun; prior migration tests do not establish concurrent-race completion.",
+      "planStep": {
+        "id": "P2",
+        "title": "Bind one verified native agent to exactly one project scope"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Previously skipped because L5_FINOPS_TEST_POSTGRES_URL was unset. Not rerun; prior migration tests do not establish concurrent-race completion."
+    },
+    {
+      "id": "AC-02-t4",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Verify native scoped role and view readback on deployed private fixtures",
+      "status": "blocked",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c2",
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "Unchanged: FO02/FO07 need FO01-qualified access and private fixtures.",
+      "planStep": {
+        "id": "P2",
+        "title": "Bind one verified native agent to exactly one project scope"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: FO02/FO07 need FO01-qualified access and private fixtures."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Route two-project create or adopt through the installed binding interface",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing scoped intent routing retained and mounted binding tests passed. Native binding is not claimed.",
+      "planStep": {
+        "id": "P2",
+        "title": "Bind one verified native agent to exactly one project scope"
+      },
+      "started_at": "2026-10-28T02:17:07.703Z",
+      "finished_at": "2026-10-28T02:19:05.394Z",
+      "run_id": "orch:60ff477c-5651-58bc-ba8d-6a87a14cfd0e",
+      "attempt": 1,
+      "checkpoint_note": "Existing scoped intent routing retained and mounted binding tests passed. Native binding is not claimed."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run installed-host two-project binding and collision integration test",
+      "status": "blocked",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [],
+      "note": "Intent isolation evidence retained; native collision still requires qualified worker readback and SQL guard integration.",
+      "planStep": {
+        "id": "P2",
+        "title": "Bind one verified native agent to exactly one project scope"
+      },
+      "commits": [
+        "f00cf9f"
+      ],
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Intent isolation evidence retained; native collision still requires qualified worker readback and SQL guard integration."
+    },
+    {
+      "id": "SCN-02-t2",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Record deployed native two-project binding scenario evidence",
+      "status": "blocked",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: FO07 needs integrated release and private native readback.",
+      "planStep": {
+        "id": "P2",
+        "title": "Bind one verified native agent to exactly one project scope"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: FO07 needs integrated release and private native readback."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Persist owned setup receipts and reconcile interrupted intent before retry",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing receipts and gateway schema installation retained unchanged. Native reconciliation remains pending.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover interrupted setup and retire only owned resources"
+      },
+      "commits": [
+        "b576c7d"
+      ],
+      "started_at": "2026-10-28T02:19:05.394Z",
+      "finished_at": "2026-10-28T02:22:47.809Z",
+      "run_id": "orch:60ff477c-5651-58bc-ba8d-6a87a14cfd0e",
+      "attempt": 1,
+      "checkpoint_note": "Existing receipts and gateway schema installation retained unchanged. Native reconciliation remains pending."
+    },
+    {
+      "id": "AC-03-c2",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Retire only owned unreferenced resources while preserving adopted resources and results",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing local absence-policy implementation retained; native deletion is not claimed.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover interrupted setup and retire only owned resources"
+      },
+      "commits": [
+        "69e1f28"
+      ],
+      "started_at": "2026-10-28T02:22:47.809Z",
+      "finished_at": "2026-10-28T02:28:02.816Z",
+      "run_id": "orch:60ff477c-5651-58bc-ba8d-6a87a14cfd0e",
+      "attempt": 1,
+      "checkpoint_note": "Existing local absence-policy implementation retained; native deletion is not claimed."
+    },
+    {
+      "id": "AC-03-c-wire",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Connect setup reconciliation and retirement to binding operations",
+      "status": "blocked",
+      "covers": [],
+      "files": [],
+      "note": "Unchanged: qualified native setup, cleanup, and absence readback remain unavailable.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover interrupted setup and retire only owned resources"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: qualified native setup, cleanup, and absence readback remain unavailable."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Inject interruption after each owned resource and prove intent replay avoids duplicate creation",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [],
+      "note": "Local checkpoint evidence retained; provider fault injection still requires a qualified worker.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover interrupted setup and retire only owned resources"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Local checkpoint evidence retained; provider fault injection still requires a qualified worker."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Verify owned cleanup, adopted preservation and visible uncertain dispositions",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c2",
+        "AC-03-c-wire"
+      ],
+      "files": [],
+      "note": "Local absence-policy evidence retained; actual cleanup/readback still requires qualified provider wiring.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover interrupted setup and retire only owned resources"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Local absence-policy evidence retained; actual cleanup/readback still requires qualified provider wiring."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Verify owned and adopted native resource disposition after deployed retirement",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c2",
+        "AC-03-c-wire"
+      ],
+      "files": [],
+      "note": "Unchanged: FO07 needs integrated native cleanup and private disposition evidence.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover interrupted setup and retire only owned resources"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: FO07 needs integrated native cleanup and private disposition evidence."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Expose replay and retirement through installed binding operations",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing fail-closed routes retained; mounted binding and gateway routing tests passed again.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover interrupted setup and retire only owned resources"
+      },
+      "commits": [
+        "5674271"
+      ],
+      "started_at": "2026-10-28T02:28:02.816Z",
+      "finished_at": "2026-10-28T02:35:42.325Z",
+      "run_id": "orch:60ff477c-5651-58bc-ba8d-6a87a14cfd0e",
+      "attempt": 1,
+      "checkpoint_note": "Existing fail-closed routes retained; mounted binding and gateway routing tests passed again."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run installed-worker interruption and cleanup integration test",
+      "status": "blocked",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [],
+      "note": "Fail-closed worker evidence retained; native interruption and cleanup still require a qualified worker.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover interrupted setup and retire only owned resources"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Fail-closed worker evidence retained; native interruption and cleanup still require a qualified worker."
+    },
+    {
+      "id": "SCN-03-t2",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Record deployed setup and retirement scenario evidence",
+      "status": "blocked",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: FO07 needs private native interruption and cleanup verification.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover interrupted setup and retire only owned resources"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: FO07 needs private native interruption and cleanup verification."
+    },
+    {
+      "id": "AC-01-t0",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run unit regression for selected billing scope and pinned Profile provenance",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [],
+      "note": "Prior unit-test evidence retained; the configuration population unit suite was not rerun in this batch.",
+      "planStep": {
+        "id": "P1",
+        "title": "Save scoped billing choices without provisioning resources"
+      },
+      "started_at": "2026-10-28T01:57:18.563Z",
+      "finished_at": "2026-10-28T01:57:18.563Z",
+      "run_id": "orch:60ff477c-5651-58bc-ba8d-6a87a14cfd0e",
+      "attempt": 1,
+      "checkpoint_note": "Prior unit-test evidence retained; the configuration population unit suite was not rerun in this batch."
+    },
+    {
+      "id": "AC-02-t0",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run binding route and durable-intent tests for create, link, replay, scope denial and no unqualified provider calls",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Mounted binding suite passed again on the combined working tree.",
+      "planStep": {
+        "id": "P2",
+        "title": "Bind one verified native agent to exactly one project scope"
+      },
+      "started_at": "2026-10-28T02:10:38.233Z",
+      "finished_at": "2026-10-28T02:10:38.233Z",
+      "run_id": "orch:60ff477c-5651-58bc-ba8d-6a87a14cfd0e",
+      "attempt": 1,
+      "checkpoint_note": "Mounted binding suite passed again on the combined working tree."
+    },
+    {
+      "id": "AC-02-t3a",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run local SQL guard and migration backfill tests for cross-scope collision and tombstone retention",
+      "status": "done",
+      "covers": [
+        "AC-02-c2"
+      ],
+      "files": [],
+      "note": "Prior local guard and PostgreSQL migration evidence retained; unchanged and not rerun in this router repair.",
+      "planStep": {
+        "id": "P2",
+        "title": "Bind one verified native agent to exactly one project scope"
+      },
+      "started_at": "2026-10-28T02:14:33.570Z",
+      "finished_at": "2026-10-28T02:14:33.570Z",
+      "run_id": "orch:60ff477c-5651-58bc-ba8d-6a87a14cfd0e",
+      "attempt": 1,
+      "checkpoint_note": "Prior local guard and PostgreSQL migration evidence retained; unchanged and not rerun in this router repair."
+    },
+    {
+      "id": "SCN-02-t0",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run installed gateway test for separate project-scoped FinOps setup intents",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [],
+      "note": "Gateway work-queue routing suite passed again within the 171-test gateway run.",
+      "planStep": {
+        "id": "P2",
+        "title": "Bind one verified native agent to exactly one project scope"
+      },
+      "started_at": "2026-10-28T02:19:05.394Z",
+      "finished_at": "2026-10-28T02:19:05.394Z",
+      "run_id": "orch:60ff477c-5651-58bc-ba8d-6a87a14cfd0e",
+      "attempt": 1,
+      "checkpoint_note": "Gateway work-queue routing suite passed again within the 171-test gateway run."
+    },
+    {
+      "id": "AC-03-t0",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run local resource-checkpoint interruption and replay tests for every owned setup step",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Prior checkpoint and migration evidence retained; those dedicated suites were not rerun in this router repair.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover interrupted setup and retire only owned resources"
+      },
+      "started_at": "2026-10-28T02:22:47.809Z",
+      "finished_at": "2026-10-28T02:22:47.809Z",
+      "run_id": "orch:60ff477c-5651-58bc-ba8d-6a87a14cfd0e",
+      "attempt": 1,
+      "checkpoint_note": "Prior checkpoint and migration evidence retained; those dedicated suites were not rerun in this router repair."
+    },
+    {
+      "id": "AC-03-t0b",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run local owned-retirement guard tests for adopted, active, uncertain and shared resources",
+      "status": "done",
+      "covers": [
+        "AC-03-c2"
+      ],
+      "files": [],
+      "note": "Prior absence-policy evidence retained; dedicated guard suite not rerun and native cleanup remains unverified.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover interrupted setup and retire only owned resources"
+      },
+      "started_at": "2026-10-28T02:28:02.816Z",
+      "finished_at": "2026-10-28T02:28:02.816Z",
+      "run_id": "orch:60ff477c-5651-58bc-ba8d-6a87a14cfd0e",
+      "attempt": 1,
+      "checkpoint_note": "Prior absence-policy evidence retained; dedicated guard suite not rerun and native cleanup remains unverified."
+    },
+    {
+      "id": "SCN-03-t0",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run mounted gateway replay, owned and adopted retirement-intent, and fail-closed worker tests",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [],
+      "note": "Mounted binding and gateway routing suites passed again.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover interrupted setup and retire only owned resources"
+      },
+      "started_at": "2026-10-28T02:35:42.325Z",
+      "finished_at": "2026-10-28T02:35:42.325Z",
+      "run_id": "orch:60ff477c-5651-58bc-ba8d-6a87a14cfd0e",
+      "attempt": 1,
+      "checkpoint_note": "Mounted binding and gateway routing suites passed again."
+    },
+    {
+      "id": "REPAIR-merge",
+      "kind": "code",
+      "criterion": "Current-head/base compatibility",
+      "title": "Resolve merge conflicts while preserving FinOps ownership and base publication behavior",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/models/__init__.py",
+        "modules/L5-services/src/l5_services/migrations/versions/l5_finops_publication_merge.py",
+        "modules/L5-services/tests/test_execution_migrations.py"
+      ],
+      "note": "Previous module model and migration merge repair retained unchanged.",
+      "planStep": {
+        "id": "R1",
+        "title": "Preserve FinOps and current base behavior through the merge"
+      },
+      "started_at": "2026-10-28T03:15:00.946Z",
+      "finished_at": "2026-10-28T03:15:00.946Z",
+      "run_id": "6ac4ec7d-f360-52c0-8204-dd18df76c3ca",
+      "attempt": 1,
+      "checkpoint_note": "Previous module model and migration merge repair retained unchanged."
+    },
+    {
+      "id": "REPAIR-tests",
+      "kind": "test",
+      "criterion": "Current-head/base compatibility",
+      "title": "Verify the combined migration history and affected configuration, binding, and publication behavior",
+      "status": "done",
+      "covers": [
+        "REPAIR-merge"
+      ],
+      "files": [
+        "modules/L5-services/tests/test_execution_migrations.py"
+      ],
+      "note": "Prior module migration and publication evidence retained. Configuration and binding suites passed again; migration suites were not rerun.",
+      "planStep": {
+        "id": "R1",
+        "title": "Preserve FinOps and current base behavior through the merge"
+      },
+      "started_at": "2026-10-28T03:15:00.946Z",
+      "finished_at": "2026-10-28T03:15:00.946Z",
+      "run_id": "6ac4ec7d-f360-52c0-8204-dd18df76c3ca",
+      "attempt": 1,
+      "checkpoint_note": "Prior module migration and publication evidence retained. Configuration and binding suites passed again; migration suites were not rerun."
+    },
+    {
+      "id": "REPAIR-ci-format",
+      "kind": "code",
+      "criterion": "Required gateway Lint check",
+      "title": "Restore gateway lint without changing scoped authorization",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/l5_integration.py"
+      ],
+      "note": "Previous formatting-only repair retained.",
+      "planStep": {
+        "id": "R2",
+        "title": "Restore required gateway CI without changing behavior"
+      },
+      "started_at": "2026-10-28T03:21:46.998Z",
+      "finished_at": "2026-10-28T03:21:46.998Z",
+      "run_id": "6ac4ec7d-f360-52c0-8204-dd18df76c3ca",
+      "attempt": 1,
+      "checkpoint_note": "Previous formatting-only repair retained."
+    },
+    {
+      "id": "REPAIR-ci-verify",
+      "kind": "test",
+      "criterion": "Required gateway Lint check and affected behavior",
+      "title": "Verify exact gateway lint commands and affected routing and configuration tests",
+      "status": "done",
+      "covers": [
+        "REPAIR-ci-format"
+      ],
+      "files": [
+        "modules/gateway/src/l5_integration.py"
+      ],
+      "note": "Exact gateway Ruff check and format commands pass across 2,622 files. Routing and mounted configuration suites passed again.",
+      "planStep": {
+        "id": "R2",
+        "title": "Restore required gateway CI without changing behavior"
+      },
+      "started_at": "2026-10-28T03:21:46.998Z",
+      "finished_at": "2026-10-28T03:21:46.998Z",
+      "run_id": "6ac4ec7d-f360-52c0-8204-dd18df76c3ca",
+      "attempt": 1,
+      "checkpoint_note": "Exact gateway Ruff check and format commands pass across 2,622 files. Routing and mounted configuration suites passed again."
+    },
+    {
+      "id": "REPAIR-configuration-merge",
+      "kind": "code",
+      "criterion": "Current-head/base compatibility",
+      "title": "Preserve FinOps and Well-Architected settings while resolving the configuration conflict",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/configuration_population.py"
+      ],
+      "note": "Prior service-specific configuration repair is unchanged.",
+      "planStep": {
+        "id": "R3",
+        "title": "Keep FinOps and Well-Architected configuration separate after the base update"
+      },
+      "started_at": "2026-10-28T03:36:59.349Z",
+      "finished_at": "2026-10-28T03:36:59.349Z",
+      "run_id": "6ac4ec7d-f360-52c0-8204-dd18df76c3ca",
+      "attempt": 1,
+      "checkpoint_note": "Prior service-specific configuration repair is unchanged."
+    },
+    {
+      "id": "REPAIR-configuration-tests",
+      "kind": "test",
+      "criterion": "Current-head/base compatibility and service-specific configuration validation",
+      "title": "Verify both configuration paths and reject mixed-service settings",
+      "status": "done",
+      "covers": [
+        "REPAIR-configuration-merge"
+      ],
+      "files": [
+        "modules/L5-services/tests/test_configuration_population.py"
+      ],
+      "note": "Prior 121-test and 36-subtest evidence retained; the dedicated population unit suite was not rerun.",
+      "planStep": {
+        "id": "R3",
+        "title": "Keep FinOps and Well-Architected configuration separate after the base update"
+      },
+      "started_at": "2026-10-28T03:36:59.349Z",
+      "finished_at": "2026-10-28T03:36:59.349Z",
+      "run_id": "6ac4ec7d-f360-52c0-8204-dd18df76c3ca",
+      "attempt": 1,
+      "checkpoint_note": "Prior 121-test and 36-subtest evidence retained; the dedicated population unit suite was not rerun."
+    },
+    {
+      "id": "REPAIR-gateway-migration",
+      "kind": "code",
+      "criterion": "Required CI: gateway FinOps schema installation",
+      "title": "Install FinOps ownership storage through gateway database upgrades",
+      "status": "done",
+      "covers": [
+        "AC-02-c2",
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/alembic/versions/154_l5_finops_ownership.py"
+      ],
+      "note": "Published repair at 795aadc retained unchanged; installs retained-scope and receipt migrations without destructive downgrade.",
+      "planStep": {
+        "id": "R4",
+        "title": "Make gateway upgrades install and preserve FinOps ownership storage"
+      },
+      "started_at": "2026-10-28T04:23:38.532Z",
+      "finished_at": "2026-10-28T04:23:38.532Z",
+      "run_id": "6ac4ec7d-f360-52c0-8204-dd18df76c3ca",
+      "attempt": 1,
+      "checkpoint_note": "Published repair at 795aadc retained unchanged; installs retained-scope and receipt migrations without destructive downgrade."
+    },
+    {
+      "id": "REPAIR-gateway-migration-tests",
+      "kind": "test",
+      "criterion": "Required CI: gateway FinOps schema installation and retained history",
+      "title": "Verify PostgreSQL upgrades, ownership backfill, tenant isolation, and retained receipts",
+      "status": "done",
+      "covers": [
+        "REPAIR-gateway-migration"
+      ],
+      "files": [
+        "modules/gateway/tests/migrations/test_154_l5_finops_ownership.py",
+        "modules/gateway/tests/migrations/test_113_metering_authority.py",
+        "modules/gateway/tests/migrations/test_116_catalog_initiatives.py",
+        "modules/gateway/tests/migrations/test_116_metering_admin_result.py",
+        "modules/gateway/tests/migrations/test_120_merge_metering_initiatives.py",
+        "modules/gateway/tests/migrations/test_129_merge_native_epic_atlassian.py",
+        "modules/gateway/tests/migrations/test_133_merge_dev_box_conversations.py",
+        "modules/gateway/tests/migrations/test_138_product_source_snapshots.py",
+        "modules/gateway/tests/migrations/test_139_merge_admin_sources.py",
+        "modules/gateway/tests/migrations/test_140_merge_adapter_sources.py",
+        "modules/gateway/tests/migrations/test_141_normalize_profile_environments.py",
+        "modules/gateway/tests/migrations/test_142_l5_security_release.py",
+        "modules/gateway/tests/migrations/test_143_merge_l5_conversations.py",
+        "modules/gateway/tests/migrations/test_145_l5_integration_observation.py",
+        "modules/gateway/tests/migrations/test_146_merge_l5_request_logs.py",
+        "modules/gateway/tests/migrations/test_148_l5_results_knowledge.py",
+        "modules/gateway/tests/migrations/test_149_merge_l5_project_budgets.py",
+        "modules/gateway/tests/migrations/test_150_l5_devops_native_runs.py",
+        "modules/gateway/tests/migrations/test_151_merge_gitlab_l5_runs.py",
+        "modules/gateway/tests/migrations/test_152_merge_gitlab_prevention.py",
+        "modules/gateway/tests/migrations/test_153_l5_publications.py",
+        "modules/gateway/tests/migrations/test_i08_migration_chain.py"
+      ],
+      "note": "Prior 72-test PostgreSQL/migration verification retained. Migration code and tests are unchanged and were not rerun in this router repair.",
+      "planStep": {
+        "id": "R4",
+        "title": "Make gateway upgrades install and preserve FinOps ownership storage"
+      },
+      "started_at": "2026-10-28T04:23:38.532Z",
+      "finished_at": "2026-10-28T04:23:38.532Z",
+      "run_id": "6ac4ec7d-f360-52c0-8204-dd18df76c3ca",
+      "attempt": 1,
+      "checkpoint_note": "Prior 72-test PostgreSQL/migration verification retained. Migration code and tests are unchanged and were not rerun in this router repair."
+    },
+    {
+      "id": "REPAIR-router-merge",
+      "kind": "code",
+      "criterion": "Current-head/base compatibility and fail-closed service routing",
+      "title": "Preserve FinOps configuration access and the Transform qualification guard",
+      "status": "done",
+      "covers": [
+        "AC-01-c-wire",
+        "SCN-01-c1"
+      ],
+      "files": [
+        "modules/L5-services/src/l5_services/api/router.py"
+      ],
+      "note": "Resolved the sole working-tree conflict by retaining the Transform rejection before the existing Security/DevOps/FinOps allowlist. All combined changed files are marker-free and changed Python files parse. Index intentionally left for the controller.",
+      "planStep": {
+        "id": "R5",
+        "title": "Keep FinOps configuration accessible while unqualified Transform stays blocked"
+      },
+      "started_at": "2026-10-28T05:07:48.675Z",
+      "finished_at": "2026-10-28T05:07:48.675Z",
+      "run_id": "6ac4ec7d-f360-52c0-8204-dd18df76c3ca",
+      "attempt": 1,
+      "checkpoint_note": "Resolved the sole working-tree conflict by retaining the Transform rejection before the existing Security/DevOps/FinOps allowlist. All combined changed files are marker-free and changed Python files parse. Index intentionally left for the controller."
+    },
+    {
+      "id": "REPAIR-router-tests",
+      "kind": "test",
+      "criterion": "Merged routing correctness and affected authorization behavior",
+      "title": "Verify both routing branches and affected host and gateway integrations",
+      "status": "done",
+      "covers": [
+        "REPAIR-router-merge"
+      ],
+      "files": [
+        "modules/L5-services/tests/transform/test_tf01.py"
+      ],
+      "note": "Extended contract/routing regression with valid FinOps options. In-memory fault checks confirm it fails if either FinOps access or the Transform guard is removed. Final runs passed 101 L5 tests plus 48 subtests and 171 gateway tests. Targeted L5 lint, full gateway lint/format, and diff checks passed.",
+      "planStep": {
+        "id": "R5",
+        "title": "Keep FinOps configuration accessible while unqualified Transform stays blocked"
+      },
+      "started_at": "2026-10-28T05:07:48.675Z",
+      "finished_at": "2026-10-28T05:07:48.675Z",
+      "run_id": "6ac4ec7d-f360-52c0-8204-dd18df76c3ca",
+      "attempt": 1,
+      "checkpoint_note": "Extended contract/routing regression with valid FinOps options. In-memory fault checks confirm it fails if either FinOps access or the Transform guard is removed. Final runs passed 101 L5 tests plus 48 subtests and 171 gateway tests. Targeted L5 lint, full gateway lint/format, and diff checks passed."
+    }
+  ]
+}

@@ -302,7 +302,7 @@ class GatewayConfigurationBackend:
 
     async def binding_authority(self, product_id, project_id, service_id):
         configuration, version = await self.current(product_id, project_id, service_id)
-        if service_id != "security" or self.actor.account_type != "human" or configuration.owner_id != self.actor.user_id:
+        if service_id not in {"security", "finops"} or self.actor.account_type != "human" or configuration.owner_id != self.actor.user_id:
             raise HTTPException(404, detail={"code": "not_found"})
         connection = version.settings.get("connection_ref")
         region = version.settings.get("region")
@@ -365,6 +365,8 @@ class GatewayConfigurationBackend:
                 "authorized_at": datetime.now(UTC).isoformat(),
             },
         }
+        if service_id == "finops":
+            verified["finops"] = version.settings.get("finops") or {}
         return store, verified
 
     async def dispatch_binding(self, operation):
@@ -954,7 +956,11 @@ class GatewayConfigurationBackend:
             available = {
                 "coverage": "complete",
                 "next_cursor": None,
-                "items": [item for item, _ in connections if item.get("connection_ref", {}).get("id") in allowed_connections],
+                "items": [
+                    item
+                    for item, _ in connections
+                    if settings.get("service_id") == "finops" or item.get("connection_ref", {}).get("id") in allowed_connections
+                ],
             }
             if connection not in authorized_connection_refs(available, self.store.tenant_id, project_id):
                 raise HTTPException(404, detail={"code": "not_found"})
@@ -1020,7 +1026,7 @@ class GatewayConfigurationBackend:
         return configuration_options(profile, available, service_id)
 
     async def handoff(self, configuration, version, product_id, project_id, idempotency_key):
-        product_capabilities = ["devops"] if configuration.service_id == "devops" else version.settings["capabilities"]
+        product_capabilities = [configuration.service_id] if configuration.service_id in {"devops", "finops"} else version.settings["capabilities"]
         relationship = await self.relationship(product_id, project_id)
         if relationship is None or configuration.relationship_revision != str(relationship.relationship_revision):
             raise HTTPException(404, detail={"code": "not_found"})
@@ -1090,11 +1096,13 @@ class GatewayConfigurationBackend:
         connections = [
             source
             for source, _ in await _product_call(authorized_connections(self.db, self.actor))
-            if any(connection_id == source["connection_ref"]["id"] for connection_id, _ in allowed)
+            if service_id == "finops" or any(connection_id == source["connection_ref"]["id"] for connection_id, _ in allowed)
         ]
         configuration = profile.get("configuration") or {}
         if service_id == "devops":
             candidates = (configuration.get("advanced") or {}).get("environments") or []
+        elif service_id == "finops":
+            candidates = []
         else:
             basic = configuration.get("basic") or {}
             candidates = [reference for field in ("repositories", "documents") for reference in basic.get(field) or []]
@@ -1153,7 +1161,7 @@ class GatewayConfigurationBackend:
                 return view(*replay)
             if "profile_ref" in settings and settings["profile_ref"] != profile_ref:
                 raise HTTPException(422, detail={"code": "invalid_profile_ref"})
-            if service_id == "devops":
+            if service_id in {"devops", "finops"}:
                 await self.authorize_settings(settings, project_id)
             configuration, version = await self.store.create(
                 product_id,
@@ -1183,7 +1191,7 @@ class GatewayConfigurationBackend:
             _, pinned_ref, available = await self.profile_inputs(profile, product_id, project_id, service_id)
             if pinned_ref != previous.settings["profile_ref"]:
                 raise HTTPException(409, detail={"code": "refresh_required"})
-            if service_id == "devops":
+            if service_id in {"devops", "finops"}:
                 await self.authorize_settings(settings, project_id)
             configuration, version = await self.store.edit(
                 configuration,

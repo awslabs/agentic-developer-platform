@@ -1,7 +1,7 @@
 """L5-owned persistence models."""
 
 from .attempt import WorkerAttempt
-from .binding import Binding
+from .binding import Binding, RetainedAgentScope
 from .configuration import Configuration, ConfigurationReceipt, ConfigurationVersion
 from .devops_knowledge import DevopsKnowledgePublication
 from .devops_event import NativeEventReceipt
@@ -15,8 +15,8 @@ from .publication import Publication
 from .receipt import RunReceipt
 from .result import ResultDetail
 from .run import Run
-from .setup import BindingOperation, SetupIntent, SetupWork
+from .setup import BindingOperation, SetupIntent, SetupResourceReceipt, SetupWork
 from .triage import Triage
 from .work import Work
 
-__all__ = ("AdmissionPreparation", "AssessmentResult", "ProviderObservation", "Binding", "BindingOperation", "Configuration", "ConfigurationReceipt", "ConfigurationVersion", "DevopsSpaceIntent", "DevopsKnowledgePublication", "EventReceipt", "Finding", "Publication", "ResultDetail", "Run", "RunReceipt", "SetupIntent", "SetupWork", "Triage", "Work", "WorkerAttempt")
+__all__ = ("AdmissionPreparation", "AssessmentResult", "ProviderObservation", "Binding", "BindingOperation", "Configuration", "ConfigurationReceipt", "ConfigurationVersion", "DevopsSpaceIntent", "DevopsKnowledgePublication", "EventReceipt", "Finding", "Publication", "ResultDetail", "Run", "RunReceipt", "RetainedAgentScope", "SetupIntent", "SetupResourceReceipt", "SetupWork", "Triage", "Work", "WorkerAttempt")

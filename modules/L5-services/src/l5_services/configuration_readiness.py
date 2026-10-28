@@ -33,6 +33,25 @@ def assess_readiness(
 ) -> tuple[str, list[str], dict]:
     """Check the saved choices without contacting any provider or changing bindings."""
     policy = effective_monitoring(settings)
+    if service_id == "finops":
+        if settings.get("capabilities") != ["cost_inquiry"]:
+            raise ValueError("FinOps requires the cost_inquiry capability")
+        if type(settings.get("enabled")) is not bool:
+            raise ValueError("FinOps enabled must be a boolean")
+        gaps = [field for field in ("connection_ref", "region", "limits") if not settings.get(field)]
+        finops = settings.get("finops") or {}
+        if not finops.get("billing_scope"):
+            gaps.append("billing_scope")
+        else:
+            gaps.append("billing_scope_unverified")
+        if not finops.get("data_role_ref"):
+            gaps.append("data_role_ref")
+        if not finops.get("agent_mode"):
+            gaps.append("agent_mode")
+        if not delegation_active:
+            gaps.append("execution_delegation")
+        gaps.append("native_unqualified")
+        return ("disabled" if not settings["enabled"] else "needs_input"), gaps, policy
     if service_id == "devops":
         return "disabled", readiness_gaps(settings), policy
     if service_id == "well_architected":
