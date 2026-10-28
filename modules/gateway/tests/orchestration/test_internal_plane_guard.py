@@ -140,6 +140,9 @@ EXPECTED_INTERNAL_ROUTES = {
     ("/internal/v1/controller-execution/recover-unstarted-planning", "POST"),
     # Bootstrap retry reads domain journals and cannot mutate orchestration state.
     ("/internal/v1/controller-execution/recover-unstarted-bootstrap", "POST"),
+    # Settled bootstrap recovery changes only the original domain/Harness claim,
+    # after fresh approval and protected owner evidence; no promotion state.
+    ("/internal/v1/controller-execution/recover-settled-bootstrap", "POST"),
     # Owner-verified saved-plan completion is confined to the original domain
     # approval, Harness lease/receipt and protected provider evidence. Its shared
     # recovery handler cannot read or mutate orchestration promotion state.
