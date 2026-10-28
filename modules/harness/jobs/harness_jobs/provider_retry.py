@@ -829,6 +829,15 @@ async def recover_uncredentialed(
             deadline = await authorize(dict(operation), dict(paid))
             proof = await prove_not_started(dict(operation), dict(lease), dict(call))
             deadline = min(deadline, await authorize(dict(operation), dict(paid)))
+            from .bootstrap_runtime_authorization import runtime_authorization
+
+            runtime_seconds, runtime_deadline = runtime_authorization(
+                proof, paid["max_runtime_seconds"], recovery_scope
+            )
+            if runtime_deadline is not None and runtime_deadline != deadline:
+                raise OperationRefused(
+                    "bootstrap runtime differs from the fresh authorization deadline"
+                )
             if recovery_scope == "unstarted-bootstrap":
                 bootstrap_revoked_predecessor(proof, receipts[-1] if receipts else None)
                 owner = bootstrap_boundary_identity(proof)
@@ -981,6 +990,23 @@ async def recover_uncredentialed(
             if lease["attempts"] >= ceiling:
                 raise OperationRefused(
                     "original operation exhausted its recorded attempt ceiling"
+                )
+            if runtime_deadline is not None:
+                await audit(
+                    connection,
+                    operation_id=operation_id,
+                    org_id=record.org_id,
+                    workspace_id=record.workspace_id,
+                    attempt_id=call["attempt_id"],
+                    fence_token=lease["fence_token"] + 1,
+                    event="bootstrap-runtime-extended",
+                    actor=principal.subject,
+                    allowed=True,
+                    detail=(
+                        f"Fresh bootstrap runtime {runtime_seconds}s; original "
+                        f"{paid['max_runtime_seconds']}s admission retained; "
+                        f"receipt {reauthorization_id}"
+                    ),
                 )
             # The owner established either the start barrier or the saved-plan
             # completion boundary. Neither permits replay of arbitrary planning.

@@ -133,5 +133,78 @@ class UnstartedBootstrapRecoveryService(ProviderRecoveryService):
         "expire, and Gateway verifies no bootstrap mutation journals or reservation "
         "exist. Preserve the existing cluster, apply, operation, approval, budget, "
         "attempt count and original files. This decision permits no Terraform replay "
-        "or attempt extension."
+        "or attempt extension. An explicit runtime amendment can authorize this "
+        "recovery for up to three hours, including dispatch, setup and cleanup."
     )
+
+    async def request(
+        self,
+        workspace_id,
+        *,
+        expected_version,
+        idempotency_key,
+        max_runtime_seconds=None,
+    ):
+        from app.models.operation_approval import OperationApproval
+
+        terms = None
+        if max_runtime_seconds is not None:
+            _, operation = await self.original(workspace_id)
+            async with self.sessions() as session:
+                original = await session.get(
+                    OperationApproval, operation["approval_id"]
+                )
+                if original is None:
+                    raise ApprovalDenied("original bootstrap approval unavailable")
+                terms = {
+                    "version": 1,
+                    "kind": "bootstrap-runtime-extension-v1",
+                    "original_max_runtime_seconds": original.max_runtime_seconds,
+                    "max_runtime_seconds": max_runtime_seconds,
+                }
+                self.authority_lifetime_seconds(original, terms)
+        return await super().request(
+            workspace_id,
+            expected_version=expected_version,
+            idempotency_key=idempotency_key,
+            review_terms=terms,
+        )
+
+    @classmethod
+    def authority_lifetime_seconds(cls, original, review_terms):
+        from harness_jobs.bootstrap_runtime_authorization import runtime_amendment
+        from harness_jobs.identity import OperationRefused
+
+        if review_terms is None:
+            return super().authority_lifetime_seconds(original, review_terms)
+        try:
+            return runtime_amendment(review_terms, original.max_runtime_seconds)
+        except OperationRefused:
+            raise ApprovalDenied("bootstrap runtime amendment refused") from None
+
+    @classmethod
+    def ticket(cls, row, original, subject):
+        ticket = super().ticket(row, original, subject)
+        if row.amendment_json is not None:
+            try:
+                terms = json.loads(row.amendment_json)
+            except (ValueError, TypeError):
+                raise ApprovalDenied("bootstrap runtime amendment invalid") from None
+            ticket["effective_max_runtime_seconds"] = cls.authority_lifetime_seconds(
+                original, terms
+            )
+            ticket["runtime_amendment"] = terms
+        return ticket
+
+    async def before_decision(self, session, row, result):
+        from app.models.operation_approval import OperationApproval
+
+        if row.amendment_json is not None:
+            original = await session.get(OperationApproval, row.original_approval_id)
+            if original is None:
+                raise ApprovalDenied("original bootstrap approval unavailable")
+            try:
+                terms = json.loads(row.amendment_json)
+            except (ValueError, TypeError):
+                raise ApprovalDenied("bootstrap runtime amendment invalid") from None
+            self.authority_lifetime_seconds(original, terms)

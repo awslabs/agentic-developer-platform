@@ -108,6 +108,40 @@ worker files. Inspect genuine failures before any further recovery. Completion s
 requires real bootstrap registration, current provider validation, and browser
 readiness across load, reload and reentry.
 
+## A longer bootstrap runtime
+
+The original requester can explicitly request a longer runtime on
+`POST /workspaces/{id}/bootstrap-recovery/review` by including
+`"max_runtime_seconds": 10800` alongside the expected operation version and a new
+idempotency key. The value must be an integer greater than both 900 seconds and
+the original runtime, and at most 10800 seconds (three hours). Omitting it retains
+the original recovery behavior. Other recovery scopes do not accept this field.
+
+The review exposes the original envelope, a separate `runtime_amendment`, and
+`effective_max_runtime_seconds`. The original selected human must approve that
+exact review. Its deadline starts when the review is created and covers dispatch,
+setup and cleanup; approval or resume does not restart its clock. A changed
+runtime requires a new review key. The original approval, request, reservation,
+resource/cost limits, completed apply artifact and attempt count remain intact.
+
+Gateway rechecks the persisted decision and records its exact runtime terms and
+deadline in the immutable recovery receipt. Lease acquisition and execution
+dispatch use that receipt, bounded by its deadline. Provider authority can impose
+an earlier deadline. AWS actor credentials still renew in 900-second sessions;
+the worker cannot extend its operation authorization by renewing credentials.
+Every later recovery needs a fresh decision; omitting the amendment on a later
+review does not inherit a previous extended runtime.
+
+Before using this option, deploy compatible API and Gateway/Harness readers and
+use the maintained installer to set the native lifecycle worker's
+`active_deadline_seconds` to 10800. The default remains 3600; the native controller
+worker retains its existing 3600-second maximum. Verify the actual ScaledJob and
+ensure current provider enrollment covers the intended execution window. Keep
+compatible readers while an extended runtime receipt remains in active history.
+This requires no database migration or workspace Terraform replay. All stopped
+source qualification, expiry, acquisition cleanup and fresh owner evidence
+requirements still apply.
+
 ## A positively denied first grant
 
 `bootstrap-denied-first-grant-v1` covers a qualified worker whose very first

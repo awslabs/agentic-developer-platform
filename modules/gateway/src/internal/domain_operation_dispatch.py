@@ -178,7 +178,23 @@ def provision(store, binding, identity, operation, generation, *, allow_retry=Fa
     if must_exist and store._read(key["pk"]["S"], key["sk"]["S"]) is None:
         raise BootstrapRefusedError("paid execution mapping unavailable")
     now = datetime.now(UTC)
-    expires = now + timedelta(seconds=min(operation["max_runtime_seconds"], 3600))
+    runtime_seconds = min(operation["max_runtime_seconds"], 3600)
+    runtime_deadline = None
+    if identity["mode"] == "execution" and operation.get("provider_recovery_proof"):
+        try:
+            proof = json.loads(operation["provider_recovery_proof"])
+            effective, runtime_deadline = harness("bootstrap_runtime_authorization").runtime_authorization(
+                proof, operation["max_runtime_seconds"], operation.get("recovery_scope")
+            )
+        except (ValueError, TypeError, PermissionError):
+            raise BootstrapRefusedError("current bootstrap runtime authority unavailable") from None
+        if runtime_deadline is not None:
+            if operation.get("bootstrap_runtime_amendment") != proof["runtime_amendment"] or operation.get("approval_expires_at") != runtime_deadline:
+                raise BootstrapRefusedError("current bootstrap runtime review unavailable")
+            runtime_seconds = effective
+    expires = now + timedelta(seconds=runtime_seconds)
+    if runtime_deadline is not None:
+        expires = min(expires, runtime_deadline)
     if operation.get("approval_expires_at"):
         expires = min(expires, operation["approval_expires_at"])
     invocation = "domain-" + uuid4().hex
