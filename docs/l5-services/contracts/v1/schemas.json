@@ -60,6 +60,13 @@
         "prevention"
       ]
     },
+    "TransformCapability": {
+      "type": "string",
+      "enum": [
+        "refactor",
+        "dependency_upgrade"
+      ]
+    },
     "WellArchitectedCapability": {
       "type": "string",
       "enum": [
@@ -75,6 +82,8 @@
         "release_readiness",
         "release_verification",
         "prevention",
+        "refactor",
+        "dependency_upgrade",
         "architecture_review"
       ]
     },
@@ -83,6 +92,7 @@
       "enum": [
         "security",
         "devops",
+        "transform",
         "well_architected"
       ]
     },
@@ -1426,7 +1436,181 @@
         }
       ]
     },
-    "ConfigurationInput": {
+    "TransformTarget": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "dependency",
+            "runtime"
+          ]
+        },
+        "name": {
+          "$ref": "#/$defs/Id"
+        },
+        "version": {
+          "$ref": "#/$defs/Id"
+        }
+      },
+      "required": [
+        "kind",
+        "name",
+        "version"
+      ]
+    },
+    "TransformGoal": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/TransformCapability"
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4000
+        },
+        "target": {
+          "$ref": "#/$defs/TransformTarget"
+        }
+      },
+      "required": [
+        "kind",
+        "summary"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "dependency_upgrade"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "target"
+            ]
+          },
+          "else": {
+            "not": {
+              "required": [
+                "target"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "TransformSettings": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "connection_ref": {
+          "$ref": "#/$defs/RecordRef"
+        },
+        "executor_binding_ref": {
+          "$ref": "#/$defs/RecordRef"
+        },
+        "test_policy_ref": {
+          "$ref": "#/$defs/RecordRef"
+        },
+        "definition_ref": {
+          "$ref": "#/$defs/RecordRef"
+        },
+        "region": {
+          "$ref": "#/$defs/Id"
+        },
+        "read_paths": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          },
+          "maxItems": 100,
+          "minItems": 1
+        },
+        "write_paths": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          },
+          "maxItems": 100,
+          "minItems": 1
+        },
+        "excluded_paths": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          },
+          "maxItems": 100
+        },
+        "goal_defaults": {
+          "$ref": "#/$defs/TransformGoal"
+        }
+      },
+      "required": [
+        "connection_ref",
+        "executor_binding_ref",
+        "test_policy_ref",
+        "region",
+        "read_paths",
+        "write_paths",
+        "excluded_paths",
+        "goal_defaults"
+      ]
+    },
+    "TransformConfigurationInput": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "service_id": {
+          "const": "transform"
+        },
+        "profile_ref": {
+          "$ref": "#/$defs/RecordRef"
+        },
+        "source_refs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RepositorySourceRef"
+          },
+          "maxItems": 100,
+          "minItems": 1
+        },
+        "capabilities": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TransformCapability"
+          },
+          "maxItems": 2,
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "transform": {
+          "$ref": "#/$defs/TransformSettings"
+        }
+      },
+      "required": [
+        "service_id",
+        "profile_ref",
+        "source_refs",
+        "capabilities",
+        "enabled",
+        "transform"
+      ]
+    },
+    "LegacyConfigurationInput": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
@@ -1647,6 +1831,28 @@
               }
             }
           }
+        },
+        {
+          "not": {
+            "required": [
+              "service_id"
+            ],
+            "properties": {
+              "service_id": {
+                "const": "transform"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "ConfigurationInput": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/LegacyConfigurationInput"
+        },
+        {
+          "$ref": "#/$defs/TransformConfigurationInput"
         }
       ]
     },
@@ -2521,239 +2727,363 @@
         }
       ]
     },
+    "TransformRunOptions": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "goal": {
+          "$ref": "#/$defs/TransformGoal"
+        }
+      },
+      "required": [
+        "goal"
+      ]
+    },
+    "TransformRunInput": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "service_id": {
+          "const": "transform"
+        },
+        "configuration_revision": {
+          "$ref": "#/$defs/Version"
+        },
+        "binding_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "capability": {
+          "$ref": "#/$defs/TransformCapability"
+        },
+        "sources": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RepositorySourceRef"
+          },
+          "maxItems": 1,
+          "minItems": 1
+        },
+        "transform_input": {
+          "$ref": "#/$defs/TransformRunOptions"
+        },
+        "parent_task_ref": {
+          "$ref": "#/$defs/RecordRef"
+        }
+      },
+      "required": [
+        "service_id",
+        "configuration_revision",
+        "binding_id",
+        "capability",
+        "sources",
+        "transform_input"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "capability": {
+                "const": "refactor"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "transform_input": {
+                "properties": {
+                  "goal": {
+                    "properties": {
+                      "kind": {
+                        "const": "refactor"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "capability": {
+                "const": "dependency_upgrade"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "transform_input": {
+                "properties": {
+                  "goal": {
+                    "properties": {
+                      "kind": {
+                        "const": "dependency_upgrade"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "LegacyRunInput": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "configuration_revision": {
+          "$ref": "#/$defs/Version"
+        },
+        "binding_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "capability": {
+          "$ref": "#/$defs/SharedCapability"
+        },
+        "sources": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RecordRef"
+          },
+          "maxItems": 100,
+          "minItems": 1
+        },
+        "pr_base": {
+          "$ref": "#/$defs/Revision"
+        },
+        "pr_head": {
+          "$ref": "#/$defs/Revision"
+        },
+        "parent_task_ref": {
+          "$ref": "#/$defs/RecordRef"
+        },
+        "service_id": {
+          "$ref": "#/$defs/ServiceId"
+        },
+        "devops_input": {
+          "$ref": "#/$defs/DevopsRunOptions"
+        }
+      },
+      "required": [
+        "configuration_revision",
+        "binding_id",
+        "capability"
+      ],
+      "dependentRequired": {
+        "pr_base": [
+          "pr_head"
+        ],
+        "pr_head": [
+          "pr_base"
+        ]
+      },
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "service_id"
+            ],
+            "properties": {
+              "service_id": {
+                "const": "devops"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "devops_input"
+            ],
+            "properties": {
+              "capability": {
+                "enum": [
+                  "investigation",
+                  "release_readiness",
+                  "release_verification"
+                ]
+              }
+            },
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "pr_base"
+                  ]
+                },
+                {
+                  "required": [
+                    "pr_head"
+                  ]
+                }
+              ]
+            }
+          },
+          "else": {
+            "required": [
+              "sources"
+            ],
+            "not": {
+              "required": [
+                "devops_input"
+              ]
+            },
+            "if": {
+              "required": [
+                "service_id"
+              ],
+              "properties": {
+                "service_id": {
+                  "const": "well_architected"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "capability": {
+                  "$ref": "#/$defs/WellArchitectedCapability"
+                },
+                "sources": {
+                  "minItems": 1,
+                  "items": {
+                    "$ref": "#/$defs/WellArchitectedSourceRef"
+                  }
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "capability": {
+                  "$ref": "#/$defs/Capability"
+                },
+                "sources": {
+                  "minItems": 1
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "capability": {
+                "const": "threat_model"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "sources": {
+                "items": {
+                  "$ref": "#/$defs/DocumentSourceRef"
+                }
+              }
+            },
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "pr_base"
+                  ]
+                },
+                {
+                  "required": [
+                    "pr_head"
+                  ]
+                }
+              ]
+            }
+          },
+          "else": {
+            "if": {
+              "properties": {
+                "capability": {
+                  "const": "code_review"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "sources": {
+                  "items": {
+                    "$ref": "#/$defs/RepositorySourceRef"
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "capability": {
+                "const": "investigation"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "devops_input": {
+                "$ref": "#/$defs/DevopsInvestigationInput"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "capability": {
+                "const": "release_readiness"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "devops_input": {
+                "$ref": "#/$defs/DevopsReadinessInput"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "capability": {
+                "const": "release_verification"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "devops_input": {
+                "$ref": "#/$defs/DevopsVerificationInput"
+              }
+            }
+          }
+        },
+        {
+          "not": {
+            "required": [
+              "service_id"
+            ],
+            "properties": {
+              "service_id": {
+                "const": "transform"
+              }
+            }
+          }
+        }
+      ]
+    },
     "RunInput": {
       "oneOf": [
         {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "configuration_revision": {
-              "$ref": "#/$defs/Version"
-            },
-            "binding_id": {
-              "$ref": "#/$defs/Id"
-            },
-            "capability": {
-              "$ref": "#/$defs/SharedCapability"
-            },
-            "sources": {
-              "type": "array",
-              "items": {
-                "$ref": "#/$defs/RecordRef"
-              },
-              "maxItems": 100,
-              "minItems": 1
-            },
-            "pr_base": {
-              "$ref": "#/$defs/Revision"
-            },
-            "pr_head": {
-              "$ref": "#/$defs/Revision"
-            },
-            "parent_task_ref": {
-              "$ref": "#/$defs/RecordRef"
-            },
-            "service_id": {
-              "$ref": "#/$defs/ServiceId"
-            },
-            "devops_input": {
-              "$ref": "#/$defs/DevopsRunOptions"
-            }
-          },
-          "required": [
-            "configuration_revision",
-            "binding_id",
-            "capability"
-          ],
-          "dependentRequired": {
-            "pr_base": [
-              "pr_head"
-            ],
-            "pr_head": [
-              "pr_base"
-            ]
-          },
-          "allOf": [
+          "oneOf": [
             {
-              "if": {
-                "required": [
-                  "service_id"
-                ],
-                "properties": {
-                  "service_id": {
-                    "const": "devops"
-                  }
-                }
-              },
-              "then": {
-                "required": [
-                  "devops_input"
-                ],
-                "properties": {
-                  "capability": {
-                    "enum": [
-                      "investigation",
-                      "release_readiness",
-                      "release_verification"
-                    ]
-                  }
-                },
-                "not": {
-                  "anyOf": [
-                    {
-                      "required": [
-                        "pr_base"
-                      ]
-                    },
-                    {
-                      "required": [
-                        "pr_head"
-                      ]
-                    }
-                  ]
-                }
-              },
-              "else": {
-                "required": [
-                  "sources"
-                ],
-                "not": {
-                  "required": [
-                    "devops_input"
-                  ]
-                },
-                "if": {
-                  "required": [
-                    "service_id"
-                  ],
-                  "properties": {
-                    "service_id": {
-                      "const": "well_architected"
-                    }
-                  }
-                },
-                "then": {
-                  "properties": {
-                    "capability": {
-                      "$ref": "#/$defs/WellArchitectedCapability"
-                    },
-                    "sources": {
-                      "minItems": 1,
-                      "items": {
-                        "$ref": "#/$defs/WellArchitectedSourceRef"
-                      }
-                    }
-                  }
-                },
-                "else": {
-                  "properties": {
-                    "capability": {
-                      "$ref": "#/$defs/Capability"
-                    },
-                    "sources": {
-                      "minItems": 1
-                    }
-                  }
-                }
-              }
+              "$ref": "#/$defs/LegacyRunInput"
             },
             {
-              "if": {
-                "properties": {
-                  "capability": {
-                    "const": "threat_model"
-                  }
-                }
-              },
-              "then": {
-                "properties": {
-                  "sources": {
-                    "items": {
-                      "$ref": "#/$defs/DocumentSourceRef"
-                    }
-                  }
-                },
-                "not": {
-                  "anyOf": [
-                    {
-                      "required": [
-                        "pr_base"
-                      ]
-                    },
-                    {
-                      "required": [
-                        "pr_head"
-                      ]
-                    }
-                  ]
-                }
-              },
-              "else": {
-                "if": {
-                  "properties": {
-                    "capability": {
-                      "const": "code_review"
-                    }
-                  }
-                },
-                "then": {
-                  "properties": {
-                    "sources": {
-                      "items": {
-                        "$ref": "#/$defs/RepositorySourceRef"
-                      }
-                    }
-                  }
-                }
-              }
-            },
-            {
-              "if": {
-                "properties": {
-                  "capability": {
-                    "const": "investigation"
-                  }
-                }
-              },
-              "then": {
-                "properties": {
-                  "devops_input": {
-                    "$ref": "#/$defs/DevopsInvestigationInput"
-                  }
-                }
-              }
-            },
-            {
-              "if": {
-                "properties": {
-                  "capability": {
-                    "const": "release_readiness"
-                  }
-                }
-              },
-              "then": {
-                "properties": {
-                  "devops_input": {
-                    "$ref": "#/$defs/DevopsReadinessInput"
-                  }
-                }
-              }
-            },
-            {
-              "if": {
-                "properties": {
-                  "capability": {
-                    "const": "release_verification"
-                  }
-                }
-              },
-              "then": {
-                "properties": {
-                  "devops_input": {
-                    "$ref": "#/$defs/DevopsVerificationInput"
-                  }
-                }
-              }
+              "$ref": "#/$defs/TransformRunInput"
             }
           ]
         },
@@ -4062,7 +4392,148 @@
         }
       ]
     },
-    "Result": {
+    "TransformCheck": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/Id"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "passed",
+            "failed",
+            "unknown"
+          ]
+        },
+        "evidence_ref": {
+          "$ref": "#/$defs/RecordRef"
+        }
+      },
+      "required": [
+        "name",
+        "status"
+      ]
+    },
+    "TransformResultDetail": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "service_id": {
+          "const": "transform"
+        },
+        "original_patch_ref": {
+          "$ref": "#/$defs/RecordRef"
+        },
+        "baseline_checks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TransformCheck"
+          },
+          "maxItems": 100
+        },
+        "candidate_checks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TransformCheck"
+          },
+          "maxItems": 100
+        },
+        "source_ref": {
+          "$ref": "#/$defs/RepositorySourceRef"
+        },
+        "limitations": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000
+          },
+          "maxItems": 100
+        },
+        "provider_state": {
+          "type": "string",
+          "enum": [
+            "not_started",
+            "running",
+            "stopped",
+            "completed",
+            "failed",
+            "unknown"
+          ]
+        },
+        "cost_status": {
+          "type": "string",
+          "enum": [
+            "observed",
+            "unknown"
+          ]
+        }
+      },
+      "required": [
+        "service_id",
+        "baseline_checks",
+        "candidate_checks",
+        "source_ref",
+        "limitations",
+        "provider_state",
+        "cost_status"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "original_patch_ref"
+            ]
+          },
+          "then": {
+            "properties": {
+              "provider_state": {
+                "const": "completed"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "TransformResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "service_id": {
+          "const": "transform"
+        },
+        "result_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "run_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        },
+        "revision": {
+          "$ref": "#/$defs/Version"
+        },
+        "observed_at": {
+          "$ref": "#/$defs/Instant"
+        },
+        "transform_result": {
+          "$ref": "#/$defs/TransformResultDetail"
+        }
+      },
+      "required": [
+        "service_id",
+        "result_id",
+        "run_id",
+        "scope",
+        "revision",
+        "observed_at",
+        "transform_result"
+      ]
+    },
+    "LegacyResult": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
@@ -4462,6 +4933,28 @@
               ]
             }
           }
+        },
+        {
+          "not": {
+            "required": [
+              "service_id"
+            ],
+            "properties": {
+              "service_id": {
+                "const": "transform"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "Result": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/LegacyResult"
+        },
+        {
+          "$ref": "#/$defs/TransformResult"
         }
       ]
     },

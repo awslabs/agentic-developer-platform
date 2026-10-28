@@ -146,6 +146,54 @@ class DevOpsInvestigationInput(BaseModel):
         return self
 
 
+class TransformTarget(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+    kind: Literal["dependency", "runtime"]
+    name: Identifier
+    version: Identifier
+
+
+class TransformGoal(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+    kind: Literal["refactor", "dependency_upgrade"]
+    summary: Annotated[str, Field(min_length=1, max_length=4000)]
+    target: TransformTarget | None = None
+
+    @model_validator(mode="after")
+    def requires_target_for_upgrade(self):
+        if (self.kind == "dependency_upgrade") != (self.target is not None):
+            raise ValueError("only dependency upgrades require a target")
+        return self
+
+
+class TransformOptions(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+    goal: TransformGoal
+
+
+class TransformRunInput(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+    service_id: Literal["transform"]
+    configuration_revision: Annotated[int, Field(ge=1)]
+    binding_id: Identifier
+    capability: Literal["refactor", "dependency_upgrade"]
+    sources: Annotated[list[RecordRef], Field(min_length=1, max_length=1)]
+    transform_input: TransformOptions
+    parent_task_ref: RecordRef | None = None
+
+    @model_validator(mode="after")
+    def immutable_repository_goal(self):
+        if self.sources[0].record_type != "repository_commit":
+            raise ValueError("transform requires a repository commit")
+        if self.capability != self.transform_input.goal.kind:
+            raise ValueError("goal must match capability")
+        return self
+
+
 class ArtifactRef(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid")
 
@@ -290,17 +338,19 @@ def validate_run_input(value):
     try:
         if not isinstance(value, dict):
             raise ValueError("run input must be an object")
-        service_id = value.get("service_id")
-        if service_id == "finops":
-            model = FinopsRunInput
-        elif service_id == "devops":
-            model = (DevOpsReleaseReadinessInput if value.get("capability") == "release_readiness"
-                     else DevOpsVerificationInput if value.get("capability") == "release_verification"
-                     else DevOpsInvestigationInput)
-        elif service_id == "well_architected":
-            model = WellArchitectedRunInput
-        else:
-            model = RunInput
-        model.model_validate(value)
+        branches = {"security": RunInput, "devops": DevOpsInvestigationInput,
+                    "transform": TransformRunInput, "finops": FinopsRunInput,
+                    "well_architected": WellArchitectedRunInput}
+        service_id = value.get("service_id", "security")
+        if not isinstance(service_id, str):
+            raise ValueError("unsupported service")
+        branch = branches.get(service_id)
+        if branch is None:
+            raise ValueError("unsupported service")
+        if service_id == "devops" and value.get("capability") == "release_readiness":
+            branch = DevOpsReleaseReadinessInput
+        elif service_id == "devops" and value.get("capability") == "release_verification":
+            branch = DevOpsVerificationInput
+        branch.model_validate(value)
     except (ValidationError, ValueError):
         raise HTTPException(422, detail={"code": "validation_error"}) from None

@@ -5,6 +5,7 @@ from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
 
+from l5_services.api.availability import reject_unqualified_transform
 from l5_services.triage import append_triage, triage_history
 
 
@@ -12,6 +13,7 @@ def create_results_router(backend_dependency):
     router = APIRouter(tags=["l5-security"])
 
     async def scoped(backend, product_id, project_id, service_id):
+        reject_unqualified_transform(service_id)
         if service_id not in {"security", "devops"}:
             raise HTTPException(404, detail={"code": "not_found"})
         return await backend.result_store(product_id, project_id, service_id)

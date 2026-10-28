@@ -1,0 +1,521 @@
+{
+  "version": 2,
+  "issue": 9090,
+  "updated_at": "2026-10-28T04:20:10.945Z",
+  "node_address": "l5-transform-9077/epic-9077/w01-contracts-setup/tf01-build",
+  "flow_id": "ad77ae4d-1a03-4466-a500-cc2a82ee77f5",
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Accept typed Transform data without changing existing services",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c2",
+        "AC-01-t1",
+        "AC-01-t2"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "P2",
+      "title": "Deny unsafe execution before any provider or test effects",
+      "status": "blocked",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3"
+      ],
+      "completed": 3,
+      "total": 4
+    },
+    {
+      "id": "P3",
+      "title": "Qualify provider operations without inventing successful recovery",
+      "status": "blocked",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3"
+      ],
+      "completed": 3,
+      "total": 4
+    },
+    {
+      "id": "P4",
+      "title": "Prove contract compatibility through independent scenarios",
+      "status": "done",
+      "taskIds": [
+        "SCN-01-c1",
+        "SCN-01-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "P5",
+      "title": "Prove unsafe executor requests stay blocked",
+      "status": "done",
+      "taskIds": [
+        "SCN-02-c1",
+        "SCN-02-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "P6",
+      "title": "Prove unsupported recovery remains visibly unsupported",
+      "status": "done",
+      "taskIds": [
+        "SCN-03-c1",
+        "SCN-03-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Define strict Transform configuration, run, and result variants",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/run_input.py",
+        "modules/L5-services/src/l5_services/transform_contract.py",
+        "docs/l5-services/contracts/v1/catalog.py"
+      ],
+      "note": "Preserved both parents’ input models unchanged while resolving release-verification conflicts. Transform and existing-service compatibility tests passed.",
+      "planStep": {
+        "id": "P1",
+        "title": "Accept typed Transform data without changing existing services"
+      },
+      "commits": [
+        "73b77a8"
+      ],
+      "started_at": "2026-10-27T23:22:20.124Z",
+      "finished_at": "2026-10-27T23:29:09.449Z",
+      "run_id": "orch:4a8be819-2c04-5457-b8a3-6b0f1863a02b",
+      "attempt": 1,
+      "checkpoint_note": "Preserved both parents’ input models unchanged while resolving release-verification conflicts. Transform and existing-service compatibility tests passed."
+    },
+    {
+      "id": "AC-01-c2",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Register Transform in the shared API and client contract",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/l5-services/contracts/v1/catalog.py",
+        "docs/l5-services/contracts/v1/schemas.json",
+        "docs/l5-services/contracts/v1/mcp-tools.json",
+        "docs/l5-services/contracts/v1/README.md"
+      ],
+      "note": "Retained Transform and incoming DevOps verification schemas. All five generated artifacts match; 133 schemas and 33 operations validated.",
+      "planStep": {
+        "id": "P1",
+        "title": "Accept typed Transform data without changing existing services"
+      },
+      "started_at": "2026-10-27T23:29:09.449Z",
+      "finished_at": "2026-10-27T23:29:09.449Z",
+      "run_id": "orch:4a8be819-2c04-5457-b8a3-6b0f1863a02b",
+      "attempt": 1,
+      "checkpoint_note": "Retained Transform and incoming DevOps verification schemas. All five generated artifacts match; 133 schemas and 33 operations validated."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run contract fixture tests for Transform and legacy round trips",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c2"
+      ],
+      "files": [
+        "modules/L5-services/tests/transform/test_tf01.py"
+      ],
+      "note": "Compatibility tests passed alongside shared-contract, FinOps, Well-Architected and DevOps integration checks.",
+      "planStep": {
+        "id": "P1",
+        "title": "Accept typed Transform data without changing existing services"
+      },
+      "started_at": "2026-10-27T23:29:09.449Z",
+      "finished_at": "2026-10-27T23:29:09.449Z",
+      "run_id": "orch:4a8be819-2c04-5457-b8a3-6b0f1863a02b",
+      "attempt": 1,
+      "checkpoint_note": "Compatibility tests passed alongside shared-contract, FinOps, Well-Architected and DevOps integration checks."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Reject extra fields and foreign service branches in contract fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c2"
+      ],
+      "files": [
+        "modules/L5-services/tests/transform/test_tf01.py"
+      ],
+      "note": "Pydantic and JSON Schema negative cases passed against the repaired merge.",
+      "planStep": {
+        "id": "P1",
+        "title": "Accept typed Transform data without changing existing services"
+      },
+      "started_at": "2026-10-27T23:29:09.449Z",
+      "finished_at": "2026-10-27T23:29:09.449Z",
+      "run_id": "orch:4a8be819-2c04-5457-b8a3-6b0f1863a02b",
+      "attempt": 1,
+      "checkpoint_note": "Pydantic and JSON Schema negative cases passed against the repaired merge."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Keep unqualified Transform execution disabled and reject fake Task authority",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/api/availability.py",
+        "modules/L5-services/src/l5_services/api/router.py",
+        "modules/L5-services/src/l5_services/api/runs.py",
+        "modules/L5-services/src/l5_services/api/results.py",
+        "modules/L5-services/src/l5_services/workers/execution.py"
+      ],
+      "note": "Transform’s early execution guard remains intact alongside incoming worker behavior. No-effect tests passed.",
+      "planStep": {
+        "id": "P2",
+        "title": "Deny unsafe execution before any provider or test effects"
+      },
+      "commits": [
+        "a84eec5"
+      ],
+      "started_at": "2026-10-27T23:29:09.449Z",
+      "finished_at": "2026-10-27T23:34:15.662Z",
+      "run_id": "orch:4a8be819-2c04-5457-b8a3-6b0f1863a02b",
+      "attempt": 1,
+      "checkpoint_note": "Transform’s early execution guard remains intact alongside incoming worker behavior. No-effect tests passed."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run executor-boundary unit probes for authority and source isolation",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/transform/test_tf01.py",
+        "modules/agent-factory/agent-worker-image/tests/test_codex_kubernetes_validation.py"
+      ],
+      "note": "Transform no-effect tests passed. Prior evidence for 17 unchanged executor tests is retained; those tests were not rerun, and no live isolation proof is claimed.",
+      "planStep": {
+        "id": "P2",
+        "title": "Deny unsafe execution before any provider or test effects"
+      },
+      "started_at": "2026-10-27T23:34:15.662Z",
+      "finished_at": "2026-10-27T23:34:15.662Z",
+      "run_id": "orch:4a8be819-2c04-5457-b8a3-6b0f1863a02b",
+      "attempt": 1,
+      "checkpoint_note": "Transform no-effect tests passed. Prior evidence for 17 unchanged executor tests is retained; those tests were not rerun, and no live isolation proof is claimed."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Deny credential, host, and write-scope access in negative fixture probes",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/transform/test_tf01.py",
+        "modules/tools/validation/tests/test_handler.py"
+      ],
+      "note": "Adversarial Transform API tests passed. Prior evidence for six unchanged Task-service tests is retained; those tests were not rerun.",
+      "planStep": {
+        "id": "P2",
+        "title": "Deny unsafe execution before any provider or test effects"
+      },
+      "started_at": "2026-10-27T23:34:15.662Z",
+      "finished_at": "2026-10-27T23:34:15.662Z",
+      "run_id": "orch:4a8be819-2c04-5457-b8a3-6b0f1863a02b",
+      "attempt": 1,
+      "checkpoint_note": "Adversarial Transform API tests passed. Prior evidence for six unchanged Task-service tests is retained; those tests were not rerun."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Qualify pinned executor boundary on a live authorized target",
+      "status": "blocked",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "docs/l5-services/transform/qualification.md"
+      ],
+      "note": "Unchanged: TF01 and the executor owner require an authorized L5 bridge and live target. Not attempted; outside this merge decision.",
+      "planStep": {
+        "id": "P2",
+        "title": "Deny unsafe execution before any provider or test effects"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: TF01 and the executor owner require an authorized L5 bridge and live target. Not attempted; outside this merge decision."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Record versioned provider capabilities and fail-closed recovery verdicts",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/l5-services/transform/qualification.md",
+        "docs/l5-services/transform/qualification-v1.json",
+        "modules/L5-services/src/l5_services/adapters/transform/qualification.py"
+      ],
+      "note": "Unsupported/unqualified verdicts remain unchanged; synthetic qualification checks passed.",
+      "planStep": {
+        "id": "P3",
+        "title": "Qualify provider operations without inventing successful recovery"
+      },
+      "commits": [
+        "3aa8f07"
+      ],
+      "started_at": "2026-10-27T23:34:15.662Z",
+      "finished_at": "2026-10-27T23:38:37.744Z",
+      "run_id": "orch:4a8be819-2c04-5457-b8a3-6b0f1863a02b",
+      "attempt": 1,
+      "checkpoint_note": "Unsupported/unqualified verdicts remain unchanged; synthetic qualification checks passed."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run pinned-response submit/read/resume contract tests",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/transform/test_tf01.py"
+      ],
+      "note": "Synthetic matching-readback and unqualified-path tests passed; no native qualification is claimed.",
+      "planStep": {
+        "id": "P3",
+        "title": "Qualify provider operations without inventing successful recovery"
+      },
+      "started_at": "2026-10-27T23:38:37.744Z",
+      "finished_at": "2026-10-27T23:38:37.744Z",
+      "run_id": "orch:4a8be819-2c04-5457-b8a3-6b0f1863a02b",
+      "attempt": 1,
+      "checkpoint_note": "Synthetic matching-readback and unqualified-path tests passed; no native qualification is claimed."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Reject replacement submit and false remote cancellation after loss",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/transform/test_tf01.py"
+      ],
+      "note": "Synthetic Transform recovery cases and affected DevOps/shared-worker recovery integration tests passed.",
+      "planStep": {
+        "id": "P3",
+        "title": "Qualify provider operations without inventing successful recovery"
+      },
+      "started_at": "2026-10-27T23:38:37.744Z",
+      "finished_at": "2026-10-27T23:38:37.744Z",
+      "run_id": "orch:4a8be819-2c04-5457-b8a3-6b0f1863a02b",
+      "attempt": 1,
+      "checkpoint_note": "Synthetic Transform recovery cases and affected DevOps/shared-worker recovery integration tests passed."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Capture actual provider operation and recovery receipts when authorized",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "docs/l5-services/transform/qualification.md"
+      ],
+      "note": "Unchanged: TF01 needs selected-role verification, authorized budget, a pinned provider CLI/job and private receipts. No credential commands or paid probes ran.",
+      "planStep": {
+        "id": "P3",
+        "title": "Qualify provider operations without inventing successful recovery"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: TF01 needs selected-role verification, authorized budget, a pinned provider CLI/job and private receipts. No credential commands or paid probes ran."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Wire contract-compatibility fixtures to service entry points",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/tests/transform/test_tf01.py"
+      ],
+      "note": "Existing MCP/OpenAPI and service-route scenario wiring was preserved and exercised.",
+      "planStep": {
+        "id": "P4",
+        "title": "Prove contract compatibility through independent scenarios"
+      },
+      "commits": [
+        "475ec7b"
+      ],
+      "started_at": "2026-10-27T23:38:37.744Z",
+      "finished_at": "2026-10-27T23:41:10.501Z",
+      "run_id": "orch:4a8be819-2c04-5457-b8a3-6b0f1863a02b",
+      "attempt": 1,
+      "checkpoint_note": "Existing MCP/OpenAPI and service-route scenario wiring was preserved and exercised."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run test_contract_compatibility with pinned fixture and isolated scope",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/transform/test_tf01.py"
+      ],
+      "note": "Scenario passed against the regenerated contracts; Transform execution remains disabled.",
+      "planStep": {
+        "id": "P4",
+        "title": "Prove contract compatibility through independent scenarios"
+      },
+      "started_at": "2026-10-27T23:41:10.501Z",
+      "finished_at": "2026-10-27T23:41:10.501Z",
+      "run_id": "orch:4a8be819-2c04-5457-b8a3-6b0f1863a02b",
+      "attempt": 1,
+      "checkpoint_note": "Scenario passed against the regenerated contracts; Transform execution remains disabled."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Wire executor-denial scenario to the selected control boundary",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/tests/transform/test_tf01.py",
+        "modules/agent-factory/agent-worker-image/tests/test_codex_kubernetes_validation.py"
+      ],
+      "note": "Scenario wiring remains unchanged; prior executor inspection is retained.",
+      "planStep": {
+        "id": "P5",
+        "title": "Prove unsafe executor requests stay blocked"
+      },
+      "commits": [
+        "d834bdb"
+      ],
+      "started_at": "2026-10-27T23:41:10.501Z",
+      "finished_at": "2026-10-27T23:43:14.208Z",
+      "run_id": "orch:4a8be819-2c04-5457-b8a3-6b0f1863a02b",
+      "attempt": 1,
+      "checkpoint_note": "Scenario wiring remains unchanged; prior executor inspection is retained."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run test_executor_boundary against adversarial pinned fixtures",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/transform/test_tf01.py",
+        "modules/agent-factory/agent-worker-image/tests/test_codex_kubernetes_validation.py"
+      ],
+      "note": "Transform scenario passed. Prior 17-test executor result retained, not rerun; live qualification remains blocked.",
+      "planStep": {
+        "id": "P5",
+        "title": "Prove unsafe executor requests stay blocked"
+      },
+      "started_at": "2026-10-27T23:43:14.208Z",
+      "finished_at": "2026-10-27T23:43:14.208Z",
+      "run_id": "orch:4a8be819-2c04-5457-b8a3-6b0f1863a02b",
+      "attempt": 1,
+      "checkpoint_note": "Transform scenario passed. Prior 17-test executor result retained, not rerun; live qualification remains blocked."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Wire qualification scenario to provider capability verdicts",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/tests/transform/qualification-scenarios.json",
+        "modules/L5-services/tests/transform/test_tf01.py",
+        "docs/l5-services/transform/qualification.md"
+      ],
+      "note": "Existing synthetic fixture and qualification scenario were preserved and exercised.",
+      "planStep": {
+        "id": "P6",
+        "title": "Prove unsupported recovery remains visibly unsupported"
+      },
+      "commits": [
+        "335860f"
+      ],
+      "started_at": "2026-10-27T23:43:14.208Z",
+      "finished_at": "2026-10-27T23:54:00.547Z",
+      "run_id": "orch:4a8be819-2c04-5457-b8a3-6b0f1863a02b",
+      "attempt": 1,
+      "checkpoint_note": "Existing synthetic fixture and qualification scenario were preserved and exercised."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run test_provider_qualification for unknown and unsupported cases",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/transform/test_tf01.py",
+        "modules/L5-services/tests/transform/qualification-scenarios.json"
+      ],
+      "note": "Scenario and affected worker recovery tests passed. No live provider receipts were collected.",
+      "planStep": {
+        "id": "P6",
+        "title": "Prove unsupported recovery remains visibly unsupported"
+      },
+      "started_at": "2026-10-27T23:54:00.547Z",
+      "finished_at": "2026-10-27T23:54:00.547Z",
+      "run_id": "orch:4a8be819-2c04-5457-b8a3-6b0f1863a02b",
+      "attempt": 1,
+      "checkpoint_note": "Scenario and affected worker recovery tests passed. No live provider receipts were collected."
+    }
+  ]
+}

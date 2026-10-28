@@ -1,6 +1,7 @@
 import re
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Response
+from l5_services.api.availability import reject_unqualified_transform
 from l5_services.api.bindings import create_bindings_router
 from l5_services.api.devops_access import create_devops_access_router
 from l5_services.api.results import create_results_router
@@ -8,6 +9,7 @@ from l5_services.api.runs import create_runs_router
 
 
 def _check_service(service_id: str):
+    reject_unqualified_transform(service_id)
     if service_id not in {"security", "devops"}:
         raise HTTPException(404, detail={"code": "not_found"})
 

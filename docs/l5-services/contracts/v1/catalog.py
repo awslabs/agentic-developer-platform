@@ -40,9 +40,10 @@ def schemas():
     definitions["Visibility"] = enum("only_me", "product_team")
     definitions["Capability"] = enum("threat_model", "code_review")
     definitions["DevopsCapability"] = enum("investigation", "release_readiness", "release_verification", "prevention")
+    definitions["TransformCapability"] = enum("refactor", "dependency_upgrade")
     definitions["WellArchitectedCapability"] = enum("architecture_review")
-    definitions["SharedCapability"] = enum(*definitions["Capability"]["enum"], *definitions["DevopsCapability"]["enum"], *definitions["WellArchitectedCapability"]["enum"])
-    definitions["ServiceId"] = enum("security", "devops", "well_architected")
+    definitions["SharedCapability"] = enum(*definitions["Capability"]["enum"], *definitions["DevopsCapability"]["enum"], *definitions["TransformCapability"]["enum"], *definitions["WellArchitectedCapability"]["enum"])
+    definitions["ServiceId"] = enum("security", "devops", "transform", "well_architected")
     definitions["MonitoringPolicy"] = obj({"poll_interval_seconds": {"type": "integer", "minimum": 60, "maximum": 900, "default": 600}, "poll_grace_seconds": {"type": "integer", "minimum": 60, "maximum": 900, "default": 300}, "stall_after_seconds": {"type": "integer", "minimum": 600, "maximum": 86400}}, optional=("poll_interval_seconds", "poll_grace_seconds", "stall_after_seconds"))
     definitions["EffectiveMonitoringPolicy"] = {**definitions["MonitoringPolicy"], "required": ["poll_interval_seconds", "poll_grace_seconds"]}
     definitions["RecordRef"] = obj({key: ref("Id") for key in ("tenant_id", "project_id", "source_connection_id", "record_type", "record_id")} | {"record_revision": ref("Revision")})
@@ -204,6 +205,27 @@ def schemas():
                            "properties": {"capabilities": {"items": ref("Capability"), "maxItems": 2},
                                           "triggers": {"items": {"properties": {"capability": ref("Capability")}}}}}}},
     ]
+    definitions["TransformTarget"] = obj({"kind": enum("dependency", "runtime"), "name": ref("Id"), "version": ref("Id")})
+    definitions["TransformGoal"] = obj({"kind": ref("TransformCapability"), "summary": text(4000),
+                                        "target": ref("TransformTarget")}, optional=("target",))
+    definitions["TransformGoal"]["allOf"] = [
+        {"if": {"properties": {"kind": {"const": "dependency_upgrade"}}},
+         "then": {"required": ["target"]}, "else": {"not": {"required": ["target"]}}},
+    ]
+    definitions["TransformSettings"] = obj({"connection_ref": ref("RecordRef"),
+        "executor_binding_ref": ref("RecordRef"), "test_policy_ref": ref("RecordRef"),
+        "definition_ref": ref("RecordRef"), "region": ref("Id"),
+        "read_paths": {**array(text(1024)), "minItems": 1},
+        "write_paths": {**array(text(1024)), "minItems": 1},
+        "excluded_paths": array(text(1024)), "goal_defaults": ref("TransformGoal")}, optional=("definition_ref",))
+    definitions["TransformConfigurationInput"] = obj({"service_id": {"const": "transform"},
+        "profile_ref": ref("RecordRef"), "source_refs": {**array(ref("RepositorySourceRef")), "minItems": 1},
+        "capabilities": {**array(ref("TransformCapability"), 2), "minItems": 1, "uniqueItems": True},
+        "enabled": {"type": "boolean"}, "transform": ref("TransformSettings")})
+    definitions["LegacyConfigurationInput"] = definitions.pop("ConfigurationInput")
+    definitions["LegacyConfigurationInput"]["allOf"].append(
+        {"not": {"required": ["service_id"], "properties": {"service_id": {"const": "transform"}}}})
+    definitions["ConfigurationInput"] = {"oneOf": [ref("LegacyConfigurationInput"), ref("TransformConfigurationInput")]}
     definitions["Configuration"] = obj({"configuration_id": ref("Id"), "revision": ref("Version"), "scope": ref("Scope"), "state": enum("draft", "needs_input", "ready", "disabled"), "settings": ref("ConfigurationInput"), "inherited_fields": array(text(255)), "gaps": array(text(255)), "handoff_state": enum("pending", "linked", "conflict", "unavailable"), "hash": ref("Hash")})
     definitions["RefreshInput"] = obj({"profile_ref": ref("RecordRef")})
     definitions["Check"] = obj({"ready": {"type": "boolean"}, "gaps": array(text(255)), "provider_contacted": {"const": False}})
@@ -291,6 +313,21 @@ def schemas():
                                          ("release_readiness", "DevopsReadinessInput"),
                                          ("release_verification", "DevopsVerificationInput"))),
     ]
+    definitions["TransformRunOptions"] = obj({"goal": ref("TransformGoal")})
+    definitions["TransformRunInput"] = obj({"service_id": {"const": "transform"},
+        "configuration_revision": ref("Version"), "binding_id": ref("Id"),
+        "capability": ref("TransformCapability"),
+        "sources": {**array(ref("RepositorySourceRef"), 1), "minItems": 1},
+        "transform_input": ref("TransformRunOptions"), "parent_task_ref": ref("RecordRef")},
+        optional=("parent_task_ref",))
+    definitions["TransformRunInput"]["allOf"] = [
+        {"if": {"properties": {"capability": {"const": capability}}},
+         "then": {"properties": {"transform_input": {"properties": {"goal": {"properties": {"kind": {"const": capability}}}}}}}}
+        for capability in definitions["TransformCapability"]["enum"]]
+    definitions["LegacyRunInput"] = definitions.pop("RunInput")
+    definitions["LegacyRunInput"]["allOf"].append(
+        {"not": {"required": ["service_id"], "properties": {"service_id": {"const": "transform"}}}})
+    definitions["RunInput"] = {"oneOf": [ref("LegacyRunInput"), ref("TransformRunInput")]}
     definitions["VerificationScenarioSpec"] = obj({
         "artifact": ref("ArtifactRef"), "max_requests": {"type": "integer", "minimum": 1, "maximum": 20},
         "timeout_seconds": {"type": "integer", "minimum": 1, "maximum": 300},
@@ -439,6 +476,25 @@ def schemas():
          "then": {"properties": {"coverage": {"const": "unknown"}},
                   "not": {"anyOf": [{"required": ["findings_artifact"]}, {"required": ["publication_id"]}]}}},
     ]
+    definitions["TransformCheck"] = obj({"name": ref("Id"), "status": enum("passed", "failed", "unknown"),
+                                         "evidence_ref": ref("RecordRef")}, optional=("evidence_ref",))
+    definitions["TransformResultDetail"] = obj({"service_id": {"const": "transform"},
+        "original_patch_ref": ref("RecordRef"), "baseline_checks": array(ref("TransformCheck")),
+        "candidate_checks": array(ref("TransformCheck")), "source_ref": ref("RepositorySourceRef"),
+        "limitations": array(text(1000)),
+        "provider_state": enum("not_started", "running", "stopped", "completed", "failed", "unknown"),
+        "cost_status": enum("observed", "unknown")}, optional=("original_patch_ref",))
+    definitions["TransformResultDetail"]["allOf"] = [
+        {"if": {"required": ["original_patch_ref"]},
+         "then": {"properties": {"provider_state": {"const": "completed"}}}}]
+    definitions["TransformResult"] = obj({"service_id": {"const": "transform"},
+        "result_id": ref("Id"), "run_id": ref("Id"), "scope": ref("Scope"),
+        "revision": ref("Version"), "observed_at": ref("Instant"),
+        "transform_result": ref("TransformResultDetail")})
+    definitions["LegacyResult"] = definitions.pop("Result")
+    definitions["LegacyResult"]["allOf"].append(
+        {"not": {"required": ["service_id"], "properties": {"service_id": {"const": "transform"}}}})
+    definitions["Result"] = {"oneOf": [ref("LegacyResult"), ref("TransformResult")]}
     definitions["Publication"] = obj({"publication_id": ref("Id"), "result_id": ref("Id"), "state": enum("pending", "publishing", "published", "retry_wait", "unavailable", "invalidation_pending", "invalidated"), "contribution_hash": ref("Hash"), "receipt_id": ref("Id"), "consumer_revision": ref("Revision"), "invalidation_watermark": {"type": "integer", "minimum": 0}}, optional=("receipt_id", "consumer_revision"))
     definitions["Publication"]["allOf"] = [{"if": {"properties": {"state": {"const": "published"}}}, "then": {"required": ["receipt_id", "consumer_revision"]}}]
     definitions["Contribution"] = obj({"schema_version": {"const": "1.0"}, "contribution_id": ref("Id"), "scope": ref("Scope"), "result_ref": ref("RecordRef"), "run_id": ref("Id"), "native_job_ref": ref("RecordRef"), "manifest_ref": ref("ArtifactRef"), "source_refs": array(ref("RecordRef")), "classification": enum("public", "internal", "confidential", "restricted"), "validation": enum("candidate", "supported", "contradicted", "unverified"), "observed_at": ref("Instant"), "causal_origin": ref("Id"), "evidence": array(ref("ArtifactRef")), "invalidation_watermark": {"type": "integer", "minimum": 0}})

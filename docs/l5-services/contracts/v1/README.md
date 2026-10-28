@@ -1,5 +1,18 @@
 # Contract v1
 
+## Transform contract (TF01)
+
+The existing configuration, run and result operation IDs now describe a strict
+`service_id: transform` variant. An omitted service ID still means Security;
+DevOps continues to require `service_id: devops`. Transform configuration pins
+a repository source, connection, executor binding and test policy; run input
+selects one immutable repository commit and a typed refactor or dependency
+upgrade goal. A Transform result carries original-patch, before/after-check,
+provenance, limitation and cost-status fields instead of Security findings.
+The proposed schema/client operation matrix does **not** enable the gateway,
+executor or provider: those remain unavailable until the separate authority,
+isolation and provider qualifications in the Transform architecture are proven.
+
 Proposed, not deployed. [Architecture](../../architecture.md) is normative for
 authorization, transitions and concurrency constraints that JSON Schema alone
 cannot express. `catalog.py` generates the strict schemas, OpenAPI 3.1 definition,
