@@ -52,7 +52,7 @@ def test_cleanup_identity_must_be_positively_absent(fault):
         )
 
 
-@pytest.mark.parametrize("length", [14, 17, 18, 25])
+@pytest.mark.parametrize("length", [14, 17, 18, 24, 25])
 @pytest.mark.parametrize("qualified_cleanup", [False, True])
 def test_retirement_grants_require_the_additional_source_qualification(
     length, qualified_cleanup
