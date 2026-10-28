@@ -50,6 +50,18 @@ run "preparation_requires_exact_network_and_gateway_boundaries" {
   }
   assert {
     condition = (
+      contains(local.tools_handoff_actions, "apigateway:UpdateRestApiPolicy") &&
+      length([for statement in jsondecode(aws_iam_role_policy.tools_handoff_preparation[0].policy).Statement : statement
+        if statement.Effect == "Allow" && try(statement.Action == "apigateway:UpdateRestApiPolicy" && statement.Resource == "arn:aws:apigateway:us-east-1::/restapis/api123", false)
+      ]) == 1 &&
+      anytrue([for statement in jsondecode(aws_iam_role_policy.tools_handoff_preparation[0].policy).Statement :
+        statement.Effect == "Deny" && try(statement.Action == "apigateway:UpdateRestApiPolicy" && statement.NotResource == "arn:aws:apigateway:us-east-1::/restapis/api123", false)
+      ])
+    )
+    error_message = "Preparing the API policy requires UpdateRestApiPolicy within the action ceiling and only on the selected API."
+  }
+  assert {
+    condition = (
       length(aws_iam_role_policy.tools_handoff_preparation) == 1 &&
       alltrue([for statement in jsondecode(aws_iam_role_policy.tools_handoff_preparation[0].policy).Statement :
         statement.Effect != "Allow" || !contains(try(tolist(statement.Action), [statement.Action]), "iam:PutRolePolicy") ||
@@ -108,6 +120,13 @@ run "dedicated_environment_and_exact_resources" {
       "arn:aws:bedrock-agentcore:us-east-1:123456789012:gateway/example/target/jira",
       "arn:aws:bedrock-agentcore:us-east-1:123456789012:gateway/example/target/slack",
     ]
+  }
+  assert {
+    condition = (
+      !contains(local.tools_handoff_actions, "apigateway:UpdateRestApiPolicy") &&
+      length(aws_iam_role_policy.tools_handoff_preparation) == 0
+    )
+    error_message = "Switching already prepared routes must not grant API resource-policy editing authority."
   }
   assert {
     condition = (
