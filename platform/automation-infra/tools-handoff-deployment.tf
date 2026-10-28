@@ -37,7 +37,7 @@ locals {
   tools_handoff_actions = concat([
     "sts:GetCallerIdentity", "eks:DescribeCluster", "apigateway:GET", "apigateway:PATCH", "bedrock-agentcore:GetGatewayTarget",
     "s3:PutObject",
-  ], local.tools_handoff_preparation_actions)
+  ], local.tools_handoff_preparation_actions, local.tools_handoff_target_actions)
 }
 
 resource "aws_iam_role" "tools_handoff" {
