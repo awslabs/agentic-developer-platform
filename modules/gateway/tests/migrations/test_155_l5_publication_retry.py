@@ -12,7 +12,7 @@ from tests.migrations.conftest_postgres import GATEWAY_ROOT, run_alembic, upgrad
 
 def test_publication_retry_bridge_extends_finops_history():
     scripts = ScriptDirectory(str(GATEWAY_ROOT / "alembic"))
-    assert scripts.get_heads() == ["158_l5_cost_collections"]
+    assert scripts.get_heads() == ["163_merge_connector_cost"]
     assert scripts.get_revision("155_l5_publication_retry").down_revision == "154_l5_finops_ownership"
 
 
@@ -22,7 +22,7 @@ def test_gateway_upgrade_preserves_scoped_retry_receipts(pg_url):
     try:
         with engine.connect() as connection:
             assert not inspect(connection).has_table(PublicationRetryReceipt.__tablename__)
-        upgrade(pg_url)
+        upgrade(pg_url, "155_l5_publication_retry")
         with engine.begin() as connection:
             inspector = inspect(connection)
             columns = {column["name"]: column for column in inspector.get_columns(PublicationRetryReceipt.__tablename__)}
@@ -52,12 +52,13 @@ def test_gateway_upgrade_preserves_scoped_retry_receipts(pg_url):
             with pytest.raises(IntegrityError), connection.begin_nested():
                 connection.execute(PublicationRetryReceipt.__table__.insert().values(**receipt))
             before = connection.execute(select(PublicationRetryReceipt).order_by(PublicationRetryReceipt.actor_id)).mappings().all()
+        upgrade(pg_url, "155_l5_publication_retry")
         upgrade(pg_url)
         refused = run_alembic(pg_url, "downgrade", "154_l5_finops_ownership")
         assert refused.returncode != 0
         assert "retains work history" in refused.stderr
         with engine.connect() as connection:
-            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "158_l5_cost_collections"
+            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "163_merge_connector_cost"
             assert connection.execute(select(PublicationRetryReceipt).order_by(PublicationRetryReceipt.actor_id)).mappings().all() == before
     finally:
         engine.dispose()

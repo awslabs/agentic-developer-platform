@@ -69,6 +69,7 @@ INTERNAL_ROUTE_MODULES = (
     "src.internal.l5_credential_routes",
     "src.internal.l5_product_routes",
     "src.internal.l5_snapshot_routes",
+    "src.internal.connector_context_routes",
 )
 
 # The full internal-plane surface as of this change, as (path, method) pairs.
@@ -103,6 +104,10 @@ EXPECTED_INTERNAL_ROUTES = {
     ("/internal/v1/products/{product_id}/projects/{project_id}/bindings", "GET"),
     ("/internal/v1/products/{product_id}/projects/{project_id}/sources", "GET"),
     ("/internal/v1/products/{product_id}/projects/{project_id}/source-snapshots/{snapshot_id}/read", "POST"),
+    ("/internal/v1/connector-contexts/module/{tenant_id}", "PUT"),
+    ("/internal/v1/connector-contexts/resolve", "POST"),
+    ("/internal/v1/connector-contexts/{handle}", "GET"),
+    ("/internal/v1/connector-contexts/{handle}/derive", "POST"),
     ("/internal/v1/provenance", "POST"),
     ("/internal/v1/knowledge-assets/status-callback", "POST"),
     ("/internal/v1/knowledge-assets/ingestion-control", "POST"),
