@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 from botocore.exceptions import BotoCoreError, ClientError
 from sqlalchemy import or_, select, update
 
-from l5_services.adapters.devops.observations import readback_native_tasks
+from l5_services.adapters.devops.observations import readback_native_tasks, readback_prevention
 from l5_services.devops.monitoring import reconcile_native_run
 from l5_services.devops.results import record_native_result
 from l5_services.models.binding import Binding
@@ -38,6 +38,7 @@ async def sweep_native_bindings(sessions, authorize, *, now, limit=10, observe_r
             provider_session = await authorize(binding)
             async with sessions() as session:
                 await readback_native_tasks(session, binding, scope, provider_session, now=now)
+                await readback_prevention(session, binding, scope, provider_session, now=now)
             client = provider_session.client("devops-agent")
             for run in due:
                 task_id = run.input.get("native_task_id")

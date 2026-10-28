@@ -21,7 +21,7 @@ def test_l5_and_conversation_migrations_converge_without_rewriting_parents():
     }
     assert scripts.get_revision("146_project_budgets").down_revision == "145_conversation_list_indexes"
     assert scripts.get_revision("148_l5_results_knowledge").down_revision == "147_merge_l5_list_indexes"
-    assert scripts.get_heads() == ["151_merge_gitlab_l5_runs"]
+    assert scripts.get_heads() == ["152_merge_gitlab_prevention"]
     assert set(scripts.get_revision("147_merge_l5_list_indexes").down_revision) == {
         "146_merge_l5_request_logs",
         "145_conversation_list_indexes",
@@ -126,13 +126,13 @@ def test_upgrade_from_each_parent_preserves_usage_and_l5_history(pg_url, previou
             )
             if previous_head in {"143_flow_read_revisions", "144_merge_l5_flow_reads"}:
                 assert connection.execute(text("SELECT * FROM orchestration_read_revisions")).one() == flow_revision_before
-            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "151_merge_gitlab_l5_runs"
+            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "152_merge_gitlab_prevention"
 
         refused = run_alembic(pg_url, "downgrade", "141_normalize_environments")
         assert refused.returncode != 0
         assert "The L5 release retains work history and cannot safely be reversed" in refused.stderr
         with engine.connect() as connection:
-            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "151_merge_gitlab_l5_runs"
+            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "152_merge_gitlab_prevention"
             assert dict(connection.execute(text("SELECT * FROM usage_logs")).mappings().one()) == usage_after
             if l5_installed:
                 assert connection.execute(text("SELECT * FROM l5_service_configurations")).one() == configuration_before

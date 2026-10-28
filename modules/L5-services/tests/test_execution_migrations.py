@@ -12,6 +12,7 @@ from l5_services import migrations
 from l5_services.migrations.versions import (
     l5_admission_recovery, l5_bindings_and_setup, l5_configurations, l5_devops_integration_observation,
     l5_devops_resource_observation, l5_devops_knowledge_publication, l5_devops_native_runs,
+    l5_devops_prevention_observation,
     l5_devops_space_intents, l5_events, l5_results_and_triage, l5_runs_and_work,
     l5_worker_attempts, l5_worker_evidence, l5_worker_fences, l5_worker_repair, l5_worker_runtime,
 )
@@ -22,7 +23,8 @@ from tests.migrations.conftest_postgres import pg_url as pg_url
 
 def test_execution_migrations_have_one_head():
     scripts = ScriptDirectory(str(Path(migrations.__file__).parent))
-    assert scripts.get_current_head() == "l5_devops_native_runs"
+    assert scripts.get_current_head() == "l5_devops_prevention_obs"
+    assert l5_devops_prevention_observation.down_revision == l5_devops_native_runs.revision
     assert l5_results_and_triage.down_revision == l5_devops_resource_observation.revision
     revisions = [script.revision for script in scripts.walk_revisions()]
     assert revisions.index(l5_bindings_and_setup.revision) < revisions.index(l5_devops_resource_observation.revision)
@@ -68,6 +70,11 @@ def test_execution_recovery_upgrade_and_downgrade():
             l5_bindings_and_setup.upgrade()
             l5_devops_knowledge_publication.upgrade()
             l5_devops_native_runs.upgrade()
+            l5_devops_prevention_observation.upgrade()
+            assert tuple(connection.execute(text(
+                "SELECT operation_id, prevention_observation, prevention_policy, prevention_operation_id "
+                "FROM l5_devops_space_intents"
+            )).one()) == ("operation-a", None, None, None)
             inspector = inspect(connection)
             for table in Base.metadata.sorted_tables:
                 columns = {column["name"] for column in inspector.get_columns(table.name)}
@@ -77,6 +84,11 @@ def test_execution_recovery_upgrade_and_downgrade():
                 }
             row = connection.execute(text("SELECT run_id, no_effect_proof, retry_of FROM l5_service_runs")).one()
             assert tuple(row) == ("run-a", None, None)
+            l5_devops_prevention_observation.downgrade()
+            assert not {"prevention_observation", "prevention_policy", "prevention_operation_id"} & {
+                column["name"] for column in inspect(connection).get_columns("l5_devops_space_intents")
+            }
+            assert connection.scalar(text("SELECT operation_id FROM l5_devops_space_intents")) == "operation-a"
             l5_devops_native_runs.downgrade()
             l5_devops_knowledge_publication.downgrade()
             l5_bindings_and_setup.downgrade()
@@ -110,6 +122,7 @@ def test_execution_recovery_upgrade_and_downgrade():
     "l5_results_and_triage", "l5_results_events_merge", "l5_results_bindings_merge",
     "l5_bindings_integration_merge",
     "l5_results_integration_merge", "l5_devops_knowledge_pub",
+    "l5_devops_native_runs", "l5_devops_prevention_obs",
 ])
 def test_migration_graph_upgrades_from_either_branch_and_downgrades(initial_revision):
     _assert_migration_round_trip(create_engine("sqlite:///:memory:"), initial_revision)
@@ -120,6 +133,7 @@ def test_migration_graph_upgrades_from_either_branch_and_downgrades(initial_revi
     "l5_results_and_triage", "l5_results_events_merge", "l5_results_bindings_merge",
     "l5_bindings_integration_merge",
     "l5_results_integration_merge", "l5_devops_knowledge_pub",
+    "l5_devops_native_runs", "l5_devops_prevention_obs",
 ])
 def test_migration_graph_upgrades_and_downgrades_postgres(request, initial_revision):
     _assert_migration_round_trip(create_engine(request.getfixturevalue("pg_url")), initial_revision)
@@ -135,7 +149,7 @@ def test_migration_revisions_fit_alembic_version_column():
 
 def _assert_migration_round_trip(engine, initial_revision):
     scripts = ScriptDirectory(str(Path(migrations.__file__).parent))
-    assert scripts.get_current_head() == "l5_devops_native_runs"
+    assert scripts.get_current_head() == "l5_devops_prevention_obs"
     try:
         with engine.begin() as connection:
             for target in (initial_revision, "head"):
@@ -144,7 +158,7 @@ def _assert_migration_round_trip(engine, initial_revision):
                 })
                 with Operations.context(context):
                     context.run_migrations()
-            assert context.get_current_heads() == ("l5_devops_native_runs",)
+            assert context.get_current_heads() == ("l5_devops_prevention_obs",)
             assert set(inspect(connection).get_table_names()) == {
                 *Base.metadata.tables, "alembic_version",
             }

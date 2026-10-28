@@ -565,6 +565,9 @@
             "prevention_enabled": {
               "type": "boolean"
             },
+            "prevention_policy": {
+              "$ref": "#/$defs/DevopsPreventionPolicy"
+            },
             "retention_days": {
               "type": "integer",
               "minimum": 1,
@@ -617,6 +620,34 @@
             }
           ]
         },
+        "DevopsPreventionPolicy": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "goal_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "expression": {
+              "type": "string",
+              "pattern": "^rate\\(([1-9]|[12][0-9]|30) days\\)$"
+            },
+            "timezone": {
+              "const": "UTC"
+            },
+            "missed_run_policy": {
+              "const": "skip"
+            }
+          },
+          "required": [
+            "goal_id",
+            "expression"
+          ]
+        },
+        "Id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
         "DevopsIncidentSource": {
           "type": "object",
           "additionalProperties": false,
@@ -646,11 +677,6 @@
             "environment_ref",
             "trigger_id"
           ]
-        },
-        "Id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 255
         },
         "RecordRef": {
           "type": "object",
@@ -1841,6 +1867,9 @@
             "prevention_enabled": {
               "type": "boolean"
             },
+            "prevention_policy": {
+              "$ref": "#/$defs/DevopsPreventionPolicy"
+            },
             "retention_days": {
               "type": "integer",
               "minimum": 1,
@@ -1893,6 +1922,34 @@
             }
           ]
         },
+        "DevopsPreventionPolicy": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "goal_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "expression": {
+              "type": "string",
+              "pattern": "^rate\\(([1-9]|[12][0-9]|30) days\\)$"
+            },
+            "timezone": {
+              "const": "UTC"
+            },
+            "missed_run_policy": {
+              "const": "skip"
+            }
+          },
+          "required": [
+            "goal_id",
+            "expression"
+          ]
+        },
+        "Id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
         "DevopsIncidentSource": {
           "type": "object",
           "additionalProperties": false,
@@ -1922,11 +1979,6 @@
             "environment_ref",
             "trigger_id"
           ]
-        },
-        "Id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 255
         },
         "RecordRef": {
           "type": "object",
@@ -3093,6 +3145,9 @@
             "prevention_enabled": {
               "type": "boolean"
             },
+            "prevention_policy": {
+              "$ref": "#/$defs/DevopsPreventionPolicy"
+            },
             "retention_days": {
               "type": "integer",
               "minimum": 1,
@@ -3145,6 +3200,34 @@
             }
           ]
         },
+        "DevopsPreventionPolicy": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "goal_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "expression": {
+              "type": "string",
+              "pattern": "^rate\\(([1-9]|[12][0-9]|30) days\\)$"
+            },
+            "timezone": {
+              "const": "UTC"
+            },
+            "missed_run_policy": {
+              "const": "skip"
+            }
+          },
+          "required": [
+            "goal_id",
+            "expression"
+          ]
+        },
+        "Id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
         "DevopsIncidentSource": {
           "type": "object",
           "additionalProperties": false,
@@ -3174,11 +3257,6 @@
             "environment_ref",
             "trigger_id"
           ]
-        },
-        "Id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 255
         },
         "RecordRef": {
           "type": "object",
@@ -4253,6 +4331,9 @@
             "prevention_enabled": {
               "type": "boolean"
             },
+            "prevention_policy": {
+              "$ref": "#/$defs/DevopsPreventionPolicy"
+            },
             "retention_days": {
               "type": "integer",
               "minimum": 1,
@@ -4305,6 +4386,34 @@
             }
           ]
         },
+        "DevopsPreventionPolicy": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "goal_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "expression": {
+              "type": "string",
+              "pattern": "^rate\\(([1-9]|[12][0-9]|30) days\\)$"
+            },
+            "timezone": {
+              "const": "UTC"
+            },
+            "missed_run_policy": {
+              "const": "skip"
+            }
+          },
+          "required": [
+            "goal_id",
+            "expression"
+          ]
+        },
+        "Id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
         "DevopsIncidentSource": {
           "type": "object",
           "additionalProperties": false,
@@ -4334,11 +4443,6 @@
             "environment_ref",
             "trigger_id"
           ]
-        },
-        "Id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 255
         },
         "RecordRef": {
           "type": "object",
@@ -5435,6 +5539,9 @@
             "prevention_enabled": {
               "type": "boolean"
             },
+            "prevention_policy": {
+              "$ref": "#/$defs/DevopsPreventionPolicy"
+            },
             "retention_days": {
               "type": "integer",
               "minimum": 1,
@@ -5487,6 +5594,34 @@
             }
           ]
         },
+        "DevopsPreventionPolicy": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "goal_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "expression": {
+              "type": "string",
+              "pattern": "^rate\\(([1-9]|[12][0-9]|30) days\\)$"
+            },
+            "timezone": {
+              "const": "UTC"
+            },
+            "missed_run_policy": {
+              "const": "skip"
+            }
+          },
+          "required": [
+            "goal_id",
+            "expression"
+          ]
+        },
+        "Id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
         "DevopsIncidentSource": {
           "type": "object",
           "additionalProperties": false,
@@ -5516,11 +5651,6 @@
             "environment_ref",
             "trigger_id"
           ]
-        },
-        "Id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 255
         },
         "RecordRef": {
           "type": "object",
@@ -6995,6 +7125,9 @@
             "prevention_enabled": {
               "type": "boolean"
             },
+            "prevention_policy": {
+              "$ref": "#/$defs/DevopsPreventionPolicy"
+            },
             "retention_days": {
               "type": "integer",
               "minimum": 1,
@@ -7047,6 +7180,34 @@
             }
           ]
         },
+        "DevopsPreventionPolicy": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "goal_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "expression": {
+              "type": "string",
+              "pattern": "^rate\\(([1-9]|[12][0-9]|30) days\\)$"
+            },
+            "timezone": {
+              "const": "UTC"
+            },
+            "missed_run_policy": {
+              "const": "skip"
+            }
+          },
+          "required": [
+            "goal_id",
+            "expression"
+          ]
+        },
+        "Id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
         "DevopsIncidentSource": {
           "type": "object",
           "additionalProperties": false,
@@ -7076,11 +7237,6 @@
             "environment_ref",
             "trigger_id"
           ]
-        },
-        "Id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 255
         },
         "RecordRef": {
           "type": "object",
@@ -9014,6 +9170,726 @@
       "destructiveHint": false
     },
     "x-http-operation": "getBinding"
+  },
+  {
+    "name": "l5___get_devops_prevention",
+    "description": "Selected native goal schedule and observed state",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "product_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "project_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "service_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "binding_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        }
+      },
+      "required": [
+        "product_id",
+        "project_id",
+        "service_id",
+        "binding_id"
+      ]
+    },
+    "outputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "data": {
+          "$ref": "#/$defs/DevopsPreventionStatus"
+        },
+        "http_status": {
+          "const": 200
+        },
+        "etag": {
+          "$ref": "#/$defs/ETag"
+        }
+      },
+      "required": [
+        "data",
+        "http_status"
+      ],
+      "$defs": {
+        "ETag": {
+          "type": "string",
+          "pattern": "^\"[!#-~]+\"$",
+          "maxLength": 128
+        },
+        "DevopsPreventionStatus": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "binding_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "configuration_revision": {
+              "$ref": "#/$defs/Version"
+            },
+            "desired": {
+              "$ref": "#/$defs/DevopsPreventionDesired"
+            },
+            "observed": {
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/DevopsPreventionSchedule"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "status": {
+              "type": "string",
+              "enum": [
+                "ready",
+                "blocked"
+              ]
+            },
+            "reason": {
+              "oneOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "prevention_readback_missing",
+                    "native_schedule_unqualified",
+                    "prevention_state_mismatch",
+                    "prevention_cadence_mismatch",
+                    "prevention_change_pending",
+                    "native_schedule_readback_unavailable"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "binding_id",
+            "configuration_revision",
+            "desired",
+            "observed",
+            "status",
+            "reason"
+          ]
+        },
+        "DevopsPreventionSchedule": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "goals": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/DevopsPreventionGoal"
+              },
+              "maxItems": 100
+            }
+          },
+          "required": [
+            "enabled",
+            "goals"
+          ]
+        },
+        "DevopsPreventionGoal": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "goal_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "goal_type": {
+              "type": "string",
+              "enum": [
+                "CUSTOMER_DEFINED",
+                "ONCALL_REPORT"
+              ]
+            },
+            "state": {
+              "type": "string",
+              "enum": [
+                "ENABLED",
+                "DISABLED"
+              ]
+            },
+            "expression": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 255
+            },
+            "last_task_id": {
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/Id"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "goal_id",
+            "goal_type",
+            "state",
+            "expression",
+            "last_task_id"
+          ]
+        },
+        "Id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "DevopsPreventionDesired": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "goal_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "expression": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 255
+            },
+            "timezone": {
+              "const": "UTC"
+            },
+            "missed_run_policy": {
+              "const": "skip"
+            },
+            "per_run_limits": {
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/Limits"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "cost_control": {
+              "oneOf": [
+                {
+                  "const": "observation_only"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "enabled"
+          ]
+        },
+        "Limits": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "deadline_seconds": {
+              "type": "integer",
+              "minimum": 60,
+              "maximum": 86400
+            },
+            "max_provider_attempts": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10
+            },
+            "max_polls": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2880
+            },
+            "concurrency": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10
+            },
+            "max_cost": {
+              "type": "string",
+              "pattern": "^[0-9]+(\\.[0-9]{1,6})?$"
+            },
+            "currency": {
+              "type": "string",
+              "enum": [
+                "USD"
+              ]
+            },
+            "policy_ref": {
+              "$ref": "#/$defs/RecordRef"
+            }
+          },
+          "required": [
+            "deadline_seconds",
+            "max_provider_attempts",
+            "max_polls",
+            "concurrency",
+            "max_cost",
+            "currency",
+            "policy_ref"
+          ]
+        },
+        "RecordRef": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "tenant_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "project_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "source_connection_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_type": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_revision": {
+              "$ref": "#/$defs/Revision"
+            }
+          },
+          "required": [
+            "tenant_id",
+            "project_id",
+            "source_connection_id",
+            "record_type",
+            "record_id",
+            "record_revision"
+          ]
+        },
+        "Revision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512,
+          "not": {
+            "enum": [
+              "latest",
+              "null",
+              "HEAD"
+            ]
+          }
+        },
+        "Version": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false
+    },
+    "x-http-operation": "getDevopsPrevention"
+  },
+  {
+    "name": "l5___configure_devops_prevention",
+    "description": "Enable, pause or resume selected native goal",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "product_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "project_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "service_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "binding_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "input": {
+          "$ref": "#/$defs/DevopsPreventionInput"
+        },
+        "idempotency_key": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "if_match": {
+          "$ref": "#/$defs/ETag"
+        }
+      },
+      "required": [
+        "product_id",
+        "project_id",
+        "service_id",
+        "binding_id",
+        "input",
+        "idempotency_key",
+        "if_match"
+      ],
+      "$defs": {
+        "ETag": {
+          "type": "string",
+          "pattern": "^\"[!#-~]+\"$",
+          "maxLength": 128
+        },
+        "DevopsPreventionInput": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "configuration_revision": {
+              "$ref": "#/$defs/Version"
+            },
+            "action": {
+              "type": "string",
+              "enum": [
+                "enable",
+                "pause",
+                "resume"
+              ]
+            }
+          },
+          "required": [
+            "configuration_revision",
+            "action"
+          ]
+        },
+        "Version": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "outputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "data": {
+          "$ref": "#/$defs/DevopsPreventionStatus"
+        },
+        "http_status": {
+          "const": 200
+        },
+        "etag": {
+          "$ref": "#/$defs/ETag"
+        }
+      },
+      "required": [
+        "data",
+        "http_status"
+      ],
+      "$defs": {
+        "ETag": {
+          "type": "string",
+          "pattern": "^\"[!#-~]+\"$",
+          "maxLength": 128
+        },
+        "DevopsPreventionStatus": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "binding_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "configuration_revision": {
+              "$ref": "#/$defs/Version"
+            },
+            "desired": {
+              "$ref": "#/$defs/DevopsPreventionDesired"
+            },
+            "observed": {
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/DevopsPreventionSchedule"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "status": {
+              "type": "string",
+              "enum": [
+                "ready",
+                "blocked"
+              ]
+            },
+            "reason": {
+              "oneOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "prevention_readback_missing",
+                    "native_schedule_unqualified",
+                    "prevention_state_mismatch",
+                    "prevention_cadence_mismatch",
+                    "prevention_change_pending",
+                    "native_schedule_readback_unavailable"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "binding_id",
+            "configuration_revision",
+            "desired",
+            "observed",
+            "status",
+            "reason"
+          ]
+        },
+        "DevopsPreventionSchedule": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "goals": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/DevopsPreventionGoal"
+              },
+              "maxItems": 100
+            }
+          },
+          "required": [
+            "enabled",
+            "goals"
+          ]
+        },
+        "DevopsPreventionGoal": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "goal_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "goal_type": {
+              "type": "string",
+              "enum": [
+                "CUSTOMER_DEFINED",
+                "ONCALL_REPORT"
+              ]
+            },
+            "state": {
+              "type": "string",
+              "enum": [
+                "ENABLED",
+                "DISABLED"
+              ]
+            },
+            "expression": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 255
+            },
+            "last_task_id": {
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/Id"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "goal_id",
+            "goal_type",
+            "state",
+            "expression",
+            "last_task_id"
+          ]
+        },
+        "Id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "DevopsPreventionDesired": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "goal_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "expression": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 255
+            },
+            "timezone": {
+              "const": "UTC"
+            },
+            "missed_run_policy": {
+              "const": "skip"
+            },
+            "per_run_limits": {
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/Limits"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "cost_control": {
+              "oneOf": [
+                {
+                  "const": "observation_only"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "enabled"
+          ]
+        },
+        "Limits": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "deadline_seconds": {
+              "type": "integer",
+              "minimum": 60,
+              "maximum": 86400
+            },
+            "max_provider_attempts": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10
+            },
+            "max_polls": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2880
+            },
+            "concurrency": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10
+            },
+            "max_cost": {
+              "type": "string",
+              "pattern": "^[0-9]+(\\.[0-9]{1,6})?$"
+            },
+            "currency": {
+              "type": "string",
+              "enum": [
+                "USD"
+              ]
+            },
+            "policy_ref": {
+              "$ref": "#/$defs/RecordRef"
+            }
+          },
+          "required": [
+            "deadline_seconds",
+            "max_provider_attempts",
+            "max_polls",
+            "concurrency",
+            "max_cost",
+            "currency",
+            "policy_ref"
+          ]
+        },
+        "RecordRef": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "tenant_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "project_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "source_connection_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_type": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_revision": {
+              "$ref": "#/$defs/Revision"
+            }
+          },
+          "required": [
+            "tenant_id",
+            "project_id",
+            "source_connection_id",
+            "record_type",
+            "record_id",
+            "record_revision"
+          ]
+        },
+        "Revision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512,
+          "not": {
+            "enum": [
+              "latest",
+              "null",
+              "HEAD"
+            ]
+          }
+        },
+        "Version": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false
+    },
+    "x-http-operation": "configureDevopsPrevention"
   },
   {
     "name": "l5___list_binding_events",

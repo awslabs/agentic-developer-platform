@@ -893,6 +893,219 @@
         "refresh"
       ]
     },
+    "DevopsPreventionPolicy": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "goal_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "expression": {
+          "type": "string",
+          "pattern": "^rate\\(([1-9]|[12][0-9]|30) days\\)$"
+        },
+        "timezone": {
+          "const": "UTC"
+        },
+        "missed_run_policy": {
+          "const": "skip"
+        }
+      },
+      "required": [
+        "goal_id",
+        "expression"
+      ]
+    },
+    "DevopsPreventionInput": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "configuration_revision": {
+          "$ref": "#/$defs/Version"
+        },
+        "action": {
+          "type": "string",
+          "enum": [
+            "enable",
+            "pause",
+            "resume"
+          ]
+        }
+      },
+      "required": [
+        "configuration_revision",
+        "action"
+      ]
+    },
+    "DevopsPreventionGoal": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "goal_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "goal_type": {
+          "type": "string",
+          "enum": [
+            "CUSTOMER_DEFINED",
+            "ONCALL_REPORT"
+          ]
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "ENABLED",
+            "DISABLED"
+          ]
+        },
+        "expression": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "last_task_id": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/Id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "goal_id",
+        "goal_type",
+        "state",
+        "expression",
+        "last_task_id"
+      ]
+    },
+    "DevopsPreventionSchedule": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "goals": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DevopsPreventionGoal"
+          },
+          "maxItems": 100
+        }
+      },
+      "required": [
+        "enabled",
+        "goals"
+      ]
+    },
+    "DevopsPreventionDesired": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "goal_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "expression": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "timezone": {
+          "const": "UTC"
+        },
+        "missed_run_policy": {
+          "const": "skip"
+        },
+        "per_run_limits": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/Limits"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "cost_control": {
+          "oneOf": [
+            {
+              "const": "observation_only"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "enabled"
+      ]
+    },
+    "DevopsPreventionStatus": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "binding_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "configuration_revision": {
+          "$ref": "#/$defs/Version"
+        },
+        "desired": {
+          "$ref": "#/$defs/DevopsPreventionDesired"
+        },
+        "observed": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/DevopsPreventionSchedule"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "ready",
+            "blocked"
+          ]
+        },
+        "reason": {
+          "oneOf": [
+            {
+              "type": "string",
+              "enum": [
+                "prevention_readback_missing",
+                "native_schedule_unqualified",
+                "prevention_state_mismatch",
+                "prevention_cadence_mismatch",
+                "prevention_change_pending",
+                "native_schedule_readback_unavailable"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "binding_id",
+        "configuration_revision",
+        "desired",
+        "observed",
+        "status",
+        "reason"
+      ]
+    },
     "DevopsSettings": {
       "type": "object",
       "additionalProperties": false,
@@ -969,6 +1182,9 @@
         },
         "prevention_enabled": {
           "type": "boolean"
+        },
+        "prevention_policy": {
+          "$ref": "#/$defs/DevopsPreventionPolicy"
         },
         "retention_days": {
           "type": "integer",

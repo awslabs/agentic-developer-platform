@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import re
+from dataclasses import replace
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from types import SimpleNamespace
@@ -11,6 +12,7 @@ from types import SimpleNamespace
 import boto3
 import httpx
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
+from l5_services.adapters.devops.spaces import SpaceAdapter, SpaceSelection
 from l5_services.admission import reconcile_and_dispatch, retry_and_dispatch, submit_and_dispatch
 from l5_services.api.bindings import BindingStore
 from l5_services.api.configuration import ConfigurationStore, view
@@ -19,6 +21,8 @@ from l5_services.configuration_population import authorized_connection_refs, con
 from l5_services.configuration_readiness import effective_monitoring
 from l5_services.devops.access import authorize_browser_launch
 from l5_services.devops.incident_events import receive_incident_event
+from l5_services.devops.lifecycle import SpaceLifecycle
+from l5_services.devops.prevention import PreventionPolicy, require_native_budget
 from l5_services.devops.trigger_policy import require_new_work
 from l5_services.devops_configuration import integration_readiness
 from l5_services.dispatcher import dispatch_work
@@ -36,10 +40,11 @@ from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from starlette.concurrency import run_in_threadpool
 
-from src.auth.aws_connection_authority import verified_connection_evidence
+from src.auth.aws_connection_authority import connection_material, require_assumed_identity, verified_connection_evidence
 from src.auth.dependencies import get_current_user
 from src.auth.native_launch_revocation import require_native_launch_session
 from src.budget.utils import get_period_start_end
+from src.internal.sts_assume_service import assume_role
 from src.product_onboarding.handoffs import link_l5_configuration
 from src.product_onboarding.source_discovery import authorized_connections
 from src.products import routes as product_routes
@@ -81,7 +86,9 @@ async def _product_call(operation):
 
 
 class GatewayConfigurationBackend:
-    def __init__(self, db: AsyncSession, actor: TokenContext, *, publish=None, delegation_id=None, devops_integration_observer=None):
+    def __init__(
+        self, db: AsyncSession, actor: TokenContext, *, publish=None, delegation_id=None, devops_integration_observer=None, prevention_provider=None
+    ):
         self.db = db
         self.actor = actor
         self.delegation_id = delegation_id
@@ -90,6 +97,181 @@ class GatewayConfigurationBackend:
         self.sessions = async_sessionmaker(db.bind, expire_on_commit=False)
         self.publish = publish
         self.devops_integration_observer = devops_integration_observer
+        self.prevention_provider = prevention_provider
+
+    async def _prevention_target(self, product_id, project_id, binding_id):
+        configuration, version = await self.current(product_id, project_id, "devops")
+        if (
+            self.actor.account_type != "human"
+            or self.actor.auth_source != "jwt"
+            or self.actor.token_use != "access"
+            or configuration.owner_id != self.actor.user_id
+            or configuration.handoff_state != "linked"
+        ):
+            raise HTTPException(404, detail={"code": "not_found"})
+        binding = await BindingStore(self.db, self.store.tenant_id, product_id, project_id, "devops").binding(binding_id)
+        devops = version.settings.get("devops") or {}
+        connection = devops.get("hosting_connection_ref")
+        scope = view(configuration, version)["scope"]
+        if (
+            binding.state != "ready"
+            or binding.configuration_id != configuration.configuration_id
+            or binding.revision != version.revision
+            or binding.scope != scope
+            or not isinstance(connection, dict)
+            or binding.connection_ref != connection
+            or (binding.native_resource_ref or {}).get("record_type") != "agent_space"
+            or (binding.native_resource_ref or {}).get("source_connection_id") != connection.get("source_connection_id")
+            or not (binding.native_resource_ref or {}).get("record_id")
+        ):
+            raise HTTPException(409, detail={"code": "prevention_binding_unverified"})
+        receipts = (
+            await self.db.scalars(
+                select(DevopsSpaceIntent)
+                .where(
+                    DevopsSpaceIntent.tenant_id == self.store.tenant_id,
+                    DevopsSpaceIntent.configuration_revision == version.revision,
+                    DevopsSpaceIntent.selection["binding_id"].as_string() == binding_id,
+                )
+                .limit(2)
+            )
+        ).all()
+        if len(receipts) != 1:
+            raise HTTPException(409, detail={"code": "prevention_space_unverified"})
+        receipt = receipts[0]
+        selection = SpaceSelection(**receipt.selection)
+        identity = binding.provider_identity or {}
+        if (
+            receipt.state not in {"succeeded", "ready"}
+            or receipt.native_space_id != binding.native_resource_ref["record_id"]
+            or (selection.tenant_id, selection.product_id, selection.project_id, selection.binding_id, selection.account_id, selection.region)
+            != (self.store.tenant_id, product_id, project_id, binding_id, identity.get("account_id"), identity.get("region"))
+            or devops.get("region") != selection.region
+        ):
+            raise HTTPException(409, detail={"code": "prevention_space_unverified"})
+        credential = await self.db.get(UserCredential, connection.get("record_id"))
+        if (
+            credential is None
+            or credential.user_id != configuration.owner_id
+            or credential.org_id != self.store.tenant_id
+            or credential.id != connection.get("source_connection_id")
+            or credential.service != "aws"
+            or credential.credential_type != "aws_role"
+            or credential.aws_verified_version_id != connection.get("record_revision")
+        ):
+            raise HTTPException(404, detail={"code": "not_found"})
+        try:
+            verified_connection_evidence(credential)
+        except HTTPException:
+            raise HTTPException(503, detail={"code": "selected_connection_unavailable"}) from None
+        if identity.get("role_arn") != (credential.scopes or {}).get("role_arn") or identity.get("account_id") != (credential.scopes or {}).get(
+            "account_id"
+        ):
+            raise HTTPException(409, detail={"code": "prevention_binding_unverified"})
+        grant = await self.db.scalar(
+            select(CredentialServiceDelegation).where(
+                CredentialServiceDelegation.tenant_id == self.store.tenant_id,
+                CredentialServiceDelegation.product_id == product_id,
+                CredentialServiceDelegation.project_id == project_id,
+                CredentialServiceDelegation.credential_id == credential.id,
+                CredentialServiceDelegation.created_by == configuration.owner_id,
+                CredentialServiceDelegation.service_id == "l5-worker",
+                CredentialServiceDelegation.revoked_at.is_(None),
+                CredentialServiceDelegation.expires_at > datetime.now(UTC),
+            )
+        )
+        if (
+            grant is None
+            or "credential:session" not in grant.operations
+            or "prevention" not in grant.capabilities
+            or grant.binding_generation != binding.generation
+            or {**connection, "record_type": "credential"} not in grant.sources
+        ):
+            raise HTTPException(403, detail={"code": "delegation_denied"})
+        return version, receipt, selection, credential
+
+    async def _prevention_client(self, credential, selection, action_id):
+        if self.prevention_provider is not None:
+            return await self.prevention_provider(credential, selection, action_id)
+        try:
+            helper = SecretsManagerHelper(region_name=get_settings().aws_region)
+            current_version = await run_in_threadpool(helper.current_version_id, credential.secret_arn)
+            if current_version != credential.aws_verified_version_id:
+                raise ValueError("credential version changed")
+            secret, served_version = await run_in_threadpool(helper.get_secret_at_version, credential.secret_arn, current_version)
+            if served_version != current_version:
+                raise ValueError("credential version changed")
+            role, external_id, account = connection_material(json.loads(secret), credential.scopes or {}, credential)
+            if account != selection.account_id:
+                raise ValueError("selected account changed")
+            assumed = await run_in_threadpool(
+                assume_role,
+                role_arn=role,
+                external_id=external_id,
+                session_duration_seconds=900,
+                default_region=selection.region,
+                user_id=self.actor.user_id,
+                agent_id="l5-prevention",
+                task_id=action_id,
+                label=credential.label,
+            )
+            require_assumed_identity(assumed, role)
+            if await run_in_threadpool(helper.current_version_id, credential.secret_arn) != current_version:
+                raise ValueError("credential version changed")
+            return boto3.Session(
+                aws_access_key_id=assumed.access_key_id,
+                aws_secret_access_key=assumed.secret_access_key,
+                aws_session_token=assumed.session_token,
+                region_name=selection.region,
+            ).client("devops-agent")
+        except Exception:
+            raise HTTPException(503, detail={"code": "selected_connection_unavailable"}) from None
+
+    async def prevention_status(self, product_id, project_id, binding_id):
+        version, receipt, selection, credential = await self._prevention_target(product_id, project_id, binding_id)
+        client = await self._prevention_client(credential, selection, receipt.operation_id)
+        lifecycle = SpaceLifecycle(self.sessions, SpaceAdapter(client, account_id=selection.account_id, region=selection.region))
+        status = await lifecycle.prevention_status(selection, receipt.operation_id, version.settings)
+        return {**status, "configuration_revision": version.revision, "binding_id": binding_id}
+
+    async def configure_prevention(self, product_id, project_id, binding_id, revision, action, key, if_match):
+        version, receipt, selection, credential = await self._prevention_target(product_id, project_id, binding_id)
+        if version.revision != revision or if_match != f'"{version.hash}"':
+            raise HTTPException(412, detail={"code": "stale_revision"})
+        try:
+            selected = PreventionPolicy.from_configuration(version.settings)
+            policy = replace(selected, enabled=action != "pause")
+        except ValueError:
+            raise HTTPException(409, detail={"code": "prevention_policy_unavailable"}) from None
+        budget = None
+        if policy.enabled:
+            policy_ref = (version.settings.get("limits") or {}).get("policy_ref") or {}
+            selected_budget = await self.db.get(BudgetConfig, policy_ref.get("record_id")) if isinstance(policy_ref, dict) else None
+            if (
+                selected_budget is not None
+                and selected_budget.org_id == self.store.tenant_id
+                and (selected_budget.entity_type, selected_budget.entity_id) == ("org", self.store.tenant_id)
+            ):
+                budget = {
+                    "enforcement_mode": selected_budget.enforcement_mode,
+                    "tenant_id": self.store.tenant_id,
+                    "project_id": project_id,
+                    "policy_ref": policy_ref,
+                }
+            try:
+                require_native_budget(version.settings, budget, receipt.selection)
+            except ValueError:
+                raise HTTPException(409, detail={"code": "native_budget_unsupported"}) from None
+        client = await self._prevention_client(credential, selection, key)
+        lifecycle = SpaceLifecycle(self.sessions, SpaceAdapter(client, account_id=selection.account_id, region=selection.region))
+        try:
+            await lifecycle.configure_prevention(selection, receipt.operation_id, policy, action_id=key, settings=version.settings, budget=budget)
+            status = await lifecycle.prevention_status(selection, receipt.operation_id, version.settings)
+            return {**status, "configuration_revision": version.revision, "binding_id": binding_id}
+        except (ConnectionError, TimeoutError):
+            raise HTTPException(503, detail={"code": "prevention_readback_unavailable"}) from None
+        except ValueError:
+            raise HTTPException(409, detail={"code": "prevention_outcome_unverified"}) from None
 
     async def binding_store(self, product_id, project_id, service_id):
         await self.current(product_id, project_id, service_id)

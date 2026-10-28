@@ -15,7 +15,7 @@ def test_l5_bridge_installs_module_schema_without_split_gateway_heads():
     config = Config(str(GATEWAY_ROOT / "alembic.ini"))
     config.set_main_option("script_location", str(GATEWAY_ROOT / "alembic"))
     scripts = ScriptDirectory.from_config(config)
-    assert scripts.get_heads() == ["151_merge_gitlab_l5_runs"]
+    assert scripts.get_heads() == ["152_merge_gitlab_prevention"]
     migration = scripts.get_revision("142_l5_security_release")
     assert migration.down_revision == "141_normalize_environments"
     engine = create_engine("sqlite:///:memory:")
@@ -26,6 +26,7 @@ def test_l5_bridge_installs_module_schema_without_split_gateway_heads():
             scripts.get_revision("145_l5_integration_observation").module.upgrade()
             scripts.get_revision("148_l5_results_knowledge").module.upgrade()
             scripts.get_revision("150_l5_devops_native_runs").module.upgrade()
+            scripts.get_revision("151_l5_devops_prevention_obs").module.upgrade()
             tables = set(inspect(connection).get_table_names())
             assert set(L5Base.metadata.tables) <= tables
             assert Run.__tablename__ in tables and Work.__tablename__ in tables

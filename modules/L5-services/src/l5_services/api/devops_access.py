@@ -1,5 +1,8 @@
 """Browser-only native DevOps access on the shared binding API."""
 
+import re
+from typing import Literal
+
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -10,8 +13,40 @@ class BrowserLaunchInput(BaseModel):
     configuration_revision: int = Field(ge=1)
 
 
+class PreventionInput(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    configuration_revision: int = Field(ge=1)
+    action: Literal["enable", "pause", "resume"]
+
+
 def create_devops_access_router(backend_dependency):
     router = APIRouter()
+
+    @router.get("/bindings/{binding_id}/prevention", operation_id="getDevopsPrevention")
+    async def get_prevention(product_id: str, project_id: str, service_id: str, binding_id: str,
+                             response: Response, backend=Depends(backend_dependency)):
+        response.headers["Cache-Control"] = "no-store"
+        if service_id != "devops":
+            raise HTTPException(404, detail={"code": "not_found"})
+        return await backend.prevention_status(product_id, project_id, binding_id)
+
+    @router.post("/bindings/{binding_id}/prevention", operation_id="configureDevopsPrevention")
+    async def configure_prevention(product_id: str, project_id: str, service_id: str, binding_id: str,
+                                   body: PreventionInput, response: Response,
+                                   idempotency_key: str | None = Header(None, alias="Idempotency-Key"),
+                                   if_match: str | None = Header(None, alias="If-Match"),
+                                   backend=Depends(backend_dependency)):
+        response.headers["Cache-Control"] = "no-store"
+        if service_id != "devops":
+            raise HTTPException(404, detail={"code": "not_found"})
+        if not idempotency_key or if_match is None:
+            raise HTTPException(428, detail={"code": "precondition_required"})
+        if re.fullmatch(r"[A-Za-z0-9_-]{16,128}", idempotency_key) is None:
+            raise HTTPException(422, detail={"code": "validation_error"})
+        return await backend.configure_prevention(
+            product_id, project_id, binding_id, body.configuration_revision,
+            body.action, idempotency_key, if_match)
 
     @router.post("/bindings/{binding_id}/browser-launch", operation_id="launchNativeBrowser")
     async def launch_native_browser(product_id: str, project_id: str, service_id: str,

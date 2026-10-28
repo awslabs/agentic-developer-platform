@@ -9,6 +9,8 @@ refreshConfiguration	POST	/configuration/refresh	RefreshInput	Configuration	cond
 checkConfiguration	POST	/configuration/check	-	Check	read	Check configuration only	check	l5___check_configuration
 listBindings	GET	/bindings	-	BindingList	read	Bindings	binding list	l5___list_bindings
 getBinding	GET	/bindings/{binding_id}	-	Binding	read	Binding detail	binding show	l5___get_binding
+getDevopsPrevention	GET	/bindings/{binding_id}/prevention	-	DevopsPreventionStatus	read	Selected native goal schedule and observed state	prevention status	l5___get_devops_prevention
+configureDevopsPrevention	POST	/bindings/{binding_id}/prevention	DevopsPreventionInput	DevopsPreventionStatus	conditional	Enable, pause or resume selected native goal	prevention configure	l5___configure_devops_prevention
 launchNativeBrowser	POST	/bindings/{binding_id}/browser-launch	BrowserLaunchInput	BrowserLaunch	launch	Launch scoped native browser session (UI only)	-	-
 listBindingEvents	GET	/bindings/{binding_id}/events	-	DevopsEventList	read	Native event receipts and reconciliation	binding events	l5___list_binding_events
 startBindingOperation	POST	/binding-operations	BindingInput	Operation	binding	Create / link / verify / update / suspend / resume / unlink / owned cleanup	binding create|link|check|update|suspend|resume|unlink|cleanup	l5___start_binding_operation

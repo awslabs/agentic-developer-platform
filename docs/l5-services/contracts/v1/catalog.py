@@ -108,6 +108,38 @@ def schemas():
     ]
     definitions["DevopsKnowledgePolicy"] = obj({"source_refs": array(ref("RecordRef")), "visibility": ref("Visibility"),
                                                   "publish_results": {"type": "boolean"}, "refresh": enum("manual", "on_change")})
+    definitions["DevopsPreventionPolicy"] = obj({"goal_id": ref("Id"),
+                                                    "expression": {"type": "string", "pattern": r"^rate\(([1-9]|[12][0-9]|30) days\)$"},
+                                                    "timezone": {"const": "UTC"},
+                                                    "missed_run_policy": {"const": "skip"}},
+                                                   optional=("timezone", "missed_run_policy"))
+    definitions["DevopsPreventionInput"] = obj({"configuration_revision": ref("Version"),
+                                                   "action": enum("enable", "pause", "resume")})
+    definitions["DevopsPreventionGoal"] = obj({"goal_id": ref("Id"),
+                                                 "goal_type": enum("CUSTOMER_DEFINED", "ONCALL_REPORT"),
+                                                 "state": enum("ENABLED", "DISABLED"),
+                                                 "expression": text(255),
+                                                 "last_task_id": {"oneOf": [ref("Id"), {"type": "null"}]}})
+    definitions["DevopsPreventionSchedule"] = obj({"enabled": {"type": "boolean"},
+                                                     "goals": array(ref("DevopsPreventionGoal"))})
+    definitions["DevopsPreventionDesired"] = obj({"enabled": {"type": "boolean"},
+                                                    "goal_id": ref("Id"), "expression": text(255),
+                                                    "timezone": {"const": "UTC"},
+                                                    "missed_run_policy": {"const": "skip"},
+                                                    "per_run_limits": {"oneOf": [ref("Limits"), {"type": "null"}]},
+                                                    "cost_control": {"oneOf": [{"const": "observation_only"}, {"type": "null"}]}},
+                                                   optional=("goal_id", "expression", "timezone",
+                                                             "missed_run_policy", "per_run_limits", "cost_control"))
+    definitions["DevopsPreventionStatus"] = obj({"binding_id": ref("Id"),
+                                                   "configuration_revision": ref("Version"),
+                                                   "desired": ref("DevopsPreventionDesired"),
+                                                   "observed": {"oneOf": [ref("DevopsPreventionSchedule"), {"type": "null"}]},
+                                                   "status": enum("ready", "blocked"),
+                                                   "reason": {"oneOf": [enum(
+                                                       "prevention_readback_missing", "native_schedule_unqualified",
+                                                       "prevention_state_mismatch", "prevention_cadence_mismatch",
+                                                       "prevention_change_pending", "native_schedule_readback_unavailable"),
+                                                       {"type": "null"}]}})
     definitions["DevopsSettings"] = obj({"hosting_connection_ref": ref("RecordRef"), "region": text(64),
                                            "space_mode": enum("create", "adopt"), "existing_space_id": ref("Id"),
                                            "accounts": array(ref("DevopsAccount")), "integrations": array(ref("DevopsIntegration")),
@@ -116,8 +148,9 @@ def schemas():
                                            "trigger_policies": array(ref("DevopsTriggerPolicy"), 20),
                                            "incident_sources": array(ref("DevopsIncidentSource")),
                                            "paused": {"type": "boolean"},
-                                           "prevention_enabled": {"type": "boolean"}, "retention_days": {"type": "integer", "minimum": 1, "maximum": 3650},
-                                           "browser_launch_policy": enum("disabled", "scoped_session")}, optional=("existing_space_id", "incident_sources", "paused"))
+                                           "prevention_enabled": {"type": "boolean"}, "prevention_policy": ref("DevopsPreventionPolicy"),
+                                           "retention_days": {"type": "integer", "minimum": 1, "maximum": 3650},
+                                           "browser_launch_policy": enum("disabled", "scoped_session")}, optional=("existing_space_id", "incident_sources", "paused", "prevention_policy"))
     definitions["DevopsSettings"]["allOf"] = [
         {"if": {"properties": {"space_mode": {"const": "adopt"}}},
          "then": {"required": ["existing_space_id"]}, "else": {"not": {"required": ["existing_space_id"]}}},
@@ -399,6 +432,8 @@ OPERATIONS = [
     ("checkConfiguration", "post", "/configuration/check", None, "Check", "read", "check", "Check configuration only"),
     ("listBindings", "get", "/bindings", None, "BindingList", "read", "binding list", "Bindings"),
     ("getBinding", "get", "/bindings/{binding_id}", None, "Binding", "read", "binding show", "Binding detail"),
+    ("getDevopsPrevention", "get", "/bindings/{binding_id}/prevention", None, "DevopsPreventionStatus", "read", "prevention status", "Selected native goal schedule and observed state"),
+    ("configureDevopsPrevention", "post", "/bindings/{binding_id}/prevention", "DevopsPreventionInput", "DevopsPreventionStatus", "conditional", "prevention configure", "Enable, pause or resume selected native goal"),
     ("launchNativeBrowser", "post", "/bindings/{binding_id}/browser-launch", "BrowserLaunchInput", "BrowserLaunch", "launch", "-", "Launch scoped native browser session (UI only)"),
     ("listBindingEvents", "get", "/bindings/{binding_id}/events", None, "DevopsEventList", "read", "binding events", "Native event receipts and reconciliation"),
     ("startBindingOperation", "post", "/binding-operations", "BindingInput", "Operation", "binding", "binding create|link|check|update|suspend|resume|unlink|cleanup", "Create / link / verify / update / suspend / resume / unlink / owned cleanup"),
