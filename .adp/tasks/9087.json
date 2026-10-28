@@ -1,0 +1,843 @@
+{
+  "version": 2,
+  "issue": 9087,
+  "updated_at": "2026-10-28T14:27:06.042Z",
+  "node_address": "l5-finops-9079/epic-9079/w02-execution-clients/fo05-build",
+  "flow_id": "6fe99172-b081-48ce-976b-583b72bcc9e4",
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Make one scoped FinOps inquiry available across Product clients",
+      "status": "in_progress",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c2",
+        "AC-01-c3",
+        "AC-01-c4",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-t0",
+        "AC-01-t4",
+        "AC-01-t5",
+        "AC-01-t6",
+        "F1-repair",
+        "F2-repair"
+      ],
+      "completed": 12,
+      "total": 12
+    },
+    {
+      "id": "P2",
+      "title": "Prevent cross-scope disclosure and unsafe retries",
+      "status": "in_progress",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-c-wire",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3",
+        "AC-02-t0",
+        "F3-repair"
+      ],
+      "completed": 7,
+      "total": 7
+    },
+    {
+      "id": "P3",
+      "title": "Present uncertain outcomes without changing the original answer",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-c2",
+        "AC-03-t1",
+        "AC-03-t2"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "P4",
+      "title": "Verify the three controlled client journeys and hand off live proof",
+      "status": "blocked",
+      "taskIds": [
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "SCN-01-t2",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "SCN-02-t2",
+        "SCN-03-c1",
+        "SCN-03-t1",
+        "SCN-03-t2"
+      ],
+      "completed": 6,
+      "total": 9
+    },
+    {
+      "id": "P5",
+      "title": "Keep the FinOps changes compatible with the current base",
+      "status": "in_progress",
+      "taskIds": [
+        "BASE-REPAIR",
+        "CI-LINT",
+        "CI-RELEASE-CONTRACT",
+        "CI-RUN-SCHEMA"
+      ],
+      "completed": 4,
+      "total": 4
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Expose FinOps configuration, setup, inquiry and result through authenticated Product service paths",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; no host implementation changed in this batch.",
+      "planStep": {
+        "id": "P1",
+        "title": "Make one scoped FinOps inquiry available across Product clients"
+      },
+      "started_at": "2026-10-28T14:27:06.042Z",
+      "finished_at": "2026-10-28T14:27:06.042Z",
+      "run_id": "c5adfb66-7d77-5f6b-96f8-387230072c62",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; no host implementation changed in this batch."
+    },
+    {
+      "id": "AC-01-c2",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Install shared FinOps service commands in the CLI",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; CLI implementation unchanged.",
+      "planStep": {
+        "id": "P1",
+        "title": "Make one scoped FinOps inquiry available across Product clients"
+      },
+      "started_at": "2026-10-28T14:27:06.042Z",
+      "finished_at": "2026-10-28T14:27:06.042Z",
+      "run_id": "c5adfb66-7d77-5f6b-96f8-387230072c62",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; CLI implementation unchanged."
+    },
+    {
+      "id": "AC-01-c3",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Show configuration, setup and inquiry results in the Product workspace",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; frontend unchanged and not retested.",
+      "planStep": {
+        "id": "P1",
+        "title": "Make one scoped FinOps inquiry available across Product clients"
+      },
+      "started_at": "2026-10-28T14:27:06.042Z",
+      "finished_at": "2026-10-28T14:27:06.042Z",
+      "run_id": "c5adfb66-7d77-5f6b-96f8-387230072c62",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; frontend unchanged and not retested."
+    },
+    {
+      "id": "AC-01-c4",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Register FinOps operations in the authenticated MCP catalogue",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; generated MCP schemas corrected and affected integration tests passed.",
+      "planStep": {
+        "id": "P1",
+        "title": "Make one scoped FinOps inquiry available across Product clients"
+      },
+      "started_at": "2026-10-28T14:27:06.042Z",
+      "finished_at": "2026-10-28T14:27:06.042Z",
+      "run_id": "c5adfb66-7d77-5f6b-96f8-387230072c62",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; generated MCP schemas corrected and affected integration tests passed."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Wire all three clients to the same scoped configuration and inquiry API",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; synthetic host/installed-client parity passed again. Frontend evidence retained.",
+      "planStep": {
+        "id": "P1",
+        "title": "Make one scoped FinOps inquiry available across Product clients"
+      },
+      "started_at": "2026-10-28T14:27:06.042Z",
+      "finished_at": "2026-10-28T14:27:06.042Z",
+      "run_id": "c5adfb66-7d77-5f6b-96f8-387230072c62",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; synthetic host/installed-client parity passed again. Frontend evidence retained."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run local host and client parity fixtures for accepted inquiries and matching receipts",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c2",
+        "AC-01-c3",
+        "AC-01-c4",
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Synthetic host/CLI/MCP parity passed again; prior frontend evidence retained.",
+      "planStep": {
+        "id": "P1",
+        "title": "Make one scoped FinOps inquiry available across Product clients"
+      },
+      "started_at": "2026-10-28T14:27:06.042Z",
+      "finished_at": "2026-10-28T14:27:06.042Z",
+      "run_id": "c5adfb66-7d77-5f6b-96f8-387230072c62",
+      "attempt": 1,
+      "checkpoint_note": "Synthetic host/CLI/MCP parity passed again; prior frontend evidence retained."
+    },
+    {
+      "id": "AC-01-t0",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run focused gateway host authority and unqualified-submission fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [],
+      "note": "Prior completion retained; work-queue routing suite not rerun.",
+      "planStep": {
+        "id": "P1",
+        "title": "Make one scoped FinOps inquiry available across Product clients"
+      },
+      "started_at": "2026-10-28T14:27:06.042Z",
+      "finished_at": "2026-10-28T14:27:06.042Z",
+      "run_id": "c5adfb66-7d77-5f6b-96f8-387230072c62",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; work-queue routing suite not rerun."
+    },
+    {
+      "id": "AC-01-t4",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run installed CLI FinOps route and command-manifest fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c2"
+      ],
+      "files": [],
+      "note": "Prior completion retained; standalone CLI and command-manifest suites not rerun.",
+      "planStep": {
+        "id": "P1",
+        "title": "Make one scoped FinOps inquiry available across Product clients"
+      },
+      "started_at": "2026-10-28T14:27:06.042Z",
+      "finished_at": "2026-10-28T14:27:06.042Z",
+      "run_id": "c5adfb66-7d77-5f6b-96f8-387230072c62",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; standalone CLI and command-manifest suites not rerun."
+    },
+    {
+      "id": "AC-01-t5",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run focused Product navigation and FinOps tab fixtures for configuration, setup and results",
+      "status": "done",
+      "covers": [
+        "AC-01-c3"
+      ],
+      "files": [],
+      "note": "Prior frontend test, build and lint evidence retained; unchanged frontend not retested.",
+      "planStep": {
+        "id": "P1",
+        "title": "Make one scoped FinOps inquiry available across Product clients"
+      },
+      "started_at": "2026-10-28T14:27:06.042Z",
+      "finished_at": "2026-10-28T14:27:06.042Z",
+      "run_id": "c5adfb66-7d77-5f6b-96f8-387230072c62",
+      "attempt": 1,
+      "checkpoint_note": "Prior frontend test, build and lint evidence retained; unchanged frontend not retested."
+    },
+    {
+      "id": "AC-01-t6",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run authenticated FinOps MCP host and existing L5 tool regression fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c4"
+      ],
+      "files": [],
+      "note": "FinOps MCP and L5 Security tool suites passed 27 tests. Prior DevOps MCP evidence retained without rerunning.",
+      "planStep": {
+        "id": "P1",
+        "title": "Make one scoped FinOps inquiry available across Product clients"
+      },
+      "started_at": "2026-10-28T14:27:06.042Z",
+      "finished_at": "2026-10-28T14:27:06.042Z",
+      "run_id": "c5adfb66-7d77-5f6b-96f8-387230072c62",
+      "attempt": 1,
+      "checkpoint_note": "FinOps MCP and L5 Security tool suites passed 27 tests. Prior DevOps MCP evidence retained without rerunning."
+    },
+    {
+      "id": "F1-repair",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Accept actual FinOps admissions in shared MCP output schemas",
+      "status": "done",
+      "covers": [
+        "AC-01-c4",
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Prior output-schema repair preserved; the real FinOps admission-schema regression passed again.",
+      "planStep": {
+        "id": "P1",
+        "title": "Make one scoped FinOps inquiry available across Product clients"
+      },
+      "started_at": "2026-10-28T14:27:06.042Z",
+      "finished_at": "2026-10-28T14:27:06.042Z",
+      "run_id": "c5adfb66-7d77-5f6b-96f8-387230072c62",
+      "attempt": 1,
+      "checkpoint_note": "Prior output-schema repair preserved; the real FinOps admission-schema regression passed again."
+    },
+    {
+      "id": "F2-repair",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Expose subsequent scoped inquiry and result pages in the UI",
+      "status": "done",
+      "covers": [
+        "AC-01-c3",
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Prior repair and verification retained; unchanged and not retested.",
+      "planStep": {
+        "id": "P1",
+        "title": "Make one scoped FinOps inquiry available across Product clients"
+      },
+      "started_at": "2026-10-28T14:27:06.042Z",
+      "finished_at": "2026-10-28T14:27:06.042Z",
+      "run_id": "c5adfb66-7d77-5f6b-96f8-387230072c62",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair and verification retained; unchanged and not retested."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Enforce scoped reads and mutation preconditions for FinOps routes",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; no authorization logic changed.",
+      "planStep": {
+        "id": "P2",
+        "title": "Prevent cross-scope disclosure and unsafe retries"
+      },
+      "started_at": "2026-10-28T14:27:06.042Z",
+      "finished_at": "2026-10-28T14:27:06.042Z",
+      "run_id": "c5adfb66-7d77-5f6b-96f8-387230072c62",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; no authorization logic changed."
+    },
+    {
+      "id": "AC-02-c-wire",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Carry scoped identifiers and server errors unchanged across CLI, UI and MCP",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; relevant MCP error and denial regressions passed again.",
+      "planStep": {
+        "id": "P2",
+        "title": "Prevent cross-scope disclosure and unsafe retries"
+      },
+      "started_at": "2026-10-28T14:27:06.042Z",
+      "finished_at": "2026-10-28T14:27:06.042Z",
+      "run_id": "c5adfb66-7d77-5f6b-96f8-387230072c62",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; relevant MCP error and denial regressions passed again."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run local host and client fixtures for scoped authorization and preconditions",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "Affected gateway fixtures passed again; prior frontend and remaining integration evidence retained.",
+      "planStep": {
+        "id": "P2",
+        "title": "Prevent cross-scope disclosure and unsafe retries"
+      },
+      "started_at": "2026-10-28T14:27:06.042Z",
+      "finished_at": "2026-10-28T14:27:06.042Z",
+      "run_id": "c5adfb66-7d77-5f6b-96f8-387230072c62",
+      "attempt": 1,
+      "checkpoint_note": "Affected gateway fixtures passed again; prior frontend and remaining integration evidence retained."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Assert cross-project and cross-tenant ID, cursor, key and artifact replay is denied",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "Synthetic gateway denial scenario passed again; prior L5 result integration evidence retained.",
+      "planStep": {
+        "id": "P2",
+        "title": "Prevent cross-scope disclosure and unsafe retries"
+      },
+      "started_at": "2026-10-28T14:27:06.042Z",
+      "finished_at": "2026-10-28T14:27:06.042Z",
+      "run_id": "c5adfb66-7d77-5f6b-96f8-387230072c62",
+      "attempt": 1,
+      "checkpoint_note": "Synthetic gateway denial scenario passed again; prior L5 result integration evidence retained."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Assert stale ETag, missing precondition, conflicting replay and invalid query retain 412/428/409/422 semantics",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "FO01 and relevant gateway regressions passed again; prior configuration integration evidence retained.",
+      "planStep": {
+        "id": "P2",
+        "title": "Prevent cross-scope disclosure and unsafe retries"
+      },
+      "started_at": "2026-10-28T14:27:06.042Z",
+      "finished_at": "2026-10-28T14:27:06.042Z",
+      "run_id": "c5adfb66-7d77-5f6b-96f8-387230072c62",
+      "attempt": 1,
+      "checkpoint_note": "FO01 and relevant gateway regressions passed again; prior configuration integration evidence retained."
+    },
+    {
+      "id": "AC-02-t0",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run focused scoped FinOps publication readback and retry-precondition fixtures",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Prior completion retained; publication/result integration suites not rerun.",
+      "planStep": {
+        "id": "P2",
+        "title": "Prevent cross-scope disclosure and unsafe retries"
+      },
+      "started_at": "2026-10-28T14:27:06.042Z",
+      "finished_at": "2026-10-28T14:27:06.042Z",
+      "run_id": "c5adfb66-7d77-5f6b-96f8-387230072c62",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; publication/result integration suites not rerun."
+    },
+    {
+      "id": "F3-repair",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Clear cached answers when publication access is denied",
+      "status": "done",
+      "covers": [
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "Prior repair and verification retained; unchanged and not retested.",
+      "planStep": {
+        "id": "P2",
+        "title": "Prevent cross-scope disclosure and unsafe retries"
+      },
+      "started_at": "2026-10-28T14:27:06.042Z",
+      "finished_at": "2026-10-28T14:27:06.042Z",
+      "run_id": "c5adfb66-7d77-5f6b-96f8-387230072c62",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair and verification retained; unchanged and not retested."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Provide bounded read-only CLI waiting and recovery with documented exit states",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; CLI implementation unchanged.",
+      "planStep": {
+        "id": "P3",
+        "title": "Present uncertain outcomes without changing the original answer"
+      },
+      "started_at": "2026-10-28T14:27:06.042Z",
+      "finished_at": "2026-10-28T14:27:06.042Z",
+      "run_id": "c5adfb66-7d77-5f6b-96f8-387230072c62",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; CLI implementation unchanged."
+    },
+    {
+      "id": "AC-03-c2",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Preserve native answer, independent evidence, null values and decimal strings in UI and MCP",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; relevant contract and MCP outcome regressions passed again.",
+      "planStep": {
+        "id": "P3",
+        "title": "Present uncertain outcomes without changing the original answer"
+      },
+      "started_at": "2026-10-28T14:27:06.042Z",
+      "finished_at": "2026-10-28T14:27:06.042Z",
+      "run_id": "c5adfb66-7d77-5f6b-96f8-387230072c62",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; relevant contract and MCP outcome regressions passed again."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run installed CLI JSON and exit-code fixtures for partial, unknown, refused and wait outcomes",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c2"
+      ],
+      "files": [],
+      "note": "Controlled installed-client outcome scenario passed again; prior standalone CLI and frontend evidence retained.",
+      "planStep": {
+        "id": "P3",
+        "title": "Present uncertain outcomes without changing the original answer"
+      },
+      "started_at": "2026-10-28T14:27:06.042Z",
+      "finished_at": "2026-10-28T14:27:06.042Z",
+      "run_id": "c5adfb66-7d77-5f6b-96f8-387230072c62",
+      "attempt": 1,
+      "checkpoint_note": "Controlled installed-client outcome scenario passed again; prior standalone CLI and frontend evidence retained."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Assert timeout and recovery never resubmit or rephrase a native inquiry",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Controlled read-only recovery scenario passed again; prior standalone CLI evidence retained.",
+      "planStep": {
+        "id": "P3",
+        "title": "Present uncertain outcomes without changing the original answer"
+      },
+      "started_at": "2026-10-28T14:27:06.042Z",
+      "finished_at": "2026-10-28T14:27:06.042Z",
+      "run_id": "c5adfb66-7d77-5f6b-96f8-387230072c62",
+      "attempt": 1,
+      "checkpoint_note": "Controlled read-only recovery scenario passed again; prior standalone CLI evidence retained."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Connect the three-client parity scenario to real host and installed client entry points",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; fixture unchanged.",
+      "planStep": {
+        "id": "P4",
+        "title": "Verify the three controlled client journeys and hand off live proof"
+      },
+      "started_at": "2026-10-28T14:27:06.042Z",
+      "finished_at": "2026-10-28T14:27:06.042Z",
+      "run_id": "c5adfb66-7d77-5f6b-96f8-387230072c62",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; fixture unchanged."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run controlled local client_parity scenario with pinned scoped fixtures",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [],
+      "note": "Synthetic host/installed CLI/MCP parity passed again; not served-UI or native-provider acceptance.",
+      "planStep": {
+        "id": "P4",
+        "title": "Verify the three controlled client journeys and hand off live proof"
+      },
+      "started_at": "2026-10-28T14:27:06.042Z",
+      "finished_at": "2026-10-28T14:27:06.042Z",
+      "run_id": "c5adfb66-7d77-5f6b-96f8-387230072c62",
+      "attempt": 1,
+      "checkpoint_note": "Synthetic host/installed CLI/MCP parity passed again; not served-UI or native-provider acceptance."
+    },
+    {
+      "id": "SCN-01-t2",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Verify served UI, installed CLI, authenticated MCP and provider readback on a deployed target",
+      "status": "blocked",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: FO07 owns compatible deployment and live provider evidence. Not executed; outside this merge decision.",
+      "planStep": {
+        "id": "P4",
+        "title": "Verify the three controlled client journeys and hand off live proof"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: FO07 owns compatible deployment and live provider evidence. Not executed; outside this merge decision."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Connect the denial scenario to real host and installed client entry points",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; fixture unchanged.",
+      "planStep": {
+        "id": "P4",
+        "title": "Verify the three controlled client journeys and hand off live proof"
+      },
+      "started_at": "2026-10-28T14:27:06.042Z",
+      "finished_at": "2026-10-28T14:27:06.042Z",
+      "run_id": "c5adfb66-7d77-5f6b-96f8-387230072c62",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; fixture unchanged."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run controlled local client_denial scenario across isolated scope fixtures",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [],
+      "note": "Synthetic denial scenario passed again; not deployed acceptance.",
+      "planStep": {
+        "id": "P4",
+        "title": "Verify the three controlled client journeys and hand off live proof"
+      },
+      "started_at": "2026-10-28T14:27:06.042Z",
+      "finished_at": "2026-10-28T14:27:06.042Z",
+      "run_id": "c5adfb66-7d77-5f6b-96f8-387230072c62",
+      "attempt": 1,
+      "checkpoint_note": "Synthetic denial scenario passed again; not deployed acceptance."
+    },
+    {
+      "id": "SCN-02-t2",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Verify deployed cross-scope and artifact denial with private fixtures",
+      "status": "blocked",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: FO07 owns live access and private cross-tenant evidence. Not executed; outside this merge decision.",
+      "planStep": {
+        "id": "P4",
+        "title": "Verify the three controlled client journeys and hand off live proof"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: FO07 owns live access and private cross-tenant evidence. Not executed; outside this merge decision."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Connect outcome and recovery scenario to installed clients and the real host",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; fixture unchanged.",
+      "planStep": {
+        "id": "P4",
+        "title": "Verify the three controlled client journeys and hand off live proof"
+      },
+      "started_at": "2026-10-28T14:27:06.042Z",
+      "finished_at": "2026-10-28T14:27:06.042Z",
+      "run_id": "c5adfb66-7d77-5f6b-96f8-387230072c62",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; fixture unchanged."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run controlled local client_outcomes scenario with deterministic partial and unknown responses",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [],
+      "note": "Synthetic outcome and recovery scenario passed again; not deployed acceptance.",
+      "planStep": {
+        "id": "P4",
+        "title": "Verify the three controlled client journeys and hand off live proof"
+      },
+      "started_at": "2026-10-28T14:27:06.042Z",
+      "finished_at": "2026-10-28T14:27:06.042Z",
+      "run_id": "c5adfb66-7d77-5f6b-96f8-387230072c62",
+      "attempt": 1,
+      "checkpoint_note": "Synthetic outcome and recovery scenario passed again; not deployed acceptance."
+    },
+    {
+      "id": "SCN-03-t2",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Verify deployed partial outcomes and read-only recovery across installed clients",
+      "status": "blocked",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: FO07 owns compatible installed artifacts and live recovery evidence. Not executed; outside this merge decision.",
+      "planStep": {
+        "id": "P4",
+        "title": "Verify the three controlled client journeys and hand off live proof"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: FO07 owns compatible installed artifacts and live recovery evidence. Not executed; outside this merge decision."
+    },
+    {
+      "id": "BASE-REPAIR",
+      "kind": "code",
+      "criterion": "Current-base compatibility",
+      "title": "Resolve the admission-test merge conflict without dropping either service regression",
+      "status": "done",
+      "covers": [
+        "F1-repair"
+      ],
+      "files": [],
+      "note": "Prior resolution retained; admission suite passed again. No conflict work performed in this batch.",
+      "planStep": {
+        "id": "P5",
+        "title": "Keep the FinOps changes compatible with the current base"
+      },
+      "started_at": "2026-10-28T14:27:06.042Z",
+      "finished_at": "2026-10-28T14:27:06.042Z",
+      "run_id": "c5adfb66-7d77-5f6b-96f8-387230072c62",
+      "attempt": 1,
+      "checkpoint_note": "Prior resolution retained; admission suite passed again. No conflict work performed in this batch."
+    },
+    {
+      "id": "CI-LINT",
+      "kind": "code",
+      "criterion": "Required gateway lint",
+      "title": "Restore the gateway lint prerequisite without changing behavior or weakening checks",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c4",
+        "SCN-01-c1",
+        "SCN-02-c1",
+        "SCN-03-c1"
+      ],
+      "files": [],
+      "note": "Prior repair retained; controller-supplied evidence reports Lint passing at de6d5e1. No gateway formatting changed.",
+      "planStep": {
+        "id": "P5",
+        "title": "Keep the FinOps changes compatible with the current base"
+      },
+      "started_at": "2026-10-28T14:27:06.042Z",
+      "finished_at": "2026-10-28T14:27:06.042Z",
+      "run_id": "c5adfb66-7d77-5f6b-96f8-387230072c62",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair retained; controller-supplied evidence reports Lint passing at de6d5e1. No gateway formatting changed."
+    },
+    {
+      "id": "CI-RELEASE-CONTRACT",
+      "kind": "test",
+      "criterion": "Required release-contract checks",
+      "title": "Align the evidence-transport contract test with the base’s signed S3 migration",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior repair retained; controller-supplied evidence reports release-contracts passing at de6d5e1. Not changed or rerun.",
+      "planStep": {
+        "id": "P5",
+        "title": "Keep the FinOps changes compatible with the current base"
+      },
+      "started_at": "2026-10-28T14:27:06.042Z",
+      "finished_at": "2026-10-28T14:27:06.042Z",
+      "run_id": "c5adfb66-7d77-5f6b-96f8-387230072c62",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair retained; controller-supplied evidence reports release-contracts passing at de6d5e1. Not changed or rerun."
+    },
+    {
+      "id": "CI-RUN-SCHEMA",
+      "kind": "code",
+      "criterion": "Required L5 contract and module tests; consistent service-specific run validation",
+      "title": "Reject cross-service run payloads consistently in shared and MCP schemas",
+      "status": "done",
+      "covers": [
+        "AC-01-c4",
+        "AC-01-c-wire",
+        "F1-repair"
+      ],
+      "files": [
+        "docs/l5-services/contracts/v1/catalog.py",
+        "docs/l5-services/contracts/v1/schemas.json",
+        "docs/l5-services/contracts/v1/mcp-tools.json",
+        "docs/l5-services/contracts/v1/test_contracts.py"
+      ],
+      "note": "Reproduced test_ac_03_all_service_variants_remain_disjoint before repair. Excluded FinOps from LegacyRunInput without changing runtime semantics; regenerated artifacts and added schema/MCP discriminator regression. Contract, WA01, FO01 and admission suites: 90 tests plus 60 subtests passed. Transform: 7 tests plus 47 subtests passed. Gateway FinOps MCP and L5 Security tools: 27 tests passed. valid",
+      "planStep": {
+        "id": "P5",
+        "title": "Keep the FinOps changes compatible with the current base"
+      },
+      "started_at": "2026-10-28T14:27:06.042Z",
+      "finished_at": "2026-10-28T14:27:06.042Z",
+      "run_id": "c5adfb66-7d77-5f6b-96f8-387230072c62",
+      "attempt": 1,
+      "checkpoint_note": "Reproduced test_ac_03_all_service_variants_remain_disjoint before repair. Excluded FinOps from LegacyRunInput without changing runtime semantics; regenerated artifacts and added schema/MCP discriminator regression. Contract, WA01, FO01 and admission suites: 90 tests plus 60 subtests passed. Transform: 7 tests plus 47 subtests passed. Gateway FinOps MCP and L5 Security tools: 27 tests passed. valid"
+    }
+  ]
+}

@@ -476,14 +476,17 @@ class ReviewCycleServices:
             status == "completed" and raw.get("terminal_outcome") != {"S": "complete"} and not bootstrap_failed and not review_failed
         ):
             raise CycleBlockedError("worker_failed_or_halted", BlockCode.HUMAN_INPUT_REQUIRED)
+        worker_complete = status == "completed" or bootstrap_failed
         return {
             "active_run_id": active,
-            "worker_complete": status == "completed" or bootstrap_failed,
+            "worker_complete": worker_complete,
             "bootstrap_retry_of": active if bootstrap_failed else None,
             "bootstrap_classification": current_classification,
             "bootstrap_failures": bootstrap_failures,
             "review_retry_of": active if review_failed else None,
-            "head_sha": await self.head(binding),
+            # An in-flight worker cannot advance this cycle. Its next transition
+            # still resolves the provider head after protected completion.
+            "head_sha": await self.head(binding) if worker_complete else None,
             "remaining_spend_usd": str(inputs.policy.limits.max_spend_usd - meter.total_usd)
             if inputs.policy._budget_enforcement_enabled and meter
             else None,

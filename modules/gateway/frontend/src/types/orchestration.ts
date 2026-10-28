@@ -449,6 +449,8 @@ export interface PolicySummary {
    * release, whose payload omits the key, type-checks unchanged.
    */
   coordination?: CoordinationSummary | null;
+  repair_scope?: 'repository' | 'paths' | null;
+  repair_path_count?: number;
   expires_at: string;
   limits: PolicyLimits;
 }
@@ -728,12 +730,14 @@ export interface FlowSummary {
  * A page of flows, the filtered total, and the unfiltered status chips.
  *
  * `total` counts rows matching the **filters across all pages** — not
- * `flows.length`. `status_counts` is unfiltered and tenant-wide, which is why it
+ * `flows.length`. `status_counts` covers the selected Product or tenant, which is why it
  * is a separate number: with a filter on, the summary reads "Showing 3 of 5"
  * while the chips still total 5, because the chips describe the population the
  * operator is choosing among.
  */
 export interface FlowList {
+  /** Confirms the server applied Product scope, including to totals and chips. */
+  product_id?: string | null;
   flows: FlowSummary[];
   total: number;
   limit: number;
@@ -744,6 +748,8 @@ export interface FlowList {
 
 /** Query parameters for the flows list. Mirrors the route's signature. */
 export interface FlowListParams {
+  /** All Projects belonging to this Product; omitted for the organisation list. */
+  product_id?: string;
   limit?: number;
   offset?: number;
   /** Substring, case-insensitive, over title / slug / intent_ref. */

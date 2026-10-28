@@ -1469,8 +1469,9 @@ def test_workspace_is_bound_before_child_start_and_removed_on_startup_failure(tm
         ("rejected", None, None, "budget_exceeded", None),
     ],
 )
+@pytest.mark.parametrize("sdk_profile", [False, True])
 def test_only_known_predispatch_refusals_are_marked(
-    assignment_and_bootstrap, status, handoff, usage, code, expected
+    assignment_and_bootstrap, status, handoff, usage, code, expected, sdk_profile
 ):
     assignment, _, bootstrap = assignment_and_bootstrap
     turn_id = str(__import__("uuid").uuid4())
@@ -1482,9 +1483,11 @@ def test_only_known_predispatch_refusals_are_marked(
     })
     result = TaskHost(client=client)._model(
         assignment, {}, {"turn_id": turn_id}, 32,
-        prepared={"request_digest": "bound"},
+        prepared={"request_digest": "bound", **({"responses_request": {}} if sdk_profile else {})},
     )
-    assert result.get("pre_provider_refusal") == expected
+    assert result.get("pre_provider_refusal") == (expected if sdk_profile else None)
+    if not sdk_profile:
+        assert "usage" not in result
 
 
 @pytest.mark.parametrize("turns,tokens,valid", [(400, 8001, True), (1000, 10000, True), (1001, 10000, False), (1000, 10001, False)])

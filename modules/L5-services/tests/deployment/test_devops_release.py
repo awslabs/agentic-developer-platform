@@ -1,6 +1,9 @@
 """Offline checks for shared L5 build identity and gateway dependency isolation."""
 
+import base64
+import csv
 import hashlib
+import io
 import json
 import os
 import shutil
@@ -43,6 +46,11 @@ def test_package_identity(tmp_path):
         assert "l5_services/migrations/versions/l5_worker_runtime.py" in contents
     subprocess.run(["bash", str(MODULE / "scripts/build-workers.sh"),
                     str(wheel), str(artifacts / "worker.zip")], check=True, cwd=tmp_path)
+    subprocess.run(["bash", str(MODULE / "scripts/build-workers.sh"),
+                    str(second), str(second.parent / "worker.zip")], check=True, cwd=tmp_path)
+    # Distinct checkouts and install directories must publish the same archive
+    # under one immutable source/wheel identity, including on a resumed run.
+    assert (artifacts / "worker.zip").read_bytes() == (second.parent / "worker.zip").read_bytes()
     with zipfile.ZipFile(artifacts / "worker.zip") as archive:
         assert archive.read(f"release/{wheel.name}") == wheel.read_bytes()
         assert json.loads(archive.read("release/wheel.json")) == {
@@ -51,6 +59,18 @@ def test_package_identity(tmp_path):
         assert "l5_services/workers/execution.py" in archive.namelist()
         assert "l5_services/workers/recovery.py" in archive.namelist()
         assert "boto3/__init__.py" in archive.namelist()
+        assert all(item.date_time == (1980, 1, 1, 0, 0, 0) for item in archive.infolist())
+        assert not any(name.endswith(("/direct_url.json", "/uv_cache.json", ".pyc"))
+                       or name.startswith("bin/") or name == ".lock" for name in archive.namelist())
+        for name in archive.namelist():
+            if name.endswith(".dist-info/RECORD"):
+                for filename, recorded_hash, size in csv.reader(io.StringIO(archive.read(name).decode())):
+                    assert filename in archive.namelist()
+                    if recorded_hash:
+                        payload = archive.read(filename)
+                        digest = base64.urlsafe_b64encode(hashlib.sha256(payload).digest()).decode().rstrip("=")
+                        assert recorded_hash == "sha256=" + digest
+                        assert int(size) == len(payload)
 
 
 def test_gateway_imports_without_provider_sdk(tmp_path):
@@ -159,6 +179,9 @@ def test_gateway_wheel_stage(tmp_path):
                    check=True, cwd=tmp_path)
     wheel, = staging.glob("adp_l5_services-*.whl")
     assert (staging / "wheel.sha256").read_text().split()[0] == hashlib.sha256(wheel.read_bytes()).hexdigest()
+    release = staging.parent / ".l5-release"
+    assert (release / wheel.name).read_bytes() == wheel.read_bytes()
+    assert (release / f"{wheel.name}.sha256").read_bytes() == (staging / "wheel.sha256").read_bytes()
     dockerfile = (ROOT / "modules/gateway/Dockerfile").read_text()
     publisher = (ROOT / "platform/scripts/publish-shared-image.sh").read_text()
     assert "COPY l5-wheel/ /opt/l5-wheel/" in dockerfile
@@ -242,6 +265,7 @@ def test_gateway_smoke_refuses_missing_l5_schemas(gateway_source_archive, tmp_pa
 def test_exact_case_host_filters():
     import fnmatch
     import re
+    import yaml
 
     deploy = (ROOT / ".github/workflows/gateway-deploy.yml").read_text()
     gateway_ci = (ROOT / ".github/workflows/gateway-ci.yml").read_text()
@@ -249,9 +273,11 @@ def test_exact_case_host_filters():
     frontend = (ROOT / ".github/workflows/gateway-frontend-deploy.yml").read_text()
 
     def selected(text, event, filename):
-        section = text.split(f"  {event}:\n", 1)[1]
-        section = re.split(r"(?m)^  (?:push|pull_request|workflow_dispatch|workflow_call):\s*$", section, maxsplit=1)[0]
-        patterns = re.findall(r"^\s+- '([^']+)'$", section, flags=re.MULTILINE)
+        trigger = yaml.load(text, Loader=yaml.BaseLoader)["on"][event] or {}
+        patterns = trigger.get("paths")
+        if patterns is None:
+            return not any(fnmatch.fnmatchcase(filename, pattern)
+                           for pattern in trigger.get("paths-ignore", []))
         matched = False
         for pattern in patterns:
             if fnmatch.fnmatchcase(filename, pattern.removeprefix("!")):
@@ -277,6 +303,9 @@ def test_exact_case_host_filters():
     assert not selected(deploy, "push", worker_only) and not backend.search(worker_only)
     for filename in ("platform/scripts/zip-source.sh", "codebuild/bs-gateway-build.yml",
                      "codebuild/bs-gateway-smoke.yml"):
+        assert selected(l5_ci, "pull_request", filename)
+    for filename in (".github/workflows/l5-services-release.yml",
+                     "modules/gateway/src/orchestration/operations_repair.py"):
         assert selected(l5_ci, "pull_request", filename)
     assert selected(frontend, "push", "modules/gateway/frontend/src/App.tsx")
     assert not selected(frontend, "push", "modules/L5-services/src/l5_services/api/router.py")

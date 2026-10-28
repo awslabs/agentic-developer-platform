@@ -2,6 +2,8 @@
 
 Architecture and contracts for Product-configured services, initially Security
 threat modeling and static code review, with DevOps and further service extensions.
+Implementation artifacts exist, but live availability remains unverified and
+requires authorized deployment.
 The Python distribution is `adp-l5-services`, imported as `l5_services`.
 Gateway hosts the HTTP API and shared clients; this module owns domain logic,
 state, migrations, workers, adapters, infrastructure and tests.
@@ -14,6 +16,8 @@ in [modules/L5-services](../../modules/L5-services/README.md).
 - [Canonical architecture](architecture.md): decisions, boundaries and open prerequisites.
 - [Version 1 contracts](contracts/v1/README.md): API, data, examples and client parity.
 - [Implementation backlog](backlog.md): all 16 existing Security stories; no new dispatch.
+- [Security deployment and rollback](deployment.md): explicit worker publication, pause, recovery and retained resources.
+- [Product workspace Security user guide](user-guide.md): configuration, explicit provider work, results and recovery.
 - [Autonomous delivery waves](delivery-plan.md): grouped development, normal auto-deploys and one coordinated L5 release.
 - [Story file plan](story-files.md): files to create, existing files to modify, predecessor-owned files and shared edit coordination for each node.
 - [Repository audit](audit.md): complete tracked-artifact and entry-point inventory.

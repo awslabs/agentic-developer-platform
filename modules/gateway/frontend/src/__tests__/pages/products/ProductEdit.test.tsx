@@ -6,6 +6,7 @@ import ProductOverview from '@/pages/products/ProductOverview';
 import { getProductPeople, getProduct, updateProduct, type ProductProfile } from '@/services/products';
 
 vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ user: { id: 'actor-a', orgId: 'tenant-a' } }) }));
+vi.mock('@/pages/products/ProductGitlabHome', () => ({ default: () => null }));
 
 vi.mock('@/services/products', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/services/products')>(),
@@ -21,6 +22,7 @@ const latest: ProductProfile = { ...first, revision: 2, product: { ...first.prod
 async function renderOverview() {
   const view = render(<MemoryRouter initialEntries={['/products/one/projects/two']}><Routes>
     <Route path="/products/:productId/projects/:projectId" element={<ProductOverview />} />
+    <Route path="/products/:productId/projects/:projectId/services/security" element={<ProductOverview />} />
   </Routes></MemoryRouter>);
   await userEvent.click(await screen.findByRole('button', { name: 'Profile setup' }));
   return view;

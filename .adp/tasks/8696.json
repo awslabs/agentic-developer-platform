@@ -1,0 +1,752 @@
+{
+  "version": 2,
+  "issue": 8696,
+  "updated_at": "2026-10-28T01:34:23.698Z",
+  "node_address": "l5-security-8682/epic-8682/w03-assessments-clients/sa14-build",
+  "flow_id": "53b84f8a-1d18-4432-a195-dbd1f148bc1a",
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Make every Security operation discoverable and callable",
+      "status": "blocked",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-t2"
+      ],
+      "completed": 2,
+      "total": 4
+    },
+    {
+      "id": "P2",
+      "title": "Keep Security access scoped and edits safe",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2",
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "SCN-02-c1",
+        "SCN-02-t1"
+      ],
+      "completed": 7,
+      "total": 7
+    },
+    {
+      "id": "P3",
+      "title": "Make retries and availability truthful",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t2",
+        "SCN-03-c1",
+        "SCN-03-t1",
+        "F1-c1",
+        "F1-t1"
+      ],
+      "completed": 7,
+      "total": 7
+    },
+    {
+      "id": "P4",
+      "title": "Restore required CI without changing Security behavior",
+      "status": "in_progress",
+      "taskIds": [
+        "CI-lint-c1",
+        "CI-discovery-c1",
+        "CI-discovery-t1",
+        "CI-facade-t1",
+        "CI-native-discovery-c1",
+        "CI-native-discovery-t1",
+        "CI-internal-inventory-t1",
+        "BASE-merge-c1",
+        "BASE-merge-t1"
+      ],
+      "completed": 9,
+      "total": 9
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Register the full contracted Security tool catalogue",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/internal/tools_l5.py"
+      ],
+      "note": "Prior completion retained. The shared catalogue remains intact; only Security transport availability is filtered.",
+      "planStep": {
+        "id": "P1",
+        "title": "Make every Security operation discoverable and callable"
+      },
+      "commits": [
+        "e7a4e55"
+      ],
+      "started_at": "2026-10-27T20:57:54.602Z",
+      "finished_at": "2026-10-27T21:02:45.222Z",
+      "run_id": "orch:024248f2-9b18-5e3c-8f69-d1942267900f",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained. The shared catalogue remains intact; only Security transport availability is filtered."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Connect Security tool dispatch to authorized HTTP operations",
+      "status": "blocked",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/l5_integration.py",
+        "modules/gateway/src/internal/tools_authorize.py",
+        "modules/gateway/src/agentauth/task_tool_routes.py",
+        "modules/tools/facade/tools_facade/server.py"
+      ],
+      "note": "Existing status preserved: five Security HTTP handlers and delegated Task admission remain unavailable. F1 repair does not implement those interfaces.",
+      "planStep": {
+        "id": "P1",
+        "title": "Make every Security operation discoverable and callable"
+      },
+      "commits": [
+        "51ef8e5",
+        "b619ae9"
+      ],
+      "started_at": "2026-10-27T21:02:45.222Z",
+      "finished_at": null,
+      "run_id": "orch:024248f2-9b18-5e3c-8f69-d1942267900f",
+      "attempt": 1,
+      "checkpoint_note": "Existing status preserved: five Security HTTP handlers and delegated Task admission remain unavailable. F1 repair does not implement those interfaces."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Verify the packaged Security catalogue with gateway contract fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/internal/test_l5_security_tools.py"
+      ],
+      "note": "Passed again within the 50-test gateway selection.",
+      "planStep": {
+        "id": "P1",
+        "title": "Make every Security operation discoverable and callable"
+      },
+      "commits": [
+        "3300752"
+      ],
+      "started_at": "2026-10-27T21:02:45.222Z",
+      "finished_at": "2026-10-27T21:02:45.222Z",
+      "run_id": "orch:024248f2-9b18-5e3c-8f69-d1942267900f",
+      "attempt": 1,
+      "checkpoint_note": "Passed again within the 50-test gateway selection."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Preserve verified scope and non-enumerating denial during Security calls",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/l5_integration.py"
+      ],
+      "note": "Prior completion retained; authorization is unchanged and affected gateway tests passed.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep Security access scoped and edits safe"
+      },
+      "commits": [
+        "125b90b"
+      ],
+      "started_at": "2026-10-27T21:45:04.504Z",
+      "finished_at": "2026-10-27T21:45:04.504Z",
+      "run_id": "orch:024248f2-9b18-5e3c-8f69-d1942267900f",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; authorization is unchanged and affected gateway tests passed."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run forged-scope and denial transport tests with two-tenant fixtures",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/internal/test_l5_security_tools.py"
+      ],
+      "note": "Passed again within the 50-test gateway selection.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep Security access scoped and edits safe"
+      },
+      "commits": [
+        "970cf62"
+      ],
+      "started_at": "2026-10-27T21:45:04.504Z",
+      "finished_at": "2026-10-27T21:45:04.504Z",
+      "run_id": "orch:024248f2-9b18-5e3c-8f69-d1942267900f",
+      "attempt": 1,
+      "checkpoint_note": "Passed again within the 50-test gateway selection."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run revoked-artifact-access test with independent readback fixture",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_results.py"
+      ],
+      "note": "Prior completed status retained; this suite was not rerun in this batch.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep Security access scoped and edits safe"
+      },
+      "commits": [
+        "6e27792"
+      ],
+      "started_at": "2026-10-27T21:45:04.504Z",
+      "finished_at": "2026-10-27T21:45:04.504Z",
+      "run_id": "orch:024248f2-9b18-5e3c-8f69-d1942267900f",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status retained; this suite was not rerun in this batch."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Advertise only supported Security operations and preserve pending state",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/l5_integration.py"
+      ],
+      "note": "Prior completion retained. F1 fixes availability filtering in the shared helper without changing pending-state behavior or service authorization.",
+      "planStep": {
+        "id": "P3",
+        "title": "Make retries and availability truthful"
+      },
+      "commits": [
+        "6789a2d"
+      ],
+      "started_at": "2026-10-27T21:45:04.504Z",
+      "finished_at": "2026-10-27T21:48:06.482Z",
+      "run_id": "orch:024248f2-9b18-5e3c-8f69-d1942267900f",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained. F1 fixes availability filtering in the shared helper without changing pending-state behavior or service authorization."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run unsupported-version discovery test with transport fixture",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/internal/test_l5_security_tools.py"
+      ],
+      "note": "Passed again within the 50-test gateway selection.",
+      "planStep": {
+        "id": "P3",
+        "title": "Make retries and availability truthful"
+      },
+      "commits": [
+        "42a629b"
+      ],
+      "started_at": "2026-10-27T21:48:06.482Z",
+      "finished_at": "2026-10-27T21:48:06.482Z",
+      "run_id": "orch:024248f2-9b18-5e3c-8f69-d1942267900f",
+      "attempt": 1,
+      "checkpoint_note": "Passed again within the 50-test gateway selection."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run pending-result test with provider fixture",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_execution_api.py"
+      ],
+      "note": "Prior completed status retained; this suite was not rerun in this batch.",
+      "planStep": {
+        "id": "P3",
+        "title": "Make retries and availability truthful"
+      },
+      "commits": [
+        "90abd7f"
+      ],
+      "started_at": "2026-10-27T21:48:06.482Z",
+      "finished_at": "2026-10-27T21:48:06.482Z",
+      "run_id": "orch:024248f2-9b18-5e3c-8f69-d1942267900f",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status retained; this suite was not rerun in this batch."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Preserve HTTP envelopes and exact edit tokens across the real transport",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/l5-services/contracts/v1/catalog.py",
+        "docs/l5-services/contracts/v1/mcp-tools.json",
+        "docs/l5-services/contracts/v1/openapi.json"
+      ],
+      "note": "Prior completion retained; shared contracts are unchanged and packaged-contract consistency passed.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep Security access scoped and edits safe"
+      },
+      "commits": [
+        "01182a6"
+      ],
+      "started_at": "2026-10-27T21:48:06.482Z",
+      "finished_at": "2026-10-27T22:00:54.040Z",
+      "run_id": "orch:024248f2-9b18-5e3c-8f69-d1942267900f",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; shared contracts are unchanged and packaged-contract consistency passed."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run roundtrip transport test with fixed-clock two-Product fixtures",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_configuration.py",
+        "modules/L5-services/tests/integration/test_results.py",
+        "modules/L5-services/tests/integration/test_security_binding.py"
+      ],
+      "note": "Prior completed status retained; these suites were not rerun in this batch.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep Security access scoped and edits safe"
+      },
+      "commits": [
+        "614482b"
+      ],
+      "started_at": "2026-10-27T22:00:54.040Z",
+      "finished_at": "2026-10-27T22:00:54.040Z",
+      "run_id": "orch:024248f2-9b18-5e3c-8f69-d1942267900f",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status retained; these suites were not rerun in this batch."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Keep Security error envelopes free of unauthorized data",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/internal/tools_l5.py"
+      ],
+      "note": "Prior completion retained; error-envelope handling is unchanged.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep Security access scoped and edits safe"
+      },
+      "commits": [
+        "c2569b1"
+      ],
+      "started_at": "2026-10-27T22:00:54.040Z",
+      "finished_at": "2026-10-27T22:05:52.558Z",
+      "run_id": "orch:024248f2-9b18-5e3c-8f69-d1942267900f",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; error-envelope handling is unchanged."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run authority scenario over actual transport with revoked-access fixture",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/internal/test_l5_security_tools.py",
+        "modules/L5-services/tests/integration/test_results.py",
+        "modules/L5-services/tests/integration/test_configuration.py",
+        "modules/L5-services/tests/integration/test_security_binding.py",
+        "modules/L5-services/tests/integration/test_execution_api.py"
+      ],
+      "note": "Prior completion retained. Gateway cases passed again; the listed L5 integration suites were not rerun.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep Security access scoped and edits safe"
+      },
+      "commits": [
+        "fb6a6f9"
+      ],
+      "started_at": "2026-10-27T22:05:52.558Z",
+      "finished_at": "2026-10-27T22:05:52.558Z",
+      "run_id": "orch:024248f2-9b18-5e3c-8f69-d1942267900f",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained. Gateway cases passed again; the listed L5 integration suites were not rerun."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Keep the same run identity across lost-response retries",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/cli/adp-mcp.py",
+        "docs/l5-services/architecture.md"
+      ],
+      "note": "Prior completion retained; MCP recovery is unchanged and its gateway replay test passed.",
+      "planStep": {
+        "id": "P3",
+        "title": "Make retries and availability truthful"
+      },
+      "commits": [
+        "9e5699b"
+      ],
+      "started_at": "2026-10-27T22:05:52.558Z",
+      "finished_at": "2026-10-27T22:13:45.067Z",
+      "run_id": "orch:024248f2-9b18-5e3c-8f69-d1942267900f",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; MCP recovery is unchanged and its gateway replay test passed."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run replay and availability scenario with fault-injected transport",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/internal/test_l5_security_tools.py",
+        "modules/L5-services/tests/integration/test_execution_api.py"
+      ],
+      "note": "Prior completion retained. Gateway replay cases passed again; the L5 execution integration suite was not rerun.",
+      "planStep": {
+        "id": "P3",
+        "title": "Make retries and availability truthful"
+      },
+      "commits": [
+        "9f6b6e9"
+      ],
+      "started_at": "2026-10-27T22:13:45.067Z",
+      "finished_at": "2026-10-27T22:13:45.067Z",
+      "run_id": "orch:024248f2-9b18-5e3c-8f69-d1942267900f",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained. Gateway replay cases passed again; the L5 execution integration suite was not rerun."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run contract and transport integration tests with isolated Product fixtures",
+      "status": "blocked",
+      "covers": [
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/internal/test_l5_security_tools.py",
+        "modules/gateway/tests/internal/test_tools_authorize.py",
+        "modules/L5-services/tests/integration/test_execution_api.py",
+        "modules/tools/facade/tests/test_laptop.py"
+      ],
+      "note": "Full-matrix and delegated Task coverage remains incomplete. Passing supported transport tests does not establish this task's completion.",
+      "planStep": {
+        "id": "P1",
+        "title": "Make every Security operation discoverable and callable"
+      },
+      "commits": [
+        "324f822",
+        "d840e19",
+        "de5e69c"
+      ],
+      "started_at": "2026-10-27T21:22:24.900Z",
+      "finished_at": null,
+      "run_id": "orch:024248f2-9b18-5e3c-8f69-d1942267900f",
+      "attempt": 1,
+      "checkpoint_note": "Full-matrix and delegated Task coverage remains incomplete. Passing supported transport tests does not establish this task's completion."
+    },
+    {
+      "id": "CI-lint-c1",
+      "kind": "code",
+      "criterion": "Required CI: Lint",
+      "title": "Restore the required gateway lint check without changing behavior",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/internal/tools_authorize.py",
+        "modules/gateway/src/internal/tools_l5.py",
+        "modules/gateway/src/l5_integration.py",
+        "modules/gateway/tests/internal/test_l5_security_tools.py",
+        "modules/gateway/tests/internal/test_tools_authorize.py"
+      ],
+      "note": "Prior repair retained; Ruff lint and format checks passed for the changed availability helper. Required current-head CI remains pending.",
+      "planStep": {
+        "id": "P4",
+        "title": "Restore required CI without changing Security behavior"
+      },
+      "started_at": "2026-10-27T22:43:06.804Z",
+      "finished_at": "2026-10-27T22:43:06.804Z",
+      "run_id": "674053f9-9856-52ae-a0e1-74c4465117b8",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair retained; Ruff lint and format checks passed for the changed availability helper. Required current-head CI remains pending."
+    },
+    {
+      "id": "CI-discovery-c1",
+      "kind": "code",
+      "criterion": "Required CI: verify",
+      "title": "Preserve installed CLI discovery on restricted transports",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/cli/adp-mcp.py"
+      ],
+      "note": "Prior transport guard retained unchanged; restricted-discovery regressions passed again.",
+      "planStep": {
+        "id": "P4",
+        "title": "Restore required CI without changing Security behavior"
+      },
+      "started_at": "2026-10-27T23:00:43.129Z",
+      "finished_at": "2026-10-27T23:00:43.129Z",
+      "run_id": "674053f9-9856-52ae-a0e1-74c4465117b8",
+      "attempt": 1,
+      "checkpoint_note": "Prior transport guard retained unchanged; restricted-discovery regressions passed again."
+    },
+    {
+      "id": "CI-discovery-t1",
+      "kind": "test",
+      "criterion": "Required CI: verify",
+      "title": "Verify restricted discovery and preserve supported L5 access",
+      "status": "done",
+      "covers": [
+        "CI-discovery-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/internal/test_l5_security_tools.py"
+      ],
+      "note": "Passed again within the 50-test gateway selection.",
+      "planStep": {
+        "id": "P4",
+        "title": "Restore required CI without changing Security behavior"
+      },
+      "started_at": "2026-10-27T23:00:43.129Z",
+      "finished_at": "2026-10-27T23:00:43.129Z",
+      "run_id": "674053f9-9856-52ae-a0e1-74c4465117b8",
+      "attempt": 1,
+      "checkpoint_note": "Passed again within the 50-test gateway selection."
+    },
+    {
+      "id": "CI-facade-t1",
+      "kind": "test",
+      "criterion": "Required CI: verify",
+      "title": "Align façade recovery fixtures with read-only L5 discovery",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "modules/tools/facade/tests/test_cli_recovery.py"
+      ],
+      "note": "Prior completed status and validation retained; unchanged and not rerun in this batch.",
+      "planStep": {
+        "id": "P4",
+        "title": "Restore required CI without changing Security behavior"
+      },
+      "started_at": "2026-10-27T23:24:21.365Z",
+      "finished_at": "2026-10-27T23:24:21.365Z",
+      "run_id": "674053f9-9856-52ae-a0e1-74c4465117b8",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status and validation retained; unchanged and not rerun in this batch."
+    },
+    {
+      "id": "CI-native-discovery-c1",
+      "kind": "code",
+      "criterion": "Required CI: Agent control tests",
+      "title": "Preserve native discovery without granting L5 authority",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/tools/facade/tools_facade/server.py"
+      ],
+      "note": "Prior repair and validation retained; unchanged in this batch.",
+      "planStep": {
+        "id": "P4",
+        "title": "Restore required CI without changing Security behavior"
+      },
+      "started_at": "2026-10-28T00:16:45.784Z",
+      "finished_at": "2026-10-28T00:16:45.784Z",
+      "run_id": "674053f9-9856-52ae-a0e1-74c4465117b8",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair and validation retained; unchanged in this batch."
+    },
+    {
+      "id": "CI-native-discovery-t1",
+      "kind": "test",
+      "criterion": "Required CI: Agent control tests",
+      "title": "Verify restricted façade discovery and native operator journeys",
+      "status": "done",
+      "covers": [
+        "CI-native-discovery-c1"
+      ],
+      "files": [
+        "modules/tools/facade/tests/test_laptop.py",
+        "modules/gateway/tests/agentauth/test_native_test_lifecycle.py",
+        "modules/gateway/tests/agentauth/test_native_operator_stdio.py"
+      ],
+      "note": "Prior completed status and validation retained; these suites were not rerun in this batch.",
+      "planStep": {
+        "id": "P4",
+        "title": "Restore required CI without changing Security behavior"
+      },
+      "started_at": "2026-10-28T00:16:45.784Z",
+      "finished_at": "2026-10-28T00:16:45.784Z",
+      "run_id": "674053f9-9856-52ae-a0e1-74c4465117b8",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status and validation retained; these suites were not rerun in this batch."
+    },
+    {
+      "id": "CI-internal-inventory-t1",
+      "kind": "test",
+      "criterion": "Required CI: Test shard 7",
+      "title": "Register reviewed L5 routes in the promotion-state guard",
+      "status": "done",
+      "covers": [
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_internal_plane_guard.py"
+      ],
+      "note": "Prior repair and validation retained; the route inventory is unchanged and was not rerun in this batch.",
+      "planStep": {
+        "id": "P4",
+        "title": "Restore required CI without changing Security behavior"
+      },
+      "started_at": "2026-10-28T01:17:34.229Z",
+      "finished_at": "2026-10-28T01:17:34.229Z",
+      "run_id": "674053f9-9856-52ae-a0e1-74c4465117b8",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair and validation retained; the route inventory is unchanged and was not rerun in this batch."
+    },
+    {
+      "id": "BASE-merge-c1",
+      "kind": "code",
+      "criterion": "Merge compatibility with base efdf489",
+      "title": "Preserve Security MCP and DevOps prevention in the base merge",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/l5_integration.py"
+      ],
+      "note": "Prior import resolution is retained in controller-published HEAD 7690530. The newly prepared base integration has no unresolved conflicts.",
+      "planStep": {
+        "id": "P4",
+        "title": "Restore required CI without changing Security behavior"
+      },
+      "started_at": "2026-10-28T01:27:41.421Z",
+      "finished_at": "2026-10-28T01:27:41.421Z",
+      "run_id": "674053f9-9856-52ae-a0e1-74c4465117b8",
+      "attempt": 1,
+      "checkpoint_note": "Prior import resolution is retained in controller-published HEAD 7690530. The newly prepared base integration has no unresolved conflicts."
+    },
+    {
+      "id": "BASE-merge-t1",
+      "kind": "test",
+      "criterion": "Merge compatibility with base efdf489",
+      "title": "Verify both service paths and merged database histories",
+      "status": "done",
+      "covers": [
+        "BASE-merge-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/internal/test_l5_security_tools.py",
+        "modules/gateway/tests/internal/test_tools_authorize.py",
+        "modules/gateway/tests/l5/test_devops_prevention_api.py",
+        "modules/gateway/tests/orchestration/test_internal_plane_guard.py",
+        "modules/gateway/tests/migrations/test_151_l5_devops_prevention_observation.py",
+        "modules/gateway/tests/migrations/test_152_merge_gitlab_prevention.py",
+        "modules/L5-services/tests/integration/test_devops_prevention.py",
+        "modules/L5-services/tests/test_execution_migrations.py",
+        "docs/l5-services/contracts/v1/validate.py"
+      ],
+      "note": "Prior verification retained. Security and DevOps transport tests passed again; migration and full contract-validator suites were not rerun in this batch.",
+      "planStep": {
+        "id": "P4",
+        "title": "Restore required CI without changing Security behavior"
+      },
+      "started_at": "2026-10-28T01:27:41.421Z",
+      "finished_at": "2026-10-28T01:27:41.421Z",
+      "run_id": "674053f9-9856-52ae-a0e1-74c4465117b8",
+      "attempt": 1,
+      "checkpoint_note": "Prior verification retained. Security and DevOps transport tests passed again; migration and full contract-validator suites were not rerun in this batch."
+    },
+    {
+      "id": "F1-c1",
+      "kind": "code",
+      "criterion": "F1: truthful Security MCP availability",
+      "title": "Keep DevOps-only operations out of Security discovery",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/internal/tools_l5.py"
+      ],
+      "note": "Mechanical repair: exclude getDevopsPrevention and configureDevopsPrevention from available Security tools. Shared descriptors, HTTP handlers and service authorization remain unchanged.",
+      "planStep": {
+        "id": "P3",
+        "title": "Make retries and availability truthful"
+      },
+      "started_at": "2026-10-28T01:34:23.698Z",
+      "finished_at": "2026-10-28T01:34:23.698Z",
+      "run_id": "674053f9-9856-52ae-a0e1-74c4465117b8",
+      "attempt": 1,
+      "checkpoint_note": "Mechanical repair: exclude getDevopsPrevention and configureDevopsPrevention from available Security tools. Shared descriptors, HTTP handlers and service authorization remain unchanged."
+    },
+    {
+      "id": "F1-t1",
+      "kind": "test",
+      "criterion": "F1: truthful Security MCP availability",
+      "title": "Verify packaged discovery excludes unsupported operations",
+      "status": "done",
+      "covers": [
+        "F1-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/deployment/test_l5_security_release.py"
+      ],
+      "note": "Built a fresh wheel and reproduced F1 before repair. The passing real-transport regression verifies shared descriptors remain packaged, Security discovery omits both operations, four direct-call combinations remain unavailable without Product-data or backend access, and supported Security tools remain discoverable. Both package tests and 50 affected gateway tests passed.",
+      "planStep": {
+        "id": "P3",
+        "title": "Make retries and availability truthful"
+      },
+      "started_at": "2026-10-28T01:34:23.698Z",
+      "finished_at": "2026-10-28T01:34:23.698Z",
+      "run_id": "674053f9-9856-52ae-a0e1-74c4465117b8",
+      "attempt": 1,
+      "checkpoint_note": "Built a fresh wheel and reproduced F1 before repair. The passing real-transport regression verifies shared descriptors remain packaged, Security discovery omits both operations, four direct-call combinations remain unavailable without Product-data or backend access, and supported Security tools remain discoverable. Both package tests and 50 affected gateway tests passed."
+    }
+  ]
+}

@@ -179,7 +179,24 @@ spec:
             - configMapRef:
                 name: adp-worker-authority-config
                 optional: true
+            - configMapRef:
+                name: adp-ingestion-control
+                optional: true
+            - secretRef:
+                name: adp-tools-oauth-mediators
+                optional: true
+            # The fenced connector handoff owns this release configuration.
+            - configMapRef:
+                name: adp-tool-adapter-runtime
+                optional: true
           env:
+            # Optional GitLab module owns activation so gateway updates preserve it.
+            - name: FEATURE_GITLAB_ENABLED
+              valueFrom:
+                configMapKeyRef:
+                  name: adp-gitlab-runtime
+                  key: FEATURE_GITLAB_ENABLED
+                  optional: true
             # Published through protected Knowledge deployment configuration.
             # The default configuration leaves the mediator disabled; its private
             # provenance proof never belongs in the public/default ConfigMap.
@@ -223,92 +240,92 @@ spec:
             # operator publishes verified bindings; missing keys enable nothing.
             - name: ADP_TOOLS_GITHUB_MEDIATOR_ENABLED
               valueFrom:
-                secretKeyRef:
-                  name: adp-tools-oauth-mediators
+                configMapKeyRef:
+                  name: adp-tool-adapter-runtime
                   key: ADP_TOOLS_GITHUB_MEDIATOR_ENABLED
                   optional: true
             - name: ADP_TOOLS_GITHUB_MEDIATOR_URL
               valueFrom:
-                secretKeyRef:
-                  name: adp-tools-oauth-mediators
+                configMapKeyRef:
+                  name: adp-tool-adapter-runtime
                   key: ADP_TOOLS_GITHUB_MEDIATOR_URL
                   optional: true
             - name: ADP_TOOLS_GITHUB_GATEWAY_ID
               valueFrom:
-                secretKeyRef:
-                  name: adp-tools-oauth-mediators
+                configMapKeyRef:
+                  name: adp-tool-adapter-runtime
                   key: ADP_TOOLS_GITHUB_GATEWAY_ID
                   optional: true
             - name: ADP_TOOLS_GITHUB_TARGET_ID
               valueFrom:
-                secretKeyRef:
-                  name: adp-tools-oauth-mediators
+                configMapKeyRef:
+                  name: adp-tool-adapter-runtime
                   key: ADP_TOOLS_GITHUB_TARGET_ID
                   optional: true
             - name: ADP_TOOLS_GITHUB_SOURCE_REVISION
               valueFrom:
-                secretKeyRef:
-                  name: adp-tools-oauth-mediators
+                configMapKeyRef:
+                  name: adp-tool-adapter-runtime
                   key: ADP_TOOLS_GITHUB_SOURCE_REVISION
                   optional: true
             - name: ADP_TOOLS_JIRA_MEDIATOR_ENABLED
               valueFrom:
-                secretKeyRef:
-                  name: adp-tools-oauth-mediators
+                configMapKeyRef:
+                  name: adp-tool-adapter-runtime
                   key: ADP_TOOLS_JIRA_MEDIATOR_ENABLED
                   optional: true
             - name: ADP_TOOLS_JIRA_MEDIATOR_URL
               valueFrom:
-                secretKeyRef:
-                  name: adp-tools-oauth-mediators
+                configMapKeyRef:
+                  name: adp-tool-adapter-runtime
                   key: ADP_TOOLS_JIRA_MEDIATOR_URL
                   optional: true
             - name: ADP_TOOLS_JIRA_GATEWAY_ID
               valueFrom:
-                secretKeyRef:
-                  name: adp-tools-oauth-mediators
+                configMapKeyRef:
+                  name: adp-tool-adapter-runtime
                   key: ADP_TOOLS_JIRA_GATEWAY_ID
                   optional: true
             - name: ADP_TOOLS_JIRA_TARGET_ID
               valueFrom:
-                secretKeyRef:
-                  name: adp-tools-oauth-mediators
+                configMapKeyRef:
+                  name: adp-tool-adapter-runtime
                   key: ADP_TOOLS_JIRA_TARGET_ID
                   optional: true
             - name: ADP_TOOLS_JIRA_SOURCE_REVISION
               valueFrom:
-                secretKeyRef:
-                  name: adp-tools-oauth-mediators
+                configMapKeyRef:
+                  name: adp-tool-adapter-runtime
                   key: ADP_TOOLS_JIRA_SOURCE_REVISION
                   optional: true
             - name: ADP_TOOLS_SLACK_MEDIATOR_ENABLED
               valueFrom:
-                secretKeyRef:
-                  name: adp-tools-oauth-mediators
+                configMapKeyRef:
+                  name: adp-tool-adapter-runtime
                   key: ADP_TOOLS_SLACK_MEDIATOR_ENABLED
                   optional: true
             - name: ADP_TOOLS_SLACK_MEDIATOR_URL
               valueFrom:
-                secretKeyRef:
-                  name: adp-tools-oauth-mediators
+                configMapKeyRef:
+                  name: adp-tool-adapter-runtime
                   key: ADP_TOOLS_SLACK_MEDIATOR_URL
                   optional: true
             - name: ADP_TOOLS_SLACK_GATEWAY_ID
               valueFrom:
-                secretKeyRef:
-                  name: adp-tools-oauth-mediators
+                configMapKeyRef:
+                  name: adp-tool-adapter-runtime
                   key: ADP_TOOLS_SLACK_GATEWAY_ID
                   optional: true
             - name: ADP_TOOLS_SLACK_TARGET_ID
               valueFrom:
-                secretKeyRef:
-                  name: adp-tools-oauth-mediators
+                configMapKeyRef:
+                  name: adp-tool-adapter-runtime
                   key: ADP_TOOLS_SLACK_TARGET_ID
                   optional: true
             - name: ADP_TOOLS_SLACK_SOURCE_REVISION
               valueFrom:
-                secretKeyRef:
-                  name: adp-tools-oauth-mediators
+                configMapKeyRef:
+                  name: adp-tool-adapter-runtime
                   key: ADP_TOOLS_SLACK_SOURCE_REVISION
                   optional: true
             - name: ADP_TOOLS_SLACK_POST_ENABLED
@@ -484,6 +501,8 @@ spec:
             # environment; the API resolves assistant_ui and crew_dashboard strictly.
             - name: FEATURE_CHAT_ENABLED
               value: "__FEATURE_CHAT_ENABLED__"
+            - name: L5_WORK_QUEUE_URL
+              value: "__L5_WORK_QUEUE_URL__"
             - name: BG_PRODUCT_PROFILE_ENABLED
               value: "__BG_PRODUCT_PROFILE_ENABLED__"
             - name: BG_INSIGHTS_RESULTS_BUCKET

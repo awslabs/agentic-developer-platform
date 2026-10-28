@@ -1,6 +1,8 @@
 """CI jobs collecting chat ports install their locked worker dependencies."""
 
+import os
 import shlex
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -17,7 +19,7 @@ def job_steps(workflow, job):
 @pytest.mark.parametrize(
     "workflow,job,test_step",
     [
-        ("agent-control-ci.yml", "agent-control-tests", "Run delegated authorization tests"),
+        ("agent-control-ci.yml", "agent-authority-tests", "Run delegated authorization tests"),
         ("gateway-ci.yml", "chat-ports", "Exercise chat ports through the gateway and storage emulators"),
     ],
 )
@@ -45,10 +47,11 @@ def test_chat_port_jobs_install_locked_worker_dependencies_before_tests(workflow
 
 
 def test_agent_control_keeps_the_full_authorization_test_selection():
-    steps = job_steps("agent-control-ci.yml", "agent-control-tests")
+    steps = job_steps("agent-control-ci.yml", "agent-authority-tests")
     execute = next(step for step in steps if step.get("name") == "Run delegated authorization tests")
     command = shlex.split(execute["run"].replace("\\\n", ""), comments=True)
     assert "pytest" in command
+    command = command[command.index("pytest") :]
     assert "tests/agentauth/" in command
     assert "tests/orchestration/test_dispatch_pass.py" in command
     assert "-m" not in command
@@ -69,3 +72,52 @@ def test_agent_control_keeps_the_full_authorization_test_selection():
     ports = next(step for step in job_steps("gateway-ci.yml", "chat-ports") if "pytest" in str(step.get("run", "")))
     ports_command = shlex.split(ports["run"], comments=True)
     assert "tests/agentauth/" in ports_command and ports_command[ports_command.index("-m") + 1] == "chat_ports"
+
+
+@pytest.mark.parametrize(
+    "contracts,authority",
+    [
+        ("success", "success"),
+        ("failure", "success"),
+        ("success", "failure"),
+        ("skipped", "success"),
+        ("success", "skipped"),
+        ("success", "cancelled"),
+        ("", "success"),
+    ],
+)
+def test_stable_control_gate_requires_contracts_coverage_and_all_shards(contracts, authority):
+    jobs = yaml.safe_load((WORKFLOWS / "agent-control-ci.yml").read_text())["jobs"]
+    gate = jobs["agent-control-tests"]
+    assert gate["name"] == "Agent control tests"
+    assert gate["if"] == "always()"
+    assert set(gate["needs"]) == {"control-contract-tests", "agent-authority-tests"}
+    assert jobs["agent-authority-tests"]["strategy"]["fail-fast"] is False
+    result = subprocess.run(["bash", "-e", "-c", gate["steps"][0]["run"]], env={**os.environ, "CONTRACTS": contracts, "AUTHORITY": authority})
+    assert (result.returncode == 0) == (contracts == authority == "success")
+    steps = jobs["control-contract-tests"]["steps"]
+    assert any(step.get("name") == "Enforce abort recovery coverage per module" for step in steps)
+    assert any(step.get("name") == "Enforce control-module coverage (>=85% line and branch)" for step in steps)
+
+
+@pytest.mark.parametrize(
+    "results",
+    [("success", "success", "success")]
+    + [
+        tuple(status if index == failing else "success" for index in range(3))
+        for failing in range(3)
+        for status in ("failure", "skipped", "cancelled")
+    ],
+)
+def test_build_gate_preserves_test_prerequisites_while_smoke_build_runs_early(results):
+    jobs = yaml.safe_load((WORKFLOWS / "gateway-ci.yml").read_text())["jobs"]
+    gate = jobs["build-result"]
+    assert gate["name"] == "Build Container"
+    assert gate["if"] == "${{ always() && !inputs.offline_only }}"
+    assert set(gate["needs"]) == {"build", "test-shard", "frontend-test"}
+    assert "needs" not in jobs["build"]
+    result = subprocess.run(
+        ["bash", "-e", "-c", gate["steps"][0]["run"]],
+        env={**os.environ, **dict(zip(("SMOKE", "TESTS", "FRONTEND"), results, strict=True))},
+    )
+    assert (result.returncode == 0) == all(status == "success" for status in results)

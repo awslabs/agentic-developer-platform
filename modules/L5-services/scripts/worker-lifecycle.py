@@ -1,0 +1,377 @@
+#!/usr/bin/env python3
+"""Explicit, protected L5 worker code rollout; durable SQL and queues stay Terraform-owned."""
+
+import argparse
+import base64
+import hashlib
+import json
+import re
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+
+def aws(*arguments):
+    result = subprocess.run(
+        ["aws", *arguments, "--output", "json"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return json.loads(result.stdout) if result.stdout.strip() else {}
+
+
+def identity(account, role_arn):
+    if not re.fullmatch(r"[0-9]{12}", account) or not re.fullmatch(
+        rf"arn:aws:iam::{account}:role/[a-zA-Z0-9+=,.@_/-]+", role_arn
+    ):
+        raise ValueError("Expected a selected account and its exact deployment role")
+    principal = aws("sts", "get-caller-identity")
+    expected = f"arn:aws:sts::{account}:assumed-role/{role_arn.rsplit('/', 1)[-1]}/"
+    if principal.get("Account") != account or not principal.get("Arn", "").startswith(
+        expected
+    ):
+        raise ValueError(
+            "Selected account or assumed role does not match the protected target"
+        )
+
+
+def manifest_for(bucket, source, wheel_digest, version):
+    if not re.fullmatch(r"[a-z0-9][a-z0-9.-]{2,62}", bucket):
+        raise ValueError("Missing private release bucket")
+    if not re.fullmatch(r"[0-9a-f]{40}", source) or not re.fullmatch(
+        r"[0-9a-f]{64}", wheel_digest
+    ):
+        raise ValueError("Expected pinned source and installed gateway wheel digests")
+    if not version or version in {"None", "null"}:
+        raise ValueError("An immutable manifest version is required")
+    prefix = f"l5/security/{source}/{wheel_digest}"
+    with tempfile.TemporaryDirectory() as temporary:
+        manifest_path = Path(temporary) / "manifest.json"
+        readback = aws(
+            "s3api",
+            "get-object",
+            "--bucket",
+            bucket,
+            "--key",
+            f"{prefix}/manifest.json",
+            "--version-id",
+            version,
+            str(manifest_path),
+        )
+        if readback.get("VersionId") != version:
+            raise ValueError("Manifest storage version changed")
+        manifest = json.loads(manifest_path.read_text())
+        if (
+            manifest.get("source_sha") != source
+            or manifest.get("wheel_sha256") != wheel_digest
+        ):
+            raise ValueError(
+                "Manifest does not match the reviewed source and gateway wheel"
+            )
+        archive_digest = manifest.get("archive_sha256", "")
+        archive_version = manifest.get("archive_version")
+        if not re.fullmatch(r"[0-9a-f]{64}", archive_digest) or archive_version in {
+            None,
+            "",
+            "None",
+            "null",
+        }:
+            raise ValueError("Manifest lacks a pinned worker archive")
+        archive = Path(temporary) / "workers.zip"
+        archive_readback = aws(
+            "s3api",
+            "get-object",
+            "--bucket",
+            bucket,
+            "--key",
+            f"{prefix}/workers.zip",
+            "--version-id",
+            archive_version,
+            str(archive),
+        )
+        if archive_readback.get("VersionId") != archive_version:
+            raise ValueError("Archive storage version changed")
+        if hashlib.sha256(archive.read_bytes()).hexdigest() != archive_digest:
+            raise ValueError(
+                "Worker archive readback differs from the selected manifest"
+            )
+    return (
+        f"{prefix}/workers.zip",
+        archive_version,
+        base64.b64encode(bytes.fromhex(archive_digest)).decode(),
+    )
+
+
+def functions(environment):
+    if environment not in {"dev", "test", "prod"}:
+        raise ValueError("Unsupported protected environment")
+    return (f"adp-{environment}-l5-worker", f"adp-{environment}-l5-repair")
+
+
+def mapping(worker, environment, account):
+    mappings = aws(
+        "lambda", "list-event-source-mappings", "--function-name", worker
+    ).get("EventSourceMappings", [])
+    expected = rf"arn:aws:sqs:[a-z0-9-]+:{account}:adp-{environment}-l5-work"
+    if len(mappings) != 1 or not re.fullmatch(
+        expected, mappings[0].get("EventSourceArn", "")
+    ):
+        raise ValueError("Expected exactly one environment-owned work queue mapping")
+    return mappings[0]["UUID"]
+
+
+def state(environment, worker, repair, uuid):
+    return {
+        "worker": aws(
+            "lambda", "get-function-configuration", "--function-name", worker
+        ),
+        "repair": aws(
+            "lambda", "get-function-configuration", "--function-name", repair
+        ),
+        "mapping": aws("lambda", "get-event-source-mapping", "--uuid", uuid)["State"],
+        "rule": aws("events", "describe-rule", "--name", repair)["State"],
+    }
+
+
+def scope_readback(environment, account, worker, repair, observed):
+    worker_arn = observed["worker"].get("FunctionArn", "")
+    match = re.fullmatch(rf"arn:aws:lambda:([a-z0-9-]+):{account}:function:{worker}", worker_arn)
+    if match is None:
+        raise ValueError("Worker identity or region changed")
+    region = match.group(1)
+    queue_arn = f"arn:aws:sqs:{region}:{account}:adp-{environment}-l5-work"
+    network_actions = [
+        "ec2:CreateNetworkInterface", "ec2:DescribeNetworkInterfaces",
+        "ec2:DeleteNetworkInterface", "ec2:AssignPrivateIpAddresses",
+        "ec2:UnassignPrivateIpAddresses",
+    ]
+    roles = {}
+    for label, function in (("worker", worker), ("repair", repair)):
+        role_arn = f"arn:aws:iam::{account}:role/{function}"
+        function_arn = f"arn:aws:lambda:{region}:{account}:function:{function}"
+        if observed[label].get("FunctionArn") != function_arn or observed[label].get("Role") != role_arn:
+            raise ValueError("Lambda execution role or function changed")
+        role = aws("iam", "get-role", "--role-name", function)["Role"]
+        boundary = role.get("PermissionsBoundary", {}).get("PermissionsBoundaryArn", "")
+        if role.get("Arn") != role_arn or not re.fullmatch(rf"arn:aws:iam::{account}:policy/[A-Za-z0-9_/-]+", boundary):
+            raise ValueError("Execution role or permissions boundary changed")
+        inline = aws("iam", "list-role-policies", "--role-name", function)
+        attached = aws("iam", "list-attached-role-policies", "--role-name", function)
+        if inline.get("PolicyNames") != [function] or attached.get("AttachedPolicies") != []:
+            raise ValueError("Execution role has additional policies")
+        queue_actions = (
+            ["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:GetQueueAttributes", "sqs:ChangeMessageVisibility", "sqs:SendMessage"]
+            if label == "worker" else ["sqs:SendMessage"]
+        )
+        expected = {
+            "Version": "2012-10-17",
+            "Statement": [
+                {"Effect": "Allow", "Action": ["logs:CreateLogStream", "logs:PutLogEvents"],
+                 "Resource": f"arn:aws:logs:{region}:{account}:log-group:/aws/lambda/{function}:*"},
+                {"Effect": "Allow", "Action": queue_actions, "Resource": queue_arn},
+                {"Effect": "Allow", "Action": network_actions, "Resource": "*"},
+                {"Effect": "Deny", "Action": network_actions, "Resource": "*",
+                 "Condition": {"ArnEquals": {"lambda:SourceFunctionArn": function_arn}}},
+            ],
+        }
+        policy = aws("iam", "get-role-policy", "--role-name", function, "--policy-name", function)
+        if policy.get("PolicyDocument") != expected:
+            raise ValueError("Execution policy exceeds the owned queue and function scope")
+        roles[label] = {"role_arn": role_arn, "boundary_arn": boundary, "policy_name": function}
+    queues = {}
+    for label, name, retention in (
+        ("work", f"adp-{environment}-l5-work", 345600),
+        ("dead_letter", f"adp-{environment}-l5-work-dlq", 1209600),
+    ):
+        address = aws("sqs", "get-queue-url", "--queue-name", name, "--queue-owner-aws-account-id", account)["QueueUrl"]
+        attributes = aws("sqs", "get-queue-attributes", "--queue-url", address, "--attribute-names",
+                         "QueueArn", "MessageRetentionPeriod", "ApproximateNumberOfMessages",
+                         "ApproximateNumberOfMessagesDelayed", "ApproximateNumberOfMessagesNotVisible", "RedrivePolicy")["Attributes"]
+        expected_arn = queue_arn + ("-dlq" if label == "dead_letter" else "")
+        counts = {key: attributes.get(key, "") for key in (
+            "ApproximateNumberOfMessages", "ApproximateNumberOfMessagesDelayed", "ApproximateNumberOfMessagesNotVisible")}
+        if attributes.get("QueueArn") != expected_arn or attributes.get("MessageRetentionPeriod") != str(retention) or any(
+            not isinstance(value, str) or not value.isdecimal() for value in counts.values()
+        ):
+            raise ValueError("Retained queue identity, counts or retention changed")
+        if label == "work":
+            try:
+                redrive = json.loads(attributes.get("RedrivePolicy", ""))
+            except json.JSONDecodeError as error:
+                raise ValueError("Dead-letter redrive policy unavailable") from error
+            if redrive != {"deadLetterTargetArn": f"{queue_arn}-dlq", "maxReceiveCount": 5}:
+                raise ValueError("Dead-letter redrive policy changed")
+        queues[label] = {"arn": expected_arn, "retention_seconds": retention, "approximate_messages": counts}
+    return {"roles": roles, "queues": queues}
+
+def wait_mapping(uuid, expected):
+    for _ in range(30):
+        if (
+            aws("lambda", "get-event-source-mapping", "--uuid", uuid)["State"]
+            == expected
+        ):
+            return
+        time.sleep(2)
+    raise RuntimeError("Queue mapping did not reach the requested state")
+
+
+def pause(repair, uuid):
+    aws("lambda", "update-event-source-mapping", "--uuid", uuid, "--no-enabled")
+    wait_mapping(uuid, "Disabled")
+    aws("events", "disable-rule", "--name", repair)
+    if aws("events", "describe-rule", "--name", repair)["State"] != "DISABLED":
+        raise RuntimeError("Repair schedule did not disable")
+
+
+def resume(repair, uuid):
+    try:
+        aws("lambda", "update-event-source-mapping", "--uuid", uuid, "--enabled")
+        wait_mapping(uuid, "Enabled")
+        aws("events", "enable-rule", "--name", repair)
+        if aws("events", "describe-rule", "--name", repair)["State"] != "ENABLED":
+            raise RuntimeError("Repair schedule did not enable")
+    except Exception:
+        pause(repair, uuid)
+        raise
+
+
+def rollout(worker, repair, uuid, bucket, key, version, digest):
+    pause(repair, uuid)
+    for name in (worker, repair):
+        previous = aws("lambda", "get-function-configuration", "--function-name", name)
+        if previous.get("CodeSha256") == digest:
+            continue
+        aws(
+            "lambda",
+            "update-function-code",
+            "--function-name",
+            name,
+            "--s3-bucket",
+            bucket,
+            "--s3-key",
+            key,
+            "--s3-object-version",
+            version,
+            "--revision-id",
+            previous["RevisionId"],
+            "--publish",
+        )
+        aws("lambda", "wait", "function-updated", "--function-name", name)
+        aws("lambda", "wait", "function-active", "--function-name", name)
+        current = aws("lambda", "get-function-configuration", "--function-name", name)
+        if (
+            current.get("CodeSha256") != digest
+            or current.get("LastUpdateStatus") != "Successful"
+            or current.get("State") != "Active"
+        ):
+            raise RuntimeError(
+                "Worker readback differs from the selected archive; consumers stay paused"
+            )
+
+
+def receipt_state(observed):
+    return {
+        "worker_sha256": observed["worker"].get("CodeSha256"),
+        "repair_sha256": observed["repair"].get("CodeSha256"),
+        "mapping_state": observed["mapping"],
+        "repair_state": observed["rule"],
+    }
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "action", choices=["status", "rollout", "rollback", "resume", "teardown"]
+    )
+    parser.add_argument("--environment", required=True)
+    parser.add_argument("--account", required=True)
+    parser.add_argument("--role-arn", required=True)
+    parser.add_argument("--bucket")
+    parser.add_argument("--source-sha")
+    parser.add_argument("--gateway-wheel-sha256")
+    parser.add_argument("--manifest-version")
+    parser.add_argument("--receipt", required=True, type=Path)
+    args = parser.parse_args(argv)
+    receipt = {
+        "action": args.action,
+        "result": "failed",
+        "retained": "SQL history, queues and provider assets require reviewed drain and Terraform teardown",
+    }
+    try:
+        identity(args.account, args.role_arn)
+        worker, repair = functions(args.environment)
+        uuid = mapping(worker, args.environment, args.account)
+        scope_readback(args.environment, args.account, worker, repair, state(args.environment, worker, repair, uuid))
+        if args.action in {"rollout", "rollback", "resume"}:
+            key, version, digest = manifest_for(
+                args.bucket,
+                args.source_sha,
+                args.gateway_wheel_sha256,
+                args.manifest_version,
+            )
+        if args.action in {"rollout", "rollback"}:
+            rollout(worker, repair, uuid, args.bucket, key, version, digest)
+        elif args.action == "resume":
+            observed = state(args.environment, worker, repair, uuid)
+            if any(
+                observed[name].get("CodeSha256") != digest
+                or observed[name].get("LastUpdateStatus") != "Successful"
+                or observed[name].get("State") != "Active"
+                or not observed[name]
+                .get("Environment", {})
+                .get("Variables", {})
+                .get("L5_WORKER_FACTORY")
+                for name in ("worker", "repair")
+            ):
+                raise ValueError(
+                    "Both workers must have matching healthy code and configured factories before resume"
+                )
+            resume(repair, uuid)
+        elif args.action == "teardown":
+            pause(repair, uuid)
+        observed = state(args.environment, worker, repair, uuid)
+        receipt["observed"] = receipt_state(observed)
+        receipt["scope"] = scope_readback(args.environment, args.account, worker, repair, observed)
+        if args.action in {"rollout", "rollback", "teardown"} and (
+            observed["mapping"] != "Disabled" or observed["rule"] != "DISABLED"
+        ):
+            raise RuntimeError("Consumers are not stopped")
+        receipt["result"] = "retained" if args.action == "teardown" else "passed"
+    except (
+        ValueError,
+        RuntimeError,
+        subprocess.CalledProcessError,
+        KeyError,
+        OSError,
+        json.JSONDecodeError,
+    ) as error:
+        receipt["failure"] = type(error).__name__
+        if "uuid" in locals():
+            try:
+                receipt["observed"] = receipt_state(
+                    state(args.environment, worker, repair, uuid)
+                )
+            except (
+                ValueError,
+                RuntimeError,
+                subprocess.CalledProcessError,
+                KeyError,
+                OSError,
+            ):
+                receipt["readback"] = "failed"
+        print(
+            f"Security worker lifecycle failed: {type(error).__name__}", file=sys.stderr
+        )
+        return_code = 1
+    else:
+        return_code = 0
+    finally:
+        args.receipt.write_text(json.dumps(receipt, sort_keys=True) + "\n")
+    return return_code
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -9,10 +9,10 @@ variable "tools_gateway_kms_key_arn" {
   default     = ""
   validation {
     condition = var.tools_gateway_kms_key_arn == "" || (
-      var.enable_tools_deployment &&
+      (var.enable_tools_deployment || (var.enable_tools_handoff_deployment && var.enable_tools_handoff_preparation)) &&
       can(regex("^arn:aws:kms:${var.aws_region}:${data.aws_caller_identity.current.account_id}:key/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", var.tools_gateway_kms_key_arn))
     )
-    error_message = "Enable tools deployment and select one exact gateway encryption key in this account and region."
+    error_message = "Enable tools deployment or handoff preparation and select one exact gateway encryption key in this account and region."
   }
 }
 

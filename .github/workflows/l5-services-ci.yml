@@ -3,19 +3,9 @@ name: L5 Services CI
 on:
   pull_request:
     branches: [main]
-    paths:
-      - 'modules/L5-services/**'
-      - 'docs/l5-services/contracts/v1/**'
-      - 'modules/gateway/src/l5_integration.py'
-      - 'modules/gateway/Dockerfile'
-      - 'platform/scripts/publish-shared-image.sh'
-      - 'platform/scripts/zip-source.sh'
-      - 'codebuild/bs-gateway-build.yml'
-      - 'codebuild/bs-gateway-smoke.yml'
-      - '.github/workflows/l5-services-ci.yml'
-      - '.github/workflows/gateway-deploy.yml'
-      - '.github/workflows/gateway-ci.yml'
-      - '.github/workflows/gateway-frontend-deploy.yml'
+    # Delivery evaluations and repository repairs require this check even when
+    # their implementation changes files outside the optional planning map.
+    # Keep this unprivileged offline check on every PR; it never deploys.
   workflow_dispatch:
 
 permissions:
@@ -31,13 +21,17 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
-      - uses: hashicorp/setup-terraform@v3
-        with:
-          terraform_wrapper: false
       - name: Install offline verification dependencies
-        run: python -m pip install 'pytest==9.0.3' 'jsonschema>=4,<5' 'openapi-spec-validator>=0.7,<0.8' 'PyYAML>=6,<7'
+        run: python -m pip install 'uv==0.13.5' 'pytest==9.0.3' 'jsonschema>=4,<5' 'openapi-spec-validator>=0.7,<0.8' 'PyYAML>=6,<7'
       - name: Verify the versioned L5 specification
         run: python docs/l5-services/contracts/v1/validate.py
+      - uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_wrapper: false
+      - name: Verify least-privilege worker policies without AWS
+        run: |
+          terraform -chdir=modules/L5-services/infra/security init -backend=false -input=false
+          terraform -chdir=modules/L5-services/infra/security test -no-color -filter=tests/scope.tftest.hcl
       # SA02 introduces the package; subsequent stories maintain its dev extra
       # and these offline suites. Provider/queue acceptance belongs to SA16's
       # protected live workflow, never this unprivileged PR check.

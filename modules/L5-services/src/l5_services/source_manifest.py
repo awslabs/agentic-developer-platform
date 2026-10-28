@@ -2,6 +2,7 @@
 
 import io
 import json
+import re
 import stat
 import zipfile
 from datetime import UTC, datetime
@@ -13,6 +14,13 @@ class SourceIntegrityError(ValueError):
     pass
 
 
+_SECRET_PATTERNS = (
+    re.compile(rb"-----BEGIN (?:RSA |EC |OPENSSH |DSA |ENCRYPTED )?PRIVATE KEY-----"),
+    re.compile(rb"\b(?:AKIA|ASIA)[A-Z0-9]{16}\b"),
+    re.compile(rb"(?i)\b(?:aws_secret_access_key|api[_-]?key|password)['\"]?\s*[:=]\s*['\"]?[A-Za-z0-9/+=_-]{16,}"),
+)
+
+
 def _digest(content):
     return sha256(content).hexdigest()
 
@@ -20,6 +28,7 @@ def _digest(content):
 def _safe_path(value):
     if (not isinstance(value, str) or not value or len(value) > 1024 or "\\" in value
             or "\x00" in value or value.startswith("/") or "//" in value
+            or ":" in value.split("/", 1)[0]
             or any(part in {"", ".", ".."} for part in value.split("/"))):
         raise SourceIntegrityError("unsafe source path")
     return str(PurePosixPath(value))
@@ -31,16 +40,148 @@ def _verify_artifact(content, reference, limit):
         raise SourceIntegrityError("source integrity mismatch")
 
 
+def package_architecture_sources(sources, *, scope, max_files, max_bytes):
+    """Package pinned source bytes with explicit selected-tree and entry coverage."""
+    if (not sources or not isinstance(scope, dict) or not scope.get("tenant_id")
+            or not scope.get("project_id") or max_files < 1 or max_bytes < 1):
+        raise SourceIntegrityError("invalid architecture source bounds")
+    inventory = []
+    archive_files = []
+    seen_snapshots = set()
+    total_bytes = 0
+    for index, source in enumerate(sources):
+        source_ref = source["source_ref"]
+        snapshot_id = source["snapshot_id"]
+        if (not isinstance(source_ref, dict)
+                or source_ref.get("tenant_id") != scope["tenant_id"]
+                or source_ref.get("project_id") != scope["project_id"]
+                or source_ref.get("record_type") not in {"document", "repository_commit"}
+                or source_ref.get("record_revision") != source["revision"]
+                or not snapshot_id or snapshot_id in seen_snapshots):
+            raise SourceIntegrityError("duplicate or missing pinned source")
+        seen_snapshots.add(snapshot_id)
+        selected = [_safe_path(path) for path in source["selected_paths"]]
+        if len(selected) != len(set(selected)):
+            raise SourceIntegrityError("duplicate selected path")
+        selected_hashes = source["selected_hashes"]
+        if set(selected_hashes) != set(selected):
+            raise SourceIntegrityError("selected source digest coverage mismatch")
+        entries = source["files"]
+        if len(inventory) + len(entries) > max_files or len(entries) != len(selected):
+            raise SourceIntegrityError("source file count or coverage mismatch")
+        actual = set()
+        for entry in entries:
+            path = _safe_path(entry["path"])
+            if path in actual:
+                raise SourceIntegrityError("duplicate source path")
+            actual.add(path)
+            if path not in selected_hashes:
+                raise SourceIntegrityError("selected source path coverage mismatch")
+            content = entry["content"]
+            if not isinstance(content, bytes) or len(content) > max_bytes - total_bytes:
+                raise SourceIntegrityError("source exceeds byte limit")
+            if (entry.get("mode", stat.S_IFREG) != stat.S_IFREG
+                    or any(pattern.search(content) for pattern in _SECRET_PATTERNS)
+                    or content.startswith((b"PK\x03\x04", b"\x1f\x8b"))):
+                raise SourceIntegrityError("unsafe or secret-bearing source")
+            if _digest(content) != selected_hashes[path]:
+                raise SourceIntegrityError("selected source digest mismatch")
+            total_bytes += len(content)
+            component = entry.get("component")
+            exclusion = entry.get("exclusion")
+            if (bool(component) == bool(exclusion)
+                    or not isinstance(entry.get("entry_point"), bool)):
+                raise SourceIntegrityError("source has no unambiguous coverage decision")
+            archive_path = f"sources/{index}/{path}"
+            inventory.append({
+                "source_ref": source_ref, "snapshot_id": snapshot_id,
+                "revision": source["revision"], "path": path,
+                "bytes": len(content), "sha256": _digest(content),
+                "component": component, "exclusion": exclusion,
+                "entry_point": entry["entry_point"],
+                "archive_path": None if exclusion else archive_path,
+            })
+            if not exclusion:
+                archive_files.append((archive_path, content))
+        if actual != set(selected):
+            raise SourceIntegrityError("selected source path coverage mismatch")
+    manifest = {
+        "schema_version": "1.0", "sources": [
+            {"source_ref": source["source_ref"], "snapshot_id": source["snapshot_id"],
+             "revision": source["revision"], "selected_paths": sorted(source["selected_paths"]),
+             "selected_hashes": source["selected_hashes"],
+             "unresolved": sorted(source.get("unresolved", []))}
+            for source in sources
+        ],
+        "files": sorted(inventory, key=lambda item: (item["snapshot_id"], item["path"])),
+    }
+    manifest_bytes = json.dumps(manifest, sort_keys=True, separators=(",", ":"),
+                                ensure_ascii=False).encode("utf-8")
+    archive_files.append(("manifest.json", manifest_bytes))
+    if sum(len(content) for _, content in archive_files) > max_bytes:
+        raise SourceIntegrityError("expanded source exceeds byte limit")
+    output = io.BytesIO()
+    with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        for path, content in sorted(archive_files):
+            info = zipfile.ZipInfo(path, date_time=(1980, 1, 1, 0, 0, 0))
+            info.compress_type = zipfile.ZIP_DEFLATED
+            info.external_attr = 0o100644 << 16
+            archive.writestr(info, content)
+    archived = output.getvalue()
+    if len(archived) > max_bytes:
+        raise SourceIntegrityError("compressed source exceeds byte limit")
+    return archived, manifest
+
+
+async def verify_provider_source_receipt(manifest, provider_reader):
+    """Validate an independently read provider receipt, not an upload or Start response."""
+    if (not isinstance(manifest, dict) or not isinstance(manifest.get("archive"), dict)
+            or not callable(getattr(provider_reader, "read_source_receipt", None))):
+        raise SourceIntegrityError("provider source consumption unverified")
+    receipt = await provider_reader.read_source_receipt(manifest.get("archive"))
+    architecture = manifest.get("architecture") or {}
+    archive = manifest.get("archive")
+    readback = manifest.get("archive_readback") or {}
+    if (not isinstance(archive, dict)
+            or manifest.get("provider_coverage") != "provider_coverage_unverified"
+            or not isinstance(receipt, dict) or receipt.get("state") != "consumed"
+            or receipt.get("scope") != manifest.get("scope")
+            or receipt.get("artifact") != archive or readback.get("artifact") != archive
+            or not isinstance(readback.get("sha256"), str)
+            or not isinstance(readback.get("bytes"), int)
+            or readback["sha256"] != archive.get("sha256")
+            or receipt.get("sha256") != readback.get("sha256")
+            or receipt.get("bytes") != readback.get("bytes")
+            or not isinstance(receipt.get("paths"), list)
+            or receipt["paths"] != sorted(entry["archive_path"] for entry in architecture.get("files", [])
+                                          if entry.get("archive_path"))):
+        raise SourceIntegrityError("provider source consumption unverified")
+    return {"provider_coverage": "verified", "provider_source_receipt": receipt}
+
+
 async def materialize_inputs(run, attempt, source_client, *, archive_store=None, now=None):
     """Return verified, bounded source bytes and a sealed manifest; never re-pin."""
     now = now or datetime.now(UTC)
     admission = run.admission
     snapshots = admission["source_snapshots"]
-    sources = run.input["sources"]
+    if run.service_id == "devops" and run.input.get("capability") == "release_readiness":
+        options = run.input["devops_input"]
+        head = options["repository_ref"]
+        sources = [{**head, "record_revision": options["base_revision"]}, head]
+        if run.admission.get("release_eligibility", {}).get("status") != "ready":
+            raise SourceIntegrityError("release source eligibility unavailable")
+    else:
+        sources = run.input["sources"]
     if not snapshots or len(snapshots) != len(sources):
         raise SourceIntegrityError("admitted source identity mismatch")
     if run.capture_limits is None:
         raise SourceIntegrityError("missing pinned capture limits")
+    architecture_coverage = admission.get("architecture_coverage") if run.service_id == "well_architected" else None
+    if run.service_id == "well_architected" and (
+            not isinstance(architecture_coverage, dict)
+            or set(architecture_coverage) != {snapshot["snapshot_id"] for snapshot in snapshots}
+            or len(architecture_coverage) != len(snapshots)):
+        raise SourceIntegrityError("architecture coverage does not match admitted snapshots")
     max_files = run.capture_limits["max_files"]
     max_bytes = run.capture_limits["max_bytes"]
     files = []
@@ -48,6 +189,7 @@ async def materialize_inputs(run, attempt, source_client, *, archive_store=None,
     archive_entries = []
     seen_paths = set()
     total_bytes = 0
+    architecture_sources = []
     for snapshot, source in zip(snapshots, sources, strict=True):
         expires_at = datetime.fromisoformat(snapshot["expires_at"].replace("Z", "+00:00"))
         if (snapshot["source_ref"] != source or snapshot["exclusions"] != admission.get("exclusions", [])
@@ -83,22 +225,34 @@ async def materialize_inputs(run, attempt, source_client, *, archive_store=None,
             if len(entries) != 1:
                 raise SourceIntegrityError("document must have one file")
             contents = {entries[0]["path"]: source_bytes}
+            modes = {entries[0]["path"]: "100644"}
         elif source["record_type"] == "repository_commit":
             contents = {}
+            modes = {}
             try:
                 with zipfile.ZipFile(io.BytesIO(source_bytes)) as archive:
-                    for item in archive.infolist():
-                        path = _safe_path(item.filename)
+                    items = archive.infolist()
+                    if len(items) > max_files * 2 + 32:
+                        raise SourceIntegrityError("source archive has too many entries")
+                    for item in items:
+                        path = _safe_path(item.filename.removesuffix("/") if item.is_dir()
+                                          else item.filename)
+                        file_type = stat.S_IFMT(item.external_attr >> 16)
+                        if file_type not in {0, stat.S_IFDIR, stat.S_IFREG}:
+                            raise SourceIntegrityError("unsupported archive entry type")
                         if item.is_dir():
+                            if item.file_size or file_type == stat.S_IFREG:
+                                raise SourceIntegrityError("unsupported archive directory")
                             continue
-                        if (stat.S_IFMT(item.external_attr >> 16) == stat.S_IFLNK
-                                or path in contents or item.file_size > max_bytes - total_bytes):
+                        if (file_type == stat.S_IFDIR or path in contents
+                                or item.file_size > max_bytes - total_bytes):
                             raise SourceIntegrityError("unsupported or oversized archive entry")
                         with archive.open(item) as entry:
                             data = entry.read(max_bytes - total_bytes + 1)
                         if len(data) != item.file_size or len(data) > max_bytes - total_bytes:
                             raise SourceIntegrityError("expanded content exceeds byte limit")
                         contents[path] = data
+                        modes[path] = "100755" if (item.external_attr >> 16) & 0o111 else "100644"
                         total_bytes += len(data)
             except (zipfile.BadZipFile, RuntimeError) as error:
                 raise SourceIntegrityError("invalid source archive") from error
@@ -118,12 +272,37 @@ async def materialize_inputs(run, attempt, source_client, *, archive_store=None,
             archive_entries.append((len(content_by_source), path, contents[path]))
             if source["record_type"] == "document":
                 total_bytes += len(contents[path])
-            files.append(entry)
+            files.append({**entry, "mode": modes[path]} if run.service_id == "transform" else entry)
         if set(contents) != entry_paths or total_bytes > max_bytes:
             raise SourceIntegrityError("source file coverage mismatch")
+        if run.service_id == "well_architected":
+            coverage = architecture_coverage[snapshot["snapshot_id"]]
+            if (not isinstance(coverage, dict) or not isinstance(coverage.get("files"), dict)
+                    or set(coverage["files"]) != entry_paths
+                    or not isinstance(coverage.get("unresolved"), list)):
+                raise SourceIntegrityError("architecture coverage does not match pinned snapshot")
+            architecture_sources.append({
+                "source_ref": source, "snapshot_id": snapshot["snapshot_id"],
+                "revision": source["record_revision"],
+                "selected_paths": sorted(entry_paths),
+                "selected_hashes": {entry["path"]: entry["sha256"] for entry in entries},
+                "files": [{"path": entry["path"], "content": contents[entry["path"]],
+                           **coverage["files"][entry["path"]]} for entry in entries],
+                "unresolved": coverage["unresolved"],
+            })
         content_by_source.append(source_bytes)
     archive_ref = snapshots[0]["content"]
-    if len(snapshots) != 1:
+    if run.service_id == "well_architected":
+        if archive_store is None or not callable(getattr(archive_store, "get_archive", None)):
+            raise SourceIntegrityError("architecture archive store or coverage unavailable")
+        archived, architecture_manifest = package_architecture_sources(
+            architecture_sources, scope=admission["scope"], max_files=max_files, max_bytes=max_bytes)
+        archive_ref = await archive_store.put_archive(run.run_id, archived)
+        _verify_artifact(archived, archive_ref, max_bytes)
+        stored = await archive_store.get_archive(run.run_id, archive_ref)
+        if not isinstance(stored, bytes) or stored != archived:
+            raise SourceIntegrityError("architecture archive readback mismatch")
+    elif len(snapshots) != 1:
         if archive_store is None:
             raise SourceIntegrityError("multiple snapshots require a qualified archive store")
         output = io.BytesIO()
@@ -135,17 +314,29 @@ async def materialize_inputs(run, attempt, source_client, *, archive_store=None,
         archived = output.getvalue()
         archive_ref = await archive_store.put_archive(run.run_id, archived)
         _verify_artifact(archived, archive_ref, max_bytes + 64 * 1024 * 1024)
+    elif run.input.get("capability") == "code_review":
+        if archive_store is None:
+            raise SourceIntegrityError("code review requires a qualified archive store")
+        archived = content_by_source[0]
+        archive_ref = await archive_store.put_archive(run.run_id, archived)
+        _verify_artifact(archived, archive_ref, max_bytes)
     manifest = {
         "schema_version": "1.0", "scope": admission["scope"], "run_id": run.run_id,
         "configuration_revision": run.configuration_revision,
         "configuration_hash": admission["configuration_hash"],
         "binding_generation": run.binding_generation, "profile_ref": admission["profile_ref"],
         "sources": sources, "files": files, "archive": archive_ref,
-        "coverage_mode": "documents" if sources[0]["record_type"] == "document" else "full_snapshot",
+        "coverage_mode": ("selected_snapshot" if run.service_id == "well_architected" else
+                          "documents" if sources[0]["record_type"] == "document" else "full_snapshot"),
         "exclusions": admission.get("exclusions", []), "materializer_revision": "1",
         "adapter_revision": admission["adapter_revision"],
         "sealed_at": now.isoformat().replace("+00:00", "Z"),
         "admission_hash": _digest(json.dumps(admission, sort_keys=True, separators=(",", ":")).encode()),
         "source_snapshot_ids": [snapshot["snapshot_id"] for snapshot in snapshots],
     }
+    if run.service_id == "well_architected":
+        manifest["architecture"] = architecture_manifest
+        manifest["archive_readback"] = {"sha256": _digest(stored), "bytes": len(stored),
+                                        "artifact": archive_ref}
+        manifest["provider_coverage"] = "provider_coverage_unverified"
     return manifest, content_by_source

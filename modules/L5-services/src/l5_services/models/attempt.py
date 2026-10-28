@@ -24,6 +24,7 @@ class WorkerAttempt(Base):
     first_fence: Mapped[int] = mapped_column(nullable=False)
     idempotency_token: Mapped[str] = mapped_column(String(64), nullable=False)
     input_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    question_hash: Mapped[str | None] = mapped_column(String(64))
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     status: Mapped[str] = mapped_column(String(32), nullable=False)
     reconcile_checks: Mapped[int] = mapped_column(Integer, nullable=False, default=0)

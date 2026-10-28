@@ -1,0 +1,527 @@
+{
+  "version": 2,
+  "issue": 8888,
+  "updated_at": "2026-10-28T08:38:41.170Z",
+  "node_address": "devlake-poc-8887/epic-8887/w01-build/s01",
+  "flow_id": "77273271-7f72-4388-a118-366d2c154cc5",
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Set safe boundaries for optional connector evaluation",
+      "status": "blocked",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c2",
+        "AC-01-t1",
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "AC-01-t2",
+        "SCN-01-t2"
+      ],
+      "completed": 5,
+      "total": 7
+    },
+    {
+      "id": "P2",
+      "title": "Establish trustworthy two-tool field mappings",
+      "status": "blocked",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "SCN-02-t2"
+      ],
+      "completed": 5,
+      "total": 7
+    },
+    {
+      "id": "P3",
+      "title": "Measure outcomes without inventing results",
+      "status": "blocked",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "SCN-03-c1",
+        "SCN-03-t1",
+        "AC-03-t2",
+        "SCN-03-t2"
+      ],
+      "completed": 4,
+      "total": 6
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Publish bounded evaluation contract with ownership, policy, optional modes and cleanup boundaries",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/engineering-insights/devlake-poc/evaluation-contract.md",
+        "docs/engineering-insights/devlake-poc/pilot-contract.json"
+      ],
+      "note": "Existing contract is preserved in the prepared merge; proposed limits remain subject to owner approval.",
+      "planStep": {
+        "id": "P1",
+        "title": "Set safe boundaries for optional connector evaluation"
+      },
+      "commits": [
+        "49c64cf",
+        "36c6331"
+      ],
+      "started_at": "2026-10-28T07:39:48.245Z",
+      "finished_at": "2026-10-28T07:42:59.842Z",
+      "run_id": "orch:c6668e05-e9bd-597a-b488-32e6011d1530",
+      "attempt": 1,
+      "checkpoint_note": "Existing contract is preserved in the prepared merge; proposed limits remain subject to owner approval."
+    },
+    {
+      "id": "AC-01-c2",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Inventory private readiness bindings, affected phases and accountable next actions",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/engineering-insights/devlake-poc/readiness.md"
+      ],
+      "note": "Readiness inventory is preserved; actual private bindings remain unverified.",
+      "planStep": {
+        "id": "P1",
+        "title": "Set safe boundaries for optional connector evaluation"
+      },
+      "started_at": "2026-10-28T07:42:59.842Z",
+      "finished_at": "2026-10-28T07:42:59.842Z",
+      "run_id": "orch:c6668e05-e9bd-597a-b488-32e6011d1530",
+      "attempt": 1,
+      "checkpoint_note": "Readiness inventory is preserved; actual private bindings remain unverified."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Validate pinned contract and readiness sections with offline documentation fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c2"
+      ],
+      "files": [
+        "docs/engineering-insights/devlake-poc/verification.md"
+      ],
+      "note": "Completed status retained. Current merged-tree design validation and public-documentation scan passed; neither establishes owner approval.",
+      "planStep": {
+        "id": "P1",
+        "title": "Set safe boundaries for optional connector evaluation"
+      },
+      "started_at": "2026-10-28T07:42:59.842Z",
+      "finished_at": "2026-10-28T07:42:59.842Z",
+      "run_id": "orch:c6668e05-e9bd-597a-b488-32e6011d1530",
+      "attempt": 1,
+      "checkpoint_note": "Completed status retained. Current merged-tree design validation and public-documentation scan passed; neither establishes owner approval."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Publish independent manual review procedure for evaluation scope and optional-mode ownership",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/engineering-insights/devlake-poc/verification.md"
+      ],
+      "note": "Manual procedure is preserved, including authorization, optional-mode and cleanup boundaries.",
+      "planStep": {
+        "id": "P1",
+        "title": "Set safe boundaries for optional connector evaluation"
+      },
+      "commits": [
+        "f3cf578"
+      ],
+      "started_at": "2026-10-28T07:42:59.842Z",
+      "finished_at": "2026-10-28T07:44:22.982Z",
+      "run_id": "orch:c6668e05-e9bd-597a-b488-32e6011d1530",
+      "attempt": 1,
+      "checkpoint_note": "Manual procedure is preserved, including authorization, optional-mode and cleanup boundaries."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Check offline procedure references and record manual review as pending",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "docs/engineering-insights/devlake-poc/verification.md"
+      ],
+      "note": "Procedure inspected and documentation links validated; owner-performed manual review remains pending.",
+      "planStep": {
+        "id": "P1",
+        "title": "Set safe boundaries for optional connector evaluation"
+      },
+      "started_at": "2026-10-28T07:44:22.982Z",
+      "finished_at": "2026-10-28T07:44:22.982Z",
+      "run_id": "orch:c6668e05-e9bd-597a-b488-32e6011d1530",
+      "attempt": 1,
+      "checkpoint_note": "Procedure inspected and documentation links validated; owner-performed manual review remains pending."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Map existing Profile and two candidate connector capabilities to native and shared fields",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/engineering-insights/devlake-poc/source-field-map.json"
+      ],
+      "note": "Candidate mapping is preserved; native fixtures and provider authorization remain explicitly unverified.",
+      "planStep": {
+        "id": "P2",
+        "title": "Establish trustworthy two-tool field mappings"
+      },
+      "commits": [
+        "bd77280"
+      ],
+      "started_at": "2026-10-28T07:44:22.982Z",
+      "finished_at": "2026-10-28T07:46:19.543Z",
+      "run_id": "orch:c6668e05-e9bd-597a-b488-32e6011d1530",
+      "attempt": 1,
+      "checkpoint_note": "Candidate mapping is preserved; native fixtures and provider authorization remain explicitly unverified."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Check offline two-provider source map against pinned repository fixtures",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "docs/engineering-insights/devlake-poc/test_source_field_map.py"
+      ],
+      "note": "Existing offline source-map test passed on the prepared merge; no native-provider verification is claimed.",
+      "planStep": {
+        "id": "P2",
+        "title": "Establish trustworthy two-tool field mappings"
+      },
+      "started_at": "2026-10-28T07:46:19.543Z",
+      "finished_at": "2026-10-28T07:46:19.543Z",
+      "run_id": "orch:c6668e05-e9bd-597a-b488-32e6011d1530",
+      "attempt": 1,
+      "checkpoint_note": "Existing offline source-map test passed on the prepared merge; no native-provider verification is claimed."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Reject one-source and invented-identity cases in offline map checks",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "docs/engineering-insights/devlake-poc/test_source_field_map.py"
+      ],
+      "note": "Negative tests for one provider and fabricated registry, fixture or authorization verification passed.",
+      "planStep": {
+        "id": "P2",
+        "title": "Establish trustworthy two-tool field mappings"
+      },
+      "started_at": "2026-10-28T07:46:19.543Z",
+      "finished_at": "2026-10-28T07:46:19.543Z",
+      "run_id": "orch:c6668e05-e9bd-597a-b488-32e6011d1530",
+      "attempt": 1,
+      "checkpoint_note": "Negative tests for one provider and fabricated registry, fixture or authorization verification passed."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Compare authorized native GitHub and second-provider fixtures to connector fields",
+      "status": "blocked",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "docs/engineering-insights/devlake-poc/readiness.md"
+      ],
+      "note": "Source owner must supply permitted connections, grants and independently captured native fixtures. No live comparison performed.",
+      "planStep": {
+        "id": "P2",
+        "title": "Establish trustworthy two-tool field mappings"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Source owner must supply permitted connections, grants and independently captured native fixtures. No live comparison performed."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Publish controlled two-provider native-object review and fixture inventory procedure",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/engineering-insights/devlake-poc/verification.md"
+      ],
+      "note": "Procedure remains present; live execution stays planned.",
+      "planStep": {
+        "id": "P2",
+        "title": "Establish trustworthy two-tool field mappings"
+      },
+      "commits": [
+        "b09a76e"
+      ],
+      "started_at": "2026-10-28T07:46:19.543Z",
+      "finished_at": "2026-10-28T07:47:26.418Z",
+      "run_id": "orch:c6668e05-e9bd-597a-b488-32e6011d1530",
+      "attempt": 1,
+      "checkpoint_note": "Procedure remains present; live execution stays planned."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Check offline procedure covers native objects, policy isolation and false identity cases",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "docs/engineering-insights/devlake-poc/test_source_field_map.py"
+      ],
+      "note": "Offline procedure assertions passed; they are not native-source or live-isolation proof.",
+      "planStep": {
+        "id": "P2",
+        "title": "Establish trustworthy two-tool field mappings"
+      },
+      "started_at": "2026-10-28T07:47:26.418Z",
+      "finished_at": "2026-10-28T07:47:26.418Z",
+      "run_id": "orch:c6668e05-e9bd-597a-b488-32e6011d1530",
+      "attempt": 1,
+      "checkpoint_note": "Offline procedure assertions passed; they are not native-source or live-isolation proof."
+    },
+    {
+      "id": "SCN-02-t2",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Execute owned manual native-fixture comparison on permitted sources",
+      "status": "blocked",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "docs/engineering-insights/devlake-poc/readiness.md"
+      ],
+      "note": "Source owner must provide approved sources, fixture manifest and independent native oracle; outside this repair.",
+      "planStep": {
+        "id": "P2",
+        "title": "Establish trustworthy two-tool field mappings"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Source owner must provide approved sources, fixture manifest and independent native oracle; outside this repair."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Freeze controlled-update, freshness, reconciliation and cost measurement definitions",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/engineering-insights/devlake-poc/measurement-plan.md",
+        "docs/engineering-insights/devlake-poc/pilot-contract.json"
+      ],
+      "note": "Measurement definitions and proposed ceilings are preserved; approval and live results remain separate.",
+      "planStep": {
+        "id": "P3",
+        "title": "Measure outcomes without inventing results"
+      },
+      "commits": [
+        "2f31e32"
+      ],
+      "started_at": "2026-10-28T07:47:26.418Z",
+      "finished_at": "2026-10-28T07:48:52.432Z",
+      "run_id": "orch:c6668e05-e9bd-597a-b488-32e6011d1530",
+      "attempt": 1,
+      "checkpoint_note": "Measurement definitions and proposed ceilings are preserved; approval and live results remain separate."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Check offline measurement fixtures for denominators, unavailable inputs and ceilings",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "docs/engineering-insights/devlake-poc/test_measurement_plan.py"
+      ],
+      "note": "Synthetic freshness, missing-input, denominator and resource-limit tests passed on the prepared merge.",
+      "planStep": {
+        "id": "P3",
+        "title": "Measure outcomes without inventing results"
+      },
+      "started_at": "2026-10-28T07:48:52.432Z",
+      "finished_at": "2026-10-28T07:48:52.432Z",
+      "run_id": "orch:c6668e05-e9bd-597a-b488-32e6011d1530",
+      "attempt": 1,
+      "checkpoint_note": "Synthetic freshness, missing-input, denominator and resource-limit tests passed on the prepared merge."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Publish manual measurement review procedure and independently attributed oracle",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/engineering-insights/devlake-poc/verification.md"
+      ],
+      "note": "Procedure remains present and separates synthetic calculations from independently measured outcomes.",
+      "planStep": {
+        "id": "P3",
+        "title": "Measure outcomes without inventing results"
+      },
+      "commits": [
+        "6cc4e4a"
+      ],
+      "started_at": "2026-10-28T07:48:52.432Z",
+      "finished_at": "2026-10-28T07:51:09.085Z",
+      "run_id": "orch:c6668e05-e9bd-597a-b488-32e6011d1530",
+      "attempt": 1,
+      "checkpoint_note": "Procedure remains present and separates synthetic calculations from independently measured outcomes."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Check offline measurement review procedure against controlled-update fixture",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "docs/engineering-insights/devlake-poc/test_measurement_plan.py"
+      ],
+      "note": "Offline procedure and synthetic-oracle test passed; no manual campaign review performed.",
+      "planStep": {
+        "id": "P3",
+        "title": "Measure outcomes without inventing results"
+      },
+      "started_at": "2026-10-28T07:51:09.085Z",
+      "finished_at": "2026-10-28T07:51:09.085Z",
+      "run_id": "orch:c6668e05-e9bd-597a-b488-32e6011d1530",
+      "attempt": 1,
+      "checkpoint_note": "Offline procedure and synthetic-oracle test passed; no manual campaign review performed."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Verify reviewed source and owner bindings against the private readiness matrix",
+      "status": "blocked",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c2"
+      ],
+      "files": [
+        "docs/engineering-insights/devlake-poc/readiness.md"
+      ],
+      "note": "Lead/coordinator must supply named owners, registered bindings and private review receipt. Not pursued during merge repair.",
+      "planStep": {
+        "id": "P1",
+        "title": "Set safe boundaries for optional connector evaluation"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Lead/coordinator must supply named owners, registered bindings and private review receipt. Not pursued during merge repair."
+    },
+    {
+      "id": "SCN-01-t2",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Obtain independent owner review of scope, modes, cleanup authority and approved limits",
+      "status": "blocked",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "docs/engineering-insights/devlake-poc/verification.md"
+      ],
+      "note": "Signed private decision from named lead, operator and independent reviewer remains pending; not a code-merge blocker.",
+      "planStep": {
+        "id": "P1",
+        "title": "Set safe boundaries for optional connector evaluation"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Signed private decision from named lead, operator and independent reviewer remains pending; not a code-merge blocker."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Obtain acceptance-owner approval of the versioned measurement rubric and pilot bounds",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "docs/engineering-insights/devlake-poc/readiness.md"
+      ],
+      "note": "Acceptance, operator and DB owners must approve the proposed rubric, headroom and cost bounds; outside this code checkpoint.",
+      "planStep": {
+        "id": "P3",
+        "title": "Measure outcomes without inventing results"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Acceptance, operator and DB owners must approve the proposed rubric, headroom and cost bounds; outside this code checkpoint."
+    },
+    {
+      "id": "SCN-03-t2",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Perform independent measurement-plan and oracle review before a controlled campaign",
+      "status": "blocked",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "docs/engineering-insights/devlake-poc/verification.md"
+      ],
+      "note": "Independent acceptance-owner review, approved native oracles and private decision receipt remain pending.",
+      "planStep": {
+        "id": "P3",
+        "title": "Measure outcomes without inventing results"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Independent acceptance-owner review, approved native oracles and private decision receipt remain pending."
+    }
+  ]
+}

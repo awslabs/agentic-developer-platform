@@ -11,9 +11,11 @@ from botocore.exceptions import BotoCoreError, ClientError
 from sqlalchemy import select, update
 
 from l5_services.adapters.devops.spaces import SpaceSelection
+from l5_services.adapters.devops.prevention import PreventionAdapter
 from l5_services.adapters.devops.aws_access import AccessDenied
 from l5_services.adapters.devops.integrations import IntegrationAccessDenied
 from l5_services.models.devops_space import DevopsSpaceIntent
+from l5_services.devops.prevention import PreventionPolicy, prevention_readiness, require_native_budget
 
 
 class SpaceLifecycle:
@@ -36,7 +38,8 @@ class SpaceLifecycle:
                 return
             session.add(DevopsSpaceIntent(tenant_id=selection.tenant_id, operation_id=operation_id,
                                          selection=asdict(selection), configuration_revision=configuration_revision,
-                                         intent_hash=intent_hash, state="accepted"))
+                                         intent_hash=intent_hash, state="accepted",
+                                         prevention_policy={"enabled": False}))
             await session.commit()
 
     async def execute_create(self, tenant_id: str, operation_id: str):
@@ -80,12 +83,149 @@ class SpaceLifecycle:
 
     async def _record(self, tenant_id, operation_id, readback):
         async with self.sessions() as session:
+            receipt = await session.get(DevopsSpaceIntent, (tenant_id, operation_id))
+            selection = SpaceSelection(**receipt.selection)
+            try:
+                observation = PreventionAdapter(
+                    self.adapter.client, account_id=self.adapter.account_id,
+                    region=self.adapter.region).read(selection, readback.agent_space_id,
+                                              receipt.configuration_revision)
+            except (AttributeError, ValueError, BotoCoreError, ClientError, ConnectionError, TimeoutError):
+                observation = {"scope_fingerprint": selection.fingerprint(),
+                               "configuration_revision": receipt.configuration_revision,
+                               "native_space_id": readback.agent_space_id, "native_schedule": None}
             await session.execute(update(DevopsSpaceIntent).where(
                 DevopsSpaceIntent.tenant_id == tenant_id, DevopsSpaceIntent.operation_id == operation_id,
                 DevopsSpaceIntent.state.in_(("effect_started", "outcome_unknown"))).values(
                     state="succeeded", native_space_id=readback.agent_space_id,
-                    ownership=readback.ownership, scope_fingerprint=readback.scope_fingerprint))
+                    ownership=readback.ownership, scope_fingerprint=readback.scope_fingerprint,
+                    prevention_observation=observation))
             await session.commit()
+
+    async def prevention_status(self, selection: SpaceSelection, operation_id: str, settings: dict) -> dict:
+        receipt = await self._binding_receipt(selection, operation_id)
+        selected = PreventionPolicy.from_configuration(settings)
+        saved = receipt.prevention_policy or {}
+        if saved.get("goal_id") and (selected.goal_id, selected.expression) != (
+            saved["goal_id"], saved["expression"]
+        ):
+            raise ValueError("selected prevention policy changed since observation")
+        policy = PreventionPolicy(**{key: saved[key] for key in (
+            "enabled", "goal_id", "expression", "timezone", "missed_run_policy")}) if saved.get("goal_id") else selected
+        desired = ({**policy.as_dict(), "per_run_limits": saved.get("per_run_limits"),
+                    "cost_control": saved.get("cost_control")}
+                   if saved.get("goal_id") else {"enabled": policy.enabled})
+        try:
+            observed = PreventionAdapter(self.adapter.client, account_id=self.adapter.account_id,
+                                         region=self.adapter.region).read(
+                selection, receipt.native_space_id, receipt.configuration_revision)
+        except (AttributeError, ValueError, BotoCoreError, ClientError, ConnectionError, TimeoutError):
+            status = prevention_readiness(policy, receipt.prevention_observation,
+                                          configuration_revision=receipt.configuration_revision,
+                                          scope_fingerprint=selection.fingerprint())
+            status.update(desired=desired, status="blocked", reason="native_schedule_readback_unavailable")
+            return status
+        if observed != receipt.prevention_observation:
+            async with self.sessions() as session:
+                changed = await session.execute(update(DevopsSpaceIntent).where(
+                    DevopsSpaceIntent.tenant_id == selection.tenant_id,
+                    DevopsSpaceIntent.operation_id == operation_id,
+                    DevopsSpaceIntent.prevention_operation_id == receipt.prevention_operation_id,
+                ).values(prevention_observation=observed))
+                await session.commit()
+                if changed.rowcount != 1:
+                    raise ValueError("prevention policy changed during readback")
+        status = prevention_readiness(policy, observed,
+                                      configuration_revision=receipt.configuration_revision,
+                                      scope_fingerprint=selection.fingerprint())
+        status["desired"] = desired
+        if (receipt.prevention_policy or {}).get("state") == "pending":
+            status.update(status="blocked", reason="prevention_change_pending")
+        return status
+
+    async def configure_prevention(self, selection: SpaceSelection, operation_id: str,
+                                   policy: PreventionPolicy, *, action_id: str, settings: dict,
+                                   budget: dict | None = None) -> dict:
+        """Prepare native schedule changes durably, then verify without replaying unknown effects."""
+        receipt = await self._binding_receipt(selection, operation_id)
+        if (receipt.state not in {"succeeded", "ready"} or not receipt.native_space_id
+                or not isinstance(action_id, str) or not action_id):
+            raise ValueError("verified space and durable prevention action required")
+        selected = PreventionPolicy.from_configuration(settings)
+        if (selected.goal_id, selected.expression, selected.timezone,
+            selected.missed_run_policy) != (policy.goal_id, policy.expression, policy.timezone,
+                                          policy.missed_run_policy):
+            raise ValueError("native prevention target differs from selected project policy")
+        if policy.enabled:
+            require_native_budget(settings, budget, receipt.selection)
+        desired = {**policy.as_dict(),
+                   "per_run_limits": settings.get("limits") if policy.enabled else
+                   (receipt.prevention_policy or {}).get("per_run_limits"),
+                   "cost_control": "observation_only"}
+        previous = receipt.prevention_policy or {"enabled": False}
+        if previous.get("state") == "pending":
+            if receipt.prevention_operation_id != action_id or any(
+                previous.get(key) != value for key, value in desired.items()
+            ):
+                raise ValueError("another prevention change requires readback recovery")
+            return await self.reconcile_prevention(selection, operation_id, policy)
+        if receipt.prevention_operation_id == action_id:
+            if any(previous.get(key) != value for key, value in desired.items()):
+                raise ValueError("prevention action ID reused with different policy")
+            return receipt.prevention_observation
+        async with self.sessions() as session:
+            claimed = await session.execute(update(DevopsSpaceIntent).where(
+                DevopsSpaceIntent.tenant_id == selection.tenant_id,
+                DevopsSpaceIntent.operation_id == operation_id,
+                DevopsSpaceIntent.state == receipt.state,
+                DevopsSpaceIntent.prevention_operation_id == receipt.prevention_operation_id,
+            ).values(prevention_policy={**desired, "state": "pending"},
+                     prevention_operation_id=action_id))
+            await session.commit()
+            if claimed.rowcount != 1:
+                raise ValueError("concurrent prevention change")
+        adapter = PreventionAdapter(self.adapter.client, account_id=self.adapter.account_id,
+                                    region=self.adapter.region)
+        observation = adapter.set_enabled(selection, receipt.native_space_id, receipt.configuration_revision,
+                                          goal_id=policy.goal_id, expression=policy.expression,
+                                          enabled=policy.enabled, operation_id=action_id)
+        return await self._finish_prevention(selection, operation_id, policy, observation)
+
+    async def reconcile_prevention(self, selection: SpaceSelection, operation_id: str,
+                                   policy: PreventionPolicy) -> dict:
+        receipt = await self._binding_receipt(selection, operation_id)
+        if (receipt.prevention_policy or {}).get("state") != "pending" or any(
+            receipt.prevention_policy.get(key) != value for key, value in policy.as_dict().items()
+        ):
+            raise ValueError("no matching prevention intent to reconcile")
+        adapter = PreventionAdapter(self.adapter.client, account_id=self.adapter.account_id,
+                                    region=self.adapter.region)
+        observation = adapter.read(selection, receipt.native_space_id, receipt.configuration_revision)
+        status = prevention_readiness(policy, observation,
+                                      configuration_revision=receipt.configuration_revision,
+                                      scope_fingerprint=selection.fingerprint())
+        if status["status"] != "ready":
+            raise ValueError("prevention outcome unverified; retain intent for recovery")
+        return await self._finish_prevention(selection, operation_id, policy, observation)
+
+    async def _finish_prevention(self, selection, operation_id, policy, observation):
+        receipt = await self._binding_receipt(selection, operation_id)
+        status = prevention_readiness(policy, observation,
+                                      configuration_revision=receipt.configuration_revision,
+                                      scope_fingerprint=selection.fingerprint())
+        if status["status"] != "ready":
+            raise ValueError("native prevention readback differs from requested policy")
+        async with self.sessions() as session:
+            claimed = await session.execute(update(DevopsSpaceIntent).where(
+                DevopsSpaceIntent.tenant_id == selection.tenant_id,
+                DevopsSpaceIntent.operation_id == operation_id,
+                DevopsSpaceIntent.prevention_operation_id == receipt.prevention_operation_id,
+            ).values(prevention_observation=observation,
+                     prevention_policy={**receipt.prevention_policy, "state": "verified"}))
+            await session.commit()
+            if claimed.rowcount != 1:
+                raise ValueError("prevention intent changed during readback")
+        return observation
 
     async def _binding_receipt(self, selection: SpaceSelection, operation_id: str):
         async with self.sessions() as session:

@@ -123,6 +123,89 @@ substitute another space or infer the original request from `Operation`.
 
 ## Context contribution and read proposal
 
+FinOps cost results use the same L5 publication outbox and receipt recovery, but
+are **not** Security `Contribution` claims. The proposed cost contribution has
+`kind: finops_cost_result`, `schema_version: 1.0`, a scoped `contribution_id`,
+`result_ref`, `run_id` and the immutable `FinopsCostResult` under `cost` (including
+original query, Estimated, freshness and native/billing provenance). The
+`evidence_refs` array separately identifies the versioned native answer, scoped
+snapshot and each independent billing page so later authorized tasks can cite
+the original evidence without rerunning a paid inquiry. An intent is
+keyed independently by tenant/Product/project/result/version/destination; its
+idempotency key includes tenant/result/version/destination/schema. Context accepts
+it at `POST /internal/v1/context/l5-cost-contributions`; Insights accepts it at
+`POST /internal/v1/insights/l5-cost-contributions`. Each destination exposes
+`GET .../{contribution_id}` for its durable receipt and
+`GET .../{contribution_id}/projection` for the readable projection. A receipt
+must identify exactly the original `result_ref`; readback must match scope,
+result, cost, evidence references and full contribution hash. A timed-out write
+first reads the same
+receipt and projection before retrying the same idempotent contribution. A
+missing projection remains owed, rather than becoming a published result.
+
+These cost routes are a **proposed consumer contract**, not evidence that either
+consumer already implements them. Delivery requires separate currently scoped
+delegation and qualified private-read fencing for each destination. Without those
+bindings, SQL intents remain pending and the existing Security publisher never
+sends cost payloads. Consumer retrieval must enforce current Product and source
+visibility, including indexed and artifact copies, before FO07 may enable or
+claim live publication. Neither receipt recovery nor repair may resubmit native
+provider work. Consumer owners must confirm these routes and the revocation
+behavior before deployment.
+
+For an authorized result, the L5 host reports each consumer independently at
+`GET /v1/products/{product_id}/projects/{project_id}/services/finops/results/{result_id}/publication-status`.
+Each entry identifies the destination, SQL delivery state, publication ID and any
+retry error. A published, non-invalidated entry also names its durable receipt and
+sets `projection_verified_on_ack` only after receipt and projection readback
+succeeded. This records verification at acknowledgment, **not** a live check of
+current consumer access or availability. Pending, unavailable, missing or
+invalidated entries do not claim readable projections. The host rechecks the
+same current Product and source authority as result reads and sends no native
+request when reporting status.
+
+The L5 host also offers
+`GET /v1/products/{product_id}/projects/{project_id}/services/finops/results/{result_id}/cost-contributions/{destination}`
+for a later entitled reader. It returns the original frozen cost and evidence
+references only for an acknowledged, non-invalidated contribution. The
+`citation` bundle repeats the pinned `result_ref` and versioned `evidence_refs`
+from the contribution so a later entitled task can cite the original evidence;
+`contribution_hash` covers the stored contribution, not that derived bundle.
+The L5 read also checks the stored cost, scope, lineage and hash against the
+original result; a mismatched copy is denied rather than attributed to a new
+result. On **each** read, the Gateway rechecks current Product membership and
+relationship revision, the original ready FinOps binding/generation, current
+access to its AWS connection and the original active scoped worker delegation. Revoking any of those denies
+the read as 404 even when a copy remains in SQL; failures never turn missing
+amounts into zero. This L5 check does not substitute for equivalent fencing in
+Context/Insights indexes and artifact endpoints. Service-account retrieval stays
+denied pending a separately qualified consumer delegation path.
+
+Transform uses the same SQL publication/receipt repair pattern but carries a separate
+`kind: transform_result` envelope: frozen `scope`, versioned `result_ref`, `run_id`,
+`result` (including source trees, native attribution, original patch, tests,
+verification status, limitations, freshness and retention), pinned `goal` and
+`source_refs`, and versioned `evidence_refs`. Its proposed peer paths are
+`/internal/v1/context/l5-transform-contributions` and
+`/internal/v1/insights/l5-transform-contributions`; each supports `POST`,
+`GET /{contribution_id}`, `GET /{contribution_id}/projection`, and
+`POST /{contribution_id}/invalidate` with the same scoped idempotency, receipt
+and watermark semantics as the cost paths. The receipt must cover exactly the
+original result reference; readable projection must reproduce the frozen fields
+and full payload hash. These paths are **proposed**, not installed-consumer
+proof. A qualified per-destination delegation and private read fencing must be
+configured before the producer sends anything; consumer owners must confirm the
+routes, current entitlement checks and invalidation behavior before rollout.
+An acknowledgement does not prove that a later task used the result.
+An authorized human later task may retrieve
+`GET /v1/products/{product_id}/projects/{project_id}/services/transform/results/{result_id}/transform-contributions/{destination}`
+to obtain the frozen result and its versioned source/evidence citation. Each read
+requires current Product/run/source rights; unacknowledged, invalidated, expired,
+foreign and mismatched records return 404. This metadata route does not enable
+Transform's independently gated raw result/artifact reader or qualify a
+service-account delegation. Installed consumer indexing and later task use
+still require TF07's live checks.
+
 | Operation | Request → response | Semantics |
 |---|---|---|
 | `POST /internal/v1/context/l5-contributions` | `Contribution` → `{receipt_id, contribution_id, admitted_schema, consumer_revision, record_refs}` | Verified producer + current delegation, `Idempotency-Key` = result/version/destination/schema. Return 201 only after durable admission; replay returns same receipt. Changed payload under same key is 409. |
@@ -134,10 +217,47 @@ Reference arrays use the six-field `RecordRef`; evidence uses `ArtifactRef`;
 timestamps use `Instant`; watermark/revision values are positive integers (initial
 invalidation watermark may be zero). IDs are bounded strings as in `Id`; reasons
 and topics are at most 1,000 characters. All objects reject additional fields.
+Producer `invalidation_pending` records a fenced, owed consumer invalidation;
+`invalidated` requires acknowledged removal or verified absence, never just a sent request.
+The L5 worker accepts a revocation only after a current Product verification callback
+confirms the exact source, scope and watermark. Publication of sourced private
+material remains disabled by default until the consumer's read fencing is qualified.
 Use non-enumerating 404, 410 expired revision and 503 unavailable consumer/schema.
 No silent fallback to an ungoverned knowledge write.
 Machine definitions are `ContextReceipt`, `ContextInvalidation`,
 `InvalidationReceipt`, `ContextQuery` and `ContextAnswer` respectively.
+
+Scheduled producer sweeps require a client bound to the currently verified
+delegation's tenant, Product and project. Filter owed SQL work to that scope before
+the batch limit and lease; another scope's publications and invalidations remain
+untouched for its own authorized worker. A client without a verified scope cannot
+run a sweep. The transport still checks current delegation on every request.
+Revocation queues invalidation even for an `unavailable` publication: a rejected
+receipt lookup does not prove that a previous timed-out POST was not admitted.
+
+Large results use bounded claim pages, not truncation. The producer freezes all
+claims in SQL and sends at most 100 claims and 100 evidence references per
+`Contribution` envelope. Single-page envelopes and receipts remain unchanged.
+Multi-page envelopes share the contribution ID, scope and result lineage, with
+`claim_page` containing zero-based `index`, page `count`, `total_claims` and
+`contribution_hash`. The hash is SHA-256 of the original complete producer payload
+(sorted JSON keys, compact separators, ASCII escaping), before paging. Reassemble
+claims and evidence in page-index order and remove `claim_page` to verify it.
+Each page's idempotency key appends `/pages/{index}` to the existing contribution
+key; retries send the same immutable pages. A conflicting page or inconsistent
+lineage, count or hash is rejected, never combined with another result.
+
+The consumer returns 202 while pages are incomplete, without a publication
+receipt or query-visible partial assessment. Only admission of every page with a
+matching full-payload hash and claim count creates the durable `ContextReceipt`.
+For multi-page admission it additionally requires `contribution_hash` and
+`claim_count`; producer validation rejects a partial or mismatched receipt.
+`record_refs` remains bounded and identifies the complete assessment's consumer
+records, not one record per claim. Receipt lookup recovers a lost final
+acknowledgement; otherwise retry replays pages without another Security run.
+Invalidation at the shared contribution ID fences both pending pages and admitted
+records, including late page replays. Compatible page admission/read fencing is
+part of the proposed #8149/SA15 consumer integration, not deployed proof.
 
 Context's existing snapshot v1 **business contribution** type is not an assessment
 record. The producer envelope retains Security evidence while #8149 implements a

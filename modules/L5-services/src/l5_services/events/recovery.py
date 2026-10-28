@@ -72,7 +72,7 @@ async def repair_pending_events(service, *, now=None, limit=50):
             await session.commit()
             try:
                 await admit_source_receipt(session, service.sessions, receipt, verify_target, service.publish,
-                                           now=now)
+                                           now=now, budget_guard=getattr(service, "budget_guard", None))
                 receipt.reason = None
                 await session.commit()
                 admitted += 1

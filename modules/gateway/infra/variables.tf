@@ -1,4 +1,31 @@
 # =============================================================================
+variable "enable_l5_security" {
+  type    = bool
+  default = false
+}
+
+variable "l5_worker_artifact_bucket" {
+  type    = string
+  default = ""
+}
+variable "l5_worker_artifact_key" {
+  type    = string
+  default = ""
+}
+variable "l5_worker_artifact_version" {
+  type    = string
+  default = ""
+}
+variable "l5_worker_artifact_sha256" {
+  type    = string
+  default = ""
+}
+variable "l5_worker_factory" {
+  type    = string
+  default = ""
+}
+
+# =============================================================================
 # Gateway Module Variables
 # =============================================================================
 # Only gateway-specific configuration. VPC, EKS, ECR, and base IAM are

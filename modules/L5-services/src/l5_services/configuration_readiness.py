@@ -7,6 +7,29 @@ SOURCE_TYPE = {"threat_model": "document", "code_review": "repository_commit"}
 MONITORING_DEFAULTS = {"poll_interval_seconds": 600, "poll_grace_seconds": 300}
 
 
+def transform_capability_readiness(settings: dict, *, qualified_executor_ref: dict | None = None) -> list[dict]:
+    """Report selected capabilities; a saved reference alone is not qualification."""
+    transform = settings.get("transform") or {}
+    gaps = []
+    if not transform.get("test_policy_ref"):
+        gaps.append({"code": "test_policy_ref_missing", "field": "transform.test_policy_ref",
+                     "owner": "product", "affected_step": "test"})
+    if not transform.get("executor_binding_ref"):
+        gaps.append({"code": "executor_binding_ref_missing", "field": "transform.executor_binding_ref",
+                     "owner": "executor", "affected_step": "execute"})
+    elif qualified_executor_ref is None:
+        gaps.append({"code": "executor_unqualified", "field": "transform.executor_binding_ref",
+                     "owner": "executor", "affected_step": "execute"})
+    elif qualified_executor_ref != transform["executor_binding_ref"]:
+        gaps.append({"code": "executor_qualification_stale", "field": "transform.executor_binding_ref",
+                     "owner": "executor", "affected_step": "execute"})
+    status = ("missing_input" if any(gap["code"].endswith("_missing") for gap in gaps)
+              else "stale" if any(gap["code"] == "executor_qualification_stale" for gap in gaps)
+              else "unqualified" if gaps else "ready")
+    return [{"capability": capability, "status": status, "gaps": gaps}
+            for capability in settings.get("capabilities") or []]
+
+
 def effective_monitoring(settings: dict) -> dict:
     supplied = settings.get("monitoring") or {}
     if not isinstance(supplied, dict) or set(supplied) - {
@@ -33,8 +56,44 @@ def assess_readiness(
 ) -> tuple[str, list[str], dict]:
     """Check the saved choices without contacting any provider or changing bindings."""
     policy = effective_monitoring(settings)
+    if service_id == "finops":
+        if settings.get("capabilities") != ["cost_inquiry"]:
+            raise ValueError("FinOps requires the cost_inquiry capability")
+        if type(settings.get("enabled")) is not bool:
+            raise ValueError("FinOps enabled must be a boolean")
+        gaps = [field for field in ("connection_ref", "region", "limits") if not settings.get(field)]
+        finops = settings.get("finops") or {}
+        if not finops.get("billing_scope"):
+            gaps.append("billing_scope")
+        else:
+            gaps.append("billing_scope_unverified")
+        if not finops.get("data_role_ref"):
+            gaps.append("data_role_ref")
+        if not finops.get("agent_mode"):
+            gaps.append("agent_mode")
+        if not delegation_active:
+            gaps.append("execution_delegation")
+        gaps.append("native_unqualified")
+        return ("disabled" if not settings["enabled"] else "needs_input"), gaps, policy
     if service_id == "devops":
         return "disabled", readiness_gaps(settings), policy
+    if service_id == "well_architected":
+        gaps = ["catalog_mapping_unresolved", "provider_unqualified"]
+        if settings.get("enabled"):
+            for field in ("source_refs", "connection_ref", "region"):
+                if not settings.get(field):
+                    gaps.append(field)
+            review = settings.get("well_architected") or {}
+            for field in ("execution_role_ref", "source_store_ref"):
+                if not review.get(field):
+                    gaps.append(f"well_architected.{field}")
+            if not delegation_active:
+                gaps.append("execution_delegation")
+        return ("needs_input" if settings.get("enabled") else "disabled", gaps, policy)
+    if service_id == "transform":
+        gaps = list(dict.fromkeys(gap["code"] for item in transform_capability_readiness(settings)
+                                  for gap in item["gaps"]))
+        return ("needs_input" if settings.get("enabled") else "disabled", gaps, policy)
     if service_id != "security":
         raise ValueError("unsupported L5 service")
 

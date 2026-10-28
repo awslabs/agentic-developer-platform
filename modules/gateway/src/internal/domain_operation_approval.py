@@ -8,17 +8,38 @@ from fastapi import HTTPException
 from src.internal.domain_operation_store import harness
 
 
-async def current_approval(connection, operation, request):
+async def current_approval(connection, operation, request, *, pending_recovery=False):
     try:
-        return await _current_approval(connection, operation, request)
-    except (ValueError, KeyError, TypeError):
+        return await _current_approval(connection, operation, request, pending_recovery=pending_recovery)
+    except (ValueError, KeyError, TypeError, PermissionError):
         # Malformed persisted approval is an authority refusal, including when a
         # deciding human is no longer one of its selected approvers. Never leak a
         # shared contract exception through the execution dependency boundary.
         raise HTTPException(403, "current domain approval invalid") from None
 
 
-async def _current_approval(connection, operation, request):
+def bootstrap_runtime_review(operation, original, renewal, *, pending_recovery):
+    """Bind a runtime amendment to its fresh decision and immutable retry receipt."""
+    scope = dict(renewal).get("scope", "undispatched")
+    raw = dict(renewal).get("amendment_json")
+    terms = json.loads(raw) if raw is not None else None
+    contract = harness("bootstrap_runtime_authorization")
+    if scope == "unstarted-bootstrap":
+        if terms is not None:
+            if original["max_runtime_seconds"] != operation["max_runtime_seconds"]:
+                raise ValueError("original runtime changed")
+            contract.runtime_amendment(terms, operation["max_runtime_seconds"])
+        if not pending_recovery:
+            proof = json.loads(operation.get("provider_recovery_proof") or "{}")
+            _, deadline = contract.runtime_authorization(proof, operation["max_runtime_seconds"], scope)
+            if terms != proof.get("runtime_amendment") or (terms is not None and deadline != renewal["expires_at"]):
+                raise ValueError("runtime receipt differs from current human decision")
+        operation["bootstrap_runtime_amendment"] = terms
+    elif isinstance(terms, dict) and terms.get("kind") == "bootstrap-runtime-extension-v1":
+        raise ValueError("runtime amendment requires bootstrap scope")
+
+
+async def _current_approval(connection, operation, request, *, pending_recovery=False):
     row = await connection.fetchrow(
         "SELECT * FROM operation_approvals WHERE approval_id=$1 AND org_id=$2 AND workspace_id=$3 AND requester=$4 AND plan_digest=$5",
         operation["approval_id"],
@@ -48,6 +69,7 @@ async def _current_approval(connection, operation, request):
             or any(renewal[key] != operation[key] for key in ("org_id", "workspace_id", "requester", "approved_by", "plan_digest"))
         ):
             raise HTTPException(403, "current reauthorization refused")
+        bootstrap_runtime_review(operation, row, renewal, pending_recovery=pending_recovery)
         if dict(renewal).get("scope") == "partial-apply-repair":
             terms = operation.get("partial_apply_review")
             if terms is None and operation.get("provider_recovery_proof"):

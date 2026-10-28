@@ -128,7 +128,8 @@ def _fetch_from_s3(s3_uri: str, dest_dir: str) -> str | None:
         # Handle S3 folder (ends with /)
         if key.endswith("/"):
             log.info("S3 folder detected: %s — listing objects", s3_uri)
-            s3 = boto3.client("s3")
+            from job_client import enabled, ObjectClient
+            s3 = ObjectClient() if enabled() else boto3.client("s3")
             resp = s3.list_objects_v2(Bucket=bucket, Prefix=key, MaxKeys=100)
             paths = []
             for obj in resp.get("Contents", []):
@@ -164,7 +165,8 @@ def _fetch_from_s3(s3_uri: str, dest_dir: str) -> str | None:
         filename = safe_download_name(os.path.basename(key))
         dest_path = os.path.join(dest_dir, filename)
 
-        s3 = boto3.client("s3")
+        from job_client import enabled, ObjectClient
+        s3 = ObjectClient() if enabled() else boto3.client("s3")
         s3.download_file(bucket, key, dest_path)
         log.info("Downloaded s3://%s/%s -> %s", bucket, key, dest_path)
         return dest_path
@@ -337,6 +339,14 @@ Content (first 5000 chars):
         entities = json.loads(match.group())
         log.info("Extracted %d entities from %s", len(entities), source)
 
+        from job_client import enabled, call
+        if enabled():
+            return call("graph.put", {"entities": [
+                {"entity_id": e["name"], "name": e["name"], "type": e.get("type", "concept"),
+                 "description": e.get("description", ""), "source": "wiki"}
+                for e in entities[:50] if isinstance(e, dict) and e.get("name")
+            ], "relationships": []})
+
         # Write to Neptune
         ws_url = f"wss://{NEPTUNE_ENDPOINT}:{NEPTUNE_PORT}/gremlin"
         gc = gremlin_client.Client(
@@ -416,8 +426,12 @@ def ingest_document(
     try:
         scope = parse_scope_from_env()
         content_prefix = asset_storage_prefix(scope, settings.s3_content_prefix, registry_asset_id)
+        from job_client import enabled
+        if enabled():
+            from scope import compute_s3_prefix
+            content_prefix = f"{compute_s3_prefix(scope, settings.s3_content_prefix)}/assets/{registry_asset_id}"
         ingestion_attempt_id = os.environ.get("INGESTION_ATTEMPT_ID")
-        if scope.is_product or (scope.is_personal and registry_asset_id):
+        if enabled() or scope.is_product or (scope.is_personal and registry_asset_id):
             ingestion_attempt_id = validate_ingestion_attempt(ingestion_attempt_id)
             content_prefix += f"/attempts/{ingestion_attempt_id}"
     except ScopeValidationError:

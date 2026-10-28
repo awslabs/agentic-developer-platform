@@ -499,7 +499,7 @@ class TaskModel:
         error_code = "model_access_denied"
         context = policy.context
         try:
-            work_scope = task.get("input", {}).get("work_scope")
+            work_scope = grant["input"].get("work_scope")
             if work_scope is not None:
                 from src.products.work_scope import ProjectAttribution, authorize_project_selection, bind_run
 
@@ -573,6 +573,7 @@ class TaskModel:
                 request_id=turn_id,
                 agent_run_id=identity.invocation_id,
                 pricing_decision=decision,
+                reservation_usage_known=True,
                 provider_request_id=result["provider_request_id"],
                 bedrock_account_id=target.account_id,
                 destination_region=target.region or get_settings().aws_region,

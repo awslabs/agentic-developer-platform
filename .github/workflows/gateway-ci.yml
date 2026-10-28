@@ -24,10 +24,11 @@ on:
       - 'platform/scripts/adversarial-e2e-config.json'
       - 'modules/gateway/src/**'
       - 'modules/L5-services/src/**'
+      - 'modules/L5-services/tests/**'
+      - 'modules/L5-services/infra/**'
+      - 'modules/L5-services/scripts/**'
       - 'modules/L5-services/pyproject.toml'
-      - 'modules/L5-services/scripts/build-package.sh'
-      - 'modules/L5-services/scripts/stage-gateway.sh'
-      - 'docs/l5-services/contracts/v1/*.json'
+      - 'modules/L5-services/requirements-security.lock'
       - 'modules/gateway/deployment_evidence/**'
       - 'modules/gateway/scripts/publish-deployment-evidence.py'
       # Gateway stages the canonical harness decoder into its image.
@@ -40,6 +41,7 @@ on:
       - 'tests/e2e/new_ui/product_*'
       - '.github/workflows/product-profile-*.yml'
       - 'modules/gateway/scripts/stage-contracts.sh'
+      - 'modules/gateway/scripts/stage-l5-wheel.sh'
       - 'modules/gateway/scripts/pricing-rollout.py'
       - 'modules/gateway/scripts/migrate-before-rollout.py'
       # Persona-catalogue lockstep (#5420, PMM-03). The gateway serves personas
@@ -90,6 +92,7 @@ on:
       - 'modules/gateway/alembic/versions/**'
       - 'modules/gateway/infra/modules/budget-lambda/**'
       - 'modules/gateway/pyproject.toml'
+      - 'modules/gateway/.test_durations'
       - 'modules/gateway/Dockerfile'
       - 'modules/gateway/frontend/src/**'
       - 'modules/gateway/frontend/package*.json'
@@ -150,8 +153,9 @@ on:
       - '!**/CHANGELOG*'
       - '!**/CONTRIBUTING*'
       - '!**/*.rst'
-      - '!modules/tools/facade/**'
       - 'docs/l5-services/contracts/v1/*.json'
+      - 'docs/l5-services/contracts/v1/*.tsv'
+      - '!modules/tools/facade/**'
     branches:
       - main
   push:
@@ -163,10 +167,11 @@ on:
       - 'platform/scripts/adversarial-e2e-config.json'
       - 'modules/gateway/src/**'
       - 'modules/L5-services/src/**'
+      - 'modules/L5-services/tests/**'
+      - 'modules/L5-services/infra/**'
+      - 'modules/L5-services/scripts/**'
       - 'modules/L5-services/pyproject.toml'
-      - 'modules/L5-services/scripts/build-package.sh'
-      - 'modules/L5-services/scripts/stage-gateway.sh'
-      - 'docs/l5-services/contracts/v1/*.json'
+      - 'modules/L5-services/requirements-security.lock'
       - 'modules/gateway/deployment_evidence/**'
       - 'modules/gateway/scripts/publish-deployment-evidence.py'
       # Gateway stages the canonical harness decoder into its image.
@@ -179,6 +184,7 @@ on:
       - 'tests/e2e/new_ui/product_*'
       - '.github/workflows/product-profile-*.yml'
       - 'modules/gateway/scripts/stage-contracts.sh'
+      - 'modules/gateway/scripts/stage-l5-wheel.sh'
       - 'modules/gateway/scripts/pricing-rollout.py'
       - 'modules/gateway/scripts/migrate-before-rollout.py'
       # Persona-catalogue lockstep (#5420, PMM-03). The gateway serves personas
@@ -201,6 +207,7 @@ on:
       - 'modules/gateway/alembic/versions/**'
       - 'modules/gateway/infra/modules/budget-lambda/**'
       - 'modules/gateway/pyproject.toml'
+      - 'modules/gateway/.test_durations'
       - 'modules/gateway/Dockerfile'
       - '.github/workflows/gateway-ci.yml'
       - '.github/workflows/superplane-ui-browser-ci.yml'
@@ -219,11 +226,15 @@ on:
       - '!**/CONTRIBUTING*'
       - '!**/*.rst'
       - 'docs/l5-services/contracts/v1/*.json'
+      - 'docs/l5-services/contracts/v1/*.tsv'
     branches:
       - main
 
 concurrency:
-  group: ${{ github.workflow }}-gateway-ci-${{ github.event.pull_request.number || github.sha }}
+  # Each main push replaces validation of its predecessor. Grouping pushes by
+  # SHA kept every merged commit's full suite alive and starved PR checks.
+  # PRs retain their own group; explicit validation retains its reviewed SHA.
+  group: ${{ github.workflow }}-gateway-ci-${{ github.event.pull_request.number || (github.event_name == 'push' && github.ref) || github.sha }}
   cancel-in-progress: true
 
 jobs:
@@ -256,7 +267,7 @@ jobs:
       - name: Install dependencies
         working-directory: modules/gateway
         run: |
-          pip install -e ".[dev]"
+          pip install -e ".[dev]" -e "../L5-services[dev]"
 
       - name: Run Ruff
         working-directory: modules/gateway
@@ -323,43 +334,11 @@ jobs:
           fi
           echo "Loop-proposal validator required --authored for the unresolved-tenant fixture as expected."
 
-  # Sharded across runners AND parallelised within each runner. This suite is
-  # ~13.9k tests; run serially in one job it took ~45min, which is most of the
-  # wall clock of every gateway PR. Measured on one machine over a 4.2k-test
-  # slice: serial 477s -> -n 4 205s -> -n 8 138s. Scaling is sublinear, so
-  # -n alone plateaus around 8min for the full suite — sharding across runners
-  # is what gets it to minutes. One shard measured 89s at -n 4, 77s at -n 8.
-  #
-  # That 12s gap is why -n stays at 4 and the runner's cpu limit is NOT raised.
-  # Once the suite is sharded each shard is small enough that per-worker startup
-  # dominates, so extra workers buy almost nothing while multiplying the
-  # oversubscription risk: arc-runner/main.tf documents a 2026-08-30 incident
-  # where packed runners hit 104% node CPU and a job died with "runner lost
-  # communication ... starves it for CPU/Memory". 8 shards x -n 4 stays inside
-  # the existing 4-CPU limit and needs no infrastructure change at all.
-  #
-  # Runner capacity is not the constraint and never was: the scale set allows 20
-  # runners, queue time was measured at 0min on every run, and we were using
-  # one. Sharding spends pool capacity deliberately -- see maxRunners in
-  # arc-runner/main.tf, raised to 40 alongside this because at typical
-  # concurrency (3-5 overlapping Gateway CI runs, peak 11 measured over 58 runs)
-  # a 20-runner pool was already oversubscribed at 4 shards, which is why shards
-  # that take 4m19s alone were showing up as 7m24s.
-  #
-  # Coverage is main-only: --cov measured +58% wall clock (138s -> 218s on the
-  # same slice). Nothing gates on the number, so PRs don't pay for it.
-  #
-  # Shards are balanced by DURATION, not test count (#7416). pytest-split reads
-  # the committed modules/gateway/.test_durations (recorded 2026-10-11 from a
-  # full single-process run of every shard) and partitions so each shard holds
-  # ~1/8 of total test time. Without it, count-based splitting put the whole
-  # tests/agentauth + tests/admin block (3,178 tests, ~85 min single-process)
-  # into one shard, which ran 15 min while the other seven finished in 2-7.
-  # Tests missing from the file get pytest-split's default estimate until the
-  # file is refreshed. Refresh by running, from modules/gateway, every group of
-  #   pytest tests/ -q -m "not live_only and not chat_ports" --splits 8 --group N \
-  #     --store-durations --durations-path /tmp/durations-N.json
-  # and merging the eight JSON objects into .test_durations (round to 3 dp).
+  # Select duration-balanced files before collection, then use four workers per
+  # PR runner. Every discovered file, including unmeasured new files, is assigned.
+  # CLI files stay together; loadfile retains within-file order. Timings and test
+  # IDs are retained per shard so balancing and coverage can be audited/refreshed.
+  # Main retains coverage and its lower worker count for memory headroom.
   test-shard:
     name: Test shard ${{ matrix.shard }}
     runs-on: arc-runner-org
@@ -399,18 +378,7 @@ jobs:
       - name: Run Tests
         working-directory: modules/gateway
         env:
-          # pytest-split partitions the collected list deterministically, so the
-          # shards are disjoint and together cover every selected test exactly
-          # once (verified at 8 shards: 7x2183 + 2180 = 17461, plus the 86
-          # deselected = the full 17547 collected).
-          #
-          # 4 -> 8 because 4 saturated. Measured on one run: 1181s of total test
-          # work, 1.17x imbalance, ~46s fixed overhead per shard. That models
-          # 6.5m at 4 shards and 3.6m at 8. Returns fall off fast beyond this --
-          # 8->16 buys only another 1.4m against a hard ~46s/shard floor
-          # (checkout + Setup Python + pip install, paid per shard regardless) --
-          # so do not keep raising this expecting the same return.
-          SHARD_ARGS: --splits 8 --group ${{ matrix.shard }}
+          SHARD_ARGS: --ci-file-shards 8 --ci-file-shard ${{ matrix.shard }}
           # PR runs use four workers within the runner's 4-CPU limit. Main also
           # collects coverage; four coverage workers exceeded its 8-GiB memory
           # limit and killed the runner (run 39686708419). Keep all eight shards
@@ -435,7 +403,16 @@ jobs:
           pytest tests/ -q --tb=short \
             -m "not live_only and not chat_ports" \
             --timeout=60 \
-            $SHARD_ARGS $XDIST_ARGS $COV_ARGS
+            $SHARD_ARGS $XDIST_ARGS $COV_ARGS \
+            --ci-timing-output=ci-results/gateway/durations.json \
+            --ci-collection-output=ci-results/gateway/test-ids.json
+
+      - name: Retain test timing and selection evidence
+        if: always()
+        uses: ./.github/actions/upload-ci-evidence-s3
+        with:
+          name: gateway-test-timing-${{ matrix.shard }}
+          path: modules/gateway/ci-results/gateway/
 
       - name: Upload Coverage
         # Coverage upload is informational — it must never fail the Test gate.
@@ -457,10 +434,8 @@ jobs:
   # branch protection or required-check config referencing "Test" would
   # otherwise silently stop gating the moment the job was sharded.
   #
-  # Nothing depends on this job: `build` waits on test-shard directly, so this
-  # sits BESIDE the critical path rather than in it. Keep it that way — adding it
-  # to any `needs:` list reintroduces ~2min of dispatch latency to run 3s of
-  # shell. It still gates merges, because the check itself goes red.
+  # This reports the required result without serializing independent checks.
+  # The source-only image smoke build runs alongside the test jobs.
   test:
     name: Test
     runs-on: arc-runner-org
@@ -500,7 +475,7 @@ jobs:
           cache-dependency-path: modules/gateway/pyproject.toml
       - name: Install gateway test dependencies
         working-directory: modules/gateway
-        run: pip install -e '.[dev]'
+        run: pip install -e '.[dev]' -e '../L5-services[dev]'
       - name: Install chat-worker test dependencies
         working-directory: modules/agent-factory/agent
         run: npm ci --include=dev --ignore-scripts
@@ -564,9 +539,8 @@ jobs:
 
       - name: Run Vitest
         working-directory: modules/gateway/frontend
-        # ARC requests two CPUs for this pod. Bound jsdom workers to that share
-        # instead of allowing host CPU discovery to oversubscribe the container.
-        run: npx vitest run --reporter=verbose --maxWorkers=2
+        # ARC requests/limits four CPUs. Keep workers bounded to that allocation.
+        run: npx vitest run --reporter=verbose --maxWorkers=4
 
       # The domain app's sources are typechecked only here. Vitest strips types
       # without checking them, so a type error in modules/domain-apps/ would
@@ -575,18 +549,30 @@ jobs:
         working-directory: modules/gateway/frontend
         run: npx tsc --noEmit
 
-  build:
-    if: ${{ !inputs.offline_only }}
+  build-result:
     name: Build Container
     runs-on: arc-runner-org
-    # Depends on test-shard directly, NOT on the `test` aggregator. The
-    # aggregator exists only to keep a stable check name for branch protection;
-    # putting it on this path made `build` wait for an extra job dispatch to run
-    # 3 seconds of shell. Measured on run 35470134652: shards finished 21:25:35,
-    # the aggregator did not start until 21:27:32 — 1m57s of dead wall clock for
-    # nothing. `build` now starts as soon as the shards are green, and the
-    # aggregator runs beside it purely as the reported gate.
-    needs: [test-shard, frontend-test]
+    if: ${{ always() && !inputs.offline_only }}
+    needs: [build, test-shard, frontend-test]
+    # Preserve the original check's test prerequisites even when only this
+    # check is required by branch protection. The expensive build runs earlier.
+    steps:
+      - name: Verify image smoke build and its original test prerequisites
+        env:
+          SMOKE: ${{ needs.build.result }}
+          TESTS: ${{ needs.test-shard.result }}
+          FRONTEND: ${{ needs.frontend-test.result }}
+        run: |
+          test "$SMOKE" = success
+          test "$TESTS" = success
+          test "$FRONTEND" = success
+
+  build:
+    if: ${{ !inputs.offline_only }}
+    name: Container smoke build
+    runs-on: arc-runner-org
+    # This source-only smoke build consumes no test artifacts and never pushes.
+    # Run it alongside validation; build-result preserves the existing gate.
     steps:
       - uses: actions/checkout@v7
 

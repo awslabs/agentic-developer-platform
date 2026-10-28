@@ -37,6 +37,7 @@ GATEWAY_ROOT = Path(__file__).resolve().parents[2]
 # migration tests with it on any interpreter without pgserver. A skip must apply to
 # the tests that actually need a PostgreSQL server, and nothing else.
 _UNAVAILABLE = "real-PostgreSQL migration tests require the pgserver package (Python <= 3.12); see tests/migrations/README-postgres.md"
+_SESSION_SERVERS = pytest.StashKey[dict]()
 
 
 def _require_pgserver():
@@ -134,26 +135,29 @@ class _ExternalServer:
 
 
 @pytest.fixture(scope="session")
-def pg_server(tmp_path_factory):
+def pg_server(request, tmp_path_factory):
     """One PostgreSQL 16 instance for the whole session.
 
     Session-scoped because initdb costs a few seconds; per-test isolation comes
     from creating a separate database on it rather than a separate server.
     """
+    # Re-exporting a fixture from a test module gives it another FixtureDef and
+    # therefore another session cache. Keep the server on the actual Session so
+    # all aliases share it, including under xdist (one Session per worker).
+    servers = request.session.stash.setdefault(_SESSION_SERVERS, {})
     external = os.environ.get("BG_TEST_POSTGRES_URI")
-    if external:
+    if external not in servers:
         _require_psycopg2()
-        yield _ExternalServer(external)
-        return
-    pgserver = _require_pgserver()
-    _require_psycopg2()
-    _ensure_pgcrypto_shim(pgserver)
-    data_dir = tmp_path_factory.mktemp("pgdata")
-    server = pgserver.get_server(str(data_dir))
-    try:
-        yield server
-    finally:
-        server.cleanup()
+        if external:
+            server = _ExternalServer(external)
+        else:
+            pgserver = _require_pgserver()
+            _ensure_pgcrypto_shim(pgserver)
+            data_dir = tmp_path_factory.mktemp("pgdata")
+            server = pgserver.get_server(str(data_dir))
+        servers[external] = server
+        request.session.addfinalizer(server.cleanup)
+    return servers[external]
 
 
 @pytest.fixture

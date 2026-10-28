@@ -359,7 +359,12 @@ elif [ "${INGESTION_REFRESH_ENABLED:-true}" = "true" ]; then
   source "${SCRIPT_DIR}/scripts/_common.sh"
   export NAMESPACE SERVICE_ACCOUNT INGESTION_IMAGE INGESTION_REFRESH_SCHEDULE
   export SQS_QUEUE_URL DYNAMO_TABLE
+  resolve_ingestion_authority_config
+  verify_ingestion_control_ready
+  template_file "${SCRIPT_DIR}/manifests/ingestion-serviceaccounts.yaml" | kubectl apply -f -
+  template_file "${SCRIPT_DIR}/manifests/ingestion-networkpolicy.yaml" | kubectl apply -f -
   template_file "${SCRIPT_DIR}/manifests/repo-refresh-cronjob.yaml" | kubectl apply -f -
+  template_file "${SCRIPT_DIR}/manifests/knowledge-maintenance-cronjob.yaml" | kubectl apply -f -
 
   echo "  CronJob deployed: schedule='${INGESTION_REFRESH_SCHEDULE}'"
   echo "  Manual trigger: kubectl create job --from=cronjob/ingestion-refresh manual-refresh -n ${NAMESPACE}"

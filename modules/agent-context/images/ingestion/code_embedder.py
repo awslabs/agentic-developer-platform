@@ -180,6 +180,12 @@ class S3VectorsCodeWriter:
     Read-back verification queries the index for vectors tagged with the repo.
     """
 
+    def __new__(cls, *args, **kwargs):
+        from job_client import enabled, VectorWriter
+        if enabled():
+            return VectorWriter()
+        return super().__new__(cls)
+
     def __init__(self, bucket_name: str, region_name: str | None = None):
         import boto3
 

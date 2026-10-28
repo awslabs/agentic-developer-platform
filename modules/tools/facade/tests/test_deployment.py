@@ -77,6 +77,10 @@ def test_deadline_worker_has_its_own_minute_schedule_and_identity():
 def test_edge_and_sigv4_agent_routes_preserve_facade_paths():
     ingress = yaml.safe_load((ROOT / "modules/gateway/k8s/ingress.yaml").read_text())
     paths = ingress["spec"]["rules"][0]["http"]["paths"]
+    for endpoint in ("/api/tools/adapter-release/transition", "/tools/adapter-release/transition"):
+        route = next(path for path in paths if path["path"] == endpoint)
+        assert route["pathType"] == "Exact"
+        assert route["backend"]["service"] == {"name": "bedrockgateway", "port": {"number": 80}}
     for prefix in ("/api/agent/tools", "/api/tools", "/agent/tools", "/tools"):
         route = next(path for path in paths if path["path"] == prefix)
         assert route["backend"]["service"]["name"] == "tools-facade"

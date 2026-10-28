@@ -1,0 +1,804 @@
+{
+  "version": 2,
+  "issue": 8882,
+  "updated_at": "2026-10-28T06:24:50.936Z",
+  "node_address": "l5-devops-8865/epic-8865/w03-operations-clients/da17-build",
+  "flow_id": "06fb767a-31dc-4546-abf0-e5b632930fe7",
+  "plan": [
+    {
+      "id": "scope",
+      "title": "Select each authorized Product and project without borrowing another project's configuration",
+      "status": "blocked",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-t-live"
+      ],
+      "completed": 3,
+      "total": 4
+    },
+    {
+      "id": "operations",
+      "title": "Run bounded DevOps work once and read its native result safely",
+      "status": "blocked",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-c-wire",
+        "AC-02-t1",
+        "AC-02-t-live",
+        "AC-02-t2",
+        "AC-02-c-idem",
+        "AC-02-t-idem",
+        "F1-c1",
+        "F1-t1"
+      ],
+      "completed": 6,
+      "total": 9
+    },
+    {
+      "id": "safety",
+      "title": "Reject unsafe calls without leaking data or changing existing Security behavior",
+      "status": "blocked",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3",
+        "AC-03-t-live",
+        "MERGE-t1"
+      ],
+      "completed": 5,
+      "total": 6
+    },
+    {
+      "id": "transport",
+      "title": "Prove all three scenarios through producer and consumer MCP identities",
+      "status": "done",
+      "taskIds": [
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "SCN-03-c1",
+        "SCN-03-t1",
+        "SCN-03-t2"
+      ],
+      "completed": 7,
+      "total": 7
+    },
+    {
+      "id": "base-update",
+      "title": "Preserve scoped services and database upgrades when incorporating the current base",
+      "status": "done",
+      "taskIds": [
+        "MERGE-c2",
+        "MERGE-t2"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "ci-repair",
+      "title": "Restore the required gateway checks without changing scoped DevOps behavior",
+      "status": "done",
+      "taskIds": [
+        "CI-c1",
+        "CI-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Expose scoped configuration, options and bindings in the installed L5 tool catalogue",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/l5_integration.py",
+        "modules/L5-services/src/l5_services/api/bindings.py"
+      ],
+      "note": "Prior completion preserved; unchanged by this formatting repair.",
+      "planStep": {
+        "id": "scope",
+        "title": "Select each authorized Product and project without borrowing another project's configuration"
+      },
+      "commits": [
+        "0bc8568"
+      ],
+      "started_at": "2026-10-28T04:23:44.191Z",
+      "finished_at": "2026-10-28T04:29:29.063Z",
+      "run_id": "orch:437e9771-0be2-55d3-bd9f-0725a2e66c74",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; unchanged by this formatting repair."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Forward explicit Product, project, service and revision through authenticated MCP dispatch",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/l5_integration.py"
+      ],
+      "note": "Prior completion preserved; unchanged by this repair.",
+      "planStep": {
+        "id": "scope",
+        "title": "Select each authorized Product and project without borrowing another project's configuration"
+      },
+      "started_at": "2026-10-28T04:29:29.063Z",
+      "finished_at": "2026-10-28T04:29:29.063Z",
+      "run_id": "orch:437e9771-0be2-55d3-bd9f-0725a2e66c74",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; unchanged by this repair."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run isolated gateway configuration and binding integration tests",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/internal/test_devops_mcp.py"
+      ],
+      "note": "Prior completion preserved; not rerun in this batch.",
+      "planStep": {
+        "id": "scope",
+        "title": "Select each authorized Product and project without borrowing another project's configuration"
+      },
+      "started_at": "2026-10-28T04:29:29.063Z",
+      "finished_at": "2026-10-28T04:29:29.063Z",
+      "run_id": "orch:437e9771-0be2-55d3-bd9f-0725a2e66c74",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; not rerun in this batch."
+    },
+    {
+      "id": "AC-01-t-live",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Verify configuration isolation on DA19's deployed target",
+      "status": "blocked",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Preserved unfinished: DA19 owns deployed-target inputs and live evidence; not run here.",
+      "planStep": {
+        "id": "scope",
+        "title": "Select each authorized Product and project without borrowing another project's configuration"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Preserved unfinished: DA19 owns deployed-target inputs and live evidence; not run here."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Expose run, result, artifact and publication operations without changing native ownership",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/api/results.py"
+      ],
+      "note": "Prior completion preserved; publication routes remain unchanged.",
+      "planStep": {
+        "id": "operations",
+        "title": "Run bounded DevOps work once and read its native result safely"
+      },
+      "commits": [
+        "f781571"
+      ],
+      "started_at": "2026-10-28T04:29:29.063Z",
+      "finished_at": "2026-10-28T04:37:22.951Z",
+      "run_id": "orch:437e9771-0be2-55d3-bd9f-0725a2e66c74",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; publication routes remain unchanged."
+    },
+    {
+      "id": "AC-02-c-wire",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Preserve idempotency, conditional requests and native result references across MCP transport",
+      "status": "blocked",
+      "covers": [],
+      "files": [],
+      "note": "Preserved unfinished: genuine DevOps publication production through Context/DA14 remains pending.",
+      "planStep": {
+        "id": "operations",
+        "title": "Run bounded DevOps work once and read its native result safely"
+      },
+      "started_at": "2026-10-28T04:37:22.951Z",
+      "finished_at": null,
+      "run_id": "orch:437e9771-0be2-55d3-bd9f-0725a2e66c74",
+      "attempt": 1,
+      "checkpoint_note": "Preserved unfinished: genuine DevOps publication production through Context/DA14 remains pending."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run bounded gateway run and publication integration tests",
+      "status": "blocked",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/internal/test_devops_mcp.py"
+      ],
+      "note": "Preserved unfinished: synthetic publication fixtures do not prove genuine DevOps publication production.",
+      "planStep": {
+        "id": "operations",
+        "title": "Run bounded DevOps work once and read its native result safely"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Preserved unfinished: synthetic publication fixtures do not prove genuine DevOps publication production."
+    },
+    {
+      "id": "AC-02-t-live",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Verify native and L5 run linkage on DA19's deployed target",
+      "status": "blocked",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "Preserved unfinished: DA19 owns bounded live work, independent readback and cleanup; not run here.",
+      "planStep": {
+        "id": "operations",
+        "title": "Run bounded DevOps work once and read its native result safely"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Preserved unfinished: DA19 owns bounded live work, independent readback and cleanup; not run here."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Keep exact denials and access-safe responses while retaining Security tools",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/internal/tools_l5.py"
+      ],
+      "note": "Prior completion preserved; authorization and response contracts remain unchanged.",
+      "planStep": {
+        "id": "safety",
+        "title": "Reject unsafe calls without leaking data or changing existing Security behavior"
+      },
+      "commits": [
+        "e0f1ff3"
+      ],
+      "started_at": "2026-10-28T04:38:35.279Z",
+      "finished_at": "2026-10-28T04:42:03.858Z",
+      "run_id": "orch:437e9771-0be2-55d3-bd9f-0725a2e66c74",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; authorization and response contracts remain unchanged."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run gateway foreign-scope transport denial test",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/internal/test_devops_mcp.py"
+      ],
+      "note": "Prior completion preserved; unchanged transport path not rerun.",
+      "planStep": {
+        "id": "safety",
+        "title": "Reject unsafe calls without leaking data or changing existing Security behavior"
+      },
+      "started_at": "2026-10-28T04:42:03.858Z",
+      "finished_at": "2026-10-28T04:42:03.858Z",
+      "run_id": "orch:437e9771-0be2-55d3-bd9f-0725a2e66c74",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; unchanged transport path not rerun."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run gateway stale-ETag transport denial test",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/internal/test_devops_mcp.py"
+      ],
+      "note": "Prior completion preserved; unchanged transport path not rerun.",
+      "planStep": {
+        "id": "safety",
+        "title": "Reject unsafe calls without leaking data or changing existing Security behavior"
+      },
+      "started_at": "2026-10-28T04:42:03.858Z",
+      "finished_at": "2026-10-28T04:42:03.858Z",
+      "run_id": "orch:437e9771-0be2-55d3-bd9f-0725a2e66c74",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; unchanged transport path not rerun."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run gateway expired-source and Security compatibility tests",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/internal/test_devops_mcp.py"
+      ],
+      "note": "Prior completion preserved; unchanged transport and Security paths not rerun.",
+      "planStep": {
+        "id": "safety",
+        "title": "Reject unsafe calls without leaking data or changing existing Security behavior"
+      },
+      "started_at": "2026-10-28T04:42:03.858Z",
+      "finished_at": "2026-10-28T04:42:03.858Z",
+      "run_id": "orch:437e9771-0be2-55d3-bd9f-0725a2e66c74",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; unchanged transport and Security paths not rerun."
+    },
+    {
+      "id": "AC-03-t-live",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Verify deployed denials without provider effects on DA19's target",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Preserved unfinished: DA19 owns live denial evidence and provider-effect auditing; not run here.",
+      "planStep": {
+        "id": "safety",
+        "title": "Reject unsafe calls without leaking data or changing existing Security behavior"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Preserved unfinished: DA19 owns live denial evidence and provider-effect auditing; not run here."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Wire the configuration scenario into the real authenticated MCP test entry point",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/internal/test_devops_mcp.py"
+      ],
+      "note": "Prior completion preserved; unchanged by this repair.",
+      "planStep": {
+        "id": "transport",
+        "title": "Prove all three scenarios through producer and consumer MCP identities"
+      },
+      "commits": [
+        "af398a5"
+      ],
+      "started_at": "2026-10-28T04:42:03.858Z",
+      "finished_at": "2026-10-28T04:44:37.025Z",
+      "run_id": "orch:437e9771-0be2-55d3-bd9f-0725a2e66c74",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; unchanged by this repair."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run test_mcp_configuration with isolated project fixtures",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/internal/test_devops_mcp.py"
+      ],
+      "note": "Prior completion preserved; not rerun this batch.",
+      "planStep": {
+        "id": "transport",
+        "title": "Prove all three scenarios through producer and consumer MCP identities"
+      },
+      "started_at": "2026-10-28T04:44:37.025Z",
+      "finished_at": "2026-10-28T04:44:37.025Z",
+      "run_id": "orch:437e9771-0be2-55d3-bd9f-0725a2e66c74",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; not rerun this batch."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Wire the operations scenario into authenticated MCP test entry point",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/internal/test_devops_mcp.py"
+      ],
+      "note": "Prior completion preserved; publication fixtures remain synthetic.",
+      "planStep": {
+        "id": "transport",
+        "title": "Prove all three scenarios through producer and consumer MCP identities"
+      },
+      "commits": [
+        "9f84903"
+      ],
+      "started_at": "2026-10-28T04:44:37.025Z",
+      "finished_at": "2026-10-28T04:47:33.123Z",
+      "run_id": "orch:437e9771-0be2-55d3-bd9f-0725a2e66c74",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; publication fixtures remain synthetic."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run test_mcp_operations with bounded offline work fixture",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/internal/test_devops_mcp.py"
+      ],
+      "note": "Prior completion preserved; not rerun and not evidence of genuine DevOps publication production.",
+      "planStep": {
+        "id": "transport",
+        "title": "Prove all three scenarios through producer and consumer MCP identities"
+      },
+      "started_at": "2026-10-28T04:47:33.123Z",
+      "finished_at": "2026-10-28T04:47:33.123Z",
+      "run_id": "orch:437e9771-0be2-55d3-bd9f-0725a2e66c74",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; not rerun and not evidence of genuine DevOps publication production."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Wire the denial scenario into authenticated MCP test entry point",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/internal/test_devops_mcp.py"
+      ],
+      "note": "Prior completion preserved; unchanged by this repair.",
+      "planStep": {
+        "id": "transport",
+        "title": "Prove all three scenarios through producer and consumer MCP identities"
+      },
+      "commits": [
+        "3b5e08d"
+      ],
+      "started_at": "2026-10-28T04:47:33.123Z",
+      "finished_at": "2026-10-28T04:50:33.254Z",
+      "run_id": "orch:437e9771-0be2-55d3-bd9f-0725a2e66c74",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; unchanged by this repair."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run test_mcp_denial with fault and authorization fixtures",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/internal/test_devops_mcp.py"
+      ],
+      "note": "Prior completion preserved; not rerun this batch.",
+      "planStep": {
+        "id": "transport",
+        "title": "Prove all three scenarios through producer and consumer MCP identities"
+      },
+      "started_at": "2026-10-28T04:50:33.254Z",
+      "finished_at": "2026-10-28T04:50:33.254Z",
+      "run_id": "orch:437e9771-0be2-55d3-bd9f-0725a2e66c74",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; not rerun this batch."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run SQLite publication API and synthetic DevOps MCP transport checks",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_publication_mcp.py",
+        "modules/gateway/tests/internal/test_devops_mcp.py"
+      ],
+      "note": "Publication API regression passed on ORM, gateway SQLite and gateway PostgreSQL schemas. Prior MCP evidence preserved; transport was not rerun.",
+      "planStep": {
+        "id": "operations",
+        "title": "Run bounded DevOps work once and read its native result safely"
+      },
+      "started_at": "2026-10-28T04:37:22.951Z",
+      "finished_at": "2026-10-28T04:37:22.951Z",
+      "run_id": "orch:437e9771-0be2-55d3-bd9f-0725a2e66c74",
+      "attempt": 1,
+      "checkpoint_note": "Publication API regression passed on ORM, gateway SQLite and gateway PostgreSQL schemas. Prior MCP evidence preserved; transport was not rerun."
+    },
+    {
+      "id": "SCN-03-t2",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run issue-required L5 contract/module and affected host verification",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "docs/l5-services/contracts/v1/catalog.py",
+        "docs/l5-services/contracts/v1/openapi.json",
+        "docs/l5-services/contracts/v1/operations.tsv"
+      ],
+      "note": "Prior broader completion preserved. This batch ran exact gateway Ruff commands and six focused tests only; current-head CI remains controller-owned.",
+      "planStep": {
+        "id": "transport",
+        "title": "Prove all three scenarios through producer and consumer MCP identities"
+      },
+      "commits": [
+        "43ce855"
+      ],
+      "started_at": "2026-10-28T04:50:33.254Z",
+      "finished_at": "2026-10-28T05:02:19.938Z",
+      "run_id": "orch:437e9771-0be2-55d3-bd9f-0725a2e66c74",
+      "attempt": 1,
+      "checkpoint_note": "Prior broader completion preserved. This batch ran exact gateway Ruff commands and six focused tests only; current-head CI remains controller-owned."
+    },
+    {
+      "id": "AC-02-c-idem",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Bind publication retry idempotency keys to authorized requests durably",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/findings.py",
+        "modules/L5-services/src/l5_services/models/publication_retry.py",
+        "modules/L5-services/src/l5_services/migrations/versions/l5_publication_retry_receipts.py"
+      ],
+      "note": "Prior completion preserved; durable receipt semantics remain unchanged.",
+      "planStep": {
+        "id": "operations",
+        "title": "Run bounded DevOps work once and read its native result safely"
+      },
+      "commits": [
+        "2e88ae8"
+      ],
+      "started_at": "2026-10-28T05:02:19.938Z",
+      "finished_at": "2026-10-28T05:09:47.616Z",
+      "run_id": "orch:437e9771-0be2-55d3-bd9f-0725a2e66c74",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; durable receipt semantics remain unchanged."
+    },
+    {
+      "id": "AC-02-t-idem",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run SQLite publication retry replay and conflict integration tests",
+      "status": "done",
+      "covers": [
+        "AC-02-c-idem"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_publication_mcp.py",
+        "modules/L5-services/tests/test_execution_migrations.py",
+        "modules/gateway/tests/internal/test_devops_mcp.py"
+      ],
+      "note": "Replay, conflicts, caller isolation, authorization and unchanged run/work counts passed on all three schema fixtures. Standalone migration and MCP suites were not rerun this batch.",
+      "planStep": {
+        "id": "operations",
+        "title": "Run bounded DevOps work once and read its native result safely"
+      },
+      "commits": [
+        "50602bc"
+      ],
+      "started_at": "2026-10-28T05:09:47.616Z",
+      "finished_at": "2026-10-28T05:09:47.616Z",
+      "run_id": "orch:437e9771-0be2-55d3-bd9f-0725a2e66c74",
+      "attempt": 1,
+      "checkpoint_note": "Replay, conflicts, caller isolation, authorization and unchanged run/work counts passed on all three schema fixtures. Standalone migration and MCP suites were not rerun this batch."
+    },
+    {
+      "id": "MERGE-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Keep packaged MCP rejection checks compatible with enabled DevOps",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/deployment/test_l5_security_release.py"
+      ],
+      "note": "Prior repair and verification preserved; unchanged packaged-wheel check not rerun.",
+      "planStep": {
+        "id": "safety",
+        "title": "Reject unsafe calls without leaking data or changing existing Security behavior"
+      },
+      "started_at": "2026-10-28T05:33:09.276Z",
+      "finished_at": "2026-10-28T05:33:09.276Z",
+      "run_id": "d8013052-c8f4-57bd-bd13-f5b20e1c0e6b",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair and verification preserved; unchanged packaged-wheel check not rerun."
+    },
+    {
+      "id": "MERGE-c2",
+      "kind": "code",
+      "criterion": "AC-01, AC-02, AC-03",
+      "title": "Preserve supported binding services and join both database histories",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/api/bindings.py",
+        "modules/L5-services/src/l5_services/models/__init__.py",
+        "modules/L5-services/src/l5_services/migrations/versions/l5_finops_retry_merge.py"
+      ],
+      "note": "Prior repair preserved. The controller-prepared merge of base 06a8a185 has no unresolved conflicts; staged base changes remain intact.",
+      "planStep": {
+        "id": "base-update",
+        "title": "Preserve scoped services and database upgrades when incorporating the current base"
+      },
+      "started_at": "2026-10-28T05:58:50.331Z",
+      "finished_at": "2026-10-28T05:58:50.331Z",
+      "run_id": "d8013052-c8f4-57bd-bd13-f5b20e1c0e6b",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair preserved. The controller-prepared merge of base 06a8a185 has no unresolved conflicts; staged base changes remain intact."
+    },
+    {
+      "id": "MERGE-t2",
+      "kind": "test",
+      "criterion": "AC-01, AC-02, AC-03",
+      "title": "Verify both migration histories and all supported binding scopes",
+      "status": "done",
+      "covers": [
+        "MERGE-c2"
+      ],
+      "files": [
+        "modules/L5-services/tests/test_execution_migrations.py",
+        "modules/L5-services/tests/integration/test_security_binding.py"
+      ],
+      "note": "Prior completion preserved; standalone migration and binding-route suites were not rerun for formatting-only changes.",
+      "planStep": {
+        "id": "base-update",
+        "title": "Preserve scoped services and database upgrades when incorporating the current base"
+      },
+      "started_at": "2026-10-28T05:58:50.331Z",
+      "finished_at": "2026-10-28T05:58:50.331Z",
+      "run_id": "d8013052-c8f4-57bd-bd13-f5b20e1c0e6b",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; standalone migration and binding-route suites were not rerun for formatting-only changes."
+    },
+    {
+      "id": "F1-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Install publication retry receipts through normal gateway upgrades",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/alembic/versions/155_l5_publication_retry.py"
+      ],
+      "note": "Prior repair is present in HEAD cec489ce; it is no longer merely staged. Migration implementation remains unchanged.",
+      "planStep": {
+        "id": "operations",
+        "title": "Run bounded DevOps work once and read its native result safely"
+      },
+      "started_at": "2026-10-28T06:15:58.198Z",
+      "finished_at": "2026-10-28T06:15:58.198Z",
+      "run_id": "d8013052-c8f4-57bd-bd13-f5b20e1c0e6b",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair is present in HEAD cec489ce; it is no longer merely staged. Migration implementation remains unchanged."
+    },
+    {
+      "id": "F1-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Verify schema parity and retry behavior on gateway-migrated databases",
+      "status": "done",
+      "covers": [
+        "F1-c1",
+        "AC-02-c-idem"
+      ],
+      "files": [
+        "modules/gateway/tests/migrations/test_142_l5_security_release.py",
+        "modules/gateway/tests/migrations/test_155_l5_publication_retry.py",
+        "modules/gateway/tests/migrations/l5_schema.py",
+        "modules/L5-services/tests/integration/test_results.py",
+        "modules/L5-services/tests/integration/test_publication_mcp.py"
+      ],
+      "note": "After formatting repair: 3 focused gateway migration tests and 3 publication API cases passed without skips, including local PostgreSQL. Prior broader 74-gateway/67-L5 results are retained, not claimed as rerun.",
+      "planStep": {
+        "id": "operations",
+        "title": "Run bounded DevOps work once and read its native result safely"
+      },
+      "started_at": "2026-10-28T06:15:58.198Z",
+      "finished_at": "2026-10-28T06:15:58.198Z",
+      "run_id": "d8013052-c8f4-57bd-bd13-f5b20e1c0e6b",
+      "attempt": 1,
+      "checkpoint_note": "After formatting repair: 3 focused gateway migration tests and 3 publication API cases passed without skips, including local PostgreSQL. Prior broader 74-gateway/67-L5 results are retained, not claimed as rerun."
+    },
+    {
+      "id": "CI-c1",
+      "kind": "code",
+      "criterion": "Required gateway Lint check",
+      "title": "Restore required gateway lint without changing test behavior",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/migrations/l5_schema.py",
+        "modules/gateway/tests/migrations/test_155_l5_publication_retry.py"
+      ],
+      "note": "Reproduced two Ruff formatting failures and applied only required line wrapping. Python ASTs match HEAD. Local changes are uncommitted.",
+      "planStep": {
+        "id": "ci-repair",
+        "title": "Restore the required gateway checks without changing scoped DevOps behavior"
+      },
+      "started_at": "2026-10-28T06:24:50.936Z",
+      "finished_at": "2026-10-28T06:24:50.936Z",
+      "run_id": "d8013052-c8f4-57bd-bd13-f5b20e1c0e6b",
+      "attempt": 1,
+      "checkpoint_note": "Reproduced two Ruff formatting failures and applied only required line wrapping. Python ASTs match HEAD. Local changes are uncommitted."
+    },
+    {
+      "id": "CI-t1",
+      "kind": "test",
+      "criterion": "Required gateway checks and affected migration/publication behavior",
+      "title": "Verify exact gateway Ruff checks and affected migration/publication tests",
+      "status": "done",
+      "covers": [
+        "CI-c1",
+        "F1-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/migrations/test_142_l5_security_release.py",
+        "modules/gateway/tests/migrations/test_155_l5_publication_retry.py",
+        "modules/L5-services/tests/integration/test_publication_mcp.py"
+      ],
+      "note": "Both exact CI Ruff commands pass across 2,626 files; six focused tests pass without skips, including local PostgreSQL. Diff checks pass and no unresolved merge entries remain. Required remote CI is pending controller execution.",
+      "planStep": {
+        "id": "ci-repair",
+        "title": "Restore the required gateway checks without changing scoped DevOps behavior"
+      },
+      "started_at": "2026-10-28T06:24:50.936Z",
+      "finished_at": "2026-10-28T06:24:50.936Z",
+      "run_id": "d8013052-c8f4-57bd-bd13-f5b20e1c0e6b",
+      "attempt": 1,
+      "checkpoint_note": "Both exact CI Ruff commands pass across 2,626 files; six focused tests pass without skips, including local PostgreSQL. Diff checks pass and no unresolved merge entries remain. Required remote CI is pending controller execution."
+    }
+  ]
+}

@@ -28,7 +28,7 @@ GATEWAY_FILES = [
     "src/orchestration/environment_leases.py",
     "src/shared/models/oauth_setup.py",
 ]
-ADAPTER_FILES = ["tool_adapters/server.py", "tool_adapters/config.py"]
+ADAPTER_FILES = ["tool_adapters/server.py", "tool_adapters/config.py", "tool_adapters/caller_identity.py"]
 ADAPTER_TEST_DEPENDENCIES = {"pytest", "pluggy", "iniconfig", "packaging", "pygments"}
 
 

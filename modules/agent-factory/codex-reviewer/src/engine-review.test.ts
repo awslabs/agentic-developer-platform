@@ -1417,6 +1417,120 @@ test("clean base movement revalidates without repeated publication or spending r
   assert.equal(await state.git("--git-dir", state.remote, "rev-parse", "story"), state.sha);
 });
 
+for (const race of ["merge observation", "last branch read"]) {
+  test(`clean base movement during ${race} revalidates without a repair commit`, async t => {
+    const state = await fixture(t);
+    state.envelope.cycle.reviewer_owned_delivery = true;
+    await state.git("checkout", "-b", "main");
+    await writeFile(join(state.workspace, "base.md"), "independent base change\n");
+    await state.git("add", ".");
+    await state.git("commit", "-m", "base update");
+    const nextBase = await state.git("rev-parse", "HEAD");
+    await state.git("push", state.remote, "main");
+    await state.git("checkout", "story");
+    let inDelivery = false, moved = false, merged = false, reviews = 0, waits = 0, merges = 0;
+    const advance = () => { moved = true; state.pr.base.sha = nextBase; };
+    const github = { ...state.github,
+      getPullRequest: async () => ({ ...await state.github.getPullRequest(), merged }),
+      getBranch: async () => {
+        if (inDelivery && !moved && race === "last branch read") advance();
+        return { commit: { sha: state.pr.base.sha } };
+      },
+      merge: async (_number: number, head: string) => {
+        assert.equal(head, state.sha);
+        assert.equal(reviews, 2, "The advanced base must be reviewed before merge");
+        assert.equal(state.pr.base.sha, nextBase);
+        merges++; merged = true; return "c".repeat(40);
+      },
+      queueEntry: async () => null,
+      enqueue: async () => assert.fail("No merge queue is configured"),
+    };
+    const result = await runEngineReview(state.envelope, state.runtime, {
+      github,
+      review: async prompt => {
+        reviews++;
+        assert.match(prompt, new RegExp(`base commit ${reviews === 1 ? state.sha : nextBase}`));
+        return approved;
+      },
+      fix: async () => assert.fail("A clean base race must not prepare or publish a repair"),
+      checks: async head => checkObservation(head, "passed", state.pr.base.sha),
+      wait: async () => { assert.equal(++waits, 1); },
+      deliver: async (review, envelope) => {
+        inDelivery = true;
+        try {
+          return await deliverEngineReview(github, review, envelope, async () => {}, async head => {
+            if (!moved && race === "merge observation") advance();
+            return { ...checkObservation(head, "passed", state.pr.base.sha),
+              merge_state: "eligible", merge_reasons: [], merge_method: "rebase", pr_node_id: "PR_7" };
+          });
+        } finally { inDelivery = false; }
+      },
+    });
+    assert.equal(result.merged, true);
+    assert.equal(reviews, 2);
+    assert.equal(merges, 1);
+    assert.equal(result.sha, state.sha);
+    assert.equal(await state.git("rev-parse", "HEAD"), state.sha);
+    assert.equal(await state.git("--git-dir", state.remote, "rev-parse", "story"), state.sha);
+  });
+}
+
+for (const mergeable of [true, null]) {
+  test(`initial clean divergence preserves the published head when mergeability is ${mergeable}`, async t => {
+    const state = await fixture(t);
+    state.envelope.cycle.reviewer_owned_delivery = true;
+    await state.git("checkout", "-b", "main");
+    await writeFile(join(state.workspace, "upstream.md"), "independent upstream change\n");
+    await state.git("add", ".");
+    await state.git("commit", "-m", "advance main before review starts");
+    const base = await state.git("rev-parse", "HEAD");
+    await state.git("push", state.remote, "main");
+    await state.git("checkout", "story");
+    await writeFile(join(state.workspace, "code.txt"), "implemented story behavior\n");
+    await state.git("commit", "-am", "implement story on its original base");
+    const head = await state.git("rev-parse", "HEAD");
+    await state.git("push", state.remote, "story");
+    state.envelope.cycle.head_sha = head;
+    state.pr.base.sha = base;
+    const github = { ...state.github,
+      getPullRequest: async () => ({ ...await state.github.getPullRequest(), mergeable }),
+    };
+    let reviews = 0, observations = 0, waits = 0, deliveries = 0;
+    const result = await runEngineReview(state.envelope, state.runtime, {
+      github,
+      review: async prompt => {
+        reviews++;
+        assert.match(prompt, new RegExp(`exact commit ${head} against base commit ${base}`));
+        assert.equal(await state.git("rev-parse", "HEAD"), head);
+        return approved;
+      },
+      fix: async () => assert.fail("Clean divergence must not invoke a repair or merge main into the PR"),
+      checks: async observedHead => {
+        assert.equal(observedHead, head);
+        return checkObservation(head, ++observations === 1 ? "pending" : "passed", base);
+      },
+      wait: async () => { waits++; },
+      deliver: async review => {
+        assert.equal(observations, 2, "Required CI must pass before delivery");
+        assert.equal(review.reviewed_base_sha, base);
+        assert.equal(review.sha, head);
+        assert.equal(review.report.verdict, "approve");
+        deliveries++;
+        return { state: "merged" };
+      },
+    });
+    assert.equal(reviews, 1);
+    assert.equal(waits, 1);
+    assert.equal(deliveries, 1);
+    assert.equal(result.merged, true);
+    assert.equal(result.sha, head);
+    assert.equal(result.repair_base_sha, null);
+    assert.equal(await state.git("rev-parse", "HEAD"), head);
+    assert.equal(await state.git("--git-dir", state.remote, "rev-parse", "story"), head);
+    assert.equal(await state.git("status", "--porcelain"), "");
+  });
+}
+
 test("canonical strict-base repair still integrates and validates the published child", async t => {
   const state = await fixture(t);
   state.envelope.cycle.reviewer_owned_delivery = true;
@@ -1427,18 +1541,20 @@ test("canonical strict-base repair still integrates and validates the published 
   const base = await state.git("rev-parse", "HEAD");
   await state.git("push", state.remote, "main");
   await state.git("checkout", "story");
-  let repairs = 0;
+  state.pr.base.sha = base;
+  let repairs = 0, observations = 0;
   const result = await runEngineReview(state.envelope, state.runtime, {
     github: state.github,
     review: async () => approved,
     fix: async prompt => {
       repairs++;
+      assert.ok(observations > 0, "A clean branch needs canonical strict-base evidence before repair");
       assert.match(prompt, /prepared a merge/);
       assert.equal(await state.git("rev-parse", "MERGE_HEAD"), base);
       return { outcome: "complete", summary: "Validated required base integration", remainingWork: [] };
     },
     checks: async head => {
-      state.pr.base.sha = base;
+      observations++;
       return { ...checkObservation(head, "passed", base), base_repair_required: repairs === 0 };
     },
     deliver: async result => {

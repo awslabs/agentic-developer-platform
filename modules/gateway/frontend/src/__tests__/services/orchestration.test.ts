@@ -166,6 +166,17 @@ describe('amendment revision contract', () => {
 });
 
 describe('listFlows archive visibility', () => {
+  it('sends Product scope together with paging and archive filters', async () => {
+    mockGet.mockResolvedValue({ product_id: 'product-a', flows: [], total: 0 });
+    await listFlows({ product_id: 'product-a', limit: 25, offset: 25, include_archived: true });
+    expect(mockGet).toHaveBeenLastCalledWith('/orchestration/flows?product_id=product-a&limit=25&offset=25&include_archived=true', undefined);
+  });
+
+  it.each([undefined, null, 'product-b'])('rejects an unconfirmed Product scope from an older or mismatched server: %s', async (productId) => {
+    mockGet.mockResolvedValue({ product_id: productId, flows: [], total: 0 });
+    await expect(listFlows({ product_id: 'product-a' })).rejects.toThrow('could not confirm this product');
+  });
+
   it('defaults to live flows and requests archived flows only when opted in', async () => {
     await listFlows();
     expect(mockGet).toHaveBeenCalledWith('/orchestration/flows', undefined);

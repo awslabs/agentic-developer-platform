@@ -3,6 +3,7 @@
 import uuid
 
 from fastapi import APIRouter, Request
+from pydantic import Field
 
 from app.database import async_session_factory
 from app.routers.dispatch_recovery import Decision, Resume, Review, call
@@ -140,6 +141,10 @@ bootstrap_router = APIRouter(
 )
 
 
+class BootstrapReview(Review):
+    max_runtime_seconds: int | None = Field(default=None, strict=True, gt=900, le=10800)
+
+
 def bootstrap_service(request):
     return UnstartedBootstrapRecoveryService(
         async_session_factory, _composition(request)
@@ -147,12 +152,15 @@ def bootstrap_service(request):
 
 
 @bootstrap_router.post("/review")
-async def bootstrap_review(workspace_id: uuid.UUID, body: Review, request: Request):
+async def bootstrap_review(
+    workspace_id: uuid.UUID, body: BootstrapReview, request: Request
+):
     return await call(
         bootstrap_service(request).request(
             str(workspace_id),
             expected_version=body.expected_version,
             idempotency_key=str(body.idempotency_key),
+            max_runtime_seconds=body.max_runtime_seconds,
         )
     )
 

@@ -42,34 +42,38 @@ async def recover_pending_protected(session, *, config, report):
     for node in nodes:
         if node.id in pending_ids:
             continue
+        node_id, org_id = node.id, node.org_id
         try:
-            decision = await session.scalar(
-                select(OrchestrationDecision)
-                .where(
-                    OrchestrationDecision.org_id == node.org_id,
-                    OrchestrationDecision.node_id == node.id,
-                    OrchestrationDecision.kind == DecisionKind.NODE_DISPATCHED.value,
+            # A claim-lock deadlock must not poison later candidates or discard
+            # earlier recoveries. Only publish a replay after its savepoint exits.
+            async with session.begin_nested():
+                decision = await session.scalar(
+                    select(OrchestrationDecision)
+                    .where(
+                        OrchestrationDecision.org_id == org_id,
+                        OrchestrationDecision.node_id == node_id,
+                        OrchestrationDecision.kind == DecisionKind.NODE_DISPATCHED.value,
+                    )
+                    .order_by(OrchestrationDecision.created_at.desc(), OrchestrationDecision.id.desc())
+                    .limit(1)
                 )
-                .order_by(OrchestrationDecision.created_at.desc(), OrchestrationDecision.id.desc())
-                .limit(1)
-            )
-            if decision is None:
-                continue
-            dispatch = json.loads(decision.reason or "{}")
-            envelope = dispatch.get("dispatch_envelope")
-            if not envelope:  # Historical dispatches have no reproducible envelope.
-                continue
-            if writer is None:
-                writer = await run_in_threadpool(get_engine_authority_writer)
-            pending = await recover_one(session, node=node, dispatch=dispatch, envelope=envelope, config=config, store=writer.store)
+                if decision is None:
+                    continue
+                dispatch = json.loads(decision.reason or "{}")
+                envelope = dispatch.get("dispatch_envelope")
+                if not envelope:  # Historical dispatches have no reproducible envelope.
+                    continue
+                if writer is None:
+                    writer = await run_in_threadpool(get_engine_authority_writer)
+                pending = await recover_one(session, node=node, dispatch=dispatch, envelope=envelope, config=config, store=writer.store)
             if pending is not None:
                 report.pending.append(pending)
-                pending_ids.add(node.id)
+                pending_ids.add(node_id)
             if len(report.pending) >= config.max_dispatches_per_tick:
                 break
         except Exception:
-            logger.exception("Protected dispatch replay refused node=%s", node.id)
-            report.record(node.org_id, "publish_failed")
+            logger.exception("Protected dispatch replay refused node=%s", node_id)
+            report.record(org_id, "publish_failed")
 
 
 async def recover_one(session, *, node, dispatch, envelope, config, store):
@@ -186,6 +190,7 @@ async def recover_one(session, *, node, dispatch, envelope, config, store):
             raise ValueError("protected_dispatch_execution_changed")
         if bool(assignment.get("claim_id")) != bool(envelope.get("work_claim_required")):
             raise ValueError("protected_dispatch_claim_changed")
+    controller_transfer = False
     expected = envelope.get("handoff_expect") or {}
     if expected.get("execution_id"):
         from .models import OrchestrationExecution
@@ -200,12 +205,21 @@ async def recover_one(session, *, node, dispatch, envelope, config, store):
             and execution.flow_id == node.flow_id
             and (execution.handoff_receipt_ref or "").startswith(PREFIX)
         ):
+            controller_transfer = True
             report = await session.get(OrchestrationRunReport, run_id)
             if report is not None and await transfer(session, node=node, execution=execution, report=report) is not None:
                 # The failed worker's claim now belongs to a validated service
                 # continuation. It has no pending worker delivery to replay.
-                # Other dispatches retain ownership checks before protected I/O.
+                # Unvalidated service transfers still require ownership checks.
                 return None
+    if not controller_transfer and graph.get("release_binding") is None and dispatch.get("conclusion_authority") != "evidence":
+        # Ordinary workers that started have no delivery left to replay. Their
+        # claim may now belong to a reviewer. Service continuations retain their
+        # ownership checks before protected I/O; unstarted workers retain every
+        # admission check and the final digest check below.
+        raw = await run_in_threadpool(store._read, f"TENANT#{node.org_id}", f"EXEC#{run_id}")
+        if raw and (raw.get("status") != {"S": "pending"} or raw.get("workload_binding")):
+            return None
     if assignment is not None:
         if assignment.get("claim_id") is not None:
             from .models import OrchestrationWorkClaim
@@ -288,8 +302,13 @@ async def recover_one(session, *, node, dispatch, envelope, config, store):
         # terminal, revoked or cancelled invocation, even if queue ack was lost.
         if raw.get("status") != {"S": "pending"} or raw.get("workload_binding"):
             return None
-        if raw.get("envelope_digest") != {"S": envelope_digest(envelope)}:
-            raise ValueError("protected_dispatch_digest_changed")
+    from .protected_report_replay import restore_report_envelope
+
+    envelope = await restore_report_envelope(session, envelope)
+    if envelope is None:
+        return None
+    if raw and raw.get("envelope_digest") != {"S": envelope_digest(envelope)}:
+        raise ValueError("protected_dispatch_digest_changed")
     if _unsatisfied(await _predecessor_states(session, org_id=node.org_id, node_id=node.id)):
         return None
     genesis = await resolve_engine_genesis(session, org_id=node.org_id, decision_id=root)

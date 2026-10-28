@@ -1,0 +1,361 @@
+"""Offline checks of release selection, artifact publication and private rendering."""
+
+import fnmatch
+import hashlib
+import json
+import os
+import re
+import shlex
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+import yaml
+
+
+ROOT = Path(__file__).resolve().parents[4]
+MODULE = ROOT / "modules/L5-services"
+
+
+def workflow(name):
+    return yaml.load(
+        (ROOT / f".github/workflows/{name}.yml").read_text(), Loader=yaml.BaseLoader
+    )
+
+
+def selected(patterns, path):
+    matched = False
+    for pattern in patterns:
+        if fnmatch.fnmatchcase(path, pattern.lstrip("!")):
+            matched = not pattern.startswith("!")
+    return matched
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "modules/L5-services/src/l5_services/workers/execution.py",
+        "modules/L5-services/pyproject.toml",
+        "modules/L5-services/requirements-security.lock",
+        "modules/L5-services/scripts/build-package.sh",
+        "modules/L5-services/scripts/stage-gateway.sh",
+        "modules/gateway/scripts/stage-l5-wheel.sh",
+        "docs/l5-services/contracts/v1/capabilities.tsv",
+        "docs/l5-services/contracts/v1/schemas.json",
+    ],
+)
+def test_l5_runtime_changes_schedule_gateway_checks_and_backend_deploy(path):
+    ci = workflow("gateway-ci")["on"]
+    deploy = workflow("gateway-deploy")["on"]
+    assert selected(ci["pull_request"]["paths"], path)
+    assert selected(ci["push"]["paths"], path)
+    assert selected(deploy["push"]["paths"], path)
+    selection = (ROOT / ".github/workflows/gateway-deploy.yml").read_text()
+    backend_line = next(
+        line for line in selection.splitlines() if "modules/L5-services/(src/" in line
+    )
+    expression = backend_line.split("grep -qE '", 1)[1].split("'", 1)[0]
+    assert re.search(expression, path)
+
+
+def test_dev_box_migration_checks_install_l5_alongside_gateway():
+    steps = workflow("dev-box-ci")["jobs"]["module"]["steps"]
+    lifecycle = next(
+        step for step in steps if "modules/gateway[dev]" in step.get("run", "")
+    )
+    install = shlex.split(lifecycle["run"].splitlines()[0])
+    assert install[:4] == ["python", "-m", "pip", "install"]
+    assert {"modules/gateway[dev]", "modules/L5-services[dev]"} <= set(install)
+
+
+def test_infra_schedules_plan_but_documents_do_not_auto_deploy():
+    infra = "modules/L5-services/infra/security/queues.tf"
+    assert selected(
+        workflow("gateway-infra-plan")["on"]["pull_request"]["paths"], infra
+    )
+    assert selected(workflow("gateway-ci")["on"]["pull_request"]["paths"], infra)
+    deploy = workflow("gateway-deploy")["on"]["push"]["paths"]
+    assert not selected(deploy, infra)
+    assert not selected(deploy, "docs/l5-services/architecture.md")
+    assert not selected(deploy, "docs/l5-services/contracts/v1/README.md")
+    assert not selected(deploy, "modules/gateway/frontend/src/app.tsx")
+
+
+def test_image_builds_stage_the_release_and_private_queue_is_rendered():
+    image_build = (ROOT / "platform/scripts/publish-shared-image.sh").read_text()
+    assert "bash modules/gateway/scripts/stage-l5-wheel.sh" in image_build
+    assert (
+        "- bash modules/L5-services/scripts/stage-gateway.sh"
+        in (ROOT / "codebuild/bs-gateway-smoke.yml").read_text()
+    )
+    assert '"run", "bash", "modules/gateway/scripts/stage-l5-wheel.sh"' in (
+        (ROOT / "codebuild/security_image_targets.py").read_text()
+    )
+    for path in (
+        "platform/scripts/deploy-all.sh",
+        ".github/workflows/gateway-deploy.yml",
+    ):
+        renderer = (ROOT / path).read_text()
+        assert "gateway/l5-work-queue-url" in renderer
+        assert "s|__L5_WORK_QUEUE_URL__|${L5_WORK_QUEUE_URL}|g" in renderer
+        assert '|| L5_WORK_QUEUE_URL=""' in renderer
+    assert (
+        "__L5_WORK_QUEUE_URL__"
+        in (ROOT / "modules/gateway/k8s/deployment.yaml").read_text()
+    )
+    assert (
+        "INCLUDE_DIRS+=(docs/l5-services/contracts/v1/)"
+        in (ROOT / "platform/scripts/zip-source.sh").read_text()
+    )
+
+
+def test_worker_publication_is_explicit_protected_and_reviewed():
+    release = workflow("l5-services-release")
+    assert list(release["on"]) == ["workflow_dispatch"]
+    job = release["jobs"]["publish"]
+    assert job["if"] == "github.ref == 'refs/heads/main'"
+    assert job["environment"] == "adp-gateway-deploy-${{ inputs.environment }}"
+    steps = job["steps"]
+    checkout = next(
+        step for step in steps if step.get("uses", "").startswith("actions/checkout@")
+    )
+    assert checkout["with"]["ref"] == "${{ inputs.adp_source_revision || inputs.reviewed_source_sha }}"
+    assert checkout["with"]["fetch-depth"] == "0"
+    assert checkout["with"]["persist-credentials"] == "false"
+    assert any(
+        "git merge-base --is-ancestor HEAD refs/remotes/origin/main" in step.get("run", "")
+        for step in steps
+    )
+    assert not any("git fetch" in step.get("run", "") for step in steps)
+    assert any(
+        step.get("uses") == "./.github/actions/trusted-deployment" for step in steps
+    )
+    publication = next(
+        step["run"] for step in steps if "publish-workers.sh" in step.get("run", "")
+    )
+    assert "build-package.sh" in publication
+    assert "build-workers.sh" in publication
+    assert "publish-workers.sh" in publication
+    script = (MODULE / "scripts/publish-workers.sh").read_text()
+    assert "--if-none-match '*'" in script
+    assert "s3api get-object" in script
+    assert 'cmp --silent "$source" "$stage/readback"' in script
+
+
+def test_shared_publication_exposes_engine_inputs_without_claiming_qualification():
+    release = workflow("l5-services-release")
+    inputs = release["on"]["workflow_dispatch"]["inputs"]
+    assert inputs["service"]["options"] == ["security", "devops"]
+    assert inputs["service"]["default"] == "security"
+    assert {"adp_correlation", "adp_source_revision", "adp_definition_revision",
+            "adp_contract_digest"} <= inputs.keys()
+    job = release["jobs"]["publish"]
+    steps = job["steps"]
+    guard = next(i for i, step in enumerate(steps) if "release_context.py" in step.get("run", ""))
+    identity = next(i for i, step in enumerate(steps) if step.get("uses") == "./.github/actions/trusted-deployment")
+    publish = next(i for i, step in enumerate(steps) if "publish-workers.sh" in step.get("run", ""))
+    assert guard < identity < publish
+    assert steps[publish]["run"].index("--check-aws") < steps[publish]["run"].index("publish-workers.sh")
+    assert "release-artifacts.py" in steps[publish]["run"]
+    assert release["concurrency"]["group"] == "l5-services-release-${{ inputs.environment }}"
+    assert "inputs.service" not in release["concurrency"]["group"]
+    assert job.get("name") != "L5 release and live qualification"
+    retained = steps[-1]
+    assert retained["uses"] == "./.github/actions/upload-ci-evidence-s3"
+    assert retained["with"]["name"] == "l5-release-artifacts"
+
+
+def test_gateway_staging_discards_old_wheels_and_rejects_bad_digest(tmp_path):
+    gateway = tmp_path / "modules/gateway"
+    scripts = gateway / "scripts"
+    scripts.mkdir(parents=True)
+    (gateway.parent / "L5-services").mkdir()
+    shutil.copy2(ROOT / "modules/gateway/scripts/stage-l5-wheel.sh", scripts)
+    wheels = []
+    for name in ("old.whl", "current.whl"):
+        artifact = tmp_path / name
+        artifact.write_bytes(name.encode())
+        artifact.with_suffix(".whl.sha256").write_text(
+            f"{hashlib.sha256(artifact.read_bytes()).hexdigest()}  {name}\n"
+        )
+        wheels.append(artifact)
+    for artifact in wheels:
+        subprocess.run(
+            [str(scripts / "stage-l5-wheel.sh"), str(artifact)],
+            check=True,
+            capture_output=True,
+        )
+    assert sorted(path.name for path in (gateway / ".l5-release").iterdir()) == [
+        "current.whl",
+        "current.whl.sha256",
+    ]
+    staged = gateway / "l5-wheel"
+    assert sorted(path.name for path in staged.iterdir()) == ["current.whl", "wheel.sha256"]
+    assert (staged / "current.whl").read_bytes() == wheels[1].read_bytes()
+    assert (staged / "wheel.sha256").read_bytes() == wheels[1].with_suffix(".whl.sha256").read_bytes()
+    wheels[0].write_bytes(b"changed")
+    rejected = subprocess.run(
+        [str(scripts / "stage-l5-wheel.sh"), str(wheels[0])], capture_output=True
+    )
+    assert rejected.returncode != 0
+
+
+def test_build_from_source_without_git_matches_checked_out_wheel(tmp_path):
+    source = tmp_path / "source"
+    module = source / "modules/L5-services"
+    module.mkdir(parents=True)
+    shutil.copytree(MODULE / "src", module / "src")
+    shutil.copytree(MODULE / "scripts", module / "scripts")
+    shutil.copy2(MODULE / "pyproject.toml", module / "pyproject.toml")
+    shutil.copytree(
+        ROOT / "docs/l5-services/contracts/v1", source / "docs/l5-services/contracts/v1"
+    )
+    assert not (source / ".git").exists()
+    checkout = subprocess.run(
+        [str(MODULE / "scripts/build-package.sh"), str(tmp_path / "checkout")],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    archived = subprocess.run(
+        [str(module / "scripts/build-package.sh"), str(tmp_path / "archived")],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    assert (
+        Path(checkout.stdout.splitlines()[-1]).read_bytes()
+        == Path(archived.stdout.splitlines()[-1]).read_bytes()
+    )
+
+
+@pytest.mark.parametrize("fault", ["", "corrupt", "unversioned"])
+def test_publication_requires_versioned_verified_bytes(tmp_path, fault):
+    wheel = tmp_path / "wheel.whl"
+    archive = tmp_path / "workers.zip"
+    for artifact in (wheel, archive):
+        artifact.write_bytes(artifact.name.encode())
+        artifact.with_name(artifact.name + ".sha256").write_text(
+            f"{hashlib.sha256(artifact.read_bytes()).hexdigest()}  {artifact.name}\n"
+        )
+    binary = tmp_path / "bin"
+    binary.mkdir()
+    aws = binary / "aws"
+    aws.write_text(
+        "#!/usr/bin/env python3\nimport os, pathlib, sys\n"
+        "args = sys.argv\nkey = args[args.index('--key') + 1]\n"
+        "object_path = pathlib.Path(os.environ['FAKE_S3']) / key\n"
+        "if 'put-object' in args:\n"
+        "    object_path.parent.mkdir(parents=True, exist_ok=True)\n"
+        "    object_path.write_bytes(pathlib.Path(args[args.index('--body') + 1]).read_bytes())\n"
+        "    print('None' if os.environ['FAULT'] == 'unversioned' else 'version-1')\n"
+        "elif 'get-object' in args:\n"
+        "    content = object_path.read_bytes()\n"
+        "    pathlib.Path(args[-1]).write_bytes(content + (b'bad' if os.environ['FAULT'] == 'corrupt' else b''))\n"
+        "else:\n    sys.exit(2)\n"
+    )
+    aws.chmod(0o755)
+    env = {
+        **os.environ,
+        "PATH": f"{binary}:{os.environ['PATH']}",
+        "FAKE_S3": str(tmp_path / "s3"),
+        "FAULT": fault,
+    }
+    result = subprocess.run(
+        [
+            str(MODULE / "scripts/publish-workers.sh"),
+            str(wheel),
+            str(archive),
+            "private-artifacts",
+            "a" * 40,
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert (result.returncode == 0) == (fault == "")
+    prefix = (
+        tmp_path
+        / "s3/l5/security"
+        / ("a" * 40)
+        / hashlib.sha256(wheel.read_bytes()).hexdigest()
+    )
+    assert (prefix / "manifest.json").exists() == (fault == "")
+    if not fault:
+        manifest = json.loads((prefix / "manifest.json").read_text())
+        assert (
+            manifest["archive_sha256"]
+            == hashlib.sha256(archive.read_bytes()).hexdigest()
+        )
+
+
+@pytest.mark.parametrize("tampered", [False, True])
+def test_publication_resumes_a_lost_attempt_and_rejects_stored_drift(
+    tmp_path, tampered
+):
+    wheel = tmp_path / "wheel.whl"
+    archive = tmp_path / "workers.zip"
+    for artifact in (wheel, archive):
+        artifact.write_bytes(artifact.name.encode())
+        artifact.with_name(artifact.name + ".sha256").write_text(
+            f"{hashlib.sha256(artifact.read_bytes()).hexdigest()}  {artifact.name}\n"
+        )
+    binary = tmp_path / "bin"
+    binary.mkdir()
+    aws = binary / "aws"
+    aws.write_text(
+        "#!/usr/bin/env python3\nimport os, pathlib, sys\n"
+        "args = sys.argv\nkey = args[args.index('--key') + 1]\n"
+        "object_path = pathlib.Path(os.environ['FAKE_S3']) / key\n"
+        "if 'put-object' in args:\n"
+        "    if object_path.exists():\n"
+        "        sys.stderr.write('An error occurred (PreconditionFailed) when "
+        "calling the PutObject operation: At least one of the pre-conditions you "
+        "specified did not hold\\n')\n"
+        "        sys.exit(1)\n"
+        "    object_path.parent.mkdir(parents=True, exist_ok=True)\n"
+        "    object_path.write_bytes("
+        "pathlib.Path(args[args.index('--body') + 1]).read_bytes())\n"
+        "    print('version-1')\n"
+        "elif 'head-object' in args:\n"
+        "    object_path.read_bytes()\n"
+        "    print('version-1')\n"
+        "elif 'get-object' in args:\n"
+        "    pathlib.Path(args[-1]).write_bytes(object_path.read_bytes())\n"
+        "else:\n    sys.exit(2)\n"
+    )
+    aws.chmod(0o755)
+    env = {
+        **os.environ,
+        "PATH": f"{binary}:{os.environ['PATH']}",
+        "FAKE_S3": str(tmp_path / "s3"),
+    }
+    command = [
+        str(MODULE / "scripts/publish-workers.sh"),
+        str(wheel),
+        str(archive),
+        "private-artifacts",
+        "a" * 40,
+    ]
+    first = subprocess.run(command, env=env, capture_output=True, text=True)
+    assert first.returncode == 0, first.stdout + first.stderr
+    prefix = (
+        tmp_path
+        / "s3/l5/security"
+        / ("a" * 40)
+        / hashlib.sha256(wheel.read_bytes()).hexdigest()
+    )
+    published = json.loads((prefix / "manifest.json").read_text())
+    coordinates = next(
+        line for line in first.stdout.splitlines() if line.startswith("release ")
+    )
+    if tampered:
+        (prefix / "workers.zip").write_bytes(b"replaced in storage")
+    resumed = subprocess.run(command, env=env, capture_output=True, text=True)
+    assert (resumed.returncode == 0) != tampered, resumed.stdout + resumed.stderr
+    if tampered:
+        assert "differs from local bytes" in resumed.stderr
+    else:
+        assert json.loads((prefix / "manifest.json").read_text()) == published
+        assert coordinates in resumed.stdout.splitlines()

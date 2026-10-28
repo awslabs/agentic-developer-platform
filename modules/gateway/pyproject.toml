@@ -139,6 +139,9 @@ concurrency = ["thread", "greenlet"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
+# Tests import the canonical harness package directly; they must not depend on
+# another test first calling the production loader and mutating sys.path.
+pythonpath = [".", "../harness/jobs"]
 markers = [
     "unit: runs against fixtures/mocks (default)",
     "live: hits a deployed environment, requires env vars",

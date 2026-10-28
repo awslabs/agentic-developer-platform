@@ -189,6 +189,35 @@ async def test_one_real_review_preserves_three_failures_attempts_claim_and_origi
     assert (await call(cycle, request, accept=True))["created"] is False
 
 
+@pytest.mark.parametrize("foreign_handoff", [False, True])
+async def test_failed_developer_handoff_is_preserved_during_retained_review(cycle, monkeypatch, foreign_handoff):
+    from src.orchestration.handoff import handoff_receipt_ref
+    from src.orchestration.models import OrchestrationExecution
+
+    request, protected = await failed_work(cycle, monkeypatch)
+    receipt = handoff_receipt_ref(cycle.identity, cycle.execution.id)
+    async with cycle.factory() as db:
+        execution = await db.get(OrchestrationExecution, cycle.execution.id)
+        execution.handoff_receipt_ref = "handoff/foreign" if foreign_handoff else receipt
+        await db.commit()
+    if foreign_handoff:
+        with pytest.raises(CycleBlockedError, match="retained_execution_not_settled"):
+            await call(cycle, request)
+        return
+    preview = await call(cycle, request)
+    assert preview["handoff_receipt_ref"] == receipt
+    request.expected_snapshot = preview["snapshot"]
+    await call(cycle, request, accept=True)
+    execution, claim, node, _ = await state(cycle)
+    assert execution.handoff_receipt_ref == receipt and node.attempts == 3
+    cycle.identity = replace(cycle.identity, claim_generation=claim.generation)
+    result = await tick(cycle)
+    assert result.effects_succeeded == 1, (result, (await state(cycle))[0].block_detail)
+    assert len(cycle.calls) == 1 and cycle.calls[0]["persona"] == "agent-codex-reviewer"
+    assert (await state(cycle))[0].handoff_receipt_ref == receipt
+    assert {run: cycle.store._read(f"TENANT#{ORG}", f"EXEC#{run}") for run in protected} == protected
+
+
 @pytest.mark.parametrize("change", ["head", "binding", "source", "effect", "budget", "actor", "expiry"])
 async def test_changed_preview_never_reacquires_or_dispatches(cycle, monkeypatch, change):
     request, _ = await failed_work(cycle, monkeypatch)

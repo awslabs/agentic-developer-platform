@@ -39,7 +39,7 @@ from tests.orchestration.test_settlement_evidence_fingerprint import reordered
 pytestmark = pytest.mark.parametrize("cycle", [{"plan_version": 2, "claim_generation": 2}], indirect=True)
 
 
-async def stranded(ctx):
+async def stranded(ctx, *, phase="merge_ready", status="runnable"):
     execution, claim, _, _ = await state(ctx)
     reviewer = claim.active_run_id
     raw = ctx.store._read(f"TENANT#{ORG}", f"EXEC#{reviewer}")
@@ -57,7 +57,9 @@ async def stranded(ctx):
         claim.claim_event_id, claim.released_at = reviewer, datetime.now(UTC)
         # The original developer's missing handoff must remain missing even
         # though a later owner recovery obtained an authentic accepted review.
-        (await db.get(OrchestrationExecution, execution.id)).handoff_receipt_ref = None
+        current = await db.get(OrchestrationExecution, execution.id)
+        current.handoff_receipt_ref = None
+        current.phase, current.status = phase, status
         await db.commit()
     ctx.merge_remote()
     return ReviewRecoveryRequest(
@@ -272,9 +274,10 @@ async def test_legacy_stall_proposal_rechecks_merge_wait_under_flow_lock(merge, 
     assert (await state(merge))[2].state == "running"
 
 
-async def test_preview_accept_and_replay_preserve_generation_review_attempts_spend_and_plan3(merge, monkeypatch):
+@pytest.mark.parametrize("phase,status", [("merge_ready", "runnable"), ("awaiting_review", "runnable"), ("awaiting_review", "awaiting_external")])
+async def test_preview_accept_and_replay_preserve_generation_review_attempts_spend_and_plan3(merge, monkeypatch, phase, status):
     ctx = merge
-    req, raw = await stranded(ctx)
+    req, raw = await stranded(ctx, phase=phase, status=status)
     await amend_to_v3(ctx, monkeypatch)
     req.expected_plan_version = 3
     # Conclusion is observation, not a new paid admission. Exhausted spend stays
@@ -315,6 +318,24 @@ async def test_preview_accept_and_replay_preserve_generation_review_attempts_spe
         assert (await load_execution(db, identity=ctx.identity)).kind is OutcomeKind.CONFLICT
     for mint in ctx.mint.call_args_list:
         assert all(value == "read" for value in mint.kwargs["permissions"].values())
+
+
+@pytest.mark.parametrize(
+    "phase,status",
+    [
+        ("awaiting_review", "blocked"),
+        ("preparing", "runnable"),
+        ("repairing", "awaiting_external"),
+        ("merge_ready", "blocked"),
+        ("deployment_pending", "runnable"),
+    ],
+)
+async def test_unfinished_or_blocked_phases_cannot_settle_existing_merge(merge, phase, status):
+    req, _ = await stranded(merge, phase=phase, status=status)
+    before = await history(merge)
+    with pytest.raises(CycleBlockedError, match="merge_settlement_phase_changed"):
+        await call(merge, req)
+    assert await history(merge) == before and not merge.mutations
 
 
 async def test_concurrent_accept_has_one_terminal_receipt(merge):
@@ -503,6 +524,8 @@ async def test_repository_semantics_still_invalidate_settlement_preview(merge, c
         "binding",
         "scope",
         "revision",
+        "phase",
+        "execution_status",
         "release_time",
         "release_event",
         "successor",
@@ -517,9 +540,10 @@ async def test_repository_semantics_still_invalidate_settlement_preview(merge, c
         "provider_unavailable",
     ],
 )
-async def test_accept_refuses_changed_or_unverified_evidence(merge, change, monkeypatch):
+@pytest.mark.parametrize("phase,status", [("merge_ready", "runnable"), ("awaiting_review", "awaiting_external")])
+async def test_accept_refuses_changed_or_unverified_evidence(merge, change, monkeypatch, phase, status):
     ctx = merge
-    req, raw = await stranded(ctx)
+    req, raw = await stranded(ctx, phase=phase, status=status)
     req.expected_snapshot = (await call(ctx, req))["snapshot"]
     actor = "human"
     if change in {"active", "failed", "revoked", "workload", "terminal_digest", "terminal_time"}:
@@ -565,6 +589,13 @@ async def test_accept_refuses_changed_or_unverified_evidence(merge, change, monk
             elif change == "revision":
                 execution = await db.get(OrchestrationExecution, ctx.execution.id)
                 execution.revision += 1
+            elif change in {"phase", "execution_status"}:
+                execution = await db.get(OrchestrationExecution, ctx.execution.id)
+                if change == "phase":
+                    execution.phase = "awaiting_review" if phase == "merge_ready" else "merge_ready"
+                    execution.status = "runnable"
+                else:
+                    execution.status = "blocked"
             elif change == "paused":
                 (await db.get(OrchestrationFlow, ctx.flow.id)).execution_paused = True
             elif change in {"release_time", "release_event"}:

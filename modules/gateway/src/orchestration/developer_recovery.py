@@ -124,8 +124,6 @@ async def recover_developer(session, node, *, now):
         return "policy_unavailable"
     if policy.expires_at <= now:
         return "policy_expired"
-    if Action.REPAIR not in policy.allowed_actions or Action.REPAIR in policy.human_gates:
-        return "repair_requires_approval"
     execution = await session.get(OrchestrationExecution, failure["failed_execution_id"])
     if (
         execution is None
@@ -378,6 +376,11 @@ async def recover_developer(session, node, *, now):
         )
         if result != "reconciled":
             return result
+    # Recording a verified terminal effect does not authorize another attempt.
+    # Keep the repair gate on retry admission, after settlement, so a gated
+    # failure cannot prevent the owner from amending its execution policy.
+    if Action.REPAIR not in policy.allowed_actions or Action.REPAIR in policy.human_gates:
+        return "repair_requires_approval"
     # The result observer's settled execution and released exact-generation claim
     # are durable exit evidence. An advisory activity row can never enter here.
     decision = transition(

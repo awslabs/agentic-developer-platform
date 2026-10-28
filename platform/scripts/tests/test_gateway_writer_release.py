@@ -205,6 +205,51 @@ def test_optional_chat_absence_is_supported():
     assert len(cluster.run()["pods"]) == 1
 
 
+def gitlab_reconciler():
+    manifest = next(
+        item
+        for item in yaml.safe_load_all((ROOT / "modules/source-control/gitlab/infra/home-reconciler.yaml").read_text())
+        if item["kind"] == "Deployment"
+    )
+    result = deployment("gitlab-home-reconciler", container="reconciler")
+    result["spec"] = copy.deepcopy(manifest["spec"])
+    result["spec"]["template"]["spec"]["containers"][0]["image"] = OLD
+    return result
+
+
+def test_gitlab_reconciliation_does_not_join_gateway_application_rollout():
+    reconciler = gitlab_reconciler()
+    before = copy.deepcopy(reconciler)
+    cluster = Cluster([deployment(PRIMARY, image=NEW), reconciler], enrolled=False)
+    report = cluster.run()
+    assert report["status"] == "verified"
+    assert [item["deployment"] for item in report["pods"]] == [PRIMARY]
+    assert reconciler == before
+    assert not cluster.patches
+    assert not any("gitlab-home-reconciler" in arg for call in cluster.calls if call[0] in {"exec", "patch"} for arg in call)
+
+
+@pytest.mark.parametrize("change", ["principal", "image", "wrapper", "extra_argument", "application"])
+def test_gitlab_reconciler_exclusion_requires_its_exact_process_and_principal(change):
+    reconciler = gitlab_reconciler()
+    spec = reconciler["spec"]["template"]["spec"]
+    container = spec["containers"][0]
+    if change == "principal":
+        spec["serviceAccountName"] = "gateway-service"
+    elif change == "image":
+        container["image"] = "untrusted.example/reconciler:latest"
+    elif change == "wrapper":
+        container["command"] = ["sh", "-c", "python -m src.gitlab.home_worker"]
+    elif change == "extra_argument":
+        container["args"] = ["--unknown"]
+    else:
+        container["command"] = ["python", "-m", "uvicorn", "src.app:create_app"]
+    cluster = Cluster([deployment(PRIMARY, image=NEW), reconciler], enrolled=False)
+    with pytest.raises(ValueError, match="Unregistered or uncertain application writer"):
+        cluster.run()
+    assert not cluster.patches
+
+
 def recovery_pod():
     manifest = yaml.safe_load((ROOT / "modules/gateway/k8s/atlassian-mcp-recovery.yaml").read_text())
     spec = copy.deepcopy(manifest["spec"]["jobTemplate"]["spec"]["template"]["spec"])

@@ -1,0 +1,145 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import SecurityBindings from '@/pages/products/services/SecurityBindings';
+import { getSecurityBinding, getSecurityBindingOperation, listSecurityBindings, reconcileSecurityBindingOperation, startSecurityBindingOperation } from '@/services/l5Services';
+
+vi.mock('@/services/l5Services', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/services/l5Services')>(),
+  getSecurityBinding: vi.fn(), getSecurityBindingOperation: vi.fn(), listSecurityBindings: vi.fn(),
+  reconcileSecurityBindingOperation: vi.fn(), startSecurityBindingOperation: vi.fn(),
+}));
+
+const connection = { tenant_id: 'tenant-one', project_id: 'project-one', source_connection_id: 'connection-one', record_type: 'connection', record_id: 'connection-one', record_revision: '7' };
+const configuration = { value: { scope: { tenant_id: 'tenant-one', product_id: 'product-one', project_id: 'project-one', relationship_revision: '5' }, revision: 4, settings: { connection_ref: connection, region: 'us-east-1' } }, etag: '"configuration-four"' } as never;
+const binding = { scope: { tenant_id: 'tenant-one', product_id: 'product-one', project_id: 'project-one', relationship_revision: '5' }, binding_id: 'binding-one', configuration_id: 'config-one', revision: 2, generation: 2, state: 'ready', ownership: 'adp_created', connection_ref: connection, gaps: [], readiness: [{ capability: 'threat_model', state: 'ready', reason_codes: [] }] };
+const operation = { operation_id: 'operation-one', action: 'cleanup', state: 'accepted', revision: 1, gaps: [], binding_id: 'binding-one' };
+
+const mount = (current = configuration) => render(<SecurityBindings productId="product-one" projectId="project-one" configuration={current} />);
+
+describe('Security binding lifecycle', () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    vi.mocked(listSecurityBindings).mockResolvedValue({ items: [binding] });
+    vi.mocked(getSecurityBinding).mockResolvedValue({ value: binding, etag: '"binding-two"' });
+    vi.mocked(getSecurityBindingOperation).mockResolvedValue(operation as never);
+    vi.mocked(startSecurityBindingOperation).mockResolvedValue({ value: operation, etag: '"operation-one"' } as never);
+  });
+
+  it('requires configuration choices before provider setup', async () => {
+    mount(null);
+    expect(screen.getByText(/Save a Security configuration before managing bindings/)).toBeInTheDocument();
+    expect(listSecurityBindings).not.toHaveBeenCalled();
+  });
+
+  it('links only a typed native reference with an explicit revision', async () => {
+    mount();
+    await screen.findByRole('option', { name: /binding-one/ });
+    expect(screen.getByRole('button', { name: 'Link existing resource' })).toBeDisabled();
+    await userEvent.type(screen.getByLabelText('Existing Security resource ID'), 'space-one');
+    await userEvent.type(screen.getByLabelText('Resource revision'), 'revision-one');
+    await userEvent.click(screen.getByRole('button', { name: 'Link existing resource' }));
+    await waitFor(() => expect(startSecurityBindingOperation).toHaveBeenCalledWith('product-one', 'project-one', {
+      action: 'link', configuration_revision: 4, native_resource_ref: { ...connection, record_type: 'security_space', record_id: 'space-one', record_revision: 'revision-one' },
+    }, undefined, expect.any(String)));
+  });
+
+  it('uses the binding read ETag for lifecycle operations and confirms owned cleanup separately', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(false);
+    mount();
+    await userEvent.selectOptions(await screen.findByLabelText('Existing bindings'), 'binding-one');
+    await screen.findByText(/Binding state: ready/);
+    await userEvent.click(screen.getByRole('button', { name: 'Delete owned resource (confirm)' }));
+    expect(startSecurityBindingOperation).not.toHaveBeenCalled();
+    vi.mocked(window.confirm).mockReturnValue(true);
+    await userEvent.click(screen.getByRole('button', { name: 'Delete owned resource (confirm)' }));
+    await waitFor(() => expect(startSecurityBindingOperation).toHaveBeenCalledWith('product-one', 'project-one', {
+      action: 'cleanup', configuration_revision: 4, binding_id: 'binding-one', owned_cleanup_confirmed: true,
+    }, '"binding-two"', expect.any(String)));
+    expect(await screen.findByText(/cleanup operation operation-one/)).toBeInTheDocument();
+    vi.mocked(window.confirm).mockRestore();
+  });
+
+  it('retries an unconfirmed create using the original receipt, never a new paid request', async () => {
+    vi.mocked(startSecurityBindingOperation).mockRejectedValueOnce(new Error('Connection lost'));
+    mount();
+    await userEvent.click(await screen.findByRole('button', { name: 'Create provider binding' }));
+    expect(await screen.findByRole('button', { name: 'Retry original receipt' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Create provider binding' })).toBeDisabled();
+    const original = vi.mocked(startSecurityBindingOperation).mock.calls[0];
+    await userEvent.click(screen.getByRole('button', { name: 'Retry original receipt' }));
+    await waitFor(() => expect(startSecurityBindingOperation).toHaveBeenCalledTimes(2));
+    expect(vi.mocked(startSecurityBindingOperation).mock.calls[1]).toEqual(original);
+  });
+
+  it.each(['selection', 'refresh'])('ignores a delayed %s read before deleting the currently selected binding', async (readKind) => {
+    const secondBinding = { ...binding, binding_id: 'binding-two', revision: 3 };
+    vi.mocked(listSecurityBindings).mockResolvedValue({ items: [binding, secondBinding] });
+    let finishPrevious!: (value: Awaited<ReturnType<typeof getSecurityBinding>>) => void;
+    const previous = new Promise<Awaited<ReturnType<typeof getSecurityBinding>>>(resolve => { finishPrevious = resolve; });
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    mount();
+    await screen.findByRole('option', { name: /binding-two/ });
+    if (readKind === 'refresh') {
+      await userEvent.selectOptions(screen.getByLabelText('Existing bindings'), 'binding-one');
+      await screen.findByText(/Binding state: ready.*revision 2/);
+    }
+    vi.mocked(getSecurityBinding).mockImplementation(async (_product, _project, bindingId) =>
+      bindingId === 'binding-one' ? previous : { value: secondBinding, etag: '"3"' });
+    if (readKind === 'refresh') await userEvent.click(screen.getByRole('button', { name: 'Refresh bindings and operation' }));
+    else await userEvent.selectOptions(screen.getByLabelText('Existing bindings'), 'binding-one');
+    expect(screen.queryByRole('button', { name: 'Delete owned resource (confirm)' })).not.toBeInTheDocument();
+    await userEvent.selectOptions(screen.getByLabelText('Existing bindings'), 'binding-two');
+    await screen.findByText(/Binding state: ready.*revision 3/);
+    await act(async () => { finishPrevious({ value: binding, etag: '"2"' }); });
+    expect(screen.getByLabelText('Existing bindings')).toHaveValue('binding-two');
+    await userEvent.click(screen.getByRole('button', { name: 'Delete owned resource (confirm)' }));
+    expect(startSecurityBindingOperation).toHaveBeenCalledExactlyOnceWith('product-one', 'project-one', {
+      action: 'cleanup', configuration_revision: 4, binding_id: 'binding-two', owned_cleanup_confirmed: true,
+    }, '"3"', expect.any(String));
+    confirm.mockRestore();
+  });
+
+  it('reconciles unknown operation rather than starting another provider create', async () => {
+    const unknown = { ...operation, state: 'outcome_unknown' };
+    vi.mocked(startSecurityBindingOperation).mockResolvedValue({ value: unknown, etag: '"operation-one"' } as never);
+    vi.mocked(getSecurityBindingOperation).mockResolvedValue(unknown as never);
+    vi.mocked(reconcileSecurityBindingOperation).mockResolvedValue({ value: { ...unknown, state: 'waiting' }, etag: '"operation-two"' } as never);
+    mount();
+    await userEvent.click(await screen.findByRole('button', { name: 'Create provider binding' }));
+    await screen.findByRole('button', { name: 'Reconcile original operation' });
+    await userEvent.type(screen.getByLabelText('Reason to reconcile'), 'Check the existing native space');
+    await userEvent.click(screen.getByRole('button', { name: 'Reconcile original operation' }));
+    await waitFor(() => expect(reconcileSecurityBindingOperation).toHaveBeenCalledWith('product-one', 'project-one', 'operation-one', 'Check the existing native space'));
+    expect(startSecurityBindingOperation).toHaveBeenCalledTimes(1);
+  });
+  it('does not offer an uncertain-retry button or replay a binding edit rejected as stale', async () => {
+    vi.mocked(startSecurityBindingOperation).mockRejectedValueOnce({ status: 412 });
+    mount();
+    await userEvent.selectOptions(await screen.findByLabelText('Existing bindings'), 'binding-one');
+    await screen.findByText(/Binding state: ready/);
+    await userEvent.click(screen.getByRole('button', { name: 'check' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Binding changed elsewhere (412)');
+    expect(screen.queryByRole('button', { name: 'Retry original receipt' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Create provider binding' })).toBeDisabled();
+    expect(startSecurityBindingOperation).toHaveBeenCalledTimes(1);
+    vi.mocked(getSecurityBinding).mockResolvedValue({ value: { ...binding, revision: 3 }, etag: '"binding-three"' });
+    await userEvent.click(screen.getByRole('button', { name: 'Refresh bindings and operation' }));
+    await screen.findByText(/Binding state: ready.*revision 3/);
+    expect(startSecurityBindingOperation).toHaveBeenCalledTimes(1);
+    await userEvent.click(screen.getByRole('button', { name: 'check' }));
+    await waitFor(() => expect(startSecurityBindingOperation).toHaveBeenCalledTimes(2));
+    expect(vi.mocked(startSecurityBindingOperation).mock.calls[0][3]).toBe('"binding-two"');
+    expect(vi.mocked(startSecurityBindingOperation).mock.calls[1][3]).toBe('"binding-three"');
+  });
+
+  it('hides foreign binding choices and signals the workspace to clear access', async () => {
+    const onAccessDenied = vi.fn();
+    vi.mocked(listSecurityBindings).mockResolvedValue({ items: [{ ...binding, scope: { ...binding.scope, tenant_id: 'tenant-other' } }] });
+    render(<SecurityBindings productId="product-one" projectId="project-one" configuration={configuration} onAccessDenied={onAccessDenied} />);
+    await waitFor(() => expect(onAccessDenied).toHaveBeenCalled());
+    expect(screen.queryByRole('option', { name: /binding-one/ })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Binding state:/)).not.toBeInTheDocument();
+  });
+
+});

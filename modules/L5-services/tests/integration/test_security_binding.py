@@ -1,11 +1,14 @@
 """Exercise binding operations through the HTTP handler and persisted state."""
 
+import json
 from datetime import UTC, datetime
 from datetime import timedelta
+from pathlib import Path
 
 import pytest
 from fastapi import FastAPI, HTTPException
 from httpx import ASGITransport, AsyncClient
+from jsonschema import Draft202012Validator
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
@@ -1000,7 +1003,7 @@ async def test_link_and_replay(tmp_path, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_gateway_binding_dispatch(gateway_configuration_scenario, app, monkeypatch):
+async def test_gateway_binding_dispatch(gateway_configuration_scenario, app, monkeypatch, request):
     from datetime import timedelta
 
     from l5_services.dispatcher import repair_owed_work
@@ -1108,7 +1111,7 @@ async def test_gateway_binding_dispatch(gateway_configuration_scenario, app, mon
                               connection_ref=reference, connection_key="a" * 64,
                               native_resource_ref=body["native_resource_ref"], native_key="b" * 64,
                               provider_identity={"account_id": verified["account_id"], "role_arn": verified["role_arn"],
-                                                 "region": verified["region"], "verified_at": datetime.now(UTC).isoformat()},
+                                                 "region": verified["region"], "verified_at": datetime.now(UTC).isoformat().replace("+00:00", "Z")},
                               readiness=[], gaps=["source_readiness_unverified"])
             session.add(binding)
             await session.commit()
@@ -1133,7 +1136,44 @@ async def test_gateway_binding_dispatch(gateway_configuration_scenario, app, mon
             scenario["switch"](actor)
             app.dependency_overrides[l5_integration.backend] = lambda: gateway
 
+            from src.internal import tools_l5
+
+            monkeypatch.setattr(tools_l5, "files", lambda package: Path(__file__).resolve().parents[4] / "docs/l5-services")
+            tools_l5.l5_tool_catalogue.cache_clear()
+            tools_l5.l5_operations.cache_clear()
+            request.addfinalizer(tools_l5.l5_tool_catalogue.cache_clear)
+            request.addfinalizer(tools_l5.l5_operations.cache_clear)
+            operations = {item["name"]: item["outputSchema"] for item in tools_l5.available_l5_catalogue()["tools"]}
+            scope = {"product_id": product["product_id"], "project_id": product["project_id"],
+                     "service_id": "security"}
+            read = await tools_l5.dispatch_l5("l5___get_binding", {**scope, "binding_id": binding.binding_id}, gateway)
+            assert read["structuredContent"]["etag"] == etag
+            assert json.loads(read["content"][0]["text"]) == read["structuredContent"]
+            Draft202012Validator(operations["l5.get_binding"]).validate(read["structuredContent"])
+            required = await tools_l5.dispatch_l5("l5___start_binding_operation", {
+                **scope, "input": control, "idempotency_key": "binding_missing_etag_00001",
+            }, gateway)
+            assert required["structuredContent"]["http_status"] == 428
+            assert required["structuredContent"]["error"]["code"] == "precondition_required"
+            tool_admitted = await tools_l5.dispatch_l5("l5___start_binding_operation", {
+                **scope, "input": control, "idempotency_key": "gateway_control_check_0001", "if_match": etag,
+            }, gateway)
+            assert json.loads(tool_admitted["content"][0]["text"]) == tool_admitted["structuredContent"]
+            Draft202012Validator(operations["l5.start_binding_operation"]).validate(tool_admitted["structuredContent"])
             admitted = await scenario["client"].post(path + "/binding-operations", json=control, headers=headers)
+            assert admitted.json() == tool_admitted["structuredContent"]["data"]
+            stale = await tools_l5.dispatch_l5("l5___start_binding_operation", {
+                **scope, "input": control, "idempotency_key": "gateway_stale_check_0001", "if_match": etag,
+            }, gateway)
+            direct_stale = await scenario["client"].post(path + "/binding-operations", json=control, headers={
+                "If-Match": etag, "Idempotency-Key": "gateway_direct_stale_00001",
+            })
+            assert direct_stale.status_code == 412
+            assert stale["structuredContent"]["http_status"] == 412
+            assert stale["structuredContent"]["error"]["code"] == direct_stale.json()["detail"]["code"]
+            async with scenario["sessions"]() as independent:
+                stored = await independent.get(Binding, (actor.org_id, binding.binding_id))
+                assert stored.revision == 2 and stored.generation == 2
             assert admitted.status_code == 202, admitted.text
             assert admitted.json()["state"] == "accepted"
             async with scenario["sessions"]() as reader:
@@ -1190,3 +1230,574 @@ async def test_gateway_binding_dispatch(gateway_configuration_scenario, app, mon
                     BindingOperation.binding_id == binding.binding_id))).all()) == 1
         finally:
             app.dependency_overrides.pop(l5_integration.backend, None)
+
+
+@pytest.mark.asyncio
+async def test_finops_scoped_intents_stop_before_unqualified_native_setup(uncertain_setup_scenario):
+    from l5_services.workers.bindings import execute_setup_work
+
+    scenario = uncertain_setup_scenario
+    async with scenario["sessions"]() as session:
+        session.add(Configuration(tenant_id="tenant-one", configuration_id="config-finops-one",
+                                  product_id="product-one", project_id="project-one",
+                                  service_id="finops", relationship_revision="1",
+                                  owner_id="owner-one", current_revision=1, handoff_state="linked"))
+        await session.commit()
+        store = BindingStore(session, "tenant-one", "product-one", "project-one", "finops")
+        selected = {**scenario["verified"], "configuration_id": "config-finops-one",
+                    "finops": {"billing_scope": {"account_ids": ["123456789012"],
+                                                 "view_ref": "view-example"},
+                               "data_role_ref": "role-example", "agent_mode": "adopt",
+                               "native_agent_ref": "agent-example"}}
+        adopted_ref = {**selected["connection_ref"], "record_type": "finops_agent",
+                       "record_id": "agent-example", "record_revision": "revision-one"}
+        request = {"action": "link", "configuration_revision": 1,
+                   "native_resource_ref": adopted_ref}
+        operation = await store.start(request, "finops_adopt_intent_0001", selected)
+        replay = await store.start(request, "finops_adopt_intent_0001", selected)
+        assert operation.operation_id == replay.operation_id
+        assert operation.state == "blocked" and operation.gaps == ["native_unqualified"]
+        intent = await session.get(SetupIntent, ("tenant-one", operation.operation_id))
+        assert intent.scope == selected["scope"]
+        assert intent.request == request
+        assert intent.authorization == selected["authorization"]
+        work_id = await session.scalar(select(SetupWork.work_id).where(
+            SetupWork.operation_id == operation.operation_id))
+        assert work_id is not None
+        create_selected = {**selected, "finops": {
+            **selected["finops"], "agent_mode": "create"}}
+        create_selected["finops"].pop("native_agent_ref")
+        created = await store.start({"action": "create", "configuration_revision": 1},
+                                    "finops_create_intent_0001", create_selected)
+        assert created.action == "create" and created.state == "blocked"
+        for invalid_request in (
+            {"action": "link", "configuration_revision": 1},
+            {"action": "link", "configuration_revision": 1,
+             "native_resource_ref": {**adopted_ref, "record_id": "foreign-agent"}},
+            {"action": "create", "configuration_revision": 1},
+        ):
+            with pytest.raises(HTTPException) as exc:
+                await store.start(invalid_request, "finops_invalid_intent_0001", selected)
+            assert exc.value.status_code in {404, 409, 422}
+        with pytest.raises(HTTPException) as exc:
+            await store.start(request, "finops_foreign_scope_0001", {
+                **selected, "scope": {**selected["scope"], "project_id": "other-project"}})
+        assert exc.value.status_code == 404
+    provider_calls = []
+
+    async def forbidden_authorize(intent):
+        provider_calls.append(intent)
+        raise AssertionError("unqualified native setup must not request provider authority")
+
+    assert await execute_setup_work(scenario["sessions"], {
+        "schema_version": "1.0", "work_id": work_id, "generation": 1,
+    }, forbidden_authorize) is False
+    async with scenario["sessions"]() as reader:
+        blocked = await reader.get(BindingOperation, ("tenant-one", operation.operation_id))
+        assert blocked.state == "blocked" and blocked.gaps == ["native_unqualified"]
+    assert provider_calls == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("service_id", ("security", "devops", "finops", "transform"))
+@pytest.mark.parametrize(("method", "suffix", "body", "backend_method", "arguments"), [
+    ("POST", "/binding-operations", {"action": "create", "configuration_revision": 1}, "start_binding",
+     ({"action": "create", "configuration_revision": 1}, "binding_scope_key_0001", "opaque-etag")),
+    ("GET", "/binding-operations/operation-one", None, "get_binding_operation", ("operation-one",)),
+    ("POST", "/binding-operations/operation-one/reconcile", {"reason": "recover"}, "reconcile_binding",
+     ("operation-one", "recover", "binding_scope_key_0001")),
+    ("GET", "/bindings", None, "list_bindings", ()),
+    ("GET", "/bindings/binding-one", None, "get_binding", ("binding-one",)),
+])
+async def test_binding_routes_preserve_supported_service_scope(service_id, method, suffix, body, backend_method, arguments):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    operation = AsyncMock(side_effect=HTTPException(403, detail={"code": "forbidden"}))
+    backend = SimpleNamespace(**{backend_method: operation})
+    app = FastAPI()
+    app.include_router(create_router(lambda: backend))
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.request(
+            method, f"/v1/products/product-one/projects/project-one/services/{service_id}{suffix}",
+            json=body, headers={"Idempotency-Key": "binding_scope_key_0001", "If-Match": "opaque-etag"},
+        )
+    assert response.status_code == 403
+    assert response.json() == {"detail": {"code": "forbidden"}}
+    operation.assert_awaited_once_with("product-one", "project-one", service_id, *arguments)
+
+
+@pytest.mark.asyncio
+async def test_finops_binding_route_exposes_intent_without_security_controls():
+    from types import SimpleNamespace
+
+    calls = []
+
+    class Backend:
+        async def start_binding(self, product_id, project_id, service_id, body, key, etag):
+            calls.append((product_id, project_id, service_id, body, key, etag))
+            return SimpleNamespace(operation_id="operation-example", action=body["action"],
+                                   state="blocked", revision=1, gaps=["native_unqualified"],
+                                   binding_id=None, readback_ref=None, cleanup_receipt=None)
+
+    app = FastAPI()
+    app.include_router(create_router(lambda: Backend()))
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        path = "/v1/products/product-one/projects/project-one/services/finops/binding-operations"
+        headers = {"Idempotency-Key": "finops_setup_intent_0001"}
+        adopted = await client.post(path, json={
+            "action": "link", "configuration_revision": 1,
+            "native_resource_ref": {"tenant_id": "tenant-one", "project_id": "project-one",
+                                    "source_connection_id": "connection-one",
+                                    "record_type": "finops_agent", "record_id": "agent-example",
+                                    "record_revision": "revision-one"}},
+                                    headers=headers)
+        assert adopted.status_code == 202 and adopted.json()["gaps"] == ["native_unqualified"]
+        assert (await client.post(path, json={"action": "cleanup", "binding_id": "foreign"},
+                                  headers=headers)).status_code == 422
+        assert len(calls) == 1
+        assert calls[0][0:3] == ("product-one", "project-one", "finops")
+
+@pytest.mark.asyncio
+async def test_finops_binding_api_masks_foreign_scopes_and_view_overrides(uncertain_setup_scenario):
+    import json
+
+    scenario = uncertain_setup_scenario
+    session_factory = scenario["sessions"]
+    actor = {"tenant_id": "tenant-one"}
+    selected = {**scenario["verified"], "configuration_id": "config-finops-denials",
+                "finops": {"billing_scope": {"account_ids": ["123456789012"],
+                                             "view_ref": "selected-view"},
+                           "data_role_ref": "selected-role", "agent_mode": "adopt",
+                           "native_agent_ref": "selected-agent"}}
+
+    class Backend:
+        def __init__(self, session):
+            self.session = session
+
+        def store(self, product_id, project_id, service_id):
+            if service_id != "finops":
+                raise HTTPException(404, detail={"code": "not_found"})
+            return BindingStore(self.session, actor["tenant_id"], product_id, project_id, service_id)
+
+        async def start_binding(self, product_id, project_id, service_id, body, key, etag):
+            return await self.store(product_id, project_id, service_id).start(body, key, selected)
+
+        async def get_binding_operation(self, product_id, project_id, service_id, operation_id):
+            return await self.store(product_id, project_id, service_id).operation(operation_id)
+
+    async with session_factory() as session:
+        session.add(Configuration(tenant_id="tenant-one", configuration_id="config-finops-denials",
+                                  product_id="product-one", project_id="project-one",
+                                  service_id="finops", relationship_revision="1",
+                                  owner_id="owner-one", current_revision=1, handoff_state="linked"))
+        await session.commit()
+        app = FastAPI()
+        app.include_router(create_router(lambda: Backend(session)))
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            base = "/v1/products/product-one/projects/project-one/services/finops/binding-operations"
+            body = {"action": "link", "configuration_revision": 1,
+                    "native_resource_ref": {**selected["connection_ref"],
+                                            "record_type": "finops_agent",
+                                            "record_id": "selected-agent",
+                                            "record_revision": "revision-one"}}
+            headers = {"Idempotency-Key": "finops_denial_operation_0001"}
+            own = await client.post(base, json=body, headers=headers)
+            assert own.status_code == 202, own.text
+            own_id = own.json()["operation_id"]
+            assert (await client.get(f"{base}/{own_id}")).status_code == 200
+            for wrong in (
+                {**body, "billing_scope": {"account_ids": ["987654321098"], "view_ref": "foreign-view"}},
+                {**body, "data_role_ref": "foreign-role"},
+                {**body, "native_resource_ref": {
+                    **body["native_resource_ref"], "record_id": "foreign-agent"}},
+            ):
+                response = await client.post(base, json=wrong, headers={
+                    "Idempotency-Key": "finops_denial_operation_0002"})
+                assert response.status_code in {404, 422}
+                assert "foreign" not in json.dumps(response.json())
+            other_project = base.replace("/projects/project-one/", "/projects/project-two/")
+            assert (await client.get(f"{other_project}/{own_id}")).status_code == 404
+            assert (await client.post(other_project, json=body, headers=headers)).status_code == 404
+            actor["tenant_id"] = "tenant-two"
+            assert (await client.get(f"{base}/{own_id}")).status_code == 404
+            assert (await client.post(base, json=body, headers=headers)).status_code == 404
+            assert scenario["native"].create_attempts == []
+
+@pytest.mark.asyncio
+async def test_installed_finops_binding_intents_remain_project_scoped(gateway_configuration_scenario, monkeypatch):
+    from datetime import timedelta
+
+    from l5_services.models.configuration import ConfigurationVersion
+    from src import l5_integration
+    from src.auth.aws_connection_authority import connection_binding
+    from src.shared.models.vault import CredentialServiceDelegation, UserCredential
+
+    scenario = gateway_configuration_scenario
+    client = scenario["client"]
+    actor, foreign_actor = scenario["actors"]
+    products = [await scenario["prepare"](actor, label, "internal", ["finops"])
+                for label in ("binding-finops-first", "binding-finops-second")]
+    async with scenario["sessions"]() as session:
+        credential = UserCredential(
+            org_id=actor.org_id, user_id=actor.user_id, agent_consent=True,
+            service="aws", credential_type="aws_role", label="finops-binding-test",
+            secret_arn="fictional-secret", aws_external_id="fictional-external",
+            aws_verified_at=datetime.now(UTC), aws_verification_attempt="verification-one",
+            aws_verified_version_id="version-one",
+            scopes={"account_id": "123456789012",
+                    "role_arn": "arn:aws:iam::123456789012:role/FictionalRole",
+                    "source": "imported_role", "status": "verified"},
+        )
+        session.add(credential)
+        await session.flush()
+        credential.aws_verified_binding = connection_binding(credential)
+        for product in products:
+            reference = {"tenant_id": actor.org_id, "project_id": product["project_id"],
+                         "source_connection_id": credential.id, "record_type": "connection",
+                         "record_id": credential.id, "record_revision": "version-one"}
+            session.add(CredentialServiceDelegation(
+                tenant_id=actor.org_id, credential_id=credential.id, service_id="l5-worker",
+                product_id=product["product_id"], project_id=product["project_id"],
+                created_by=actor.user_id, operations=["product:read", "credential:session"],
+                sources=[{**reference, "record_type": "credential"}], capabilities=[],
+                visibility="restricted", expires_at=datetime.now(UTC) + timedelta(hours=1),
+            ))
+            scenario["permissions"][(actor.org_id, product["project_id"])].add(
+                (credential.id, credential.id))
+        await session.commit()
+    selected_project = {"id": products[0]["project_id"]}
+
+    async def authorized_connections(db, current_actor):
+        reference = {"tenant_id": actor.org_id, "project_id": selected_project["id"],
+                     "source_connection_id": credential.id, "record_type": "connection",
+                     "record_id": credential.id, "record_revision": "version-one"}
+        return [({"connection_ref": {"kind": "credential", "id": credential.id},
+                  "record_ref": reference}, None)]
+
+    monkeypatch.setattr(l5_integration, "authorized_connections", authorized_connections)
+    receipts = []
+    for index, product in enumerate(products):
+        scenario["switch"](actor)
+        selected_project["id"] = product["project_id"]
+        path = product["path"].replace("/security/", "/finops/")
+        options = await client.get(path + "/options")
+        assert options.status_code == 200, options.text
+        connection = options.json()["connections"][0]
+        body = {"service_id": "finops", "capabilities": ["cost_inquiry"], "enabled": False,
+                "connection_ref": connection, "region": "us-east-1",
+                "overrides": [{"field": "connection_ref", "value": connection, "reason": "Selected"},
+                              {"field": "region", "value": "us-east-1", "reason": "Selected"}],
+                "finops": {"billing_scope": {"account_ids": ["123456789012"],
+                                             "view_ref": f"project-view-{index}"},
+                           "data_role_ref": f"project-role-{index}", "agent_mode": "adopt",
+                           "native_agent_ref": "shared-agent-example"}}
+        saved = await client.put(path, json=body, headers={
+            "Idempotency-Key": "finops_binding_config_0001", "If-None-Match": "*"})
+        assert saved.status_code == 201, saved.text
+        assert saved.json()["settings"]["finops"] == body["finops"]
+        started = await client.post(path.removesuffix("/configuration") + "/binding-operations",
+                                    json={"action": "link", "configuration_revision": 1,
+                                          "native_resource_ref": {**connection,
+                                                                  "record_type": "finops_agent",
+                                                                  "record_id": "shared-agent-example",
+                                                                  "record_revision": "revision-one"}},
+                                    headers={"Idempotency-Key": "finops_binding_intent_0001"})
+        assert started.status_code == 202, started.text
+        assert started.json()["state"] == "blocked"
+        assert started.json()["gaps"] == ["native_unqualified"]
+        receipts.append((product, started.json()["operation_id"]))
+        async with scenario["sessions"]() as reader:
+            intent = await reader.get(SetupIntent, (actor.org_id, started.json()["operation_id"]))
+            assert intent.project_id == product["project_id"]
+            assert intent.configuration_id == saved.json()["configuration_id"]
+            assert intent.authorization["delegation_id"]
+            version = await reader.get(ConfigurationVersion, (
+                actor.org_id, saved.json()["configuration_id"], 1))
+            assert version.settings["finops"]["billing_scope"]["view_ref"] == f"project-view-{index}"
+    assert receipts[0][1] != receipts[1][1]
+    first, second = receipts
+    first_path = first[0]["path"].replace("/security/configuration", "/finops/binding-operations")
+    second_path = second[0]["path"].replace("/security/configuration", "/finops/binding-operations")
+    selected_project["id"] = second[0]["project_id"]
+    assert (await client.get(f"{second_path}/{first[1]}")).status_code == 404
+    scenario["switch"](foreign_actor)
+    assert (await client.get(f"{first_path}/{first[1]}")).status_code == 404
+    assert (await client.get(f"{second_path}/{second[1]}")).status_code == 404
+    assert scenario["provider_attempts"] == []
+    scenario["switch"](actor)
+    selected_project["id"] = first[0]["project_id"]
+    assert (await client.get(first_path + "/" + first[1])).status_code == 200
+    replay_path = f"{first_path}/{first[1]}/reconcile"
+    replay_headers = {"Idempotency-Key": "finops_blocked_replay_0001"}
+    replay = await client.post(replay_path, json={"reason": "Review interrupted setup"}, headers=replay_headers)
+    assert replay.status_code == 202 and replay.json()["state"] == "blocked"
+    assert replay.json()["gaps"] == ["native_unqualified"] and replay.json()["revision"] == 2
+    repeated = await client.post(replay_path, json={"reason": "Review interrupted setup"}, headers=replay_headers)
+    assert repeated.status_code == 202 and repeated.json() == replay.json()
+    assert (await client.post(replay_path, json={"reason": "Different replay"},
+                              headers=replay_headers)).status_code == 409
+
+    configuration_path = first[0]["path"].replace("/security/configuration", "/finops/configuration")
+    current = await client.get(configuration_path)
+    assert current.status_code == 200
+    settings = current.json()["settings"]
+    updated_settings = {field: settings[field] for field in (
+        "service_id", "capabilities", "enabled", "connection_ref", "region", "overrides")}
+    updated_settings["finops"] = {**settings["finops"], "agent_mode": "create"}
+    updated_settings["finops"].pop("native_agent_ref")
+    changed = await client.put(configuration_path, json=updated_settings, headers={
+        "If-Match": current.headers["etag"], "Idempotency-Key": "finops_retirement_config_0001"})
+    assert changed.status_code == 200, changed.text
+    created = await client.post(first_path, json={"action": "create", "configuration_revision": 2},
+                                headers={"Idempotency-Key": "finops_retirement_intent_0001"})
+    assert created.status_code == 202 and created.json()["gaps"] == ["native_unqualified"]
+
+    async with scenario["sessions"]() as session:
+        source = await session.get(SetupIntent, (actor.org_id, created.json()["operation_id"]))
+        native_ref = {**settings["connection_ref"], "record_type": "finops_agent",
+                      "record_id": "synthetic-owned-agent", "record_revision": "revision-one"}
+        provider_identity = {"account_id": credential.scopes["account_id"],
+                             "role_arn": credential.scopes["role_arn"], "region": "us-east-1"}
+        receipt = {"operation_id": source.operation_id, "intent_hash": source.intent_hash,
+                   "native_resource_ref": native_ref, "provider_identity": provider_identity}
+        session.add(Binding(tenant_id=actor.org_id, binding_id="synthetic-owned-binding",
+                            configuration_id=source.configuration_id, product_id=first[0]["product_id"],
+                            project_id=first[0]["project_id"], service_id="finops", scope=source.scope,
+                            revision=1, generation=1, state="ready", ownership="adp_created",
+                            connection_ref=settings["connection_ref"], connection_key="synthetic-connection",
+                            native_resource_ref=native_ref, native_key="synthetic-agent",
+                            provider_identity=provider_identity, creation_receipt=receipt,
+                            readiness=[], gaps=[]))
+        await session.commit()
+
+    cleanup_body = {"action": "cleanup", "configuration_revision": 2,
+                    "binding_id": "synthetic-owned-binding", "owned_cleanup_confirmed": True}
+    cleanup_headers = {"Idempotency-Key": "finops_retirement_cleanup_0001", "If-Match": '"1"'}
+    assert (await client.post(first_path, json=cleanup_body,
+                              headers={**cleanup_headers, "If-Match": '"0"'})).status_code == 412
+    cleanup = await client.post(first_path, json=cleanup_body, headers=cleanup_headers)
+    assert cleanup.status_code == 202, cleanup.text
+    assert cleanup.json()["state"] == "blocked" and cleanup.json()["gaps"] == ["native_unqualified"]
+    assert cleanup.json()["binding_id"] == "synthetic-owned-binding"
+    assert (await client.post(first_path, json=cleanup_body, headers=cleanup_headers)).json() == cleanup.json()
+    assert (await client.get(first_path + "/" + cleanup.json()["operation_id"])).json() == cleanup.json()
+    cleanup_replay = await client.post(
+        f'{first_path}/{cleanup.json()["operation_id"]}/reconcile',
+        json={"reason": "Review pending owned cleanup"},
+        headers={"Idempotency-Key": "finops_cleanup_replay_0001"})
+    assert cleanup_replay.status_code == 202 and cleanup_replay.json()["state"] == "blocked"
+    assert cleanup_replay.json()["revision"] == 2
+
+    from l5_services.workers.bindings import execute_setup_work
+
+    async with scenario["sessions"]() as reader:
+        stored = await reader.get(Binding, (actor.org_id, "synthetic-owned-binding"))
+        assert stored.state == "cleanup_pending" and stored.creation_receipt == receipt
+        cleanup_intent = await reader.get(SetupIntent, (actor.org_id, cleanup.json()["operation_id"]))
+        assert cleanup_intent.owned_resource_receipt == receipt
+        work = await reader.scalar(select(SetupWork).where(
+            SetupWork.tenant_id == actor.org_id, SetupWork.operation_id == cleanup_intent.operation_id))
+        envelope = {"schema_version": "1.0", "work_id": work.work_id, "generation": work.generation}
+
+    async def forbidden_native_authorize(intent):
+        raise AssertionError("unqualified provider must not be called")
+
+    assert await execute_setup_work(scenario["sessions"], envelope, forbidden_native_authorize) is False
+    async with scenario["sessions"]() as reader:
+        work = await reader.get(SetupWork, (actor.org_id, envelope["work_id"]))
+        assert work.blocked_at is not None and work.last_error == "native_unqualified"
+        assert (await reader.get(Binding, (actor.org_id, "synthetic-owned-binding"))).state == "cleanup_pending"
+    selected_project["id"] = second[0]["project_id"]
+    assert (await client.post(second_path, json=cleanup_body, headers=cleanup_headers)).status_code == 404
+    async with scenario["sessions"]() as session:
+        linked_intent = await session.get(SetupIntent, (actor.org_id, second[1]))
+        linked_version = await session.get(ConfigurationVersion, (
+            actor.org_id, linked_intent.configuration_id, 1))
+        session.add(Binding(tenant_id=actor.org_id, binding_id="synthetic-linked-binding",
+                            configuration_id=linked_intent.configuration_id, product_id=second[0]["product_id"],
+                            project_id=second[0]["project_id"], service_id="finops", scope=linked_intent.scope,
+                            revision=1, generation=1, state="ready", ownership="customer_linked",
+                            connection_ref=linked_version.settings["connection_ref"],
+                            connection_key="synthetic-link-connection",
+                            native_resource_ref=linked_intent.request["native_resource_ref"],
+                            native_key="synthetic-linked-agent", provider_identity=provider_identity,
+                            readiness=[], gaps=[]))
+        await session.commit()
+    linked_cleanup = {**cleanup_body, "configuration_revision": 1,
+                      "binding_id": "synthetic-linked-binding"}
+    assert (await client.post(second_path, json=linked_cleanup,
+                              headers={**cleanup_headers, "Idempotency-Key": "finops_linked_cleanup_0001"})).status_code == 403
+    unlink = await client.post(second_path, json={"action": "unlink", "configuration_revision": 1,
+                                                  "binding_id": "synthetic-linked-binding"},
+                               headers={"Idempotency-Key": "finops_linked_unlink_0001", "If-Match": '"1"'})
+    assert unlink.status_code == 202 and unlink.json()["state"] == "blocked"
+    async with scenario["sessions"]() as reader:
+        retained = await reader.get(Binding, (actor.org_id, "synthetic-linked-binding"))
+        assert retained.ownership == "customer_linked" and retained.state == "unlinking"
+        assert retained.native_resource_ref == linked_intent.request["native_resource_ref"]
+    assert scenario["provider_attempts"] == []
+
+@pytest.mark.asyncio
+async def test_finops_setup_resource_receipts_survive_replay_without_duplicate_step(uncertain_setup_scenario):
+    from l5_services.models.setup import SetupResourceReceipt
+
+    scenario = uncertain_setup_scenario
+    verified = {**scenario["verified"], "configuration_id": "config-finops-receipts",
+                "finops": {"agent_mode": "create", "billing_scope": {
+                    "account_ids": ["123456789012"], "view_ref": "view-example"},
+                    "data_role_ref": "role-example"}}
+    request = {"action": "create", "configuration_revision": 1}
+    async with scenario["sessions"]() as session:
+        session.add(Configuration(tenant_id="tenant-one", configuration_id="config-finops-receipts",
+                                  product_id="product-one", project_id="project-one",
+                                  service_id="finops", relationship_revision="1",
+                                  owner_id="owner-one", current_revision=1, handoff_state="linked"))
+        await session.commit()
+        store = BindingStore(session, "tenant-one", "product-one", "project-one", "finops")
+        operation = await store.start(request, "finops_owned_setup_0001", verified)
+        assert operation.state == "blocked" and operation.gaps == ["native_unqualified"]
+
+    for resource_kind, record_type in (("billing_view", "billing_view"),
+                                       ("data_role", "data_role"),
+                                       ("agent", "finops_agent")):
+        async with scenario["sessions"]() as session:
+            store = BindingStore(session, "tenant-one", "product-one", "project-one", "finops")
+            assert (await store.start(request, "finops_owned_setup_0001", verified)).operation_id == operation.operation_id
+            planned = await store.record_setup_resource(
+                operation.operation_id, verified, resource_kind, "owned", "planned")
+            assert planned.state == "planned" and planned.revision == 1
+            assert (await store.record_setup_resource(
+                operation.operation_id, verified, resource_kind, "owned", "planned")).revision == 1
+            assert (await store.record_setup_resource(
+                operation.operation_id, verified, resource_kind, "owned", "unknown")).state == "unknown"
+        async with scenario["sessions"]() as session:
+            store = BindingStore(session, "tenant-one", "product-one", "project-one", "finops")
+            with pytest.raises(HTTPException) as failure:
+                await store.record_setup_resource(
+                    operation.operation_id, verified, resource_kind, "owned", "planned")
+            assert failure.value.detail == {"code": "setup_step_reconcile_required"}
+            reference = {**verified["connection_ref"], "record_type": record_type,
+                         "record_id": f"{resource_kind}-example", "record_revision": "revision-one"}
+            reconciled = await store.record_setup_resource(
+                operation.operation_id, verified, resource_kind, "owned", "observed",
+                native_resource_ref=reference, evidence_digest="a" * 64)
+            assert reconciled.state == "observed" and reconciled.revision == 3
+            assert reconciled.native_resource_ref == reference
+            assert (await store.record_setup_resource(
+                operation.operation_id, verified, resource_kind, "owned", "observed",
+                native_resource_ref=reference, evidence_digest="a" * 64)).revision == 3
+            foreign = {**reference, "project_id": "foreign-project"}
+            with pytest.raises(HTTPException) as failure:
+                await store.record_setup_resource(
+                    operation.operation_id, verified, resource_kind, "owned", "observed",
+                    native_resource_ref=foreign, evidence_digest="a" * 64)
+            assert failure.value.status_code == 404
+
+    async with scenario["sessions"]() as reader:
+        rows = (await reader.scalars(select(SetupResourceReceipt).where(
+            SetupResourceReceipt.operation_id == operation.operation_id))).all()
+        assert {row.resource_kind for row in rows} == {"billing_view", "data_role", "agent"}
+        assert all(row.ownership == "owned" and row.state == "observed" for row in rows)
+        assert (await reader.get(BindingOperation, ("tenant-one", operation.operation_id))).state == "blocked"
+    assert scenario["native"].create_attempts == []
+
+
+@pytest.mark.asyncio
+async def test_finops_retirement_keeps_adopted_and_referenced_resources(uncertain_setup_scenario):
+    from l5_services.models import ConfigurationVersion, SetupResourceReceipt
+
+    scenario = uncertain_setup_scenario
+    verified = {**scenario["verified"], "configuration_id": "finops-retirement-first",
+                "finops": {"agent_mode": "create", "billing_scope": {
+                    "account_ids": ["123456789012"], "view_ref": "view-shared"},
+                    "data_role_ref": "role-exclusive"}}
+    other = {**verified, "configuration_id": "finops-retirement-second",
+             "scope": {**verified["scope"], "product_id": "product-two"},
+             "finops": {"agent_mode": "adopt", "native_agent_ref": "agent-adopted",
+                        "billing_scope": verified["finops"]["billing_scope"],
+                        "data_role_ref": "role-other"}}
+    async with scenario["sessions"]() as session:
+        for config_id, product_id in (("finops-retirement-first", "product-one"),
+                                      ("finops-retirement-second", "product-two")):
+            session.add(Configuration(tenant_id="tenant-one", configuration_id=config_id,
+                                      product_id=product_id, project_id="project-one",
+                                      service_id="finops", relationship_revision="1", owner_id="owner-one",
+                                      current_revision=1, handoff_state="linked"))
+        session.add(ConfigurationVersion(tenant_id="tenant-one", configuration_id="finops-retirement-second",
+                                         revision=1, settings={"finops": other["finops"]},
+                                         inherited_fields=[], gaps=[], state="ready", hash="a" * 64))
+        await session.commit()
+        first = BindingStore(session, "tenant-one", "product-one", "project-one", "finops")
+        created = await first.start({"action": "create", "configuration_revision": 1},
+                                    "finops_retirement_create_0001", verified)
+        second = BindingStore(session, "tenant-one", "product-two", "project-one", "finops")
+        linked = await second.start({"action": "link", "configuration_revision": 1,
+                                     "native_resource_ref": {**verified["connection_ref"],
+                                                             "record_type": "finops_agent",
+                                                             "record_id": "agent-adopted",
+                                                             "record_revision": "rev-one"}},
+                                    "finops_retirement_link_00001", other)
+
+    references = {
+        kind: {**verified["connection_ref"], "record_type": record_type,
+               "record_id": resource_id, "record_revision": "rev-one"}
+        for kind, record_type, resource_id in (
+            ("agent", "finops_agent", "agent-exclusive"),
+            ("data_role", "data_role", "role-exclusive"),
+            ("billing_view", "billing_view", "view-shared"))
+    }
+    async with scenario["sessions"]() as session:
+        first = BindingStore(session, "tenant-one", "product-one", "project-one", "finops")
+        second = BindingStore(session, "tenant-one", "product-two", "project-one", "finops")
+        for kind, reference in references.items():
+            await first.record_setup_resource(created.operation_id, verified, kind, "owned", "planned")
+            await first.record_setup_resource(created.operation_id, verified, kind, "owned", "observed",
+                                              native_resource_ref=reference, evidence_digest="a" * 64)
+        await second.record_setup_resource(linked.operation_id, other, "billing_view", "adopted", "planned")
+        await second.record_setup_resource(linked.operation_id, other, "billing_view", "adopted", "observed",
+                                           native_resource_ref=references["billing_view"], evidence_digest="b" * 64)
+
+        async def deny(store, operation_id, selected, kind, ownership, expected):
+            with pytest.raises(HTTPException) as failure:
+                await store.record_setup_resource(operation_id, selected, kind, ownership, "absent",
+                                                  native_resource_ref=references[kind], evidence_digest="c" * 64)
+            assert failure.value.detail == {"code": expected}
+
+        await deny(second, linked.operation_id, other, "billing_view", "adopted",
+                   "setup_step_reconcile_required")
+        await deny(first, created.operation_id, verified, "billing_view", "owned", "resource_still_referenced")
+        await deny(first, created.operation_id, verified, "data_role", "owned", "agent_retirement_required")
+        await first.record_setup_resource(created.operation_id, verified, "agent", "owned", "unknown",
+                                          native_resource_ref=references["agent"])
+        assert (await session.get(SetupResourceReceipt, (
+            "tenant-one", created.operation_id, "agent"))).state == "unknown"
+        active = Binding(tenant_id="tenant-one", binding_id="finops-active-binding",
+                         configuration_id="finops-retirement-first", product_id="product-one",
+                         project_id="project-one", service_id="finops", scope=verified["scope"],
+                         revision=1, generation=1, state="ready", ownership="adp_created",
+                         connection_ref=verified["connection_ref"], connection_key="finops-connection-key",
+                         native_resource_ref=references["agent"], native_key="finops-native-key",
+                         provider_identity={"account_id": verified["account_id"]},
+                         creation_receipt={"operation_id": created.operation_id}, readiness=[], gaps=[])
+        session.add(active)
+        await session.commit()
+        await deny(first, created.operation_id, verified, "agent", "owned", "resource_still_referenced")
+        active.state = "cleanup_pending"
+        await session.commit()
+        for kind in ("agent", "data_role"):
+            if kind == "data_role":
+                shared = await session.get(ConfigurationVersion, (
+                    "tenant-one", "finops-retirement-second", 1))
+                shared.settings = {"finops": {**other["finops"], "data_role_ref": "role-exclusive"}}
+                await session.commit()
+                await deny(first, created.operation_id, verified, kind, "owned", "resource_still_referenced")
+                shared.settings = {"finops": other["finops"]}
+                await session.commit()
+            assert (await first.record_setup_resource(created.operation_id, verified, kind, "owned", "absent",
+                                                      native_resource_ref=references[kind],
+                                                      evidence_digest="c" * 64)).state == "absent"
+        await deny(first, created.operation_id, verified, "billing_view", "owned", "resource_still_referenced")
+        assert (await session.get(SetupResourceReceipt, (
+            "tenant-one", linked.operation_id, "billing_view"))).state == "observed"
+    assert scenario["native"].create_attempts == []

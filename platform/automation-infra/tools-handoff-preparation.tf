@@ -57,9 +57,8 @@ locals {
   tools_handoff_link           = "arn:aws:apigateway:${var.aws_region}::/vpclinks/${var.tools_handoff_vpc_link_id}"
   tools_handoff_reads          = concat([local.tools_handoff_api, "${local.tools_handoff_api}/*"], var.enable_tools_handoff_preparation ? [local.tools_handoff_link] : [])
   tools_handoff_patches        = concat(["${local.tools_handoff_api}/stages/${var.tools_handoff_stage}"], var.enable_tools_handoff_preparation ? [local.tools_handoff_api] : [])
-  tools_handoff_targets        = var.enable_tools_handoff_preparation ? ["${var.tools_gateway_arn}/target/*"] : var.tools_handoff_connector_target_arns
   tools_handoff_preparation_actions = var.enable_tools_handoff_preparation ? [
-    "apigateway:PUT", "apigateway:POST", "bedrock-agentcore:GetGateway", "bedrock-agentcore:ListGatewayTargets", "bedrock-agentcore:CreateGatewayTarget",
+    "apigateway:PUT", "apigateway:POST", "apigateway:UpdateRestApiPolicy", "bedrock-agentcore:GetGateway", "bedrock-agentcore:ListGatewayTargets", "bedrock-agentcore:CreateGatewayTarget",
     "elasticloadbalancing:DescribeLoadBalancers", "ec2:DescribeSecurityGroups", "ec2:DescribeVpcEndpoints",
     "ec2:AuthorizeSecurityGroupIngress", "ec2:AuthorizeSecurityGroupEgress", "ec2:ModifyVpcEndpoint",
     "iam:GetRolePolicy", "iam:PutRolePolicy", "s3:GetObject", "s3:ListBucket", "kms:Decrypt", "kms:Encrypt", "kms:GenerateDataKey",
@@ -73,6 +72,8 @@ resource "aws_iam_role_policy" "tools_handoff_preparation" {
   policy = jsonencode({ Version = "2012-10-17", Statement = concat([
     { Effect = "Allow", Action = ["bedrock-agentcore:GetGateway", "bedrock-agentcore:ListGatewayTargets", "bedrock-agentcore:CreateGatewayTarget"], Resource = var.tools_gateway_arn },
     { Effect = "Allow", Action = "apigateway:PUT", Resource = local.tools_handoff_api },
+    # Updating /policy requires this permission in addition to apigateway:PATCH.
+    { Effect = "Allow", Action = "apigateway:UpdateRestApiPolicy", Resource = local.tools_handoff_api },
     { Effect = "Allow", Action = "apigateway:POST", Resource = ["${local.tools_handoff_api}/deployments", "${local.tools_handoff_api}/stages"] },
     { Effect = "Allow", Action = ["elasticloadbalancing:DescribeLoadBalancers", "ec2:DescribeSecurityGroups", "ec2:DescribeVpcEndpoints"], Resource = "*" },
     { Effect = "Allow", Action = ["ec2:AuthorizeSecurityGroupIngress", "ec2:AuthorizeSecurityGroupEgress"], Resource = local.tools_handoff_groups },
@@ -82,6 +83,7 @@ resource "aws_iam_role_policy" "tools_handoff_preparation" {
     { Effect = "Allow", Action = "s3:ListBucket", Resource = local.tools_state_bucket,
     Condition = { StringLike = { "s3:prefix" = ["${local.tools_handoff_journal_prefix}*"] } } },
     { Effect = "Deny", Action = "apigateway:PUT", NotResource = local.tools_handoff_api },
+    { Effect = "Deny", Action = "apigateway:UpdateRestApiPolicy", NotResource = local.tools_handoff_api },
     { Effect = "Deny", Action = "apigateway:POST", NotResource = ["${local.tools_handoff_api}/deployments", "${local.tools_handoff_api}/stages"] },
     { Effect = "Deny", Action = ["ec2:AuthorizeSecurityGroupIngress", "ec2:AuthorizeSecurityGroupEgress"], NotResource = local.tools_handoff_groups },
     { Effect = "Deny", Action = "ec2:ModifyVpcEndpoint", NotResource = local.tools_handoff_endpoint },

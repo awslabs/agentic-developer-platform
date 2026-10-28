@@ -3,6 +3,7 @@
 import json
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 from uuid import uuid4
 
 import httpx
@@ -162,12 +163,13 @@ async def execution_scenario(tmp_path):
                 return await submit_and_dispatch(session, sessions, Capturer(), publish,
                                                  run_input, verified, idempotency_key, now=FIXED_TIME)
 
+    backend = Backend()
     app = FastAPI()
-    app.include_router(create_router(lambda: Backend()))
+    app.include_router(create_router(lambda: backend))
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://local.test") as client:
         yield {"client": client, "sessions": sessions, "engine": engine, "products": products,
                "current": current, "captures": captures, "delivered": delivered, "faults": faults,
-               "publish": publish}
+               "publish": publish, "backend": backend}
     await engine.dispose()
     database.unlink()
 
@@ -610,3 +612,215 @@ async def test_admission_scope_and_cancel(execution_scenario):
         assert len((await independent.scalars(select(RunReceipt))).all()) == 3
         assert len((await independent.scalars(select(Work))).all()) == 2
     assert len(scenario["captures"]) == 4 and len(scenario["delivered"]) == 2
+
+
+@pytest.mark.asyncio
+async def test_mcp_submit_and_get_share_one_independently_stored_run(execution_scenario, monkeypatch, request):
+    from src.internal import tools_l5
+
+    monkeypatch.setattr(tools_l5, "files", lambda package: Path(__file__).resolve().parents[4] / "docs/l5-services")
+    tools_l5.l5_tool_catalogue.cache_clear()
+    tools_l5.l5_operations.cache_clear()
+    request.addfinalizer(tools_l5.l5_tool_catalogue.cache_clear)
+    request.addfinalizer(tools_l5.l5_operations.cache_clear)
+    dispatch_l5 = tools_l5.dispatch_l5
+    available_l5_catalogue = tools_l5.available_l5_catalogue
+    scenario = execution_scenario
+    fixture = scenario["products"]["tenant-a"]
+    arguments = {"product_id": fixture["product_id"], "project_id": fixture["project_id"],
+                 "service_id": "security", "input": run_request(fixture),
+                 "idempotency_key": "mcp-replayed-submission-00001"}
+    assert {"l5.submit_run", "l5.get_run"} <= {
+        entry["name"] for entry in available_l5_catalogue()["tools"]
+    }
+    first = await dispatch_l5("l5___submit_run", arguments, scenario["backend"])
+    replay = await dispatch_l5("l5___submit_run", arguments, scenario["backend"])
+    assert replay == first
+    content = first["structuredContent"]
+    assert content["http_status"] == 202
+    assert content["data"]["state"] != "succeeded"
+    assert json.loads(first["content"][0]["text"]) == content
+    descriptor = next(item for item in available_l5_catalogue()["tools"] if item["name"] == "l5.submit_run")
+    Draft202012Validator(descriptor["outputSchema"]).validate(content)
+    assert content["etag"] == f'"{content["data"]["revision"]}"'
+    run_id = content["data"]["run_id"]
+    read = await dispatch_l5("l5___get_run", {
+        **{key: arguments[key] for key in ("product_id", "project_id", "service_id")},
+        "assessment_ref": run_id,
+    }, scenario["backend"])
+    assert read["structuredContent"]["data"]["run_id"] == run_id
+    assert read["structuredContent"]["data"]["input"] == arguments["input"]
+    descriptor = next(item for item in available_l5_catalogue()["tools"] if item["name"] == "l5.get_run")
+    Draft202012Validator(descriptor["outputSchema"]).validate(read["structuredContent"])
+    direct = await scenario["client"].get(run_path(fixture) + "/" + run_id)
+    assert direct.status_code == 200
+    assert direct.json() == read["structuredContent"]["data"]
+    foreign = scenario["products"]["tenant-b"]
+    denied = await dispatch_l5("l5___get_run", {
+        "product_id": foreign["product_id"], "project_id": foreign["project_id"],
+        "service_id": "security", "assessment_ref": run_id,
+    }, scenario["backend"])
+    assert denied["isError"] is True
+    assert denied["structuredContent"]["http_status"] == 404
+    assert denied["structuredContent"]["error"]["code"] == "not_found"
+    async with scenario["sessions"]() as independent:
+        runs = (await independent.scalars(select(Run))).all()
+        receipts = (await independent.scalars(select(RunReceipt))).all()
+        work = (await independent.scalars(select(Work))).all()
+        assert len(runs) == len(receipts) == len(work) == 1
+        assert runs[0].run_id == receipts[0].run_id == work[0].run_id == run_id
+        assert runs[0].tenant_id == fixture["tenant_id"]
+    assert len(scenario["delivered"]) == 1
+    assert len(scenario["captures"]) == 2
+
+
+@pytest.mark.asyncio
+async def test_mcp_pending_observation_is_not_provider_completion(execution_scenario, monkeypatch, request):
+    from src.internal import tools_l5
+
+    monkeypatch.setattr(tools_l5, "files", lambda package: Path(__file__).resolve().parents[4] / "docs/l5-services")
+    tools_l5.l5_tool_catalogue.cache_clear()
+    tools_l5.l5_operations.cache_clear()
+    request.addfinalizer(tools_l5.l5_tool_catalogue.cache_clear)
+    request.addfinalizer(tools_l5.l5_operations.cache_clear)
+    scenario = execution_scenario
+    fixture = scenario["products"]["tenant-a"]
+    target = {"product_id": fixture["product_id"], "project_id": fixture["project_id"],
+              "service_id": "security"}
+    submitted = await tools_l5.dispatch_l5("l5___submit_run", {
+        **target, "input": run_request(fixture), "idempotency_key": "pending-observation-00001",
+    }, scenario["backend"])
+    assert submitted["structuredContent"]["http_status"] == 202
+    run_id = submitted["structuredContent"]["data"]["run_id"]
+    reference = {**fixture["sources"][0], "record_type": "code_review_job", "record_id": "job-pending",
+                 "record_revision": "job-version-1"}
+    observation = {"observed_at": FIXED_TIME.isoformat().replace("+00:00", "Z"),
+                   "native_job_ref": reference, "outcome": "running", "progress_coverage": "unavailable"}
+    monitoring = {"state": "current", "progress_state": "unknown", "poll_attempts": 1,
+                  "consecutive_poll_errors": 0, "latest_observation": observation}
+    async with scenario["sessions"]() as independent:
+        run = await independent.get(Run, (fixture["tenant_id"], run_id))
+        run.state = "running"
+        run.provider_state = "running"
+        run.native_job_ref = reference
+        run.monitoring = monitoring
+        run.revision += 1
+        await independent.commit()
+    pending = await tools_l5.dispatch_l5("l5___get_run", {**target, "assessment_ref": run_id}, scenario["backend"])
+    data = pending["structuredContent"]["data"]
+    assert pending["structuredContent"]["http_status"] == 200
+    assert data["state"] == data["provider_state"] == "running"
+    assert data["monitoring"] == monitoring
+    assert data["native_job_ref"] == reference
+    assert "percent_complete" not in str(pending)
+    assert json.loads(pending["content"][0]["text"]) == pending["structuredContent"]
+    descriptor = next(entry for entry in tools_l5.available_l5_catalogue()["tools"]
+                      if entry["name"] == "l5.get_run")
+    Draft202012Validator(descriptor["outputSchema"]).validate(pending["structuredContent"])
+    direct = await scenario["client"].get(run_path(fixture) + "/" + run_id)
+    assert direct.status_code == 200 and direct.json() == data
+    async with scenario["sessions"]() as independent:
+        stored = await independent.get(Run, (fixture["tenant_id"], run_id))
+        assert stored.provider_state == "running" and stored.monitoring == monitoring
+    assert len(scenario["delivered"]) == 1
+
+
+@pytest.mark.asyncio
+async def test_mcp_lost_response_replays_one_stored_run(execution_scenario, monkeypatch, request):
+    from src import l5_integration
+    from src.internal import tools_l5
+
+    monkeypatch.setattr(tools_l5, "files", lambda package: Path(__file__).resolve().parents[4] / "docs/l5-services")
+    tools_l5.l5_tool_catalogue.cache_clear()
+    tools_l5.l5_operations.cache_clear()
+    request.addfinalizer(tools_l5.l5_tool_catalogue.cache_clear)
+    request.addfinalizer(tools_l5.l5_operations.cache_clear)
+    scenario = execution_scenario
+    fixture = scenario["products"]["tenant-a"]
+    target = {"product_id": fixture["product_id"], "project_id": fixture["project_id"],
+              "service_id": "security"}
+    arguments = {**target, "input": run_request(fixture), "idempotency_key": "lost_response_run_key_0001"}
+    current_actor = SimpleNamespace(account_type="service", org_id=fixture["tenant_id"],
+                                    agent_registry_id="registered-principal")
+    grants = []
+
+    class ProductGrants:
+        async def scalars(self, statement):
+            values = set(statement.compile().params.values())
+            assert {fixture["tenant_id"], fixture["product_id"], fixture["project_id"],
+                    "registered-principal"} <= values
+            grants.append(values)
+            return SimpleNamespace(all=lambda: ["authorized-grant"])
+
+    def selected_backend(service_id, *, request, db, actor, x_l5_delegation_id):
+        assert request.app is gateway
+        assert isinstance(db, ProductGrants)
+        assert (service_id, actor, x_l5_delegation_id) == ("security", current_actor, "authorized-grant")
+        return scenario["backend"]
+
+    monkeypatch.setattr(l5_integration, "backend", selected_backend)
+    gateway = FastAPI()
+    gateway.include_router(l5_integration.router)
+    gateway.dependency_overrides[l5_integration.get_current_user] = lambda: current_actor
+    gateway.dependency_overrides[l5_integration.get_db] = ProductGrants
+    original = httpx.ASGITransport.handle_async_request
+    dropped = {"once": False}
+
+    async def lose_first_response(transport, request):
+        response = await original(transport, request)
+        if (request.url.host == "l5.internal" and request.method == "POST"
+                and request.url.path.endswith("/runs") and not dropped["once"]):
+            dropped["once"] = True
+            await response.aread()
+            raise httpx.ReadError("simulated response loss")
+        return response
+
+    monkeypatch.setattr(httpx.ASGITransport, "handle_async_request", lose_first_response)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=gateway), base_url="http://gateway.test") as client:
+        async def tool(name, params):
+            return await client.post("/v1/l5/mcp/tools/call", json={"tool": name, "arguments": params})
+
+        with pytest.raises(httpx.ReadError, match="simulated response loss"):
+            await tool("l5___submit_run", arguments)
+        assert dropped["once"] and len(grants) == 1
+        async with scenario["sessions"]() as independent:
+            persisted = (await independent.scalars(select(Run))).one()
+            run_id = persisted.run_id
+            assert (await independent.scalars(select(RunReceipt))).one().run_id == run_id
+            assert (await independent.scalars(select(Work))).one().run_id == run_id
+        assert len(scenario["delivered"]) == 1 and len(scenario["captures"]) == 2
+        replay = await tool("l5___submit_run", arguments)
+        assert replay.status_code == 200
+        payload = replay.json()["structuredContent"]
+        assert payload["http_status"] == 202 and payload["data"]["run_id"] == run_id
+        assert json.loads(replay.json()["content"][0]["text"]) == payload
+        reference = {**fixture["sources"][0], "record_type": "code_review_job", "record_id": "job-pending",
+                     "record_revision": "job-version-1"}
+        monitoring = {"state": "current", "progress_state": "unknown", "poll_attempts": 1,
+                      "consecutive_poll_errors": 0,
+                      "latest_observation": {"observed_at": FIXED_TIME.isoformat().replace("+00:00", "Z"),
+                                             "native_job_ref": reference, "outcome": "running",
+                                             "progress_coverage": "unavailable"}}
+        async with scenario["sessions"]() as independent:
+            stored = await independent.get(Run, (fixture["tenant_id"], run_id))
+            stored.state = stored.provider_state = "running"
+            stored.native_job_ref = reference
+            stored.monitoring = monitoring
+            stored.revision += 1
+            await independent.commit()
+        read = await tool("l5___get_run", {**target, "assessment_ref": run_id})
+        assert read.status_code == 200
+        content = read.json()["structuredContent"]
+        assert content["data"]["monitoring"] == monitoring
+        assert content["data"]["state"] == "running" and "percent_complete" not in str(read.json())
+        direct = await scenario["client"].get(run_path(fixture) + "/" + run_id)
+        assert direct.status_code == 200 and direct.json() == content["data"]
+        async with scenario["sessions"]() as independent:
+            runs = (await independent.scalars(select(Run))).all()
+            receipts = (await independent.scalars(select(RunReceipt))).all()
+            work = (await independent.scalars(select(Work))).all()
+            assert len(runs) == len(receipts) == len(work) == 1
+            assert runs[0].run_id == receipts[0].run_id == work[0].run_id == run_id
+            assert runs[0].monitoring == monitoring
+        assert len(scenario["delivered"]) == 1 and len(scenario["captures"]) == 2
+        assert len(grants) == 3

@@ -192,6 +192,29 @@ async def require_accessible_product(session: AsyncSession, *, product_id: str, 
         if member is not None
         else None
     )
+    if product is None and member is not None and ActorKind(decision.actor_kind) is ActorKind.HUMAN:
+        from fastapi import HTTPException
+
+        from src.shared.identity.product_authority import stored_product_actor
+        from src.shared.identity.product_scope import product_visibility_scope
+
+        # Match Product APIs and run attribution: teamless Products may be read
+        # by a current platform administrator. A recorded decision/display role
+        # is not authority; reconstruct the verified login and recheck it live.
+        try:
+            actor = await stored_product_actor(session, user_id=member.id, tenant_id=decision.org_id)
+        except HTTPException as error:
+            if error.status_code != 404:
+                raise
+        else:
+            if actor.is_admin:
+                product = await session.scalar(
+                    select(Product).where(
+                        product_visibility_scope(member, decision.org_id, is_platform_admin=True),
+                        Product.id == product_id,
+                        Product.archived_at.is_(None),
+                    )
+                )
     if product is None:
         raise ProposalRejectedError("Product is unknown or inaccessible")
 

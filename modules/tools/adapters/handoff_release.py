@@ -14,6 +14,7 @@ from urllib.parse import urlsplit
 import boto3
 from botocore.exceptions import BotoCoreError, ClientError
 
+import catalogue_binding
 import guard_release
 
 CONNECTORS = {"atlassian", "jira", "github", "slack"}
@@ -96,6 +97,7 @@ def execute(config, backend, transition, *, rollback=False, clock=time.time, sle
         if phase == "restored" or phase == "active" and not rollback:
             expected = restored(plan) if phase == "restored" else plan["after"]
             require(backend.observe(plan["stage"], expected) == expected)
+            backend.verify_configuration(expected["release"], active=phase == "active")
             return state
     backend.verify_prepared(plan)
     if state is None or state.get("transition", {}).get("plan") != plan:
@@ -146,7 +148,7 @@ class Backend:
         self.selectors, self.env, self.run = config["selectors"], environment, run
         self.plan = config["plan"]
         require(
-            set(self.selectors)
+            set(self.selectors) - {"runtime_before"}
             == {
                 "account_id",
                 "region",
@@ -282,8 +284,14 @@ class Backend:
         return {**expected, "routes": routes, "deployment_id": deployment}
 
     def verify_prepared(self, plan):
+        # A plan prepared before catalogue snapshots existed cannot be safely
+        # restored by this writer. Refuse before fencing or mutating anything.
+        saved = self.selectors.get("runtime_before")
+        require(type(saved) is dict and set(saved) == {"maps", "workloads"})
+        require(set(saved["maps"]) == {value["namespace"] for value in self.selectors["workloads"].values()})
+        require(set(saved["workloads"]) == set(self.selectors["workloads"]))
         previous = plan["before"]["release"]
-        if previous is not None:
+        if previous is not None and plan["before"]["status"] == "active":
             require(
                 all(previous[field] == plan["after"]["release"][field] for field in ("source_revision", "image_digest"))
             )
@@ -329,6 +337,8 @@ class Backend:
         flag = "true" if configure_adapter else "false"
         desired = {"ADP_TOOL_ADAPTER_RELEASE": serialized, "ADP_TOOL_ADAPTER_LEGACY_ENABLED": flag}
         current = self.adapter_contract(release) if configure_adapter else None
+        configuration = connector_configuration(json.loads(current["data"]["config.json"])) if current else None
+        catalogue_binding.install(self, release, configuration)
         for selected in self.selectors["workloads"].values():
             self.kubectl(
                 "-n",
@@ -360,13 +370,12 @@ class Backend:
             require(
                 len(containers) == 1
                 and {
-                    value["name"]: value["value"]
-                    for value in containers[0].get("env", [])
-                    if value["name"] in desired
+                    value["name"]: value["value"] for value in containers[0].get("env", []) if value["name"] in desired
                 }
                 == desired
             )
         if not configure_adapter:
+            catalogue_binding.verify(self, release)
             return
         namespace = self.selectors["adapter_namespace"]
         settings = json.loads(current["data"]["config.json"])
@@ -402,6 +411,12 @@ class Backend:
         )
         self.kubectl("-n", namespace, "rollout", "restart", "deployment/tool-adapters", mutation=True)
         self.kubectl("-n", namespace, "rollout", "status", "deployment/tool-adapters", "--timeout=300s")
+        catalogue_binding.verify(self, release, configuration)
+
+    def verify_configuration(self, release, *, active):
+        current = self.adapter_contract(release) if active else None
+        configuration = connector_configuration(json.loads(current["data"]["config.json"])) if current else None
+        catalogue_binding.verify(self, release, configuration)
 
     def switch(self, plan, deployment):
         self.guard()

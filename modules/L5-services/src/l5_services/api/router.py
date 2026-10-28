@@ -8,7 +8,7 @@ from l5_services.api.runs import create_runs_router
 
 
 def _check_service(service_id: str):
-    if service_id not in {"security", "devops"}:
+    if service_id not in {"security", "devops", "finops", "well_architected", "transform"}:
         raise HTTPException(404, detail={"code": "not_found"})
 
 

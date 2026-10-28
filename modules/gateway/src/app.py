@@ -51,6 +51,7 @@ UNIT_MODULES = [
     "src.internal.controller_execution_routes",
     "src.internal.assume_role_routes",  # Issue #481: aws_role STS assume delivery path
     "src.internal.l5_product_routes",
+    "src.internal.connector_context_routes",
     "src.l5_integration",
     "src.internal.l5_snapshot_routes",
     "src.products.source_snapshot_routes",
@@ -58,6 +59,8 @@ UNIT_MODULES = [
     "src.internal.task_credentials",  # Existing customer trust principal, restricted task session
     "src.internal.provenance_routes",  # Issue #785: action provenance write endpoint
     "src.internal.status_callback_routes",  # Issue #2049: ingestion worker status callback
+    "src.internal.ingestion_control_routes",
+    "src.internal.ingestion_refresh_routes",
     "src.internal.admin_routes",  # Issue #3462: admin read endpoints for adversarial E2E
     "src.internal.persona_model_probe_routes",  # PMM-03: bounded harness probe worker API
     "src.internal.persona_model_selection",
@@ -146,6 +149,7 @@ UNIT_MODULES = [
     "src.admin.onboarding.handler",  # Issue #538: Self-serve onboarding flow
     "src.pool.routes",
     "src.products.routes",
+    "src.gitlab.home_routes",
     "src.products.evaluation_cleanup_routes",
     "src.products.runtime_proof_routes",
     "src.catalog.routes",
@@ -155,6 +159,7 @@ UNIT_MODULES = [
     "src.products.work_scope_routes",
     "src.insights_results.routes",
     "src.products.source_routes",
+    "src.products.connector_grants",
     "src.product_onboarding.routes",
     "src.product_onboarding.handoffs",
     "src.product_onboarding.callbacks",

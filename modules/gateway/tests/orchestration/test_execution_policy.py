@@ -111,6 +111,46 @@ def test_repair_paths_are_explicit_v3_scope_without_changing_older_policy_docume
         _policy(schema_version=3, allowed_actions=actions, repair_paths=["src/deploy.py"], repair_required_checks=["unit tests", "unit tests"])
 
 
+def test_repository_repair_scope_requires_explicit_v3_authority_and_changes_policy_hash():
+    actions = [Action.OPERATE, Action.REPAIR, Action.MERGE]
+    old = _policy(schema_version=3, allowed_actions=actions, human_gates=[])
+    assert "repair_scope" not in old.model_dump(mode="json")
+    repository = _policy(schema_version=3, allowed_actions=actions, human_gates=[], repair_scope="repository", repair_required_checks=["unit tests"])
+    assert repository.model_dump(mode="json")["repair_scope"] == "repository"
+    assert repository.repair_paths == []
+    assert policy_hash(repository) != policy_hash(old)
+    assert summarize_policy(repository).repair_scope == "repository"
+    assert summarize_policy(repository).repair_path_count == 0
+    assert summarize_policy(old).repair_scope is None
+    assert ExecutionPolicy.model_validate(old.model_dump(mode="json")).model_dump(mode="json") == old.model_dump(mode="json")
+    for overrides in (
+        {"schema_version": 1},
+        {"schema_version": 2},
+        {"allowed_actions": [Action.OPERATE]},
+        {"allowed_actions": [Action.REPAIR]},
+        {"repair_paths": ["src/deploy.py"]},
+        {"repair_scope": "unrestricted"},
+    ):
+        with pytest.raises(ValidationError):
+            _policy(**{"schema_version": 3, "allowed_actions": actions, "human_gates": [], "repair_scope": "repository", **overrides})
+
+
+def test_repository_repair_history_only_preserves_explicit_scope_expansion():
+    from src.orchestration.operations_repair_history import compatible_repair_scope
+
+    values = {"schema_version": 3, "allowed_actions": [Action.OPERATE, Action.REPAIR, Action.MERGE], "human_gates": []}
+    paths = _stamped(**values, repair_paths=["src/deploy.py"])
+    repository = _stamped(**values, repair_scope="repository")
+    assert compatible_repair_scope(paths, repository)
+    assert compatible_repair_scope(repository, repository)
+    assert not compatible_repair_scope(repository, paths)
+    assert not compatible_repair_scope(repository, repository.model_copy(update={"principal_id": "other-owner"}))
+    assert not compatible_repair_scope(repository, repository.model_copy(update={"repository_ids": [REPO_B]}))
+    assert not compatible_repair_scope(repository, repository.model_copy(update={"environment_connection_ids": ["other-target"]}))
+    assert summarize_policy(paths).repair_scope == "paths"
+    assert summarize_policy(paths).repair_path_count == 1
+
+
 def _context(policy: ExecutionPolicy | None = None, **overrides: object) -> AuthorizationContext:
     """A context that permits, so each test can break exactly one thing.
 

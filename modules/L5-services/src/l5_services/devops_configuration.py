@@ -1,6 +1,7 @@
 """Offline, capability-specific DevOps configuration checks."""
 
 from l5_services.devops.source_readiness import qualify_source_readiness
+from l5_services.devops.prevention import PreventionPolicy
 
 
 REQUIRED_INPUTS = {
@@ -96,7 +97,7 @@ def integration_readiness(settings: dict, observations: list[dict] | None = None
 DEVOPS_FIELDS = frozenset({
     "hosting_connection_ref", "region", "space_mode", "existing_space_id", "accounts", "integrations",
     "access_policy_ref", "authentication_mode", "permitted_native_actions", "knowledge_policy",
-    "trigger_policies", "prevention_enabled", "retention_days", "browser_launch_policy",
+    "trigger_policies", "incident_sources", "paused", "prevention_enabled", "prevention_policy", "retention_days", "browser_launch_policy",
 })
 REFERENCE_FIELDS = frozenset({
     "tenant_id", "project_id", "source_connection_id", "record_type", "record_id", "record_revision",
@@ -124,6 +125,7 @@ def validate_devops_selection(devops, tenant_id, project_id, selected_sources, c
     """Reject foreign or inferred runtime selections before storing a draft."""
     if set(devops) - DEVOPS_FIELDS:
         raise ValueError("unsupported DevOps choice")
+    PreventionPolicy.from_configuration({"devops": devops})
     if devops.get("space_mode") not in {None, "create", "adopt"} or (
         bool(devops.get("existing_space_id")) != (devops.get("space_mode") == "adopt")
     ):

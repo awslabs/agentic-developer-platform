@@ -2260,3 +2260,55 @@ def test_jira_write_report_repair_requires_reconciler_and_original_receipt(decis
     assert client.post(path, json={**body, "tool": "jira___delete_issue"}).status_code == 422
     monkeypatch.setattr(routes, "verified_caller_identity", lambda request, settings: None)
     assert client.post(path, json=body).status_code == 403
+
+
+def test_signed_l5_facade_uses_verified_human_and_http_adapter(decision_api, monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[4] / "modules/L5-services/src"))
+    with monkeypatch.context() as isolated:
+        isolated.setattr(boto3, "client", lambda *args, **kwargs: object())
+        from src import l5_integration
+
+    client, _, _, _, _, db = decision_api
+    actor = SimpleNamespace(account_type="human", auth_source="jwt", org_id="tenant-one")
+    member = SimpleNamespace(id=HUMAN, user_kind="human", is_shadow=False, team_id="team-one")
+    monkeypatch.setattr(routes, "validate_cognito_jwt", AsyncMock(return_value=actor))
+    monkeypatch.setattr(routes, "membership", AsyncMock(return_value=(member, None, None)))
+    listing = AsyncMock(return_value={"tools": [{"name": "l5___get_configuration"}]})
+    called = AsyncMock(
+        return_value={
+            "structuredContent": {"http_status": 200, "data": {"id": "opaque"}},
+            "content": [{"type": "text", "text": '{"http_status":200,"data":{"id":"opaque"}}'}],
+        }
+    )
+    monkeypatch.setattr(l5_integration, "list_l5_mcp_tools", listing)
+    monkeypatch.setattr(l5_integration, "call_l5_mcp_tool", called)
+    headers = {"x-adp-user-authorization": "Bearer verified-login"}
+    response = client.post("/internal/v1/tools/l5-list", headers=headers)
+    assert response.status_code == 200
+    assert response.json() == {"tools": [{"name": "l5___get_configuration"}], "root_human_id": HUMAN}
+    arguments = {"product_id": "product-one", "project_id": "project-one", "service_id": "security"}
+    response = client.post(
+        "/internal/v1/tools/l5-call",
+        headers=headers,
+        json={
+            "tool": "l5___get_configuration",
+            "arguments": arguments,
+        },
+    )
+    assert response.status_code == 200
+    assert response.json() == called.return_value
+    assert called.await_args.args[0].arguments == arguments
+    assert len(called.await_args.args) == 1
+    assert called.await_args.kwargs["request"].url.path == "/internal/v1/tools/l5-call"
+    assert called.await_args.kwargs["actor"] is actor
+    assert called.await_args.kwargs["db"] is db
+    assert listing.await_args.args == (actor,)
+    refused = client.post(
+        "/internal/v1/tools/l5-call",
+        json={
+            "tool": "l5___get_configuration",
+            "arguments": arguments,
+        },
+    )
+    assert refused.status_code == 403
+    assert called.await_count == 1

@@ -1,0 +1,642 @@
+{
+  "version": 2,
+  "issue": 8878,
+  "updated_at": "2026-10-28T00:11:05.688Z",
+  "node_address": "l5-devops-8865/epic-8865/w03-operations-clients/da13-build",
+  "flow_id": "06fb767a-31dc-4546-abf0-e5b632930fe7",
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Make prevention defaults and provider state explicit",
+      "status": "blocked",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-t2",
+        "SCN-01-c1",
+        "SCN-01-t1"
+      ],
+      "completed": 5,
+      "total": 6
+    },
+    {
+      "id": "P2",
+      "title": "Track bounded schedules and distinct executions",
+      "status": "blocked",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-c-wire",
+        "AC-02-t1",
+        "AC-02-t2",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "AC-02-c2",
+        "AC-02-t3"
+      ],
+      "completed": 7,
+      "total": 8
+    },
+    {
+      "id": "P3",
+      "title": "Reject unsafe automation and retain recovery evidence",
+      "status": "blocked",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t2",
+        "SCN-03-c1",
+        "SCN-03-t1"
+      ],
+      "completed": 4,
+      "total": 5
+    },
+    {
+      "id": "R1",
+      "title": "Reconcile prevention migrations with the current base",
+      "status": "done",
+      "taskIds": [
+        "MERGE-c1",
+        "MERGE-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "R2",
+      "title": "Restore required gateway CI checks",
+      "status": "done",
+      "taskIds": [
+        "CI-c1",
+        "CI-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "R3",
+      "title": "Keep migration verification aligned with prevention storage",
+      "status": "done",
+      "taskIds": [
+        "L5-CI-t1"
+      ],
+      "completed": 1,
+      "total": 1
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Represent disabled desired prevention and independent observed schedule state",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/devops/prevention.py"
+      ],
+      "note": "Prior implementation status preserved; unchanged in this repair.",
+      "planStep": {
+        "id": "P1",
+        "title": "Make prevention defaults and provider state explicit"
+      },
+      "commits": [
+        "549b328"
+      ],
+      "started_at": "2026-10-27T22:30:38.619Z",
+      "finished_at": "2026-10-27T22:36:11.813Z",
+      "run_id": "orch:0e16627d-d612-58f9-ab9b-fe6c2b9e8de8",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation status preserved; unchanged in this repair."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Wire provider readback and default reconciliation into DevOps space readiness",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/devops/lifecycle.py"
+      ],
+      "note": "Prior implementation status preserved; unchanged in this repair.",
+      "planStep": {
+        "id": "P1",
+        "title": "Make prevention defaults and provider state explicit"
+      },
+      "started_at": "2026-10-27T22:36:11.813Z",
+      "finished_at": "2026-10-27T22:36:11.813Z",
+      "run_id": "orch:0e16627d-d612-58f9-ab9b-fe6c2b9e8de8",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation status preserved; unchanged in this repair."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run isolated offline default/readback integration tests",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_prevention.py"
+      ],
+      "note": "Revalidated in the passing full offline L5 suite.",
+      "planStep": {
+        "id": "P1",
+        "title": "Make prevention defaults and provider state explicit"
+      },
+      "started_at": "2026-10-27T22:36:11.813Z",
+      "finished_at": "2026-10-27T22:36:11.813Z",
+      "run_id": "orch:0e16627d-d612-58f9-ab9b-fe6c2b9e8de8",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated in the passing full offline L5 suite."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Verify default prevention state against deployed provider readback",
+      "status": "blocked",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "DA19 owns independent live default-state evidence after integration and release. Not attempted; not a merge blocker.",
+      "planStep": {
+        "id": "P1",
+        "title": "Make prevention defaults and provider state explicit"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "DA19 owns independent live default-state evidence after integration and release. Not attempted; not a merge blocker."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Prepare isolated default-state scenario fixture and independent oracle",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_prevention.py"
+      ],
+      "note": "Existing fixture preserved and exercised by the full offline suite.",
+      "planStep": {
+        "id": "P1",
+        "title": "Make prevention defaults and provider state explicit"
+      },
+      "started_at": "2026-10-27T22:36:11.813Z",
+      "finished_at": "2026-10-27T22:36:11.813Z",
+      "run_id": "orch:0e16627d-d612-58f9-ab9b-fe6c2b9e8de8",
+      "attempt": 1,
+      "checkpoint_note": "Existing fixture preserved and exercised by the full offline suite."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run test_prevention_defaults with isolated provider fixture",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_prevention.py"
+      ],
+      "note": "Passed in the current full offline L5 selection.",
+      "planStep": {
+        "id": "P1",
+        "title": "Make prevention defaults and provider state explicit"
+      },
+      "started_at": "2026-10-27T22:36:11.813Z",
+      "finished_at": "2026-10-27T22:36:11.813Z",
+      "run_id": "orch:0e16627d-d612-58f9-ab9b-fe6c2b9e8de8",
+      "attempt": 1,
+      "checkpoint_note": "Passed in the current full offline L5 selection."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Enable bounded schedules and reconcile pause, resume and individual occurrences",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/devops/lifecycle.py"
+      ],
+      "note": "Prior implementation status preserved; lifecycle behavior remains unchanged.",
+      "planStep": {
+        "id": "P2",
+        "title": "Track bounded schedules and distinct executions"
+      },
+      "commits": [
+        "f39111a"
+      ],
+      "started_at": "2026-10-27T22:36:11.813Z",
+      "finished_at": "2026-10-27T22:46:35.290Z",
+      "run_id": "orch:0e16627d-d612-58f9-ab9b-fe6c2b9e8de8",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation status preserved; lifecycle behavior remains unchanged."
+    },
+    {
+      "id": "AC-02-c-wire",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Connect observed prevention occurrences to native and L5 run identities",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/adapters/devops/prevention.py"
+      ],
+      "note": "Prior implementation status preserved; unchanged in this repair.",
+      "planStep": {
+        "id": "P2",
+        "title": "Track bounded schedules and distinct executions"
+      },
+      "started_at": "2026-10-27T22:46:35.290Z",
+      "finished_at": "2026-10-27T22:46:35.290Z",
+      "run_id": "orch:0e16627d-d612-58f9-ab9b-fe6c2b9e8de8",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation status preserved; unchanged in this repair."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run offline cadence, duplicate/missed occurrence and pause/resume integration tests",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_prevention.py"
+      ],
+      "note": "Revalidated in the passing full offline L5 suite.",
+      "planStep": {
+        "id": "P2",
+        "title": "Track bounded schedules and distinct executions"
+      },
+      "started_at": "2026-10-27T22:46:35.290Z",
+      "finished_at": "2026-10-27T22:46:35.290Z",
+      "run_id": "orch:0e16627d-d612-58f9-ab9b-fe6c2b9e8de8",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated in the passing full offline L5 suite."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Verify schedule lifecycle and per-occurrence IDs on deployed target",
+      "status": "blocked",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire",
+        "AC-02-c2"
+      ],
+      "files": [],
+      "note": "DA19 owns independent live lifecycle and occurrence evidence after release. Not attempted; not a merge blocker.",
+      "planStep": {
+        "id": "P2",
+        "title": "Track bounded schedules and distinct executions"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "DA19 owns independent live lifecycle and occurrence evidence after release. Not attempted; not a merge blocker."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Prepare controlled duplicate and missed-occurrence lifecycle fixture",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_prevention.py"
+      ],
+      "note": "Existing fixture preserved and exercised by the full offline suite.",
+      "planStep": {
+        "id": "P2",
+        "title": "Track bounded schedules and distinct executions"
+      },
+      "started_at": "2026-10-27T22:46:35.290Z",
+      "finished_at": "2026-10-27T22:46:35.290Z",
+      "run_id": "orch:0e16627d-d612-58f9-ab9b-fe6c2b9e8de8",
+      "attempt": 1,
+      "checkpoint_note": "Existing fixture preserved and exercised by the full offline suite."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run test_prevention_lifecycle against controlled provider fixture",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_prevention.py"
+      ],
+      "note": "Passed in the current full offline L5 selection.",
+      "planStep": {
+        "id": "P2",
+        "title": "Track bounded schedules and distinct executions"
+      },
+      "started_at": "2026-10-27T22:46:35.290Z",
+      "finished_at": "2026-10-27T22:46:35.290Z",
+      "run_id": "orch:0e16627d-d612-58f9-ab9b-fe6c2b9e8de8",
+      "attempt": 1,
+      "checkpoint_note": "Passed in the current full offline L5 selection."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Refuse unsupported strict native budgets and preserve observed state on failures",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/devops/prevention.py"
+      ],
+      "note": "Prior implementation status preserved; budget and recovery behavior remain unchanged.",
+      "planStep": {
+        "id": "P3",
+        "title": "Reject unsafe automation and retain recovery evidence"
+      },
+      "commits": [
+        "98feb6f"
+      ],
+      "started_at": "2026-10-27T22:46:35.290Z",
+      "finished_at": "2026-10-27T22:50:15.241Z",
+      "run_id": "orch:0e16627d-d612-58f9-ab9b-fe6c2b9e8de8",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation status preserved; budget and recovery behavior remain unchanged."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run offline strict-budget and provider-fault integration tests",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_prevention.py"
+      ],
+      "note": "Revalidated in the passing full offline L5 suite.",
+      "planStep": {
+        "id": "P3",
+        "title": "Reject unsafe automation and retain recovery evidence"
+      },
+      "started_at": "2026-10-27T22:50:15.241Z",
+      "finished_at": "2026-10-27T22:50:15.241Z",
+      "run_id": "orch:0e16627d-d612-58f9-ab9b-fe6c2b9e8de8",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated in the passing full offline L5 suite."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Verify strict-budget refusal and failure recovery on deployed target",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "DA19 owns independent live failure-recovery evidence after release. Not attempted; not a merge blocker.",
+      "planStep": {
+        "id": "P3",
+        "title": "Reject unsafe automation and retain recovery evidence"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "DA19 owns independent live failure-recovery evidence after release. Not attempted; not a merge blocker."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Prepare strict-budget and injected provider/readback failure fixture",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_prevention.py"
+      ],
+      "note": "Existing fixture preserved and exercised by the full offline suite.",
+      "planStep": {
+        "id": "P3",
+        "title": "Reject unsafe automation and retain recovery evidence"
+      },
+      "started_at": "2026-10-27T22:50:15.241Z",
+      "finished_at": "2026-10-27T22:50:15.241Z",
+      "run_id": "orch:0e16627d-d612-58f9-ab9b-fe6c2b9e8de8",
+      "attempt": 1,
+      "checkpoint_note": "Existing fixture preserved and exercised by the full offline suite."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run test_prevention_limits with isolated faults",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_prevention.py"
+      ],
+      "note": "Passed in the current full offline L5 selection.",
+      "planStep": {
+        "id": "P3",
+        "title": "Reject unsafe automation and retain recovery evidence"
+      },
+      "started_at": "2026-10-27T22:50:15.241Z",
+      "finished_at": "2026-10-27T22:50:15.241Z",
+      "run_id": "orch:0e16627d-d612-58f9-ab9b-fe6c2b9e8de8",
+      "attempt": 1,
+      "checkpoint_note": "Passed in the current full offline L5 selection."
+    },
+    {
+      "id": "AC-02-c2",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Expose scoped prevention controls through the gateway operation",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/l5_integration.py",
+        "modules/L5-services/src/l5_services/api/devops_access.py",
+        "docs/l5-services/contracts/v1/catalog.py"
+      ],
+      "note": "Prior implementation and formatting repair preserved; unchanged in this batch.",
+      "planStep": {
+        "id": "P2",
+        "title": "Track bounded schedules and distinct executions"
+      },
+      "commits": [
+        "38d70e2"
+      ],
+      "started_at": "2026-10-27T22:50:15.241Z",
+      "finished_at": "2026-10-27T23:13:08.001Z",
+      "run_id": "orch:0e16627d-d612-58f9-ab9b-fe6c2b9e8de8",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation and formatting repair preserved; unchanged in this batch."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run gateway host authorization and prevention-operation integration tests",
+      "status": "done",
+      "covers": [
+        "AC-02-c2"
+      ],
+      "files": [
+        "modules/gateway/tests/l5/test_devops_prevention_api.py",
+        "modules/gateway/tests/migrations/test_151_l5_devops_prevention_observation.py"
+      ],
+      "note": "Prior passing gateway verification retained; these gateway selections were not rerun in this test-only batch.",
+      "planStep": {
+        "id": "P2",
+        "title": "Track bounded schedules and distinct executions"
+      },
+      "started_at": "2026-10-27T23:13:08.001Z",
+      "finished_at": "2026-10-27T23:13:08.001Z",
+      "run_id": "orch:0e16627d-d612-58f9-ab9b-fe6c2b9e8de8",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing gateway verification retained; these gateway selections were not rerun in this test-only batch."
+    },
+    {
+      "id": "MERGE-c1",
+      "kind": "code",
+      "criterion": "Current-base migration compatibility",
+      "title": "Restore an executable single-head migration path",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/alembic/versions/151_l5_devops_prevention_observation.py",
+        "modules/gateway/alembic/versions/152_merge_gitlab_prevention.py"
+      ],
+      "note": "Prior migration repair preserved. Prepared merge has no conflicts.",
+      "planStep": {
+        "id": "R1",
+        "title": "Reconcile prevention migrations with the current base"
+      },
+      "started_at": "2026-10-27T23:39:16.409Z",
+      "finished_at": "2026-10-27T23:39:16.409Z",
+      "run_id": "2efd0e68-99d8-5662-8295-d6aaf283f506",
+      "attempt": 1,
+      "checkpoint_note": "Prior migration repair preserved. Prepared merge has no conflicts."
+    },
+    {
+      "id": "MERGE-t1",
+      "kind": "test",
+      "criterion": "Current-base migration compatibility",
+      "title": "Verify joined upgrades preserve existing records and prevention recovery state",
+      "status": "done",
+      "covers": [
+        "MERGE-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/migrations/test_152_merge_gitlab_prevention.py",
+        "modules/gateway/tests/migrations/test_142_l5_security_release.py"
+      ],
+      "note": "Prior gateway migration evidence retained; this batch separately verifies 33 module migration tests.",
+      "planStep": {
+        "id": "R1",
+        "title": "Reconcile prevention migrations with the current base"
+      },
+      "started_at": "2026-10-27T23:39:16.409Z",
+      "finished_at": "2026-10-27T23:39:16.409Z",
+      "run_id": "2efd0e68-99d8-5662-8295-d6aaf283f506",
+      "attempt": 1,
+      "checkpoint_note": "Prior gateway migration evidence retained; this batch separately verifies 33 module migration tests."
+    },
+    {
+      "id": "CI-c1",
+      "kind": "code",
+      "criterion": "Required gateway Ruff check",
+      "title": "Correct the import ordering and formatting rejected by CI",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/l5_integration.py",
+        "modules/gateway/tests/l5/test_devops_prevention_api.py",
+        "modules/gateway/tests/migrations/test_151_l5_devops_prevention_observation.py",
+        "modules/gateway/tests/migrations/test_152_merge_gitlab_prevention.py"
+      ],
+      "note": "Controller-supplied evidence confirms Lint passed at 53f0e7f. Prior repair preserved.",
+      "planStep": {
+        "id": "R2",
+        "title": "Restore required gateway CI checks"
+      },
+      "started_at": "2026-10-27T23:48:39.092Z",
+      "finished_at": "2026-10-27T23:48:39.092Z",
+      "run_id": "2efd0e68-99d8-5662-8295-d6aaf283f506",
+      "attempt": 1,
+      "checkpoint_note": "Controller-supplied evidence confirms Lint passed at 53f0e7f. Prior repair preserved."
+    },
+    {
+      "id": "CI-t1",
+      "kind": "test",
+      "criterion": "Affected behavior after CI repair",
+      "title": "Verify prevention, gateway authorization, migrations, and prepared-base compatibility",
+      "status": "done",
+      "covers": [
+        "CI-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/l5/test_devops_prevention_api.py",
+        "modules/gateway/tests/migrations/test_152_merge_gitlab_prevention.py",
+        "platform/scripts/tests/test_gateway_writer_release.py"
+      ],
+      "note": "Prior 162-test verification retained. Remaining required remote checks remain controller-owned.",
+      "planStep": {
+        "id": "R2",
+        "title": "Restore required gateway CI checks"
+      },
+      "started_at": "2026-10-27T23:48:39.092Z",
+      "finished_at": "2026-10-27T23:48:39.092Z",
+      "run_id": "2efd0e68-99d8-5662-8295-d6aaf283f506",
+      "attempt": 1,
+      "checkpoint_note": "Prior 162-test verification retained. Remaining required remote checks remain controller-owned."
+    },
+    {
+      "id": "L5-CI-t1",
+      "kind": "test",
+      "criterion": "Required L5 contract and module tests",
+      "title": "Update and verify migration round trips through prevention storage",
+      "status": "done",
+      "covers": [
+        "MERGE-c1",
+        "AC-01-c1",
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/test_execution_migrations.py"
+      ],
+      "note": "Mechanical test repair preserves exact schema and primary-key assertions, checks receipt preservation, and adds previous/current-head round trips. All 33 focused tests pass; the full offline suite passes 549 tests and 153 subtests.",
+      "planStep": {
+        "id": "R3",
+        "title": "Keep migration verification aligned with prevention storage"
+      },
+      "started_at": "2026-10-28T00:11:05.688Z",
+      "finished_at": "2026-10-28T00:11:05.688Z",
+      "run_id": "2efd0e68-99d8-5662-8295-d6aaf283f506",
+      "attempt": 1,
+      "checkpoint_note": "Mechanical test repair preserves exact schema and primary-key assertions, checks receipt preservation, and adds previous/current-head round trips. All 33 focused tests pass; the full offline suite passes 549 tests and 153 subtests."
+    }
+  ]
+}

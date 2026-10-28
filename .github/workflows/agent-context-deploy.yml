@@ -633,7 +633,12 @@ jobs:
 
           # Deploy CronJob
           export NAMESPACE SERVICE_ACCOUNT INGESTION_REFRESH_SCHEDULE SQS_QUEUE_URL DYNAMO_TABLE
+          resolve_ingestion_authority_config
+          verify_ingestion_control_ready
+          template_file manifests/ingestion-serviceaccounts.yaml | kubectl apply -f -
+          template_file manifests/ingestion-networkpolicy.yaml | kubectl apply -f -
           template_file manifests/repo-refresh-cronjob.yaml | kubectl apply -f -
+          template_file manifests/knowledge-maintenance-cronjob.yaml | kubectl apply -f -
           echo "Ingestion CronJob deployed"
 
           if [ "${VULN_SCAN_ENABLED:-true}" = true ]; then

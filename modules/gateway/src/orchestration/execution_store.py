@@ -1092,8 +1092,12 @@ async def settle_released_merge(
     row = await _locked_execution(session, identity)
     claim = await session.get(OrchestrationWorkClaim, identity.claim_id, populate_existing=True)
     if (
-        row.phase != ExecutionPhase.MERGE_READY.value
-        or row.status != ExecutionStatus.RUNNABLE.value
+        (row.phase, row.status)
+        not in {
+            (ExecutionPhase.MERGE_READY.value, ExecutionStatus.RUNNABLE.value),
+            (ExecutionPhase.AWAITING_REVIEW.value, ExecutionStatus.RUNNABLE.value),
+            (ExecutionPhase.AWAITING_REVIEW.value, ExecutionStatus.AWAITING_EXTERNAL.value),
+        }
         or row.pending_action_key is not None
         or row.claim_generation != identity.claim_generation
         or row.id != receipt.execution_id

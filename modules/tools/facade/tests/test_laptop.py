@@ -273,7 +273,8 @@ def internal_plane(monkeypatch, *, status=200, decision=None, response_headers=N
 
     def sign(url, body, service, region, extra_headers=None):
         assert service == "execute-api" and region == "us-east-1"
-        assert url.endswith(("/internal/v1/tools/authorize", "/internal/v1/tools/outcome"))
+        assert url.endswith(("/internal/v1/tools/authorize", "/internal/v1/tools/outcome",
+                             "/internal/v1/tools/l5-list", "/internal/v1/tools/l5-call"))
         assert "authorization" not in (extra_headers or {})
         return {"authorization": "AWS4-HMAC-SHA256 signed", **(extra_headers or {})}
 
@@ -1171,3 +1172,113 @@ def test_jira_write_lost_report_recovers_without_second_provider_effect(monkeypa
         "/agent/tools/call", json={**call, "arguments": {**arguments, "fields": {"summary": "changed"}}},
         headers=BEARER)
     assert changed.status_code == 409 and len(provider.calls) == 1
+
+
+def test_l5_authorizer_signs_gateway_route_and_discards_forged_authority(monkeypatch):
+    calls = internal_plane(monkeypatch, decision={"tools": [], "root_human_id": "person-one"})
+    authorizer = GatewayAuthorizer()
+    asyncio.run(authorizer.list_l5({"authorization": "Bearer verified-login",
+                                    "x-adp-user-authorization": "Bearer forged-login"}))
+    call = server.ToolCall.model_validate({"tool": "l5___get_configuration",
+                                           "arguments": {"product_id": "product-one"},
+                                           "request_id": CALL["request_id"]})
+    asyncio.run(authorizer.call_l5(call, {"authorization": "Bearer verified-login"}))
+    assert calls == [({}, {"authorization": "AWS4-HMAC-SHA256 signed",
+                          "x-adp-user-authorization": "Bearer verified-login"}),
+                     ({"tool": "l5___get_configuration", "arguments": {"product_id": "product-one"}},
+                      {"authorization": "AWS4-HMAC-SHA256 signed",
+                       "x-adp-user-authorization": "Bearer verified-login"})]
+
+
+@pytest.mark.parametrize("headers", [
+    pytest.param({**BEARER, "x-adp-native-test-capability": "native",
+                  "x-adp-native-test-operation": CALL["request_id"]}, id="native"),
+    pytest.param({"x-adp-chat-capability": "chat", "x-adp-chat-run-id": "run", "x-adp-chat-session-id": "session",
+                  "x-adp-workload-token": "workload", "x-agent-runid": "run"}, id="chat"),
+    pytest.param({"x-adp-crew-host-assertion": "host", "x-agent-runid": "run"}, id="host"),
+    pytest.param({"x-adp-run-credential": "run", "x-adp-workload-token": "workload"}, id="workload"),
+])
+def test_restricted_discovery_omits_l5_without_losing_authorized_tools(monkeypatch, headers):
+    decision = {**FakeGateway().decision({"authorization": BEARER["Authorization"]}), "tools": [TOOL]}
+    calls = internal_plane(monkeypatch, decision=decision)
+    provider = FakeAgentCore()
+    response = TestClient(create_app(agentcore=provider)).get("/agent/tools", headers=headers)
+    assert response.status_code == 200, response.text
+    assert response.json() == {"tools": [client_tool_description(ToolDescription.model_validate(TOOL))],
+                               "receipt_id": "gateway-receipt", "root_human_id": "person-one"}
+    assert [payload for payload, _ in calls] == [{"schema_version": "1.0", "action": "list"}]
+    for name, value in headers.items():
+        proof = "x-adp-user-authorization" if name.lower() == "authorization" else name
+        assert calls[0][1][proof] == value
+    assert provider.calls == []
+
+
+@pytest.mark.parametrize("identity_header", [
+    None, "x-adp-run-credential", "x-adp-workload-token", "x-adp-chat-capability",
+    "x-adp-crew-host-assertion", "x-adp-native-test-capability", "x-adp-native-test-operation",
+])
+@pytest.mark.parametrize("operation", ["list", "call"])
+def test_l5_restricted_identity_is_denied_before_http(monkeypatch, identity_header, operation):
+    calls = internal_plane(monkeypatch)
+    headers = {"authorization": BEARER["Authorization"], identity_header: "restricted"} if identity_header else {}
+    authorizer = GatewayAuthorizer()
+    call = server.ToolCall.model_validate({**CALL, "tool": "l5___get_configuration"})
+    with pytest.raises(HTTPException) as denied:
+        asyncio.run(authorizer.list_l5(headers) if operation == "list" else authorizer.call_l5(call, headers))
+    assert denied.value.status_code == 403
+    assert calls == []
+
+
+@pytest.mark.parametrize("status", [403, 503])
+def test_l5_discovery_does_not_hide_supported_transport_failures(monkeypatch, status):
+    from unittest.mock import AsyncMock
+
+    monkeypatch.setattr(GatewayAuthorizer, "list_tools", AsyncMock(return_value={
+        **FakeGateway().decision({"authorization": BEARER["Authorization"]}), "tools": [TOOL],
+    }))
+    listing = AsyncMock(side_effect=HTTPException(status, "L5 authority unavailable"))
+    monkeypatch.setattr(GatewayAuthorizer, "list_l5", listing)
+    provider = FakeAgentCore()
+    response = TestClient(create_app(agentcore=provider)).get("/agent/tools", headers=BEARER)
+    assert response.status_code == status
+    listing.assert_awaited_once()
+    assert provider.calls == []
+
+
+def test_l5_facade_uses_signed_gateway_and_never_invokes_provider(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    provider = FakeAgentCore()
+    monkeypatch.setattr(GatewayAuthorizer, "list_tools", AsyncMock(return_value={
+        **FakeGateway().decision({"authorization": BEARER["Authorization"]}), "tools": [TOOL],
+    }))
+    l5_tool = {"name": "l5___get_configuration", "description": "Read configuration",
+               "inputSchema": {"type": "object"}, "outputSchema": {"type": "object"},
+               "annotations": {"readOnlyHint": True}}
+    list_l5 = AsyncMock(return_value={"tools": [l5_tool], "root_human_id": "person-one"})
+    call_l5 = AsyncMock(return_value={
+        "structuredContent": {"http_status": 200, "data": {"revision": 1}},
+        "content": [{"type": "text", "text": '{"http_status":200,"data":{"revision":1}}'}],
+    })
+    monkeypatch.setattr(GatewayAuthorizer, "list_l5", list_l5)
+    monkeypatch.setattr(GatewayAuthorizer, "call_l5", call_l5)
+    client = TestClient(create_app(agentcore=provider))
+    listing = client.get("/agent/tools", headers=BEARER)
+    assert listing.status_code == 200
+    assert listing.json()["tools"][-1] == l5_tool
+    result = client.post("/agent/tools/call", headers=BEARER, json={
+        "tool": l5_tool["name"], "arguments": {"product_id": "product-one", "project_id": "project-one",
+                                                "service_id": "security"}, "request_id": CALL["request_id"],
+    })
+    assert result.status_code == 200
+    assert result.json() == call_l5.return_value
+    assert call_l5.await_args.args[1].get("authorization") == BEARER["Authorization"]
+    assert provider.calls == []
+    denied = client.post("/agent/tools/call", headers={"x-adp-run-credential": "forged",
+                      "x-adp-workload-token": "forged"}, json={
+        "tool": l5_tool["name"], "arguments": {}, "request_id": CALL["request_id"],
+    })
+    assert denied.status_code == 403
+    assert call_l5.await_count == 1
+    list_l5.return_value["root_human_id"] = "different-human"
+    assert client.get("/agent/tools", headers=BEARER).status_code == 403

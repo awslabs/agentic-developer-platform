@@ -170,6 +170,7 @@ def test_python_manifest_is_one_row_per_real_parser_leaf(shipped) -> None:
         ("adp-agent.py", ["adp", "agent"]),
         ("adp-product.py", ["adp", "product"]),
         ("adp-insights.py", ["adp", "insights"]),
+        ("adp-service.py", ["adp", "service"]),
         ("adp-budget.py", ["adp"]),
         ("adp-ratelimit.py", ["adp"]),
         ("adp-platform.py", ["adp", "platform"]),
@@ -248,7 +249,14 @@ def test_every_entry_declares_request_and_output_contract(commands) -> None:
             assert all(path.startswith("/") for path in row["request"]["paths"])
         if row["command"] == "adp mcp":
             assert row["response"]["stream"] == "json-rpc-stdio"
-        elif row["command"] in {"adp tools status", "adp tools logout", "adp devbox ssh", "adp devbox ssh-config", "adp credential host-serve"}:
+        elif row["command"] in {
+            "adp tools status",
+            "adp tools logout",
+            "adp devbox ssh",
+            "adp devbox ssh-config",
+            "adp credential host-serve",
+            "adp gitlab setup",
+        }:
             assert row["response"]["stream"] == "human-text"
         else:
             assert row["response"]["stream"] in {"single-json", "ndjson"}

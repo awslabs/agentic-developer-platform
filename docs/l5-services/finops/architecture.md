@@ -430,11 +430,27 @@ admission and repair mechanisms. A periodic report freezes a closed query interv
 at its scheduled UTC tick (for example the previous complete calendar month), template
 revision, configuration revision and binding generation. Unique identity is tenant/
 Product/project/service/trigger/scheduled instant. Replay uses that frozen interval,
-not “previous month” evaluated at retry time. Disabled/revoked/changed-scope triggers
-reject admission; missed ticks do not automatically produce unbounded catch-up.
+not “previous month” evaluated at retry time. Admission recomputes the closed
+interval from the receipt's original UTC tick and stored template, rejecting a
+shifted copy even if both saved query fields agree. Disabled/revoked/changed-scope
+triggers reject admission; missed ticks do not automatically produce unbounded
+catch-up. The receiver and worker have local integration coverage; FO07 must
+still qualify the installed authenticated schedule API and its live replay.
 Optional delivery destinations require current entitlement; no new Slack/Jira
 integration is required by this epic. Use existing scheduling transport; FO06/FO07
 must verify its authenticated ingress and deployed repair, not merely the helper.
+
+The proposed monthly schedule trigger is explicitly enabled and carries
+`schedule: "0 0 1 * *"`, `period_template: "previous_closed_month"`, a positive
+`template_revision`, a nonempty `question`, a `binding_id`, and `query_template`
+with `metric`, `granularity`, `group_by` and `currency` (no caller-supplied dates).
+At the first day of a UTC month, the receipt freezes the previous full month
+as start-inclusive/end-exclusive dates in a regular `FinopsRunInput`. It also
+retains the template/configuration revisions and current binding generation.
+Replay finds the original receipt before examining changed configuration;
+a previously unseen tick more than a day late is rejected rather than
+generating an unbounded series of backdated inquiries. Admission still requires
+current service authorization and the existing run limits.
 
 ## Rollout, verification and cleanup
 

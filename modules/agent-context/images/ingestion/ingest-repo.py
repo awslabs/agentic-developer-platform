@@ -155,7 +155,10 @@ class _S3WriterAdapter:
 
 
 def _get_dynamodb_table():
-    """Lazy-init DynamoDB table resource."""
+    """Lazy-init DynamoDB table resource for trusted legacy callers."""
+    from job_client import enabled
+    if enabled():
+        return None  # The parent reports state through the bound gateway sink.
     try:
         import boto3
 
@@ -454,11 +457,16 @@ def _scoped_code_index_dir(scope: IngestionScope) -> str:
 def _write_code_index_to_filesystem(
     code_index_json: str, safe_name: str, org_repo: str, *, scope: IngestionScope | None = None
 ) -> bool:
-    """Write code-index JSON to the shared filesystem (platform-data PVC).
+    """Publish admitted indexes to S3 and retain a local graph-stage copy.
 
-    This is the primary storage for structured code-index data, read by the
-    MCP server's understand and impact tools.
+    Legacy trusted callers can still use their configured filesystem. Isolated
+    workers mount only scratch here; Door and maintenance readers use S3.
     """
+    from job_client import enabled, ObjectClient
+    if enabled():
+        key = f"{compute_s3_prefix(scope or parse_scope_from_env(), 'code-indexes')}/{safe_name}.json"
+        ObjectClient().put_object(Bucket=S3_BUCKET_NAME, Key=key, Body=code_index_json,
+                                  ContentType="application/json")
     try:
         directory = _scoped_code_index_dir(scope or parse_scope_from_env())
         os.makedirs(directory, exist_ok=True)
@@ -814,7 +822,8 @@ def graphrag_extract(
 
     # 3. Write to Neptune via HTTP API
     if entities or relationships:
-        _write_to_neptune(entities, relationships, org_repo)
+        if not _write_to_neptune(entities, relationships, org_repo):
+            return None
 
     return {
         "entities": len(entities),
@@ -861,6 +870,9 @@ def _clear_repo_structural_graph(org_repo: str) -> bool:
     Only deletes nodes with source='code-index', preserving LLM-extracted
     wiki entities (source='wiki') in the same graph.
     """
+    from job_client import enabled, call
+    if enabled():
+        return call("graph.clear")
     neptune_url = f"https://{NEPTUNE_ENDPOINT}:{NEPTUNE_PORT}/gremlin"
     query = f"g.V().has('repo', {_gremlin_string(org_repo)}).has('source', 'code-index').drop()"
     body = json.dumps({"gremlin": query})
@@ -881,6 +893,13 @@ def _clear_repo_structural_graph(org_repo: str) -> bool:
 
 def _write_to_neptune(entities: list[dict], relationships: list[dict], org_repo: str) -> bool:
     """Write entities and relationships to Neptune via Gremlin HTTP API with IAM auth."""
+    from job_client import enabled, call
+    if enabled():
+        for offset in range(0, len(entities), 100):
+            call("graph.put", {"entities": entities[offset:offset + 100], "relationships": []})
+        for offset in range(0, len(relationships), 200):
+            call("graph.put", {"entities": [], "relationships": relationships[offset:offset + 200]})
+        return True
     neptune_url = f"https://{NEPTUNE_ENDPOINT}:{NEPTUNE_PORT}/gremlin"
 
     try:

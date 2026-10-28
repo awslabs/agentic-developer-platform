@@ -32,6 +32,11 @@ For authors and agents, start with [epic/story authoring and deterministic test
 mappings](issue-authoring.md). It links the canonical templates, filled examples
 and offline format checker.
 
+The [DevLake connector reuse POC](devlake-poc/README.md) brings together its
+architecture, 13 story designs and unattended delivery flow. It evaluates optional
+connector reuse for Product Profile onboarding and separate historical collection
+as inputs to the broader Engineering Insights capability.
+
 The proposed [ADP Context Model v1](../product-context/README.md) specifies the
 product/project, release and work-item context that feeds this lineage: field
 types, source authority and dated relationships. It reuses the qualified v2

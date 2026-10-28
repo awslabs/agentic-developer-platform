@@ -1,0 +1,461 @@
+{
+  "version": 2,
+  "issue": 8879,
+  "updated_at": "2026-10-27T22:47:56.594Z",
+  "node_address": "l5-devops-8865/epic-8865/w03-operations-clients/da14-build",
+  "flow_id": "06fb767a-31dc-4546-abf0-e5b632930fe7",
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Publish trustworthy investigation evidence without changing authoritative Profile facts",
+      "status": "blocked",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-t1",
+        "AC-01-t2",
+        "AC-01-t3",
+        "SCN-01-c1",
+        "SCN-01-t1"
+      ],
+      "completed": 3,
+      "total": 6
+    },
+    {
+      "id": "P2",
+      "title": "Recover publication safely and remove context that is no longer valid",
+      "status": "blocked",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3",
+        "SCN-02-c1",
+        "SCN-02-t1"
+      ],
+      "completed": 0,
+      "total": 6
+    },
+    {
+      "id": "P3",
+      "title": "Use relevant context in later decisions while isolating projects",
+      "status": "blocked",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3",
+        "SCN-03-c1",
+        "SCN-03-t1"
+      ],
+      "completed": 0,
+      "total": 6
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Translate selected scoped results and eligible assets with exact provenance and explicit unavailable exports",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/devops/context.py"
+      ],
+      "note": "Existing implementation preserved unchanged through the prepared merge; all 30 focused translator and adjacent tests passed.",
+      "planStep": {
+        "id": "P1",
+        "title": "Publish trustworthy investigation evidence without changing authoritative Profile facts"
+      },
+      "commits": [
+        "9de5565"
+      ],
+      "started_at": "2026-10-27T22:30:41.204Z",
+      "finished_at": "2026-10-27T22:34:10.102Z",
+      "run_id": "orch:8e841746-c5a4-5b40-81cf-a8ec840de455",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation preserved unchanged through the prepared merge; all 30 focused translator and adjacent tests passed."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run unit tests with fixed-clock findings, topology and native-asset fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_context.py"
+      ],
+      "note": "Revalidated test_translation_selected_provenance_and_exports in the passing 30-test run.",
+      "planStep": {
+        "id": "P1",
+        "title": "Publish trustworthy investigation evidence without changing authoritative Profile facts"
+      },
+      "started_at": "2026-10-27T22:34:10.102Z",
+      "finished_at": "2026-10-27T22:34:10.102Z",
+      "run_id": "orch:8e841746-c5a4-5b40-81cf-a8ec840de455",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated test_translation_selected_provenance_and_exports in the passing 30-test run."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Reject unexportable topology and assert Profile facts remain unchanged in integration fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_context.py"
+      ],
+      "note": "Revalidated test_unqualified_exports_and_profile_remain_unchanged, including foreign-project provenance rejection. This is offline translator evidence, not Context readback.",
+      "planStep": {
+        "id": "P1",
+        "title": "Publish trustworthy investigation evidence without changing authoritative Profile facts"
+      },
+      "started_at": "2026-10-27T22:34:10.102Z",
+      "finished_at": "2026-10-27T22:34:10.102Z",
+      "run_id": "orch:8e841746-c5a4-5b40-81cf-a8ec840de455",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated test_unqualified_exports_and_profile_remain_unchanged, including foreign-project provenance rejection. This is offline translator evidence, not Context readback."
+    },
+    {
+      "id": "AC-01-t3",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Verify published provenance through independent live Context readback",
+      "status": "blocked",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/live/test_devops_context_reuse.py"
+      ],
+      "note": "Unchanged: DA19 owns authorized live environment and independent readback after merge; not run.",
+      "planStep": {
+        "id": "P1",
+        "title": "Publish trustworthy investigation evidence without changing authoritative Profile facts"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: DA19 owns authorized live environment and independent readback after merge; not run."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Wire scoped publication to the shared contribution entry point",
+      "status": "blocked",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/publication/contributions.py"
+      ],
+      "note": "Preserved prior status: requires the shared Context contribution/receipt interface from #8693/#8149; not addressed by this conflict-repair batch.",
+      "planStep": {
+        "id": "P1",
+        "title": "Publish trustworthy investigation evidence without changing authoritative Profile facts"
+      },
+      "started_at": "2026-10-27T22:34:10.102Z",
+      "finished_at": null,
+      "run_id": "orch:8e841746-c5a4-5b40-81cf-a8ec840de455",
+      "attempt": 1,
+      "checkpoint_note": "Preserved prior status: requires the shared Context contribution/receipt interface from #8693/#8149; not addressed by this conflict-repair batch."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run test_context_publication against isolated fixed-clock integration fixtures",
+      "status": "blocked",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_context.py"
+      ],
+      "note": "Unchanged: requires the actual shared contribution entry point and independent readback; not run.",
+      "planStep": {
+        "id": "P1",
+        "title": "Publish trustworthy investigation evidence without changing authoritative Profile facts"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: requires the actual shared contribution entry point and independent readback; not run."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Persist publication receipts and invalidate revoked or stale contributions without new provider work",
+      "status": "blocked",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/devops/context.py"
+      ],
+      "note": "Unchanged: requires the shared publication receipt and invalidation contract from #8693/#8149.",
+      "planStep": {
+        "id": "P2",
+        "title": "Recover publication safely and remove context that is no longer valid"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: requires the shared publication receipt and invalidation contract from #8693/#8149."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run fault-injected recovery tests for one converged receipt after Context outage",
+      "status": "blocked",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_context.py"
+      ],
+      "note": "Unchanged: requires a publication receipt interface to verify convergence; not run.",
+      "planStep": {
+        "id": "P2",
+        "title": "Recover publication safely and remove context that is no longer valid"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: requires a publication receipt interface to verify convergence; not run."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Assert revoked and stale fixtures cannot be selected after invalidation restart",
+      "status": "blocked",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_context.py"
+      ],
+      "note": "Unchanged: requires shared Context invalidation and authorized retrieval interfaces; not run.",
+      "planStep": {
+        "id": "P2",
+        "title": "Recover publication safely and remove context that is no longer valid"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: requires shared Context invalidation and authorized retrieval interfaces; not run."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Verify live publication retry and source revocation through independent readback",
+      "status": "blocked",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/live/test_devops_context_reuse.py"
+      ],
+      "note": "Unchanged: DA19 owns authorized live target and bounded fault/recovery evidence after merge; not run.",
+      "planStep": {
+        "id": "P2",
+        "title": "Recover publication safely and remove context that is no longer valid"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: DA19 owns authorized live target and bounded fault/recovery evidence after merge; not run."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Connect recovery and invalidation consumers to persisted publication state",
+      "status": "blocked",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/devops/context.py"
+      ],
+      "note": "Unchanged: requires shared publication state and the invalidation consumer contract from #8693.",
+      "planStep": {
+        "id": "P2",
+        "title": "Recover publication safely and remove context that is no longer valid"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: requires shared publication state and the invalidation consumer contract from #8693."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run test_context_recovery with bounded polling and outage/revocation fixtures",
+      "status": "blocked",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_context.py"
+      ],
+      "note": "Unchanged: requires shared publication and invalidation consumers; not run.",
+      "planStep": {
+        "id": "P2",
+        "title": "Recover publication safely and remove context that is no longer valid"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: requires shared publication and invalidation consumers; not run."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Select authorized relevant contributions and record cited decision evidence under a versioned rubric",
+      "status": "blocked",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/devops/context.py"
+      ],
+      "note": "Unchanged: requires the actual authorized Context read interface and later-operation integration.",
+      "planStep": {
+        "id": "P3",
+        "title": "Use relevant context in later decisions while isolating projects"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: requires the actual authorized Context read interface and later-operation integration."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Assess a later operation with relevant citations and a fixed decision rubric",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_context.py"
+      ],
+      "note": "Unchanged: requires the real Context read contract and later-operation integration; not run.",
+      "planStep": {
+        "id": "P3",
+        "title": "Use relevant context in later decisions while isolating projects"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: requires the real Context read contract and later-operation integration; not run."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Reject foreign Product, sibling-project, revoked and unrelated selection fixtures",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_context.py"
+      ],
+      "note": "Unchanged: requires authorized retrieval and invalidation; passing translator checks do not prove read isolation.",
+      "planStep": {
+        "id": "P3",
+        "title": "Use relevant context in later decisions while isolating projects"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: requires authorized retrieval and invalidation; passing translator checks do not prove read isolation."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Verify cited relevant result changes a later live decision and rejects unrelated context",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/live/test_devops_context_reuse.py"
+      ],
+      "note": "Unchanged: DA19 owns the authorized later operation, rubric revision and independent live evidence after merge; not run.",
+      "planStep": {
+        "id": "P3",
+        "title": "Use relevant context in later decisions while isolating projects"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: DA19 owns the authorized later operation, rubric revision and independent live evidence after merge; not run."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Wire later operations to scoped Context retrieval and decision tracing",
+      "status": "blocked",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/devops/context.py"
+      ],
+      "note": "Unchanged: requires the shared authorized retrieval interface and later-operation entry point.",
+      "planStep": {
+        "id": "P3",
+        "title": "Use relevant context in later decisions while isolating projects"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: requires the shared authorized retrieval interface and later-operation entry point."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run test_context_reuse with isolated relevant and unrelated fixtures",
+      "status": "blocked",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_context.py"
+      ],
+      "note": "Unchanged: requires actual Context retrieval to test cited, scoped reuse; not run.",
+      "planStep": {
+        "id": "P3",
+        "title": "Use relevant context in later decisions while isolating projects"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: requires actual Context retrieval to test cited, scoped reuse; not run."
+    }
+  ]
+}

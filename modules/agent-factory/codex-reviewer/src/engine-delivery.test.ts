@@ -71,11 +71,36 @@ for (const changed of ["head", "base", "checks", "permission", "publication"] as
     if (changed === "publication") {
       await assert.rejects(deliverEngineReview(f.github, f.result, f.envelope, async () => { throw new Error("upload failed"); }, f.checks));
     } else {
-      assert.equal((await f.deliver()).state, changed === "base" || changed === "checks" ? "repair" : "blocked");
+      assert.equal((await f.deliver()).state, changed === "base" ? "pending" : changed === "checks" ? "repair" : "blocked");
     }
     assert.ok(!f.events.includes("merge"));
   });
 }
+
+for (const reason of ["conflict", "base_outdated"]) {
+  test(`canonical ${reason} still requires repair when the base also advances`, async () => {
+    const f = fixture();
+    f.observation.base_sha = "e".repeat(40);
+    f.observation.base_repair_required = true;
+    f.observation.merge_state = "blocked";
+    f.observation.merge_reasons = [reason];
+    assert.equal((await f.deliver()).state, "repair");
+    assert.ok(!f.events.includes("merge"));
+  });
+}
+
+test("a recovery draft waits for clean-base revalidation before becoming ready", async () => {
+  const f = fixture();
+  f.pr.draft = true;
+  f.envelope.cycle.recovery = { source: "checkpoint", prior_run_id: "old-run", checkpoint_sha: f.result.sha };
+  f.observation.base_sha = "e".repeat(40);
+  f.observation.merge_state = "blocked";
+  f.observation.merge_reasons = ["draft"];
+  const github = { ...f.github, markReady: async () => assert.fail("New base has not been reviewed") };
+  assert.equal((await deliverEngineReview(github, f.result, f.envelope, f.publish, f.checks)).state, "pending");
+  assert.ok(f.pr.draft);
+  assert.ok(!f.events.includes("merge"));
+});
 
 test("merge queue admission waits for actual merge and is not repeated", async () => {
   const f = fixture(); f.observation.merge_method = "queue";

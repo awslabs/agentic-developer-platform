@@ -1,0 +1,128 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import DevOpsServiceTab from '@/pages/products/services/DevOpsServiceTab';
+import { getDevOpsConfiguration, getDevOpsOptions, listDevOpsBindings, listDevOpsRuns, listDevOpsResults, saveDevOpsConfiguration } from '@/services/l5Services';
+
+vi.mock('@/services/l5Services', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/services/l5Services')>(),
+  getDevOpsConfiguration: vi.fn(), getDevOpsOptions: vi.fn(), saveDevOpsConfiguration: vi.fn(), listDevOpsBindings: vi.fn(), listDevOpsRuns: vi.fn(), listDevOpsResults: vi.fn(),
+}));
+
+const reference = (projectId: string, recordType = 'connection') => ({
+  tenant_id: 'tenant-one', project_id: projectId, source_connection_id: 'connection-one', record_type: recordType,
+  record_id: recordType === 'product' ? 'product-one' : 'connection-one', record_revision: '2',
+});
+const options = (projectId: string) => ({
+  connections: [reference(projectId)], sources: [{ ...reference(projectId, 'environment'), record_id: 'environment-one' }],
+  regions: [], capabilities: ['investigation' as const], unavailable_reasons: ['region_options_unavailable'],
+});
+const configuration = (projectId: string) => ({ value: {
+  scope: { tenant_id: 'tenant-one', product_id: 'product-one', project_id: projectId, relationship_revision: '3' },
+  configuration_id: 'config-one', revision: 2, state: 'needs_input' as const, handoff_state: 'pending', hash: 'hash',
+  inherited_fields: ['purpose', 'source_refs'], gaps: ['investigation.needs_space'],
+  settings: { service_id: 'devops' as const, profile_ref: reference(projectId, 'product'), source_refs: options(projectId).sources,
+    capabilities: ['investigation' as const], enabled: false as const, visibility: 'only_me' as const,
+    exclusions: [], overrides: [], triggers: [] as [], devops: { hosting_connection_ref: reference(projectId),
+      access_policy_ref: reference(projectId), region: 'us-east-1', space_mode: 'create' as const,
+      accounts: [], integrations: [], authentication_mode: 'scoped_iam_federation' as const,
+      permitted_native_actions: [], knowledge_policy: { source_refs: [], visibility: 'only_me' as const,
+        publish_results: false, refresh: 'manual' as const }, trigger_policies: [], prevention_enabled: false,
+      retention_days: 30, browser_launch_policy: 'disabled' as const },
+  },
+}, etag: '"two"' });
+
+describe('DevOps project configuration', () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    vi.mocked(getDevOpsOptions).mockImplementation(async (_, projectId) => options(projectId));
+    vi.mocked(listDevOpsBindings).mockResolvedValue({ items: [] });
+    vi.mocked(listDevOpsRuns).mockResolvedValue({ items: [] });
+    vi.mocked(listDevOpsResults).mockResolvedValue({ items: [] });
+    vi.mocked(getDevOpsConfiguration).mockImplementation(async (_, projectId) => configuration(projectId) as never);
+  });
+
+  it('shows inherited values and gaps, saves explicit project overrides without starting setup', async () => {
+    vi.mocked(saveDevOpsConfiguration).mockResolvedValue({ ...configuration('project-one'), etag: '"three"' } as never);
+    render(<DevOpsServiceTab productId="product-one" projectId="project-one" tenantId="tenant-one" />);
+    expect(await screen.findByText(/Inherited from Profile: purpose, source_refs/)).toBeInTheDocument();
+    expect(screen.getByText(/investigation.needs_space/)).toBeInTheDocument();
+    expect(screen.getByText(/region_options_unavailable/)).toBeInTheDocument();
+    await userEvent.clear(screen.getByLabelText('AWS Region'));
+    await userEvent.type(screen.getByLabelText('AWS Region'), 'us-west-2');
+    await userEvent.type(screen.getByLabelText('Reason for explicit Region or environment override'), 'Use the project workload Region');
+    await userEvent.click(screen.getByRole('button', { name: 'Save DevOps configuration' }));
+    await waitFor(() => expect(saveDevOpsConfiguration).toHaveBeenCalledWith('product-one', 'project-one', expect.objectContaining({
+      service_id: 'devops', capabilities: ['investigation'], enabled: false, triggers: [],
+      region: 'us-west-2', devops: expect.objectContaining({ region: 'us-west-2', space_mode: 'create', accounts: [], integrations: [] }),
+      overrides: [{ field: 'region', reason: 'Use the project workload Region', value: 'us-west-2' }],
+    }), '"two"'));
+    expect(await screen.findByText(/No provider setup or paid work was started/)).toBeInTheDocument();
+  });
+
+  it('ignores late responses from the previous project and rejects foreign choices', async () => {
+    let resolveOld!: (value: ReturnType<typeof options>) => void;
+    vi.mocked(getDevOpsOptions).mockImplementation((_, projectId) => projectId === 'project-one'
+      ? new Promise(resolve => { resolveOld = resolve; }) : Promise.resolve(options(projectId)));
+    const view = render(<DevOpsServiceTab productId="product-one" projectId="project-one" tenantId="tenant-one" />);
+    view.rerender(<DevOpsServiceTab productId="product-one" projectId="project-two" tenantId="tenant-one" />);
+    expect(await screen.findByText(/Project project-two/)).toBeInTheDocument();
+    await screen.findByText(/Inherited from Profile: purpose, source_refs/);
+    resolveOld(options('project-one'));
+    await waitFor(() => expect(screen.queryByText(/Project project-one/)).not.toBeInTheDocument());
+    expect(saveDevOpsConfiguration).not.toHaveBeenCalled();
+    vi.mocked(getDevOpsOptions).mockResolvedValueOnce(options('project-one'));
+    await userEvent.click(screen.getByRole('button', { name: 'Refresh DevOps configuration' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('access is unavailable');
+    expect(screen.queryByText(/Inherited from Profile/)).not.toBeInTheDocument();
+  });
+
+  it('keeps unsaved selections visible when saving fails', async () => {
+    vi.mocked(saveDevOpsConfiguration).mockRejectedValue({ status: 503 });
+    render(<DevOpsServiceTab productId="product-one" projectId="project-one" tenantId="tenant-one" />);
+    await screen.findByText(/Inherited from Profile/);
+    await userEvent.clear(screen.getByLabelText('AWS Region'));
+    await userEvent.type(screen.getByLabelText('AWS Region'), 'us-west-2');
+    await userEvent.type(screen.getByLabelText('Reason for explicit Region or environment override'), 'Choose project Region');
+    await userEvent.click(screen.getByRole('button', { name: 'Save DevOps configuration' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('could not be confirmed');
+    expect(screen.getByLabelText('AWS Region')).toHaveValue('us-west-2');
+    expect(screen.getByRole('button', { name: 'Save DevOps configuration' })).toBeDisabled();
+  });
+
+  it('retains stale edits until the operator confirms a refresh and never replays them', async () => {
+    vi.mocked(saveDevOpsConfiguration).mockRejectedValue({ status: 412 });
+    const latest = { ...configuration('project-one'), value: { ...configuration('project-one').value, revision: 5 } };
+    vi.mocked(getDevOpsConfiguration).mockResolvedValueOnce(configuration('project-one') as never).mockResolvedValueOnce(latest as never);
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    render(<DevOpsServiceTab productId="product-one" projectId="project-one" tenantId="tenant-one" />);
+    await screen.findByText(/Inherited from Profile/);
+    await userEvent.clear(screen.getByLabelText('AWS Region'));
+    await userEvent.type(screen.getByLabelText('AWS Region'), 'us-west-2');
+    await userEvent.type(screen.getByLabelText('Reason for explicit Region or environment override'), 'Project workload region');
+    await userEvent.click(screen.getByRole('button', { name: 'Save DevOps configuration' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('changed elsewhere');
+    expect(screen.getByLabelText('AWS Region')).toHaveValue('us-west-2');
+    expect(screen.getByRole('button', { name: 'Save DevOps configuration' })).toBeDisabled();
+    await userEvent.click(screen.getByRole('button', { name: 'Refresh DevOps configuration' }));
+    expect(confirm).toHaveBeenCalled();
+    expect(getDevOpsConfiguration).toHaveBeenCalledTimes(1);
+    expect(screen.getByLabelText('AWS Region')).toHaveValue('us-west-2');
+    confirm.mockReturnValue(true);
+    await userEvent.click(screen.getByRole('button', { name: 'Refresh DevOps configuration' }));
+    await waitFor(() => expect(screen.getByText(/revision 5/)).toBeInTheDocument());
+    expect(screen.getByLabelText('AWS Region')).toHaveValue('us-east-1');
+    expect(saveDevOpsConfiguration).toHaveBeenCalledTimes(1);
+    confirm.mockRestore();
+  });
+
+  it('removes scoped content after access is denied during configuration save', async () => {
+    vi.mocked(saveDevOpsConfiguration).mockRejectedValue({ status: 403 });
+    render(<DevOpsServiceTab productId="product-one" projectId="project-one" tenantId="tenant-one" />);
+    await screen.findByText(/Inherited from Profile/);
+    await userEvent.type(screen.getByLabelText('Reason for explicit Region or environment override'), 'Confirm saved region');
+    await userEvent.click(screen.getByRole('button', { name: 'Save DevOps configuration' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('access is unavailable');
+    expect(screen.queryByText(/Inherited from Profile/)).not.toBeInTheDocument();
+  });
+});

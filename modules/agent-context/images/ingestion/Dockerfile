@@ -169,7 +169,7 @@ RUN crawl4ai-setup && python -m playwright install chromium
 # ownership guards imported by ingest-url.py and ingest-doc.py (#5658). Without
 # them those scripts die at import, which is the correct failure mode but a
 # needless one — they are listed here and asserted by the smoke check below.
-COPY config.py telemetry.py tracing.py metrics.py s3_store.py wiki_store.py code_embedder.py sbom_parser.py db.py stage_tracker.py github_auth.py scope.py status_callback.py ingestion_result.py registry_reader.py lang_go.py url_denylist.py url_fetch.py browser_fetch.py s3_source_guard.py source_admission.py repo_acl.py /app/
+COPY config.py telemetry.py tracing.py metrics.py s3_store.py wiki_store.py code_embedder.py sbom_parser.py db.py stage_tracker.py github_auth.py scope.py status_callback.py ingestion_result.py registry_reader.py lang_go.py url_denylist.py url_fetch.py browser_fetch.py s3_source_guard.py source_admission.py repo_acl.py job_client.py receive-job.py queue-refresh.py stored_code_index.py /app/
 COPY scip_ingester.py scip_indexer.py scip_neptune_csv.py scip_neptune_loader.py /app/
 COPY iac_terraform_parser.py iac_neptune_csv.py /app/
 COPY source_snapshot.py isolated_runner.py isolated_parser.py dep_preparation.py \

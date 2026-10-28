@@ -166,6 +166,43 @@ async def test_governed_replay_retains_claim_attempt_and_shared_budget(session, 
     assert claims[0].active_run_id == pending.envelope["message_id"]
 
 
+@pytest.mark.parametrize(
+    "status,bound,failures",
+    [("active", False, 0), ("completed", False, 0), ("cancelled", False, 0), ("revoked", False, 0), ("pending", True, 0), ("pending", False, 1)],
+)
+async def test_started_worker_is_not_replayed_after_claim_handoff(session, protected_engine, work_claims_enabled, status, bound, failures):
+    from src.orchestration.models import OrchestrationWorkClaim
+
+    store, writer = protected_engine
+    await _ready_story(session)
+    first = await run_dispatch_pass(session, _config())
+    await session.commit()
+    pending = first.pending[0]
+    writer.provision(pending)
+    store.client.update_item(
+        TableName=store.table,
+        Key={"pk": {"S": f"TENANT#{pending.org_id}"}, "sk": {"S": f"EXEC#{pending.envelope['message_id']}"}},
+        UpdateExpression="SET #s = :s",
+        ExpressionAttributeNames={"#s": "status"},
+        ExpressionAttributeValues={":s": {"S": status}},
+    )
+    if bound:
+        store.client.update_item(
+            TableName=store.table,
+            Key={"pk": {"S": f"TENANT#{pending.org_id}"}, "sk": {"S": f"EXEC#{pending.envelope['message_id']}"}},
+            UpdateExpression="SET workload_binding = :b",
+            ExpressionAttributeValues={":b": {"S": "verified-pod"}},
+        )
+    claim = (await session.scalars(select(OrchestrationWorkClaim))).one()
+    claim.active_run_id = "reviewer-invocation"
+    await session.commit()
+
+    second = await run_dispatch_pass(session, _config())
+    assert second.pending == []
+    assert second.publish_failed == failures
+    assert claim.active_run_id == "reviewer-invocation"
+
+
 @pytest.mark.parametrize("interruption", ["before_publish", "lost_ack"])
 @pytest.mark.parametrize("restart_repo", ["example/b", ""])
 async def test_product_dispatch_replays_frozen_assignment_after_restart(

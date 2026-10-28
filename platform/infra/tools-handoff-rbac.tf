@@ -28,6 +28,15 @@ resource "kubernetes_role_v1" "tools_handoff" {
     verbs          = ["get", "patch", "watch"]
   }
   dynamic "rule" {
+    for_each = each.key == "gateway" ? [true] : []
+    content {
+      api_groups     = [""]
+      resources      = ["configmaps"]
+      resource_names = ["adp-tool-adapter-runtime"]
+      verbs          = ["get", "patch"]
+    }
+  }
+  dynamic "rule" {
     for_each = each.key == "adapter" ? [true] : []
     content {
       api_groups     = [""]
@@ -45,6 +54,21 @@ resource "kubernetes_role_v1" "tools_handoff" {
       verbs          = ["get"]
     }
   }
+}
+
+# Terraform owns this object's lifecycle; the fenced connector handoff owns its
+# data. Ordinary platform and application deployments preserve the active release.
+resource "kubernetes_config_map_v1" "tools_adapter_runtime" {
+  count = var.enable_tools_handoff_deployment ? 1 : 0
+  metadata {
+    name      = "adp-tool-adapter-runtime"
+    namespace = "adp-gateway"
+  }
+  data = {}
+  lifecycle {
+    ignore_changes = [data]
+  }
+  depends_on = [null_resource.tools_release_namespace]
 }
 
 resource "kubernetes_role_binding_v1" "tools_handoff" {

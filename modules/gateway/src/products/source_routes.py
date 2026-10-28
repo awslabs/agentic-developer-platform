@@ -74,7 +74,7 @@ async def connection_access(db: AsyncSession, actor: TokenContext, binding: Prod
     if actor is None:
         return None
     if binding.installation_id is not None:
-        mapping = await db.get(ChannelTenantMap, binding.installation_id)
+        mapping = await db.get(ChannelTenantMap, binding.installation_id, with_for_update=lock, populate_existing=lock)
         if (
             mapping is None
             or mapping.org_id != actor.org_id

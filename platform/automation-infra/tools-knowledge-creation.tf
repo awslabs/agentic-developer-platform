@@ -14,7 +14,7 @@ variable "tools_knowledge_target_creation" {
   default = null
   validation {
     condition = var.tools_knowledge_target_creation == null ? true : (
-      var.enable_tools_deployment &&
+      (var.enable_tools_deployment || (var.enable_tools_handoff_deployment && var.enable_tools_handoff_preparation)) &&
       can(regex("^vpc-[a-f0-9]{8,17}$", var.tools_knowledge_target_creation.vpc_id)) &&
       length(var.tools_knowledge_target_creation.subnet_ids) >= 2 &&
       length(var.tools_knowledge_target_creation.subnet_ids) <= 16 &&
@@ -23,32 +23,36 @@ variable "tools_knowledge_target_creation" {
       length(var.tools_knowledge_target_creation.security_group_ids) <= 5 &&
       alltrue([for id in var.tools_knowledge_target_creation.security_group_ids : can(regex("^sg-[a-f0-9]{8,17}$", id))])
     )
-    error_message = "Enable the tools release identity and select an exact existing VPC, at least two private subnets and explicit Knowledge resource-gateway security groups."
+    error_message = "Enable tools deployment or handoff preparation and select an exact existing VPC, at least two private subnets and explicit resource-gateway security groups."
   }
 }
 
 locals {
   tools_knowledge_create = var.enable_tools_deployment && var.tools_knowledge_target_creation != null
+  tools_private_target_create = (
+    var.enable_tools_deployment || (var.enable_tools_handoff_deployment && var.enable_tools_handoff_preparation)
+  ) && var.tools_knowledge_target_creation != null
   tools_knowledge_ec2_actions = [
     "ec2:CreateNetworkInterface", "ec2:DescribeVpcs", "ec2:DescribeSubnets", "ec2:DescribeSecurityGroups",
   ]
-  tools_knowledge_actions      = local.tools_knowledge_create ? concat(["bedrock-agentcore:CreateGatewayTarget", "iam:CreateServiceLinkedRole"], local.tools_knowledge_ec2_actions) : []
+  tools_private_target_actions = concat(["bedrock-agentcore:CreateGatewayTarget", "iam:CreateServiceLinkedRole"], local.tools_knowledge_ec2_actions)
+  tools_knowledge_actions      = local.tools_knowledge_create ? local.tools_private_target_actions : []
   tools_knowledge_network_role = "arn:aws:iam::${local.tools_account}:role/aws-service-role/bedrock-agentcore.amazonaws.com/AWSServiceRoleForBedrockAgentCoreGatewayNetwork"
-  tools_knowledge_vpc          = local.tools_knowledge_create ? "arn:aws:ec2:${var.aws_region}:${local.tools_account}:vpc/${var.tools_knowledge_target_creation.vpc_id}" : ""
+  tools_knowledge_vpc          = local.tools_private_target_create ? "arn:aws:ec2:${var.aws_region}:${local.tools_account}:vpc/${var.tools_knowledge_target_creation.vpc_id}" : ""
   tools_knowledge_eni          = "arn:aws:ec2:${var.aws_region}:${local.tools_account}:network-interface/*"
-  tools_knowledge_network = local.tools_knowledge_create ? concat(
+  tools_knowledge_network = local.tools_private_target_create ? concat(
     [for id in sort(tolist(var.tools_knowledge_target_creation.subnet_ids)) : "arn:aws:ec2:${var.aws_region}:${local.tools_account}:subnet/${id}"],
     [for id in sort(tolist(var.tools_knowledge_target_creation.security_group_ids)) : "arn:aws:ec2:${var.aws_region}:${local.tools_account}:security-group/${id}"],
   ) : []
 }
 
 data "aws_subnet" "tools_knowledge" {
-  for_each = local.tools_knowledge_create ? var.tools_knowledge_target_creation.subnet_ids : toset([])
+  for_each = local.tools_private_target_create ? var.tools_knowledge_target_creation.subnet_ids : toset([])
   id       = each.value
 }
 
 data "aws_security_group" "tools_knowledge" {
-  for_each = local.tools_knowledge_create ? var.tools_knowledge_target_creation.security_group_ids : toset([])
+  for_each = local.tools_private_target_create ? var.tools_knowledge_target_creation.security_group_ids : toset([])
   id       = each.value
 }
 
@@ -84,7 +88,7 @@ locals {
 }
 
 resource "aws_iam_policy" "tools_knowledge_creation" {
-  count  = local.tools_knowledge_create ? 1 : 0
+  count  = local.tools_private_target_create ? 1 : 0
   name   = "${var.name_prefix}-tools-knowledge-creation"
   policy = local.tools_knowledge_policy
   lifecycle {

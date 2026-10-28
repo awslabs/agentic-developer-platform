@@ -6,17 +6,35 @@ from hashlib import sha256
 from uuid import uuid4
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from l5_services.devops.release_prerequisites import release_eligible, selected_repository
+from l5_services.devops.verification_targets import (
+    verification_description,
+    verify_target,
+)
 from l5_services.dispatcher import dispatch_work
+from l5_services.models.binding import Binding
+from l5_services.models.configuration import Configuration
 from l5_services.models.preparation import AdmissionPreparation
 from l5_services.models.receipt import RunReceipt
 from l5_services.models.run import Run, view_run
 from l5_services.models.work import Work
 from l5_services.run_access import RunStore
 from l5_services.run_input import validate_run_input
+from l5_services.wa_fence import active_generation
+
+
+FINOPS_AUTHORITY_FIELDS = frozenset({
+    "scope", "service_id", "actor_id", "actor_type", "configuration_id", "configuration_revision",
+    "configuration_hash", "configuration_enabled", "binding_id", "binding_generation",
+    "binding_state", "connection_ref", "binding_connection_ref", "delegation_id",
+    "delegation_version", "delegation_active", "native_qualified", "native_agent_ref",
+    "billing_scope", "profile_ref", "trigger", "adapter_revision", "visibility", "classification",
+    "causal_origin", "exclusions", "max_bytes", "max_files", "monitoring_policy", "limits", "event_id",
+})
 
 
 async def persist_admission(session: AsyncSession, run: Run, receipt: RunReceipt, work: Work) -> None:
@@ -24,8 +42,45 @@ async def persist_admission(session: AsyncSession, run: Run, receipt: RunReceipt
             and run.run_id == receipt.run_id == work.run_id):
         raise ValueError("run, receipt and work must describe the same scoped admission")
     try:
+        if run.service_id == "well_architected":
+            locked = await session.execute(update(Configuration).where(
+                Configuration.tenant_id == run.tenant_id,
+                Configuration.configuration_id == run.configuration_id,
+                Configuration.product_id == run.product_id,
+                Configuration.project_id == run.project_id,
+                Configuration.service_id == run.service_id,
+                Configuration.current_revision == run.configuration_revision,
+            ).values(current_revision=Configuration.current_revision))
+            if locked.rowcount != 1:
+                raise HTTPException(409, detail={"code": "stale_revision"})
+            locked = await session.execute(update(Binding).where(
+                Binding.tenant_id == run.tenant_id,
+                Binding.binding_id == run.binding_id,
+                Binding.configuration_id == run.configuration_id,
+                Binding.service_id == run.service_id,
+                Binding.generation == run.binding_generation,
+                Binding.state == "ready",
+            ).values(generation=Binding.generation))
+            if locked.rowcount != 1:
+                raise HTTPException(409, detail={"code": "stale_binding_generation"})
+            if await active_generation(session, run.tenant_id, configuration_id=run.configuration_id):
+                raise HTTPException(409, detail={"code": "native_generation_active"})
         session.add(run)
         await session.flush()
+        if run.service_id == "well_architected" and (run.admission or {}).get("source_snapshots"):
+            from l5_services.source_retention import RetentionError, pin_source_hold
+
+            retention = run.admission.get("source_retention") or {}
+            try:
+                required_until = _instant(retention.get("required_until"))
+                policy_expires_at = _instant(retention.get("policy_expires_at"))
+                for snapshot in run.admission["source_snapshots"]:
+                    for name in ("content", "file_manifest"):
+                        await pin_source_hold(session, run, snapshot[name], snapshot=snapshot,
+                                              required_until=required_until, policy_expires_at=policy_expires_at,
+                                              now=datetime.now(UTC))
+            except (RetentionError, HTTPException, KeyError, TypeError) as error:
+                raise HTTPException(409, detail={"code": "source_retention_unavailable"}) from error
         if receipt.operation == "retry":
             receipt.response = view_run(run)
         session.add_all((receipt, work))
@@ -50,17 +105,33 @@ def _instant(value):
 
 
 def _exact_sources(run_input, scope):
+    if run_input.get("capability") == "release_readiness" and run_input.get("service_id") == "devops":
+        options = run_input["devops_input"]
+        head = options["repository_ref"]
+        base = {**head, "record_revision": options["base_revision"]}
+        if any(source["tenant_id"] != scope["tenant_id"] or source["project_id"] != scope["project_id"]
+               for source in (base, head)):
+            _reject_source()
+        return [base, head]
+    if run_input.get("service_id") == "devops":
+        return []
+    if run_input.get("service_id") == "finops" and not run_input.get("sources"):
+        return []
     sources = run_input.get("sources")
     capability = run_input.get("capability")
     source_type = {"threat_model": "document", "code_review": "repository_commit"}.get(capability)
-    if source_type is None or not isinstance(sources, list) or not 1 <= len(sources) <= 100:
+    if run_input.get("service_id") == "transform":
+        source_type = "repository_commit"
+    finops_context = run_input.get("service_id") == "finops" and capability == "cost_inquiry"
+    if (source_type is None and not finops_context
+            or not isinstance(sources, list) or not 1 <= len(sources) <= 100):
         _reject_source()
     keys = ("tenant_id", "project_id", "source_connection_id", "record_type", "record_id", "record_revision")
     for source in sources:
         if (not isinstance(source, dict) or set(source) != set(keys)
                 or any(not isinstance(source[key], str) or not source[key].strip() for key in keys)
                 or source["tenant_id"] != scope["tenant_id"] or source["project_id"] != scope["project_id"]
-                or source["record_type"] != source_type
+                or source["record_type"] not in ({"document", "repository_commit"} if finops_context else {source_type})
                 or source["record_revision"].lower() in {"head", "latest", "null"}):
             _reject_source()
     if len({json.dumps(source, sort_keys=True) for source in sources}) != len(sources):
@@ -93,16 +164,75 @@ def _verify_snapshot(snapshot, source, exclusions, deadline):
 
 def _validate_target(run_input, verified):
     trigger = verified.get("trigger")
+    scope = verified.get("scope") or {}
+    if verified.get("service_id") == "devops":
+        options = run_input.get("devops_input") or {}
+        if run_input.get("capability") == "release_readiness" and isinstance(trigger, dict):
+            if (not selected_repository(trigger, options.get("repository_ref"))
+                    or not release_eligible(options, verified.get("release_eligibility"), scope,
+                                            verified.get("connection_ref") or {}, verified.get("native_space_ref") or {})):
+                raise HTTPException(409, detail={"code": "release_prerequisite_unavailable"})
+        resources = options.get("resource_refs") or []
+        telemetry = options.get("telemetry_refs") or []
+        if (run_input.get("service_id") != "devops"
+                or any((reference["tenant_id"], reference["project_id"])
+                       != (scope.get("tenant_id"), scope.get("project_id"))
+                       for reference in resources + telemetry)
+                or not isinstance(trigger, dict)
+                or (run_input.get("capability") in {"investigation", "release_verification"}
+                    and trigger.get("resource_refs") != resources)
+                or (run_input.get("capability") == "release_readiness" and not selected_repository(trigger, options.get("repository_ref")))
+                or (run_input.get("capability") in {"investigation", "release_verification"}
+                    and trigger.get("telemetry_refs") != telemetry)):
+            raise HTTPException(404, detail={"code": "not_found"})
+    elif verified.get("service_id") == "finops":
+        agent = verified.get("native_agent_ref") or {}
+        if (run_input.get("service_id") != "finops" or run_input.get("capability") != "cost_inquiry"
+                or verified.get("native_qualified") is not True
+                or agent.get("record_type") != "finops_agent"
+                or agent.get("tenant_id") != scope.get("tenant_id")
+                or agent.get("project_id") != scope.get("project_id")
+                or not agent.get("record_id")):
+            raise HTTPException(409, detail={"code": "native_unqualified"})
+    elif verified.get("service_id") == "transform":
+        from pydantic import ValidationError
+
+        from l5_services.adapters.transform.qualification import ProviderQualification
+        from l5_services.transform_contract import TransformSettings
+
+        try:
+            qualification = ProviderQualification.model_validate(verified.get("transform_qualification"))
+            settings = TransformSettings.model_validate(verified.get("transform_settings"))
+        except (ValidationError, TypeError, ValueError):
+            raise HTTPException(409, detail={"code": "native_unqualified"}) from None
+        if not qualification.ready_for_submission:
+            raise HTTPException(409, detail={"code": "native_unqualified"})
+        from l5_services.adapters.transform.baseline import pinned_test_policy
+
+        try:
+            pinned_test_policy(verified)
+        except (ValueError, TypeError):
+            raise HTTPException(409, detail={"code": "transform_test_policy_unavailable"}) from None
+        if (run_input["sources"][0] not in verified.get("source_refs", [])
+                or settings.connection_ref.model_dump() != verified.get("connection_ref")
+                or settings.executor_binding_ref.model_dump() != verified.get("qualified_executor_ref")
+                or run_input["capability"] not in verified.get("capabilities", [])
+                or trigger.get("source_refs") != run_input["sources"]):
+            raise HTTPException(409, detail={"code": "transform_readiness_unavailable"})
+    elif verified.get("service_id") != "security" or run_input.get("service_id", "security") != "security":
+        raise HTTPException(404, detail={"code": "not_found"})
     if verified.get("configuration_enabled") is not True:
         raise HTTPException(409, detail={"code": "configuration_disabled"})
     if not isinstance(trigger, dict) or trigger.get("enabled") is not True:
         raise HTTPException(409, detail={"code": "trigger_disabled"})
     if (trigger.get("capability") != run_input.get("capability")
             or trigger.get("binding_id") != run_input.get("binding_id")
-            or trigger.get("source_refs") != run_input.get("sources")):
+            or (verified.get("service_id") == "security"
+                and trigger.get("source_refs") != run_input.get("sources"))):
         raise HTTPException(404, detail={"code": "not_found"})
     kind = trigger.get("kind")
-    if (kind not in {"manual", "pull_request", "document_revision", "schedule"}
+    if (kind not in ({"manual", "pull_request", "document_revision", "schedule"}
+                    | ({"native_event"} if verified.get("service_id") == "devops" else set()))
             or (kind == "manual") != (verified.get("event_id") is None)
             or verified.get("actor_type") != ("human" if kind == "manual" else "service")):
         raise HTTPException(409, detail={"code": "trigger_mismatch"})
@@ -110,15 +240,60 @@ def _validate_target(run_input, verified):
         raise HTTPException(409, detail={"code": "binding_or_delegation_unavailable"})
     if verified.get("connection_ref") != verified.get("binding_connection_ref"):
         raise HTTPException(409, detail={"code": "binding_or_delegation_unavailable"})
+    if run_input.get("capability") == "code_review":
+        space = verified.get("native_space_ref") or {}
+        identity = verified.get("provider_identity") or {}
+        registration = verified.get("source_registration") or {}
+        if (kind not in {"manual", "pull_request", "schedule"}
+                or kind == "pull_request" and (verified.get("event_kind") != kind
+                or verified.get("event_source_ref") != run_input["sources"][-1])
+                or kind == "schedule" and (verified.get("event_kind") != kind
+                                           or verified.get("event_source_ref") is not None)
+                or kind == "manual" and verified.get("event_source_ref") is not None):
+            raise HTTPException(404, detail={"code": "not_found"})
+        if (space.get("tenant_id") != scope.get("tenant_id")
+                or space.get("project_id") != scope.get("project_id")
+                or space.get("source_connection_id") != verified["connection_ref"]["source_connection_id"]
+                or space.get("record_type") != "security_space" or not space.get("record_id")
+                or identity.get("region") != "us-east-1"
+                or not all(identity.get(field) for field in ("account_id", "role_arn"))
+                or not registration.get("service_role") or not registration.get("bucket")):
+            raise HTTPException(409, detail={"code": "source_readiness_unverified"})
 
 
 async def admit_run(
     session: AsyncSession, source_client, run_input: dict, verified: dict, idempotency_key: str,
     *, now: datetime | None = None, retry_of: str | None = None, reason: str | None = None,
+    budget_guard=None, verification_reader=None,
 ) -> Run:
     """Admit a request after the caller has verified scope, binding and delegation."""
     now = now or datetime.now(UTC)
     validate_run_input(run_input)
+    if run_input.get("service_id") == "finops":
+        agent = verified.get("native_agent_ref") or {}
+        billing = verified.get("billing_scope") or {}
+        if (set(verified) - FINOPS_AUTHORITY_FIELDS
+                or not isinstance(agent, dict)
+                or set(agent) - {"tenant_id", "project_id", "source_connection_id",
+                                 "record_type", "record_id", "record_revision"}
+                or any(not isinstance(value, str) or not value for value in agent.values())
+                or not isinstance(billing, dict)
+                or set(billing) - {"account_ids", "view_ref", "filter_digest", "role_policy_digest",
+                                   "observed_at", "scope_generation", "scope_digest", "snapshot_artifact"}
+                or type(billing.get("scope_generation")) is not int
+                or any(not isinstance(value, str) or not value for key, value in billing.items()
+                       if key not in {"scope_generation", "account_ids", "snapshot_artifact"})
+                or ("snapshot_artifact" in billing and (
+                    not isinstance(billing["snapshot_artifact"], dict)
+                    or set(billing["snapshot_artifact"]) != {"artifact_id", "version", "sha256"}
+                    or any(not isinstance(value, str) or not value
+                           for value in billing["snapshot_artifact"].values())
+                    or len(billing["snapshot_artifact"]["sha256"]) != 64
+                    or any(character not in "0123456789abcdef"
+                           for character in billing["snapshot_artifact"]["sha256"])))
+                or ("account_ids" in billing and (not isinstance(billing["account_ids"], list)
+                    or any(not isinstance(account, str) or not account for account in billing["account_ids"])))):
+            raise HTTPException(409, detail={"code": "native_unqualified"})
     scope = verified["scope"]
     tenant_id, product_id, project_id = (scope[field] for field in ("tenant_id", "product_id", "project_id"))
     service_id, actor_id = verified["service_id"], verified["actor_id"]
@@ -160,6 +335,18 @@ async def admit_run(
             await store.retryable(retry_of)
     if previous is not None:
         return previous
+    run_id = str(uuid4())
+    verification = None
+    if run_input.get("capability") == "release_verification":
+        verification = await verify_target(
+            run_input["devops_input"], scope, verification_reader, now=now,
+            deadline=now + timedelta(seconds=verified["limits"]["deadline_seconds"]),
+        )
+        try:
+            verification_description(scope, verification, run_input["devops_input"]["scenarios"],
+                                     run_id=run_id, attempt_id=str(uuid4()), token="0" * 64)
+        except ValueError:
+            raise HTTPException(422, detail={"code": "verification_description_too_large"}) from None
     sources = _exact_sources(run_input, scope)
     if (run_input.get("configuration_revision") != verified["configuration_revision"]
             or run_input.get("binding_id") != verified["binding_id"]):
@@ -183,6 +370,13 @@ async def admit_run(
         raise HTTPException(409, detail={"code": "idempotency_conflict"})
     if preparation.verified != verified:
         raise HTTPException(409, detail={"code": "stale_revision"})
+    if service_id in {"devops", "finops", "transform"}:
+        if budget_guard is None:
+            raise HTTPException(503, detail={"code": "budget_authority_unavailable"})
+        previous = await budget_guard(session, verified["limits"], scope, now, replay)
+        if previous is not None:
+            await session.commit()
+            return previous
     deadline = preparation.deadline_at.replace(tzinfo=preparation.deadline_at.tzinfo or UTC)
     if deadline <= now:
         raise HTTPException(410, detail={"code": "source_expired"})
@@ -202,13 +396,37 @@ async def admit_run(
         )
         _verify_snapshot(snapshot, source, exclusions, deadline)
         snapshots.append(snapshot)
-    run_id = str(uuid4())
     fields = (
         "scope", "profile_ref", "connection_ref", "delegation_id", "delegation_version",
         "binding_generation", "actor_id", "configuration_hash", "adapter_revision", "limits",
         "visibility", "classification", "causal_origin", "exclusions", "monitoring_policy",
     )
     admission = {field: verified[field] for field in fields}
+    if service_id == "devops":
+        admission["service_id"] = "devops"
+        admission["native_space_ref"] = verified["native_space_ref"]
+        admission["provider_identity"] = verified["provider_identity"]
+        if verification is not None:
+            admission["verification"] = verification
+        if run_input["capability"] == "release_readiness":
+            admission["release_eligibility"] = verified["release_eligibility"]
+    elif service_id == "finops":
+        admission["service_id"] = "finops"
+        admission["native_agent_ref"] = verified["native_agent_ref"]
+        admission["billing_scope"] = verified["billing_scope"]
+    elif service_id == "transform":
+        admission["service_id"] = "transform"
+        admission["transform_settings"] = verified["transform_settings"]
+        admission["transform_qualification"] = verified["transform_qualification"]
+        admission["transform_test_policy"] = verified["transform_test_policy"]
+        if run_input["transform_input"]["goal"]["kind"] == "dependency_upgrade":
+            admission["transform_artifact_hashes"] = verified.get("transform_artifact_hashes")
+    elif run_input.get("capability") == "code_review":
+        admission["native_space_ref"] = verified["native_space_ref"]
+        admission["provider_identity"] = verified["provider_identity"]
+        admission["source_registration"] = verified["source_registration"]
+        admission["event_kind"] = verified["trigger"]["kind"]
+        admission["event_source_ref"] = verified.get("event_source_ref")
     admission.update(admitted_at=now.isoformat().replace("+00:00", "Z"),
                      expires_at=deadline.isoformat().replace("+00:00", "Z"), source_snapshots=snapshots)
     if verified.get("event_id") is not None:
@@ -245,13 +463,15 @@ async def admit_run(
 
 async def retry_and_dispatch(
     session, sessions, source_client, publish, verified, run_id, reason, idempotency_key, *, now=None,
+    budget_guard=None,
 ):
     scope = verified["scope"]
     store = RunStore(session, scope["tenant_id"], scope["product_id"], scope["project_id"],
                      verified["service_id"], verified["actor_id"], scope["relationship_revision"])
     original = await store.owned(run_id)
     await submit_and_dispatch(session, sessions, source_client, publish, original.input, verified,
-                              idempotency_key, now=now, retry_of=run_id, reason=reason)
+                              idempotency_key, now=now, retry_of=run_id, reason=reason,
+                              budget_guard=budget_guard)
     receipt = await session.get(RunReceipt, store.receipt_key("retry", idempotency_key))
     return receipt.response
 
@@ -291,11 +511,12 @@ async def reconcile_and_dispatch(store, sessions, publish, run_id, reason, idemp
 async def submit_and_dispatch(
     session: AsyncSession, sessions, source_client, publish, run_input: dict, verified: dict,
     idempotency_key: str, *, now: datetime | None = None,
-    retry_of: str | None = None, reason: str | None = None,
+    retry_of: str | None = None, reason: str | None = None, budget_guard=None, verification_reader=None,
 ) -> Run:
     """Attempt immediate publication only after a durable admission or replay."""
     run = await admit_run(session, source_client, run_input, verified, idempotency_key, now=now,
-                          retry_of=retry_of, reason=reason)
+                          retry_of=retry_of, reason=reason, budget_guard=budget_guard,
+                          verification_reader=verification_reader)
     try:
         async with sessions() as independent:
             work_id = await independent.scalar(select(Work.work_id).where(

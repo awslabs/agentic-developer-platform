@@ -1,0 +1,631 @@
+{
+  "version": 2,
+  "issue": 8881,
+  "updated_at": "2026-10-28T05:16:47.393Z",
+  "node_address": "l5-devops-8865/epic-8865/w03-operations-clients/da16-build",
+  "flow_id": "06fb767a-31dc-4546-abf0-e5b632930fe7",
+  "plan": [
+    {
+      "id": "scope",
+      "title": "Manage each project's DevOps configuration and bindings without crossing scopes",
+      "status": "blocked",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-t2",
+        "AC-01-t-live"
+      ],
+      "completed": 4,
+      "total": 5
+    },
+    {
+      "id": "operate",
+      "title": "Run DevOps work and manage its outcomes without duplicating submissions",
+      "status": "blocked",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-c-wire",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t-live"
+      ],
+      "completed": 4,
+      "total": 5
+    },
+    {
+      "id": "safety",
+      "title": "Reject unsafe requests clearly while preserving Security commands",
+      "status": "blocked",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3",
+        "AC-03-t4",
+        "AC-03-t-live"
+      ],
+      "completed": 5,
+      "total": 6
+    },
+    {
+      "id": "prove",
+      "title": "Make the installed behavior reproducible with isolated scenarios",
+      "status": "done",
+      "taskIds": [
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "SCN-03-c1",
+        "SCN-03-t1"
+      ],
+      "completed": 6,
+      "total": 6
+    },
+    {
+      "id": "ci-repair",
+      "title": "Restore the required gateway quality gate without changing behavior",
+      "status": "done",
+      "taskIds": [
+        "CI-ruff-format"
+      ],
+      "completed": 1,
+      "total": 1
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Expose scoped DevOps configuration and binding commands",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/cli/adp-service.py"
+      ],
+      "note": "Implementation unchanged; installed configuration tests pass after the formatting repair.",
+      "planStep": {
+        "id": "scope",
+        "title": "Manage each project's DevOps configuration and bindings without crossing scopes"
+      },
+      "commits": [
+        "a25a958"
+      ],
+      "started_at": "2026-10-28T04:23:41.958Z",
+      "finished_at": "2026-10-28T04:28:09.334Z",
+      "run_id": "orch:5b748aa9-5e58-51d0-a7e0-7dd2679a6579",
+      "attempt": 1,
+      "checkpoint_note": "Implementation unchanged; installed configuration tests pass after the formatting repair."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Wire installed commands and manifest to canonical scoped API",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/cli/command-manifest.json"
+      ],
+      "note": "Wiring unchanged; installed manifest and route checks pass.",
+      "planStep": {
+        "id": "scope",
+        "title": "Manage each project's DevOps configuration and bindings without crossing scopes"
+      },
+      "commits": [
+        "cefe6e5"
+      ],
+      "started_at": "2026-10-28T04:28:09.334Z",
+      "finished_at": "2026-10-28T04:29:49.503Z",
+      "run_id": "orch:5b748aa9-5e58-51d0-a7e0-7dd2679a6579",
+      "attempt": 1,
+      "checkpoint_note": "Wiring unchanged; installed manifest and route checks pass."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run installed-CLI configuration integration fixtures for two projects",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/cli/test_devops_service.py"
+      ],
+      "note": "Passed after the formatting repair using isolated project fixtures.",
+      "planStep": {
+        "id": "scope",
+        "title": "Manage each project's DevOps configuration and bindings without crossing scopes"
+      },
+      "started_at": "2026-10-28T04:28:09.334Z",
+      "finished_at": "2026-10-28T04:28:09.334Z",
+      "run_id": "orch:5b748aa9-5e58-51d0-a7e0-7dd2679a6579",
+      "attempt": 1,
+      "checkpoint_note": "Passed after the formatting repair using isolated project fixtures."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Reject foreign-scope configuration and stale revisions in offline fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/cli/test_devops_service.py"
+      ],
+      "note": "Negative-path tests pass after the formatting repair.",
+      "planStep": {
+        "id": "scope",
+        "title": "Manage each project's DevOps configuration and bindings without crossing scopes"
+      },
+      "commits": [
+        "6a1198e"
+      ],
+      "started_at": "2026-10-28T04:29:49.503Z",
+      "finished_at": "2026-10-28T04:31:03.881Z",
+      "run_id": "orch:5b748aa9-5e58-51d0-a7e0-7dd2679a6579",
+      "attempt": 1,
+      "checkpoint_note": "Negative-path tests pass after the formatting repair."
+    },
+    {
+      "id": "AC-01-t-live",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Record independent live readback for both non-ADP projects",
+      "status": "blocked",
+      "covers": [
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Unchanged: DA19 owns post-merge mapped live readback; not performed here.",
+      "planStep": {
+        "id": "scope",
+        "title": "Manage each project's DevOps configuration and bindings without crossing scopes"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: DA19 owns post-merge mapped live readback; not performed here."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Expose run, result, prevention and publication operations",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/cli/adp-service.py",
+        "modules/gateway/cli/adp"
+      ],
+      "note": "Implementation unchanged; installed operations scenario passes.",
+      "planStep": {
+        "id": "operate",
+        "title": "Run DevOps work and manage its outcomes without duplicating submissions"
+      },
+      "commits": [
+        "d8f339e"
+      ],
+      "started_at": "2026-10-28T04:31:03.881Z",
+      "finished_at": "2026-10-28T04:35:37.747Z",
+      "run_id": "orch:5b748aa9-5e58-51d0-a7e0-7dd2679a6579",
+      "attempt": 1,
+      "checkpoint_note": "Implementation unchanged; installed operations scenario passes."
+    },
+    {
+      "id": "AC-02-c-wire",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Route installed operation commands to canonical scoped endpoints",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/cli/command-manifest.json"
+      ],
+      "note": "CLI matrix checks pass. Previously recorded publication server-route dependency remains a separate integration note.",
+      "planStep": {
+        "id": "operate",
+        "title": "Run DevOps work and manage its outcomes without duplicating submissions"
+      },
+      "commits": [
+        "f7bc44d"
+      ],
+      "started_at": "2026-10-28T04:35:37.747Z",
+      "finished_at": "2026-10-28T04:37:07.553Z",
+      "run_id": "orch:5b748aa9-5e58-51d0-a7e0-7dd2679a6579",
+      "attempt": 1,
+      "checkpoint_note": "CLI matrix checks pass. Previously recorded publication server-route dependency remains a separate integration note."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run installed-CLI operations integration fixtures with native IDs",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/cli/test_devops_service.py"
+      ],
+      "note": "Installed operations and matrix checks pass against isolated fixtures.",
+      "planStep": {
+        "id": "operate",
+        "title": "Run DevOps work and manage its outcomes without duplicating submissions"
+      },
+      "started_at": "2026-10-28T04:35:37.747Z",
+      "finished_at": "2026-10-28T04:35:37.747Z",
+      "run_id": "orch:5b748aa9-5e58-51d0-a7e0-7dd2679a6579",
+      "attempt": 1,
+      "checkpoint_note": "Installed operations and matrix checks pass against isolated fixtures."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Verify publication retry cannot create another assessment",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/cli/test_devops_service.py"
+      ],
+      "note": "Offline retry regression passes; deployed publication behavior remains unverified.",
+      "planStep": {
+        "id": "operate",
+        "title": "Run DevOps work and manage its outcomes without duplicating submissions"
+      },
+      "commits": [
+        "64b093f"
+      ],
+      "started_at": "2026-10-28T04:37:07.553Z",
+      "finished_at": "2026-10-28T04:38:22.190Z",
+      "run_id": "orch:5b748aa9-5e58-51d0-a7e0-7dd2679a6579",
+      "attempt": 1,
+      "checkpoint_note": "Offline retry regression passes; deployed publication behavior remains unverified."
+    },
+    {
+      "id": "AC-02-t-live",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Record DA19 live run and publication readback",
+      "status": "blocked",
+      "covers": [
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "Unchanged: DA19 owns post-merge evidence; the recorded publication-route dependency requires shared-interface resolution.",
+      "planStep": {
+        "id": "operate",
+        "title": "Run DevOps work and manage its outcomes without duplicating submissions"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: DA19 owns post-merge evidence; the recorded publication-route dependency requires shared-interface resolution."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Keep invalid, denied and uncertain operations safe and machine-readable",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/cli/adp-service.py"
+      ],
+      "note": "Safety behavior unchanged; interruption, error and Security compatibility tests pass.",
+      "planStep": {
+        "id": "safety",
+        "title": "Reject unsafe requests clearly while preserving Security commands"
+      },
+      "commits": [
+        "e4e6afd"
+      ],
+      "started_at": "2026-10-28T04:38:22.190Z",
+      "finished_at": "2026-10-28T04:39:56.712Z",
+      "run_id": "orch:5b748aa9-5e58-51d0-a7e0-7dd2679a6579",
+      "attempt": 1,
+      "checkpoint_note": "Safety behavior unchanged; interruption, error and Security compatibility tests pass."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run installed-CLI error and Security compatibility fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/cli/test_devops_service.py",
+        "modules/gateway/tests/cli/test_l5_security.py"
+      ],
+      "note": "Passed in the 71-test installed CLI suite after the formatting repair.",
+      "planStep": {
+        "id": "safety",
+        "title": "Reject unsafe requests clearly while preserving Security commands"
+      },
+      "started_at": "2026-10-28T04:39:56.712Z",
+      "finished_at": "2026-10-28T04:39:56.712Z",
+      "run_id": "orch:5b748aa9-5e58-51d0-a7e0-7dd2679a6579",
+      "attempt": 1,
+      "checkpoint_note": "Passed in the 71-test installed CLI suite after the formatting repair."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Reject conflicting flags with structured nonzero error",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/cli/test_devops_service.py"
+      ],
+      "note": "Conflicting-precondition regressions pass.",
+      "planStep": {
+        "id": "safety",
+        "title": "Reject unsafe requests clearly while preserving Security commands"
+      },
+      "commits": [
+        "9cd410c"
+      ],
+      "started_at": "2026-10-28T04:39:56.712Z",
+      "finished_at": "2026-10-28T04:40:50.316Z",
+      "run_id": "orch:5b748aa9-5e58-51d0-a7e0-7dd2679a6579",
+      "attempt": 1,
+      "checkpoint_note": "Conflicting-precondition regressions pass."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Reject foreign scope without default account or secret output",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/cli/test_devops_service.py"
+      ],
+      "note": "Missing-selection and foreign-scope regressions pass.",
+      "planStep": {
+        "id": "safety",
+        "title": "Reject unsafe requests clearly while preserving Security commands"
+      },
+      "commits": [
+        "2fc73be"
+      ],
+      "started_at": "2026-10-28T04:40:50.316Z",
+      "finished_at": "2026-10-28T04:42:02.221Z",
+      "run_id": "orch:5b748aa9-5e58-51d0-a7e0-7dd2679a6579",
+      "attempt": 1,
+      "checkpoint_note": "Missing-selection and foreign-scope regressions pass."
+    },
+    {
+      "id": "AC-03-t4",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Preserve uncertain submission without automatic retry",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/cli/test_devops_service.py"
+      ],
+      "note": "Lost-response regression passes with one submission and original-run readback.",
+      "planStep": {
+        "id": "safety",
+        "title": "Reject unsafe requests clearly while preserving Security commands"
+      },
+      "commits": [
+        "7ecbc31"
+      ],
+      "started_at": "2026-10-28T04:42:02.221Z",
+      "finished_at": "2026-10-28T04:42:56.141Z",
+      "run_id": "orch:5b748aa9-5e58-51d0-a7e0-7dd2679a6579",
+      "attempt": 1,
+      "checkpoint_note": "Lost-response regression passes with one submission and original-run readback."
+    },
+    {
+      "id": "AC-03-t-live",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Record DA19 live denial and uncertain-outcome evidence",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: DA19 owns post-merge mapped live evidence; not performed here.",
+      "planStep": {
+        "id": "safety",
+        "title": "Reject unsafe requests clearly while preserving Security commands"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: DA19 owns post-merge mapped live evidence; not performed here."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Document reproducible configuration command and output contract",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/l5-services/devopsagnent/cli.md"
+      ],
+      "note": "Documentation unchanged; prior verification retained.",
+      "planStep": {
+        "id": "prove",
+        "title": "Make the installed behavior reproducible with isolated scenarios"
+      },
+      "commits": [
+        "5ed769a"
+      ],
+      "started_at": "2026-10-28T04:42:56.141Z",
+      "finished_at": "2026-10-28T04:45:00.872Z",
+      "run_id": "orch:5b748aa9-5e58-51d0-a7e0-7dd2679a6579",
+      "attempt": 1,
+      "checkpoint_note": "Documentation unchanged; prior verification retained."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run test_cli_configuration against isolated offline fixtures",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/cli/test_devops_service.py"
+      ],
+      "note": "Named scenario passes after the formatting repair.",
+      "planStep": {
+        "id": "prove",
+        "title": "Make the installed behavior reproducible with isolated scenarios"
+      },
+      "started_at": "2026-10-28T04:45:00.872Z",
+      "finished_at": "2026-10-28T04:45:00.872Z",
+      "run_id": "orch:5b748aa9-5e58-51d0-a7e0-7dd2679a6579",
+      "attempt": 1,
+      "checkpoint_note": "Named scenario passes after the formatting repair."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Document operation, watch and publication command contract",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/l5-services/devopsagnent/cli.md"
+      ],
+      "note": "Documentation unchanged; prior verification retained.",
+      "planStep": {
+        "id": "prove",
+        "title": "Make the installed behavior reproducible with isolated scenarios"
+      },
+      "commits": [
+        "9ac0f7c"
+      ],
+      "started_at": "2026-10-28T04:45:00.872Z",
+      "finished_at": "2026-10-28T04:46:38.446Z",
+      "run_id": "orch:5b748aa9-5e58-51d0-a7e0-7dd2679a6579",
+      "attempt": 1,
+      "checkpoint_note": "Documentation unchanged; prior verification retained."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run test_cli_operations with bounded offline polling",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/cli/test_devops_service.py"
+      ],
+      "note": "Named scenario passes after the formatting repair.",
+      "planStep": {
+        "id": "prove",
+        "title": "Make the installed behavior reproducible with isolated scenarios"
+      },
+      "started_at": "2026-10-28T04:46:38.446Z",
+      "finished_at": "2026-10-28T04:46:38.446Z",
+      "run_id": "orch:5b748aa9-5e58-51d0-a7e0-7dd2679a6579",
+      "attempt": 1,
+      "checkpoint_note": "Named scenario passes after the formatting repair."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Document safe errors and exit codes for installed commands",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/l5-services/devopsagnent/cli.md"
+      ],
+      "note": "Documentation unchanged; prior verification retained.",
+      "planStep": {
+        "id": "prove",
+        "title": "Make the installed behavior reproducible with isolated scenarios"
+      },
+      "commits": [
+        "184a684"
+      ],
+      "started_at": "2026-10-28T04:46:38.446Z",
+      "finished_at": "2026-10-28T04:53:16.154Z",
+      "run_id": "orch:5b748aa9-5e58-51d0-a7e0-7dd2679a6579",
+      "attempt": 1,
+      "checkpoint_note": "Documentation unchanged; prior verification retained."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run test_cli_errors with controlled faults and redacted output",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/cli/test_devops_service.py"
+      ],
+      "note": "Named controlled-fault and redaction scenario passes after the formatting repair.",
+      "planStep": {
+        "id": "prove",
+        "title": "Make the installed behavior reproducible with isolated scenarios"
+      },
+      "started_at": "2026-10-28T04:53:16.154Z",
+      "finished_at": "2026-10-28T04:53:16.154Z",
+      "run_id": "orch:5b748aa9-5e58-51d0-a7e0-7dd2679a6579",
+      "attempt": 1,
+      "checkpoint_note": "Named controlled-fault and redaction scenario passes after the formatting repair."
+    },
+    {
+      "id": "CI-ruff-format",
+      "kind": "test",
+      "criterion": "Required CI",
+      "title": "Correct DevOps test formatting and verify the required Ruff gate",
+      "status": "done",
+      "covers": [
+        "SCN-01-t1",
+        "SCN-02-t1",
+        "SCN-03-t1"
+      ],
+      "files": [
+        "modules/gateway/tests/cli/test_devops_service.py"
+      ],
+      "note": "Reproduced the format-check failure, applied Ruff 0.9.6 formatting, confirmed identical Python AST, passed both full CI Ruff commands and 71 installed CLI tests. Remote CI remains controller-owned.",
+      "planStep": {
+        "id": "ci-repair",
+        "title": "Restore the required gateway quality gate without changing behavior"
+      },
+      "started_at": "2026-10-28T05:16:47.393Z",
+      "finished_at": "2026-10-28T05:16:47.393Z",
+      "run_id": "703e54b1-5452-560b-ba8d-2e1cc497f0ad",
+      "attempt": 1,
+      "checkpoint_note": "Reproduced the format-check failure, applied Ruff 0.9.6 formatting, confirmed identical Python AST, passed both full CI Ruff commands and 71 installed CLI tests. Remote CI remains controller-owned."
+    }
+  ]
+}

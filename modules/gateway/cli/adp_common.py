@@ -26,6 +26,7 @@ ERROR_CODE_ALIASES = {
     "budget_exceeded": "budget_exhausted",
     "budget_exhausted": "budget_exhausted",
     "revision_conflict": "stale_revision",
+    "stale_etag": "stale_revision",
     "stale_revision": "stale_revision",
 }
 ERROR_EXIT_CODES = {
@@ -206,8 +207,10 @@ class Api:
     def __init__(self):
         self.base = gateway_url()
         self.opener = urllib.request.build_opener(NoRedirect())
+        self.last_etag = None
 
     def request(self, method, path, body=None, *, authenticated=True, token=None, timeout=120, extra_headers=None):
+        self.last_etag = None
         if not path.startswith("/") or path.startswith("//"):
             raise CliError("Invalid ADP API path.")
         headers = {"Content-Type": "application/json"}
@@ -229,8 +232,11 @@ class Api:
                 # an empty or malformed body on any other status is still a
                 # failure, so a truncated response cannot pass as success.
                 if not payload.strip() and response.status in (204, 205):
+                    self.last_etag = response.headers.get("ETag")
                     return {}
-                return json.loads(payload)
+                result = json.loads(payload)
+                self.last_etag = response.headers.get("ETag")
+                return result
         except urllib.error.HTTPError as exc:
             code = "http_error"
             served = None
@@ -535,10 +541,17 @@ def record_capability_preflight(operation_id, evidence):
     return evidence
 
 
-def ensure_can_mutate(operation_id, *, refresh=False, request=None, token=None):
+def ensure_can_mutate(operation_id, *, refresh=False, request=None, token=None, require_known=False):
     """Refuse definitive capability failures before a mutation is sent."""
     try:
         document, source = read_capabilities(refresh=refresh, request=request, token=token)
+    except CliError as error:
+        if require_known and (error.status_code == 404 or error.code in {
+            "schema_unsupported", "invalid_response", "capability_scope_mismatch",
+        }):
+            raise CliError("This server cannot confirm L5 service support. Nothing was sent.",
+                           "unsupported_operation", 5) from None
+        return record_capability_preflight(operation_id, {"checked": False, "reason": "", "source": "unavailable"})
     except Exception:  # noqa: BLE001 - discovery is advisory; the mutation route still authorizes
         return record_capability_preflight(operation_id, {"checked": False, "reason": "", "source": "unavailable"})
     operation = capability_operation(document, operation_id)
@@ -652,11 +665,13 @@ def emit(result, as_json=False):
     return 5 if result["status"] == "failed" else 4 if result["status"] in {"pending", "unavailable"} else 0
 
 
-def report_error(exc, command, as_json):
+def report_error(exc, command, as_json, *, include_http_status=False):
     if not isinstance(exc, CliError):
         exc = CliError("Invalid response or local file error. Check the current setup before retrying.")
     result = envelope("failed", command)
     result["error"] = {"code": exc.code, "message": str(exc)}
+    if include_http_status and exc.status_code is not None:
+        result["error"]["http_status"] = exc.status_code
     emit(result, as_json)
     return exc.exit_code
 

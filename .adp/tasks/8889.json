@@ -1,0 +1,1346 @@
+{
+  "version": 2,
+  "issue": 8889,
+  "updated_at": "2026-10-28T14:27:05.170Z",
+  "node_address": "devlake-poc-8887/epic-8887/w01-build/s02",
+  "flow_id": "77273271-7f72-4388-a118-366d2c154cc5",
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Install connectors and collection independently",
+      "status": "blocked",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c2",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-t2",
+        "AC-01-t3",
+        "AC-01-t4",
+        "AC-01-c-migrate",
+        "AC-01-t5"
+      ],
+      "completed": 6,
+      "total": 9
+    },
+    {
+      "id": "P2",
+      "title": "Prevent cross-cell access and premature collection",
+      "status": "blocked",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-c2",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3",
+        "AC-02-t4",
+        "AC-02-t5"
+      ],
+      "completed": 3,
+      "total": 7
+    },
+    {
+      "id": "P3",
+      "title": "Recover and remove only owned resources",
+      "status": "blocked",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-c2",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3",
+        "AC-03-t4"
+      ],
+      "completed": 2,
+      "total": 6
+    },
+    {
+      "id": "P4",
+      "title": "Keep IAM-only database access working after token expiry",
+      "status": "blocked",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-t1",
+        "AC-04-t2",
+        "AC-04-t3"
+      ],
+      "completed": 0,
+      "total": 4
+    },
+    {
+      "id": "P5",
+      "title": "Keep ordinary deployments unchanged and make disable safe",
+      "status": "blocked",
+      "taskIds": [
+        "AC-05-c1",
+        "AC-05-c2",
+        "AC-05-c3",
+        "AC-05-c-wire",
+        "AC-05-t1",
+        "AC-05-t2",
+        "AC-05-t3",
+        "AC-05-t4",
+        "AC-05-t5",
+        "AC-05-t6"
+      ],
+      "completed": 5,
+      "total": 10
+    },
+    {
+      "id": "P6",
+      "title": "Make the five acceptance scenarios reproducible",
+      "status": "blocked",
+      "taskIds": [
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "SCN-01-t2",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "SCN-02-t2",
+        "SCN-03-c1",
+        "SCN-03-t1",
+        "SCN-03-t2",
+        "SCN-04-c1",
+        "SCN-04-t1",
+        "SCN-04-t2",
+        "SCN-05-c1",
+        "SCN-05-t1",
+        "SCN-05-t2"
+      ],
+      "completed": 8,
+      "total": 15
+    },
+    {
+      "id": "R1",
+      "title": "Repair installer input handling without changing activation gates",
+      "status": "in_progress",
+      "taskIds": [
+        "F1-repair",
+        "F2-repair"
+      ],
+      "completed": 2,
+      "total": 2
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Install the optional connector API from pinned images without a database dependency",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior board status retained: covered by AC-01-t3; commit 34517ce.",
+      "planStep": {
+        "id": "P1",
+        "title": "Install connectors and collection independently"
+      },
+      "commits": [
+        "34517ce"
+      ],
+      "started_at": "2026-10-28T12:35:48.913Z",
+      "finished_at": "2026-10-28T12:39:51.920Z",
+      "run_id": "orch:0c04dbe3-a9f4-5d5f-83e5-8559c787abb5",
+      "attempt": 1,
+      "checkpoint_note": "Prior board status retained: covered by AC-01-t3; commit 34517ce."
+    },
+    {
+      "id": "AC-01-c2",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Install collection workloads against an existing PostgreSQL instance and pinned schema",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior board status retained: dormant infrastructure covered by AC-01-t4; commit a632cd2.",
+      "planStep": {
+        "id": "P1",
+        "title": "Install connectors and collection independently"
+      },
+      "commits": [
+        "a632cd2"
+      ],
+      "started_at": "2026-10-28T12:39:51.920Z",
+      "finished_at": "2026-10-28T12:43:27.492Z",
+      "run_id": "orch:0c04dbe3-a9f4-5d5f-83e5-8559c787abb5",
+      "attempt": 1,
+      "checkpoint_note": "Prior board status retained: dormant infrastructure covered by AC-01-t4; commit a632cd2."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Wire reviewed digests, migration receipts and finalizer admission into optional installation",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior board status retained: covered by AC-01-t1; activation remains gated. Commits de13528 and af1310a.",
+      "planStep": {
+        "id": "P1",
+        "title": "Install connectors and collection independently"
+      },
+      "commits": [
+        "de13528",
+        "af1310a"
+      ],
+      "started_at": "2026-10-28T12:43:27.492Z",
+      "finished_at": "2026-10-28T12:52:12.403Z",
+      "run_id": "orch:0c04dbe3-a9f4-5d5f-83e5-8559c787abb5",
+      "attempt": 1,
+      "checkpoint_note": "Prior board status retained: covered by AC-01-t1; activation remains gated. Commits de13528 and af1310a."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run local collection-plan and startup fixtures against pinned manifest inputs",
+      "status": "done",
+      "covers": [
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Prior board status retained: local ordering and fail-closed fixtures passed; commit 507379c.",
+      "planStep": {
+        "id": "P1",
+        "title": "Install connectors and collection independently"
+      },
+      "commits": [
+        "507379c"
+      ],
+      "started_at": "2026-10-28T12:52:12.403Z",
+      "finished_at": "2026-10-28T12:52:12.403Z",
+      "run_id": "orch:0c04dbe3-a9f4-5d5f-83e5-8559c787abb5",
+      "attempt": 1,
+      "checkpoint_note": "Prior board status retained: local ordering and fail-closed fixtures passed; commit 507379c."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Read back live workload digests, schema and shared-instance baseline",
+      "status": "blocked",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c2",
+        "AC-01-c-wire",
+        "AC-01-c-migrate"
+      ],
+      "files": [],
+      "note": "Unchanged: authorized operator and engineer must qualify the S01 deployed target.",
+      "planStep": {
+        "id": "P1",
+        "title": "Install connectors and collection independently"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: authorized operator and engineer must qualify the S01 deployed target."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Restrict cell identities to their own SQL and storage operations",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior board status retained: covered locally by AC-02-t5; effective live denials remain unverified. Commit 101b38b.",
+      "planStep": {
+        "id": "P2",
+        "title": "Prevent cross-cell access and premature collection"
+      },
+      "commits": [
+        "101b38b"
+      ],
+      "started_at": "2026-10-28T13:01:44.525Z",
+      "finished_at": "2026-10-28T13:07:11.000Z",
+      "run_id": "orch:0c04dbe3-a9f4-5d5f-83e5-8559c787abb5",
+      "attempt": 1,
+      "checkpoint_note": "Prior board status retained: covered locally by AC-02-t5; effective live denials remain unverified. Commit 101b38b."
+    },
+    {
+      "id": "AC-02-c2",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Reject missing or incompatible schemas before provider work",
+      "status": "blocked",
+      "covers": [],
+      "files": [],
+      "note": "Unchanged: S03 has no worker job/provider entry point; S09 schema remains unready. Commit a5509b6 provides preparatory receipt-read scope only.",
+      "planStep": {
+        "id": "P2",
+        "title": "Prevent cross-cell access and premature collection"
+      },
+      "commits": [
+        "a5509b6"
+      ],
+      "started_at": "2026-10-28T13:07:11.000Z",
+      "finished_at": null,
+      "run_id": "orch:0c04dbe3-a9f4-5d5f-83e5-8559c787abb5",
+      "attempt": 1,
+      "checkpoint_note": "Unchanged: S03 has no worker job/provider entry point; S09 schema remains unready. Commit a5509b6 provides preparatory receipt-read scope only."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run local schema-admission and scoped-role fixture tests",
+      "status": "blocked",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c2"
+      ],
+      "files": [],
+      "note": "Unchanged: receipt-read scope is tested; provider-work ordering awaits S03's entry point. Commit f569804.",
+      "planStep": {
+        "id": "P2",
+        "title": "Prevent cross-cell access and premature collection"
+      },
+      "commits": [
+        "f569804"
+      ],
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: receipt-read scope is tested; provider-work ordering awaits S03's entry point. Commit f569804."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Probe DDL, foreign-cell, protected-data and storage denials",
+      "status": "blocked",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: no permitted PostgreSQL fixture or scoped identities are available to establish actual denials.",
+      "planStep": {
+        "id": "P2",
+        "title": "Prevent cross-cell access and premature collection"
+      },
+      "started_at": "2026-10-28T13:14:48.063Z",
+      "finished_at": null,
+      "run_id": "orch:0c04dbe3-a9f4-5d5f-83e5-8559c787abb5",
+      "attempt": 1,
+      "checkpoint_note": "Unchanged: no permitted PostgreSQL fixture or scoped identities are available to establish actual denials."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Probe wrong certificate authority and hostname rejection",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Offline certificate fixtures passed in the affected suite. Deployed libpq probing remains AC-02-t4.",
+      "planStep": {
+        "id": "P2",
+        "title": "Prevent cross-cell access and premature collection"
+      },
+      "commits": [
+        "3e4ddfc"
+      ],
+      "started_at": "2026-10-28T13:16:02.617Z",
+      "finished_at": "2026-10-28T13:18:25.741Z",
+      "run_id": "orch:0c04dbe3-a9f4-5d5f-83e5-8559c787abb5",
+      "attempt": 1,
+      "checkpoint_note": "Offline certificate fixtures passed in the affected suite. Deployed libpq probing remains AC-02-t4."
+    },
+    {
+      "id": "AC-02-t4",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Verify effective grants and actual SQL/TLS denials with deployed identities",
+      "status": "blocked",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c2"
+      ],
+      "files": [],
+      "note": "Unchanged: engineer and shared-instance operator must supply actual identities and database.",
+      "planStep": {
+        "id": "P2",
+        "title": "Prevent cross-cell access and premature collection"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: engineer and shared-instance operator must supply actual identities and database."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Record exact optional-resource intents and resume partial installations safely",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior board status retained: covered by AC-03-t4; registration is not cleanup. Commit 1bc4a6a.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover and remove only owned resources"
+      },
+      "commits": [
+        "1bc4a6a"
+      ],
+      "started_at": "2026-10-28T13:18:25.741Z",
+      "finished_at": "2026-10-28T13:28:56.648Z",
+      "run_id": "orch:0c04dbe3-a9f4-5d5f-83e5-8559c787abb5",
+      "attempt": 1,
+      "checkpoint_note": "Prior board status retained: covered by AC-03-t4; registration is not cleanup. Commit 1bc4a6a."
+    },
+    {
+      "id": "AC-03-c2",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Fence admission and run finalization on abort, expiry and disable",
+      "status": "blocked",
+      "covers": [],
+      "files": [],
+      "note": "Unchanged: fail-closed gate exists, but optional-resource cleanup, S03/S12 integration and qualified authority remain necessary. Commit 15a6cec.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover and remove only owned resources"
+      },
+      "commits": [
+        "15a6cec"
+      ],
+      "started_at": "2026-10-28T13:28:56.648Z",
+      "finished_at": null,
+      "run_id": "orch:0c04dbe3-a9f4-5d5f-83e5-8559c787abb5",
+      "attempt": 1,
+      "checkpoint_note": "Unchanged: fail-closed gate exists, but optional-resource cleanup, S03/S12 integration and qualified authority remain necessary. Commit 15a6cec."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run local interrupted-install and resumable-finalizer fixture tests",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c2"
+      ],
+      "files": [],
+      "note": "Unchanged: terminal refusal is covered; a resumable optional-resource finalizer does not yet exist. Commit 9dd6d85.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover and remove only owned resources"
+      },
+      "commits": [
+        "9dd6d85"
+      ],
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: terminal refusal is covered; a resumable optional-resource finalizer does not yet exist. Commit 9dd6d85."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Inject state/key loss and finalizer interruptions in the local harness",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c2"
+      ],
+      "files": [],
+      "note": "Unchanged: optional-resource cleanup and its receipt producer do not yet exist.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover and remove only owned resources"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: optional-resource cleanup and its receipt producer do not yet exist."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Compare live persisted state and independently inventory cleanup and holds",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c2"
+      ],
+      "files": [],
+      "note": "Unchanged: engineer/operator must perform authorized cleanup and independent inventory.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover and remove only owned resources"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: engineer/operator must perform authorized cleanup and independent inventory."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Renew IAM tokens on each new physical connection for every deployed database client",
+      "status": "blocked",
+      "covers": [],
+      "files": [],
+      "note": "Unchanged: existing per-process renewal inventoried in 209b597; S03 worker lacks a database entry point and these roots install no exporter/Grafana client.",
+      "planStep": {
+        "id": "P4",
+        "title": "Keep IAM-only database access working after token expiry"
+      },
+      "commits": [
+        "209b597"
+      ],
+      "started_at": "2026-10-28T13:33:43.049Z",
+      "finished_at": null,
+      "run_id": "orch:0c04dbe3-a9f4-5d5f-83e5-8559c787abb5",
+      "attempt": 1,
+      "checkpoint_note": "Unchanged: existing per-process renewal inventoried in 209b597; S03 worker lacks a database entry point and these roots install no exporter/Grafana client."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run controlled credential-rotation and new-connection client tests",
+      "status": "blocked",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [],
+      "note": "Local mocked migration/readback fixtures pass; missing worker and future deployed clients remain untested.",
+      "planStep": {
+        "id": "P4",
+        "title": "Keep IAM-only database access working after token expiry"
+      },
+      "commits": [
+        "ebf4e11"
+      ],
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Local mocked migration/readback fixtures pass; missing worker and future deployed clients remain untested."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Reject an expired static token on a new connection",
+      "status": "blocked",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: a permitted PostgreSQL target is needed to prove server rejection.",
+      "planStep": {
+        "id": "P4",
+        "title": "Keep IAM-only database access working after token expiry"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: a permitted PostgreSQL target is needed to prove server rejection."
+    },
+    {
+      "id": "AC-04-t3",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Age tokens past fifteen minutes and verify new live backend connections",
+      "status": "blocked",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: engineer/operator must rotate credentials and identify distinct live backend connections.",
+      "planStep": {
+        "id": "P4",
+        "title": "Keep IAM-only database access working after token expiry"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: engineer/operator must rotate credentials and identify distinct live backend connections."
+    },
+    {
+      "id": "AC-05-c1",
+      "kind": "code",
+      "criterion": "AC-05",
+      "title": "Parse both optional switches strictly and render consistent flags across entry points",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Module-local status retained. F2 repairs null collection selection validation; gateway/broker wiring remains AC-05-c-wire.",
+      "planStep": {
+        "id": "P5",
+        "title": "Keep ordinary deployments unchanged and make disable safe"
+      },
+      "commits": [
+        "90c86f2"
+      ],
+      "started_at": "2026-10-28T13:37:02.966Z",
+      "finished_at": "2026-10-28T13:41:56.105Z",
+      "run_id": "orch:0c04dbe3-a9f4-5d5f-83e5-8559c787abb5",
+      "attempt": 1,
+      "checkpoint_note": "Module-local status retained. F2 repairs null collection selection validation; gateway/broker wiring remains AC-05-c-wire."
+    },
+    {
+      "id": "AC-05-c2",
+      "kind": "code",
+      "criterion": "AC-05",
+      "title": "Keep ordinary deployment and upgrade paths independent of optional module state",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/deploy.sh",
+        ".github/workflows/insights-deploy.yml"
+      ],
+      "note": "Prior board status retained: commit 50c4b0e scopes state access and excludes optional-only pushes from ordinary deployment. Live permissions remain unverified.",
+      "planStep": {
+        "id": "P5",
+        "title": "Keep ordinary deployments unchanged and make disable safe"
+      },
+      "commits": [
+        "50c4b0e"
+      ],
+      "started_at": "2026-10-28T13:41:56.105Z",
+      "finished_at": "2026-10-28T13:46:14.695Z",
+      "run_id": "orch:0c04dbe3-a9f4-5d5f-83e5-8559c787abb5",
+      "attempt": 1,
+      "checkpoint_note": "Prior board status retained: commit 50c4b0e scopes state access and excludes optional-only pushes from ordinary deployment. Live permissions remain unverified."
+    },
+    {
+      "id": "AC-05-c3",
+      "kind": "code",
+      "criterion": "AC-05",
+      "title": "Drain and fence disabled work while retaining shared data and holds",
+      "status": "blocked",
+      "covers": [],
+      "files": [],
+      "note": "Unchanged: S03 worker has no job/drain entry point; S12 revocation and qualified optional cleanup are not integrated.",
+      "planStep": {
+        "id": "P5",
+        "title": "Keep ordinary deployments unchanged and make disable safe"
+      },
+      "started_at": "2026-10-28T13:46:14.695Z",
+      "finished_at": null,
+      "run_id": "orch:0c04dbe3-a9f4-5d5f-83e5-8559c787abb5",
+      "attempt": 1,
+      "checkpoint_note": "Unchanged: S03 worker has no job/drain entry point; S12 revocation and qualified optional cleanup are not integrated."
+    },
+    {
+      "id": "AC-05-c-wire",
+      "kind": "code",
+      "criterion": "AC-05",
+      "title": "Propagate disabled state through gateway, broker and optional workload admission",
+      "status": "blocked",
+      "covers": [],
+      "files": [],
+      "note": "Unchanged: S10 must supply a scoped provider/broker path; the current Go API is health-only and generic credentials cannot be disabled without affecting ordinary integrations.",
+      "planStep": {
+        "id": "P5",
+        "title": "Keep ordinary deployments unchanged and make disable safe"
+      },
+      "started_at": "2026-10-28T13:48:17.913Z",
+      "finished_at": null,
+      "run_id": "orch:0c04dbe3-a9f4-5d5f-83e5-8559c787abb5",
+      "attempt": 1,
+      "checkpoint_note": "Unchanged: S10 must supply a scoped provider/broker path; the current Go API is health-only and generic credentials cannot be disabled without affecting ordinary integrations."
+    },
+    {
+      "id": "AC-05-t1",
+      "kind": "test",
+      "criterion": "AC-05",
+      "title": "Run local absent, connector-only and full deployment-mode fixtures",
+      "status": "blocked",
+      "covers": [
+        "AC-05-c1",
+        "AC-05-c2",
+        "AC-05-c-wire"
+      ],
+      "files": [],
+      "note": "Unchanged: module-local mode fixtures pass; cross-component provider and broker fixtures await S10.",
+      "planStep": {
+        "id": "P5",
+        "title": "Keep ordinary deployments unchanged and make disable safe"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: module-local mode fixtures pass; cross-component provider and broker fixtures await S10."
+    },
+    {
+      "id": "AC-05-t2",
+      "kind": "test",
+      "criterion": "AC-05",
+      "title": "Reject invalid flag values and collection-only configuration",
+      "status": "done",
+      "covers": [
+        "AC-05-c1"
+      ],
+      "files": [
+        "modules/insights/tests/devlake_poc/test_s02_modes.py"
+      ],
+      "note": "Passed again, including new null-input regressions with absent and enabled environment flags. Each malformed selection exits 2 before credential or Terraform work.",
+      "planStep": {
+        "id": "P5",
+        "title": "Keep ordinary deployments unchanged and make disable safe"
+      },
+      "commits": [
+        "a3f5497"
+      ],
+      "started_at": "2026-10-28T13:41:56.105Z",
+      "finished_at": "2026-10-28T13:41:56.105Z",
+      "run_id": "orch:0c04dbe3-a9f4-5d5f-83e5-8559c787abb5",
+      "attempt": 1,
+      "checkpoint_note": "Passed again, including new null-input regressions with absent and enabled environment flags. Each malformed selection exits 2 before credential or Terraform work."
+    },
+    {
+      "id": "AC-05-t3",
+      "kind": "test",
+      "criterion": "AC-05",
+      "title": "Exercise local disable, re-enable and interrupted removal fixtures",
+      "status": "blocked",
+      "covers": [
+        "AC-05-c3",
+        "AC-05-c-wire"
+      ],
+      "files": [],
+      "note": "Unchanged: S03 drain/generation and qualified optional-resource finalizer are absent; broker admission awaits S10.",
+      "planStep": {
+        "id": "P5",
+        "title": "Keep ordinary deployments unchanged and make disable safe"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: S03 drain/generation and qualified optional-resource finalizer are absent; broker admission awaits S10."
+    },
+    {
+      "id": "AC-05-t4",
+      "kind": "test",
+      "criterion": "AC-05",
+      "title": "Verify deployed plans, resource absence, draining and retained shared state",
+      "status": "blocked",
+      "covers": [
+        "AC-05-c1",
+        "AC-05-c2",
+        "AC-05-c3",
+        "AC-05-c-wire"
+      ],
+      "files": [],
+      "note": "Unchanged: authorized runtime engineer/operator must run the deployment-mode campaign.",
+      "planStep": {
+        "id": "P5",
+        "title": "Keep ordinary deployments unchanged and make disable safe"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: authorized runtime engineer/operator must run the deployment-mode campaign."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Provide pinned install scenario fixture and selector",
+      "status": "blocked",
+      "covers": [],
+      "files": [],
+      "note": "Unchanged: S09 has no complete guarded schema or migration receipt. Baseline verify_poc.py pins empty staging, incompatible with ready-schema admission.",
+      "planStep": {
+        "id": "P6",
+        "title": "Make the five acceptance scenarios reproducible"
+      },
+      "started_at": "2026-10-28T13:50:16.109Z",
+      "finished_at": null,
+      "run_id": "orch:0c04dbe3-a9f4-5d5f-83e5-8559c787abb5",
+      "attempt": 1,
+      "checkpoint_note": "Unchanged: S09 has no complete guarded schema or migration receipt. Baseline verify_poc.py pins empty staging, incompatible with ready-schema admission."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run local install-selector fixture and configuration checks",
+      "status": "blocked",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: await a qualified pinned install fixture and selector after S09 supplies the complete schema.",
+      "planStep": {
+        "id": "P6",
+        "title": "Make the five acceptance scenarios reproducible"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: await a qualified pinned install fixture and selector after S09 supplies the complete schema."
+    },
+    {
+      "id": "SCN-01-t2",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run live test_install and record independent install evidence",
+      "status": "blocked",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: engineer/operator must provide a qualified live target.",
+      "planStep": {
+        "id": "P6",
+        "title": "Make the five acceptance scenarios reproducible"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: engineer/operator must provide a qualified live target."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Provide scoped SQL and TLS isolation scenario fixture and selector",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/poc/devlake/scripts/isolation-scenario.json",
+        "modules/insights/poc/devlake/scripts/isolation_scenario.py",
+        "modules/insights/poc/devlake/README.md"
+      ],
+      "note": "Prior board status retained: commit 5e01f4b; pinned offline selector covered by SCN-02-t1. Live effective denials remain SCN-02-t2.",
+      "planStep": {
+        "id": "P6",
+        "title": "Make the five acceptance scenarios reproducible"
+      },
+      "commits": [
+        "5e01f4b"
+      ],
+      "started_at": "2026-10-28T13:52:09.956Z",
+      "finished_at": "2026-10-28T13:55:37.190Z",
+      "run_id": "orch:0c04dbe3-a9f4-5d5f-83e5-8559c787abb5",
+      "attempt": 1,
+      "checkpoint_note": "Prior board status retained: commit 5e01f4b; pinned offline selector covered by SCN-02-t1. Live effective denials remain SCN-02-t2."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run local isolation-selector fixture checks",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "modules/insights/tests/devlake_poc/test_s02_isolation_selector.py"
+      ],
+      "note": "Selector guard tests passed again in the affected suite. No live denials were run.",
+      "planStep": {
+        "id": "P6",
+        "title": "Make the five acceptance scenarios reproducible"
+      },
+      "commits": [
+        "a7f09a9"
+      ],
+      "started_at": "2026-10-28T13:55:37.190Z",
+      "finished_at": "2026-10-28T13:55:37.190Z",
+      "run_id": "orch:0c04dbe3-a9f4-5d5f-83e5-8559c787abb5",
+      "attempt": 1,
+      "checkpoint_note": "Selector guard tests passed again in the affected suite. No live denials were run."
+    },
+    {
+      "id": "SCN-02-t2",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run live test_isolation with actual scoped identities",
+      "status": "blocked",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: engineer/operator must supply live identities and a permitted SQL/storage target.",
+      "planStep": {
+        "id": "P6",
+        "title": "Make the five acceptance scenarios reproducible"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: engineer/operator must supply live identities and a permitted SQL/storage target."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Provide restart and interrupted-cleanup scenario fixture and selector",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/poc/devlake/scripts/restart-scenario.json",
+        "modules/insights/poc/devlake/scripts/restart_scenario.py",
+        "modules/insights/poc/devlake/README.md"
+      ],
+      "note": "Prior board status retained: commit 0954446; covered by SCN-03-t1. Selector checks intent and artifact interruption only, not optional-resource removal.",
+      "planStep": {
+        "id": "P6",
+        "title": "Make the five acceptance scenarios reproducible"
+      },
+      "commits": [
+        "0954446"
+      ],
+      "started_at": "2026-10-28T13:55:37.190Z",
+      "finished_at": "2026-10-28T13:59:10.676Z",
+      "run_id": "orch:0c04dbe3-a9f4-5d5f-83e5-8559c787abb5",
+      "attempt": 1,
+      "checkpoint_note": "Prior board status retained: commit 0954446; covered by SCN-03-t1. Selector checks intent and artifact interruption only, not optional-resource removal."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run local restart-selector fixture checks",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "modules/insights/tests/devlake_poc/test_s02_restart_selector.py"
+      ],
+      "note": "Selector guard tests passed again. Optional-resource cleanup and state/key loss remain unverified.",
+      "planStep": {
+        "id": "P6",
+        "title": "Make the five acceptance scenarios reproducible"
+      },
+      "commits": [
+        "a8072e2"
+      ],
+      "started_at": "2026-10-28T13:59:10.676Z",
+      "finished_at": "2026-10-28T13:59:10.676Z",
+      "run_id": "orch:0c04dbe3-a9f4-5d5f-83e5-8559c787abb5",
+      "attempt": 1,
+      "checkpoint_note": "Selector guard tests passed again. Optional-resource cleanup and state/key loss remain unverified."
+    },
+    {
+      "id": "SCN-03-t2",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run live test_restart and compare cleanup inventories",
+      "status": "blocked",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: engineer/operator must run an authorized cleanup exercise.",
+      "planStep": {
+        "id": "P6",
+        "title": "Make the five acceptance scenarios reproducible"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: engineer/operator must run an authorized cleanup exercise."
+    },
+    {
+      "id": "SCN-04-c1",
+      "kind": "code",
+      "criterion": "SCN-04",
+      "title": "Provide aged-token and connection-churn scenario fixture and selector",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/poc/devlake/scripts/iam-renewal-scenario.json",
+        "modules/insights/poc/devlake/scripts/iam_renewal_scenario.py",
+        "modules/insights/poc/devlake/README.md"
+      ],
+      "note": "Prior board status retained: commits c5554c9 and 1429f8b. Worker and live renewal are not proven.",
+      "planStep": {
+        "id": "P6",
+        "title": "Make the five acceptance scenarios reproducible"
+      },
+      "commits": [
+        "1429f8b",
+        "c5554c9"
+      ],
+      "started_at": "2026-10-28T13:59:10.676Z",
+      "finished_at": "2026-10-28T14:03:37.258Z",
+      "run_id": "orch:0c04dbe3-a9f4-5d5f-83e5-8559c787abb5",
+      "attempt": 1,
+      "checkpoint_note": "Prior board status retained: commits c5554c9 and 1429f8b. Worker and live renewal are not proven."
+    },
+    {
+      "id": "SCN-04-t1",
+      "kind": "test",
+      "criterion": "SCN-04",
+      "title": "Run local IAM-renewal selector fixture checks",
+      "status": "done",
+      "covers": [
+        "SCN-04-c1"
+      ],
+      "files": [
+        "modules/insights/tests/devlake_poc/test_s02_iam_selector.py"
+      ],
+      "note": "Selector guard and mocked process-connection tests passed again. Live token rejection and backend churn were not run.",
+      "planStep": {
+        "id": "P6",
+        "title": "Make the five acceptance scenarios reproducible"
+      },
+      "commits": [
+        "618636f"
+      ],
+      "started_at": "2026-10-28T14:03:37.258Z",
+      "finished_at": "2026-10-28T14:03:37.258Z",
+      "run_id": "orch:0c04dbe3-a9f4-5d5f-83e5-8559c787abb5",
+      "attempt": 1,
+      "checkpoint_note": "Selector guard and mocked process-connection tests passed again. Live token rejection and backend churn were not run."
+    },
+    {
+      "id": "SCN-04-t2",
+      "kind": "test",
+      "criterion": "SCN-04",
+      "title": "Run live test_iam_renewal after token age exceeds fifteen minutes",
+      "status": "blocked",
+      "covers": [
+        "SCN-04-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: engineer/operator must rotate live credentials.",
+      "planStep": {
+        "id": "P6",
+        "title": "Make the five acceptance scenarios reproducible"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: engineer/operator must rotate live credentials."
+    },
+    {
+      "id": "SCN-05-c1",
+      "kind": "code",
+      "criterion": "SCN-05",
+      "title": "Provide optional-mode transition scenario fixture and selector",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/poc/devlake/scripts/optional-mode-scenario.json",
+        "modules/insights/poc/devlake/scripts/optional_mode_scenario.py",
+        "modules/insights/poc/devlake/README.md"
+      ],
+      "note": "Updated only the hashes pinning the repaired installer and expanded mode tests. The selector passes; draining, optional cleanup and live retention remain unverified.",
+      "planStep": {
+        "id": "P6",
+        "title": "Make the five acceptance scenarios reproducible"
+      },
+      "commits": [
+        "fecc279"
+      ],
+      "started_at": "2026-10-28T14:03:37.258Z",
+      "finished_at": "2026-10-28T14:07:06.798Z",
+      "run_id": "orch:0c04dbe3-a9f4-5d5f-83e5-8559c787abb5",
+      "attempt": 1,
+      "checkpoint_note": "Updated only the hashes pinning the repaired installer and expanded mode tests. The selector passes; draining, optional cleanup and live retention remain unverified."
+    },
+    {
+      "id": "SCN-05-t1",
+      "kind": "test",
+      "criterion": "SCN-05",
+      "title": "Run local optional-mode selector fixture checks",
+      "status": "done",
+      "covers": [
+        "SCN-05-c1"
+      ],
+      "files": [
+        "modules/insights/tests/devlake_poc/test_s02_optional_mode_selector.py"
+      ],
+      "note": "All ten selected offline checks and the three selector guard tests passed after the repair. No live transitions were asserted.",
+      "planStep": {
+        "id": "P6",
+        "title": "Make the five acceptance scenarios reproducible"
+      },
+      "commits": [
+        "e2688b2"
+      ],
+      "started_at": "2026-10-28T14:07:06.798Z",
+      "finished_at": "2026-10-28T14:07:06.798Z",
+      "run_id": "orch:0c04dbe3-a9f4-5d5f-83e5-8559c787abb5",
+      "attempt": 1,
+      "checkpoint_note": "All ten selected offline checks and the three selector guard tests passed after the repair. No live transitions were asserted."
+    },
+    {
+      "id": "SCN-05-t2",
+      "kind": "test",
+      "criterion": "SCN-05",
+      "title": "Run live test_optional_deployment_modes and inventory state",
+      "status": "blocked",
+      "covers": [
+        "SCN-05-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: runtime engineer/operator must run authorized transitions.",
+      "planStep": {
+        "id": "P6",
+        "title": "Make the five acceptance scenarios reproducible"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: runtime engineer/operator must run authorized transitions."
+    },
+    {
+      "id": "AC-01-t3",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Validate the isolated connector root with local plan fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [],
+      "note": "Six mocked-provider Terraform plans passed again using the repaired installer's generated environment. No live infrastructure was exercised.",
+      "planStep": {
+        "id": "P1",
+        "title": "Install connectors and collection independently"
+      },
+      "started_at": "2026-10-28T12:39:51.920Z",
+      "finished_at": "2026-10-28T12:39:51.920Z",
+      "run_id": "orch:0c04dbe3-a9f4-5d5f-83e5-8559c787abb5",
+      "attempt": 1,
+      "checkpoint_note": "Six mocked-provider Terraform plans passed again using the repaired installer's generated environment. No live infrastructure was exercised."
+    },
+    {
+      "id": "AC-01-t4",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Validate the isolated dormant collection root with local plan fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c2"
+      ],
+      "files": [],
+      "note": "Prior board status retained: four Terraform fixtures passed at a3f5497; not rerun in this repair.",
+      "planStep": {
+        "id": "P1",
+        "title": "Install connectors and collection independently"
+      },
+      "started_at": "2026-10-28T12:43:27.492Z",
+      "finished_at": "2026-10-28T12:43:27.492Z",
+      "run_id": "orch:0c04dbe3-a9f4-5d5f-83e5-8559c787abb5",
+      "attempt": 1,
+      "checkpoint_note": "Prior board status retained: four Terraform fixtures passed at a3f5497; not rerun in this repair."
+    },
+    {
+      "id": "AC-01-c-migrate",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Apply the pinned collection schema and persist its database receipt before activation",
+      "status": "blocked",
+      "covers": [],
+      "files": [],
+      "note": "Unchanged: S09 schema lacks staging and generation guards; the tracked draft refuses a receipt. Commits cb28312, 27b4b7e and 9d394b4.",
+      "planStep": {
+        "id": "P1",
+        "title": "Install connectors and collection independently"
+      },
+      "commits": [
+        "cb28312",
+        "27b4b7e",
+        "9d394b4"
+      ],
+      "started_at": "2026-10-28T12:52:12.403Z",
+      "finished_at": null,
+      "run_id": "orch:0c04dbe3-a9f4-5d5f-83e5-8559c787abb5",
+      "attempt": 1,
+      "checkpoint_note": "Unchanged: S09 schema lacks staging and generation guards; the tracked draft refuses a receipt. Commits cb28312, 27b4b7e and 9d394b4."
+    },
+    {
+      "id": "AC-01-t5",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Verify migration runner and persisted schema receipt with local database fixtures",
+      "status": "blocked",
+      "covers": [
+        "AC-01-c-migrate"
+      ],
+      "files": [],
+      "note": "Unchanged: complete pinned SQL and a permitted PostgreSQL fixture remain unavailable.",
+      "planStep": {
+        "id": "P1",
+        "title": "Install connectors and collection independently"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: complete pinned SQL and a permitted PostgreSQL fixture remain unavailable."
+    },
+    {
+      "id": "AC-02-t5",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Check exact worker IAM grant and cell SQL role plans with local fixtures",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Prior board status retained: local policy fixtures passed; not live SQL proof. Commit f9d8406.",
+      "planStep": {
+        "id": "P2",
+        "title": "Prevent cross-cell access and premature collection"
+      },
+      "commits": [
+        "f9d8406"
+      ],
+      "started_at": "2026-10-28T13:07:11.000Z",
+      "finished_at": "2026-10-28T13:07:11.000Z",
+      "run_id": "orch:0c04dbe3-a9f4-5d5f-83e5-8559c787abb5",
+      "attempt": 1,
+      "checkpoint_note": "Prior board status retained: local policy fixtures passed; not live SQL proof. Commit f9d8406."
+    },
+    {
+      "id": "AC-03-t4",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run protected optional-intent and partial-install restart fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Protected intent fixtures passed again in the affected suite; this does not establish optional-resource cleanup.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover and remove only owned resources"
+      },
+      "commits": [
+        "b313fbe"
+      ],
+      "started_at": "2026-10-28T13:28:56.648Z",
+      "finished_at": "2026-10-28T13:28:56.648Z",
+      "run_id": "orch:0c04dbe3-a9f4-5d5f-83e5-8559c787abb5",
+      "attempt": 1,
+      "checkpoint_note": "Protected intent fixtures passed again in the affected suite; this does not establish optional-resource cleanup."
+    },
+    {
+      "id": "AC-05-t5",
+      "kind": "test",
+      "criterion": "AC-05",
+      "title": "Run local optional-selector and workload flag-rendering fixtures",
+      "status": "done",
+      "covers": [
+        "AC-05-c1"
+      ],
+      "files": [],
+      "note": "Prior board status retained: local selector and Terraform fixtures passed at a3f5497. Local mode checks and connector plans also passed during this repair.",
+      "planStep": {
+        "id": "P5",
+        "title": "Keep ordinary deployments unchanged and make disable safe"
+      },
+      "commits": [
+        "a3f5497"
+      ],
+      "started_at": "2026-10-28T13:41:56.105Z",
+      "finished_at": "2026-10-28T13:41:56.105Z",
+      "run_id": "orch:0c04dbe3-a9f4-5d5f-83e5-8559c787abb5",
+      "attempt": 1,
+      "checkpoint_note": "Prior board status retained: local selector and Terraform fixtures passed at a3f5497. Local mode checks and connector plans also passed during this repair."
+    },
+    {
+      "id": "AC-05-t6",
+      "kind": "test",
+      "criterion": "AC-05",
+      "title": "Run local ordinary deployment-state and CI-routing fixtures",
+      "status": "done",
+      "covers": [
+        "AC-05-c2"
+      ],
+      "files": [
+        "modules/insights/tests/test_deploy_script.py",
+        "modules/insights/tests/test_ci_contract.py",
+        "modules/insights/tests/devlake_poc/test_s09_workflow.py"
+      ],
+      "note": "Prior board status retained: commits 1c0ba2a and 0837a00. The optional-mode selector reran ordinary deployment independence; the full CI-routing suite was not rerun.",
+      "planStep": {
+        "id": "P5",
+        "title": "Keep ordinary deployments unchanged and make disable safe"
+      },
+      "commits": [
+        "1c0ba2a",
+        "0837a00"
+      ],
+      "started_at": "2026-10-28T13:46:14.695Z",
+      "finished_at": "2026-10-28T13:46:14.695Z",
+      "run_id": "orch:0c04dbe3-a9f4-5d5f-83e5-8559c787abb5",
+      "attempt": 1,
+      "checkpoint_note": "Prior board status retained: commits 1c0ba2a and 0837a00. The optional-mode selector reran ordinary deployment independence; the full CI-routing suite was not rerun."
+    },
+    {
+      "id": "F1-repair",
+      "kind": "code",
+      "criterion": "F1",
+      "title": "Pass literal Terraform string inputs while retaining structured-value encoding",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/poc/devlake/deploy.py",
+        "modules/insights/tests/devlake_poc/test_s02_terraform.py"
+      ],
+      "note": "Reproduced the quoted-image failure against real Terraform before repair. Literal-string and JSON-value assertions now pass, along with all six connector mocked-provider plans using the generated environment.",
+      "planStep": {
+        "id": "R1",
+        "title": "Repair installer input handling without changing activation gates"
+      },
+      "started_at": "2026-10-28T14:27:05.170Z",
+      "finished_at": "2026-10-28T14:27:05.170Z",
+      "run_id": "1a797ca1-21bc-5b2d-b988-00013d4e6b72",
+      "attempt": 1,
+      "checkpoint_note": "Reproduced the quoted-image failure against real Terraform before repair. Literal-string and JSON-value assertions now pass, along with all six connector mocked-provider plans using the generated environment."
+    },
+    {
+      "id": "F2-repair",
+      "kind": "code",
+      "criterion": "F2",
+      "title": "Reject null collection selections before mode rendering or infrastructure work",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/poc/devlake/deploy.py",
+        "modules/insights/tests/devlake_poc/test_s02_modes.py",
+        "modules/insights/poc/devlake/scripts/optional-mode-scenario.json"
+      ],
+      "note": "Reproduced successful exits for explicit null before repair. Null and missing enabled values now exit 2 before credentials or Terraform; valid disabled, connector-only and full selections still pass. Updated scenario hashes and verified the selector.",
+      "planStep": {
+        "id": "R1",
+        "title": "Repair installer input handling without changing activation gates"
+      },
+      "started_at": "2026-10-28T14:27:05.170Z",
+      "finished_at": "2026-10-28T14:27:05.170Z",
+      "run_id": "1a797ca1-21bc-5b2d-b988-00013d4e6b72",
+      "attempt": 1,
+      "checkpoint_note": "Reproduced successful exits for explicit null before repair. Null and missing enabled values now exit 2 before credentials or Terraform; valid disabled, connector-only and full selections still pass. Updated scenario hashes and verified the selector."
+    }
+  ]
+}

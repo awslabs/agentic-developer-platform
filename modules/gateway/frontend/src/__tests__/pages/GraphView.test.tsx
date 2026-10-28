@@ -92,7 +92,7 @@ function makeGraph(overrides: Partial<FlowGraph> = {}): FlowGraph {
 }
 
 /** A fresh client per test. `retry: false` so an error test fails on the first try. */
-function renderGraph(navigation = false) {
+function renderGraph(navigation = false, flowsReturn?: string) {
   const client = new QueryClient({
     defaultOptions: {
       queries: {
@@ -106,7 +106,7 @@ function renderGraph(navigation = false) {
   });
   const view = () => (
     <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={['/flows/flow-1']}>
+      <MemoryRouter initialEntries={[{ pathname: '/flows/flow-1', state: { flowsReturn } }]}>
         {navigation && <Link to="/flows/flow-2">Switch flow</Link>}
         <Routes>
           <Route path="/flows/:flowId" element={<GraphView />} />
@@ -127,6 +127,16 @@ beforeEach(() => {
   // assertion by construction: every test below still passes, which is what
   // "a ledger failure must not blank the plan" means in practice.
   (getFlowExecution as ReturnType<typeof vi.fn>).mockRejectedValue(new Error('no ledger in this suite'));
+});
+
+it.each([
+  ['/products/product-a/projects/project-b/flows?status=running&offset=25', '/products/product-a/projects/project-b/flows?status=running&offset=25'],
+  ['/flows?needs_me=true', '/flows?needs_me=true'],
+  ['//example.test/flows', '/flows'],
+  ['/products/product-a/projects/project-b/flows/other', '/flows'],
+])('returns from a flow to its scoped list, validating %s', async (returnPath, expected) => {
+  renderGraph(false, returnPath);
+  expect(await screen.findByRole('link', { name: '← Delivery flows' })).toHaveAttribute('href', expected);
 });
 
 it('renders Product, planning epic and each accepted story target before dispatch', async () => {

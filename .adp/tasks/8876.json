@@ -1,0 +1,714 @@
+{
+  "version": 2,
+  "issue": 8876,
+  "updated_at": "2026-10-28T01:50:17.226Z",
+  "node_address": "l5-devops-8865/epic-8865/w03-operations-clients/da11-build",
+  "flow_id": "06fb767a-31dc-4546-abf0-e5b632930fe7",
+  "plan": [
+    {
+      "id": "release",
+      "title": "Review the exact selected release change with traceable findings",
+      "status": "blocked",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-t-live"
+      ],
+      "completed": 3,
+      "total": 4
+    },
+    {
+      "id": "prerequisites",
+      "title": "Stop unsupported reviews without affecting other capabilities",
+      "status": "blocked",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3",
+        "AC-02-t4",
+        "AC-02-t-live"
+      ],
+      "completed": 5,
+      "total": 6
+    },
+    {
+      "id": "recovery",
+      "title": "Recover one paid review and safely publish its result",
+      "status": "blocked",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3",
+        "AC-03-t-live"
+      ],
+      "completed": 4,
+      "total": 5
+    },
+    {
+      "id": "scenarios",
+      "title": "Prove each release-review scenario through the real L5 path",
+      "status": "done",
+      "taskIds": [
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "SCN-03-c1",
+        "SCN-03-t1"
+      ],
+      "completed": 6,
+      "total": 6
+    },
+    {
+      "id": "merge-compatibility",
+      "title": "Preserve release reviews when integrating the current base",
+      "status": "done",
+      "taskIds": [
+        "merge-compatibility-test",
+        "merge-compatibility-code"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "citation-repair",
+      "title": "Publish completed reviews safely when citation metadata is malformed",
+      "status": "done",
+      "taskIds": [
+        "R1-c1",
+        "R1-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "ci-format",
+      "title": "Pass the required gateway formatting check without changing behavior",
+      "status": "done",
+      "taskIds": [
+        "ci-format-c1",
+        "ci-format-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "ci-recovery",
+      "title": "Verify recovery denials despite transient database contention",
+      "status": "done",
+      "taskIds": [
+        "ci-recovery-t1"
+      ],
+      "completed": 1,
+      "total": 1
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Pin the project-selected release change and create a scoped native review task",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation retained; release validation models are preserved unchanged.",
+      "planStep": {
+        "id": "release",
+        "title": "Review the exact selected release change with traceable findings"
+      },
+      "started_at": "2026-10-28T01:50:17.226Z",
+      "finished_at": "2026-10-28T01:50:17.226Z",
+      "run_id": "d9281694-f5d6-5f2c-bc4e-dbbf6ae34c59",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation retained; release validation models are preserved unchanged."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Connect release readiness to shared admission, execution, and result publication",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Release validation remains reachable alongside incoming FinOps validation; integration tests pass.",
+      "planStep": {
+        "id": "release",
+        "title": "Review the exact selected release change with traceable findings"
+      },
+      "started_at": "2026-10-28T01:50:17.226Z",
+      "finished_at": "2026-10-28T01:50:17.226Z",
+      "run_id": "d9281694-f5d6-5f2c-bc4e-dbbf6ae34c59",
+      "attempt": 1,
+      "checkpoint_note": "Release validation remains reachable alongside incoming FinOps validation; integration tests pass."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Exercise exact-change native submission and independently cited findings with offline integration fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_release_readiness.py"
+      ],
+      "note": "Release-readiness integration suite passes in the prepared merge.",
+      "planStep": {
+        "id": "release",
+        "title": "Review the exact selected release change with traceable findings"
+      },
+      "started_at": "2026-10-28T01:50:17.226Z",
+      "finished_at": "2026-10-28T01:50:17.226Z",
+      "run_id": "d9281694-f5d6-5f2c-bc4e-dbbf6ae34c59",
+      "attempt": 1,
+      "checkpoint_note": "Release-readiness integration suite passes in the prepared merge."
+    },
+    {
+      "id": "AC-01-t-live",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Read back native release task and findings in DA19’s authorized live target",
+      "status": "blocked",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Unchanged: DA19 owns live task, permission, and revision evidence after release. Not performed.",
+      "planStep": {
+        "id": "release",
+        "title": "Review the exact selected release change with traceable findings"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: DA19 owns live task, permission, and revision evidence after release. Not performed."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Deny release review when permission, source eligibility, or revision cannot be verified",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prerequisite logic remains unchanged. Production release authority remains fail-closed pending DA06 integration.",
+      "planStep": {
+        "id": "prerequisites",
+        "title": "Stop unsupported reviews without affecting other capabilities"
+      },
+      "started_at": "2026-10-28T01:50:17.226Z",
+      "finished_at": "2026-10-28T01:50:17.226Z",
+      "run_id": "d9281694-f5d6-5f2c-bc4e-dbbf6ae34c59",
+      "attempt": 1,
+      "checkpoint_note": "Prerequisite logic remains unchanged. Production release authority remains fail-closed pending DA06 integration."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Verify qualified prerequisites and independent capability isolation in offline integration fixtures",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Release prerequisite and gateway capability-isolation tests pass.",
+      "planStep": {
+        "id": "prerequisites",
+        "title": "Stop unsupported reviews without affecting other capabilities"
+      },
+      "started_at": "2026-10-28T01:50:17.226Z",
+      "finished_at": "2026-10-28T01:50:17.226Z",
+      "run_id": "d9281694-f5d6-5f2c-bc4e-dbbf6ae34c59",
+      "attempt": 1,
+      "checkpoint_note": "Release prerequisite and gateway capability-isolation tests pass."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Reject denied native-task permission without an alternate review",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Permission-denial fixtures pass in the release-readiness integration suite.",
+      "planStep": {
+        "id": "prerequisites",
+        "title": "Stop unsupported reviews without affecting other capabilities"
+      },
+      "started_at": "2026-10-28T01:50:17.226Z",
+      "finished_at": "2026-10-28T01:50:17.226Z",
+      "run_id": "d9281694-f5d6-5f2c-bc4e-dbbf6ae34c59",
+      "attempt": 1,
+      "checkpoint_note": "Permission-denial fixtures pass in the release-readiness integration suite."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Reject unindexed source without fabricated findings",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Source-index prerequisite fixtures pass in the release-readiness integration suite.",
+      "planStep": {
+        "id": "prerequisites",
+        "title": "Stop unsupported reviews without affecting other capabilities"
+      },
+      "started_at": "2026-10-28T01:50:17.226Z",
+      "finished_at": "2026-10-28T01:50:17.226Z",
+      "run_id": "d9281694-f5d6-5f2c-bc4e-dbbf6ae34c59",
+      "attempt": 1,
+      "checkpoint_note": "Source-index prerequisite fixtures pass in the release-readiness integration suite."
+    },
+    {
+      "id": "AC-02-t4",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Reject mismatched pinned revision without submitting a native task",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Revision and scope mismatch fixtures pass in the release-readiness integration suite.",
+      "planStep": {
+        "id": "prerequisites",
+        "title": "Stop unsupported reviews without affecting other capabilities"
+      },
+      "started_at": "2026-10-28T01:50:17.226Z",
+      "finished_at": "2026-10-28T01:50:17.226Z",
+      "run_id": "d9281694-f5d6-5f2c-bc4e-dbbf6ae34c59",
+      "attempt": 1,
+      "checkpoint_note": "Revision and scope mismatch fixtures pass in the release-readiness integration suite."
+    },
+    {
+      "id": "AC-02-t-live",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Verify live prerequisite denials and unrelated capability availability",
+      "status": "blocked",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: DA19 owns live permission, eligibility, revision, and isolation evidence. Not performed.",
+      "planStep": {
+        "id": "prerequisites",
+        "title": "Stop unsupported reviews without affecting other capabilities"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: DA19 owns live permission, eligibility, revision, and isolation evidence. Not performed."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Reconcile uncertain native submission and retry publication without repeating review",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation retained; native review recovery logic is unchanged.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Recover one paid review and safely publish its result"
+      },
+      "started_at": "2026-10-28T01:50:17.226Z",
+      "finished_at": "2026-10-28T01:50:17.226Z",
+      "run_id": "d9281694-f5d6-5f2c-bc4e-dbbf6ae34c59",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation retained; native review recovery logic is unchanged."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Exercise native task reconciliation and publication recovery with restart fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Restart and publication-recovery integration fixtures pass.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Recover one paid review and safely publish its result"
+      },
+      "started_at": "2026-10-28T01:50:17.226Z",
+      "finished_at": "2026-10-28T01:50:17.226Z",
+      "run_id": "d9281694-f5d6-5f2c-bc4e-dbbf6ae34c59",
+      "attempt": 1,
+      "checkpoint_note": "Restart and publication-recovery integration fixtures pass."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Prove lost acknowledgement retains one task and records each attempt",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Lost-acknowledgement integration fixtures pass.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Recover one paid review and safely publish its result"
+      },
+      "started_at": "2026-10-28T01:50:17.226Z",
+      "finished_at": "2026-10-28T01:50:17.226Z",
+      "run_id": "d9281694-f5d6-5f2c-bc4e-dbbf6ae34c59",
+      "attempt": 1,
+      "checkpoint_note": "Lost-acknowledgement integration fixtures pass."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Prove failed publication retries without re-running paid assessment and records cleanup",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Publication-repair and cleanup integration fixtures pass.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Recover one paid review and safely publish its result"
+      },
+      "started_at": "2026-10-28T01:50:17.226Z",
+      "finished_at": "2026-10-28T01:50:17.226Z",
+      "run_id": "d9281694-f5d6-5f2c-bc4e-dbbf6ae34c59",
+      "attempt": 1,
+      "checkpoint_note": "Publication-repair and cleanup integration fixtures pass."
+    },
+    {
+      "id": "AC-03-t-live",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Read back one native task and retry/cleanup receipts after live recovery",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: DA19 owns authorized live recovery and cleanup evidence. Not performed.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Recover one paid review and safely publish its result"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: DA19 owns authorized live recovery and cleanup evidence. Not performed."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Wire the exact-change scenario into the supported L5 integration entry point",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation retained; release requests still use their dedicated strict validator.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove each release-review scenario through the real L5 path"
+      },
+      "started_at": "2026-10-28T01:50:17.226Z",
+      "finished_at": "2026-10-28T01:50:17.226Z",
+      "run_id": "d9281694-f5d6-5f2c-bc4e-dbbf6ae34c59",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation retained; release requests still use their dedicated strict validator."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run test_release_review with isolated offline diff and independent citation oracle",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_release_readiness.py"
+      ],
+      "note": "Scenario passes, including malformed-citation regression cases.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove each release-review scenario through the real L5 path"
+      },
+      "started_at": "2026-10-28T01:50:17.226Z",
+      "finished_at": "2026-10-28T01:50:17.226Z",
+      "run_id": "d9281694-f5d6-5f2c-bc4e-dbbf6ae34c59",
+      "attempt": 1,
+      "checkpoint_note": "Scenario passes, including malformed-citation regression cases."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Wire prerequisite checks into the shared capability admission path",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior prerequisite and replay-rights implementation retained.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove each release-review scenario through the real L5 path"
+      },
+      "started_at": "2026-10-28T01:50:17.226Z",
+      "finished_at": "2026-10-28T01:50:17.226Z",
+      "run_id": "d9281694-f5d6-5f2c-bc4e-dbbf6ae34c59",
+      "attempt": 1,
+      "checkpoint_note": "Prior prerequisite and replay-rights implementation retained."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run test_release_prerequisites with denied and mismatched offline fixtures",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_release_readiness.py"
+      ],
+      "note": "Scenario and gateway revoked-rights replay tests pass.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove each release-review scenario through the real L5 path"
+      },
+      "started_at": "2026-10-28T01:50:17.226Z",
+      "finished_at": "2026-10-28T01:50:17.226Z",
+      "run_id": "d9281694-f5d6-5f2c-bc4e-dbbf6ae34c59",
+      "attempt": 1,
+      "checkpoint_note": "Scenario and gateway revoked-rights replay tests pass."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Wire restarted release runs into shared reconciliation and publication receipts",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior recovery wiring retained unchanged.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove each release-review scenario through the real L5 path"
+      },
+      "started_at": "2026-10-28T01:50:17.226Z",
+      "finished_at": "2026-10-28T01:50:17.226Z",
+      "run_id": "d9281694-f5d6-5f2c-bc4e-dbbf6ae34c59",
+      "attempt": 1,
+      "checkpoint_note": "Prior recovery wiring retained unchanged."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run test_release_review_recovery with lost-acknowledgement and publication-fault fixtures",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_release_readiness.py"
+      ],
+      "note": "Recovery scenario fixtures pass in the focused L5 run.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove each release-review scenario through the real L5 path"
+      },
+      "started_at": "2026-10-28T01:50:17.226Z",
+      "finished_at": "2026-10-28T01:50:17.226Z",
+      "run_id": "d9281694-f5d6-5f2c-bc4e-dbbf6ae34c59",
+      "attempt": 1,
+      "checkpoint_note": "Recovery scenario fixtures pass in the focused L5 run."
+    },
+    {
+      "id": "merge-compatibility-test",
+      "kind": "test",
+      "criterion": "Prepared-base merge compatibility",
+      "title": "Verify the prepared base merge preserves release reviews and gateway migration compatibility",
+      "status": "done",
+      "covers": [
+        "AC-01-c-wire",
+        "AC-02-c1",
+        "AC-03-c1",
+        "merge-compatibility-code"
+      ],
+      "files": [
+        "modules/L5-services/tests/finops/test_fo01.py",
+        "modules/L5-services/tests/integration/test_devops_release_readiness.py",
+        "modules/L5-services/tests/integration/test_code_review.py",
+        "modules/L5-services/tests/test_admission.py",
+        "modules/gateway/tests/l5"
+      ],
+      "note": "Current repair: 100 L5 tests plus 16 subtests and 34 gateway L5 tests pass with Python 3.12.16. Contract validation and lint checks pass. Previous migration verification is retained; this base update introduces no migration changes, so migration tests were not repeated.",
+      "planStep": {
+        "id": "merge-compatibility",
+        "title": "Preserve release reviews when integrating the current base"
+      },
+      "started_at": "2026-10-28T01:50:17.226Z",
+      "finished_at": "2026-10-28T01:50:17.226Z",
+      "run_id": "d9281694-f5d6-5f2c-bc4e-dbbf6ae34c59",
+      "attempt": 1,
+      "checkpoint_note": "Current repair: 100 L5 tests plus 16 subtests and 34 gateway L5 tests pass with Python 3.12.16. Contract validation and lint checks pass. Previous migration verification is retained; this base update introduces no migration changes, so migration tests were not repeated."
+    },
+    {
+      "id": "merge-compatibility-code",
+      "kind": "code",
+      "criterion": "Prepared-base merge compatibility",
+      "title": "Reconcile shared admission and source preparation without losing either review capability",
+      "status": "done",
+      "covers": [
+        "AC-01-c-wire",
+        "AC-02-c1",
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/L5-services/src/l5_services/run_input.py"
+      ],
+      "note": "Mechanically resolved the sole conflict by retaining both model families and dispatching FinOps, DevOps release/investigation, and security requests to their existing validators. All nine model syntax trees match their parent versions. Earlier admission, source-preparation, and prevention repairs remain intact. Resolution staged; no unmerged paths remain.",
+      "planStep": {
+        "id": "merge-compatibility",
+        "title": "Preserve release reviews when integrating the current base"
+      },
+      "started_at": "2026-10-28T01:50:17.226Z",
+      "finished_at": "2026-10-28T01:50:17.226Z",
+      "run_id": "d9281694-f5d6-5f2c-bc4e-dbbf6ae34c59",
+      "attempt": 1,
+      "checkpoint_note": "Mechanically resolved the sole conflict by retaining both model families and dispatching FinOps, DevOps release/investigation, and security requests to their existing validators. All nine model syntax trees match their parent versions. Earlier admission, source-preparation, and prevention repairs remain intact. Resolution staged; no unmerged paths remain."
+    },
+    {
+      "id": "R1-c1",
+      "kind": "code",
+      "criterion": "Malformed citation publication",
+      "title": "Keep malformed citation metadata from blocking completed review publication",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/adapters/devops/release_readiness.py"
+      ],
+      "note": "Prior repair retained unchanged.",
+      "planStep": {
+        "id": "citation-repair",
+        "title": "Publish completed reviews safely when citation metadata is malformed"
+      },
+      "started_at": "2026-10-28T01:50:17.226Z",
+      "finished_at": "2026-10-28T01:50:17.226Z",
+      "run_id": "d9281694-f5d6-5f2c-bc4e-dbbf6ae34c59",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair retained unchanged."
+    },
+    {
+      "id": "R1-t1",
+      "kind": "test",
+      "criterion": "Malformed citation publication",
+      "title": "Verify malformed and valid findings publish together without another native task",
+      "status": "done",
+      "covers": [
+        "R1-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_release_readiness.py"
+      ],
+      "note": "Numeric and boolean citation-container regression cases pass.",
+      "planStep": {
+        "id": "citation-repair",
+        "title": "Publish completed reviews safely when citation metadata is malformed"
+      },
+      "started_at": "2026-10-28T01:50:17.226Z",
+      "finished_at": "2026-10-28T01:50:17.226Z",
+      "run_id": "d9281694-f5d6-5f2c-bc4e-dbbf6ae34c59",
+      "attempt": 1,
+      "checkpoint_note": "Numeric and boolean citation-container regression cases pass."
+    },
+    {
+      "id": "ci-format-c1",
+      "kind": "code",
+      "criterion": "Required gateway Lint check",
+      "title": "Align gateway release-review files with the required formatter",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/l5_integration.py",
+        "modules/gateway/tests/l5/test_devops_release_readiness.py"
+      ],
+      "note": "Prior formatting repair retained; no additional gateway formatting changes needed.",
+      "planStep": {
+        "id": "ci-format",
+        "title": "Pass the required gateway formatting check without changing behavior"
+      },
+      "started_at": "2026-10-28T01:50:17.226Z",
+      "finished_at": "2026-10-28T01:50:17.226Z",
+      "run_id": "d9281694-f5d6-5f2c-bc4e-dbbf6ae34c59",
+      "attempt": 1,
+      "checkpoint_note": "Prior formatting repair retained; no additional gateway formatting changes needed."
+    },
+    {
+      "id": "ci-format-t1",
+      "kind": "test",
+      "criterion": "Required gateway Lint check",
+      "title": "Verify the complete Ruff step and affected gateway L5 routes",
+      "status": "done",
+      "covers": [
+        "ci-format-c1"
+      ],
+      "files": [
+        "modules/gateway/src/l5_integration.py",
+        "modules/gateway/tests/l5"
+      ],
+      "note": "Ruff 0.9.6 lint and format checks pass for src/, tests/, pricing_policy/, and deployment_evidence/. All 34 gateway L5 tests pass. Required remote CI remains controller-owned.",
+      "planStep": {
+        "id": "ci-format",
+        "title": "Pass the required gateway formatting check without changing behavior"
+      },
+      "started_at": "2026-10-28T01:50:17.226Z",
+      "finished_at": "2026-10-28T01:50:17.226Z",
+      "run_id": "d9281694-f5d6-5f2c-bc4e-dbbf6ae34c59",
+      "attempt": 1,
+      "checkpoint_note": "Ruff 0.9.6 lint and format checks pass for src/, tests/, pricing_policy/, and deployment_evidence/. All 34 gateway L5 tests pass. Required remote CI remains controller-owned."
+    },
+    {
+      "id": "ci-recovery-t1",
+      "kind": "test",
+      "criterion": "Required gateway recovery check",
+      "title": "Verify recovery denial after a transient database lock without assuming first-scan success",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/proxy/test_mantle_real_route_fault_scenarios.py"
+      ],
+      "note": "Prior completed repair and evidence retained. This file is unaffected by the merge; its tests were not repeated.",
+      "planStep": {
+        "id": "ci-recovery",
+        "title": "Verify recovery denials despite transient database contention"
+      },
+      "started_at": "2026-10-28T01:50:17.226Z",
+      "finished_at": "2026-10-28T01:50:17.226Z",
+      "run_id": "d9281694-f5d6-5f2c-bc4e-dbbf6ae34c59",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed repair and evidence retained. This file is unaffected by the merge; its tests were not repeated."
+    }
+  ]
+}

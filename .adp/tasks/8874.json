@@ -1,0 +1,753 @@
+{
+  "version": 2,
+  "issue": 8874,
+  "updated_at": "2026-10-27T19:12:14.220Z",
+  "node_address": "l5-devops-8865/epic-8865/w03-operations-clients/da09-build",
+  "flow_id": "06fb767a-31dc-4546-abf0-e5b632930fe7",
+  "plan": [
+    {
+      "id": "submit",
+      "title": "Start correctly scoped investigations from requests and incidents",
+      "status": "blocked",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-t2",
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "AC-01-c2",
+        "AC-01-c3",
+        "AC-01-t3",
+        "SCN-01-c-wire",
+        "SCN-01-t2",
+        "AC-01-t4",
+        "SCN-01-c2",
+        "SCN-01-t3"
+      ],
+      "completed": 13,
+      "total": 14
+    },
+    {
+      "id": "protect",
+      "title": "Reject unsafe new work while preserving accepted work",
+      "status": "blocked",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3",
+        "AC-02-t4",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "AC-02-c2",
+        "AC-02-t5"
+      ],
+      "completed": 8,
+      "total": 9
+    },
+    {
+      "id": "recover",
+      "title": "Recover interrupted dispatch without duplicate paid submissions",
+      "status": "blocked",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3",
+        "SCN-03-c1",
+        "SCN-03-t1"
+      ],
+      "completed": 5,
+      "total": 6
+    },
+    {
+      "id": "ci-repair",
+      "title": "Restore required gateway validation without changing behavior",
+      "status": "done",
+      "taskIds": [
+        "CI-format-c1",
+        "CI-format-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Admit scoped manual DevOps investigations with pinned inputs and revisions",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing implementation preserved exactly from the PR head; no source repair was needed.",
+      "planStep": {
+        "id": "submit",
+        "title": "Start correctly scoped investigations from requests and incidents"
+      },
+      "commits": [
+        "75dc842"
+      ],
+      "started_at": "2026-10-27T14:24:25.685Z",
+      "finished_at": "2026-10-27T14:29:33.662Z",
+      "run_id": "orch:1ddd68f3-ab3c-5cce-a2ec-351e5d667a00",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation preserved exactly from the PR head; no source repair was needed."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Wire committed admissions to immediate queued producer and worker",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing implementation preserved; focused admission and dispatch tests passed on the prepared merge.",
+      "planStep": {
+        "id": "submit",
+        "title": "Start correctly scoped investigations from requests and incidents"
+      },
+      "started_at": "2026-10-27T14:29:33.662Z",
+      "finished_at": "2026-10-27T14:29:33.662Z",
+      "run_id": "orch:1ddd68f3-ab3c-5cce-a2ec-351e5d667a00",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation preserved; focused admission and dispatch tests passed on the prepared merge."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run isolated integration fixtures for manual admission and queued scope equality",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Revalidated in the passing focused investigation suite on the prepared merge.",
+      "planStep": {
+        "id": "submit",
+        "title": "Start correctly scoped investigations from requests and incidents"
+      },
+      "started_at": "2026-10-27T14:29:33.662Z",
+      "finished_at": "2026-10-27T14:29:33.662Z",
+      "run_id": "orch:1ddd68f3-ab3c-5cce-a2ec-351e5d667a00",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated in the passing focused investigation suite on the prepared merge."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Read back live admitted run and native operation with DA19",
+      "status": "blocked",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Unchanged: DA19 owns post-merge live integration, private evidence, and cleanup. Not performed; outside this merge decision.",
+      "planStep": {
+        "id": "submit",
+        "title": "Start correctly scoped investigations from requests and incidents"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: DA19 owns post-merge live integration, private evidence, and cleanup. Not performed; outside this merge decision."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Carry authenticated incident identity and selected project binding into investigation submission",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing implementation preserved exactly from the PR head.",
+      "planStep": {
+        "id": "submit",
+        "title": "Start correctly scoped investigations from requests and incidents"
+      },
+      "commits": [
+        "535d91b"
+      ],
+      "started_at": "2026-10-27T14:29:33.662Z",
+      "finished_at": "2026-10-27T14:33:25.691Z",
+      "run_id": "orch:1ddd68f3-ab3c-5cce-a2ec-351e5d667a00",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation preserved exactly from the PR head."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run isolated fixed-clock integration scenario for immediate incident admission",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [],
+      "note": "Immediate incident admission scenario passed on the prepared merge.",
+      "planStep": {
+        "id": "submit",
+        "title": "Start correctly scoped investigations from requests and incidents"
+      },
+      "started_at": "2026-10-27T14:33:25.691Z",
+      "finished_at": "2026-10-27T14:33:25.691Z",
+      "run_id": "orch:1ddd68f3-ab3c-5cce-a2ec-351e5d667a00",
+      "attempt": 1,
+      "checkpoint_note": "Immediate incident admission scenario passed on the prepared merge."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Deny unauthorised, filtered, paused, and over-budget work before provider submission",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing implementation preserved; affected denial tests passed.",
+      "planStep": {
+        "id": "protect",
+        "title": "Reject unsafe new work while preserving accepted work"
+      },
+      "commits": [
+        "115ba79"
+      ],
+      "started_at": "2026-10-27T14:58:31.392Z",
+      "finished_at": "2026-10-27T15:11:20.335Z",
+      "run_id": "orch:1ddd68f3-ab3c-5cce-a2ec-351e5d667a00",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation preserved; affected denial tests passed."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run isolated integration fixtures for idempotent replay and admission denial",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Focused replay and admission-denial tests passed on the prepared merge.",
+      "planStep": {
+        "id": "protect",
+        "title": "Reject unsafe new work while preserving accepted work"
+      },
+      "started_at": "2026-10-27T15:11:20.335Z",
+      "finished_at": "2026-10-27T15:11:20.335Z",
+      "run_id": "orch:1ddd68f3-ab3c-5cce-a2ec-351e5d667a00",
+      "attempt": 1,
+      "checkpoint_note": "Focused replay and admission-denial tests passed on the prepared merge."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Reject forged source and wrong-project binding in negative integration fixtures",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Gateway source-authentication and scoped-binding fixtures passed on the prepared merge.",
+      "planStep": {
+        "id": "protect",
+        "title": "Reject unsafe new work while preserving accepted work"
+      },
+      "started_at": "2026-10-27T15:11:20.335Z",
+      "finished_at": "2026-10-27T15:11:20.335Z",
+      "run_id": "orch:1ddd68f3-ab3c-5cce-a2ec-351e5d667a00",
+      "attempt": 1,
+      "checkpoint_note": "Gateway source-authentication and scoped-binding fixtures passed on the prepared merge."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Reject paused, filtered, maintenance-excluded, and exhausted-budget work in negative fixtures",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Focused trigger-policy and gateway denial fixtures passed on the prepared merge.",
+      "planStep": {
+        "id": "protect",
+        "title": "Reject unsafe new work while preserving accepted work"
+      },
+      "started_at": "2026-10-27T15:11:20.335Z",
+      "finished_at": "2026-10-27T15:11:20.335Z",
+      "run_id": "orch:1ddd68f3-ab3c-5cce-a2ec-351e5d667a00",
+      "attempt": 1,
+      "checkpoint_note": "Focused trigger-policy and gateway denial fixtures passed on the prepared merge."
+    },
+    {
+      "id": "AC-02-t4",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Verify live replay and denial without duplicate provider work with DA19",
+      "status": "blocked",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c2"
+      ],
+      "files": [],
+      "note": "Unchanged: DA19 owns post-merge live replay and denial evidence. Not performed; outside this merge decision.",
+      "planStep": {
+        "id": "protect",
+        "title": "Reject unsafe new work while preserving accepted work"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: DA19 owns post-merge live replay and denial evidence. Not performed; outside this merge decision."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Preserve original accepted run identity on duplicate event delivery",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing implementation preserved exactly from the PR head.",
+      "planStep": {
+        "id": "protect",
+        "title": "Reject unsafe new work while preserving accepted work"
+      },
+      "commits": [
+        "3883838"
+      ],
+      "started_at": "2026-10-27T15:18:55.706Z",
+      "finished_at": "2026-10-27T15:26:13.497Z",
+      "run_id": "orch:1ddd68f3-ab3c-5cce-a2ec-351e5d667a00",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation preserved exactly from the PR head."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run isolated fixed-clock duplicate and denial integration scenario",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [],
+      "note": "Duplicate and denial checks passed on the prepared merge.",
+      "planStep": {
+        "id": "protect",
+        "title": "Reject unsafe new work while preserving accepted work"
+      },
+      "started_at": "2026-10-27T15:26:13.497Z",
+      "finished_at": "2026-10-27T15:26:13.497Z",
+      "run_id": "orch:1ddd68f3-ab3c-5cce-a2ec-351e5d667a00",
+      "attempt": 1,
+      "checkpoint_note": "Duplicate and denial checks passed on the prepared merge."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Recover uncertain provider acceptance by reconciling the original native operation",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing implementation preserved exactly from the PR head.",
+      "planStep": {
+        "id": "recover",
+        "title": "Recover interrupted dispatch without duplicate paid submissions"
+      },
+      "commits": [
+        "7803dee"
+      ],
+      "started_at": "2026-10-27T15:26:13.497Z",
+      "finished_at": "2026-10-27T15:29:49.341Z",
+      "run_id": "orch:1ddd68f3-ab3c-5cce-a2ec-351e5d667a00",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation preserved exactly from the PR head."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run worker restart and outbox recovery integration fixture",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Focused lost-acknowledgement and outbox recovery fixtures passed on the prepared merge.",
+      "planStep": {
+        "id": "recover",
+        "title": "Recover interrupted dispatch without duplicate paid submissions"
+      },
+      "started_at": "2026-10-27T15:29:49.341Z",
+      "finished_at": "2026-10-27T15:29:49.341Z",
+      "run_id": "orch:1ddd68f3-ab3c-5cce-a2ec-351e5d667a00",
+      "attempt": 1,
+      "checkpoint_note": "Focused lost-acknowledgement and outbox recovery fixtures passed on the prepared merge."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Keep unresolved provider outcome explicit under lost-acknowledgement fault",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Inconclusive-readback fixture passed on the prepared merge.",
+      "planStep": {
+        "id": "recover",
+        "title": "Recover interrupted dispatch without duplicate paid submissions"
+      },
+      "commits": [
+        "6e91aba"
+      ],
+      "started_at": "2026-10-27T15:29:49.341Z",
+      "finished_at": "2026-10-27T15:31:57.522Z",
+      "run_id": "orch:1ddd68f3-ab3c-5cce-a2ec-351e5d667a00",
+      "attempt": 1,
+      "checkpoint_note": "Inconclusive-readback fixture passed on the prepared merge."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Read back live native operation after lost acknowledgement with DA19",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: DA19 owns post-merge live native readback and cleanup. Not performed; outside this merge decision.",
+      "planStep": {
+        "id": "recover",
+        "title": "Recover interrupted dispatch without duplicate paid submissions"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: DA19 owns post-merge live native readback and cleanup. Not performed; outside this merge decision."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Retain original attempt and operation identity through recovery",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/adapters/devops/investigations.py"
+      ],
+      "note": "Existing implementation preserved; attempt identity and submission recovery tests passed.",
+      "planStep": {
+        "id": "recover",
+        "title": "Recover interrupted dispatch without duplicate paid submissions"
+      },
+      "commits": [
+        "60ad7e7"
+      ],
+      "started_at": "2026-10-27T15:31:57.522Z",
+      "finished_at": "2026-10-27T15:39:33.673Z",
+      "run_id": "orch:1ddd68f3-ab3c-5cce-a2ec-351e5d667a00",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation preserved; attempt identity and submission recovery tests passed."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run isolated fixed-clock submission recovery integration scenario",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_devops_investigations.py"
+      ],
+      "note": "Submission recovery scenario passed on the prepared merge.",
+      "planStep": {
+        "id": "recover",
+        "title": "Recover interrupted dispatch without duplicate paid submissions"
+      },
+      "started_at": "2026-10-27T15:39:33.673Z",
+      "finished_at": "2026-10-27T15:39:33.673Z",
+      "run_id": "orch:1ddd68f3-ab3c-5cce-a2ec-351e5d667a00",
+      "attempt": 1,
+      "checkpoint_note": "Submission recovery scenario passed on the prepared merge."
+    },
+    {
+      "id": "AC-01-c2",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Connect gateway submission to current scoped work authority",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing implementation preserved; gateway admission fixtures passed with incoming base changes.",
+      "planStep": {
+        "id": "submit",
+        "title": "Start correctly scoped investigations from requests and incidents"
+      },
+      "commits": [
+        "7d16685"
+      ],
+      "started_at": "2026-10-27T14:37:20.357Z",
+      "finished_at": "2026-10-27T14:43:35.472Z",
+      "run_id": "orch:1ddd68f3-ab3c-5cce-a2ec-351e5d667a00",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation preserved; gateway admission fixtures passed with incoming base changes."
+    },
+    {
+      "id": "AC-01-c3",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Submit investigations through the selected native provider adapter",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing implementation preserved. Fake-provider checks passed; live provider behavior remains unverified.",
+      "planStep": {
+        "id": "submit",
+        "title": "Start correctly scoped investigations from requests and incidents"
+      },
+      "commits": [
+        "9132104"
+      ],
+      "started_at": "2026-10-27T14:43:35.472Z",
+      "finished_at": "2026-10-27T14:53:37.172Z",
+      "run_id": "orch:1ddd68f3-ab3c-5cce-a2ec-351e5d667a00",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation preserved. Fake-provider checks passed; live provider behavior remains unverified."
+    },
+    {
+      "id": "AC-01-t3",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run host API integration fixture for scoped gateway submission",
+      "status": "done",
+      "covers": [
+        "AC-01-c2"
+      ],
+      "files": [],
+      "note": "Gateway scoped submission fixture passed on the prepared merge.",
+      "planStep": {
+        "id": "submit",
+        "title": "Start correctly scoped investigations from requests and incidents"
+      },
+      "started_at": "2026-10-27T14:43:35.472Z",
+      "finished_at": "2026-10-27T14:43:35.472Z",
+      "run_id": "orch:1ddd68f3-ab3c-5cce-a2ec-351e5d667a00",
+      "attempt": 1,
+      "checkpoint_note": "Gateway scoped submission fixture passed on the prepared merge."
+    },
+    {
+      "id": "SCN-01-c-wire",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Connect verified incident webhooks to the real gateway entry point",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing implementation preserved exactly from the PR head.",
+      "planStep": {
+        "id": "submit",
+        "title": "Start correctly scoped investigations from requests and incidents"
+      },
+      "commits": [
+        "a164e49"
+      ],
+      "started_at": "2026-10-27T14:33:25.691Z",
+      "finished_at": "2026-10-27T14:37:20.357Z",
+      "run_id": "orch:1ddd68f3-ab3c-5cce-a2ec-351e5d667a00",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation preserved exactly from the PR head."
+    },
+    {
+      "id": "SCN-01-t2",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run host API test for authenticated incident webhook and project routing",
+      "status": "done",
+      "covers": [
+        "SCN-01-c-wire"
+      ],
+      "files": [],
+      "note": "Gateway signed-webhook and project-routing fixture passed on the prepared merge.",
+      "planStep": {
+        "id": "submit",
+        "title": "Start correctly scoped investigations from requests and incidents"
+      },
+      "started_at": "2026-10-27T14:37:20.357Z",
+      "finished_at": "2026-10-27T14:37:20.357Z",
+      "run_id": "orch:1ddd68f3-ab3c-5cce-a2ec-351e5d667a00",
+      "attempt": 1,
+      "checkpoint_note": "Gateway signed-webhook and project-routing fixture passed on the prepared merge."
+    },
+    {
+      "id": "AC-01-t4",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run fake-provider integration fixture for scoped native submission",
+      "status": "done",
+      "covers": [
+        "AC-01-c3"
+      ],
+      "files": [],
+      "note": "Fake-provider and SDK contract checks passed on the prepared merge.",
+      "planStep": {
+        "id": "submit",
+        "title": "Start correctly scoped investigations from requests and incidents"
+      },
+      "started_at": "2026-10-27T14:53:37.172Z",
+      "finished_at": "2026-10-27T14:53:37.172Z",
+      "run_id": "orch:1ddd68f3-ab3c-5cce-a2ec-351e5d667a00",
+      "attempt": 1,
+      "checkpoint_note": "Fake-provider and SDK contract checks passed on the prepared merge."
+    },
+    {
+      "id": "SCN-01-c2",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Admit signed pending incident receipts through gateway work authority",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing implementation preserved exactly from the PR head.",
+      "planStep": {
+        "id": "submit",
+        "title": "Start correctly scoped investigations from requests and incidents"
+      },
+      "commits": [
+        "8710401"
+      ],
+      "started_at": "2026-10-27T14:53:37.172Z",
+      "finished_at": "2026-10-27T14:58:31.392Z",
+      "run_id": "orch:1ddd68f3-ab3c-5cce-a2ec-351e5d667a00",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation preserved exactly from the PR head."
+    },
+    {
+      "id": "SCN-01-t3",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run host integration fixture from signed webhook through immediate queued run",
+      "status": "done",
+      "covers": [
+        "SCN-01-c2"
+      ],
+      "files": [],
+      "note": "Gateway incident ingress fixture passed on the prepared merge.",
+      "planStep": {
+        "id": "submit",
+        "title": "Start correctly scoped investigations from requests and incidents"
+      },
+      "started_at": "2026-10-27T14:58:31.392Z",
+      "finished_at": "2026-10-27T14:58:31.392Z",
+      "run_id": "orch:1ddd68f3-ab3c-5cce-a2ec-351e5d667a00",
+      "attempt": 1,
+      "checkpoint_note": "Gateway incident ingress fixture passed on the prepared merge."
+    },
+    {
+      "id": "AC-02-c2",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Reserve selected budget headroom atomically with new admission",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing implementation preserved. Concurrent admission and incoming project-budget tests passed.",
+      "planStep": {
+        "id": "protect",
+        "title": "Reject unsafe new work while preserving accepted work"
+      },
+      "commits": [
+        "350bf6d"
+      ],
+      "started_at": "2026-10-27T15:11:20.335Z",
+      "finished_at": "2026-10-27T15:18:55.706Z",
+      "run_id": "orch:1ddd68f3-ab3c-5cce-a2ec-351e5d667a00",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation preserved. Concurrent admission and incoming project-budget tests passed."
+    },
+    {
+      "id": "AC-02-t5",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run concurrent admission fixture proving only one run consumes remaining budget",
+      "status": "done",
+      "covers": [
+        "AC-02-c2"
+      ],
+      "files": [],
+      "note": "Concurrent budget admission fixture passed on the prepared merge.",
+      "planStep": {
+        "id": "protect",
+        "title": "Reject unsafe new work while preserving accepted work"
+      },
+      "started_at": "2026-10-27T15:18:55.706Z",
+      "finished_at": "2026-10-27T15:18:55.706Z",
+      "run_id": "orch:1ddd68f3-ab3c-5cce-a2ec-351e5d667a00",
+      "attempt": 1,
+      "checkpoint_note": "Concurrent budget admission fixture passed on the prepared merge."
+    },
+    {
+      "id": "CI-format-c1",
+      "kind": "code",
+      "criterion": "Required gateway CI",
+      "title": "Make the affected gateway files satisfy the pinned Ruff formatting gate",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/l5_integration.py",
+        "modules/gateway/tests/l5/test_devops_incident_ingress.py"
+      ],
+      "note": "Previous formatting repair preserved. Both pinned gateway Ruff commands passed on the prepared merge; 2591 files satisfy formatting.",
+      "planStep": {
+        "id": "ci-repair",
+        "title": "Restore required gateway validation without changing behavior"
+      },
+      "started_at": "2026-10-27T16:06:51.665Z",
+      "finished_at": "2026-10-27T16:06:51.665Z",
+      "run_id": "e4004b24-8cbd-54ee-b098-b34f38ff2581",
+      "attempt": 1,
+      "checkpoint_note": "Previous formatting repair preserved. Both pinned gateway Ruff commands passed on the prepared merge; 2591 files satisfy formatting."
+    },
+    {
+      "id": "CI-format-t1",
+      "kind": "test",
+      "criterion": "Required gateway CI",
+      "title": "Verify formatting preserves investigation behavior",
+      "status": "done",
+      "covers": [
+        "CI-format-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/l5/test_devops_incident_ingress.py",
+        "modules/L5-services/tests/integration/test_devops_investigations.py",
+        "modules/L5-services/tests/test_devops_trigger_policy.py"
+      ],
+      "note": "Both files remain identical to the PR head. Two gateway fixtures and 15 focused investigation/policy tests passed; whitespace checks passed. Controller-owned CI remains pending.",
+      "planStep": {
+        "id": "ci-repair",
+        "title": "Restore required gateway validation without changing behavior"
+      },
+      "started_at": "2026-10-27T16:06:51.665Z",
+      "finished_at": "2026-10-27T16:06:51.665Z",
+      "run_id": "e4004b24-8cbd-54ee-b098-b34f38ff2581",
+      "attempt": 1,
+      "checkpoint_note": "Both files remain identical to the PR head. Two gateway fixtures and 15 focused investigation/policy tests passed; whitespace checks passed. Controller-owned CI remains pending."
+    }
+  ]
+}

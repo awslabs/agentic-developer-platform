@@ -1,0 +1,787 @@
+{
+  "version": 2,
+  "issue": 9083,
+  "updated_at": "2026-10-28T00:48:16.387Z",
+  "node_address": "l5-finops-9079/epic-9079/w01-contracts-setup/fo01-build",
+  "flow_id": "6fe99172-b081-48ce-976b-583b72bcc9e4",
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Keep native inquiry and recovery readiness tied to actual provider evidence",
+      "status": "blocked",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-t1",
+        "AC-01-t2",
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "SCN-01-t2"
+      ],
+      "completed": 4,
+      "total": 6
+    },
+    {
+      "id": "P2",
+      "title": "Accept scoped FinOps payloads without weakening existing services",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-c-wire",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3",
+        "AC-02-t4",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "AC-02-t5",
+        "AC-02-c2",
+        "AC-02-t6"
+      ],
+      "completed": 11,
+      "total": 11
+    },
+    {
+      "id": "P3",
+      "title": "Prove billing isolation at the provider boundary before native activation",
+      "status": "blocked",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t2",
+        "SCN-03-c1",
+        "SCN-03-t1",
+        "SCN-03-t2"
+      ],
+      "completed": 4,
+      "total": 6
+    },
+    {
+      "id": "P4",
+      "title": "Make FinOps readiness depend only on verified inquiry prerequisites",
+      "status": "done",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-t1",
+        "AC-04-t2",
+        "SCN-04-c1",
+        "SCN-04-t1"
+      ],
+      "completed": 5,
+      "total": 5
+    },
+    {
+      "id": "P5",
+      "title": "Restore required lint without changing FinOps behavior",
+      "status": "done",
+      "taskIds": [
+        "CI-LINT-c1",
+        "CI-LINT-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Record versioned native support and recovery qualification with unresolved capabilities explicit",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/l5-services/finops/qualification.json"
+      ],
+      "note": "Preserved; prior qualification-record verification retained.",
+      "planStep": {
+        "id": "P1",
+        "title": "Keep native inquiry and recovery readiness tied to actual provider evidence"
+      },
+      "commits": [
+        "76886f2"
+      ],
+      "started_at": "2026-10-27T23:18:40.246Z",
+      "finished_at": "2026-10-27T23:22:16.499Z",
+      "run_id": "orch:491172f5-d541-58ad-a719-c2217bb0ed38",
+      "attempt": 1,
+      "checkpoint_note": "Preserved; prior qualification-record verification retained."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Validate qualification record and unsupported-state evidence locally",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/finops/test_fo01.py"
+      ],
+      "note": "Prior local checks and public-document scan retained; not rerun for this formatting-only repair.",
+      "planStep": {
+        "id": "P1",
+        "title": "Keep native inquiry and recovery readiness tied to actual provider evidence"
+      },
+      "started_at": "2026-10-27T23:22:16.499Z",
+      "finished_at": "2026-10-27T23:22:16.499Z",
+      "run_id": "orch:491172f5-d541-58ad-a719-c2217bb0ed38",
+      "attempt": 1,
+      "checkpoint_note": "Prior local checks and public-document scan retained; not rerun for this formatting-only repair."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Observe authorized provider identity, expiry, read-only recovery and limits on a live fixture",
+      "status": "blocked",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: FO01 needs authorized scoped provider fixtures, a supported interface and private readbacks. Outside this repair.",
+      "planStep": {
+        "id": "P1",
+        "title": "Keep native inquiry and recovery readiness tied to actual provider evidence"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: FO01 needs authorized scoped provider fixtures, a supported interface and private readbacks. Outside this repair."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Define strict scoped FinOps run and cost-result payload variants",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Implementation unchanged; prior schema/runtime and generated-contract verification retained.",
+      "planStep": {
+        "id": "P2",
+        "title": "Accept scoped FinOps payloads without weakening existing services"
+      },
+      "commits": [
+        "49a2b18"
+      ],
+      "started_at": "2026-10-27T23:22:16.499Z",
+      "finished_at": "2026-10-27T23:26:28.456Z",
+      "run_id": "orch:491172f5-d541-58ad-a719-c2217bb0ed38",
+      "attempt": 1,
+      "checkpoint_note": "Implementation unchanged; prior schema/runtime and generated-contract verification retained."
+    },
+    {
+      "id": "AC-02-c-wire",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Connect FinOps discrimination to shared route, host and worker-facing validation",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Production guards unchanged; gateway routing tests passed again.",
+      "planStep": {
+        "id": "P2",
+        "title": "Accept scoped FinOps payloads without weakening existing services"
+      },
+      "commits": [
+        "1e36c7d"
+      ],
+      "started_at": "2026-10-27T23:26:28.456Z",
+      "finished_at": "2026-10-27T23:32:45.488Z",
+      "run_id": "orch:491172f5-d541-58ad-a719-c2217bb0ed38",
+      "attempt": 1,
+      "checkpoint_note": "Production guards unchanged; gateway routing tests passed again."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run shared-host and worker-contract tests for valid FinOps and unchanged Security/DevOps fixtures",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [
+        "modules/L5-services/tests/finops/test_fo01.py"
+      ],
+      "note": "Prior passing shared-host and worker verification retained; production code unchanged.",
+      "planStep": {
+        "id": "P2",
+        "title": "Accept scoped FinOps payloads without weakening existing services"
+      },
+      "started_at": "2026-10-27T23:32:45.488Z",
+      "finished_at": "2026-10-27T23:32:45.488Z",
+      "run_id": "orch:491172f5-d541-58ad-a719-c2217bb0ed38",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing shared-host and worker verification retained; production code unchanged."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Reject unknown FinOps fields independently in host and runtime fixtures",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [
+        "modules/L5-services/tests/finops/test_fo01.py"
+      ],
+      "note": "Prior passing schema, runtime and HTTP rejection checks retained.",
+      "planStep": {
+        "id": "P2",
+        "title": "Accept scoped FinOps payloads without weakening existing services"
+      },
+      "commits": [
+        "9996d45"
+      ],
+      "started_at": "2026-10-27T23:32:45.488Z",
+      "finished_at": "2026-10-27T23:34:16.353Z",
+      "run_id": "orch:491172f5-d541-58ad-a719-c2217bb0ed38",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing schema, runtime and HTTP rejection checks retained."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Reject caller-selected billing view or data role independently",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [
+        "modules/L5-services/tests/finops/test_fo01.py"
+      ],
+      "note": "Prior passing caller-view/data-role rejection checks retained.",
+      "planStep": {
+        "id": "P2",
+        "title": "Accept scoped FinOps payloads without weakening existing services"
+      },
+      "commits": [
+        "0b81d56"
+      ],
+      "started_at": "2026-10-27T23:34:16.353Z",
+      "finished_at": "2026-10-27T23:35:32.954Z",
+      "run_id": "orch:491172f5-d541-58ad-a719-c2217bb0ed38",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing caller-view/data-role rejection checks retained."
+    },
+    {
+      "id": "AC-02-t4",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Reject invalid dates, ranges and unsupported metrics with deterministic fixtures",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [
+        "modules/L5-services/tests/finops/test_fo01.py"
+      ],
+      "note": "Prior passing invalid-period and unsupported-query checks retained.",
+      "planStep": {
+        "id": "P2",
+        "title": "Accept scoped FinOps payloads without weakening existing services"
+      },
+      "commits": [
+        "829bc6c"
+      ],
+      "started_at": "2026-10-27T23:35:32.954Z",
+      "finished_at": "2026-10-27T23:36:59.251Z",
+      "run_id": "orch:491172f5-d541-58ad-a719-c2217bb0ed38",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing invalid-period and unsupported-query checks retained."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Record selected-view and data-role isolation requirements without claiming live denial",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/l5-services/finops/qualification.json"
+      ],
+      "note": "Isolation matrix unchanged; native evidence remains explicitly pending.",
+      "planStep": {
+        "id": "P3",
+        "title": "Prove billing isolation at the provider boundary before native activation"
+      },
+      "commits": [
+        "6e8ee9b"
+      ],
+      "started_at": "2026-10-27T23:36:59.251Z",
+      "finished_at": "2026-10-27T23:39:02.235Z",
+      "run_id": "orch:491172f5-d541-58ad-a719-c2217bb0ed38",
+      "attempt": 1,
+      "checkpoint_note": "Isolation matrix unchanged; native evidence remains explicitly pending."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Check isolation matrix requires distinct owned and foreign-view evidence",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/finops/test_fo01.py"
+      ],
+      "note": "Prior passing local matrix verification retained; no provider denial claimed.",
+      "planStep": {
+        "id": "P3",
+        "title": "Prove billing isolation at the provider boundary before native activation"
+      },
+      "started_at": "2026-10-27T23:39:02.235Z",
+      "finished_at": "2026-10-27T23:39:02.235Z",
+      "run_id": "orch:491172f5-d541-58ad-a719-c2217bb0ed38",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing local matrix verification retained; no provider denial claimed."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Observe owned-view read and controlled foreign-view denial through actual provider data role",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: FO01/FO07 need authorized fixtures and actual private provider readbacks; IAM simulation is insufficient.",
+      "planStep": {
+        "id": "P3",
+        "title": "Prove billing isolation at the provider boundary before native activation"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: FO01/FO07 need authorized fixtures and actual private provider readbacks; IAM simulation is insufficient."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Expose inquiry-specific readiness and owned unresolved catalog mapping without spending authority",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Readiness implementation unchanged; gateway Profile-handoff and route tests passed again.",
+      "planStep": {
+        "id": "P4",
+        "title": "Make FinOps readiness depend only on verified inquiry prerequisites"
+      },
+      "commits": [
+        "a9fde79"
+      ],
+      "started_at": "2026-10-27T23:39:02.235Z",
+      "finished_at": "2026-10-27T23:44:01.293Z",
+      "run_id": "orch:491172f5-d541-58ad-a719-c2217bb0ed38",
+      "attempt": 1,
+      "checkpoint_note": "Readiness implementation unchanged; gateway Profile-handoff and route tests passed again."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run deterministic Profile and catalog-readiness tests for relevant prerequisites",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/finops/test_fo01.py"
+      ],
+      "note": "Prior L5 readiness verification retained; gateway readiness tests passed again.",
+      "planStep": {
+        "id": "P4",
+        "title": "Make FinOps readiness depend only on verified inquiry prerequisites"
+      },
+      "started_at": "2026-10-27T23:44:01.293Z",
+      "finished_at": "2026-10-27T23:44:01.293Z",
+      "run_id": "orch:491172f5-d541-58ad-a719-c2217bb0ed38",
+      "attempt": 1,
+      "checkpoint_note": "Prior L5 readiness verification retained; gateway readiness tests passed again."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Prove missing unrelated Profile fields and allocation proposals cannot block or authorize spending",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/finops/test_fo01.py"
+      ],
+      "note": "Prior L5 counterexample evidence retained; gateway proposed-allocation assertions passed again.",
+      "planStep": {
+        "id": "P4",
+        "title": "Make FinOps readiness depend only on verified inquiry prerequisites"
+      },
+      "commits": [
+        "807cbf7"
+      ],
+      "started_at": "2026-10-27T23:44:01.293Z",
+      "finished_at": "2026-10-27T23:46:04.746Z",
+      "run_id": "orch:491172f5-d541-58ad-a719-c2217bb0ed38",
+      "attempt": 1,
+      "checkpoint_note": "Prior L5 counterexample evidence retained; gateway proposed-allocation assertions passed again."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Specify reproducible native identity, expiry and recovery observation procedure",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/l5-services/finops/backlog.md"
+      ],
+      "note": "Existing procedure and prior local verification retained; no live observation claimed.",
+      "planStep": {
+        "id": "P1",
+        "title": "Keep native inquiry and recovery readiness tied to actual provider evidence"
+      },
+      "commits": [
+        "ce7998b"
+      ],
+      "started_at": "2026-10-27T23:49:51.492Z",
+      "finished_at": "2026-10-27T23:52:54.594Z",
+      "run_id": "orch:491172f5-d541-58ad-a719-c2217bb0ed38",
+      "attempt": 1,
+      "checkpoint_note": "Existing procedure and prior local verification retained; no live observation claimed."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Perform live native recovery scenario and retain private readbacks",
+      "status": "blocked",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: FO01 requires a qualified authorized fixture; the manual scenario remains not run.",
+      "planStep": {
+        "id": "P1",
+        "title": "Keep native inquiry and recovery readiness tied to actual provider evidence"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: FO01 requires a qualified authorized fixture; the manual scenario remains not run."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Provide shared contract scenario fixtures for FinOps alongside unchanged services",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/l5-services/contracts/v1/catalog.py",
+        "docs/l5-services/contracts/v1/examples.json"
+      ],
+      "note": "Generated fixtures unchanged; prior compatibility verification retained.",
+      "planStep": {
+        "id": "P2",
+        "title": "Accept scoped FinOps payloads without weakening existing services"
+      },
+      "commits": [
+        "2c2cfe8"
+      ],
+      "started_at": "2026-10-27T23:52:54.594Z",
+      "finished_at": "2026-10-27T23:57:36.585Z",
+      "run_id": "orch:491172f5-d541-58ad-a719-c2217bb0ed38",
+      "attempt": 1,
+      "checkpoint_note": "Generated fixtures unchanged; prior compatibility verification retained."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run test_contract_variants through installed/shared host and worker contracts",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/finops/test_fo01.py"
+      ],
+      "note": "Prior passing installed-package verification retained.",
+      "planStep": {
+        "id": "P2",
+        "title": "Accept scoped FinOps payloads without weakening existing services"
+      },
+      "started_at": "2026-10-27T23:57:36.585Z",
+      "finished_at": "2026-10-27T23:57:36.585Z",
+      "run_id": "orch:491172f5-d541-58ad-a719-c2217bb0ed38",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing installed-package verification retained."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Specify reproducible owned and foreign billing-view isolation procedure",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/l5-services/finops/backlog.md"
+      ],
+      "note": "Procedure and prior local verification retained; live denial remains unverified.",
+      "planStep": {
+        "id": "P3",
+        "title": "Prove billing isolation at the provider boundary before native activation"
+      },
+      "commits": [
+        "7a5f286"
+      ],
+      "started_at": "2026-10-27T23:57:36.585Z",
+      "finished_at": "2026-10-28T00:00:03.405Z",
+      "run_id": "orch:491172f5-d541-58ad-a719-c2217bb0ed38",
+      "attempt": 1,
+      "checkpoint_note": "Procedure and prior local verification retained; live denial remains unverified."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Perform live selected-view read and foreign-view denial scenario",
+      "status": "blocked",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: FO01/FO07 require authorized provider data-role fixtures and readbacks; the manual scenario remains not run.",
+      "planStep": {
+        "id": "P3",
+        "title": "Prove billing isolation at the provider boundary before native activation"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: FO01/FO07 require authorized provider data-role fixtures and readbacks; the manual scenario remains not run."
+    },
+    {
+      "id": "SCN-04-c1",
+      "kind": "code",
+      "criterion": "SCN-04",
+      "title": "Provide catalog and Profile counterexample fixtures for FinOps readiness",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/l5/test_work_queue_routing.py"
+      ],
+      "note": "Formatted with Ruff 0.9.6; syntax-tree equality confirms fixture values and assertions are unchanged.",
+      "planStep": {
+        "id": "P4",
+        "title": "Make FinOps readiness depend only on verified inquiry prerequisites"
+      },
+      "commits": [
+        "e26d88d"
+      ],
+      "started_at": "2026-10-28T00:00:03.405Z",
+      "finished_at": "2026-10-28T00:04:32.722Z",
+      "run_id": "orch:491172f5-d541-58ad-a719-c2217bb0ed38",
+      "attempt": 1,
+      "checkpoint_note": "Formatted with Ruff 0.9.6; syntax-tree equality confirms fixture values and assertions are unchanged."
+    },
+    {
+      "id": "SCN-04-t1",
+      "kind": "test",
+      "criterion": "SCN-04",
+      "title": "Run test_readiness against actual readiness and shared Profile integration",
+      "status": "done",
+      "covers": [
+        "SCN-04-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/l5/test_work_queue_routing.py"
+      ],
+      "note": "Reran after formatting: 23 gateway tests passed with 10 warnings and AWS credential discovery disabled.",
+      "planStep": {
+        "id": "P4",
+        "title": "Make FinOps readiness depend only on verified inquiry prerequisites"
+      },
+      "started_at": "2026-10-28T00:04:32.722Z",
+      "finished_at": "2026-10-28T00:04:32.722Z",
+      "run_id": "orch:491172f5-d541-58ad-a719-c2217bb0ed38",
+      "attempt": 1,
+      "checkpoint_note": "Reran after formatting: 23 gateway tests passed with 10 warnings and AWS credential discovery disabled."
+    },
+    {
+      "id": "AC-02-t5",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Validate staged FinOps input and result schemas before host integration",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/finops/test_fo01.py"
+      ],
+      "note": "Prior passing input/result schema assertions retained.",
+      "planStep": {
+        "id": "P2",
+        "title": "Accept scoped FinOps payloads without weakening existing services"
+      },
+      "started_at": "2026-10-27T23:26:28.456Z",
+      "finished_at": "2026-10-27T23:26:28.456Z",
+      "run_id": "orch:491172f5-d541-58ad-a719-c2217bb0ed38",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing input/result schema assertions retained."
+    },
+    {
+      "id": "AC-02-c2",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Reject open and future cost-query periods against the UTC clock",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/run_input.py"
+      ],
+      "note": "UTC closed-period implementation unchanged.",
+      "planStep": {
+        "id": "P2",
+        "title": "Accept scoped FinOps payloads without weakening existing services"
+      },
+      "commits": [
+        "7b8ad6e"
+      ],
+      "started_at": "2026-10-27T23:46:04.746Z",
+      "finished_at": "2026-10-27T23:49:51.492Z",
+      "run_id": "orch:491172f5-d541-58ad-a719-c2217bb0ed38",
+      "attempt": 1,
+      "checkpoint_note": "UTC closed-period implementation unchanged."
+    },
+    {
+      "id": "AC-02-t6",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Test closed UTC cost periods with a deterministic clock through runtime and host",
+      "status": "done",
+      "covers": [
+        "AC-02-c2"
+      ],
+      "files": [
+        "modules/L5-services/tests/finops/test_fo01.py"
+      ],
+      "note": "Prior passing frozen-clock verification retained.",
+      "planStep": {
+        "id": "P2",
+        "title": "Accept scoped FinOps payloads without weakening existing services"
+      },
+      "started_at": "2026-10-27T23:49:51.492Z",
+      "finished_at": "2026-10-27T23:49:51.492Z",
+      "run_id": "orch:491172f5-d541-58ad-a719-c2217bb0ed38",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing frozen-clock verification retained."
+    },
+    {
+      "id": "SCN-01-t2",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Check the ordered recovery procedure and pending provider evidence locally",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/finops/test_fo01.py"
+      ],
+      "note": "Prior passing local verification retained; does not establish live recovery.",
+      "planStep": {
+        "id": "P1",
+        "title": "Keep native inquiry and recovery readiness tied to actual provider evidence"
+      },
+      "started_at": "2026-10-27T23:52:54.594Z",
+      "finished_at": "2026-10-27T23:52:54.594Z",
+      "run_id": "orch:491172f5-d541-58ad-a719-c2217bb0ed38",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing local verification retained; does not establish live recovery."
+    },
+    {
+      "id": "SCN-03-t2",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Check the billing-isolation procedure and pending native read/denial evidence locally",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/finops/test_fo01.py"
+      ],
+      "note": "Prior passing local verification retained; does not establish native isolation.",
+      "planStep": {
+        "id": "P3",
+        "title": "Prove billing isolation at the provider boundary before native activation"
+      },
+      "started_at": "2026-10-28T00:00:03.405Z",
+      "finished_at": "2026-10-28T00:00:03.405Z",
+      "run_id": "orch:491172f5-d541-58ad-a719-c2217bb0ed38",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing local verification retained; does not establish native isolation."
+    },
+    {
+      "id": "CI-LINT-c1",
+      "kind": "code",
+      "criterion": "Required CI: Lint",
+      "title": "Correct the FinOps test formatting rejected by required CI",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/l5/test_work_queue_routing.py"
+      ],
+      "note": "Mechanical repair: applied pinned Ruff formatting to the sole rejected file without changing its syntax tree or weakening CI.",
+      "planStep": {
+        "id": "P5",
+        "title": "Restore required lint without changing FinOps behavior"
+      },
+      "started_at": "2026-10-28T00:48:16.387Z",
+      "finished_at": "2026-10-28T00:48:16.387Z",
+      "run_id": "8e1a4d33-3c53-52a8-aee3-86a8c7255adb",
+      "attempt": 1,
+      "checkpoint_note": "Mechanical repair: applied pinned Ruff formatting to the sole rejected file without changing its syntax tree or weakening CI."
+    },
+    {
+      "id": "CI-LINT-t1",
+      "kind": "test",
+      "criterion": "Required CI: Lint",
+      "title": "Verify the full lint commands and affected gateway tests",
+      "status": "done",
+      "covers": [
+        "CI-LINT-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/l5/test_work_queue_routing.py"
+      ],
+      "note": "Ruff 0.9.6 check passed; format check passed for 2,612 files; 23 affected tests passed; syntax-tree equality and git diff --check passed. Remote CI remains controller-owned.",
+      "planStep": {
+        "id": "P5",
+        "title": "Restore required lint without changing FinOps behavior"
+      },
+      "started_at": "2026-10-28T00:48:16.387Z",
+      "finished_at": "2026-10-28T00:48:16.387Z",
+      "run_id": "8e1a4d33-3c53-52a8-aee3-86a8c7255adb",
+      "attempt": 1,
+      "checkpoint_note": "Ruff 0.9.6 check passed; format check passed for 2,612 files; 23 affected tests passed; syntax-tree equality and git diff --check passed. Remote CI remains controller-owned."
+    }
+  ]
+}

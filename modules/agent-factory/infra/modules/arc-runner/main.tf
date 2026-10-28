@@ -125,7 +125,12 @@ resource "helm_release" "arc_runner_set" {
       # was the constraint. A dedicated deployment pool is the structural fix
       # (platform/automation-infra/runner-values.yaml); until it is live the
       # headroom keeps deploys from starving behind test shards.
-      maxRunners = 60
+      # Shared CI can fill all 60 runners and leave short release guards queued.
+      # Allow more burst capacity while retaining one warm runner below.
+      # A busy shared pool can fill all 80 runners while the next CI stage is
+      # queued. Allow headroom for overlapping shard fan-outs; minRunners
+      # and each runner's reserved CPU/memory remain unchanged.
+      maxRunners = 128
       minRunners = 1
       # Pod template. Always supply the full container spec (image, command,
       # resources) — the chart has no image-only override and overriding

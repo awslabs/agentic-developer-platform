@@ -62,6 +62,7 @@ const NotFound = lazy(() => import('./pages/NotFound'));
 const StartFlow = lazy(() => import('./pages/StartFlow'));
 const ProductsList = lazy(() => import('./pages/products/ProductsList'));
 const ProductCreate = lazy(() => import('./pages/products/ProductCreate'));
+const GitlabLaunch = lazy(() => import('./pages/GitlabLaunch'));
 const ProductOverview = lazy(() => import('./pages/products/ProductOverview'));
 
 // Opt-in new UI shell — Issue #5079 (NUI-01 of EPIC #5078).
@@ -90,6 +91,7 @@ function App() {
             <Route path="/login" element={<Login />} />
           </Route>
 
+          <Route path="/gitlab-launch" element={<ProtectedRoute><GitlabLaunch /></ProtectedRoute>} />
           {/* OAuth callback route (must be outside ProtectedRoute) */}
           <Route path="/auth/callback" element={<AuthCallback />} />
 
@@ -123,6 +125,10 @@ function App() {
               <Route path="/products" element={<FeatureGate feature="product_profile"><ProductsList /></FeatureGate>} />
               <Route path="/products/new" element={<FeatureGate feature="product_profile"><ProductCreate /></FeatureGate>} />
               <Route path="/products/:productId/projects/:projectId" element={<FeatureGate feature="product_profile"><ProductOverview /></FeatureGate>} />
+              <Route path="/products/:productId/projects/:projectId/flows" element={<FeatureGate feature="product_profile"><ProductOverview /></FeatureGate>} />
+              <Route path="/products/:productId/projects/:projectId/services/security" element={<FeatureGate feature="product_profile"><ProductOverview /></FeatureGate>} />
+              <Route path="/products/:productId/projects/:projectId/services/devops" element={<FeatureGate feature="product_profile"><ProductOverview /></FeatureGate>} />
+              <Route path="/products/:productId/projects/:projectId/services/finops" element={<FeatureGate feature="product_profile"><ProductOverview /></FeatureGate>} />
               <Route path="/admin/system" element={<FeatureGate feature="system_dashboard"><AdminGuard><PlatformDashboard /></AdminGuard></FeatureGate>} />
               <Route path="/org/:orgId" element={<OrgDashboard />} />
               <Route path="/org/:orgId/department/:deptId" element={<DepartmentDashboard />} />

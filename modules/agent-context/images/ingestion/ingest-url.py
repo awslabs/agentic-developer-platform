@@ -373,8 +373,12 @@ async def ingest_url(
     try:
         scope = parse_scope_from_env()
         content_prefix = asset_storage_prefix(scope, settings.s3_content_prefix, registry_asset_id)
+        from job_client import enabled
+        if enabled():
+            from scope import compute_s3_prefix
+            content_prefix = f"{compute_s3_prefix(scope, settings.s3_content_prefix)}/assets/{registry_asset_id}"
         ingestion_attempt_id = os.environ.get("INGESTION_ATTEMPT_ID")
-        if scope.is_product or (scope.is_personal and registry_asset_id):
+        if enabled() or scope.is_product or (scope.is_personal and registry_asset_id):
             ingestion_attempt_id = validate_ingestion_attempt(ingestion_attempt_id)
             content_prefix += f"/attempts/{ingestion_attempt_id}"
     except ScopeValidationError:
@@ -506,6 +510,9 @@ async def ingest_url(
 
 def update_dynamo_state_url(url: str, result: dict[str, Any], tags: dict[str, str] | None = None):
     """Update DynamoDB STATE record after URL ingestion."""
+    from job_client import enabled
+    if enabled():
+        return  # The parent reports state through the bound gateway sink.
     try:
         import boto3
         table = boto3.resource("dynamodb", region_name=AWS_REGION).Table(DYNAMO_TABLE)

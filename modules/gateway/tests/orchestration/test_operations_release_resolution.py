@@ -141,7 +141,13 @@ async def _dispatched_release(session, monkeypatch, *, retry=False, repair_autho
             allowed_actions=["operate", "repair", "merge"] if repair_authority else ["operate", "repair"] if retry else ["operate"],
             human_gates=[],
             environment_connection_ids=["conn-1"],
-            **({"schema_version": 3, "repair_paths": ["docs/release.md"]} if repair_authority else {}),
+            **(
+                {"schema_version": 3, "repair_scope": "repository"}
+                if repair_authority == "repository"
+                else {"schema_version": 3, "repair_paths": ["docs/release.md"]}
+                if repair_authority
+                else {}
+            ),
         ),
     )
     plan = await session.scalar(select(OrchestrationAcceptedPlan).where(OrchestrationAcceptedPlan.flow_id == flow.id))
@@ -373,8 +379,28 @@ async def test_preserved_execution_resolves_its_repairs_after_plan_amendment(ses
     assert actual == {**pins, "source_revision": "f" * 40, "definition_revision": "f" * 40}
 
 
-@pytest.mark.parametrize("invalid", [None, "missing_action", "changed_target", "changed_claim", "advanced_claim"])
-async def test_restart_reconciles_same_release(session, engine, monkeypatch, governed_work_ownership, invalid):  # noqa: F811
+@pytest.mark.parametrize("provisioned", [False, True])
+@pytest.mark.parametrize(
+    "invalid",
+    [
+        None,
+        "missing_action",
+        "changed_target",
+        "changed_claim",
+        "advanced_claim",
+        "report_metadata",
+        "report_scope",
+        "report_hash",
+        "report_expired",
+        "report_started",
+        "report_terminal",
+        "digest",
+    ],
+)
+async def test_restart_reconciles_same_release(session, engine, monkeypatch, governed_work_ownership, invalid, provisioned):  # noqa: F811
+    from src.agentauth.bootstrap import envelope_digest
+    from src.orchestration.run_reports import OrchestrationRunReport
+
     fixture = await _dispatched_release(session, monkeypatch)
     flow, node, provider, first_pass = fixture.flow, fixture.node, fixture.provider, fixture.first_pass
     envelope = first_pass.pending[0].envelope
@@ -387,7 +413,8 @@ async def test_restart_reconciles_same_release(session, engine, monkeypatch, gov
     initial_leases = {lease.id for lease in (await session.scalars(select(OrchestrationEnvironmentLease))).all()}
     assert action.detail == envelope["orchestration"]["release_binding"]
     await session.commit()
-    store = SimpleNamespace(_read=Mock(return_value=None))
+    raw = {"status": {"S": "pending"}, "envelope_digest": {"S": envelope_digest(envelope)}} if provisioned else None
+    store = SimpleNamespace(_read=Mock(return_value=raw))
     writer = SimpleNamespace(store=store, provision=lambda pending: pending.envelope)
     monkeypatch.setattr("src.agentauth.engine.get_engine_authority_writer", lambda: writer)
     client = SimpleNamespace(send_message=Mock(side_effect=TimeoutError("queue response lost")))
@@ -406,13 +433,30 @@ async def test_restart_reconciles_same_release(session, engine, monkeypatch, gov
             execution.claim_generation += 1
         elif invalid == "advanced_claim":
             (await restarted.get(OrchestrationWorkClaim, claim.id)).generation += 1
+        elif invalid and invalid.startswith("report_"):
+            assignment = await restarted.get(OrchestrationRunReport, envelope["message_id"])
+            if invalid == "report_metadata":
+                assignment.dispatch_metadata = {**assignment.dispatch_metadata, "persona": "developer"}
+            elif invalid == "report_scope":
+                assignment.repo = "another/repository"
+            elif invalid == "report_hash":
+                assignment.credential_hash = "0" * 64
+            elif invalid == "report_expired":
+                assignment.expires_at = datetime.now(UTC) - timedelta(seconds=1)
+            elif invalid == "report_started":
+                assignment.worker_receipt = {"started": True}
+            elif invalid == "report_terminal":
+                assignment.terminal_receipt = {"state": "failed"}
+        elif invalid == "digest" and raw:
+            raw["envelope_digest"] = {"S": "0" * 64}
         await restarted.commit()
     async with async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)() as restarted:
         recovered = await run_dispatch_pass(restarted, _config())
         assert recovered.dispatched == 0
-        assert (len(recovered.pending) == 1) == (invalid is None)
-        if invalid is None:
-            assert recovered.pending[0].envelope == {key: value for key, value in envelope.items() if key != "run_report"}
+        expected_replay = invalid is None or (invalid == "digest" and not provisioned)
+        assert (len(recovered.pending) == 1) == expected_replay
+        if expected_replay:
+            assert recovered.pending[0].envelope == envelope
             assert recovered.pending[0].deduplication_id == deduplication_id
             concurrent = await run_dispatch_pass(restarted, _config())
             assert len(concurrent.pending) == 1 and concurrent.pending[0].envelope == recovered.pending[0].envelope
@@ -436,6 +480,11 @@ async def test_restart_reconciles_same_release(session, engine, monkeypatch, gov
         assert (await restarted.get(OrchestrationWorkClaim, claim.id)).generation == initial_claim_generation + (invalid == "advanced_claim")
         assert {lease.id for lease in (await restarted.scalars(select(OrchestrationEnvironmentLease))).all()} == initial_leases
         assert (await restarted.get(OrchestrationNode, node_id)).attempts == 1
+        decisions = (await restarted.scalars(select(OrchestrationDecision).where(OrchestrationDecision.kind == "node_dispatched"))).all()
+        assert len(decisions) == 1
+        assert "run_report" not in json.loads(decisions[0].reason)["dispatch_envelope"]
+        assignment = await restarted.get(OrchestrationRunReport, envelope["message_id"])
+        assert "run_report" not in assignment.dispatch_metadata
         assert (await restarted.scalars(select(OrchestrationExecution).where(OrchestrationExecution.node_id == node_id))).all() == [
             await restarted.get(OrchestrationExecution, execution.id)
         ]
@@ -859,6 +908,7 @@ async def test_refused_ancestry_drains_sibling_reads():
         "changed_plan_hash",
         "preserved_plan",
         "workflow_drift_repair",
+        "workflow_drift_repository_repair",
         "workflow_drift_no_repair",
         "workflow_drift_foreign_repo",
         "workflow_drift_branch",
@@ -868,17 +918,39 @@ async def test_refused_ancestry_drains_sibling_reads():
     ],
 )
 async def test_settled_release_retries_with_identical_pins(  # noqa: F811
-    session, monkeypatch, governed_work_ownership, invalid, recovery_mode, terminal_outcome, initial_state="running"
+    session, monkeypatch, governed_work_ownership, invalid, recovery_mode, terminal_outcome, initial_state="running", generic_role_change=None
 ):
     from src.orchestration.developer_recovery import recover_developer, recovery_id
     from src.orchestration.results import observe_results
     from src.orchestration.run_reports import OrchestrationRunReport, record_terminal
 
+    async def configure_generic(flow, node, plan, manifest, provider):
+        from src.orchestration.delivery_contract import DeliveryContract
+
+        entry = manifest.entries[0]
+        delivery = DeliveryContract(
+            schema_version=2,
+            connection_id=entry.connection_id,
+            resource_kind=entry.resource_kind,
+            resource_id=entry.resource_id,
+            baseline_revision=entry.artifact_revision,
+            definition_revision=entry.workflow.definition_revision,
+            required_checks=["runtime"],
+            cleanup_required=True,
+            job_mutation_role_arn="arn:aws:iam::123456789012:role/original-publisher" if generic_role_change in {"replace", "remove"} else None,
+        )
+        document = copy.deepcopy(plan.plan_document)
+        document["nodes"][-1]["operational_release_binding"]["delivery_contract"] = delivery.model_dump(mode="json")
+        plan.plan_document = document
+
     fixture = await _dispatched_release(
         session,
         monkeypatch,
         retry=True,
-        repair_authority=bool(invalid and invalid.startswith("workflow_drift_") and invalid != "workflow_drift_no_repair"),
+        repair_authority="repository"
+        if invalid == "workflow_drift_repository_repair"
+        else bool(invalid and invalid.startswith("workflow_drift_") and invalid != "workflow_drift_no_repair"),
+        **({"prepare_release": configure_generic} if generic_role_change is not None else {}),
     )
     node = fixture.node
     node.state = initial_state
@@ -1038,6 +1110,17 @@ async def test_settled_release_retries_with_identical_pins(  # noqa: F811
         await session.flush()
         document = copy.deepcopy(fixture.plan.plan_document)
         document["nodes"][-1]["title"] = "Retitled operations story"
+        if generic_role_change is not None:
+            delivery = document["nodes"][-1]["operational_release_binding"]["delivery_contract"]
+            delivery["job_mutation_role_arn"] = "arn:aws:iam::123456789012:role/reviewed-publisher"
+            if generic_role_change == "target":
+                delivery["resource_id"] = "other-cluster/other-service"
+            elif generic_role_change == "checks":
+                delivery["required_checks"] = ["different-check"]
+            elif generic_role_change == "cleanup":
+                delivery["cleanup_required"] = False
+            elif generic_role_change == "remove":
+                del delivery["job_mutation_role_arn"]
         session.add(
             OrchestrationAcceptedPlan(
                 org_id=node.org_id,
@@ -1091,7 +1174,12 @@ async def test_settled_release_retries_with_identical_pins(  # noqa: F811
             fixture.provider.contains.side_effect = contains
     await session.commit()
     retried = await run_dispatch_pass(session, _config())
-    if invalid and invalid not in {"preserved_plan", "workflow_drift_repair"}:
+    if generic_role_change not in {None, "add"}:
+        assert retried.dispatched == 0 and retried.pending == [], retried.per_org
+        assert node.attempts == 1 and node.state == "ready"
+        assert released.detail == first["orchestration"]["release_binding"]
+        return
+    if invalid and invalid not in {"preserved_plan", "workflow_drift_repair", "workflow_drift_repository_repair"}:
         assert retried.dispatched == 0 and retried.pending == [], retried.per_org
         assert node.state == ("halted" if invalid == "later_halt" else "ready") and node.attempts == 1
         assert len((await session.scalars(select(OrchestrationExecution).where(OrchestrationExecution.node_id == node.id))).all()) == 1
@@ -1103,6 +1191,10 @@ async def test_settled_release_retries_with_identical_pins(  # noqa: F811
     expected_release = copy.deepcopy(first["orchestration"]["release_binding"])
     if invalid == "preserved_plan":
         expected_release.update(accepted_plan_version=2, accepted_plan_hash="hash-v2")
+        if generic_role_change == "add":
+            current_contract = await accepted_node_contract(session, node)
+            expected_release["delivery_contract_digest"] = current_contract.node.operational_release_binding.delivery_contract.digest
+            assert expected_release["delivery_contract_digest"] != first["orchestration"]["release_binding"]["delivery_contract_digest"]
     assert second["orchestration"]["release_binding"] == expected_release
     assert second["message_id"] != first["message_id"]
     assert second["handoff_expect"]["execution_id"] != first["handoff_expect"]["execution_id"]
@@ -1110,14 +1202,13 @@ async def test_settled_release_retries_with_identical_pins(  # noqa: F811
     assert second["orchestration"]["operations_recovery"]["previous_run_id"] == run_id
     assert released.detail == first["orchestration"]["release_binding"]
     assert previous.status == "concluded" and previous.cycle == 1
-    if invalid == "workflow_drift_repair":
+    if invalid in {"workflow_drift_repair", "workflow_drift_repository_repair"}:
         # Admission retained old pins; current-main workflow is still not
         # dispatchable under them until the native repair merge advances source.
         binding = SimpleNamespace(repo=REPO, provider_repository_id=12345)
         with pytest.raises(CycleBlockedError, match="deployment_workflow_revision_mismatch"):
             await reader.definition(binding, fixture.manifest.entries[0].workflow, SOURCE)
         assert any(call.kwargs.get("for_dispatch") is False for call in fixture.provider.definition.await_args_list)
-    from src.orchestration.accepted_node import accepted_node_contract
     from src.orchestration.operations_release_resolution import operational_execution_pins
 
     current = await session.get(OrchestrationExecution, second["handoff_expect"]["execution_id"])
@@ -1126,6 +1217,13 @@ async def test_settled_release_retries_with_identical_pins(  # noqa: F811
             session, node=node, execution=current, contract=await accepted_node_contract(session, node), run_id=second["message_id"]
         )
         == second["orchestration"]["deployment_revisions"]
+    )
+
+
+@pytest.mark.parametrize("change", ["add", "replace", "remove", "target", "checks", "cleanup"])
+async def test_settled_generic_release_role_amendment(session, monkeypatch, governed_work_ownership, change):  # noqa: F811
+    await test_settled_release_retries_with_identical_pins(
+        session, monkeypatch, governed_work_ownership, "preserved_plan", "automatic", "failed", generic_role_change=change
     )
 
 

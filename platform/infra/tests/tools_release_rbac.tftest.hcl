@@ -18,6 +18,11 @@ run "handoff_uses_a_separate_group_and_named_workloads" {
   assert {
     condition = (
       length(kubernetes_role_v1.tools_handoff) == 2 &&
+      kubernetes_config_map_v1.tools_adapter_runtime[0].metadata[0].name == "adp-tool-adapter-runtime" &&
+      kubernetes_config_map_v1.tools_adapter_runtime[0].metadata[0].namespace == "adp-gateway" &&
+      anytrue([for rule in kubernetes_role_v1.tools_handoff["gateway"].rule :
+        rule.resources == toset(["configmaps"]) && rule.resource_names == toset(["adp-tool-adapter-runtime"]) && rule.verbs == toset(["get", "patch"])
+      ]) &&
       anytrue([for rule in kubernetes_role_v1.tools_handoff["adapter"].rule :
         rule.resources == toset(["ingresses"]) && rule.resource_names == toset(["tool-adapters-private"]) && rule.verbs == toset(["get"])
       ]) &&

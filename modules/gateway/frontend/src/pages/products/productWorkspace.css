@@ -39,6 +39,7 @@
 .product-progress { width: 100%; height: 6px; accent-color: #245ac4; margin-top: 10px; }
 .product-command { display: block; margin-top: 10px; padding: 12px; background: #f4f7fb; border-radius: 6px; font-size: 11px; overflow-wrap: anywhere; }
 .product-workspace label { display: block; font-size: 14px; font-weight: 500; }
+.product-delivery-flows label:has(> input[type=checkbox]) { display: flex; }
 .product-workspace input:not([type=checkbox]), .product-workspace textarea, .product-workspace select { display: block; width: 100%; border: 1px solid #b8c7d9; border-radius: 6px; padding: 8px 12px; margin-top: 4px; color: var(--product-ink); background: white; font-weight: 400; }
 .product-workspace textarea { min-height: 100px; }
 .product-workspace :is(input, textarea, select)[aria-invalid=true] { border-color: #dc2626; }

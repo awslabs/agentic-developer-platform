@@ -52,7 +52,7 @@ TOKEN_FILE="${CONFIG_DIR}/tokens.json"
 CORE_SCRIPT_NAME="bg-cognito-auth.sh"
 PROXY_SCRIPT_NAME="bg-gateway-proxy.py"
 DEPLOYMENTS_SCRIPT_NAME="adp_deployments.py"
-CLI_FILES="adp bg-cognito-auth.sh bg-gateway-proxy.py adp_common.py adp_deployments.py adp-admin.py adp-bedrock.py adp-aws.py adp-github.py adp-github-admin.py adp-superplane.py adp-superplane-onboarding.py adp-models.py adp-flow.py adp-doctor.py command-manifest.json adp-tenant.py adp-vault.py adp-access.py adp-usage.py adp-agent.py adp-task.py adp_task_client.py adp-hierarchy.py adp-budget.py adp-ratelimit.py adp-model-policy.py adp-machine.py adp-knowledge.py adp-product.py adp-onboard.py adp-insights.py adp-gitlab.py adp-superplane-research.py adp-platform.py adp-superplane-lifecycle.py adp-chat.py adp-mcp.py adp_mcp_config.py adp_native_test.py adp-devbox.py adp-native-credentials.py adp_private_credentials.py native-host-requirements.txt adp-native-credential-host.py adp_native_credential_handoff.py"
+CLI_FILES="adp bg-cognito-auth.sh bg-gateway-proxy.py adp_common.py adp_deployments.py adp-admin.py adp-bedrock.py adp-aws.py adp-github.py adp-github-admin.py adp-superplane.py adp-superplane-onboarding.py adp-models.py adp-flow.py adp-doctor.py command-manifest.json adp-tenant.py adp-vault.py adp-access.py adp-usage.py adp-agent.py adp-task.py adp_task_client.py adp-hierarchy.py adp-budget.py adp-ratelimit.py adp-model-policy.py adp-machine.py adp-knowledge.py adp-product.py adp-onboard.py adp-insights.py adp-service.py adp-gitlab.py adp_gitlab_auth.py adp-superplane-research.py adp-platform.py adp-superplane-lifecycle.py adp-chat.py adp-mcp.py adp_mcp_config.py adp_native_test.py adp-devbox.py adp-native-credentials.py adp_private_credentials.py native-host-requirements.txt adp-native-credential-host.py adp_native_credential_handoff.py"
 
 CODEX_CONFIG_FILE="${HOME}/.codex/config.toml"
 CLAUDE_SETTINGS_FILE="${HOME}/.claude/settings.json"
@@ -982,6 +982,7 @@ cmd_login() {
 
     # Bash 3.2 (macOS) treats an empty array as unset under set -u.
     core login --web --gateway-url "${gateway_url}" ${args[@]+"${args[@]}"}
+    setup_gitlab_session
 }
 
 # A named deployment's URL is its IDENTITY, so establishing a session against a
@@ -1040,6 +1041,21 @@ cmd_import() {
         previous="${arg}"
     done
     core import "$@"
+    setup_gitlab_session
+}
+
+# Native GitLab sessions are configured after ADP sign-in, never by asking the
+# user for another password/token. Failures do not erase a successful ADP login.
+setup_gitlab_session() {
+    if command -v glab >/dev/null 2>&1 && [ -f "$(adp_dir)/adp_gitlab_auth.py" ]; then
+        python3 "$(adp_dir)/adp_gitlab_auth.py" setup || print_warning "ADP login succeeded. Retry GitLab setup with: adp gitlab setup"
+    fi
+}
+
+clear_gitlab_session() {
+    if [ -f "$(adp_dir)/adp_gitlab_auth.py" ]; then
+        python3 "$(adp_dir)/adp_gitlab_auth.py" logout || print_warning "GitLab logout needs attention; ADP local logout will continue."
+    fi
 }
 
 # --- status -----------------------------------------------------------------
@@ -1147,6 +1163,7 @@ cmd_tools_logout() {
             print_error "Could not confirm token revocation; retry adp tools logout."
             return 1
         fi
+        clear_gitlab_session
         core logout
     fi
     cmd_mcp_unregister
@@ -2118,6 +2135,9 @@ Check what works here, and why something failed:
     knowledge bulk preview|commit
     admin indexing list|show
     chat status|start|resume|list|show|watch|export
+    service config show|update|refresh --project ID --product ID [--json]
+    service options|check|binding ...   Configure scoped L5 services (--service security|devops|finops)
+    service prevention status|configure   Inspect or control selected DevOps prevention
     insights context show --project ID --product ID --as-of RFC3339 [--portfolio ID] [--json]
                           Read dated, authorized business context without changing native costs
     product list|create|show|update
@@ -2452,6 +2472,7 @@ main() {
         product) exec_python_helper "adp-product.py" "$@" ;;
         onboard) exec_python_helper "adp-onboard.py" "$@" ;;
         insights) exec_python_helper "adp-insights.py" "$@" ;;
+        service) exec_python_helper "adp-service.py" "$@" ;;
         chat)    exec_python_helper "adp-chat.py" "$@" ;;
         devbox)  exec_python_helper "adp-devbox.py" "$@" ;;
         task)    exec_python_helper "adp-task.py" "$@" ;;
@@ -2481,7 +2502,8 @@ main() {
                      exec python3 "$(adp_dir)/adp-mcp.py" "$@"
                  fi ;;
         # Pure pass-throughs. The core owns their flags and their exit codes.
-        logout|token|refresh|serve)
+        logout) clear_gitlab_session; core logout "$@" ;;
+        token|refresh|serve)
                  core "${command}" "$@" ;;
         # `import` establishes a session, like `login`, so it gets login's
         # URL-vs-selection check rather than going straight through.

@@ -42,7 +42,9 @@ class CredentialReference(BaseModel):
 class LifecyclePolicy(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
     adp_org_id: str = Field(min_length=1)
-    aws_organization_id: str = Field(pattern=r"^o-[a-z0-9]{10,32}$")
+    aws_organization_id: (
+        Annotated[str, Field(pattern=r"^o-[a-z0-9]{10,32}$")] | Literal["standalone"]
+    )
     management_account_id: str = Field(pattern=r"^[0-9]{12}$")
     management_cluster: str = Field(min_length=1)
     permitted_modes: frozenset[Literal["managed", "adopt", "new-account-managed"]]
@@ -61,6 +63,20 @@ class LifecyclePolicy(BaseModel):
     @classmethod
     def trusted_runtime(cls, value):
         return validate_runtime_config(value)
+
+    @model_validator(mode="after")
+    def standalone_account_scope(self):
+        if self.aws_organization_id == "standalone" and (
+            not self.permitted_modes <= {"managed", "adopt"}
+            or self.permitted_target_accounts != {self.management_account_id}
+            or self.permitted_organizational_units
+            or set(self.credential_references) - {self.management_account_id}
+        ):
+            raise ValueError(
+                "standalone policy permits only managed/adopt in the management "
+                "account, without organizational units or other-account credentials"
+            )
+        return self
 
     @model_validator(mode="after")
     def governed_provider_requires_reviewed_boundary(self):

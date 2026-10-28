@@ -1,0 +1,653 @@
+{
+  "version": 2,
+  "issue": 9086,
+  "updated_at": "2026-10-28T11:25:18.189Z",
+  "node_address": "l5-finops-9079/epic-9079/w02-execution-clients/fo04-build",
+  "flow_id": "6fe99172-b081-48ce-976b-583b72bcc9e4",
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Compare complete independent billing evidence with the original native answer",
+      "status": "blocked",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-t2",
+        "SCN-01-c1",
+        "SCN-01-t1"
+      ],
+      "completed": 5,
+      "total": 6
+    },
+    {
+      "id": "P2",
+      "title": "Keep missing evidence and attribution limitations visible",
+      "status": "blocked",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3",
+        "SCN-02-c1",
+        "SCN-02-t1"
+      ],
+      "completed": 5,
+      "total": 6
+    },
+    {
+      "id": "P3",
+      "title": "Recover billing collection without mixing pages or repeating native turns",
+      "status": "blocked",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-c-wire",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3",
+        "SCN-03-c1",
+        "SCN-03-t1"
+      ],
+      "completed": 6,
+      "total": 7
+    },
+    {
+      "id": "P4",
+      "title": "Keep both migration histories upgradeable after the base update",
+      "status": "done",
+      "taskIds": [
+        "MERGE-c1",
+        "MERGE-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "P5",
+      "title": "Install collection storage through the gateway deployment path",
+      "status": "done",
+      "taskIds": [
+        "GATEWAY-c1",
+        "GATEWAY-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "P6",
+      "title": "Make the migration regression comply with required formatting",
+      "status": "done",
+      "taskIds": [
+        "CI-t1"
+      ],
+      "completed": 1,
+      "total": 1
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Preserve scoped native and complete billing evidence as signed decimal results",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/finops_reconciliation.py"
+      ],
+      "note": "Prior implementation and validation retained; unchanged by this formatting repair.",
+      "planStep": {
+        "id": "P1",
+        "title": "Compare complete independent billing evidence with the original native answer"
+      },
+      "commits": [
+        "685aaa3"
+      ],
+      "started_at": "2026-10-28T09:14:10.331Z",
+      "finished_at": "2026-10-28T09:30:16.968Z",
+      "run_id": "orch:f1796f54-bff9-5223-a695-acd7f263bd54",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation and validation retained; unchanged by this formatting repair."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Wire decimal reconciliation into collection and result delivery",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/workers/execution.py"
+      ],
+      "note": "Prior worker/API validation retained; implementation unchanged.",
+      "planStep": {
+        "id": "P1",
+        "title": "Compare complete independent billing evidence with the original native answer"
+      },
+      "commits": [
+        "b907359"
+      ],
+      "started_at": "2026-10-28T09:30:16.968Z",
+      "finished_at": "2026-10-28T09:30:16.968Z",
+      "run_id": "orch:f1796f54-bff9-5223-a695-acd7f263bd54",
+      "attempt": 1,
+      "checkpoint_note": "Prior worker/API validation retained; implementation unchanged."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run fixed-value decimal and raw-page unit and integration fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/L5-services/tests/finops/test_fo04.py"
+      ],
+      "note": "Prior passing local fixtures retained; not rerun for this formatting-only repair.",
+      "planStep": {
+        "id": "P1",
+        "title": "Compare complete independent billing evidence with the original native answer"
+      },
+      "commits": [
+        "df4b49e",
+        "c6852bf"
+      ],
+      "started_at": "2026-10-28T09:21:59.926Z",
+      "finished_at": "2026-10-28T09:30:16.968Z",
+      "run_id": "orch:f1796f54-bff9-5223-a695-acd7f263bd54",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing local fixtures retained; not rerun for this formatting-only repair."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Verify identical scoped native and billing evidence on a deployed target",
+      "status": "blocked",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: FO07 owns qualified live provider fixtures and acceptance after integration; outside this merge decision.",
+      "planStep": {
+        "id": "P1",
+        "title": "Compare complete independent billing evidence with the original native answer"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: FO07 owns qualified live provider fixtures and acceptance after integration; outside this merge decision."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Represent absent and uncertain billing and attribution without invented amounts",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/finops_reconciliation.py"
+      ],
+      "note": "Existing implementation and prior truthful-result validation retained.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep missing evidence and attribution limitations visible"
+      },
+      "commits": [
+        "81a8c98"
+      ],
+      "started_at": "2026-10-28T09:30:16.968Z",
+      "finished_at": "2026-10-28T09:39:19.270Z",
+      "run_id": "orch:f1796f54-bff9-5223-a695-acd7f263bd54",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation and prior truthful-result validation retained."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run missing, partial, stale, empty, unknown and explicit-zero result/API fixtures",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/finops/test_fo04.py"
+      ],
+      "note": "Prior passing worker/API fixtures retained; unaffected by this repair.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep missing evidence and attribution limitations visible"
+      },
+      "commits": [
+        "9b0a0f9"
+      ],
+      "started_at": "2026-10-28T09:39:19.270Z",
+      "finished_at": "2026-10-28T09:39:19.270Z",
+      "run_id": "orch:f1796f54-bff9-5223-a695-acd7f263bd54",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing worker/API fixtures retained; unaffected by this repair."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Reject account-only Product attribution in isolated project fixtures",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/finops/test_fo04.py"
+      ],
+      "note": "Prior local attribution and isolation evidence retained.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep missing evidence and attribution limitations visible"
+      },
+      "commits": [
+        "2f89e65"
+      ],
+      "started_at": "2026-10-28T09:39:19.270Z",
+      "finished_at": "2026-10-28T09:39:19.270Z",
+      "run_id": "orch:f1796f54-bff9-5223-a695-acd7f263bd54",
+      "attempt": 1,
+      "checkpoint_note": "Prior local attribution and isolation evidence retained."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Verify missing-data and attribution reporting on a deployed target",
+      "status": "blocked",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: FO07 owns private live fixtures and acceptance after integration; outside this merge decision.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep missing evidence and attribution limitations visible"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: FO07 owns private live fixtures and acceptance after integration; outside this merge decision."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Persist bounded billing collections and immutable scoped page checkpoints",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/billing_collection.py",
+        "modules/L5-services/src/l5_services/models/collection.py",
+        "modules/L5-services/src/l5_services/migrations/versions/l5_finops_cost_collections.py"
+      ],
+      "note": "Implementation unchanged. Focused gateway schema and retention regressions passed again on SQLite and PostgreSQL.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover billing collection without mixing pages or repeating native turns"
+      },
+      "commits": [
+        "b361913"
+      ],
+      "started_at": "2026-10-28T09:39:19.270Z",
+      "finished_at": "2026-10-28T09:54:12.756Z",
+      "run_id": "orch:f1796f54-bff9-5223-a695-acd7f263bd54",
+      "attempt": 1,
+      "checkpoint_note": "Implementation unchanged. Focused gateway schema and retention regressions passed again on SQLite and PostgreSQL."
+    },
+    {
+      "id": "AC-03-c-wire",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Connect collection resume and restart to existing work transitions",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/workers/execution.py",
+        "modules/L5-services/src/l5_services/admission.py"
+      ],
+      "note": "Existing implementation and prior recovery/execution evidence retained.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover billing collection without mixing pages or repeating native turns"
+      },
+      "commits": [
+        "5d15d10"
+      ],
+      "started_at": "2026-10-28T09:54:12.756Z",
+      "finished_at": "2026-10-28T09:54:12.756Z",
+      "run_id": "orch:f1796f54-bff9-5223-a695-acd7f263bd54",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation and prior recovery/execution evidence retained."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run page-sequence recovery integration fixtures and request ledger",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [
+        "modules/L5-services/tests/finops/test_fo04.py",
+        "modules/L5-services/tests/test_execution_migrations.py"
+      ],
+      "note": "Prior recovery and module migration passes retained, including temporary PostgreSQL coverage.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover billing collection without mixing pages or repeating native turns"
+      },
+      "commits": [
+        "9ec7990"
+      ],
+      "started_at": "2026-10-28T09:54:12.756Z",
+      "finished_at": "2026-10-28T09:54:12.756Z",
+      "run_id": "orch:f1796f54-bff9-5223-a695-acd7f263bd54",
+      "attempt": 1,
+      "checkpoint_note": "Prior recovery and module migration passes retained, including temporary PostgreSQL coverage."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Reject mixed collections and credential disclosure in fault fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [
+        "modules/L5-services/tests/finops/test_fo04.py"
+      ],
+      "note": "Prior local fault-fixture evidence retained.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover billing collection without mixing pages or repeating native turns"
+      },
+      "started_at": "2026-10-28T09:54:12.756Z",
+      "finished_at": "2026-10-28T09:54:12.756Z",
+      "run_id": "orch:f1796f54-bff9-5223-a695-acd7f263bd54",
+      "attempt": 1,
+      "checkpoint_note": "Prior local fault-fixture evidence retained."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Verify bounded recovery and native turn count on a deployed target",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c-wire"
+      ],
+      "files": [],
+      "note": "Unchanged: FO07 owns the live request ledger and recovery acceptance after integration; outside this merge decision.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover billing collection without mixing pages or repeating native turns"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: FO07 owns the live request ledger and recovery acceptance after integration; outside this merge decision."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Expose the fixed-value comparison through the installed worker and result path",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/workers/execution.py"
+      ],
+      "note": "Existing implementation and synthetic worker/API evidence retained.",
+      "planStep": {
+        "id": "P1",
+        "title": "Compare complete independent billing evidence with the original native answer"
+      },
+      "started_at": "2026-10-28T09:30:16.968Z",
+      "finished_at": "2026-10-28T09:30:16.968Z",
+      "run_id": "orch:f1796f54-bff9-5223-a695-acd7f263bd54",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation and synthetic worker/API evidence retained."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run test_decimal_reconciliation against the worker/API fixture",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/finops/test_fo04.py"
+      ],
+      "note": "Prior local scenario pass retained; not live provider qualification.",
+      "planStep": {
+        "id": "P1",
+        "title": "Compare complete independent billing evidence with the original native answer"
+      },
+      "started_at": "2026-10-28T09:30:16.968Z",
+      "finished_at": "2026-10-28T09:30:16.968Z",
+      "run_id": "orch:f1796f54-bff9-5223-a695-acd7f263bd54",
+      "attempt": 1,
+      "checkpoint_note": "Prior local scenario pass retained; not live provider qualification."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Expose truthful unavailable and explicit-zero states through the result API",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/finops_reconciliation.py"
+      ],
+      "note": "Existing implementation and prior scenario evidence retained.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep missing evidence and attribution limitations visible"
+      },
+      "started_at": "2026-10-28T09:39:19.270Z",
+      "finished_at": "2026-10-28T09:39:19.270Z",
+      "run_id": "orch:f1796f54-bff9-5223-a695-acd7f263bd54",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation and prior scenario evidence retained."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run test_truthful_results against isolated worker/API fixtures",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/finops/test_fo04.py"
+      ],
+      "note": "Prior parameterized worker/API passes retained.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep missing evidence and attribution limitations visible"
+      },
+      "started_at": "2026-10-28T09:39:19.270Z",
+      "finished_at": "2026-10-28T09:39:19.270Z",
+      "run_id": "orch:f1796f54-bff9-5223-a695-acd7f263bd54",
+      "attempt": 1,
+      "checkpoint_note": "Prior parameterized worker/API passes retained."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Expose checkpointed recovery through the installed collection worker",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/workers/execution.py"
+      ],
+      "note": "Existing implementation and prior collection-recovery evidence retained.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover billing collection without mixing pages or repeating native turns"
+      },
+      "started_at": "2026-10-28T09:54:12.756Z",
+      "finished_at": "2026-10-28T09:54:12.756Z",
+      "run_id": "orch:f1796f54-bff9-5223-a695-acd7f263bd54",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation and prior collection-recovery evidence retained."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run test_collection_recovery with pinned pages and deterministic faults",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/finops/test_fo04.py"
+      ],
+      "note": "Prior local scenario pass retained; no live recovery acceptance claimed.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover billing collection without mixing pages or repeating native turns"
+      },
+      "started_at": "2026-10-28T09:54:12.756Z",
+      "finished_at": "2026-10-28T09:54:12.756Z",
+      "run_id": "orch:f1796f54-bff9-5223-a695-acd7f263bd54",
+      "attempt": 1,
+      "checkpoint_note": "Prior local scenario pass retained; no live recovery acceptance claimed."
+    },
+    {
+      "id": "MERGE-c1",
+      "kind": "code",
+      "criterion": "Current-base migration compatibility",
+      "title": "Join both migration histories and resolve the shared test conflict",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/migrations/versions/l5_cost_transform_merge.py",
+        "modules/L5-services/tests/test_execution_migrations.py"
+      ],
+      "note": "Prior migration join remains unchanged. The prepared base update has no conflicts and is preserved.",
+      "planStep": {
+        "id": "P4",
+        "title": "Keep both migration histories upgradeable after the base update"
+      },
+      "started_at": "2026-10-28T11:02:23.889Z",
+      "finished_at": "2026-10-28T11:02:23.889Z",
+      "run_id": "070129eb-70d8-502f-8617-ef0e48bd5cff",
+      "attempt": 1,
+      "checkpoint_note": "Prior migration join remains unchanged. The prepared base update has no conflicts and is preserved."
+    },
+    {
+      "id": "MERGE-t1",
+      "kind": "test",
+      "criterion": "Current-base migration compatibility",
+      "title": "Verify upgrades and downgrades from both histories and affected service behavior",
+      "status": "done",
+      "covers": [
+        "MERGE-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/test_execution_migrations.py"
+      ],
+      "note": "Prior SQLite and PostgreSQL module migration results retained; no migration changes in this batch.",
+      "planStep": {
+        "id": "P4",
+        "title": "Keep both migration histories upgradeable after the base update"
+      },
+      "started_at": "2026-10-28T11:02:23.889Z",
+      "finished_at": "2026-10-28T11:02:23.889Z",
+      "run_id": "070129eb-70d8-502f-8617-ef0e48bd5cff",
+      "attempt": 1,
+      "checkpoint_note": "Prior SQLite and PostgreSQL module migration results retained; no migration changes in this batch."
+    },
+    {
+      "id": "GATEWAY-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Install retained billing collections through the standard gateway migration path",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/alembic/versions/158_l5_cost_collections.py"
+      ],
+      "note": "Gateway migration is present in the current head and unchanged. Focused installation and retention regressions passed again.",
+      "planStep": {
+        "id": "P5",
+        "title": "Install collection storage through the gateway deployment path"
+      },
+      "started_at": "2026-10-28T11:18:17.252Z",
+      "finished_at": "2026-10-28T11:18:17.252Z",
+      "run_id": "070129eb-70d8-502f-8617-ef0e48bd5cff",
+      "attempt": 1,
+      "checkpoint_note": "Gateway migration is present in the current head and unchanged. Focused installation and retention regressions passed again."
+    },
+    {
+      "id": "GATEWAY-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Verify gateway schema creation, preserved native evidence and retained checkpoints",
+      "status": "done",
+      "covers": [
+        "GATEWAY-c1",
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/migrations/l5_schema.py",
+        "modules/gateway/tests/migrations/test_158_l5_cost_collections.py"
+      ],
+      "note": "Five focused gateway migration tests passed, including SQLite and real PostgreSQL. Test assertions are unchanged by formatting.",
+      "planStep": {
+        "id": "P5",
+        "title": "Install collection storage through the gateway deployment path"
+      },
+      "started_at": "2026-10-28T11:18:17.252Z",
+      "finished_at": "2026-10-28T11:18:17.252Z",
+      "run_id": "070129eb-70d8-502f-8617-ef0e48bd5cff",
+      "attempt": 1,
+      "checkpoint_note": "Five focused gateway migration tests passed, including SQLite and real PostgreSQL. Test assertions are unchanged by formatting."
+    },
+    {
+      "id": "CI-t1",
+      "kind": "test",
+      "criterion": "Required Ruff CI gate",
+      "title": "Apply required formatting and verify the migration regression remains unchanged",
+      "status": "done",
+      "covers": [
+        "GATEWAY-t1"
+      ],
+      "files": [
+        "modules/gateway/tests/migrations/test_158_l5_cost_collections.py"
+      ],
+      "note": "Reproduced the format-check failure and applied Ruff 0.9.6 formatting only. Parsed Python structures match before and after. Both CI Ruff commands pass; all 2,641 checked files satisfy formatting. Five focused migration tests pass. Repair is staged but uncommitted.",
+      "planStep": {
+        "id": "P6",
+        "title": "Make the migration regression comply with required formatting"
+      },
+      "started_at": "2026-10-28T11:25:18.189Z",
+      "finished_at": "2026-10-28T11:25:18.189Z",
+      "run_id": "070129eb-70d8-502f-8617-ef0e48bd5cff",
+      "attempt": 1,
+      "checkpoint_note": "Reproduced the format-check failure and applied Ruff 0.9.6 formatting only. Parsed Python structures match before and after. Both CI Ruff commands pass; all 2,641 checked files satisfy formatting. Five focused migration tests pass. Repair is staged but uncommitted."
+    }
+  ]
+}

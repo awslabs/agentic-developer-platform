@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { createScope, getProduct, linkScope, listProductScopes, listProjectBindings, listProjects, productPath, unlinkScope, updateProduct, updateProject, productReceipt, type GovernedProject, type ProductProfile } from '@/services/products';
 import { Button } from '@/components/ui';
 import { useAuth } from '@/hooks/useAuth';
@@ -8,6 +8,9 @@ import ProductSources from './ProductSources';
 import ProductOrganization from './ProductOrganization';
 import ProductPeople from './ProductPeople';
 import ProductBudget from './ProductBudget';
+import ProductDeliveryFlows from './ProductDeliveryFlows';
+import ProductServices from './services/ProductServices';
+import ProductGitlabHome from './ProductGitlabHome';
 import Knowledge from '@/pages/Knowledge';
 import type { ProductPeople as People } from '@/services/products';
 import './productWorkspace.css';
@@ -29,6 +32,9 @@ const isDirty = (draft: Draft, baseline: ProductProfile) =>
 export default function ProductOverview() {
   const { productId, projectId } = useParams();
   const navigate = useNavigate();
+  const location = useLocation();
+  const securityRoute = location.pathname.endsWith('/services/security') || location.pathname.endsWith('/services/devops') || location.pathname.endsWith('/services/finops');
+  const flowsRoute = location.pathname.endsWith('/flows');
   const { user } = useAuth();
   const key = productDraftKey(user?.id, user?.orgId, `${productId}:${projectId}`);
   const bindingKey = productDraftKey(user?.id, user?.orgId, `binding:${productId}`);
@@ -47,8 +53,13 @@ export default function ProductOverview() {
   const [organizationOpen, setOrganizationOpen] = useState(false);
   const workspaceKey = `product-workspace:${user?.orgId}:${user?.id}:${productId}`;
   const savedWorkspace = (() => { try { return JSON.parse(sessionStorage.getItem(workspaceKey) || '{}'); } catch { return {}; } })();
-  const [tab, setTab] = useState<'overview' | 'setup' | 'services' | 'knowledge' | 'budget'>(['overview', 'setup', 'services', 'knowledge', 'budget'].includes(savedWorkspace.tab) ? savedWorkspace.tab : 'overview');
+  const [tab, setTab] = useState<'overview' | 'setup' | 'services' | 'knowledge' | 'budget' | 'flows'>(flowsRoute ? 'flows' : securityRoute ? 'services' : ['overview', 'setup', 'services', 'knowledge', 'budget'].includes(savedWorkspace.tab) ? savedWorkspace.tab : 'overview');
   const [section, setSection] = useState<'information' | 'basic' | 'advanced' | 'financials'>(['information', 'basic', 'advanced', 'financials'].includes(savedWorkspace.section) ? savedWorkspace.section : 'information');
+  useEffect(() => { if (securityRoute) setTab('services'); }, [securityRoute]);
+  useEffect(() => {
+    if (flowsRoute) setTab('flows');
+    else setTab(current => current === 'flows' ? 'overview' : current);
+  }, [flowsRoute]);
   useEffect(() => {
     try { sessionStorage.setItem(workspaceKey, JSON.stringify({ tab, section })); } catch { /* Navigation still works without storage. */ }
   }, [workspaceKey, tab, section]);
@@ -374,7 +385,7 @@ export default function ProductOverview() {
         </div></div>
       {scopes.length > 1 && <label className="block">Delivery scope
         <select className="mt-1 block w-full rounded border p-2" value={projectId} disabled={projectSaving || saving || !!pending} onChange={(event) => {
-          if (productId && scopes.includes(event.target.value)) navigate(productPath(productId, event.target.value));
+          if (productId && scopes.includes(event.target.value)) navigate(`${productPath(productId, event.target.value)}${tab === 'flows' ? `/flows${location.search}` : ''}`);
         }}>
           {scopes.map((scope, index) => <option key={scope} value={scope}>{scope === projectId ? server.project?.name ?? 'Current scope' : scopeNames[scope] ?? `Delivery scope ${index + 1}`}{scope === baseProjectId ? ' (Base)' : ''}</option>)}
         </select>
@@ -382,12 +393,20 @@ export default function ProductOverview() {
 
       </header>
       <nav aria-label="Product workspace" className="product-tabs">
-        {([['overview', 'Overview'], ['setup', 'Profile setup'], ['services', 'Context & services'], ['knowledge', 'Knowledge'], ['budget', 'Budget & spend']] as const).map(([value, label]) =>
-          <button type="button" key={value} aria-current={tab === value ? 'page' : undefined} onClick={() => setTab(value)}>{label}</button>)}
+        {([['overview', 'Overview'], ['setup', 'Profile setup'], ['services', 'Context & services'], ['flows', 'Delivery flows'], ['knowledge', 'Knowledge'], ['budget', 'Budget & spend']] as const).map(([value, label]) =>
+          <button type="button" key={value} aria-current={tab === value ? 'page' : undefined} onClick={() => {
+            setTab(value);
+            if (productId && projectId) {
+              if (value === 'services') navigate(`${productPath(productId, projectId)}/services/security`);
+              else if (value === 'flows') navigate(`${productPath(productId, projectId)}/flows`);
+              else if (securityRoute || flowsRoute) navigate(productPath(productId, projectId));
+            }
+          }}>{label}</button>)}
       </nav>
       {tab === 'knowledge' && productId && <Knowledge productId={productId} />}
       {tab === 'budget' && productId && projectId && <ProductBudget key={key} productId={productId} projectId={projectId} />}
-      <div hidden={tab === 'knowledge' || tab === 'budget'} className={tab === 'knowledge' || tab === 'budget' ? undefined : 'product-content-grid'}>
+      {tab === 'flows' && productId && <ProductDeliveryFlows key={productId} productId={productId} />}
+      <div hidden={tab === 'knowledge' || tab === 'budget' || tab === 'flows'} className={tab === 'knowledge' || tab === 'budget' || tab === 'flows' ? undefined : 'product-content-grid'}>
         <div className="min-w-0 space-y-5">
           <div hidden={tab !== 'overview'} className="space-y-5">
             <section className="blueprint-card product-card product-hero"><p className="product-eyebrow">One home for your product</p>
@@ -526,12 +545,14 @@ export default function ProductOverview() {
                 <h3 className="font-semibold">{peer === 'context' ? 'Product Context' : 'L5 services'}: {server.peer_availability![peer].status}</h3><p className="product-muted">{server.peer_availability![peer].message}</p>
               </div>) : <p className="product-muted">Context and service availability has not been reported. Your saved product remains available.</p>}
             </section>
+            {tab === 'services' && productId && projectId && <ProductServices key={`${productId}:${projectId}`} productId={productId} projectId={projectId} tenantId={server.tenant_id} activeService={location.pathname.endsWith('/services/finops') ? 'finops' : location.pathname.endsWith('/services/devops') ? 'devops' : 'security'} onServiceChange={service => navigate(`${productPath(productId, projectId)}/services/${service}`)} />}
           </div>
           <div hidden={tab === 'services' || (tab === 'setup' && section !== 'basic')}>
             {productId && projectId && user?.id && user?.orgId && <ProductPeople key={`${key}:people`} productId={productId} projectId={projectId} orgId={user.orgId} userId={user.id} revision={server.revision} onSaved={refresh} onPeople={setPeople} />}
           </div>
         </div>
         <aside className="space-y-5" aria-label="Product summary">
+          {productId && <ProductGitlabHome key={`${user?.orgId}:${user?.id}:${productId}`} productId={productId} />}
           <section className="blueprint-card product-card"><p className="product-eyebrow">Profile at a glance</p><h2 className="mt-2">{server.progress?.maturity?.replace(/_/g, ' ') ?? 'Saved'}</h2>
             {server.progress && <><p className="product-muted mt-3">{server.progress.completed} of {server.progress.applicable} checks complete</p><progress className="product-progress" max={100} value={server.progress.percentage}>{server.progress.percentage}%</progress></>}
             <dl className="product-summary-list"><div><dt>Owner</dt><dd>{people?.owner.name ?? 'Loading…'}</dd></div><div><dt>Team</dt><dd>{people ? people.team?.name ?? 'Not assigned' : 'Loading…'}</dd></div><div><dt>Delivery scopes</dt><dd>{scopes.length || 1}</dd></div></dl>

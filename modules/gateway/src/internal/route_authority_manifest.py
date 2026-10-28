@@ -17,6 +17,7 @@ class RouteAuthority:
 
 
 DIRECT_VERIFIERS = {
+    ("src.internal.ingestion_refresh_routes", "verify_refresh_identity"): "registered_ingestion_scheduler",
     ("src.internal.auth_deps", "verify_internal_or_irsa"): "registered_iam",
     ("src.agentauth.routes", "require_agent_transport"): "authenticated_agent_run",
     ("src.internal.persona_model_probe_routes", "verify_model_probe_irsa"): "registered_probe_worker",
@@ -27,6 +28,7 @@ DIRECT_VERIFIERS = {
 
 
 INLINE_VERIFIERS = {
+    "/internal/v1/knowledge-assets/ingestion-control": ("src.internal.ingestion_control_routes.ingestion_control", "authorize_ingestion"),
     "/internal/v1/tools/knowledge/mcp": ("src.internal.tools_knowledge.knowledge_mcp", "require_transport"),
     "/internal/v1/tools/github/mcp": ("src.internal.tools_github.github_mcp", "require_transport"),
     "/internal/v1/tools/jira/mcp": ("src.internal.tools_jira.jira_mcp", "require_transport"),

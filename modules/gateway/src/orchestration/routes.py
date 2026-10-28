@@ -1163,6 +1163,7 @@ class FlowListResponse(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
+    product_id: str | None = None
     flows: list[FlowSummaryResponse]
     total: int
     limit: int
@@ -1220,6 +1221,7 @@ async def list_flows_route(
     include_archived: Annotated[bool, Query()] = False,
     needs_me: Annotated[bool, Query()] = False,
     sort: Annotated[Literal["created", "updated", "stalled"], Query()] = "created",
+    product_id: Annotated[str | None, Query(min_length=1, max_length=36)] = None,
 ) -> FlowListResponse:
     """The tenant's delivery flows, with derived status, wave rollups and cost.
 
@@ -1244,6 +1246,10 @@ async def list_flows_route(
     Every aggregate filters `org_id` in SQL; the page's flow ids are never used as
     the only scoping. Query count is constant in page size (three, or four with
     the chips) — see `list_flows_page_with_aggregates`.
+
+    `product_id` selects flows across every Project in that Product. Rows, totals
+    and status chips share that scope. Current Product team access (or platform
+    administration) is checked before any cached Product projection is read.
     """
     await access.check_permission(
         current_user,
@@ -1254,6 +1260,27 @@ async def list_flows_route(
     from .read_cache import cached_projection
 
     async with _flow_read_snapshot(db) as read_db:
+        if product_id is not None:
+            from src.products.models import Product
+            from src.shared.identity.product_scope import product_member, product_visibility_scope
+
+            # Check current membership on every request, before consulting the
+            # shared projection cache. Scope is a Product, across all Projects.
+            member = await product_member(
+                read_db,
+                user_id=current_user.user_id,
+                org_id=current_user.org_id,
+                username=current_user.cognito_username,
+                account_type=current_user.account_type or "human",
+                is_platform_admin=current_user.is_admin,
+            )
+            if member is None or not await read_db.scalar(
+                select(Product.id).where(
+                    Product.id == product_id,
+                    product_visibility_scope(member, current_user.org_id, is_platform_admin=current_user.is_admin),
+                )
+            ):
+                raise HTTPException(status_code=404, detail="Product unavailable or you do not have access.")
 
         async def load():
             repo = OrchestrationRepository(read_db, lineage_resolver=PlanLineageResolver())
@@ -1266,12 +1293,14 @@ async def list_flows_route(
                 needs_me=needs_me,
                 include_archived=include_archived,
                 sort=sort,
+                product_id=product_id,
             )
             flows = await _flow_summaries(read_db, current_user.org_id, page, include_costs=False)
             status_counts = await repo.count_flows_by_status(
-                org_id=current_user.org_id, include_archived=include_archived or status is FlowStatus.ARCHIVED
+                org_id=current_user.org_id, include_archived=include_archived or status is FlowStatus.ARCHIVED, product_id=product_id
             )
             return FlowListResponse(
+                product_id=product_id,
                 flows=flows,
                 total=page.total,
                 limit=limit,
@@ -1283,7 +1312,7 @@ async def list_flows_route(
             read_db,
             org_id=current_user.org_id,
             operation="list",
-            parameters=[limit, offset, q, status, needs_me, include_archived, sort],
+            parameters=[limit, offset, q, status, needs_me, include_archived, sort, product_id],
             load=load,
         )
         response = FlowListResponse.model_validate(projection)

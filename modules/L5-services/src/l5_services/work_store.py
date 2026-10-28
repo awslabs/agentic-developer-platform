@@ -12,6 +12,9 @@ from l5_services.models.run import Run
 from l5_services.models.work import Work
 
 
+TRANSFORM_SUBMIT_OPERATION = "transform_provider_submit"
+
+
 @dataclass(frozen=True)
 class WorkClaim:
     tenant_id: str
@@ -64,9 +67,26 @@ async def claim_work(sessions, work_id, generation, *, now=None, lease_seconds=6
         return claim
 
 
+async def renew_work_lease(sessions, claim, *, now, lease_seconds):
+    async with sessions() as session:
+        run = await session.get(Run, (claim.tenant_id, claim.run_id), with_for_update=True)
+        if run is None or run.revision != claim.run_revision:
+            return False
+        renewed = await session.execute(update(Work).where(
+            Work.tenant_id == claim.tenant_id, Work.work_id == claim.work_id,
+            Work.generation == claim.generation, Work.fence == claim.fence,
+            Work.lease_owner == claim.owner, Work.lease_until > now,
+            Work.completed_at.is_(None), Work.blocked_at.is_(None),
+        ).values(lease_until=now + timedelta(seconds=lease_seconds)),
+            execution_options={"synchronize_session": False})
+        await session.commit()
+        return renewed.rowcount == 1
+
+
 async def finish_work(sessions, claim, *, state, provider_state=None, next_kind=None,
                       due_at=None, now=None, manifest=None, observation=None, result=None,
-                      native_job_ref=None, attempt_id=None, attempt_status=None, poll_error=None):
+                      native_job_ref=None, attempt_id=None, attempt_status=None, poll_error=None,
+                      provider_readback_ref=None):
     """A stale worker cannot commit a result or a successor message."""
     now = now or datetime.now(UTC)
     async with sessions() as session:
@@ -74,6 +94,9 @@ async def finish_work(sessions, claim, *, state, provider_state=None, next_kind=
         if run is None or run.revision != claim.run_revision:
             return None
         if native_job_ref is not None and run.native_job_ref is not None:
+            await session.rollback()
+            return None
+        if provider_readback_ref is not None and run.provider_readback_ref is not None:
             await session.rollback()
             return None
         finished = await session.execute(update(Work).where(
@@ -87,7 +110,8 @@ async def finish_work(sessions, claim, *, state, provider_state=None, next_kind=
             await session.rollback()
             return None
         values = {"state": state, "revision": Run.revision + 1}
-        if observation is not None or poll_error is not None or next_kind == "poll" or (run.monitoring and state in {
+        if observation is not None or poll_error is not None or next_kind == "poll" or (
+                run.service_id in {"finops", "transform"} and next_kind in {"reconcile", "collect"}) or (run.monitoring and state in {
                 "succeeded", "partial", "failed", "cancelled", "expired", "blocked", "outcome_unknown"}):
             monitoring = dict(run.monitoring or {})
             monitoring.setdefault("state", "not_started")
@@ -134,7 +158,9 @@ async def finish_work(sessions, claim, *, state, provider_state=None, next_kind=
                 monitoring["next_poll_at"] = due_at.isoformat().replace("+00:00", "Z")
             else:
                 monitoring.pop("next_poll_at", None)
-            if state in {"succeeded", "partial", "failed", "cancelled", "expired", "blocked", "outcome_unknown"} and poll_error is None:
+            if run.service_id in {"finops", "transform"} and state in {"cancelled", "expired"} and next_kind is not None:
+                monitoring["state"] = "recovery_pending"
+            elif state in {"succeeded", "partial", "failed", "cancelled", "expired", "blocked", "outcome_unknown"} and poll_error is None:
                 monitoring["state"] = "finished"
             values["monitoring"] = monitoring
         if provider_state is not None:
@@ -144,6 +170,8 @@ async def finish_work(sessions, claim, *, state, provider_state=None, next_kind=
             values["provider_state"] = provider_state
         if native_job_ref is not None:
             values["native_job_ref"] = native_job_ref
+        if provider_readback_ref is not None:
+            values["provider_readback_ref"] = provider_readback_ref
         if manifest is not None:
             values["manifest"] = manifest
         changed = await session.execute(update(Run).where(
@@ -169,14 +197,50 @@ async def finish_work(sessions, claim, *, state, provider_state=None, next_kind=
                                             run_id=claim.run_id, work_id=claim.work_id,
                                             observed_at=now, payload=observation))
         if result is not None:
-            from l5_services.findings import normalize_result
-
             result_id = str(uuid4())
-            detail, findings = normalize_result(run, result_id, 1, result, now)
-            session.add(AssessmentResult(tenant_id=claim.tenant_id, result_id=result_id,
-                                         run_id=claim.run_id, version=1, payload=result))
+            if run.service_id == "finops":
+                from l5_services.finops_reconciliation import normalize_cost_result
+                from l5_services.models.result import ResultDetail
+
+                if set(result) != {"native", "billing"}:
+                    raise ValueError("finops result requires native and independent billing evidence")
+                cost = normalize_cost_result(run, result["native"], result["billing"])
+                detail = ResultDetail(tenant_id=claim.tenant_id, result_id=result_id,
+                                      payload={"result_id": result_id, "revision": 1,
+                                               "scope": run.admission["scope"], **cost})
+                evidence = {"native_series": result["native"].get("series"),
+                            "billing_series": result["billing"].get("series"),
+                            "native_artifact": cost["native"]["answer_artifact"],
+                            "billing_pages": cost["oracle"]["pages"]}
+                findings = []
+            elif run.service_id == "transform":
+                from l5_services.adapters.transform.retention import normalize_transform_result
+
+                detail = normalize_transform_result(run, result_id, 1, result, now)
+                findings = []
+                evidence = result
+            else:
+                from l5_services.findings import normalize_result
+
+                detail, findings = normalize_result(run, result_id, 1, result, now)
+                evidence = result
+            assessment = AssessmentResult(tenant_id=claim.tenant_id, result_id=result_id,
+                                          run_id=claim.run_id, version=1, payload=evidence)
+            session.add(assessment)
             session.add(detail)
             session.add_all(findings)
+            if run.service_id == "security":
+                from l5_services.publication.contributions import create_publication
+
+                session.add(create_publication(run, assessment, detail, findings, now=now))
+            elif run.service_id == "transform":
+                from l5_services.publication.contributions import create_transform_publications
+
+                session.add_all(create_transform_publications(run, assessment, detail, now=now))
+            elif run.service_id == "finops":
+                from l5_services.publication.contributions import create_finops_publications
+
+                session.add_all(create_finops_publications(run, assessment, detail, now=now))
         successor = None
         if next_kind is not None:
             successor = Work(tenant_id=claim.tenant_id, work_id=str(uuid4()),
@@ -186,6 +250,41 @@ async def finish_work(sessions, claim, *, state, provider_state=None, next_kind=
             session.add(successor)
         await session.commit()
         return successor.work_id if successor is not None else "completed"
+
+
+async def transform_baseline(sessions, claim):
+    async with sessions() as session:
+        record = await session.scalar(select(ProviderObservation).where(
+            ProviderObservation.tenant_id == claim.tenant_id,
+            ProviderObservation.run_id == claim.run_id,
+            ProviderObservation.work_id == claim.work_id))
+        return record.payload if record is not None else None
+
+
+async def record_transform_baseline(sessions, claim, receipt, *, now=None):
+    now = now or datetime.now(UTC)
+    async with sessions() as session:
+        run = await session.get(Run, (claim.tenant_id, claim.run_id), with_for_update=True)
+        work = await session.get(Work, (claim.tenant_id, claim.work_id), with_for_update=True)
+        if (run is None or work is None or run.service_id != "transform" or run.revision != claim.run_revision
+                or run.state != "queued" or work.kind != "submit" or work.fence != claim.fence
+                or work.lease_owner != claim.owner or work.completed_at is not None
+                or work.lease_until is None
+                or work.lease_until.replace(tzinfo=work.lease_until.tzinfo or UTC) <= now):
+            raise ValueError("stale Transform baseline work")
+        existing = await session.scalar(select(ProviderObservation).where(
+            ProviderObservation.tenant_id == claim.tenant_id,
+            ProviderObservation.run_id == claim.run_id,
+            ProviderObservation.work_id == claim.work_id))
+        if existing is not None:
+            if existing.payload != receipt:
+                raise ValueError("Transform baseline changed after capture")
+            return existing.payload
+        session.add(ProviderObservation(tenant_id=claim.tenant_id, observation_id=str(uuid4()),
+                                        run_id=claim.run_id, work_id=claim.work_id,
+                                        observed_at=now, payload=receipt))
+        await session.commit()
+    return receipt
 
 
 @dataclass(frozen=True)
@@ -198,6 +297,9 @@ class AttemptContext:
     input_hash: str
     started_at: datetime
     can_reconcile: bool
+    question_hash: str | None = None
+    baseline_policy_sha256: str | None = None
+    baseline_receipts: list[dict] | None = None
 
 
 async def prepare_submit_attempt(sessions, claim, *, now=None):
@@ -215,29 +317,70 @@ async def prepare_submit_attempt(sessions, claim, *, now=None):
                 or run.manifest is None or run.native_job_ref is not None):
             raise ValueError("stale provider attempt")
         manifest_hash = sha256(json.dumps(run.manifest, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        question_hash = None
+        if run.service_id == "finops":
+            question_hash = sha256(run.input["question"].encode()).hexdigest()
+            if (run.manifest.get("question_hash") != question_hash
+                    or run.manifest.get("scope") != run.admission["scope"]
+                    or run.manifest.get("query") != run.input["query"]
+                    or run.manifest.get("run_id") != run.run_id
+                    or run.manifest.get("binding_id") != run.binding_id
+                    or run.manifest.get("binding_generation") != run.binding_generation
+                    or run.manifest.get("configuration_revision") != run.configuration_revision
+                    or run.manifest.get("native_agent_ref") != run.admission["native_agent_ref"]
+                    or run.manifest.get("billing_scope") != run.admission["billing_scope"]):
+                raise ValueError("frozen FinOps inquiry changed")
+        operation = TRANSFORM_SUBMIT_OPERATION if run.service_id == "transform" else "submit"
         existing = await session.scalar(select(WorkerAttempt).where(
             WorkerAttempt.tenant_id == claim.tenant_id, WorkerAttempt.run_id == claim.run_id,
-            WorkerAttempt.operation == "submit",
+            WorkerAttempt.operation == operation,
         ).with_for_update())
         created = existing is None
+        baseline = None
+        if run.service_id == "transform":
+            from l5_services.adapters.transform.baseline import manifest_digest, pinned_test_policy
+
+            if run.admission.get("transform_test_policy") is not None:
+                policy, policy_sha256 = pinned_test_policy(run.admission)
+                record = await session.scalar(select(ProviderObservation).where(
+                    ProviderObservation.tenant_id == claim.tenant_id,
+                    ProviderObservation.run_id == claim.run_id,
+                    ProviderObservation.work_id == (claim.work_id if created else existing.first_work_id)))
+                if record is not None:
+                    baseline = record.payload
+                    if (baseline.get("kind") != "transform_pre_submit_baseline"
+                            or baseline.get("manifest_sha256") != manifest_digest(run.manifest)
+                            or baseline.get("policy_sha256") != policy_sha256
+                            or len(baseline.get("checks", [])) != len(policy["commands"])):
+                        raise ValueError("pinned Transform baseline differs from paid attempt")
+            if created and (baseline is None or baseline.get("status") != "passed"
+                            or any(check.get("status") != "passed" or not isinstance(check.get("receipt"), dict)
+                                   for check in baseline["checks"])):
+                raise ValueError("Transform baseline must pass before paid attempt")
         if created:
             if claim.kind != "submit" or run.state != "queued":
                 raise ValueError("provider attempt cannot be recreated")
-            token = sha256(f"{claim.tenant_id}:{claim.run_id}:{manifest_hash}".encode()).hexdigest()
+            identity = (f"{claim.tenant_id}:{claim.run_id}:{operation}:{manifest_hash}"
+                        if run.service_id == "transform" else f"{claim.tenant_id}:{claim.run_id}:{manifest_hash}")
+            token = sha256(identity.encode()).hexdigest()
             existing = WorkerAttempt(tenant_id=claim.tenant_id, attempt_id=str(uuid4()),
-                                     run_id=claim.run_id, operation="submit", first_work_id=claim.work_id,
+                                     run_id=claim.run_id, operation=operation, first_work_id=claim.work_id,
                                      first_fence=claim.fence, idempotency_token=token,
-                                     input_hash=manifest_hash, started_at=now, status="prepared")
+                                     input_hash=manifest_hash, question_hash=question_hash,
+                                     started_at=now, status="prepared")
             session.add(existing)
-        elif existing.input_hash != manifest_hash:
+        elif existing.input_hash != manifest_hash or existing.question_hash != question_hash:
             raise ValueError("provider attempt input changed")
         max_checks = run.admission.get("limits", {}).get("max_polls", 2880)
         can_reconcile = created or existing.reconcile_checks < max_checks
         if not created and can_reconcile:
             existing.reconcile_checks += 1
         attempt = AttemptContext(existing.attempt_id, existing.run_id, claim.work_id, claim.fence,
-                                 existing.idempotency_token, existing.input_hash, existing.started_at,
-                                 can_reconcile)
+                                 existing.idempotency_token, existing.input_hash,
+                                 existing.started_at.replace(tzinfo=existing.started_at.tzinfo or UTC),
+                                 can_reconcile, existing.question_hash,
+                                 baseline["policy_sha256"] if baseline is not None and baseline.get("status") == "passed" else None,
+                                 [check["receipt"] for check in baseline["checks"]] if baseline is not None and baseline.get("status") == "passed" else None)
         await session.commit()
         return attempt, created
 
@@ -271,3 +414,16 @@ async def record_poll_attempt(sessions, claim, *, now=None):
         ).values(monitoring=monitoring), execution_options={"synchronize_session": False})
         await session.commit()
         return True
+
+
+async def current_work_fence(sessions, claim, *, now=None):
+    now = now or datetime.now(UTC)
+    async with sessions() as session:
+        work = await session.get(Work, (claim.tenant_id, claim.work_id))
+        run = await session.get(Run, (claim.tenant_id, claim.run_id))
+        return (work is not None and run is not None and run.revision == claim.run_revision
+                and work.run_id == claim.run_id and work.generation == claim.generation
+                and work.fence == claim.fence and work.lease_owner == claim.owner
+                and work.completed_at is None and work.blocked_at is None
+                and work.lease_until is not None
+                and work.lease_until.replace(tzinfo=work.lease_until.tzinfo or UTC) > now)

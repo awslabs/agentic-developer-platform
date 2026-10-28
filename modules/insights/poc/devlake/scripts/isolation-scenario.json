@@ -1,0 +1,10 @@
+{
+  "scenario": "test_isolation",
+  "schema_manifest_sha256": "a9cd139a21eb46bbc65aa3c5e1e3519a41e7d4c3901953e83e7cd157d4001ef2",
+  "scope": "offline-contract-only",
+  "checks": [
+    "modules.insights.tests.devlake_poc.test_s02.CellRolePolicyTest.test_only_registered_cell_tables_receive_scoped_dml_and_read_grants",
+    "modules.insights.tests.devlake_poc.test_s02.CellRolePolicyTest.test_wrong_target_and_role_aliases_fail_before_sql",
+    "modules.insights.tests.devlake_poc.test_s02.MigrationReceiptTest.test_verified_tls_rejects_foreign_ca_and_wrong_hostname_without_retry"
+  ]
+}

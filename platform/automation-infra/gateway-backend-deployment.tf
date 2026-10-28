@@ -145,7 +145,7 @@ resource "aws_iam_policy" "gateway_backend_ceiling" {
     # KMS is excluded here and still needs the conditioned grants below.
     { Sid = "AllowDeclaredAPIs", Effect = "Allow", NotAction = "kms:*", Resource = "*" },
     { Sid = "DenyOtherAPIs", Effect = "Deny", NotAction = concat(local.gateway_backend_actions, local.gateway_capacity_actions, local.gateway_observer_actions, ["kms:Decrypt", "kms:DescribeKey"]), Resource = "*" },
-    { Sid = "DenyOtherObservations", Effect = "Deny", Action = local.gateway_observer_actions, NotResource = local.gateway_observer_resources },
+    { Sid = "DenyOtherObservations", Effect = "Deny", Action = local.gateway_observer_actions, NotResource = concat(local.gateway_observer_resources, local.gateway_l5_release_objects) },
     { Sid       = "DenyOtherEvidencePrefixes", Effect = "Deny", Action = "s3:ListBucket", Resource = local.gateway_observer_bucket,
       Condition = { StringNotLike = { "s3:prefix" = "${local.gateway_observer_prefix}*" } },
     },
@@ -164,9 +164,9 @@ resource "aws_iam_policy" "gateway_backend_ceiling" {
     { Sid = "AllowLambdaKeyDescription", Effect = "Allow", Action = "kms:DescribeKey", Resource = local.gateway_backend_lambda_key },
     { Sid = "DenyOtherSecrets", Effect = "Deny", Action = "secretsmanager:GetSecretValue", NotResource = local.gateway_backend_secret_arns },
     { Sid = "DenyOtherExecutables", Effect = "Deny", Action = ["lambda:UpdateFunctionCode", "lambda:InvokeFunction"], NotResource = local.gateway_backend_lambdas },
-    { Sid = "DenyOtherBuilds", Effect = "Deny", Action = "codebuild:StartBuild", NotResource = local.gateway_backend_project },
-    # BatchGetBuilds evaluates against its project, even when called with a build ID.
-    { Sid = "DenyOtherBuildEvidence", Effect = "Deny", Action = "codebuild:BatchGetBuilds", NotResource = local.gateway_backend_project },
+    # Both APIs evaluate against the same project, even when polling a build ID.
+    # One equivalent statement leaves room for the opt-in L5 object scope.
+    { Sid = "DenyOtherBuilds", Effect = "Deny", Action = ["codebuild:StartBuild", "codebuild:BatchGetBuilds"], NotResource = local.gateway_backend_project },
     { Sid = "DenyOtherClusters", Effect = "Deny", Action = "eks:DescribeCluster", NotResource = local.gateway_backend_cluster },
     { Sid = "DenyOtherParameterWrites", Effect = "Deny", Action = "ssm:PutParameter", NotResource = local.gateway_backend_ssm_write },
     { Sid = "DenyOtherSchedules", Effect = "Deny", Action = ["events:DisableRule", "events:EnableRule"], NotResource = local.gateway_backend_pricing_rule },
@@ -174,6 +174,7 @@ resource "aws_iam_policy" "gateway_backend_ceiling" {
       ["arn:aws:s3:::adp-terraform-state-${local.gateway_backend_account}/codebuild/src/${var.name_prefix}-gateway-build/*"],
       ["arn:aws:s3:::adp-${var.environment}-deployment-evidence-${local.gateway_backend_account}/deployment-evidence/v1/*"],
       local.gateway_backend_cfn_objects,
+      local.gateway_l5_release_objects,
     ) },
   ] })
 }

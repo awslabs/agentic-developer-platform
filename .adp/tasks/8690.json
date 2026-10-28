@@ -1,0 +1,596 @@
+{
+  "version": 2,
+  "issue": 8690,
+  "updated_at": "2026-10-27T23:06:49.952Z",
+  "node_address": "l5-security-8682/epic-8682/w03-assessments-clients/sa08-build",
+  "flow_id": "53b84f8a-1d18-4432-a195-dbd1f148bc1a",
+  "plan": [
+    {
+      "id": "source",
+      "title": "Review exactly the selected source and return scoped evidence",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "AC-01-t2"
+      ],
+      "completed": 6,
+      "total": 6
+    },
+    {
+      "id": "admission",
+      "title": "Block unsafe or unauthorized scans before they start",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-c-wire",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3",
+        "AC-02-t4",
+        "SCN-02-c1",
+        "SCN-02-t1"
+      ],
+      "completed": 8,
+      "total": 8
+    },
+    {
+      "id": "recovery",
+      "title": "Preserve one static scan and truthful history across retries",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-c-wire",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3",
+        "SCN-03-c1",
+        "SCN-03-t1"
+      ],
+      "completed": 7,
+      "total": 7
+    },
+    {
+      "id": "ci-repair",
+      "title": "Restore reliable receipt-race verification without changing production deadlines",
+      "status": "done",
+      "taskIds": [
+        "CI-F05-t1"
+      ],
+      "completed": 1,
+      "total": 1
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Validate exact repository and PR archive pins and produce a source manifest",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/source_archive.py",
+        "modules/L5-services/src/l5_services/workers/execution.py"
+      ],
+      "note": "Prior completion retained; implementation preserved and archive-selection fixtures passed.",
+      "planStep": {
+        "id": "source",
+        "title": "Review exactly the selected source and return scoped evidence"
+      },
+      "commits": [
+        "c526acd"
+      ],
+      "started_at": "2026-10-27T20:59:26.735Z",
+      "finished_at": "2026-10-27T21:02:47.842Z",
+      "run_id": "orch:238c1eb4-37da-5d92-a1a7-033966d0d024",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; implementation preserved and archive-selection fixtures passed."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Connect selected source and native findings to the Product-scoped execution path",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/adapters/security/code_review.py",
+        "modules/L5-services/src/l5_services/admission.py",
+        "modules/L5-services/src/l5_services/source_manifest.py"
+      ],
+      "note": "Prior completion retained; scoped-findings fixtures passed. Live source registration remains unverified.",
+      "planStep": {
+        "id": "source",
+        "title": "Review exactly the selected source and return scoped evidence"
+      },
+      "commits": [
+        "f316849"
+      ],
+      "started_at": "2026-10-27T21:02:47.842Z",
+      "finished_at": "2026-10-27T21:15:16.732Z",
+      "run_id": "orch:238c1eb4-37da-5d92-a1a7-033966d0d024",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; scoped-findings fixtures passed. Live source registration remains unverified."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run integration fixture for pinned bytes, job-scoped paginated findings, and explicit coverage",
+      "status": "done",
+      "covers": [
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_code_review.py"
+      ],
+      "note": "Passed in the current SA08 verification run.",
+      "planStep": {
+        "id": "source",
+        "title": "Review exactly the selected source and return scoped evidence"
+      },
+      "started_at": "2026-10-27T21:15:16.732Z",
+      "finished_at": "2026-10-27T21:15:16.732Z",
+      "run_id": "orch:238c1eb4-37da-5d92-a1a7-033966d0d024",
+      "attempt": 1,
+      "checkpoint_note": "Passed in the current SA08 verification run."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Build deterministic exact-source two-Product integration fixture",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/tests/integration/test_code_review.py",
+        "modules/L5-services/src/l5_services/adapters/security/code_review.py"
+      ],
+      "note": "Prior completion retained; fixture unchanged and passed.",
+      "planStep": {
+        "id": "source",
+        "title": "Review exactly the selected source and return scoped evidence"
+      },
+      "commits": [
+        "ad8ad28"
+      ],
+      "started_at": "2026-10-27T21:15:16.732Z",
+      "finished_at": "2026-10-27T21:19:01.510Z",
+      "run_id": "orch:238c1eb4-37da-5d92-a1a7-033966d0d024",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; fixture unchanged and passed."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run test_exact_source_scan integration fixture with independent readback",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_code_review.py"
+      ],
+      "note": "Named scenario passed on the prepared merge.",
+      "planStep": {
+        "id": "source",
+        "title": "Review exactly the selected source and return scoped evidence"
+      },
+      "started_at": "2026-10-27T21:19:01.510Z",
+      "finished_at": "2026-10-27T21:19:01.510Z",
+      "run_id": "orch:238c1eb4-37da-5d92-a1a7-033966d0d024",
+      "attempt": 1,
+      "checkpoint_note": "Named scenario passed on the prepared merge."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Reject denied registration, changed archives, unsafe entries, and wrong revision pins before submission",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/adapters/security/code_review.py",
+        "modules/L5-services/src/l5_services/source_archive.py"
+      ],
+      "note": "Prior completion retained; negative-path fixtures passed.",
+      "planStep": {
+        "id": "admission",
+        "title": "Block unsafe or unauthorized scans before they start"
+      },
+      "commits": [
+        "d54cb1a"
+      ],
+      "started_at": "2026-10-27T21:19:01.510Z",
+      "finished_at": "2026-10-27T21:23:57.284Z",
+      "run_id": "orch:238c1eb4-37da-5d92-a1a7-033966d0d024",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; negative-path fixtures passed."
+    },
+    {
+      "id": "AC-02-c-wire",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Apply source and event scope checks at the real adapter entry point",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/adapters/security/code_review.py",
+        "modules/L5-services/src/l5_services/workers/execution.py"
+      ],
+      "note": "Prior completion retained; adapter and worker admission fixtures passed.",
+      "planStep": {
+        "id": "admission",
+        "title": "Block unsafe or unauthorized scans before they start"
+      },
+      "commits": [
+        "a00e543"
+      ],
+      "started_at": "2026-10-27T21:23:57.284Z",
+      "finished_at": "2026-10-27T21:27:20.894Z",
+      "run_id": "orch:238c1eb4-37da-5d92-a1a7-033966d0d024",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; adapter and worker admission fixtures passed."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run adapter-entry integration fixture for source admission and bounded archive verification",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_code_review.py"
+      ],
+      "note": "Passed on the prepared merge.",
+      "planStep": {
+        "id": "admission",
+        "title": "Block unsafe or unauthorized scans before they start"
+      },
+      "commits": [
+        "8a9014d"
+      ],
+      "started_at": "2026-10-27T21:27:20.894Z",
+      "finished_at": "2026-10-27T21:29:53.046Z",
+      "run_id": "orch:238c1eb4-37da-5d92-a1a7-033966d0d024",
+      "attempt": 1,
+      "checkpoint_note": "Passed on the prepared merge."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Reject denied registration in integration fixture without provider submission",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_code_review.py"
+      ],
+      "note": "Denied-registration fixture passed.",
+      "planStep": {
+        "id": "admission",
+        "title": "Block unsafe or unauthorized scans before they start"
+      },
+      "started_at": "2026-10-27T21:23:57.284Z",
+      "finished_at": "2026-10-27T21:23:57.284Z",
+      "run_id": "orch:238c1eb4-37da-5d92-a1a7-033966d0d024",
+      "attempt": 1,
+      "checkpoint_note": "Denied-registration fixture passed."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Reject altered hashes, unsafe paths, and expansion in integration fixture",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_code_review.py"
+      ],
+      "note": "Untrusted-archive and staging-tamper fixtures passed.",
+      "planStep": {
+        "id": "admission",
+        "title": "Block unsafe or unauthorized scans before they start"
+      },
+      "started_at": "2026-10-27T21:23:57.284Z",
+      "finished_at": "2026-10-27T21:23:57.284Z",
+      "run_id": "orch:238c1eb4-37da-5d92-a1a7-033966d0d024",
+      "attempt": 1,
+      "checkpoint_note": "Untrusted-archive and staging-tamper fixtures passed."
+    },
+    {
+      "id": "AC-02-t4",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Reject forged cross-repository event in integration fixture",
+      "status": "done",
+      "covers": [
+        "AC-02-c-wire"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_code_review.py"
+      ],
+      "note": "Forged-event fixtures passed.",
+      "planStep": {
+        "id": "admission",
+        "title": "Block unsafe or unauthorized scans before they start"
+      },
+      "started_at": "2026-10-27T21:27:20.894Z",
+      "finished_at": "2026-10-27T21:27:20.894Z",
+      "run_id": "orch:238c1eb4-37da-5d92-a1a7-033966d0d024",
+      "attempt": 1,
+      "checkpoint_note": "Forged-event fixtures passed."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Build isolated two-tenant admission-failure fixtures and transport faults",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/tests/integration/test_code_review.py"
+      ],
+      "note": "Prior completion retained; fixture unchanged and passed.",
+      "planStep": {
+        "id": "admission",
+        "title": "Block unsafe or unauthorized scans before they start"
+      },
+      "commits": [
+        "c66c4ba"
+      ],
+      "started_at": "2026-10-27T21:29:53.046Z",
+      "finished_at": "2026-10-27T21:34:02.688Z",
+      "run_id": "orch:238c1eb4-37da-5d92-a1a7-033966d0d024",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; fixture unchanged and passed."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run test_source_admission_failures integration fixture with independent readback",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_code_review.py"
+      ],
+      "note": "Named scenario passed on the prepared merge.",
+      "planStep": {
+        "id": "admission",
+        "title": "Block unsafe or unauthorized scans before they start"
+      },
+      "started_at": "2026-10-27T21:34:02.688Z",
+      "finished_at": "2026-10-27T21:34:02.688Z",
+      "run_id": "orch:238c1eb4-37da-5d92-a1a7-033966d0d024",
+      "attempt": 1,
+      "checkpoint_note": "Named scenario passed on the prepared merge."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Enforce static-only provider payloads and normalize job progress and errors",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/adapters/security/code_review.py"
+      ],
+      "note": "Prior completion retained; static-only and progress fixtures passed.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Preserve one static scan and truthful history across retries"
+      },
+      "commits": [
+        "97c7a37"
+      ],
+      "started_at": "2026-10-27T21:34:02.688Z",
+      "finished_at": "2026-10-27T21:42:10.972Z",
+      "run_id": "orch:238c1eb4-37da-5d92-a1a7-033966d0d024",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; static-only and progress fixtures passed."
+    },
+    {
+      "id": "AC-03-c-wire",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Reconcile terminal collection with durable attempts and existing nightly interfaces",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/adapters/security/code_review.py"
+      ],
+      "note": "Prior completion retained; recovery and compatibility fixtures passed.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Preserve one static scan and truthful history across retries"
+      },
+      "commits": [
+        "d09533b"
+      ],
+      "started_at": "2026-10-27T21:42:10.972Z",
+      "finished_at": "2026-10-27T21:48:19.774Z",
+      "run_id": "orch:238c1eb4-37da-5d92-a1a7-033966d0d024",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; recovery and compatibility fixtures passed."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run integration fixture for single semantic scan, retained history, and legacy compatibility",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_code_review.py"
+      ],
+      "note": "Replay, retained-history, and compatibility fixtures passed.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Preserve one static scan and truthful history across retries"
+      },
+      "started_at": "2026-10-27T21:48:19.774Z",
+      "finished_at": "2026-10-27T21:48:19.774Z",
+      "run_id": "orch:238c1eb4-37da-5d92-a1a7-033966d0d024",
+      "attempt": 1,
+      "checkpoint_note": "Replay, retained-history, and compatibility fixtures passed."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Reject enabled endpoint testing or remediation in actual provider request payloads",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_code_review.py"
+      ],
+      "note": "Static-only request and override-rejection fixtures passed.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Preserve one static scan and truthful history across retries"
+      },
+      "started_at": "2026-10-27T21:42:10.972Z",
+      "finished_at": "2026-10-27T21:42:10.972Z",
+      "run_id": "orch:238c1eb4-37da-5d92-a1a7-033966d0d024",
+      "attempt": 1,
+      "checkpoint_note": "Static-only request and override-rejection fixtures passed."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Prove retry and incomplete progress do not duplicate paid jobs or assert completion",
+      "status": "done",
+      "covers": [
+        "AC-03-c-wire"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_code_review.py"
+      ],
+      "note": "Incomplete-progress and collection-retry fixture passed.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Preserve one static scan and truthful history across retries"
+      },
+      "commits": [
+        "f85d42a"
+      ],
+      "started_at": "2026-10-27T21:48:19.774Z",
+      "finished_at": "2026-10-27T21:52:01.746Z",
+      "run_id": "orch:238c1eb4-37da-5d92-a1a7-033966d0d024",
+      "attempt": 1,
+      "checkpoint_note": "Incomplete-progress and collection-retry fixture passed."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Build deterministic replay and nightly-compatibility integration fixture",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/tests/integration/test_code_review.py"
+      ],
+      "note": "Prior completion retained; fixture unchanged and passed.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Preserve one static scan and truthful history across retries"
+      },
+      "commits": [
+        "e8633a4"
+      ],
+      "started_at": "2026-10-27T21:52:01.746Z",
+      "finished_at": "2026-10-27T22:03:30.423Z",
+      "run_id": "orch:238c1eb4-37da-5d92-a1a7-033966d0d024",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; fixture unchanged and passed."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run test_static_only_and_legacy_compatibility integration fixture with request readback",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_code_review.py"
+      ],
+      "note": "Named scenario passed again. Prior separate legacy-suite result remains 149 passed and one skipped; that suite and the full L5 suite were not rerun in this repair batch.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Preserve one static scan and truthful history across retries"
+      },
+      "started_at": "2026-10-27T22:03:30.423Z",
+      "finished_at": "2026-10-27T22:03:30.423Z",
+      "run_id": "orch:238c1eb4-37da-5d92-a1a7-033966d0d024",
+      "attempt": 1,
+      "checkpoint_note": "Named scenario passed again. Prior separate legacy-suite result remains 149 passed and one skipped; that suite and the full L5 suite were not rerun in this repair batch."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run archive-pin and repository-selection integration fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_code_review.py"
+      ],
+      "note": "Archive-pin and repository-selection fixtures passed.",
+      "planStep": {
+        "id": "source",
+        "title": "Review exactly the selected source and return scoped evidence"
+      },
+      "started_at": "2026-10-27T21:02:47.842Z",
+      "finished_at": "2026-10-27T21:02:47.842Z",
+      "run_id": "orch:238c1eb4-37da-5d92-a1a7-033966d0d024",
+      "attempt": 1,
+      "checkpoint_note": "Archive-pin and repository-selection fixtures passed."
+    },
+    {
+      "id": "CI-F05-t1",
+      "kind": "test",
+      "criterion": "required-checks",
+      "title": "Keep the receipt-containment race test independent of admission setup latency",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/proxy/test_mantle_real_route_fault_scenarios.py"
+      ],
+      "note": "Mechanical test-only repair. The delayed regression failed before the fix; all six F05 cases now pass. Adjacent metering/journal verification passed 32 tests with two workers. Production deadlines and existing assertions remain unchanged; controller CI is pending.",
+      "planStep": {
+        "id": "ci-repair",
+        "title": "Restore reliable receipt-race verification without changing production deadlines"
+      },
+      "started_at": "2026-10-27T23:06:49.952Z",
+      "finished_at": "2026-10-27T23:06:49.952Z",
+      "run_id": "c79ae561-6d5e-5965-99d6-fd9451e74429",
+      "attempt": 1,
+      "checkpoint_note": "Mechanical test-only repair. The delayed regression failed before the fix; all six F05 cases now pass. Adjacent metering/journal verification passed 32 tests with two workers. Production deadlines and existing assertions remain unchanged; controller CI is pending."
+    }
+  ]
+}

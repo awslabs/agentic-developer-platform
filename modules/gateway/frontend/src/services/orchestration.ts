@@ -241,6 +241,7 @@ export async function listFlows(params: FlowListParams = {}, signal?: AbortSigna
   // from the URL rather than sent as an empty value the route would 422 on
   // (`status=` is not a member of the enum).
   const query = buildQueryString({
+    product_id: params.product_id,
     limit: params.limit,
     offset: params.offset,
     q: params.q,
@@ -251,7 +252,13 @@ export async function listFlows(params: FlowListParams = {}, signal?: AbortSigna
     include_archived: params.include_archived ? true : undefined,
     sort: params.sort,
   });
-  return apiClient.get<FlowList>(`/orchestration/flows${query}`, signal);
+  const result = await apiClient.get<FlowList>(`/orchestration/flows${query}`, signal);
+  // UI and API releases roll out independently. Older servers ignore unknown
+  // query parameters; never display their tenant-wide list inside a Product.
+  if (params.product_id && result.product_id !== params.product_id) {
+    throw new Error('The server could not confirm this product’s delivery flows. Please retry shortly.');
+  }
+  return result;
 }
 
 /**

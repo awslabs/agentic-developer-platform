@@ -1,5 +1,18 @@
 # Contract v1
 
+## Transform contract (TF01)
+
+The existing configuration, run and result operation IDs now describe a strict
+`service_id: transform` variant. An omitted service ID still means Security;
+DevOps continues to require `service_id: devops`. Transform configuration pins
+a repository source, connection, executor binding and test policy; run input
+selects one immutable repository commit and a typed refactor or dependency
+upgrade goal. A Transform result carries original-patch, before/after-check,
+provenance, limitation and cost-status fields instead of Security findings.
+The proposed schema/client operation matrix does **not** enable the gateway,
+executor or provider: those remain unavailable until the separate authority,
+isolation and provider qualifications in the Transform architecture are proven.
+
 Proposed, not deployed. [Architecture](../../architecture.md) is normative for
 authorization, transitions and concurrency constraints that JSON Schema alone
 cannot express. `catalog.py` generates the strict schemas, OpenAPI 3.1 definition,
@@ -10,6 +23,16 @@ Server-derived scope, delegation and credentials are deliberately absent from
 public request bodies. Native resource references are candidates to authorize,
 never proof of rights. Run requests cannot enable endpoint validation or remediation.
 
+The FinOps cost-inquiry input and result definitions are additive to the shared v1
+schemas. Request shape validation accepts the FinOps variant, but the host rejects
+native submission with `native_unqualified` until supported automation, recovery
+and billing isolation have private qualification evidence. Configuration writes and result
+routes are not activated by this schema addition. The read-only FinOps options
+route exposes `cost_inquiry` with specific unresolved prerequisites and an owned
+unresolved Module/Feature mapping; it neither presumes a repository nor grants
+native spending authority. Other configuration routes remain closed pending
+qualified setup and integration.
+
 Public mutation replay still requires current authority. Configuration updates
 replace the complete explicit settings payload; refresh is separate and retains
 overrides. Only named Profile-inherited L5 fields can be overridden, with values typed by
@@ -18,6 +41,16 @@ Binding create/link need a pinned configuration revision; existing
 binding mutations additionally need its ETag. Schema validation does not enforce
 conditional HTTP headers, row-level authorization, native ownership or semantic
 source immutability: host tests must exercise those checks independently.
+
+DevOps incident policy selects allowed severities and environment references and may
+exclude explicit maintenance windows. A verified event retains its source, severity
+and environment for a second authority check before admission. `paused` denies
+new work without changing previously accepted runs. An investigation's
+`limits.policy_ref` identifies the tenant's hard organization budget configuration
+by `record_id`; admission denies when that budget or its headroom is unavailable.
+The DevOps configuration authoring API still saves disabled drafts only until
+reviewed readiness is integrated by DA03; these fields alone do not activate
+native actions.
 
 Enabled triggers select `capability` and `binding_id` explicitly. Product-owned
 [pinned source content](peer-contracts.md#pinned-source-content) captures exact
@@ -116,3 +149,27 @@ Product/project. The host must use verified scope at each API and worker boundar
 `validate.py` supplies an offline `references_in_scope` oracle used in the
 contract fixtures, not a replacement for runtime authorization. A valid schema
 is not evidence that AWS connector prerequisites or live qualification are met.
+
+## FinOps admission outputs (FO05)
+
+FinOps run submission, detail and list responses carry the same immutable
+admission. Its `service_id: finops` selects a scoped `native_agent_ref` and
+`billing_scope`, including the admitted scope generation and available billing
+snapshot references. Context `source_snapshots` may be empty; Security still
+requires at least one pinned source. Native-agent references are scoped record
+identifiers, not provider credentials or session URLs. The output schema keeps
+FinOps admissions separate from other services and rejects extra authority fields.
+These typed responses do not establish native qualification or live acceptance.
+
+## Well-Architected architecture-review input (WA01)
+
+`service_id: well_architected` selects `architecture_review`, an explicit
+`source_only` mode and a nonempty unique subset of the five Agent pillars.
+Document and repository-commit references can be mixed, but must carry pinned
+revisions; no resource inspection, credentials, account authority or arbitrary
+SDK arguments can be supplied by a public request. An absent service ID keeps
+the existing Security contract, and `devops` keeps its own typed variant.
+These v1 input schemas/operation and MCP descriptors are a proposal, not a
+deployed service or evidence of provider eligibility. See the
+[qualification procedure](../../well-architected/qualification.md) for the
+model revision, unverified native constraints and live evidence boundary.

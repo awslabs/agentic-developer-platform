@@ -132,6 +132,45 @@ async def test_stale_controller_cannot_reopen_or_refence_new_generation(database
                 )
 
 
+async def test_new_authorized_job_recovers_completed_activation_for_rollback(database):
+    successor = "orch:00000000-0000-0000-0000-000000000002"
+    async with database() as session:
+        original = await release.transition(session, request("fence"), now=100)
+        await release.transition(session, request("activate", observed=plan()["after"]), now=121, configured_release=plan()["after"]["release"])
+        rollback = await release.transition(session, request("rollback", correlation=successor), now=130)
+        assert rollback["status"] == "fenced"
+        assert rollback["transition"]["owner"]["correlation"] == successor
+        assert rollback["transition"]["recovered_from_owner"] == original["transition"]["owner"]
+        with pytest.raises(HTTPException):
+            await release.transition(session, request("restore", observed=release.rollback_snapshot(request("restore").plan)), now=151)
+        expected = release.rollback_snapshot(request("restore").plan)
+        restored = await release.transition(
+            session, request("restore", correlation=successor, observed=expected), now=151, configured_release=expected["release"]
+        )
+        assert restored["status"] == "legacy"
+        assert restored["release"]["group_generation"] == 2
+
+
+@pytest.mark.parametrize("change", ["role", "mutation_role", "routes", "deployment"])
+async def test_rollback_recovery_requires_same_authority_and_verified_live_baseline(database, change):
+    async with database() as session:
+        await release.transition(session, request("fence"), now=100)
+        await release.transition(session, request("activate", observed=plan()["after"]), now=121, configured_release=plan()["after"]["release"])
+        job = {"correlation": "orch:00000000-0000-0000-0000-000000000002"}
+        row = await session.scalar(select(ToolAdapterActivation))
+        if change == "role":
+            job["role_arn"] = "arn:aws:iam::123456789012:role/different"
+        elif change == "mutation_role":
+            job["mutation_role_arn"] = "arn:aws:iam::123456789012:role/adp-other-trusted-deployment"
+        elif change == "routes":
+            row.transition = {**row.transition, "verified_routes": {}}
+        else:
+            row.transition = {**row.transition, "verified_deployment_id": "different"}
+        await session.flush()
+        with pytest.raises(HTTPException):
+            await release.transition(session, request("rollback", **job), now=130)
+
+
 @pytest.mark.parametrize("mutation", ["missing_route", "mixed_backend", "aliased_target", "stale_generation", "jira_fallback"])
 def test_invalid_plans_rejected(mutation):
     value = plan()

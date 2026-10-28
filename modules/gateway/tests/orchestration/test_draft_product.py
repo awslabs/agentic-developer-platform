@@ -201,3 +201,90 @@ async def test_gate_preview_exposes_product_blocker_without_evaluation(client, s
     assert preview["product"]["can_bind_draft"] and preview["product"]["product_id"] is None
     assert "Select a Product" in preview["problems"][0]
     assert "grants" not in preview
+
+
+async def test_teamless_product_draft_uses_current_admin_authority_without_starting(session, draft, operator, monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    await seed_product(session, org_id=reg.ORG_A, actor_id=operator.actor_id)
+    product = await session.get(Product, (reg.ORG_A, binding(draft[0]).product_id))
+    product.team_id = None
+    await session.flush()
+    authority = AsyncMock(return_value=SimpleNamespace(is_admin=True))
+    monkeypatch.setattr("src.shared.identity.product_authority.stored_product_actor", authority)
+
+    result = await revision.bind_draft_product(session, draft[0].flow_id, binding(draft[0]), operator)
+    assert not result["execution_authorized"]
+    preview = await revision.preview_product_binding(session, draft[0].flow_id, operator)
+    assert preview["ready"] and preview["can_bind_draft"]
+    authority.assert_awaited_with(session, user_id=operator.actor_id, tenant_id=reg.ORG_A)
+    assert (await reg.nodes_by_ref(session))["accept"].state == "awaiting_gate"
+
+    # Revocation takes effect on the next read; neither ownership nor an old
+    # approval/display role can keep the Product accessible.
+    authority.return_value = SimpleNamespace(is_admin=False)
+    preview = await revision.preview_product_binding(session, draft[0].flow_id, operator)
+    assert not preview["ready"] and preview["problem"] == "Product is unknown or inaccessible"
+    assert (await reg.nodes_by_ref(session))["accept"].state == "awaiting_gate"
+
+
+@pytest.mark.parametrize("case", ["unknown", "archived", "foreign_tenant", "revoked_admin", "service"])
+async def test_product_admin_exception_retains_scope_and_revocation(session, draft, operator, monkeypatch, case):
+    from dataclasses import replace
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from src.orchestration.compile import require_accessible_product
+    from src.orchestration.state import ActorKind
+
+    await seed_product(session, org_id=reg.ORG_A, actor_id=operator.actor_id)
+    product = await session.get(Product, (reg.ORG_A, binding(draft[0]).product_id))
+    product.team_id = None
+    product_id = product.id
+    if case == "unknown":
+        product_id = "unknown"
+    elif case == "archived":
+        product.archived_at = datetime.now(UTC)
+    elif case == "foreign_tenant":
+        product.tenant_id = "other-tenant"
+    await session.flush()
+    authority = AsyncMock(return_value=SimpleNamespace(is_admin=case != "revoked_admin"))
+    monkeypatch.setattr("src.shared.identity.product_authority.stored_product_actor", authority)
+    decision = replace(operator, actor_role="platform_admin", actor_kind=ActorKind.SERVICE if case == "service" else ActorKind.HUMAN)
+    with pytest.raises(revision.ProposalRejectedError, match="unknown or inaccessible"):
+        await require_accessible_product(session, product_id=product_id, decision=decision)
+    if case == "service":
+        authority.assert_not_awaited()
+
+
+async def test_product_admin_outage_does_not_become_a_permanent_access_denial(session, draft, operator, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from fastapi import HTTPException
+
+    from src.orchestration.compile import require_accessible_product
+
+    await seed_product(session, org_id=reg.ORG_A, actor_id=operator.actor_id)
+    product = await session.get(Product, (reg.ORG_A, binding(draft[0]).product_id))
+    product.team_id = None
+    await session.flush()
+    monkeypatch.setattr(
+        "src.shared.identity.product_authority.stored_product_actor",
+        AsyncMock(side_effect=HTTPException(503, "Authority unavailable")),
+    )
+    with pytest.raises(HTTPException) as error:
+        await require_accessible_product(session, product_id=product.id, decision=operator)
+    assert error.value.status_code == 503
+
+
+async def test_product_team_access_does_not_require_an_identity_provider_lookup(session, draft, operator, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from src.orchestration.compile import require_accessible_product
+
+    await seed_product(session, org_id=reg.ORG_A, actor_id=operator.actor_id)
+    authority = AsyncMock(side_effect=AssertionError("Team access must remain independent of administrator lookup"))
+    monkeypatch.setattr("src.shared.identity.product_authority.stored_product_actor", authority)
+    await require_accessible_product(session, product_id=binding(draft[0]).product_id, decision=operator)
+    authority.assert_not_awaited()

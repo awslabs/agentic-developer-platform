@@ -1,0 +1,521 @@
+{
+  "version": 2,
+  "issue": 9085,
+  "updated_at": "2026-10-28T08:19:31.159Z",
+  "node_address": "l5-finops-9079/epic-9079/w02-execution-clients/fo03-build",
+  "flow_id": "6fe99172-b081-48ce-976b-583b72bcc9e4",
+  "plan": [
+    {
+      "id": "submit-once",
+      "title": "Submit one durable inquiry and reconcile uncertain delivery",
+      "status": "blocked",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-t1",
+        "AC-01-c-wire",
+        "AC-01-t2",
+        "AC-01-t3"
+      ],
+      "completed": 4,
+      "total": 5
+    },
+    {
+      "id": "recover-safely",
+      "title": "Recover the same inquiry without another paid turn",
+      "status": "blocked",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3"
+      ],
+      "completed": 3,
+      "total": 4
+    },
+    {
+      "id": "repair-terminal",
+      "title": "Preserve answers and remote status after local termination",
+      "status": "blocked",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3"
+      ],
+      "completed": 3,
+      "total": 4
+    },
+    {
+      "id": "prove-flow",
+      "title": "Prove the scenarios across the API and worker boundary",
+      "status": "done",
+      "taskIds": [
+        "SCN-01-c-wire",
+        "SCN-01-t1",
+        "SCN-02-c-wire",
+        "SCN-02-t1",
+        "SCN-03-c-wire",
+        "SCN-03-t1"
+      ],
+      "completed": 6,
+      "total": 6
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Persist scoped run receipt and native attempt before effect",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/models/attempt.py",
+        "modules/L5-services/src/l5_services/work_store.py",
+        "modules/L5-services/src/l5_services/migrations/versions/l5_finops_inquiry_attempt.py",
+        "modules/L5-services/src/l5_services/migrations/versions/l5_finops_inquiry_retry_merge.py",
+        "modules/gateway/alembic/versions/156_l5_finops_inquiry.py"
+      ],
+      "note": "Added the missing gateway migration bridge for question_hash. Published migrations remain unchanged; existing attempts and saved hashes survive upgrade and refused rollback.",
+      "planStep": {
+        "id": "submit-once",
+        "title": "Submit one durable inquiry and reconcile uncertain delivery"
+      },
+      "commits": [
+        "1a67812"
+      ],
+      "started_at": "2026-10-28T06:07:09.313Z",
+      "finished_at": "2026-10-28T06:11:31.487Z",
+      "run_id": "orch:13700188-4173-5f4b-b230-e307fb6c5c30",
+      "attempt": 1,
+      "checkpoint_note": "Added the missing gateway migration bridge for question_hash. Published migrations remain unchanged; existing attempts and saved hashes survive upgrade and refused rollback."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run admission and worker integration tests with scoped duplicate fixture",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/finops/test_fo03.py",
+        "modules/L5-services/tests/test_execution_migrations.py",
+        "modules/gateway/tests/migrations/test_156_l5_finops_inquiry.py",
+        "modules/gateway/tests/migrations/test_143_merge_l5_conversations.py",
+        "modules/gateway/tests/migrations/test_142_l5_security_release.py",
+        "modules/gateway/tests/migrations/l5_schema.py"
+      ],
+      "note": "Reproduced the missing-column failure, then passed 11 focused and 65 compatibility migration tests. Prior unchanged admission/worker scenario evidence retained.",
+      "planStep": {
+        "id": "submit-once",
+        "title": "Submit one durable inquiry and reconcile uncertain delivery"
+      },
+      "started_at": "2026-10-28T06:11:31.487Z",
+      "finished_at": "2026-10-28T06:11:31.487Z",
+      "run_id": "orch:13700188-4173-5f4b-b230-e307fb6c5c30",
+      "attempt": 1,
+      "checkpoint_note": "Reproduced the missing-column failure, then passed 11 focused and 65 compatibility migration tests. Prior unchanged admission/worker scenario evidence retained."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Wire frozen FinOps inquiry through the existing API and worker dispatcher",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/admission.py",
+        "modules/L5-services/src/l5_services/workers/execution.py",
+        "modules/gateway/src/l5_integration.py"
+      ],
+      "note": "Runtime wiring unchanged. Prior focused integration evidence retained; both gateway Ruff commands pass on the repaired tree.",
+      "planStep": {
+        "id": "submit-once",
+        "title": "Submit one durable inquiry and reconcile uncertain delivery"
+      },
+      "commits": [
+        "f521ee0"
+      ],
+      "started_at": "2026-10-28T06:11:31.487Z",
+      "finished_at": "2026-10-28T06:19:19.469Z",
+      "run_id": "orch:13700188-4173-5f4b-b230-e307fb6c5c30",
+      "attempt": 1,
+      "checkpoint_note": "Runtime wiring unchanged. Prior focused integration evidence retained; both gateway Ruff commands pass on the repaired tree."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run lost-acknowledgment, conflict and restart integration faults",
+      "status": "done",
+      "covers": [
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/L5-services/tests/finops/test_fo03.py"
+      ],
+      "note": "Prior passing synthetic duplicate/conflict, lost-acknowledgment, and restart evidence retained; these unchanged paths were not rerun in this migration repair.",
+      "planStep": {
+        "id": "submit-once",
+        "title": "Submit one durable inquiry and reconcile uncertain delivery"
+      },
+      "started_at": "2026-10-28T06:19:19.469Z",
+      "finished_at": "2026-10-28T06:19:19.469Z",
+      "run_id": "orch:13700188-4173-5f4b-b230-e307fb6c5c30",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing synthetic duplicate/conflict, lost-acknowledgment, and restart evidence retained; these unchanged paths were not rerun in this migration repair."
+    },
+    {
+      "id": "AC-01-t3",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Verify SQL/SQS trace and independent native turn count on live fixture",
+      "status": "blocked",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Deferred acceptance remains with FO07: provider-qualified fixture, release, and independent native readback. Not attempted; not a merge-repair blocker.",
+      "planStep": {
+        "id": "submit-once",
+        "title": "Submit one durable inquiry and reconcile uncertain delivery"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Deferred acceptance remains with FO07: provider-qualified fixture, release, and independent native readback. Not attempted; not a merge-repair blocker."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Reauthorize read-only inquiry observation with persisted limits",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/admission.py",
+        "modules/L5-services/src/l5_services/api/runs.py",
+        "modules/L5-services/src/l5_services/workers/execution.py"
+      ],
+      "note": "Implementation unchanged; prior session recovery and authorization verification retained.",
+      "planStep": {
+        "id": "recover-safely",
+        "title": "Recover the same inquiry without another paid turn"
+      },
+      "commits": [
+        "a9d4e5a"
+      ],
+      "started_at": "2026-10-28T06:19:19.469Z",
+      "finished_at": "2026-10-28T06:26:45.578Z",
+      "run_id": "orch:13700188-4173-5f4b-b230-e307fb6c5c30",
+      "attempt": 1,
+      "checkpoint_note": "Implementation unchanged; prior session recovery and authorization verification retained."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run session-expiry and restart tests with qualified readback fixture",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/finops/test_fo03.py"
+      ],
+      "note": "Prior passing synthetic refreshed-session and same-turn recovery evidence retained; not rerun in this migration repair.",
+      "planStep": {
+        "id": "recover-safely",
+        "title": "Recover the same inquiry without another paid turn"
+      },
+      "started_at": "2026-10-28T06:26:45.578Z",
+      "finished_at": "2026-10-28T06:26:45.578Z",
+      "run_id": "orch:13700188-4173-5f4b-b230-e307fb6c5c30",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing synthetic refreshed-session and same-turn recovery evidence retained; not rerun in this migration repair."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run revoked-authority, ambiguous-readback and redaction tests",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/finops/test_fo03.py"
+      ],
+      "note": "Prior passing synthetic revocation, ambiguous-readback, and redaction evidence retained; not rerun in this migration repair.",
+      "planStep": {
+        "id": "recover-safely",
+        "title": "Recover the same inquiry without another paid turn"
+      },
+      "started_at": "2026-10-28T06:26:45.578Z",
+      "finished_at": "2026-10-28T06:26:45.578Z",
+      "run_id": "orch:13700188-4173-5f4b-b230-e307fb6c5c30",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing synthetic revocation, ambiguous-readback, and redaction evidence retained; not rerun in this migration repair."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Verify live session expiry and revocation against provider count",
+      "status": "blocked",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Deferred acceptance remains with FO07: controlled live access, provider readback, and redaction evidence. Not attempted; not a merge-repair blocker.",
+      "planStep": {
+        "id": "recover-safely",
+        "title": "Recover the same inquiry without another paid turn"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Deferred acceptance remains with FO07: controlled live access, provider readback, and redaction evidence. Not attempted; not a merge-repair blocker."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Keep local cancellation distinct from remote outcome and repair saved answers read-only",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/api/runs.py",
+        "modules/L5-services/src/l5_services/run_access.py",
+        "modules/L5-services/src/l5_services/work_store.py",
+        "modules/L5-services/src/l5_services/workers/execution.py"
+      ],
+      "note": "Implementation unchanged; prior cancellation, expiry, and answer-repair verification retained.",
+      "planStep": {
+        "id": "repair-terminal",
+        "title": "Preserve answers and remote status after local termination"
+      },
+      "commits": [
+        "129f066"
+      ],
+      "started_at": "2026-10-28T06:26:45.578Z",
+      "finished_at": "2026-10-28T06:35:36.661Z",
+      "run_id": "orch:13700188-4173-5f4b-b230-e307fb6c5c30",
+      "attempt": 1,
+      "checkpoint_note": "Implementation unchanged; prior cancellation, expiry, and answer-repair verification retained."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run late-answer and lost-storage-acknowledgment worker tests",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/finops/test_fo03.py"
+      ],
+      "note": "Prior passing synthetic late-answer and lost-storage-acknowledgment evidence retained; not rerun in this migration repair.",
+      "planStep": {
+        "id": "repair-terminal",
+        "title": "Preserve answers and remote status after local termination"
+      },
+      "started_at": "2026-10-28T06:35:36.661Z",
+      "finished_at": "2026-10-28T06:35:36.661Z",
+      "run_id": "orch:13700188-4173-5f4b-b230-e307fb6c5c30",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing synthetic late-answer and lost-storage-acknowledgment evidence retained; not rerun in this migration repair."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run cancellation, refusal and no-resubmit repair tests",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/finops/test_fo03.py"
+      ],
+      "note": "Prior passing synthetic refusal, cancellation, and no-resubmit evidence retained; not rerun in this migration repair.",
+      "planStep": {
+        "id": "repair-terminal",
+        "title": "Preserve answers and remote status after local termination"
+      },
+      "started_at": "2026-10-28T06:35:36.661Z",
+      "finished_at": "2026-10-28T06:35:36.661Z",
+      "run_id": "orch:13700188-4173-5f4b-b230-e307fb6c5c30",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing synthetic refusal, cancellation, and no-resubmit evidence retained; not rerun in this migration repair."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Verify live late answer and native status after local cancellation",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Deferred acceptance remains with FO07: release and independent live provider status/answer readback. Not attempted; not a merge-repair blocker.",
+      "planStep": {
+        "id": "repair-terminal",
+        "title": "Preserve answers and remote status after local termination"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Deferred acceptance remains with FO07: release and independent live provider status/answer readback. Not attempted; not a merge-repair blocker."
+    },
+    {
+      "id": "SCN-01-c-wire",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Connect submission and reconciliation through the real host and worker path",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/tests/finops/test_fo03.py"
+      ],
+      "note": "Existing host, repair-sweep, and worker integration unchanged; prior verification retained.",
+      "planStep": {
+        "id": "prove-flow",
+        "title": "Prove the scenarios across the API and worker boundary"
+      },
+      "started_at": "2026-10-28T06:35:36.661Z",
+      "finished_at": "2026-10-28T06:40:40.170Z",
+      "run_id": "orch:13700188-4173-5f4b-b230-e307fb6c5c30",
+      "attempt": 1,
+      "checkpoint_note": "Existing host, repair-sweep, and worker integration unchanged; prior verification retained."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run submit_recovery automatic integration with duplicate and queue faults",
+      "status": "done",
+      "covers": [
+        "SCN-01-c-wire"
+      ],
+      "files": [
+        "modules/L5-services/tests/finops/test_fo03.py"
+      ],
+      "note": "Prior passing synthetic submit_recovery evidence retained; not rerun in this migration repair.",
+      "planStep": {
+        "id": "prove-flow",
+        "title": "Prove the scenarios across the API and worker boundary"
+      },
+      "commits": [
+        "8cd4bb1"
+      ],
+      "started_at": "2026-10-28T06:40:40.170Z",
+      "finished_at": "2026-10-28T06:40:40.170Z",
+      "run_id": "orch:13700188-4173-5f4b-b230-e307fb6c5c30",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing synthetic submit_recovery evidence retained; not rerun in this migration repair."
+    },
+    {
+      "id": "SCN-02-c-wire",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Connect session recovery through the authorized worker readback path",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/tests/finops/test_fo03.py"
+      ],
+      "note": "Existing authorized readback integration unchanged; prior verification retained.",
+      "planStep": {
+        "id": "prove-flow",
+        "title": "Prove the scenarios across the API and worker boundary"
+      },
+      "started_at": "2026-10-28T06:40:40.170Z",
+      "finished_at": "2026-10-28T06:44:45.308Z",
+      "run_id": "orch:13700188-4173-5f4b-b230-e307fb6c5c30",
+      "attempt": 1,
+      "checkpoint_note": "Existing authorized readback integration unchanged; prior verification retained."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run session_recovery automatic integration with expiry and revocation",
+      "status": "done",
+      "covers": [
+        "SCN-02-c-wire"
+      ],
+      "files": [
+        "modules/L5-services/tests/finops/test_fo03.py"
+      ],
+      "note": "Prior passing synthetic session_recovery evidence retained; not rerun in this migration repair.",
+      "planStep": {
+        "id": "prove-flow",
+        "title": "Prove the scenarios across the API and worker boundary"
+      },
+      "commits": [
+        "9ab0b70"
+      ],
+      "started_at": "2026-10-28T06:44:45.308Z",
+      "finished_at": "2026-10-28T06:44:45.308Z",
+      "run_id": "orch:13700188-4173-5f4b-b230-e307fb6c5c30",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing synthetic session_recovery evidence retained; not rerun in this migration repair."
+    },
+    {
+      "id": "SCN-03-c-wire",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Connect terminal recovery to answer collection without submit",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/tests/finops/test_fo03.py"
+      ],
+      "note": "Existing terminal recovery and collection integration unchanged; prior verification retained.",
+      "planStep": {
+        "id": "prove-flow",
+        "title": "Prove the scenarios across the API and worker boundary"
+      },
+      "started_at": "2026-10-28T06:44:45.308Z",
+      "finished_at": "2026-10-28T06:49:44.963Z",
+      "run_id": "orch:13700188-4173-5f4b-b230-e307fb6c5c30",
+      "attempt": 1,
+      "checkpoint_note": "Existing terminal recovery and collection integration unchanged; prior verification retained."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run terminal_recovery automatic integration with late answer fault",
+      "status": "done",
+      "covers": [
+        "SCN-03-c-wire"
+      ],
+      "files": [
+        "modules/L5-services/tests/finops/test_fo03.py"
+      ],
+      "note": "Prior passing evidence for all four synthetic terminal-recovery cases retained; not rerun in this migration repair.",
+      "planStep": {
+        "id": "prove-flow",
+        "title": "Prove the scenarios across the API and worker boundary"
+      },
+      "commits": [
+        "d5e5db0"
+      ],
+      "started_at": "2026-10-28T06:49:44.963Z",
+      "finished_at": "2026-10-28T06:49:44.963Z",
+      "run_id": "orch:13700188-4173-5f4b-b230-e307fb6c5c30",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing evidence for all four synthetic terminal-recovery cases retained; not rerun in this migration repair."
+    }
+  ]
+}

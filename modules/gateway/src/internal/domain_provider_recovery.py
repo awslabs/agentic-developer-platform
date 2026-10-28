@@ -168,6 +168,7 @@ async def recover(binding, body, store, db, *, authorize_producer, unstarted=Fal
         else "uncredentialed-planning"
     )
     principal = harness("identity").ResolvedPrincipal(body.org_id, body.workspace_id, body.requester, frozenset({"workspace:provision"}))
+    runtime_review = []
 
     async def authorize(operation, paid):
         authorize_producer()
@@ -179,8 +180,14 @@ async def recover(binding, body, store, db, *, authorize_producer, unstarted=Fal
             recovery_scope=scope,
         )
         async with domain_connect(binding) as domain:
-            deadline = await current_approval(domain, current, harness("identity").decode_payload(operation["request_payload"]))
+            deadline = await current_approval(
+                domain, current, harness("identity").decode_payload(operation["request_payload"]), pending_recovery=True
+            )
         await revalidate_original_humans(current, adp_org_id=binding.adp_org_id)
+        if bootstrap:
+            reviewed = (current.get("bootstrap_runtime_amendment"), deadline)
+            require(not runtime_review or runtime_review[0] == reviewed)
+            runtime_review[:] = [reviewed]
         return deadline
 
     async def prove(operation, lease, call):
@@ -188,7 +195,12 @@ async def recover(binding, body, store, db, *, authorize_producer, unstarted=Fal
         if bootstrap:
             from src.internal.domain_bootstrap_recovery import prove as prove_bootstrap
 
-            return await prove_bootstrap(db, store, binding, current, lease, call)
+            proof = await prove_bootstrap(db, store, binding, current, lease, call)
+            require(bool(runtime_review))
+            terms, deadline = runtime_review[0]
+            if terms is not None:
+                proof.update(runtime_amendment=terms, runtime_authority_expires_at=deadline.isoformat())
+            return proof
         return await prove_no_credentials(db, store, binding, current, lease, call, unstarted=unstarted, completion=completion)
 
     async with operation_connect(binding) as connection:

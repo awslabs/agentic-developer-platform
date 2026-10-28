@@ -1,0 +1,207 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import SecurityResults from '@/pages/products/services/SecurityResults';
+import { compareSecurityResults, getSecurityPublication, getSecurityResult, listSecurityFindings, listSecurityResults, listSecurityTriage, retrySecurityPublication, setSecurityTriage, type SecurityResult } from '@/services/l5Services';
+
+vi.mock('@/services/l5Services', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/services/l5Services')>(), compareSecurityResults: vi.fn(), getSecurityPublication: vi.fn(), getSecurityResult: vi.fn(), listSecurityFindings: vi.fn(), listSecurityResults: vi.fn(), listSecurityTriage: vi.fn(), retrySecurityPublication: vi.fn(), setSecurityTriage: vi.fn() }));
+const source = { tenant_id: 'tenant-one', project_id: 'project-one', source_connection_id: 'connection-one', record_type: 'document', record_id: 'strategy', record_revision: '17' };
+const partial: SecurityResult = { scope: { tenant_id: 'tenant-one', product_id: 'product-one', project_id: 'project-one', relationship_revision: '5' }, result_id: 'result-one', run_id: 'run-one', revision: 2, native_job_ref: source, observed_at: '2026-10-27T12:00:00Z', coverage: 'partial', coverage_mode: 'documents', finding_count: 1, provider_outcome: 'failed', publication_id: 'publication-one', admission: { adapter_revision: 'v1', binding_generation: 2, source_snapshots: [{ source_ref: source, snapshot_id: 'snapshot-one' }] } };
+const finding = { finding_id: 'finding-one', native_id: 'native-one', kind: 'candidate_threat' as const, claim: 'Review access to source', provider_severity: 'high', validation: 'candidate' as const,
+  source_refs: [source], evidence: [{ artifact_id: 'evidence-one', version: '3' }], locations: ['architecture'], assumptions: ['The source is current'], mitigations: ['Review access'] };
+const configuration = { value: { scope: { tenant_id: 'tenant-one', product_id: 'product-one', project_id: 'project-one', relationship_revision: '5' }, configuration_id: 'config-one' }, etag: '"config-one"' } as never;
+const publication = { publication_id: 'publication-one', result_id: 'result-one', state: 'retry_wait' as const, contribution_hash: 'hash-one', invalidation_watermark: 0 };
+const mount = (onAccessDenied?: () => void) => render(<SecurityResults productId="product-one" projectId="project-one" configuration={configuration} onAccessDenied={onAccessDenied} />);
+const selectResult = async () => userEvent.selectOptions(await screen.findByLabelText('Visible results'), 'result-one');
+
+describe('Security results', () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    vi.mocked(listSecurityResults).mockResolvedValue({ items: [partial, { ...partial, result_id: 'baseline-one', coverage: 'complete' }] });
+    vi.mocked(getSecurityResult).mockResolvedValue(partial);
+    vi.mocked(listSecurityFindings).mockResolvedValue({ items: [finding] });
+    vi.mocked(getSecurityPublication).mockResolvedValue(publication);
+    vi.mocked(listSecurityTriage).mockResolvedValue({ value: { items: [] }, etag: '"empty-triage-head"' });
+    vi.mocked(setSecurityTriage).mockResolvedValue({ value: { finding_id: 'finding-one', revision: 1, actor_id: 'actor-one', observed_at: '2026-10-27T12:01:00Z', decision: { decision: 'open', reason: 'Needs evidence' } }, etag: '"triage-one"' });
+  });
+
+  it('keeps incomplete coverage, candidate evidence and publication failure separate from triage', async () => {
+    vi.mocked(compareSecurityResults).mockResolvedValue({ comparability: 'partial', reasons: ['Unscanned sources'], baseline_revision: 1, candidate_revision: 2, resolved_findings: ['finding-two'] });
+    mount(); await selectResult();
+    const detail = await screen.findByLabelText('Security result detail');
+    expect(within(detail).getByText(/coverage partial \(documents\); provider outcome failed/)).toBeInTheDocument();
+    expect(within(detail).getByText(/Reported finding count: 1.*Coverage is incomplete/)).toBeInTheDocument();
+    expect(within(detail).getByText(/Source snapshots: document strategy \(revision 17\)/)).toBeInTheDocument();
+    expect(within(detail).getByText(/Publication state: retry_wait.*not confirmed/)).toBeInTheDocument();
+    await userEvent.selectOptions(screen.getByLabelText('Baseline result'), 'baseline-one');
+    await userEvent.click(screen.getByRole('button', { name: 'Compare results' }));
+    expect(await screen.findByText(/Resolved findings cannot be inferred/)).toBeInTheDocument();
+    expect(screen.queryByText(/Reported resolved finding IDs: finding-two/)).not.toBeInTheDocument();
+    await userEvent.selectOptions(screen.getByLabelText('Visible findings'), 'finding-one');
+    expect(await screen.findByText(/Candidate threat finding-one/)).toBeInTheDocument();
+    expect(screen.getByText(/validation: candidate; human triage: not recorded/)).toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText('Triage reason'), 'Needs evidence');
+    await userEvent.click(screen.getByRole('button', { name: 'Save triage decision' }));
+    await waitFor(() => expect(setSecurityTriage).toHaveBeenCalledWith('product-one', 'project-one', 'result-one', 'finding-one', { decision: 'open', reason: 'Needs evidence' }, '"empty-triage-head"'));
+    expect(screen.getByText(/human triage: open/)).toBeInTheDocument();
+  });
+
+  it('does not call zero findings a passing scan even with completed coverage', async () => {
+    vi.mocked(getSecurityResult).mockResolvedValue({ ...partial, finding_count: 0, coverage: 'complete', provider_outcome: 'completed' });
+    vi.mocked(listSecurityFindings).mockResolvedValue({ items: [] });
+    mount(); await selectResult();
+    expect(await screen.findByText(/Reported finding count: 0.*not proof that all threats were found/)).toBeInTheDocument();
+    expect(screen.getByText(/Zero findings does not prove a passed scan/)).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: /finding-one/ })).not.toBeInTheDocument();
+  });
+
+  it('shows a truthful empty state and clears counts when source access is denied', async () => {
+    vi.mocked(listSecurityResults).mockResolvedValueOnce({ items: [] }).mockResolvedValueOnce({ items: [partial] });
+    mount();
+    expect(await screen.findByText(/No Security results are visible.*does not establish a completed/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Refresh Security results' }));
+    vi.mocked(listSecurityFindings).mockRejectedValueOnce({ status: 403 });
+    await selectResult();
+    expect(await screen.findByRole('alert')).toHaveTextContent('Result, findings or publication are unavailable');
+    expect(screen.queryByText(/Reported finding count: 1/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: 'result-one' })).not.toBeInTheDocument();
+    expect(setSecurityTriage).not.toHaveBeenCalled();
+  });
+
+  it('reuses the original publication receipt after an uncertain retry without starting another assessment', async () => {
+    vi.mocked(retrySecurityPublication).mockRejectedValueOnce(new Error('response lost')).mockResolvedValueOnce({ ...publication, state: 'published', receipt_id: 'receipt-one', consumer_revision: '9' });
+    mount(); await selectResult();
+    await screen.findByText(/Publication state: retry_wait/);
+    await userEvent.type(screen.getByLabelText('Publication retry reason'), 'Recover delivery');
+    await userEvent.click(screen.getByRole('button', { name: 'Retry publication only' }));
+    const first = vi.mocked(retrySecurityPublication).mock.calls[0];
+    await userEvent.click(await screen.findByRole('button', { name: 'Retry original publication receipt' }));
+    await waitFor(() => expect(retrySecurityPublication).toHaveBeenCalledTimes(2));
+    expect(vi.mocked(retrySecurityPublication).mock.calls[1]).toEqual(first);
+    expect(await screen.findByText(/Publication state: published.*Receipt receipt-one; consumer revision 9/)).toBeInTheDocument();
+  });
+
+  it('requires a fresh triage head after a 412 rather than silently overwriting the decision', async () => {
+    vi.mocked(setSecurityTriage).mockRejectedValueOnce({ status: 412 });
+    mount(); await selectResult();
+    await userEvent.selectOptions(await screen.findByLabelText('Visible findings'), 'finding-one');
+    await userEvent.type(await screen.findByLabelText('Triage reason'), 'Needs evidence');
+    await userEvent.click(screen.getByRole('button', { name: 'Save triage decision' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Refresh its revision');
+    expect(screen.queryByRole('button', { name: 'Save triage decision' })).not.toBeInTheDocument();
+    expect(setSecurityTriage).toHaveBeenCalledTimes(1);
+    vi.mocked(listSecurityTriage).mockResolvedValueOnce({ value: { items: [{ finding_id: 'finding-one', revision: 2, actor_id: 'cli-actor',
+      observed_at: '2026-10-27T12:02:00Z', decision: { decision: 'false_positive', reason: 'Checked from CLI' } }] }, etag: '"triage-two"' });
+    await userEvent.click(screen.getByRole('button', { name: 'Refresh finding triage' }));
+    expect(await screen.findByText(/human triage: false_positive/)).toBeInTheDocument();
+    expect(screen.getByLabelText('Triage decision')).toHaveValue('false_positive');
+    expect(screen.getByRole('button', { name: 'Save triage decision' })).toBeDisabled();
+    await userEvent.selectOptions(screen.getByLabelText('Triage decision'), 'accepted_risk');
+    await userEvent.type(screen.getByLabelText('Triage reason'), 'Re-evaluated after CLI update');
+    await userEvent.click(screen.getByRole('button', { name: 'Save triage decision' }));
+    await waitFor(() => expect(setSecurityTriage).toHaveBeenCalledTimes(2));
+    expect(vi.mocked(setSecurityTriage).mock.calls[1]).toEqual(['product-one', 'project-one', 'result-one', 'finding-one',
+      { decision: 'accepted_risk', reason: 'Re-evaluated after CLI update' }, '"triage-two"']);
+  });
+
+  it.each(['finding', 'result'])('discards triage from the previous %s even with equal ETags', async (selectionKind) => {
+    const secondFindingId = selectionKind === 'finding' ? 'finding-two' : 'finding-one';
+    const secondResultId = selectionKind === 'result' ? 'baseline-one' : 'result-one';
+    const oldDecision = { finding_id: 'finding-one', revision: 1, actor_id: 'actor-one', observed_at: '2026-10-27T12:01:00Z',
+      decision: { decision: 'accepted_risk' as const, reason: 'Old finding decision' } };
+    const newDecision = { ...oldDecision, finding_id: secondFindingId, decision: { decision: 'open' as const, reason: 'Current decision' } };
+    let finishPrevious!: (value: Awaited<ReturnType<typeof listSecurityTriage>>) => void;
+    const previous = new Promise<Awaited<ReturnType<typeof listSecurityTriage>>>(resolve => { finishPrevious = resolve; });
+    vi.mocked(listSecurityFindings).mockResolvedValue({ items: [finding, { ...finding, finding_id: 'finding-two' }] });
+    vi.mocked(getSecurityResult).mockImplementation(async (_product, _project, resultId) => ({ ...partial, result_id: resultId, publication_id: undefined }));
+    vi.mocked(listSecurityTriage).mockResolvedValue({ value: { items: [newDecision] }, etag: '"1"' }).mockReturnValueOnce(previous);
+    vi.mocked(setSecurityTriage).mockResolvedValue({ value: { ...newDecision, revision: 2 }, etag: '"2"' });
+    mount(); await selectResult();
+    await userEvent.selectOptions(await screen.findByLabelText('Visible findings'), 'finding-one');
+    expect(screen.queryByRole('button', { name: 'Save triage decision' })).not.toBeInTheDocument();
+    if (selectionKind === 'result') await userEvent.selectOptions(screen.getByLabelText('Visible results'), secondResultId);
+    await userEvent.selectOptions(await screen.findByLabelText('Visible findings'), secondFindingId);
+    expect(await screen.findByLabelText('Triage decision')).toHaveValue('open');
+    await act(async () => { finishPrevious({ value: { items: [oldDecision] }, etag: '"1"' }); });
+    expect(screen.getByLabelText('Visible results')).toHaveValue(secondResultId);
+    expect(screen.getByLabelText('Visible findings')).toHaveValue(secondFindingId);
+    expect(screen.getByLabelText('Triage decision')).toHaveValue('open');
+    await userEvent.type(screen.getByLabelText('Triage reason'), 'Review current finding');
+    await userEvent.click(screen.getByRole('button', { name: 'Save triage decision' }));
+    expect(setSecurityTriage).toHaveBeenCalledExactlyOnceWith('product-one', 'project-one', secondResultId, secondFindingId,
+      { decision: 'open', reason: 'Review current finding' }, '"1"');
+  });
+
+  it('ignores late result detail before loading triage for the current result', async () => {
+    let finishPrevious!: (value: SecurityResult) => void;
+    const previous = new Promise<SecurityResult>(resolve => { finishPrevious = resolve; });
+    vi.mocked(getSecurityResult).mockResolvedValue({ ...partial, result_id: 'baseline-one', publication_id: undefined }).mockReturnValueOnce(previous);
+    mount(); await selectResult();
+    await userEvent.selectOptions(screen.getByLabelText('Visible results'), 'baseline-one');
+    await screen.findByLabelText('Visible findings');
+    await act(async () => { finishPrevious(partial); });
+    expect(listSecurityFindings).toHaveBeenCalledExactlyOnceWith('product-one', 'project-one', 'baseline-one');
+    await userEvent.selectOptions(screen.getByLabelText('Visible findings'), 'finding-one');
+    await screen.findByLabelText('Triage decision');
+    expect(listSecurityTriage).toHaveBeenCalledExactlyOnceWith('product-one', 'project-one', 'baseline-one', 'finding-one');
+  });
+
+  it.each(['success', 'conflict'])('ignores a previous finding write %s after selection changes', async (outcome) => {
+    let finishPrevious!: (value: Awaited<ReturnType<typeof setSecurityTriage>>) => void;
+    let failPrevious!: (reason: unknown) => void;
+    const previous = new Promise<Awaited<ReturnType<typeof setSecurityTriage>>>((resolve, reject) => { finishPrevious = resolve; failPrevious = reject; });
+    vi.mocked(listSecurityFindings).mockResolvedValue({ items: [finding, { ...finding, finding_id: 'finding-two' }] });
+    vi.mocked(listSecurityTriage).mockResolvedValue({ value: { items: [] }, etag: '"1"' });
+    vi.mocked(setSecurityTriage).mockResolvedValue({ value: { finding_id: 'finding-two', revision: 1, actor_id: 'actor-one', observed_at: '2026-10-27T12:01:00Z',
+      decision: { decision: 'open', reason: 'Current finding reason' } }, etag: '"2"' }).mockReturnValueOnce(previous);
+    mount(); await selectResult();
+    await userEvent.selectOptions(await screen.findByLabelText('Visible findings'), 'finding-one');
+    await userEvent.selectOptions(await screen.findByLabelText('Triage decision'), 'accepted_risk');
+    await userEvent.type(screen.getByLabelText('Triage reason'), 'Decision for previous finding');
+    await userEvent.click(screen.getByRole('button', { name: 'Save triage decision' }));
+    await userEvent.selectOptions(screen.getByLabelText('Visible findings'), 'finding-two');
+    await userEvent.type(await screen.findByLabelText('Triage reason'), 'Current finding reason');
+    await act(async () => {
+      if (outcome === 'conflict') failPrevious({ status: 412 });
+      else finishPrevious({ value: { finding_id: 'finding-one', revision: 2, actor_id: 'actor-one', observed_at: '2026-10-27T12:01:00Z',
+        decision: { decision: 'accepted_risk', reason: 'Decision for previous finding' } }, etag: '"2"' });
+    });
+    expect(screen.getByLabelText('Triage reason')).toHaveValue('Current finding reason');
+    expect(screen.getByLabelText('Triage decision')).toHaveValue('open');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Save triage decision' }));
+    expect(vi.mocked(setSecurityTriage).mock.calls[1]).toEqual(['product-one', 'project-one', 'result-one', 'finding-two',
+      { decision: 'open', reason: 'Current finding reason' }, '"1"']);
+  });
+  it('hides all result choices when a list includes a foreign Product or lacks a scope', async () => {
+    const onAccessDenied = vi.fn();
+    vi.mocked(listSecurityResults).mockResolvedValue({ items: [partial, { ...partial, result_id: 'foreign-result', scope: { ...partial.scope, product_id: 'product-other' }, finding_count: 93 }] });
+    mount(onAccessDenied);
+    await waitFor(() => expect(onAccessDenied).toHaveBeenCalled());
+    expect(screen.queryByRole('option', { name: /result-one|foreign-result/ })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Reported finding count:/)).not.toBeInTheDocument();
+    expect(getSecurityResult).not.toHaveBeenCalled();
+  });
+
+  it('erases visible results when access is revoked on refresh', async () => {
+    const onAccessDenied = vi.fn();
+    mount(onAccessDenied); await selectResult();
+    expect(await screen.findByText(/Reported finding count: 1/)).toBeInTheDocument();
+    vi.mocked(listSecurityResults).mockRejectedValueOnce({ status: 403 });
+    await userEvent.click(screen.getByRole('button', { name: 'Refresh Security results' }));
+    await waitFor(() => expect(onAccessDenied).toHaveBeenCalled());
+    expect(screen.queryByText(/Reported finding count:/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: /result-one/ })).not.toBeInTheDocument();
+  });
+
+  it('rejects findings whose source belongs to another tenant before rendering counts', async () => {
+    const onAccessDenied = vi.fn();
+    vi.mocked(listSecurityFindings).mockResolvedValue({ items: [{ ...finding, source_refs: [{ ...source, tenant_id: 'tenant-other' }] }] });
+    mount(onAccessDenied); await selectResult();
+    await waitFor(() => expect(onAccessDenied).toHaveBeenCalled());
+    expect(screen.queryByText(/Reported finding count:/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Review access to source/)).not.toBeInTheDocument();
+  });
+
+});

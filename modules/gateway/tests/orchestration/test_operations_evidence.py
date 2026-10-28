@@ -542,7 +542,8 @@ def test_operational_expectations_change_preview_only_when_accepted(monkeypatch)
     assert derive_nodes(proposal)[story.address].concluded_by is ConclusionAuthority.MERGED_PULL_REQUEST
 
 
-async def test_three_repair_merges_advance_pins_durably_without_changing_accepted_plan(session, monkeypatch):  # noqa: F811
+@pytest.mark.parametrize("repository_scope", [False, True])
+async def test_three_repair_merges_advance_pins_durably_without_changing_accepted_plan(session, monkeypatch, repository_scope):  # noqa: F811
     from src.orchestration.operations_repair import record_repair_merge, repair_revisions
 
     node = await prepare(session)
@@ -571,7 +572,12 @@ async def test_three_repair_merges_advance_pins_durably_without_changing_accepte
         default_branch="main",
     )
     original = {"source_revision": "a" * 40, "definition_revision": "b" * 40, "default_branch": "main"}
-    policy = SimpleNamespace(policy_hash="accepted-policy", repair_paths=["src/service.py"], repository_ids=["example/service"])
+    policy = SimpleNamespace(
+        policy_hash="accepted-policy",
+        repair_paths=[] if repository_scope else ["src/service.py"],
+        repair_scope="repository" if repository_scope else None,
+        repository_ids=["example/service"],
+    )
     authorized = SimpleNamespace(policy=policy, workflow_allowlist={"deploy.yml"})
     accepted = SimpleNamespace(
         plan_version=1,
@@ -605,6 +611,7 @@ async def test_three_repair_merges_advance_pins_durably_without_changing_accepte
         assert pins == {**original, "source_revision": letter * 40, "definition_revision": letter * 40}
     rows = (await session.scalars(select(OrchestrationAction).where(OrchestrationAction.execution_id == row.id))).all()
     assert len(rows) == 3
+    assert all(row.detail.get("repair_scope") == policy.repair_scope for row in rows)
     assert rows[0].detail["before_source_revision"] == original["source_revision"]
     assert rows[1].detail["before_source_revision"] == "c" * 40
     for field, changed in (
@@ -612,6 +619,7 @@ async def test_three_repair_merges_advance_pins_durably_without_changing_accepte
         ("default_branch", "release"),
         ("workflows", ["other.yml"]),
         ("repair_paths", ["src/credentials.py"]),
+        ("repair_scope", None if repository_scope else "repository"),
         ("policy_hash", "expanded-credentials-or-target"),
         ("before_source_revision", "f" * 40),
         ("claim_generation", 2),
@@ -632,7 +640,7 @@ async def test_three_repair_merges_advance_pins_durably_without_changing_accepte
     policy.repository_ids = ["example/service"]
     policy.repair_paths = ["src/service.py", "src/secrets.py"]
     assert await repair_revisions(session, node_id=node.id, org_id=ORG, plan_version=1, cycle=1, pins=original) is None
-    policy.repair_paths = ["src/service.py"]
+    policy.repair_paths = [] if repository_scope else ["src/service.py"]
     execution_before = row.claim_generation
     row.claim_generation += 1
     assert (await repair_revisions(session, node_id=node.id, org_id=ORG, plan_version=1, cycle=1, pins=original))["source_revision"] == "e" * 40

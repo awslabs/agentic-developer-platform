@@ -235,6 +235,12 @@ Errors return `isError=true` with the same JSON text/structured content of
 SA14 preserves this envelope through shared MCP/CLI transports; SA12/SA13 use the
 same HTTP tokens. A stale edit returns 412 and requires a fresh read and explicit
 new edit/key; the client must not silently overwrite after conflict.
+The installed MCP client saves each run submission and its verified transport binding
+before dispatch. If its response is lost, `adp___operation_status` reads a known
+`assessment_ref` without resubmitting; `adp___operation_retry` replays the
+original submission and idempotency key only after an explicit request and
+current authority check. An unknown run ID is not evidence of failure or
+permission to invent a new key.
 
 UI mounts a Services area in the existing Product workspace, with Security as the
 only available tab. It exposes every matrix operation, including recovery,

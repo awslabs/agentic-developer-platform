@@ -50,6 +50,18 @@ run "preparation_requires_exact_network_and_gateway_boundaries" {
   }
   assert {
     condition = (
+      contains(local.tools_handoff_actions, "apigateway:UpdateRestApiPolicy") &&
+      length([for statement in jsondecode(aws_iam_role_policy.tools_handoff_preparation[0].policy).Statement : statement
+        if statement.Effect == "Allow" && try(statement.Action == "apigateway:UpdateRestApiPolicy" && statement.Resource == "arn:aws:apigateway:us-east-1::/restapis/api123", false)
+      ]) == 1 &&
+      anytrue([for statement in jsondecode(aws_iam_role_policy.tools_handoff_preparation[0].policy).Statement :
+        statement.Effect == "Deny" && try(statement.Action == "apigateway:UpdateRestApiPolicy" && statement.NotResource == "arn:aws:apigateway:us-east-1::/restapis/api123", false)
+      ])
+    )
+    error_message = "Preparing the API policy requires UpdateRestApiPolicy within the action ceiling and only on the selected API."
+  }
+  assert {
+    condition = (
       length(aws_iam_role_policy.tools_handoff_preparation) == 1 &&
       alltrue([for statement in jsondecode(aws_iam_role_policy.tools_handoff_preparation[0].policy).Statement :
         statement.Effect != "Allow" || !contains(try(tolist(statement.Action), [statement.Action]), "iam:PutRolePolicy") ||
@@ -67,12 +79,22 @@ run "preparation_requires_exact_network_and_gateway_boundaries" {
   }
   assert {
     condition = (
-      toset(local.tools_handoff_targets) == toset(["arn:aws:bedrock-agentcore:us-east-1:123456789012:gateway/example/target/*"]) &&
       toset(local.tools_handoff_groups) == toset(["arn:aws:ec2:us-east-1:123456789012:security-group/sg-00000000000000001", "arn:aws:ec2:us-east-1:123456789012:security-group/sg-00000000000000002"]) &&
       !contains(local.tools_handoff_actions, "bedrock-agentcore:DeleteGatewayTarget") &&
       !contains(local.tools_handoff_actions, "iam:PassRole")
     )
     error_message = "Preparation may create targets only in the selected gateway, never delete targets, pass roles or open unrelated network groups."
+  }
+  assert {
+    condition = (
+      anytrue([for statement in jsondecode(aws_iam_role_policy.tools_handoff[0].policy).Statement :
+        statement.Effect == "Allow" && try(statement.Action == "bedrock-agentcore:GetGatewayTarget" && statement.Resource == var.tools_gateway_arn, false)
+      ]) &&
+      anytrue([for statement in jsondecode(aws_iam_role_policy.tools_handoff[0].policy).Statement :
+        statement.Effect == "Deny" && try(statement.Action == "bedrock-agentcore:GetGatewayTarget" && statement.NotResource == var.tools_gateway_arn, false)
+      ])
+    )
+    error_message = "Preparation must read targets through AWS's parent-gateway resource and deny target reads in other gateways."
   }
 }
 
@@ -101,6 +123,13 @@ run "dedicated_environment_and_exact_resources" {
   }
   assert {
     condition = (
+      !contains(local.tools_handoff_actions, "apigateway:UpdateRestApiPolicy") &&
+      length(aws_iam_role_policy.tools_handoff_preparation) == 0
+    )
+    error_message = "Switching already prepared routes must not grant API resource-policy editing authority."
+  }
+  assert {
+    condition = (
       jsondecode(aws_iam_role.tools_handoff[0].assume_role_policy).Statement[0].Condition.StringEquals["token.actions.githubusercontent.com:sub"] == "repo:example/repo:environment:adp-tools-handoff-test" &&
       aws_eks_access_entry.tools_handoff[0].kubernetes_groups == toset(["adp:tools-handoff-test"])
     )
@@ -111,5 +140,16 @@ run "dedicated_environment_and_exact_resources" {
       statement.Effect != "Allow" || statement.Action != "apigateway:PATCH" || statement.Resource == ["arn:aws:apigateway:us-east-1::/restapis/api123/stages/test"]
     ])
     error_message = "Only the exact release stage may be switched."
+  }
+  assert {
+    condition = (
+      anytrue([for statement in jsondecode(aws_iam_role_policy.tools_handoff[0].policy).Statement :
+        statement.Effect == "Allow" && try(statement.Action == "bedrock-agentcore:GetGatewayTarget" && statement.Resource == var.tools_gateway_arn, false)
+      ]) &&
+      anytrue([for statement in jsondecode(aws_iam_role_policy.tools_handoff[0].policy).Statement :
+        statement.Effect == "Deny" && try(statement.Action == "bedrock-agentcore:GetGatewayTarget" && statement.NotResource == var.tools_gateway_arn, false)
+      ])
+    )
+    error_message = "Prepared-target handoff must use the same exact parent-gateway read boundary as preparation."
   }
 }

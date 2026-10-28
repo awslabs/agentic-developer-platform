@@ -194,15 +194,13 @@ describe('journey model — Issue #5080', () => {
       expect(entry).toBeUndefined();
     });
 
-    it('marks the server-owned GitLab path as external, and nothing else', () => {
-      // #5123: /gitlab/ is served by the backend and has no react-router route, so
-      // it must be flagged for the renderers to emit a real anchor. Asserting the
-      // negative too, so a future entry cannot be flagged external by accident and
-      // start hard-reloading the SPA.
+    it('uses browser handoff navigation only for GitLab', () => {
+      // GitLab uses an authenticated browser handoff, with the ADP launch page
+      // as its fallback. Ordinary entries retain client-side navigation.
       const journeys = buildJourneys(allFeaturesOn(), PLATFORM_ADMIN);
       const all = [...journeyEntries(journeys.use), ...journeyEntries(journeys.admin)];
       const external = all.filter((e) => e.external).map((e) => e.to);
-      expect(external).toEqual(['/gitlab/']);
+      expect(external).toEqual(['/gitlab-launch']);
     });
 
     it('never marks a Use ADP entry as platform-scoped', () => {

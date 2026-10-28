@@ -8,9 +8,9 @@ import psycopg2
 import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, select, text, update
 from sqlalchemy.exc import DBAPIError
-from sqlalchemy.ext.asyncio import async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.auth import vault_routes
 from src.auth.cognito_jwt import CognitoTokenClaims
@@ -66,15 +66,19 @@ async def test_membership_writer_waits_for_admission_without_changing_historical
         db.add(TenantMembership(user_id="admin-b", tenant_id="tenant-2", role="org_admin", is_active=True))
         await db.commit()
     entered, release = asyncio.Event(), asyncio.Event()
-    original_check = admission._check_scope
+    admission_pid = None
 
-    async def paused_check(*args, **kwargs):
-        if not entered.is_set():
-            entered.set()
-            await asyncio.wait_for(release.wait(), 3)
-        return await original_check(*args, **kwargs)
+    class PausedAdmissionSession(AsyncSession):
+        async def commit(self):
+            nonlocal admission_pid
+            await self.flush()
+            if not entered.is_set():
+                admission_pid = await self.scalar(text("SELECT pg_backend_pid()"))
+                entered.set()
+                await asyncio.wait_for(release.wait(), 3)
+            await super().commit()
 
-    monkeypatch.setattr(admission, "_check_scope", paused_check)
+    monkeypatch.setattr(admission, "_session_factory", async_sessionmaker(engine, class_=PausedAdmissionSession, expire_on_commit=False))
 
     client = client_for(engine, make_context("admin-sub", "tenant-2", is_admin=True))
     client._transport.app.dependency_overrides.pop(get_current_user)
@@ -108,6 +112,7 @@ async def test_membership_writer_waits_for_admission_without_changing_historical
             headers={"Authorization": "Bearer admin-fixture"},
         )
 
+    admission_task = mutation_task = None
     try:
         async with client:
             for headers in ({}, {"Authorization": "Bearer invalid-fixture"}, {"Authorization": "Bearer unprivileged-fixture"}):
@@ -117,9 +122,26 @@ async def test_membership_writer_waits_for_admission_without_changing_historical
         client._transport.app.dependency_overrides.pop(get_current_user)
         admission_task = asyncio.create_task(prepare(admission, rooted_context("tenant-1", "owner-1", "root-a"), "before-membership"))
         await asyncio.wait_for(entered.wait(), 3)
-        async with client:
+        async with client, engine.connect() as observer:
+            await observer.execution_options(isolation_level="AUTOCOMMIT")
             mutation_task = asyncio.create_task(change_membership())
-            await asyncio.sleep(0.05)
+
+            async def wait_for_membership_lock():
+                while not await observer.scalar(
+                    text(
+                        "SELECT EXISTS (SELECT 1 FROM pg_stat_activity "
+                        "WHERE datname = current_database() AND wait_event_type = 'Lock' "
+                        "AND query LIKE 'INSERT INTO tenant_memberships%' "
+                        "AND :admission_pid = ANY(pg_blocking_pids(pid)))"
+                    ),
+                    {"admission_pid": admission_pid},
+                ):
+                    if mutation_task.done():
+                        response = await mutation_task
+                        pytest.fail(f"membership write completed without waiting: {response.status_code}")
+                    await asyncio.sleep(0.01)
+
+            await asyncio.wait_for(wait_for_membership_lock(), 3)
             assert not mutation_task.done()
             release.set()
             await asyncio.wait_for(admission_task, 3)
@@ -135,6 +157,11 @@ async def test_membership_writer_waits_for_admission_without_changing_historical
             assert cursor.fetchall() == [("dept_admin",)]
     finally:
         release.set()
+        tasks = [task for task in (admission_task, mutation_task) if task is not None]
+        for task in tasks:
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
         await engine.dispose()
 
 

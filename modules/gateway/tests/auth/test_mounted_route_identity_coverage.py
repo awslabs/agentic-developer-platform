@@ -80,6 +80,14 @@ REVIEWED_EXCEPTIONS: frozenset[tuple[frozenset[str], str]] = frozenset(
         # knowledge_assets_internal.py: signed asset/tenant/attempt grant,
         # verified against the stored grant digest and current attempt before writes.
         (frozenset({"POST"}), "/internal/v1/knowledge-assets/status-callback"),
+        # #4720: control verifies the signed asset/tenant/attempt grant against
+        # persisted lifecycle, attempt and digest before backend access. Refresh
+        # verifies RS256 Kubernetes JWT issuer, audience, expiry and exact SA sub.
+        # Adversarial checks live in tests/internal/test_ingestion_capabilities.py
+        # and test_ingestion_control_postgres.py; the named-verifier guard also
+        # checks that the mounted routes retain these verifiers.
+        (frozenset({"POST"}), "/internal/v1/knowledge-assets/ingestion-control"),
+        (frozenset({"POST"}), "/internal/v1/knowledge-assets/refresh"),
         # --- Agent routes: STS GetCallerIdentity SigV4 proof (/agent/ subrouter) ---
         # work_routes.py: STS SigV4 proof + signed invocation header + role allowlist
         (frozenset({"POST"}), "/internal/v1/agent/work/admit"),
@@ -282,7 +290,7 @@ class TestReviewedExceptionsAreStable:
         Mounted rejection tests cover missing and forged transport proof.
         Updating this count requires reviewing the
         new route's authentication mechanism."""
-        assert len(REVIEWED_EXCEPTIONS) == 36, (
+        assert len(REVIEWED_EXCEPTIONS) == 38, (
             f"REVIEWED_EXCEPTIONS has {len(REVIEWED_EXCEPTIONS)} entries, expected 36. If a new exception was reviewed and added, update this count."
         )
 

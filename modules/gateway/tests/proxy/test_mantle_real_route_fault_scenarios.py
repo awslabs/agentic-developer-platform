@@ -291,10 +291,12 @@ async def test_f04_cross_org_person_barrier_does_not_block_disjoint_person(meter
 
 @pytest.mark.parametrize("mark_unavailable", [False, True])
 @pytest.mark.parametrize("admission_delay_seconds", [0, 5.1])
+@pytest.mark.parametrize("metering_clock_lag_seconds", [0, 15])
 async def test_f05_known_final_failure_contains_unknown_or_retains_bounded_armed_hold(
-    metering_db, journal, context, monkeypatch, mark_unavailable, metering_clock, admission_delay_seconds
+    metering_db, journal, context, monkeypatch, mark_unavailable, metering_clock, admission_delay_seconds, metering_clock_lag_seconds
 ):
     """Allow 30 seconds for test admission; keep receipt containment and settlement bounds real."""
+    metering_clock["wall"] -= timedelta(seconds=metering_clock_lag_seconds)
     context._policy_quote = quote(BODY)
     client, store = journal
     store.write_final = AsyncMock(side_effect=TimeoutError("journal unavailable"))
@@ -329,9 +331,9 @@ async def test_f05_known_final_failure_contains_unknown_or_retains_bounded_armed
             assert admission_row[5] is None
             if mark_unavailable:
                 with psycopg2.connect(metering_db) as connection, connection.cursor() as cursor:
-                    cursor.execute("SELECT completion_deadline, created_at FROM metering_attempts WHERE request_id=%s", (attempts[0][1],))
-                    completion, created = cursor.fetchone()
-                    assert 720 < (completion - created).total_seconds() < 740
+                    cursor.execute("SELECT completion_deadline FROM metering_attempts WHERE request_id=%s", (attempts[0][1],))
+                    completion = cursor.fetchone()[0]
+                    assert completion == metering_clock["wall"] + timedelta(seconds=728)
                     cursor.execute(
                         "UPDATE metering_attempts SET completion_deadline=%s WHERE request_id=%s",
                         (metering_clock["wall"] - timedelta(seconds=1), attempts[0][1]),
@@ -348,16 +350,26 @@ async def test_f05_known_final_failure_contains_unknown_or_retains_bounded_armed
         await engine.dispose()
 
 
-async def test_f05_receipt_wins_unknown_containment_race(metering_db, journal, context, monkeypatch):
+@pytest.mark.parametrize("admission_delay_seconds", [0, 5.1])
+async def test_f05_receipt_wins_unknown_containment_race(metering_db, journal, context, monkeypatch, admission_delay_seconds):
+    """Allow 30 seconds for test admission; keep receipt-race and settlement checks real."""
     context._policy_quote = quote(BODY)
     service, admission, engine, route = service_for(metering_db, journal[1], context, lambda request: billed_reply())
     authenticate_route(route, {HEADERS["Authorization"]: context}, monkeypatch)
+    write_admission = journal[1].write_admission
+
+    async def delayed_write_admission(**kwargs):
+        await asyncio.sleep(admission_delay_seconds)
+        return await write_admission(**kwargs)
+
+    monkeypatch.setattr(journal[1], "write_admission", delayed_write_admission)
     scheduled = []
     service._schedule_receipted_settlement = lambda attempt, receipt, request_id: scheduled.append((attempt, receipt))
     prepared = []
     original_prepare = admission.prepare
 
     async def record_prepare(**kwargs):
+        kwargs["deadline"] = asyncio.get_running_loop().time() + 30
         attempt = await original_prepare(**kwargs)
         prepared.append(attempt)
         return attempt
@@ -666,13 +678,27 @@ async def test_f07_killed_responses_late_receipt_admin_replay_stays_one_charge(m
             withheld.rename(final_object)
 
 
-async def test_f08_killed_responses_unknown_cannot_be_released_by_admin_or_service(metering_db, journal, monkeypatch, tmp_path):
+@pytest.mark.parametrize("hold_first_scan", [False, True])
+async def test_f08_killed_responses_unknown_cannot_be_released_by_admin_or_service(metering_db, journal, monkeypatch, tmp_path, hold_first_scan):
     kill_worker(metering_db, tmp_path, "before")
     initial, scope_count, usage_count, receipt_count = read_attempt(metering_db, "killed-before")
     assert scope_count == 3 and usage_count == receipt_count == 0
-    assert (await recover_file_attempt(metering_db, tmp_path))[0] == ["unknown"]
+    before_recovery = finance(metering_db)
+    with psycopg2.connect(metering_db) as blocker, blocker.cursor() as cursor:
+        if hold_first_scan:
+            cursor.execute("SELECT scope_key FROM metering_scope_gates ORDER BY scope_key FOR UPDATE")
+        for scan_index in range(3):
+            outcomes, _ = await asyncio.wait_for(recover_file_attempt(metering_db, tmp_path), 15)
+            assert outcomes in (["unknown"], ["held"])
+            if hold_first_scan and scan_index == 0:
+                assert outcomes == ["held"]
+                assert finance(metering_db) == before_recovery
+            blocker.rollback()
+            if finance(metering_db)[0][0][2] == "unknown":
+                break
     unknown = finance(metering_db)
     assert unknown[0][0][2] == "unknown" and unknown[2] == unknown[3] == []
+    assert unknown[1] == before_recovery[1]
     admission = MeteringObjectReceipt("tenant-1", "killed-before", "owner-1", initial[2], initial[3], initial[4])
     with psycopg2.connect(metering_db) as connection, connection.cursor() as cursor:
         cursor.execute("SELECT revision FROM metering_attempts WHERE request_id='killed-before'")

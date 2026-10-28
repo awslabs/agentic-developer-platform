@@ -1,0 +1,63 @@
+"""Connector authority and billing collections converge from either deployed head."""
+
+import pytest
+
+from alembic.script import ScriptDirectory
+from tests.migrations.conftest_postgres import GATEWAY_ROOT
+
+
+def test_join_preserves_connector_and_billing_parent_histories():
+    scripts = ScriptDirectory(str(GATEWAY_ROOT / "alembic"))
+    assert scripts.get_heads() == ["165_l5_source_retention"]
+    assert scripts.get_revision("163_merge_connector_cost").down_revision == (
+        "162_merge_connector_transform",
+        "158_l5_cost_collections",
+    )
+    assert scripts.get_revision("162_merge_connector_transform").down_revision == (
+        "161_merge_connector_finops",
+        "157_merge_transform_inquiry",
+    )
+    assert scripts.get_revision("158_l5_cost_collections").down_revision == "157_merge_transform_inquiry"
+    assert all(len(revision.revision) <= 32 for revision in scripts.walk_revisions())
+
+
+@pytest.mark.parametrize(
+    "previous_heads, pending_revisions",
+    [
+        (
+            ("162_merge_connector_transform",),
+            {"158_l5_cost_collections", "163_merge_connector_cost"},
+        ),
+        (
+            ("158_l5_cost_collections",),
+            {
+                "156_connector_cell_authority",
+                "157_connector_operation_contexts",
+                "158_connector_policy_deps",
+                "159_connector_module_admission",
+                "160_connector_cell_replay",
+                "161_merge_connector_finops",
+                "162_merge_connector_transform",
+                "163_merge_connector_cost",
+            },
+        ),
+        (
+            ("162_merge_connector_transform", "158_l5_cost_collections"),
+            {"163_merge_connector_cost"},
+        ),
+    ],
+)
+def test_upgrade_plan_applies_only_missing_branch_revisions(previous_heads, pending_revisions):
+    scripts = ScriptDirectory(str(GATEWAY_ROOT / "alembic"))
+    pending_revisions = pending_revisions | {
+        "155_l5_wa_profile_claims",
+        "156_merge_wa_publication_retry",
+        "157_merge_wa_finops_inquiry",
+        "158_merge_wa_transform",
+        "159_merge_wa_cost",
+        "164_merge_wa_connector",
+        "165_l5_source_retention",
+    }
+    revisions = list(scripts.iterate_revisions("head", previous_heads, implicit_base=True))
+    assert {revision.revision for revision in revisions} == pending_revisions
+    assert len(revisions) == len(pending_revisions)

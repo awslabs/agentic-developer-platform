@@ -61,6 +61,10 @@ def configuration():
             "adapter_host": "internal-adapter.elb.amazonaws.com",
             "legacy_host": "internal-gateway.elb.amazonaws.com",
             "adapter_namespace": "adapters",
+            "runtime_before": {
+                "maps": {name: {} for name in ("gateway", "facade")},
+                "workloads": {name: {"env": [], "envFrom": []} for name in ("gateway", "facade")},
+            },
             "workloads": {
                 name: {"namespace": name, "deployment": name, "container": name} for name in ("gateway", "facade")
             },
@@ -107,6 +111,9 @@ class Backend:
         return copy.deepcopy(expected)
 
     def verify_prepared(self, plan):
+        pass
+
+    def verify_configuration(self, release, *, active):
         pass
 
     def configure_release(self, release, *, configure_adapter=True):
@@ -270,6 +277,7 @@ def test_concrete_stage_writer_changes_only_deployment_under_current_guard(hando
 def test_prepared_handoff_refuses_artifact_change_before_observation(handoff, monkeypatch, field):
     actual, cloud, config = backend(handoff, monkeypatch)
     plan = config["plan"]
+    plan["before"]["status"] = "active"
     plan["before"]["release"] = copy.deepcopy(plan["after"]["release"])
     plan["before"]["release"][field] = "f" * 40 if field == "source_revision" else "sha256:" + "f" * 64
     observations = []
@@ -331,15 +339,16 @@ def test_handoff_contract_patch_names_the_release_field_manager(handoff, monkeyp
     """
     actual, cloud, config = backend(handoff, monkeypatch)
     release = config["plan"]["after"]["release"]
+    from test_prepare_handoff import runtime_configuration
+
     serialized = json.dumps(release, sort_keys=True, separators=(",", ":"))
+    original_settings = runtime_configuration({**release, "group": "atlassian-foundation"})
     current = {
         "apiVersion": "v1",
         "kind": "ConfigMap",
         "metadata": {"name": "tool-adapters-contract", "namespace": "adapters", "resourceVersion": "8800"},
         "data": {
-            "config.json": json.dumps(
-                {"schema_version": "1.0", "mode": "observation", "release": {"group": "atlassian-foundation"}}
-            ),
+            "config.json": json.dumps(original_settings),
             "legacy.json": "retained",
         },
     }
@@ -358,6 +367,8 @@ def test_handoff_contract_patch_names_the_release_field_manager(handoff, monkeyp
             return json.dumps({"spec": {"template": {"spec": {"containers": [container]}}}})
         return ""
 
+    monkeypatch.setattr(handoff.catalogue_binding, "install", lambda *_: None)
+    monkeypatch.setattr(handoff.catalogue_binding, "verify", lambda *_: None)
     monkeypatch.setattr(actual, "adapter_contract", lambda selected: current)
     monkeypatch.setattr(actual, "kubectl", kubectl)
     actual.configure_release(release)
@@ -373,8 +384,7 @@ def test_handoff_contract_patch_names_the_release_field_manager(handoff, monkeyp
     assert operations[0] == {"op": "test", "path": "/metadata/resourceVersion", "value": "8800"}
     assert [operation["path"] for operation in operations[1:]] == ["/data/config.json"]
     settings = json.loads(operations[1]["value"])
-    assert settings["release"] == release
-    assert settings["mode"] == "observation" and settings["schema_version"] == "1.0"
+    assert settings == {**original_settings, "release": release}
     assert "legacy.json" not in "".join(args)
     assert cloud.changes == []
 
@@ -400,15 +410,15 @@ def test_workflow_keeps_handoff_out_of_evaluation_and_uses_native_guard():
         < section.index('deploy.sh "$ADAPTER_ACTION"')
     )
     assert "deploy.sh handoff-receipt" in section
-    assert (
-        "uses: actions/upload-artifact@v4\n        with:\n          name: delivery-evidence-${{ github.run_attempt }}"
-        in section
-    )
+    assert "ADP_DELIVERY_EVIDENCE_STORE: s3-oidc-v1" in workflow
+    assert 'delivery delivery-evidence "$RUNNER_TEMP/adp-adapter-handoff/release/delivery.json"' in section
+    assert "actions/upload-artifact" not in section
+    assert "src/orchestration/delivery_contract.py" in section
+    assert '"$RUNNER_TEMP/adp-deployment-evidence/runtime/bin/python" -m pip install --quiet pydantic==' in section
     assert (
         "uses: ./.github/actions/upload-ci-evidence-s3\n        with:\n"
         "          name: handoff-readback-${{ github.run_attempt }}" in section
     )
-    assert "path: ${{ runner.temp }}/adp-adapter-handoff/release/delivery.json" in section
     assert "path: ${{ runner.temp }}/adp-adapter-handoff/release/handoff-readback.json" in section
     assert "./.github/actions/trusted-deployment" in section
     evaluation = (ROOT.parents[2] / ".github/workflows/tools-live-evaluation.yml").read_text()

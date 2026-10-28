@@ -192,6 +192,40 @@ QUALIFIED_SOURCES["sha256:77695ebc2e5d141181908fa44020b88b0bdb6e1ff44f64cc0b23f1
 }
 
 
+# The exact image was independently inspected offline against its source.
+# Intent journals, acquisition order and revocation barriers are unchanged;
+# read-only proof batching and bounded transports preserve the same fences.
+# Include diagnostics because it preserves the original failure chain.
+QUALIFIED_SOURCES["sha256:dbbf2eb4b51c61e387e6e4d13a2b141625ade8fa265d1d293fa6fcf0b968f5f1"] = {
+    "revision": "db0fba0869184ccd549c26149d27ebfec6838aea",
+    "registrar_prefix": True,
+    "namespace_prefix": True,
+    "acquisition_prefix": True,
+    "cleanup_acquisition_prefix": True,
+    "hashes": {
+        "workspace_provisioning/runtime.py": "04ae9dceaecbf10fbfc7508969823ce7db88a31d18844b981b6b991a44fbfd05",
+        "workspace_provisioning/bootstrap_runtime.py": "a48df38ff49693dd74cce584a8116f921b6d70b241c38a97e815afb3e132a54c",
+        "workspace_provisioning/network.py": "84d124c105b5c3564f3b9c647bc646889a7b69b3ecd3212bc8ffc09387d70433",
+        "workspace_provisioning/credentials.py": "751f599d96748e69a4ac2ca3f271ab41a94bf2a8414ff7653789971df8c67fde",
+        "workspace_provisioning/cluster_clients.py": "58d85532d2e97a3d6975db207697812fa5abb212f3fb29bc5d7d1a8c37b2f093",
+        "workspace_provisioning/process.py": "c95be08f81b1faf384adb55f3bf30bcbd935c7046fd56e2d492e048c12e795d2",
+        "workspace_bootstrap/superplane_bootstrap/workspace.py": "2f6ca486ad84c7c8a1e7c61130e25fa6281f4435f17307957a9399eeabbf7348",
+        "workspace_bootstrap/superplane_bootstrap/authority_runtime.py": "9538408f2d93dfdececd7773ea86920f6d01a81eb7bf9b641b12af04bd7e4fac",
+        "workspace_bootstrap/superplane_bootstrap/temporary_authority.py": "e8d0d9778e92c595a821cee0c311ddd5908d35b2b122b7a8b0c53a32379634e6",
+        "workspace_bootstrap/superplane_bootstrap/authority_journal.py": "b9e822b50da2787ad85b24c9fba9f30fbd4fde6c457a7ea6c4d3e9b5d6b590a1",
+        "workspace_bootstrap/superplane_bootstrap/authority_backend.py": "2599dff2a26e663ae755d7d9960ce75ea2ef9564011e9bdc724f657a1d19ddd3",
+        "workspace_bootstrap/superplane_bootstrap/adapters.py": "cbc7945cbdd9981bb747a0f5d77a1ea80e76ce6b74e04a149796b68a7689cd9a",
+        "workspace_bootstrap/superplane_bootstrap/registry.py": "d0accd4bf212c41bcaf4d8a95adbe767c9b49ab17babc29833acc14285a110b5",
+        "workspace_provisioning/bootstrap_retry.py": "5d99f743c892ca63c73efca6af436ec3930def811bb057216e8bb8ef6d00ac31",
+        "workspace_bootstrap/superplane_bootstrap/grant_plan.py": "74cf8985a01f66622e29bbb48cc8d1f4b397f111775653743d9f974e781e8e4d",
+        "workspace_bootstrap/superplane_bootstrap/eks_grants.py": "5eb39df58972494892c1d2fe03e5b9790b1c7fb2671efc70b9d46f57792de0d7",
+        "workspace_bootstrap/superplane_bootstrap/kube_grants.py": "f9224c3687980b690ca948c3fb0a048128c0c43c3187636050975d7cb540b456",
+        "workspace_bootstrap/superplane_bootstrap/retirement_fence.py": "abc31fcfa709ca346e3929792a95586b7b2365e9dc2a7ad512ac68a2c5bb6a68",
+        "workspace_provisioning/diagnostics.py": "cadcc0bd044b2498fb791bbc3e37c64663238634c05a6bb471e6f914f86d3615",
+    },
+}
+
+
 def qualified_source(image):
     return QUALIFIED_SOURCES.get(image.rsplit("@", 1)[-1])
 

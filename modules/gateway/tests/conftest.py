@@ -22,6 +22,9 @@ from sqlalchemy.pool import StaticPool
 
 from src.shared.models.base import Base
 from src.shared.schemas.auth import TokenContext
+from tests.sqlite_schema import SQLiteSchemas
+
+pytest_plugins = ["tests.ci_sharding"]
 
 # Set test environment variables before importing app modules
 os.environ["TESTING"] = "1"
@@ -61,8 +64,13 @@ def pytest_configure(config):
 # =============================================================================
 
 
+@pytest.fixture(scope="session")
+def sqlite_schemas(tmp_path_factory):
+    return SQLiteSchemas(tmp_path_factory.mktemp("sqlite-schemas"))
+
+
 @pytest.fixture
-async def test_engine():
+async def test_engine(sqlite_schemas):
     """Create a test database engine with SQLite."""
     engine = create_async_engine(
         TEST_DATABASE_URL,
@@ -72,8 +80,7 @@ async def test_engine():
     )
 
     # Create all tables
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
+    await sqlite_schemas.create_all(engine, Base.metadata)
 
     yield engine
 

@@ -95,7 +95,7 @@ CLIENT_TOOL_FIELDS = {
 
 
 def client_tool_description(tool):
-    description = tool.model_dump(by_alias=True)
+    description = tool.model_dump(by_alias=True, exclude_none=True)
     if tool.name in CLIENT_TOOL_FIELDS:
         properties, required = CLIENT_TOOL_FIELDS[tool.name]
         if tool.name.startswith(("code_interpreter___", "browser___")) and not tool.name.endswith("___start"):
@@ -162,6 +162,8 @@ class ToolDescription(BaseModel):
     name: str = Field(pattern=TOOL_NAME_PATTERN)
     description: str
     input_schema: dict = Field(alias="inputSchema")
+    output_schema: dict | None = Field(default=None, alias="outputSchema")
+    annotations: dict | None = None
 
 
 class ToolListing(Decision):
@@ -170,8 +172,21 @@ class ToolListing(Decision):
 
 
 class GatewayAuthorizer:
+    @staticmethod
+    def supports_l5_transport(headers):
+        return bool(headers.get("authorization")) and not any(headers.get(name) for name in (
+            "x-adp-run-credential", "x-adp-workload-token", "x-adp-chat-capability",
+            "x-adp-crew-host-assertion", "x-adp-native-test-capability", "x-adp-native-test-operation",
+        ))
+
     async def list_tools(self, headers):
         return await self._request({"schema_version": "1.0", "action": "list"}, headers)
+
+    async def list_l5(self, headers):
+        return await self._request({}, headers, l5="list")
+
+    async def call_l5(self, call, headers):
+        return await self._request({"tool": call.tool, "arguments": call.arguments}, headers, l5="call")
 
     async def authorize(self, tool, arguments, headers):
         return await self._request({"schema_version": "1.0", "tool": tool, "arguments": arguments}, headers)
@@ -209,8 +224,14 @@ class GatewayAuthorizer:
     async def record_outcome(self, payload):
         return await self._request(payload, {}, outcome=True)
 
-    async def _request(self, payload, headers, *, dispatch=False, outcome=False):
+    async def _request(self, payload, headers, *, dispatch=False, outcome=False, l5=None):
         url = os.environ["ADP_TOOLS_INTERNAL_AUTH_URL"]
+        if l5 is not None:
+            if not self.supports_l5_transport(headers):
+                raise HTTPException(403, "tool authority refused")
+            if l5 not in {"list", "call"} or not url.endswith("/tools/authorize"):
+                raise ValueError("Invalid L5 tool URL")
+            url = url.removesuffix("/tools/authorize") + "/tools/l5-" + l5
         if dispatch:
             if not url.endswith("/tools/authorize"):
                 raise ValueError("Invalid native dispatch URL")
@@ -589,8 +610,20 @@ def create_app(*, gateway=None, agentcore=None):
                 raise HTTPException(503, "live tool discovery unavailable") from exc
         unavailable = [{"name": tool.name, "reason": PRIVATE_DELIVERY_REQUIRED}
                        for tool in listing.tools if tool.name in PRIVATE_DELIVERY_TOOLS]
+        l5_tools = []
+        if isinstance(authorizer, GatewayAuthorizer) and authorizer.supports_l5_transport(request.headers):
+            try:
+                l5_listing = await authorizer.list_l5(request.headers)
+                if l5_listing.get("root_human_id") != listing.principal.root_human_id:
+                    raise HTTPException(403, "tool authority refused")
+                l5_tools = [ToolDescription.model_validate(tool) for tool in l5_listing["tools"]]
+            except HTTPException:
+                raise
+            except (httpx.HTTPError, ValidationError, ValueError, KeyError) as exc:
+                raise HTTPException(503, "tool authority unavailable") from exc
         return {"tools": [client_tool_description(tool) for tool in listing.tools
-                          if tool.name not in PROVIDER_RECOVERY_TOOLS | PRIVATE_DELIVERY_TOOLS],
+                          if tool.name not in PROVIDER_RECOVERY_TOOLS | PRIVATE_DELIVERY_TOOLS] +
+                         [client_tool_description(tool) for tool in l5_tools],
                 "receipt_id": listing.receipt_id, "root_human_id": listing.principal.root_human_id,
                 **({"unavailable_tools": unavailable} if unavailable else {}), **discovery, **dynamic_status}
 
@@ -615,6 +648,13 @@ def create_app(*, gateway=None, agentcore=None):
         if tool is not None and tool != body.tool:
             raise HTTPException(400, "tool mismatch")
         require_identity(request)
+        if body.tool.startswith("l5___"):
+            if not isinstance(authorizer, GatewayAuthorizer) or not request.headers.get("authorization"):
+                raise HTTPException(403, "tool authority refused")
+            try:
+                return await authorizer.call_l5(body, request.headers)
+            except httpx.HTTPError as exc:
+                raise HTTPException(503, "tool authority unavailable") from exc
         native_requested = bool(request.headers.get("x-adp-native-test-capability"))
         if (native_requested != bool(request.headers.get("x-adp-native-test-operation")) or
                 native_requested and (not isinstance(authorizer, GatewayAuthorizer) or

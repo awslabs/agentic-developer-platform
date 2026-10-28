@@ -307,9 +307,10 @@ async function runEngineReviewPass(
     finding !== null && typeof finding === "object" && "source" in finding
     && finding.source === "merge-controller" && "summary" in finding
     && /merge conflict|out-of-date base/i.test(String(finding.summary)));
-  const behind = envelope.cycle.reviewer_owned_delivery && (await localRun("git", ["merge-base", "--is-ancestor", baseSha, expected],
-    { cwd: runtime.workspace, env: localEnv, allowFailure: true })).exitCode !== 0;
-  const conflict = behind || initialPr.mergeable === false || initialPr.mergeable_state === "dirty"
+  // Divergence alone does not require a source change. Inspect the published
+  // head against the current base; canonical checks below require integration
+  // when branch policy is strict or a real conflict appears.
+  const conflict = initialPr.mergeable === false || initialPr.mergeable_state === "dirty"
     || assignedBaseRepair || (cycle.action === "repair" && initialPr.mergeable !== true);
   const assignedRepair = conflict || (cycle.action === "repair" && repairFindings(cycle.findings).length > 0);
   // Repair assignments already carry findings. Reviewing the unchanged head

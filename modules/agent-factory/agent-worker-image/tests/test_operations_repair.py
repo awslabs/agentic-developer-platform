@@ -21,7 +21,7 @@ def test_repeated_edits_publish_only_new_changes_and_use_gateway_merge(tmp_path,
     monkeypatch.setenv('ADP_ENGINE_OPERATIONS_STORY', 'true')
     monkeypatch.setenv('AGENT_TYPE', 'agent-codex-operations')
     monkeypatch.setenv('WORK_DIR', str(tmp_path))
-    state = {'repository': 'example/service', 'default_branch_head': 'a'*40, 'branch_head': None}
+    state = {'repository': 'example/service', 'default_branch_head': git('rev-parse', 'HEAD'), 'branch_head': None}
     calls = []
     def request(body):
         calls.append(body)
@@ -87,6 +87,32 @@ def test_repair_tasks_are_brokered_without_local_progress_files(tmp_path, monkey
         {'operation': 'record_repair_task', 'task_stage': 'diagnose', 'task_state': 'done', 'task_cycle': 1, 'diagnosis_code': 'runtime_failed'},
     ]
     assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize('name,args,operation', [
+    ('repair_tasks', {}, 'read_repair_tasks'),
+    ('repair_progress', {'stage': 'test', 'state': 'blocked'}, 'record_repair_task'),
+    ('repair_status', {'pull_number': 12}, 'read_repository'),
+    ('repair_merge', {'pull_number': 12, 'expected_head': 'a' * 40}, 'merge_pull_request'),
+])
+def test_gateway_tools_do_not_require_a_second_provider_read(monkeypatch, name, args, operation):
+    monkeypatch.setenv('ADP_ENGINE_OPERATIONS_STORY', 'true')
+    monkeypatch.setenv('AGENT_TYPE', 'operations')
+    monkeypatch.setenv('WORK_DIR', '/unused-remote-only')
+    monkeypatch.setattr(repair.github, 'read_repository', lambda: pytest.fail('Redundant provider read'))
+    calls = []
+    def request(body):
+        calls.append(body)
+        return {'observed': True}
+    monkeypatch.setattr(repair.github, '_request', request)
+    assert repair.invoke(name, args) == {'observed': True}
+    assert len(calls) == 1 and calls[0]['operation'] == operation
+
+    def refuse(body):
+        raise repair.github.MediatedRefused('current authority denied')
+    monkeypatch.setattr(repair.github, '_request', refuse)
+    with pytest.raises(repair.github.MediatedRefused, match='current authority denied'):
+        repair.invoke(name, args)
 
 
 @pytest.fixture

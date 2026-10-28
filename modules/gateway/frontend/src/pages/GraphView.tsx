@@ -122,7 +122,7 @@ export function GraphView() {
   }
 
   const returnTo = location.state?.flowsReturn;
-  const flowsReturn = typeof returnTo === 'string' && (returnTo === '/flows' || returnTo.startsWith('/flows?')) ? returnTo : '/flows';
+  const flowsReturn = typeof returnTo === 'string' && /^\/(?:flows|products\/[^/?#]+\/projects\/[^/?#]+\/flows)(?:\?[^#]*)?$/.test(returnTo) ? returnTo : '/flows';
   const openNode = (nodeId: string) => {
     const containing = waves.find(({ wave }) => wave.nodes.some(node => node.id === nodeId));
     if (containing) setExpandedWaves(current => ({ ...current, [waveKey(containing.epicRef, containing.wave.waveRef)]: true }));

@@ -44,6 +44,11 @@ INTERNAL_ROUTE_MODULES = (
     "src.internal.assume_role_routes",
     "src.internal.provenance_routes",
     "src.internal.status_callback_routes",
+    # #4720: only knowledge registry/catalog state and ingestion backends are
+    # reachable. Neither module nor its helpers imports promotion models or
+    # reads/writes orchestration promotion state.
+    "src.internal.ingestion_control_routes",
+    "src.internal.ingestion_refresh_routes",
     "src.internal.admin_routes",
     # PMM-03 bounded-probe admission and result recording only. Reviewed at
     # 46b62cf8: it imports no orchestration package/model/table and cannot read
@@ -64,6 +69,7 @@ INTERNAL_ROUTE_MODULES = (
     "src.internal.l5_credential_routes",
     "src.internal.l5_product_routes",
     "src.internal.l5_snapshot_routes",
+    "src.internal.connector_context_routes",
 )
 
 # The full internal-plane surface as of this change, as (path, method) pairs.
@@ -72,6 +78,8 @@ INTERNAL_ROUTE_MODULES = (
 # confirm the route does not read or write promotion state.
 EXPECTED_INTERNAL_ROUTES = {
     ("/internal/v1/tools/authorize", "POST"),
+    ("/internal/v1/tools/l5-list", "POST"),
+    ("/internal/v1/tools/l5-call", "POST"),
     ("/internal/v1/tools/outcome", "POST"),
     ("/internal/v1/tools/outcome-repair", "POST"),
     # Native tool dispatch and cleanup consume existing owner-approved authority
@@ -96,8 +104,14 @@ EXPECTED_INTERNAL_ROUTES = {
     ("/internal/v1/products/{product_id}/projects/{project_id}/bindings", "GET"),
     ("/internal/v1/products/{product_id}/projects/{project_id}/sources", "GET"),
     ("/internal/v1/products/{product_id}/projects/{project_id}/source-snapshots/{snapshot_id}/read", "POST"),
+    ("/internal/v1/connector-contexts/module/{tenant_id}", "PUT"),
+    ("/internal/v1/connector-contexts/resolve", "POST"),
+    ("/internal/v1/connector-contexts/{handle}", "GET"),
+    ("/internal/v1/connector-contexts/{handle}/derive", "POST"),
     ("/internal/v1/provenance", "POST"),
     ("/internal/v1/knowledge-assets/status-callback", "POST"),
+    ("/internal/v1/knowledge-assets/ingestion-control", "POST"),
+    ("/internal/v1/knowledge-assets/refresh", "POST"),
     ("/internal/v1/admin/tenant-config/{tenant}", "GET"),
     ("/internal/v1/admin/audit-entries", "GET"),
     ("/internal/v1/persona-model-probes/claim", "POST"),

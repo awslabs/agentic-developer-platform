@@ -25,7 +25,7 @@ from .execution_runner import RunnerContext
 from .execution_state import BlockCode, ExecutionPhase, ExecutionStatus, OutcomeKind, PhaseAdvance
 from .execution_store import advance_execution, load_execution
 from .genesis import resolve_engine_genesis
-from .handoff import identity_for_attempt
+from .handoff import handoff_receipt_ref, identity_for_attempt
 from .models import (
     OrchestrationAcceptedPlan,
     OrchestrationAction,
@@ -218,11 +218,14 @@ async def current(session, *, org_id, node_id, request, actor_id, services, lock
     loaded = await load_execution(session, identity=identity, for_update=lock, released_failure_run_id=request.expected_run_id)
     require(loaded is not None and loaded.kind is OutcomeKind.APPLIED and loaded.record is not None, "current_execution_changed")
     execution = loaded.record
+    # A developer can commit its handoff before reporting failure. Keep that
+    # execution's own receipt as history; the failed exit and new review authority
+    # are still independently verified below.
     require(
         execution.phase == "concluded"
         and execution.status == "concluded"
         and execution.pending_action_key is None
-        and execution.handoff_receipt_ref is None,
+        and execution.handoff_receipt_ref in {None, handoff_receipt_ref(identity, execution.id)},
         "retained_execution_not_settled",
     )
     actions = list(
@@ -308,6 +311,7 @@ async def current(session, *, org_id, node_id, request, actor_id, services, lock
         execution_id=execution.id,
         execution_revision=execution.revision,
         execution_attempts=execution.attempts,
+        handoff_receipt_ref=execution.handoff_receipt_ref,
         claim_id=identity.claim_id,
         prior_claim_generation=identity.claim_generation,
         claim_generation=identity.claim_generation + 1,

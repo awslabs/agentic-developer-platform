@@ -25,8 +25,10 @@ from tests.test_lifecycle_api_postgres import (
 )
 
 
+@pytest.mark.parametrize("runtime_seconds", [None, 10800])
 async def test_bootstrap_retry_requires_bootstrap_phase_and_its_own_decision(
     planning_recovery,
+    runtime_seconds,
 ):
     from dataclasses import replace
     import json
@@ -72,13 +74,48 @@ async def test_bootstrap_retry_requires_bootstrap_phase_and_its_own_decision(
         )
         old = dict(await db.fetchrow("SELECT * FROM operation_approvals"))
     with context.actor(workspace_id=workspace_id):
+        request_key = str(uuid.uuid4())
         ticket = await service.request(
             workspace_id,
             expected_version=operation.version,
-            idempotency_key=str(uuid.uuid4()),
+            idempotency_key=request_key,
+            max_runtime_seconds=runtime_seconds,
         )
         assert ticket["reauthorization_scope"] == "unstarted-bootstrap"
         assert "no Terraform replay" in ticket["recovery_scope"]
+        assert ticket == await service.request(
+            workspace_id,
+            expected_version=operation.version,
+            idempotency_key=request_key,
+            max_runtime_seconds=runtime_seconds,
+        )
+        if runtime_seconds is not None:
+            assert ticket["runtime_amendment"] == {
+                "version": 1,
+                "kind": "bootstrap-runtime-extension-v1",
+                "original_max_runtime_seconds": old["max_runtime_seconds"],
+                "max_runtime_seconds": 10800,
+            }
+            assert ticket["effective_max_runtime_seconds"] == 10800
+            assert (
+                ticket["envelope"]["max_runtime_seconds"] == old["max_runtime_seconds"]
+            )
+            with pytest.raises(ApprovalDenied, match="different admission"):
+                await service.request(
+                    workspace_id,
+                    expected_version=operation.version,
+                    idempotency_key=request_key,
+                )
+        else:
+            assert "runtime_amendment" not in ticket
+        for invalid in (10801, True, "10800", old["max_runtime_seconds"]):
+            with pytest.raises(ApprovalDenied, match="runtime amendment"):
+                await service.request(
+                    workspace_id,
+                    expected_version=operation.version,
+                    idempotency_key=str(uuid.uuid4()),
+                    max_runtime_seconds=invalid,
+                )
     with context.actor("approver", workspace_id):
         with pytest.raises(ApprovalDenied):
             await planning.decide(
@@ -91,11 +128,36 @@ async def test_bootstrap_retry_requires_bootstrap_phase_and_its_own_decision(
         )["result"] == "allowed-once"
     async with context.connections.connect() as db:
         assert dict(await db.fetchrow("SELECT * FROM operation_approvals")) == old
+        renewal = await db.fetchrow("SELECT * FROM operation_reauthorizations")
+        assert (renewal["expires_at"] - renewal["created_at"]).total_seconds() == (
+            10800
+            if runtime_seconds is not None
+            else min(3600, old["max_runtime_seconds"])
+        )
+        assert await db.fetchval("SELECT count(*) FROM operation_reauthorizations") == 1
         assert await db.fetchval("SELECT count(*) FROM harness_provider_retries") == 0
         assert (
             await db.fetchval("SELECT stage FROM harness_provider_call_intent")
             == "intended"
         )
+
+
+def test_bootstrap_review_exposes_duration_without_widening_other_recovery_routes():
+    from pydantic import ValidationError
+    from app.routers.dispatch_recovery import Review
+    from app.routers.provider_recovery import BootstrapReview
+
+    request = {"expected_version": 2, "idempotency_key": str(uuid.uuid4())}
+    assert BootstrapReview(**request).max_runtime_seconds is None
+    assert (
+        BootstrapReview(**request, max_runtime_seconds=10800).max_runtime_seconds
+        == 10800
+    )
+    with pytest.raises(ValidationError):
+        Review(**request, max_runtime_seconds=10800)
+    for invalid in (True, "10800", 10800.0, 900, 10801, -1):
+        with pytest.raises(ValidationError):
+            BootstrapReview(**request, max_runtime_seconds=invalid)
 
 
 @pytest.fixture

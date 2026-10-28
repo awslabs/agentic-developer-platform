@@ -151,10 +151,19 @@ async def ensure_repair_readiness(authorized, reauthorize):
 
 def check_paths(paths, authorized):
     scope = set(getattr(authorized.policy, "repair_paths", ()))
-    if not scope or not paths:
+    repository_scope = getattr(authorized.policy, "repair_scope", None) == "repository"
+    if not (scope or repository_scope) or not paths:
         raise OperationRefusedError("repair paths are not accepted")
     for path in paths:
-        if not isinstance(path, str) or path not in scope or "\\" in path or ":" in path:
+        if (
+            not isinstance(path, str)
+            or not 0 < len(path) <= 1024
+            or not repository_scope
+            and path not in scope
+            or "\\" in path
+            or ":" in path
+            or any(ord(character) < 32 for character in path)
+        ):
             raise OperationRefusedError("repair path is outside the accepted scope")
         parts = path.lower().split("/")
         if (

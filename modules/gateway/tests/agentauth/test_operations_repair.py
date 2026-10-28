@@ -58,6 +58,51 @@ def authorization():
     )
 
 
+def test_repository_scope_allows_unlisted_implementation_files_but_not_implicit_authority():
+    from src.agentauth.operations_repair import check_paths
+
+    allowed = authorization()
+    allowed.policy.repair_paths = []
+    with pytest.raises(OperationRefusedError, match="not accepted"):
+        check_paths(["src/new_runtime.py"], allowed)
+    allowed.policy.repair_scope = "repository"
+    check_paths(["src/new_runtime.py", "tests/new_runtime_test.py", ".github/workflows/deploy.yml"], allowed)
+    allowed.policy.repair_scope = None
+    allowed.policy.repair_paths = ["src/service.py"]
+    with pytest.raises(OperationRefusedError, match="outside"):
+        check_paths(["src/new_runtime.py"], allowed)
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "../outside.py",
+        "/outside.py",
+        "src/../outside.py",
+        "src\\outside.py",
+        "src//outside.py",
+        ".git/config",
+        ".adp/accepted.json",
+        ".github/actions/custom/action.yml",
+        ".github/workflows/other.yml",
+        "src/credentials.py",
+        "src/approval.py",
+        "src/policy.py",
+        "src/token.py",
+        "src/file\n.py",
+        "x" * 1025,
+    ],
+)
+def test_repository_repair_scope_preserves_sensitive_paths_and_workflow_boundary(path):
+    from src.agentauth.operations_repair import check_paths
+
+    allowed = authorization()
+    allowed.policy.repair_paths = []
+    allowed.policy.repair_scope = "repository"
+    with pytest.raises(OperationRefusedError):
+        check_paths([path], allowed)
+
+
 @asynccontextmanager
 async def provider(rec):
     async with httpx.AsyncClient(base_url="https://api.github.com", transport=httpx.MockTransport(rec.handler)) as client:

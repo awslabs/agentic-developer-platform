@@ -11,12 +11,56 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Response
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 
-from l5_services.models.binding import Binding
-from l5_services.models.setup import BindingOperation, SetupIntent, SetupWork
+from l5_services.adapters.well_architected.binding import ProfileIdentityError
+from l5_services.models.binding import Binding, RetainedAgentScope
+from l5_services.models.configuration import Configuration, ConfigurationVersion
+from l5_services.models.evidence import AssessmentResult
+from l5_services.models.profile_claim import ProfileClaim
+from l5_services.models.run import Run
+from l5_services.models.setup import BindingOperation, SetupIntent, SetupResourceReceipt, SetupWork
+from l5_services.wa_fence import active_generation
 
 
 def _digest(value):
     return sha256(rfc8785.dumps(value)).hexdigest()
+
+
+def native_agent_digest(provider_identity, native_resource_ref):
+    if (not isinstance(provider_identity, dict) or not isinstance(native_resource_ref, dict)
+            or native_resource_ref.get("record_type") != "finops_agent"
+            or any(not isinstance(provider_identity.get(field), str) or not provider_identity[field].strip()
+                   for field in ("account_id", "region"))
+            or not isinstance(native_resource_ref.get("record_id"), str)
+            or not native_resource_ref["record_id"].strip()):
+        raise HTTPException(409, detail={"code": "native_identity_unconfirmed"})
+    return _digest({"account_id": provider_identity["account_id"],
+                    "region": provider_identity["region"],
+                    "agent_id": native_resource_ref["record_id"]})
+
+
+async def claim_retained_agent_scope(session, *, tenant_id, product_id, project_id, binding_id,
+                                     provider_identity, native_resource_ref):
+    digest = native_agent_digest(provider_identity, native_resource_ref)
+    dialect = session.get_bind().dialect.name
+    if dialect == "postgresql":
+        from sqlalchemy.dialects.postgresql import insert
+    elif dialect == "sqlite":
+        from sqlalchemy.dialects.sqlite import insert
+    else:
+        raise RuntimeError("retained agent scope requires an atomic database claim")
+    claim = {"service_id": "finops", "identity_digest": digest, "tenant_id": tenant_id,
+             "product_id": product_id, "project_id": project_id, "binding_id": binding_id,
+             "conflicted": False}
+    result = await session.execute(insert(RetainedAgentScope).values(**claim).on_conflict_do_nothing(
+        index_elements=["service_id", "identity_digest"]))
+    if result.rowcount == 1:
+        return
+    existing = await session.get(RetainedAgentScope, ("finops", digest), populate_existing=True)
+    if existing is None or existing.conflicted or any(
+        getattr(existing, field) != claim[field]
+        for field in ("tenant_id", "product_id", "project_id", "binding_id")
+    ):
+        raise HTTPException(409, detail={"code": "native_scope_conflict"})
 
 
 def _intent_hash(intent):
@@ -50,6 +94,8 @@ def view_operation(operation):
         result["binding_id"] = operation.binding_id
     if operation.readback_ref is not None:
         result["readback_ref"] = operation.readback_ref
+    if operation.cleanup_receipt is not None:
+        result["cleanup_receipt"] = operation.cleanup_receipt
     return result
 
 
@@ -89,11 +135,94 @@ class BindingStore:
             Binding.project_id == self.project_id, Binding.service_id == self.service_id,
         ).order_by(Binding.binding_id).limit(100))).all()
 
+    async def _claim_profile(self, reference, verified):
+        if self.service_id != "well_architected":
+            return
+        if reference.get("record_type") != "agent_profile" or not reference.get("record_id"):
+            raise HTTPException(404, detail={"code": "not_found"})
+        identity = _digest((verified["account_id"], verified["region"], reference["record_id"]))
+        claim = await self.session.get(ProfileClaim, (self.service_id, identity))
+        scope = (self.tenant_id, self.product_id, self.project_id)
+        if claim is not None:
+            if (claim.tenant_id, claim.product_id, claim.project_id) != scope:
+                raise HTTPException(404, detail={"code": "not_found"})
+            return
+        self.session.add(ProfileClaim(service_id=self.service_id, native_identity_key=identity,
+                                      tenant_id=self.tenant_id, product_id=self.product_id,
+                                      project_id=self.project_id))
+        try:
+            await self.session.flush()
+        except IntegrityError:
+            await self.session.rollback()
+            raise HTTPException(404, detail={"code": "not_found"}) from None
+
+    async def _wa_cleanup_safe(self, binding, operation_id=None):
+        others = (await self.session.scalars(select(Binding).where(
+            Binding.tenant_id == self.tenant_id, Binding.product_id == self.product_id,
+            Binding.project_id == self.project_id, Binding.service_id == "well_architected",
+        ))).all()
+        profile_arn = binding.native_resource_ref["record_id"]
+        identity = binding.provider_identity
+        claim = await self.session.get(ProfileClaim, ("well_architected", _digest((
+            identity["account_id"], identity["region"], profile_arn))))
+        if (claim is None or (claim.tenant_id, claim.product_id, claim.project_id)
+                != (self.tenant_id, self.product_id, self.project_id)):
+            raise ValueError("native_owned_claim_unconfirmed")
+        if any(other.binding_id != binding.binding_id and other.state != "cleaned"
+               and (other.native_resource_ref or {}).get("record_id") == profile_arn for other in others):
+            raise ValueError("native_profile_still_referenced")
+        pending = (await self.session.scalars(select(BindingOperation).where(
+            BindingOperation.tenant_id == self.tenant_id, BindingOperation.binding_id == binding.binding_id,
+            BindingOperation.state.in_(("accepted", "running", "waiting", "outcome_unknown")),
+        ))).all()
+        if any(item.operation_id != operation_id for item in pending):
+            raise ValueError("native_setup_unresolved")
+        runs = (await self.session.scalars(select(Run).where(
+            Run.tenant_id == self.tenant_id, Run.binding_id == binding.binding_id,
+        ))).all()
+        for run in runs:
+            if run.provider_state == "not_started" and run.native_job_ref is None and run.state in {
+                    "cancelled", "failed", "blocked"}:
+                continue
+            if (run.state not in {"succeeded", "failed", "cancelled", "partial"}
+                    or run.provider_state not in {"completed", "stopped"}
+                    or not run.provider_readback_ref or not run.native_job_ref
+                    or not await self.session.scalar(select(AssessmentResult.result_id).where(
+                        AssessmentResult.tenant_id == self.tenant_id,
+                        AssessmentResult.run_id == run.run_id).limit(1))):
+                raise ValueError("native_run_not_terminal")
+
+    async def _wa_cleanup_pending(self, configuration_id):
+        return await self.session.scalar(select(Binding.binding_id).where(
+            Binding.tenant_id == self.tenant_id, Binding.configuration_id == configuration_id,
+            Binding.service_id == "well_architected", Binding.state == "cleanup_pending",
+        ).limit(1)) is not None
+
     async def start(self, request, key, verified):
+        if self.service_id == "well_architected" and not isinstance(verified.get("source_role_qualification"), dict):
+            raise HTTPException(409, detail={"code": "provider_unqualified"})
         action = request.get("action")
         if action in {"check", "update", "suspend", "resume", "unlink", "cleanup"}:
             raise HTTPException(422, detail={"code": "precondition_required"})
-        if (action == "link" and set(request) == {"action", "configuration_revision", "native_resource_ref"}
+        if self.service_id == "finops":
+            if tuple(verified.get("scope", {}).get(field) for field in
+                     ("tenant_id", "product_id", "project_id")) != (
+                         self.tenant_id, self.product_id, self.project_id):
+                raise HTTPException(404, detail={"code": "not_found"})
+            if action == "create" and set(request) == {"action", "configuration_revision"}:
+                reference = None
+            elif (action == "link" and set(request) == {
+                    "action", "configuration_revision", "native_resource_ref"
+            } and isinstance(request["native_resource_ref"], dict)):
+                reference = request["native_resource_ref"]
+            else:
+                raise HTTPException(422, detail={"code": "validation_error"})
+            selection = verified.get("finops") or {}
+            if (selection.get("agent_mode") != ("adopt" if action == "link" else "create")
+                    or not selection.get("billing_scope") or not selection.get("data_role_ref")
+                    or (action == "link" and not selection.get("native_agent_ref"))):
+                raise HTTPException(409, detail={"code": "binding_selection_incomplete"})
+        elif (action == "link" and set(request) == {"action", "configuration_revision", "native_resource_ref"}
                 and isinstance(request["native_resource_ref"], dict)):
             reference = request["native_resource_ref"]
         elif action == "create" and set(request) == {"action", "configuration_revision"}:
@@ -104,9 +233,27 @@ class BindingStore:
                 "tenant_id", "project_id", "source_connection_id", "record_type", "record_id", "record_revision"
         } or not all(isinstance(value, str) and value for value in reference.values())):
             raise HTTPException(422, detail={"code": "validation_error"})
+        if (self.service_id == "finops" and reference is not None and (
+                reference.get("record_type") != "finops_agent"
+                or reference.get("record_id") != selection["native_agent_ref"]
+                or reference.get("record_revision") in {"HEAD", "latest", "null"})):
+            raise HTTPException(404, detail={"code": "not_found"})
         connection = verified["connection_ref"]
-        if (reference is not None and (reference["tenant_id"], reference["project_id"], reference["source_connection_id"])
-                != (self.tenant_id, self.project_id, connection["source_connection_id"])):
+        if self.service_id == "transform":
+            expected = verified.get("definition_ref") or verified.get("executor_binding_ref")
+            if action == "link" and (reference is None or reference != expected):
+                raise HTTPException(404, detail={"code": "not_found"})
+            if action == "create" and (verified.get("definition_ref") is not None
+                                       or verified.get("transform_definition_create_qualified") is not True):
+                raise HTTPException(503, detail={"code": "provider_unqualified"})
+        elif (reference is not None and (reference["tenant_id"], reference["project_id"], reference["source_connection_id"])
+              != (self.tenant_id, self.project_id, connection["source_connection_id"])):
+            raise HTTPException(404, detail={"code": "not_found"})
+        if self.service_id == "well_architected" and reference is not None and (
+                reference["record_type"] != "agent_profile" or not re.fullmatch(
+                    rf"arn:aws:wellarchitected:{re.escape(verified['region'])}:{verified['account_id']}:profile/[A-Za-z0-9_-]+",
+                    reference["record_id"],
+                )):
             raise HTTPException(404, detail={"code": "not_found"})
         if request.get("configuration_revision") != verified["configuration_revision"]:
             raise HTTPException(412, detail={"code": "precondition_failed"})
@@ -123,16 +270,27 @@ class BindingStore:
                 raise HTTPException(409, detail={"code": "idempotency_conflict"})
             return await self.operation(original.operation_id)
 
+        if self.service_id == "well_architected":
+            if await self._wa_cleanup_pending(verified["configuration_id"]):
+                raise HTTPException(409, detail={"code": "binding_cleanup_in_progress"})
+            if await active_generation(self.session, self.tenant_id,
+                                       configuration_id=verified["configuration_id"]):
+                raise HTTPException(409, detail={"code": "native_generation_active"})
         operation_id = str(uuid4())
+        authorization = verified["authorization"]
+        if self.service_id == "well_architected":
+            authorization = {**authorization, "role_qualification_hash": _digest(verified["source_role_qualification"])}
         intent = SetupIntent(tenant_id=self.tenant_id, operation_id=operation_id,
                              product_id=self.product_id, project_id=self.project_id, service_id=self.service_id,
                              actor_id=verified["authorization"]["actor_id"], idempotency_key=key,
                              configuration_id=verified["configuration_id"], scope=verified["scope"],
-                             request=request, binding_generation=1, authorization=verified["authorization"],
+                             request=request, binding_generation=1, authorization=authorization,
                              intent_hash="")
         intent.intent_hash = _intent_hash(intent)
         operation = BindingOperation(tenant_id=self.tenant_id, operation_id=operation_id,
-                                     action=action, state="accepted", revision=1, gaps=[], attempts=0)
+                                     action=action, state="blocked" if self.service_id == "finops" else "accepted",
+                                     revision=1, gaps=["native_unqualified"] if self.service_id == "finops" else [],
+                                     attempts=0)
         work = SetupWork(tenant_id=self.tenant_id, work_id=str(uuid4()), operation_id=operation_id,
                          generation=1, due_at=datetime.now(UTC), attempts=0)
         self.session.add_all((intent, operation, work))
@@ -145,7 +303,11 @@ class BindingStore:
         return operation
 
     async def control(self, request, key, etag, verified):
+        if self.service_id == "well_architected" and not isinstance(verified.get("source_role_qualification"), dict):
+            raise HTTPException(409, detail={"code": "provider_unqualified"})
         action = request.get("action")
+        if self.service_id == "finops" and action not in {"unlink", "cleanup"}:
+            raise HTTPException(422, detail={"code": "validation_error"})
         expected = {"action", "configuration_revision", "binding_id"}
         if action == "cleanup":
             expected.add("owned_cleanup_confirmed")
@@ -173,6 +335,9 @@ class BindingStore:
             raise HTTPException(412, detail={"code": "precondition_failed"})
         if binding.state in {"cleaned", "cleanup_pending"} or (binding.state == "unlinked" and action != "cleanup"):
             raise HTTPException(409, detail={"code": "binding_not_active"})
+        if (self.service_id == "well_architected" and action != "cleanup"
+                and await active_generation(self.session, self.tenant_id, binding_id=binding.binding_id)):
+            raise HTTPException(409, detail={"code": "native_generation_active"})
         receipt = None
         if action == "cleanup":
             receipt = binding.creation_receipt
@@ -185,6 +350,14 @@ class BindingStore:
                     or receipt.get("native_resource_ref") != binding.native_resource_ref
                     or receipt.get("provider_identity") != binding.provider_identity):
                 raise HTTPException(403, detail={"code": "ownership_required"})
+            if self.service_id == "well_architected":
+                try:
+                    await self._wa_cleanup_safe(binding)
+                except ValueError as error:
+                    raise HTTPException(409, detail={"code": str(error)}) from None
+        authorization = verified["authorization"]
+        if self.service_id == "well_architected":
+            authorization = {**authorization, "role_qualification_hash": _digest(verified["source_role_qualification"])}
         operation_id = str(uuid4())
         generation = binding.generation + 1
         changed = await self.session.execute(update(Binding).where(
@@ -200,12 +373,15 @@ class BindingStore:
                              product_id=self.product_id, project_id=self.project_id, service_id=self.service_id,
                              actor_id=verified["authorization"]["actor_id"], idempotency_key=key,
                              configuration_id=binding.configuration_id, scope=binding.scope,
-                             request=request, binding_generation=generation, authorization=verified["authorization"],
+                             request=request, binding_generation=generation, authorization=authorization,
                              owned_resource_receipt=receipt, intent_hash="")
         intent.intent_hash = _intent_hash(intent)
         operation = BindingOperation(tenant_id=self.tenant_id, operation_id=operation_id,
                                      binding_id=binding.binding_id, action=action, state="accepted", revision=1,
                                      gaps=[], attempts=0)
+        if self.service_id == "finops":
+            operation.state = "blocked"
+            operation.gaps = ["native_unqualified"]
         work = SetupWork(tenant_id=self.tenant_id, work_id=str(uuid4()), operation_id=operation_id,
                          generation=generation, due_at=datetime.now(UTC), attempts=0)
         self.session.add_all((intent, operation, work))
@@ -224,10 +400,148 @@ class BindingStore:
                 or intent.request["configuration_revision"] != verified["configuration_revision"]
                 or intent.authorization["delegation_id"] != verified["authorization"]["delegation_id"]
                 or intent.authorization["delegation_revision"] != verified["authorization"]["delegation_revision"]
-                or (intent.request["action"] == "link" and intent.request["native_resource_ref"]["source_connection_id"]
-                    != verified["connection_ref"]["source_connection_id"])):
+                or (self.service_id == "well_architected" and intent.authorization.get("role_qualification_hash")
+                    != _digest(verified.get("source_role_qualification")))
+                or (intent.request["action"] == "link" and (
+                    intent.request["native_resource_ref"] !=
+                    (verified.get("definition_ref") or verified.get("executor_binding_ref"))
+                    if self.service_id == "transform" else
+                    intent.request["native_resource_ref"]["source_connection_id"] !=
+                    verified["connection_ref"]["source_connection_id"]))):
             raise HTTPException(409, detail={"code": "stale_delegation_or_attempt"})
         return intent
+
+    async def _check_retirement(self, intent, receipt):
+        if receipt.ownership != "owned":
+            raise HTTPException(403, detail={"code": "ownership_required"})
+        operation = await self.operation(intent.operation_id)
+        if operation.state not in {"blocked", "failed", "succeeded"}:
+            raise HTTPException(409, detail={"code": "setup_step_reconcile_required"})
+        bindings = (await self.session.scalars(select(Binding).where(
+            Binding.service_id == "finops"))).all()
+        for binding in bindings:
+            if (binding.tenant_id == intent.tenant_id
+                    and isinstance(binding.creation_receipt, dict)
+                    and binding.creation_receipt.get("operation_id") == intent.operation_id
+                    and binding.state not in {"cleanup_pending", "cleanup_failed", "cleaned"}):
+                raise HTTPException(409, detail={"code": "resource_still_referenced"})
+            if (receipt.native_resource_ref is not None and binding.native_resource_ref is not None
+                    and binding.native_resource_ref.get("record_type") == receipt.native_resource_ref["record_type"]
+                    and binding.native_resource_ref.get("record_id") == receipt.native_resource_ref["record_id"]
+                    and binding.state not in {"cleaned", "unlinked"}
+                    and (binding.tenant_id, binding.creation_receipt and binding.creation_receipt.get("operation_id"))
+                    != (intent.tenant_id, intent.operation_id)):
+                raise HTTPException(409, detail={"code": "resource_still_referenced"})
+        receipts = (await self.session.scalars(select(SetupResourceReceipt).where(
+            SetupResourceReceipt.resource_kind == receipt.resource_kind))).all()
+        for other in receipts:
+            if (other.tenant_id, other.operation_id) == (receipt.tenant_id, receipt.operation_id):
+                continue
+            if (receipt.native_resource_ref is not None and other.native_resource_ref is not None
+                    and other.native_resource_ref.get("record_id") == receipt.native_resource_ref["record_id"]
+                    and other.state != "absent"):
+                raise HTTPException(409, detail={"code": "resource_still_referenced"})
+        if receipt.resource_kind != "agent":
+            agent = await self.session.get(SetupResourceReceipt, (
+                intent.tenant_id, intent.operation_id, "agent"))
+            if agent is not None and agent.state != "absent":
+                raise HTTPException(409, detail={"code": "agent_retirement_required"})
+        if receipt.native_resource_ref is not None and receipt.resource_kind in {"billing_view", "data_role"}:
+            versions = (await self.session.execute(select(Configuration, ConfigurationVersion).join(
+                ConfigurationVersion,
+                (Configuration.tenant_id == ConfigurationVersion.tenant_id)
+                & (Configuration.configuration_id == ConfigurationVersion.configuration_id)
+                & (Configuration.current_revision == ConfigurationVersion.revision)
+            ).where(Configuration.service_id == "finops",
+                    Configuration.configuration_id != intent.configuration_id))).all()
+            for _, version in versions:
+                selection = version.settings.get("finops", {})
+                selected = (selection.get("billing_scope") or {}).get("view_ref") if receipt.resource_kind == "billing_view" else selection.get("data_role_ref")
+                if selected == receipt.native_resource_ref["record_id"]:
+                    raise HTTPException(409, detail={"code": "resource_still_referenced"})
+
+    async def record_setup_resource(self, operation_id, verified, resource_kind, ownership, state,
+                                    *, native_resource_ref=None, evidence_digest=None):
+        intent = await self._pinned_intent(operation_id, verified)
+        if (self.service_id != "finops" or resource_kind not in {"billing_view", "data_role", "agent"}
+                or ownership not in {"owned", "adopted"}
+                or state not in {"planned", "unknown", "observed", "absent"}):
+            raise HTTPException(422, detail={"code": "validation_error"})
+        if state in {"observed", "absent"} and (
+                not isinstance(evidence_digest, str)
+                or re.fullmatch(r"[a-f0-9]{64}", evidence_digest) is None):
+            raise HTTPException(409, detail={"code": "readback_required"})
+        if native_resource_ref is not None and (
+                not isinstance(native_resource_ref, dict)
+                or set(native_resource_ref) != {
+                    "tenant_id", "project_id", "source_connection_id", "record_type",
+                    "record_id", "record_revision"
+                } or any(not isinstance(value, str) or not value or value in {"HEAD", "latest", "null"}
+                         for value in native_resource_ref.values())
+                or (native_resource_ref["tenant_id"], native_resource_ref["project_id"],
+                    native_resource_ref["source_connection_id"]) != (
+                        self.tenant_id, self.project_id,
+                        verified["connection_ref"]["source_connection_id"])):
+            raise HTTPException(404, detail={"code": "not_found"})
+        if native_resource_ref is not None and (
+                native_resource_ref["record_type"] != {
+                    "billing_view": "billing_view", "data_role": "data_role", "agent": "finops_agent"
+                }[resource_kind] or (resource_kind == "agent" and intent.request["action"] == "link"
+                    and native_resource_ref["record_id"] != intent.request["native_resource_ref"]["record_id"])):
+            raise HTTPException(404, detail={"code": "not_found"})
+        if resource_kind == "agent" and ownership != (
+                "adopted" if intent.request["action"] == "link" else "owned"):
+            raise HTTPException(409, detail={"code": "setup_step_conflict"})
+        if state == "observed" and native_resource_ref is None:
+            raise HTTPException(409, detail={"code": "readback_required"})
+        existing = await self.session.get(SetupResourceReceipt, (
+            self.tenant_id, operation_id, resource_kind))
+        if existing is None:
+            if state != "planned" or native_resource_ref is not None or evidence_digest is not None:
+                raise HTTPException(409, detail={"code": "setup_step_unrecorded"})
+            receipt = SetupResourceReceipt(tenant_id=self.tenant_id, operation_id=operation_id,
+                                           resource_kind=resource_kind, ownership=ownership,
+                                           state="planned", revision=1)
+            self.session.add(receipt)
+            try:
+                await self.session.commit()
+            except IntegrityError:
+                await self.session.rollback()
+                raise HTTPException(409, detail={"code": "setup_step_conflict"}) from None
+            return receipt
+        if (existing.ownership != ownership or (existing.native_resource_ref is not None
+                and native_resource_ref is not None and existing.native_resource_ref != native_resource_ref)):
+            raise HTTPException(409, detail={"code": "setup_step_conflict"})
+        if (existing.state, existing.native_resource_ref, existing.evidence_digest) == (
+                state, native_resource_ref, evidence_digest):
+            return existing
+        allowed = {
+            "planned": {"unknown", "observed", "absent"},
+            "unknown": {"observed", "absent"},
+            "observed": {"unknown", "absent"},
+            "absent": set(),
+        }
+        if state not in allowed[existing.state] or (state == "absent" and ownership != "owned"):
+            raise HTTPException(409, detail={"code": "setup_step_reconcile_required"})
+        if state == "absent":
+            await self._check_retirement(intent, existing)
+        if state == "absent" and existing.native_resource_ref is not None and (
+                native_resource_ref != existing.native_resource_ref):
+            raise HTTPException(409, detail={"code": "setup_step_conflict"})
+        changed = await self.session.execute(update(SetupResourceReceipt).where(
+            SetupResourceReceipt.tenant_id == self.tenant_id,
+            SetupResourceReceipt.operation_id == operation_id,
+            SetupResourceReceipt.resource_kind == resource_kind,
+            SetupResourceReceipt.revision == existing.revision,
+        ).values(state=state, revision=existing.revision + 1,
+                 native_resource_ref=native_resource_ref or existing.native_resource_ref,
+                 evidence_digest=evidence_digest), execution_options={"synchronize_session": False})
+        if changed.rowcount != 1:
+            await self.session.rollback()
+            raise HTTPException(409, detail={"code": "setup_step_conflict"})
+        await self.session.commit()
+        return await self.session.get(SetupResourceReceipt, (
+            self.tenant_id, operation_id, resource_kind), populate_existing=True)
 
     async def finish_link(self, operation_id, verified, provider):
         intent = await self._pinned_intent(operation_id, verified)
@@ -252,6 +566,14 @@ class BindingStore:
             operation.revision += 1
             await self.session.commit()
             return operation
+        except ProfileIdentityError:
+            if self.service_id != "well_architected":
+                raise
+            operation.state = "blocked"
+            operation.gaps = ["native_scope_mismatch"]
+            operation.revision += 1
+            await self.session.commit()
+            return operation
         if (not isinstance(native, dict) or native.get("native_resource_ref") != reference
                 or native.get("provider_identity", {}).get("region") != verified["region"]
                 or native.get("provider_identity", {}).get("account_id") != verified["account_id"]
@@ -262,6 +584,26 @@ class BindingStore:
             await self.session.commit()
             raise HTTPException(404, detail={"code": "not_found"})
 
+        if self.service_id == "well_architected":
+            if (await self._wa_cleanup_pending(intent.configuration_id)
+                    or await active_generation(self.session, self.tenant_id,
+                                               configuration_id=intent.configuration_id)):
+                operation.state = "blocked"
+                operation.gaps = ["native_scope_change_fenced"]
+                operation.revision += 1
+                work = await self.session.scalar(select(SetupWork).where(
+                    SetupWork.tenant_id == self.tenant_id, SetupWork.operation_id == operation_id))
+                work.blocked_at = datetime.now(UTC)
+                work.last_error = "native_scope_change_fenced"
+                await self.session.commit()
+                return operation
+            if native.get("state") != "ready":
+                operation.state = "blocked"
+                operation.gaps = native.get("gaps") or ["native_scope_unverified"]
+                operation.revision += 1
+                await self.session.commit()
+                return operation
+            await self._claim_profile(reference, verified)
         existing = await self.session.scalar(select(Binding).where(
             Binding.tenant_id == self.tenant_id, Binding.configuration_id == intent.configuration_id,
             Binding.connection_key == _digest(verified["connection_ref"]), Binding.native_key == _digest(reference),
@@ -292,6 +634,8 @@ class BindingStore:
         operation = await self.operation(operation_id)
         if intent.request["action"] != "create" or operation.state == "succeeded":
             return operation
+        if self.service_id == "transform" and verified.get("transform_definition_create_qualified") is not True:
+            raise HTTPException(503, detail={"code": "provider_unqualified"})
         if operation.state == "accepted":
             claimed = await self.session.execute(update(BindingOperation).where(
                 BindingOperation.tenant_id == self.tenant_id,
@@ -304,9 +648,25 @@ class BindingStore:
             if claimed.rowcount != 1:
                 return await self.operation(operation_id)
             operation.state = "running"
+            if (self.service_id == "well_architected"
+                    and await active_generation(self.session, self.tenant_id,
+                                                configuration_id=intent.configuration_id)):
+                operation.state = "blocked"
+                operation.gaps = ["native_scope_change_fenced"]
+                operation.revision += 1
+                work = await self.session.scalar(select(SetupWork).where(
+                    SetupWork.tenant_id == self.tenant_id, SetupWork.operation_id == operation_id))
+                work.blocked_at = datetime.now(UTC)
+                work.last_error = "native_scope_change_fenced"
+                await self.session.commit()
+                return operation
             try:
                 native = await provider.create(intent, verified)
             except (ConnectionError, TimeoutError, httpx.TransportError):
+                native = None
+            except ProfileIdentityError:
+                if self.service_id != "well_architected":
+                    raise
                 native = None
         elif operation.state in {"running", "outcome_unknown", "waiting"}:
             if operation.reconcile_checks >= 3:
@@ -317,6 +677,10 @@ class BindingStore:
             try:
                 native = await provider.reconcile(intent, verified, operation.native_candidate_id)
             except (ConnectionError, TimeoutError, httpx.TransportError):
+                native = None
+            except ProfileIdentityError:
+                if self.service_id != "well_architected":
+                    raise
                 native = None
         else:
             return operation
@@ -334,13 +698,24 @@ class BindingStore:
                        for field in ("account_id", "role_arn", "region"))
                 or (reference.get("tenant_id"), reference.get("project_id"),
                     reference.get("source_connection_id")) != (self.tenant_id, self.project_id,
-                                                               verified["connection_ref"]["source_connection_id"])):
+                                                               verified["connection_ref"]["source_connection_id"])
+                or (self.service_id == "transform" and reference.get("record_type") != "transform_definition")):
             operation.state = "outcome_unknown"
             operation.revision += 1
             operation.gaps = ["native_identity_unconfirmed"]
             await self.session.commit()
             return operation
 
+        if self.service_id == "well_architected":
+            await self._claim_profile(reference, verified)
+            if native.get("state") != "ready":
+                operation.native_resource_ref = reference
+                operation.creation_receipt = receipt
+                operation.state = "blocked"
+                operation.gaps = native.get("gaps") or ["native_scope_unverified"]
+                operation.revision += 1
+                await self.session.commit()
+                return operation
         connection = verified["connection_ref"]
         existing = await self.session.scalar(select(Binding).where(
             Binding.tenant_id == self.tenant_id, Binding.configuration_id == intent.configuration_id,
@@ -377,6 +752,16 @@ class BindingStore:
     async def request_reconcile(self, operation_id, reason, key, verified):
         intent = await self._pinned_intent(operation_id, verified)
         operation = await self.operation(operation_id)
+        if self.service_id == "finops" and operation.state == "blocked" and operation.gaps == ["native_unqualified"]:
+            if operation.reconcile_key is not None:
+                if operation.reconcile_key != key or operation.reconcile_reason != reason:
+                    raise HTTPException(409, detail={"code": "idempotency_conflict"})
+                return operation
+            operation.reconcile_key = key
+            operation.reconcile_reason = reason
+            operation.revision += 1
+            await self.session.commit()
+            return operation
         if intent.request["action"] != "create" or operation.state == "succeeded":
             raise HTTPException(409, detail={"code": "reconcile_not_available"})
         if operation.reconcile_key == key:
@@ -427,6 +812,9 @@ class BindingStore:
         readiness = binding.readiness
         gaps = binding.gaps
         try:
+            if (self.service_id == "well_architected" and action != "cleanup"
+                    and await active_generation(self.session, self.tenant_id, binding_id=binding.binding_id)):
+                raise ValueError("native_generation_active")
             if action in {"check", "update", "resume"}:
                 native = await provider.read(binding.native_resource_ref, verified)
                 if (native.get("native_resource_ref") != binding.native_resource_ref
@@ -439,9 +827,31 @@ class BindingStore:
             elif action == "cleanup":
                 if intent.owned_resource_receipt != binding.creation_receipt:
                     raise ValueError("ownership_required")
-                absent = await provider.cleanup(binding.native_resource_ref, verified, intent.owned_resource_receipt)
-                if not absent:
-                    raise ValueError("native_absence_unverified")
+                if self.service_id == "well_architected":
+                    await self._wa_cleanup_safe(binding, operation_id)
+                if self.service_id == "transform":
+                    receipt = await provider.cleanup(binding.native_resource_ref, verified,
+                                                     intent.owned_resource_receipt, intent)
+                    evidence = receipt.get("absence_evidence_ref") if isinstance(receipt, dict) else None
+                    reference = binding.native_resource_ref
+                    if (not isinstance(receipt, dict) or receipt.get("absent") is not True
+                        or receipt.get("intent_hash") != intent.intent_hash
+                        or receipt.get("operation_id") != intent.operation_id
+                        or receipt.get("creation_receipt") != intent.owned_resource_receipt
+                        or receipt.get("native_resource_ref") != reference
+                        or receipt.get("provider_identity") != binding.provider_identity
+                        or not isinstance(evidence, dict)
+                        or evidence.get("tenant_id") != self.tenant_id
+                        or evidence.get("project_id") != self.project_id
+                        or evidence.get("record_type") != "transform_absence"
+                        or evidence.get("record_id") != reference.get("record_id")
+                        or not evidence.get("record_revision")):
+                        raise ValueError("native_absence_unverified")
+                    operation.cleanup_receipt = receipt
+                else:
+                    absent = await provider.cleanup(binding.native_resource_ref, verified, intent.owned_resource_receipt)
+                    if not absent:
+                        raise ValueError("native_absence_unverified")
                 target_state = "cleaned"
             elif action == "unlink":
                 target_state = "unlinked"
@@ -452,6 +862,8 @@ class BindingStore:
                               ["native_readback_unavailable"])
             if action == "cleanup":
                 target_state = "cleanup_failed"
+            elif self.service_id == "well_architected" and str(error) == "native_generation_active":
+                target_state = "suspended"
             operation.revision += 1
             work = await self.session.scalar(select(SetupWork).where(
                 SetupWork.tenant_id == self.tenant_id, SetupWork.operation_id == operation_id))
@@ -493,10 +905,18 @@ def create_bindings_router(backend_dependency):
                             idempotency_key: str | None = Header(None, alias="Idempotency-Key"),
                             if_match: str | None = Header(None, alias="If-Match"),
                             backend=Depends(backend_dependency)):
-        if service_id != "security":
+        if service_id not in {"security", "devops", "finops", "well_architected", "transform"}:
             raise HTTPException(404, detail={"code": "not_found"})
         if not idempotency_key or re.fullmatch(r"[A-Za-z0-9_-]{16,128}", idempotency_key) is None:
             raise HTTPException(428 if not idempotency_key else 422, detail={"code": "precondition_required" if not idempotency_key else "validation_error"})
+        if service_id == "finops" and body.get("action") not in {"create", "link", "unlink", "cleanup"}:
+            raise HTTPException(422, detail={"code": "validation_error"})
+        if service_id == "finops" and body.get("action") in {"unlink", "cleanup"}:
+            required = {"action", "configuration_revision", "binding_id"}
+            if body["action"] == "cleanup":
+                required.add("owned_cleanup_confirmed")
+            if set(body) != required or (body["action"] == "cleanup" and body["owned_cleanup_confirmed"] is not True):
+                raise HTTPException(422, detail={"code": "validation_error"})
         operation = await backend.start_binding(product_id, project_id, service_id, body, idempotency_key, if_match)
         response.headers["ETag"] = f'"{operation.revision}"'
         response.headers["Cache-Control"] = "no-store"
@@ -505,7 +925,7 @@ def create_bindings_router(backend_dependency):
     @router.get("/binding-operations/{operation_id}", operation_id="getBindingOperation")
     async def get_operation(product_id: str, project_id: str, service_id: str, operation_id: str,
                             backend=Depends(backend_dependency)):
-        if service_id != "security":
+        if service_id not in {"security", "devops", "finops", "well_architected", "transform"}:
             raise HTTPException(404, detail={"code": "not_found"})
         return view_operation(await backend.get_binding_operation(product_id, project_id, service_id, operation_id))
 
@@ -514,7 +934,7 @@ def create_bindings_router(backend_dependency):
                                 body: dict, response: Response,
                                 idempotency_key: str | None = Header(None, alias="Idempotency-Key"),
                                 backend=Depends(backend_dependency)):
-        if service_id != "security":
+        if service_id not in {"security", "devops", "finops", "well_architected", "transform"}:
             raise HTTPException(404, detail={"code": "not_found"})
         if not idempotency_key or re.fullmatch(r"[A-Za-z0-9_-]{16,128}", idempotency_key) is None:
             raise HTTPException(428 if not idempotency_key else 422,
@@ -530,7 +950,7 @@ def create_bindings_router(backend_dependency):
     @router.get("/bindings", operation_id="listBindings")
     async def list_bindings(product_id: str, project_id: str, service_id: str, response: Response,
                             backend=Depends(backend_dependency)):
-        if service_id != "security":
+        if service_id not in {"security", "devops", "finops", "well_architected", "transform"}:
             raise HTTPException(404, detail={"code": "not_found"})
         bindings = await backend.list_bindings(product_id, project_id, service_id)
         response.headers["ETag"] = f'"{_digest([(item.binding_id, item.revision) for item in bindings])}"'
@@ -540,7 +960,7 @@ def create_bindings_router(backend_dependency):
     @router.get("/bindings/{binding_id}", operation_id="getBinding")
     async def get_binding(product_id: str, project_id: str, service_id: str, binding_id: str, response: Response,
                           backend=Depends(backend_dependency)):
-        if service_id != "security":
+        if service_id not in {"security", "devops", "finops", "well_architected", "transform"}:
             raise HTTPException(404, detail={"code": "not_found"})
         binding = await backend.get_binding(product_id, project_id, service_id, binding_id)
         response.headers["ETag"] = f'"{binding.revision}"'

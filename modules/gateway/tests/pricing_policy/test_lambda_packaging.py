@@ -134,7 +134,10 @@ def test_dockerfile_bakes_the_package_into_the_image():
 def _deploy_build_program():
     root = GATEWAY.parents[1]
     spec = yaml.safe_load((root / "codebuild/bs-gateway-build.yml").read_text())
-    assert spec["phases"]["build"]["commands"] == ["bash platform/scripts/publish-shared-image.sh adp-gateway"]
+    assert spec["phases"]["build"]["commands"] == [
+        "python3 -m pip install uv==0.13.5",
+        "bash platform/scripts/publish-shared-image.sh adp-gateway",
+    ]
     # CodeBuild runs post_build after failure too. The helper must be the only writer.
     assert not spec["phases"].get("post_build", {}).get("commands")
     return (root / "platform/scripts/publish-shared-image.sh").read_text()

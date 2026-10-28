@@ -116,7 +116,9 @@ class DispatchRecoveryService(ApprovalService):
                     amendment_json=amendment_json,
                     created_at=now,
                     expires_at=now
-                    + timedelta(seconds=min(3600, original.max_runtime_seconds)),
+                    + timedelta(
+                        seconds=self.authority_lifetime_seconds(original, review_terms)
+                    ),
                     revoked=False,
                 )
                 session.add(row)
@@ -145,6 +147,10 @@ class DispatchRecoveryService(ApprovalService):
             ):
                 raise ApprovalDenied("recovery request key names a different admission")
             return self.ticket(row, original, principal.subject)
+
+    @classmethod
+    def authority_lifetime_seconds(cls, original, review_terms):
+        return min(3600, original.max_runtime_seconds)
 
     @classmethod
     def ticket(cls, row, original, subject):
