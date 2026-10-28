@@ -131,7 +131,7 @@ from .identity import MAX_ALLOCATION_ID_LENGTH
 # returned. That is the safe direction, but it fails quietly as "nothing to release"
 # rather than loudly as "the schema is behind", which is exactly what
 # `check_schema_version` exists to convert into the latter.
-SCHEMA_VERSION = 16
+SCHEMA_VERSION = 17
 
 
 class SupportsExecute(Protocol):
@@ -1844,7 +1844,27 @@ UPGRADES[16] = (
     "'saved-plan-completion','partial-apply-repair','unstarted-bootstrap'))",
 )
 
+UPGRADES[17] = (
+    "ALTER TABLE harness_recovery_settlements DROP CONSTRAINT IF EXISTS "
+    "harness_recovery_settlements_operation_id_key",
+    "CREATE UNIQUE INDEX IF NOT EXISTS harness_recovery_settlements_claim_key "
+    "ON harness_recovery_settlements(operation_id,claim_fence_token)",
+)
+
 DOWNGRADES: dict[int, tuple[str, ...]] = {
+    17: (
+        """DO $$ BEGIN
+            IF EXISTS(SELECT 1 FROM harness_recovery_settlements
+                      GROUP BY operation_id HAVING count(*)>1)
+               OR EXISTS(SELECT 1 FROM harness_provider_retries
+                         WHERE proof::jsonb ? 'settled_bootstrap') THEN
+                RAISE EXCEPTION 'cannot discard per-claim recovery history';
+            END IF;
+        END $$""",
+        "ALTER TABLE harness_recovery_settlements ADD CONSTRAINT "
+        "harness_recovery_settlements_operation_id_key UNIQUE(operation_id)",
+        "DROP INDEX harness_recovery_settlements_claim_key",
+    ),
     16: (
         """DO $$ BEGIN
             IF EXISTS(SELECT 1 FROM harness_provider_retries
