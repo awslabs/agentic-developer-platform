@@ -1417,6 +1417,64 @@ test("clean base movement revalidates without repeated publication or spending r
   assert.equal(await state.git("--git-dir", state.remote, "rev-parse", "story"), state.sha);
 });
 
+for (const race of ["merge observation", "last branch read"]) {
+  test(`clean base movement during ${race} revalidates without a repair commit`, async t => {
+    const state = await fixture(t);
+    state.envelope.cycle.reviewer_owned_delivery = true;
+    await state.git("checkout", "-b", "main");
+    await writeFile(join(state.workspace, "base.md"), "independent base change\n");
+    await state.git("add", ".");
+    await state.git("commit", "-m", "base update");
+    const nextBase = await state.git("rev-parse", "HEAD");
+    await state.git("push", state.remote, "main");
+    await state.git("checkout", "story");
+    let inDelivery = false, moved = false, merged = false, reviews = 0, waits = 0, merges = 0;
+    const advance = () => { moved = true; state.pr.base.sha = nextBase; };
+    const github = { ...state.github,
+      getPullRequest: async () => ({ ...await state.github.getPullRequest(), merged }),
+      getBranch: async () => {
+        if (inDelivery && !moved && race === "last branch read") advance();
+        return { commit: { sha: state.pr.base.sha } };
+      },
+      merge: async (_number: number, head: string) => {
+        assert.equal(head, state.sha);
+        assert.equal(reviews, 2, "The advanced base must be reviewed before merge");
+        assert.equal(state.pr.base.sha, nextBase);
+        merges++; merged = true; return "c".repeat(40);
+      },
+      queueEntry: async () => null,
+      enqueue: async () => assert.fail("No merge queue is configured"),
+    };
+    const result = await runEngineReview(state.envelope, state.runtime, {
+      github,
+      review: async prompt => {
+        reviews++;
+        assert.match(prompt, new RegExp(`base commit ${reviews === 1 ? state.sha : nextBase}`));
+        return approved;
+      },
+      fix: async () => assert.fail("A clean base race must not prepare or publish a repair"),
+      checks: async head => checkObservation(head, "passed", state.pr.base.sha),
+      wait: async () => { assert.equal(++waits, 1); },
+      deliver: async (review, envelope) => {
+        inDelivery = true;
+        try {
+          return await deliverEngineReview(github, review, envelope, async () => {}, async head => {
+            if (!moved && race === "merge observation") advance();
+            return { ...checkObservation(head, "passed", state.pr.base.sha),
+              merge_state: "eligible", merge_reasons: [], merge_method: "rebase", pr_node_id: "PR_7" };
+          });
+        } finally { inDelivery = false; }
+      },
+    });
+    assert.equal(result.merged, true);
+    assert.equal(reviews, 2);
+    assert.equal(merges, 1);
+    assert.equal(result.sha, state.sha);
+    assert.equal(await state.git("rev-parse", "HEAD"), state.sha);
+    assert.equal(await state.git("--git-dir", state.remote, "rev-parse", "story"), state.sha);
+  });
+}
+
 test("canonical strict-base repair still integrates and validates the published child", async t => {
   const state = await fixture(t);
   state.envelope.cycle.reviewer_owned_delivery = true;
