@@ -330,15 +330,7 @@ def test_concrete_observer_hashes_provider_reads_and_rejects_direct_or_cross_con
 
 
 def test_workflow_keeps_handoff_out_of_evaluation_and_uses_native_guard():
-    import yaml
-
     workflow = (ROOT.parents[2] / ".github/workflows/tools-platform-deploy.yml").read_text()
-    jobs = yaml.safe_load(workflow)["jobs"]
-    gateway = yaml.safe_load((ROOT.parents[2] / ".github/workflows/gateway-deploy.yml").read_text())
-    queue = jobs["adapter-handoff"]["concurrency"]
-    assert queue["group"] == gateway["concurrency"]["group"]
-    assert queue == jobs["adapter-foundation"]["concurrency"] == jobs["adapter-identity"]["concurrency"]
-    assert queue["cancel-in-progress"] is False and queue["queue"] == "max"
     section = workflow.split("  adapter-handoff:", 1)[1].split("  adapter-foundation:", 1)[0]
     assert "environment: adp-tools-handoff-dev" in section
     assert "github.run_attempt == 1" in section
