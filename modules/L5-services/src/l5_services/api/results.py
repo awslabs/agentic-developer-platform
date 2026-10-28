@@ -42,6 +42,28 @@ def create_results_router(backend_dependency):
         response.headers["Cache-Control"] = "no-store"
         return result
 
+    @router.get("/results/{result_id}/publication-status", operation_id="getFinopsPublicationStatus")
+    async def get_finops_publication_status(product_id: str, project_id: str, service_id: str,
+                                            result_id: str, response: Response,
+                                            backend=Depends(backend_dependency)):
+        if service_id != "finops":
+            raise HTTPException(404, detail={"code": "not_found"})
+        store = await scoped(backend, product_id, project_id, service_id, cost_read=True)
+        status = await store.finops_publication_status(result_id)
+        response.headers["Cache-Control"] = "no-store"
+        return status
+
+    @router.get("/results/{result_id}/cost-contributions/{destination}",
+                operation_id="getCostContribution")
+    async def get_cost_contribution(product_id: str, project_id: str, service_id: str, result_id: str,
+                                    destination: str, response: Response, backend=Depends(backend_dependency)):
+        if service_id != "finops":
+            raise HTTPException(404, detail={"code": "not_found"})
+        store = await scoped(backend, product_id, project_id, service_id, cost_read=True)
+        contribution = await store.cost_contribution(result_id, destination)
+        response.headers["Cache-Control"] = "no-store"
+        return contribution
+
     @router.get("/results/{result_id}/findings", operation_id="listFindings")
     async def list_findings(product_id: str, project_id: str, service_id: str, result_id: str,
                             response: Response, limit: int = Query(25, ge=1, le=100),

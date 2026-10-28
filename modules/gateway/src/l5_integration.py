@@ -973,10 +973,67 @@ class GatewayConfigurationBackend:
 
     async def run_source_rights(self, project_id, runs):
         allowed = await _product_call(permitted_source_refs(self.db, self.actor, project_id))
+        finops_runs = [run for run in runs if run.service_id == "finops"]
+        finops_bindings = {}
+        if finops_runs:
+            rows = (
+                await self.db.scalars(
+                    select(Binding).where(
+                        Binding.tenant_id == self.actor.org_id,
+                        Binding.binding_id.in_([run.binding_id for run in finops_runs]),
+                    )
+                )
+            ).all()
+            finops_bindings = {row.binding_id: row for row in rows}
+            grants = (
+                await self.db.scalars(
+                    select(CredentialServiceDelegation).where(
+                        CredentialServiceDelegation.id.in_(
+                            [(run.admission or {}).get("delegation_id") for run in finops_runs if (run.admission or {}).get("delegation_id")]
+                        ),
+                        CredentialServiceDelegation.tenant_id == self.actor.org_id,
+                        CredentialServiceDelegation.service_id == "l5-worker",
+                        CredentialServiceDelegation.revoked_at.is_(None),
+                        CredentialServiceDelegation.expires_at > datetime.now(UTC),
+                    )
+                )
+            ).all()
+            finops_grants = {grant.id: grant for grant in grants}
+        permitted_connections = set()
+        if finops_runs and self.actor.account_type == "human":
+            connections = await _product_call(authorized_connections(self.db, self.actor))
+            permitted_connections = {item["connection_ref"]["id"] for item, _ in connections if item.get("provider") == "aws"}
+
+        def finops_connection_allowed(run):
+            if run.service_id != "finops":
+                return True
+            binding = finops_bindings.get(run.binding_id)
+            connection = (run.admission or {}).get("connection_ref") or {}
+            grant = finops_grants.get((run.admission or {}).get("delegation_id"))
+            return (
+                self.actor.account_type == "human"
+                and binding is not None
+                and grant is not None
+                and binding.service_id == "finops"
+                and binding.state == "ready"
+                and binding.generation == run.binding_generation
+                and (binding.tenant_id, binding.product_id, binding.project_id) == (self.actor.org_id, run.product_id, project_id)
+                and binding.connection_ref == connection
+                and connection.get("record_type") == "connection"
+                and connection.get("record_id") == connection.get("source_connection_id")
+                and connection.get("record_id") in permitted_connections
+                and (grant.product_id, grant.project_id, grant.credential_id) == (run.product_id, project_id, connection["record_id"])
+                and grant.binding_generation == binding.generation
+                and "credential:session" in grant.operations
+                and "cost_inquiry" in grant.capabilities
+                and {**connection, "record_type": "credential"} in grant.sources
+            )
+
         return [
             run
             for run in runs
-            if all(
+            if finops_connection_allowed(run)
+            and all(
                 isinstance(source, dict)
                 and source.get("tenant_id") == self.actor.org_id
                 and source.get("project_id") == project_id

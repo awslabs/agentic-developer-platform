@@ -18,7 +18,7 @@ async def fence_source(session, *, tenant_id, product_id, project_id, source_ref
                 "source_connection_id", "record_type", "record_id", "record_revision"))
             or not isinstance(reason, str) or not 1 <= len(reason) <= 1000):
         raise ValueError("revocation requires a scoped source and positive watermark")
-    rows = (await session.scalars(select(Publication).join(AssessmentResult, and_(
+    rows = (await session.execute(select(Publication, Run.input).join(AssessmentResult, and_(
         Publication.tenant_id == AssessmentResult.tenant_id,
         Publication.result_id == AssessmentResult.result_id)).join(Run, and_(
         AssessmentResult.tenant_id == Run.tenant_id,
@@ -29,8 +29,11 @@ async def fence_source(session, *, tenant_id, product_id, project_id, source_ref
     identity = tuple(source_ref[field] for field in (
         "tenant_id", "project_id", "source_connection_id", "record_type", "record_id"))
     changed = 0
-    for publication in rows:
-        matched = [source for source in publication.payload.get("source_refs", []) if
+    for publication, run_input in rows:
+        source_refs = ((run_input.get("sources") or [])
+                       if publication.payload.get("kind") == "finops_cost_result"
+                       else publication.payload.get("source_refs", []))
+        matched = [source for source in source_refs if
                    tuple(source.get(field) for field in (
                        "tenant_id", "project_id", "source_connection_id", "record_type", "record_id")) == identity]
         if (watermark <= publication.invalidation_watermark

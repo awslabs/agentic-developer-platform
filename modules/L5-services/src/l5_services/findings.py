@@ -207,6 +207,64 @@ class ResultStore:
             raise HTTPException(404, detail={"code": "not_found"})
         return record[0].payload
 
+    async def finops_publication_status(self, result_id):
+        detail = await self.get(result_id)
+        if detail.get("kind") != "finops_cost_inquiry":
+            raise HTTPException(404, detail={"code": "not_found"})
+        destinations = ("product-context", "engineering-insights")
+        publications = (await self.session.scalars(select(Publication).where(
+            Publication.tenant_id == next(iter(self.runs.values())).tenant_id,
+            Publication.result_id == result_id, Publication.result_version == detail["revision"],
+            Publication.destination.in_(destinations),
+            Publication.payload["kind"].as_string() == "finops_cost_result",
+        ))).all()
+        by_destination = {publication.destination: publication for publication in publications}
+        consumers = []
+        for destination in destinations:
+            publication = by_destination.get(destination)
+            status = {"destination": destination, "state": publication.state if publication else "missing",
+                      "projection_verified_on_ack": False}
+            if publication is not None:
+                status["publication_id"] = publication.publication_id
+                if publication.last_error:
+                    status["last_error"] = publication.last_error
+                if (publication.state == "published" and publication.receipt is not None
+                        and publication.invalidation_watermark == 0):
+                    status["receipt_id"] = publication.receipt["receipt_id"]
+                    status["consumer_revision"] = publication.receipt["consumer_revision"]
+                    status["projection_verified_on_ack"] = True
+            consumers.append(status)
+        return {"result_id": result_id, "revision": detail["revision"], "consumers": consumers}
+
+    async def cost_contribution(self, result_id, destination):
+        from l5_services.models.publication import Publication
+
+        detail = await self.get(result_id)
+        if detail.get("kind") != "finops_cost_inquiry" or destination not in {
+                "product-context", "engineering-insights"}:
+            raise HTTPException(404, detail={"code": "not_found"})
+        publication = await self.session.scalar(select(Publication).where(
+            Publication.tenant_id == next(iter(self.runs.values())).tenant_id,
+            Publication.result_id == result_id, Publication.result_version == detail["revision"],
+            Publication.destination == destination, Publication.state == "published",
+            Publication.invalidation_watermark == 0,
+        ))
+        if publication is None or publication.receipt is None:
+            raise HTTPException(404, detail={"code": "not_found"})
+        payload = publication.payload
+        if (payload.get("kind") != "finops_cost_result"
+                or payload.get("scope") != detail["scope"]
+                or payload.get("result_ref", {}).get("record_id") != result_id
+                or payload["result_ref"].get("record_revision") != str(detail["revision"])
+                or payload.get("cost") != {field: value for field, value in detail.items()
+                                           if field not in {"result_id", "revision", "scope"}}
+                or sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+                != publication.contribution_hash):
+            raise HTTPException(404, detail={"code": "not_found"})
+        return {**payload, "contribution_hash": publication.contribution_hash,
+                "citation": {"result_ref": payload["result_ref"],
+                             "evidence_refs": payload["evidence_refs"]}}
+
     async def findings(self, result_id, cursor=None):
         await self.get(result_id)
         query = select(Finding).where(Finding.result_id == result_id,

@@ -48,6 +48,7 @@ class ExecutionService:
     def __init__(self, sessions, source_client, adapter, publish, authorize,
                  *, archive_store=None, clock=None, binding_authorize=None, verify_event_target=None,
                  context_client=None, verify_source_revocation=None, finops_adapter=None,
+                 finops_context_client=None, finops_insights_client=None, budget_guard=None,
                  transform_adapter=None):
         self.sessions = sessions
         self.source_client = source_client
@@ -59,6 +60,9 @@ class ExecutionService:
         self.binding_authorize = binding_authorize
         self.verify_event_target = verify_event_target
         self.context_client = context_client
+        self.finops_context_client = finops_context_client
+        self.finops_insights_client = finops_insights_client
+        self.budget_guard = budget_guard
         self.verify_source_revocation = verify_source_revocation
         self.finops_adapter = finops_adapter
         self.transform_adapter = transform_adapter

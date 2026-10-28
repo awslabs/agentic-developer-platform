@@ -623,6 +623,12 @@ async def test_truthful_results(case, tmp_path):
             evidence = (await session.scalars(select(AssessmentResult))).one()
             assert evidence.payload["native_artifact"] == native["answer_artifact"]
             assert evidence.payload["billing_pages"] == billing["pages"]
+            from l5_services.models.publication import Publication
+
+            publications = (await session.scalars(select(Publication))).all()
+            assert {item.destination for item in publications} == {"product-context", "engineering-insights"}
+            assert all(item.result_id == result_id and item.state == "pending"
+                       and item.receipt is None for item in publications)
 
         class Backend:
             def __init__(self, session):

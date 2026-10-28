@@ -211,6 +211,10 @@ async def finish_work(sessions, claim, *, state, provider_state=None, next_kind=
                 from l5_services.publication.contributions import create_publication
 
                 session.add(create_publication(run, assessment, detail, findings, now=now))
+            elif run.service_id == "finops":
+                from l5_services.publication.contributions import create_finops_publications
+
+                session.add_all(create_finops_publications(run, assessment, detail, now=now))
         successor = None
         if next_kind is not None:
             successor = Work(tenant_id=claim.tenant_id, work_id=str(uuid4()),

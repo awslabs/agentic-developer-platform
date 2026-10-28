@@ -33,7 +33,7 @@ FINOPS_AUTHORITY_FIELDS = frozenset({
     "binding_state", "connection_ref", "binding_connection_ref", "delegation_id",
     "delegation_version", "delegation_active", "native_qualified", "native_agent_ref",
     "billing_scope", "profile_ref", "trigger", "adapter_revision", "visibility", "classification",
-    "causal_origin", "exclusions", "max_bytes", "max_files", "monitoring_policy", "limits",
+    "causal_origin", "exclusions", "max_bytes", "max_files", "monitoring_policy", "limits", "event_id",
 })
 
 

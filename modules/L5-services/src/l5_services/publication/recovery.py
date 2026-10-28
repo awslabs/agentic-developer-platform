@@ -14,7 +14,11 @@ from l5_services.publication.invalidation import validate_invalidation_receipt
 def _scope_conditions(client):
     if client.scope is None:
         raise ValueError("Context repair sweep requires a verified delegation scope")
+    kind = "finops_cost_result" if getattr(client, "finops", False) else None
     return (
+        Publication.destination == getattr(client, "destination", "product-context"),
+        (Publication.payload["kind"].as_string() == kind if kind
+         else Publication.payload["kind"].as_string().is_(None)),
         Publication.tenant_id == client.scope["tenant_id"],
         Publication.payload["scope"]["product_id"].as_string() == client.scope["product_id"],
         Publication.payload["scope"]["project_id"].as_string() == client.scope["project_id"],
