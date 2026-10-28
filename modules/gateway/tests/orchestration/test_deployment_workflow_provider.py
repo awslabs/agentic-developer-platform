@@ -424,9 +424,7 @@ async def test_product_owned_workflow_name_does_not_select_a_platform_caller(pro
 async def test_generic_delivery_can_repair_workflow_without_rebuilding_artifact(provider, for_dispatch):
     provider.dispatch_revision = "c" * 40
     provider.workflow_contents = {SOURCE: YAML + b"# older workflow at the verified artifact source\n"}
-    definition = await provider.provider.definition(
-        provider.binding, provider.workflow, SOURCE, for_dispatch=for_dispatch, generic_delivery=True
-    )
+    definition = await provider.provider.definition(provider.binding, provider.workflow, SOURCE, for_dispatch=for_dispatch, generic_delivery=True)
     assert definition.approved_revision == APPROVED
     assert definition.source_revision == SOURCE
     assert definition.blob_sha == provider.definition.blob_sha
