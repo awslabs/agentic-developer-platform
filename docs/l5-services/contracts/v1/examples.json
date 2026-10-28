@@ -112,6 +112,49 @@
     }
   },
   {
+    "schema": "RunInput",
+    "valid": true,
+    "value": {
+      "service_id": "finops",
+      "capability": "cost_inquiry",
+      "configuration_revision": 1,
+      "binding_id": "binding-example",
+      "question": "How much did January cost?",
+      "query": {
+        "start": "2026-01-01",
+        "end": "2026-02-01",
+        "metric": "UnblendedCost",
+        "granularity": "MONTHLY",
+        "group_by": [
+          "SERVICE"
+        ],
+        "currency": "USD"
+      }
+    }
+  },
+  {
+    "schema": "RunInput",
+    "valid": false,
+    "value": {
+      "service_id": "finops",
+      "capability": "cost_inquiry",
+      "configuration_revision": 1,
+      "binding_id": "binding-example",
+      "question": "How much did January cost?",
+      "query": {
+        "start": "2026-01-01",
+        "end": "2026-02-01",
+        "metric": "UnblendedCost",
+        "granularity": "MONTHLY",
+        "group_by": [
+          "SERVICE"
+        ],
+        "currency": "USD",
+        "billing_view_ref": "caller-selected-view"
+      }
+    }
+  },
+  {
     "schema": "BindingInput",
     "valid": false,
     "value": {

@@ -10,6 +10,16 @@ Server-derived scope, delegation and credentials are deliberately absent from
 public request bodies. Native resource references are candidates to authorize,
 never proof of rights. Run requests cannot enable endpoint validation or remediation.
 
+The FinOps cost-inquiry input and result definitions are additive to the shared v1
+schemas. Request shape validation accepts the FinOps variant, but the host rejects
+native submission with `native_unqualified` until supported automation, recovery
+and billing isolation have private qualification evidence. Configuration writes and result
+routes are not activated by this schema addition. The read-only FinOps options
+route exposes `cost_inquiry` with specific unresolved prerequisites and an owned
+unresolved Module/Feature mapping; it neither presumes a repository nor grants
+native spending authority. Other configuration routes remain closed pending
+qualified setup and integration.
+
 Public mutation replay still requires current authority. Configuration updates
 replace the complete explicit settings payload; refresh is separate and retains
 overrides. Only named Profile-inherited L5 fields can be overridden, with values typed by

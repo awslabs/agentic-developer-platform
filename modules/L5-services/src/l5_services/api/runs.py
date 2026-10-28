@@ -37,7 +37,7 @@ def create_runs_router(backend_dependency):
         idempotency_key: str | None = Header(None, alias="Idempotency-Key"),
         backend=Depends(backend_dependency),
     ):
-        if service_id not in {"security", "devops"}:
+        if service_id not in {"security", "devops", "finops"}:
             raise HTTPException(404, detail={"code": "not_found"})
         if idempotency_key is None:
             raise HTTPException(428, detail={"code": "precondition_required"})

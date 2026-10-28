@@ -93,6 +93,8 @@ class ExecutionService:
                 initial = await session.get(Run, (claim.tenant_id, claim.run_id))
                 if initial is None or initial.revision != claim.run_revision:
                     raise ValueError("stale run identity")
+                if initial.service_id == "finops":
+                    return {"state": "blocked", "provider_state": "not_started"}
                 guarded = (initial.state in {"cancelled", "expired", "blocked", "failed", "succeeded"}
                            or initial.deadline_at.replace(tzinfo=initial.deadline_at.tzinfo or UTC) <= now
                            or initial.state == "cancel_requested" and claim.kind != "poll")

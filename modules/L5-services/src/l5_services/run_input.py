@@ -1,9 +1,10 @@
 """Strict public RunInput validation shared by manual and event admission."""
 
+from datetime import UTC, date, datetime
 from typing import Annotated, Literal
 
 from fastapi import HTTPException
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, ValidationInfo, field_validator, model_validator
 
 Identifier = Annotated[str, Field(min_length=1, max_length=255)]
 Revision = Annotated[str, Field(min_length=1, max_length=512)]
@@ -95,10 +96,72 @@ class DevOpsInvestigationInput(BaseModel):
         return self
 
 
+class FinopsCostQuery(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+    start: Annotated[str, Field(pattern=r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")]
+    end: Annotated[str, Field(pattern=r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")]
+    metric: Literal["UnblendedCost"]
+    granularity: Literal["DAILY", "MONTHLY"]
+    group_by: Annotated[list[Literal["SERVICE", "LINKED_ACCOUNT"]], Field(max_length=2)]
+    currency: Annotated[str, Field(pattern=r"^[A-Z]{3}$")]
+
+    @model_validator(mode="after")
+    def fixed_period(self, info: ValidationInfo):
+        try:
+            start, end = date.fromisoformat(self.start), date.fromisoformat(self.end)
+        except ValueError:
+            raise ValueError("valid dates required") from None
+        if start >= end:
+            raise ValueError("end must be after start")
+        today = info.context.get("today") if isinstance(info.context, dict) else None
+        if end > (today if today is not None else datetime.now(UTC).date()):
+            raise ValueError("period must end no later than today UTC")
+        if len(self.group_by) != len(set(self.group_by)):
+            raise ValueError("groupings must be distinct")
+        return self
+
+
+class FinopsRunInput(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+    service_id: Literal["finops"]
+    capability: Literal["cost_inquiry"]
+    configuration_revision: Annotated[int, Field(ge=1)]
+    binding_id: Identifier
+    question: Annotated[str, Field(min_length=1, max_length=4000, pattern=r"\S")]
+    query: FinopsCostQuery
+    sources: Annotated[list[RecordRef], Field(max_length=100)] = Field(default_factory=list)
+    parent_task_ref: RecordRef | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def no_explicit_null(cls, value):
+        if isinstance(value, dict) and any(
+            key in value and value[key] is None for key in ("parent_task_ref", "sources")
+        ):
+            raise ValueError("null references are not allowed")
+        return value
+
+    @model_validator(mode="after")
+    def scoped_sources(self):
+        references = self.sources + ([self.parent_task_ref] if self.parent_task_ref else [])
+        if references and any((reference.tenant_id, reference.project_id) != (
+            references[0].tenant_id, references[0].project_id,
+        ) for reference in references):
+            raise ValueError("references must share scope")
+        if len({reference.model_dump_json() for reference in self.sources}) != len(self.sources):
+            raise ValueError("sources must be distinct")
+        return self
+
+
 def validate_run_input(value):
     try:
         if not isinstance(value, dict):
             raise ValueError("run input must be an object")
-        (DevOpsInvestigationInput if value.get("service_id") == "devops" else RunInput).model_validate(value)
+        service_id = value.get("service_id")
+        model = (FinopsRunInput if service_id == "finops" else
+                 DevOpsInvestigationInput if service_id == "devops" else RunInput)
+        model.model_validate(value)
     except (ValidationError, ValueError):
         raise HTTPException(422, detail={"code": "validation_error"}) from None

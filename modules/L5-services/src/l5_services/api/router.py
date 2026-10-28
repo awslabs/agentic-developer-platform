@@ -17,7 +17,8 @@ def create_router(backend_dependency):
 
     @router.get("/configuration/options", operation_id="getOptions")
     async def get_options(product_id: str, project_id: str, service_id: str, response: Response, backend=Depends(backend_dependency)):
-        _check_service(service_id)
+        if service_id != "finops":
+            _check_service(service_id)
         options = await backend.options(product_id, project_id, service_id)
         response.headers["Cache-Control"] = "no-store"
         return options

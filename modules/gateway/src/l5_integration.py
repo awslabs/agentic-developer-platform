@@ -704,6 +704,8 @@ class GatewayConfigurationBackend:
         return None
 
     async def submit(self, product_id, project_id, service_id, run_input, idempotency_key):
+        if service_id == "finops":
+            raise HTTPException(409, detail={"code": "native_unqualified"})
         if service_id == "devops" and self.actor.account_type == "human":
             receipt = await self.db.get(
                 RunReceipt,

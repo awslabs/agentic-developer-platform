@@ -51,3 +51,250 @@ def test_incident_backend_keeps_devops_queue_and_receipt_scope(queues):
     assert selected.actor.org_id == "tenant-b"
     assert selected.actor.user_id is None
     assert selected.publish is (l5_integration.publish_l5_work if "devops" in queues else None)
+
+
+async def test_unqualified_finops_submission_never_selects_queue_or_admits(queues, monkeypatch):
+    from fastapi import HTTPException
+
+    client_factory = MagicMock()
+    monkeypatch.setattr(l5_integration.boto3, "client", client_factory)
+    selected = l5_integration.backend(
+        service_id="finops",
+        db=SimpleNamespace(bind=None),
+        actor=SimpleNamespace(org_id="tenant-example", user_id="owner-example"),
+        x_l5_delegation_id="delegation-example",
+    )
+    assert selected.publish is None
+    with pytest.raises(HTTPException) as failure:
+        await selected.submit("product-example", "project-example", "finops", {}, "request-example-00001")
+    assert failure.value.status_code == 409
+    assert failure.value.detail == {"code": "native_unqualified"}
+    client_factory.assert_not_called()
+
+
+async def test_finops_options_use_profile_handoff_without_native_work():
+    from unittest.mock import AsyncMock
+
+    profile = {
+        "tenant_id": "tenant-example",
+        "product_id": "product-example",
+        "project_id": "project-example",
+        "revision": 1,
+        "configuration": {"selected_capabilities": [{"capability": "finops", "ownership_mode": "managed"}]},
+    }
+    available = {"coverage": "complete", "next_cursor": None, "items": []}
+    selected = object.__new__(l5_integration.GatewayConfigurationBackend)
+    selected.profile = AsyncMock(return_value=profile)
+    selected.profile_inputs = AsyncMock(return_value=(None, None, available))
+    result = await selected.options("product-example", "project-example", "finops")
+    assert result["service_id"] == "finops"
+    assert result["capabilities"] == ["cost_inquiry"]
+    assert result["readiness"]["status"] == "blocked"
+    assert result["catalog_mapping"]["status"] == "unresolved"
+    assert result["connections"] == []
+    assert result["provider_contacted"] is False
+    selected.profile.assert_awaited_once_with("product-example", "project-example")
+    selected.profile_inputs.assert_awaited_once_with(profile, "product-example", "project-example", "finops")
+
+
+@pytest.fixture
+def finops_readiness_cases():
+    from src.products.configuration import ProjectConfiguration
+
+    reference = {
+        "tenant_id": "tenant-example",
+        "project_id": "project-example",
+        "source_connection_id": "connection-example",
+        "record_type": "connection",
+        "record_id": "connection-example",
+        "record_revision": "version-1",
+    }
+    profile = {
+        "tenant_id": "tenant-example",
+        "product_id": "product-example",
+        "project_id": "project-example",
+        "revision": 1,
+        "configuration": ProjectConfiguration.model_validate(
+            {
+                "selected_capabilities": [{"capability": "finops", "ownership_mode": "managed"}],
+            }
+        ).model_dump(exclude_none=True),
+    }
+    sources = {
+        "coverage": "complete",
+        "next_cursor": None,
+        "items": [{"connection_ref": {"id": "connection-example"}, "record_ref": reference, "resources": []}],
+    }
+    allocation_target = {**reference, "record_type": "product", "record_id": "product-example"}
+    proposed = ProjectConfiguration.model_validate(
+        {
+            "selected_capabilities": [{"capability": "finops", "ownership_mode": "managed"}],
+            "financials": {
+                "allocations": [
+                    {
+                        "id": "allocation-example",
+                        "name": "Proposed cloud budget",
+                        "target_ref": allocation_target,
+                        "amount": {"amount": "999999", "currency": "USD"},
+                        "category": "cloud",
+                        "period_start": "2026-01-01",
+                        "period_end": "2026-12-31",
+                        "approval_status": "proposed",
+                        "owner_ref": {"kind": "user", "id": "owner-example"},
+                    }
+                ]
+            },
+        }
+    ).model_dump(exclude_none=True)
+    return {
+        "selected_owned": (
+            profile,
+            sources,
+            ["region_selection_required", "billing_scope_unverified", "native_unqualified"],
+            [reference],
+            ["cost_inquiry"],
+        ),
+        "unselected": (
+            {**profile, "configuration": {}},
+            sources,
+            ["capability_not_selected", "region_selection_required", "billing_scope_unverified", "native_unqualified"],
+            [reference],
+            [],
+        ),
+        "foreign_only": (
+            profile,
+            {**sources, "items": [{**sources["items"][0], "record_ref": {**reference, "project_id": "foreign-project"}}]},
+            ["connection_revision_unavailable", "region_selection_required", "billing_scope_unverified", "native_unqualified"],
+            [],
+            ["cost_inquiry"],
+        ),
+        "incomplete_page": (
+            profile,
+            {**sources, "coverage": "partial", "next_cursor": "cursor-example"},
+            [
+                "connection_options_incomplete",
+                "connection_revision_unavailable",
+                "region_selection_required",
+                "billing_scope_unverified",
+                "native_unqualified",
+            ],
+            [],
+            ["cost_inquiry"],
+        ),
+        "proposed_allocation": (
+            {**profile, "configuration": proposed},
+            sources,
+            ["region_selection_required", "billing_scope_unverified", "native_unqualified"],
+            [reference],
+            ["cost_inquiry"],
+        ),
+    }
+
+
+async def test_readiness(finops_readiness_cases):
+    from pathlib import Path
+    from unittest.mock import AsyncMock
+
+    import httpx
+    from fastapi import FastAPI
+
+    repository = Path(__file__).resolve().parents[4]
+    record = json.loads((repository / "docs/l5-services/finops/qualification.json").read_text())
+    responses = {}
+    for case_name, (profile, sources, expected_gaps, connections, capabilities) in finops_readiness_cases.items():
+        backend = object.__new__(l5_integration.GatewayConfigurationBackend)
+        backend.profile = AsyncMock(return_value=profile)
+        backend.profile_inputs = AsyncMock(return_value=(None, None, sources))
+        app = FastAPI()
+        app.include_router(l5_integration.create_router(lambda: backend))
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://local.test") as client:
+            prefix = "/v1/products/product-example/projects/project-example/services/finops"
+            response = await client.get(prefix + "/configuration/options")
+            request = {
+                "service_id": "finops",
+                "capability": "cost_inquiry",
+                "configuration_revision": 1,
+                "binding_id": "binding-example",
+                "question": "How much did January cost?",
+                "query": {
+                    "start": "2026-01-01",
+                    "end": "2026-02-01",
+                    "metric": "UnblendedCost",
+                    "granularity": "MONTHLY",
+                    "group_by": [],
+                    "currency": "USD",
+                },
+            }
+            submission = await client.post(prefix + "/runs", json=request, headers={"Idempotency-Key": "readiness-example-00001"})
+        assert response.status_code == 200, (case_name, response.text)
+        options = response.json()
+        assert options["readiness"] == {"capability": "cost_inquiry", "status": "blocked", "gaps": expected_gaps}, case_name
+        assert options["unavailable_reasons"] == expected_gaps, case_name
+        assert options["capabilities"] == capabilities, case_name
+        assert options["connections"] == connections, case_name
+        assert options["sources"] == [] and options["provider_contacted"] is False
+        assert options["catalog_mapping"] == {key: record["catalog_mapping"][key] for key in ("status", "module_id", "feature_id", "owner")}
+        assert options["catalog_mapping"]["status"] == "unresolved"
+        assert options["catalog_mapping"]["module_id"] is None
+        assert options["catalog_mapping"]["feature_id"] is None
+        assert submission.status_code == 409
+        assert submission.json() == {"detail": {"code": "native_unqualified"}}
+        backend.profile.assert_awaited_once_with("product-example", "project-example")
+        backend.profile_inputs.assert_awaited_once_with(profile, "product-example", "project-example", "finops")
+        responses[case_name] = options
+    assert responses["proposed_allocation"] == responses["selected_owned"]
+
+
+async def test_proposed_product_allocation_cannot_authorize_finops_submission():
+    from unittest.mock import AsyncMock
+
+    from fastapi import HTTPException
+
+    from src.products.configuration import ProjectConfiguration
+
+    reference = {
+        "tenant_id": "tenant-example",
+        "project_id": "project-example",
+        "source_connection_id": "connection-example",
+        "record_type": "product",
+        "record_id": "product-example",
+        "record_revision": "version-1",
+    }
+    configuration = ProjectConfiguration.model_validate(
+        {
+            "selected_capabilities": [{"capability": "finops", "ownership_mode": "managed"}],
+            "financials": {
+                "allocations": [
+                    {
+                        "id": "allocation-example",
+                        "name": "Proposed cloud budget",
+                        "target_ref": reference,
+                        "amount": {"amount": "999999", "currency": "USD"},
+                        "category": "cloud",
+                        "period_start": "2026-01-01",
+                        "period_end": "2026-12-31",
+                        "approval_status": "proposed",
+                        "owner_ref": {"kind": "user", "id": "owner-example"},
+                    }
+                ]
+            },
+        }
+    ).model_dump(exclude_none=True)
+    profile = {
+        "tenant_id": "tenant-example",
+        "product_id": "product-example",
+        "project_id": "project-example",
+        "revision": 1,
+        "configuration": configuration,
+    }
+    selected = object.__new__(l5_integration.GatewayConfigurationBackend)
+    selected.profile = AsyncMock(return_value=profile)
+    selected.profile_inputs = AsyncMock(return_value=(None, None, {"coverage": "complete", "next_cursor": None, "items": []}))
+    options = await selected.options("product-example", "project-example", "finops")
+    assert options["readiness"]["status"] == "blocked"
+    assert "native_unqualified" in options["unavailable_reasons"]
+    assert "source_options_unavailable" not in options["unavailable_reasons"]
+    with pytest.raises(HTTPException) as failure:
+        await selected.submit("product-example", "project-example", "finops", {}, "allocation-key-example-01")
+    assert failure.value.status_code == 409
+    assert failure.value.detail == {"code": "native_unqualified"}

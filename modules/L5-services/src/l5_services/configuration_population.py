@@ -47,7 +47,36 @@ def authorized_connection_refs(available_sources: dict, tenant_id: str, project_
     return references
 
 
+def finops_configuration_options(profile: dict, available_sources: dict) -> dict:
+    tenant_id, project_id = profile["tenant_id"], profile["project_id"]
+    selections = (profile.get("configuration") or {}).get("selected_capabilities") or []
+    selected = any(
+        isinstance(item, dict) and item.get("capability") == "finops"
+        and item.get("ownership_mode") != "not_applicable"
+        for item in selections
+    )
+    connections = authorized_connection_refs(available_sources, tenant_id, project_id)
+    reasons = []
+    if not selected:
+        reasons.append("capability_not_selected")
+    if available_sources.get("coverage") != "complete" or available_sources.get("next_cursor") is not None:
+        reasons.append("connection_options_incomplete")
+    if not connections:
+        reasons.append("connection_revision_unavailable")
+    reasons.extend(("region_selection_required", "billing_scope_unverified", "native_unqualified"))
+    return {
+        "service_id": "finops", "connections": connections, "sources": [], "regions": [],
+        "capabilities": ["cost_inquiry"] if selected else [],
+        "unavailable_reasons": reasons, "provider_contacted": False,
+        "readiness": {"capability": "cost_inquiry", "status": "blocked", "gaps": reasons},
+        "catalog_mapping": {"status": "unresolved", "module_id": None, "feature_id": None,
+                            "owner": "FO01 and PranavSharma1000 with SA01 #8683"},
+    }
+
+
 def configuration_options(profile: dict, available_sources: dict, service_id: str = "security") -> dict:
+    if service_id == "finops":
+        return finops_configuration_options(profile, available_sources)
     tenant_id, project_id = profile["tenant_id"], profile["project_id"]
     source_types = {"environment"} if service_id == "devops" else SOURCE_TYPES
     complete = available_sources.get("coverage") == "complete" and available_sources.get("next_cursor") is None

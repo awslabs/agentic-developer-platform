@@ -418,6 +418,24 @@ def schemas():
     definitions["WorkEnvelope"] = obj({"schema_version": {"const": "1.0"}, "work_id": ref("Id"), "generation": ref("Version")})
     for name in ("Configuration", "Binding", "Run", "Result", "Finding", "Triage"):
         definitions[name + "List"] = obj({"items": array(ref(name)), "next_cursor": text(2048)}, optional=("next_cursor",))
+    finops = json.loads((HOME.parents[1] / "finops/contract.json").read_text())["$defs"]
+    definitions.update({name: definition for name, definition in finops.items() if name != "RecordRef"})
+    definitions["RunInput"] = {"oneOf": [definitions["RunInput"], ref("FinopsRunInput")]}
+    definitions["FinopsCatalogMapping"] = obj({"status": {"const": "unresolved"},
+                                                 "module_id": {"type": "null"}, "feature_id": {"type": "null"},
+                                                 "owner": text(255)})
+    definitions["FinopsOptions"] = obj({"service_id": {"const": "finops"},
+                                         "connections": array(ref("RecordRef")),
+                                         "sources": array(ref("RecordRef")),
+                                         "regions": array(text(64)),
+                                         "capabilities": {**array({"const": "cost_inquiry"}, 1), "uniqueItems": True},
+                                         "unavailable_reasons": array(text(255)),
+                                         "provider_contacted": {"const": False},
+                                         "readiness": obj({"capability": {"const": "cost_inquiry"},
+                                                           "status": {"const": "blocked"},
+                                                           "gaps": array(text(255))}),
+                                         "catalog_mapping": ref("FinopsCatalogMapping")})
+    definitions["Options"] = {"oneOf": [definitions["Options"], ref("FinopsOptions")]}
     return {"$schema": "https://json-schema.org/draft/2020-12/schema", "$id": "https://example.org/adp/l5/v1/schemas.json", "$defs": definitions}
 
 
@@ -532,6 +550,8 @@ def artifacts():
         {"schema": "RunInput", "valid": False, "value": {"configuration_revision": 1, "binding_id": "binding-example", "capability": "pentest", "sources": [record]}},
         {"schema": "RunInput", "valid": True, "value": {"configuration_revision": 1, "binding_id": "binding-example", "service_id": "devops", "capability": "investigation", "devops_input": {"kind": "investigation", "resource_refs": [record], "telemetry_refs": [], "question": "What changed?"}}},
         {"schema": "RunInput", "valid": False, "value": {"configuration_revision": 1, "binding_id": "binding-example", "service_id": "devops", "capability": "prevention", "devops_input": {"kind": "investigation", "resource_refs": [record], "telemetry_refs": [], "question": "What changed?"}}},
+        {"schema": "RunInput", "valid": True, "value": {"service_id": "finops", "capability": "cost_inquiry", "configuration_revision": 1, "binding_id": "binding-example", "question": "How much did January cost?", "query": {"start": "2026-01-01", "end": "2026-02-01", "metric": "UnblendedCost", "granularity": "MONTHLY", "group_by": ["SERVICE"], "currency": "USD"}}},
+        {"schema": "RunInput", "valid": False, "value": {"service_id": "finops", "capability": "cost_inquiry", "configuration_revision": 1, "binding_id": "binding-example", "question": "How much did January cost?", "query": {"start": "2026-01-01", "end": "2026-02-01", "metric": "UnblendedCost", "granularity": "MONTHLY", "group_by": ["SERVICE"], "currency": "USD", "billing_view_ref": "caller-selected-view"}}},
         {"schema": "BindingInput", "valid": False, "value": {"action": "cleanup", "configuration_revision": 1, "binding_id": "binding-example"}},
         {"schema": "BindingInput", "valid": True, "value": {"action": "cleanup", "configuration_revision": 1, "binding_id": "binding-example", "owned_cleanup_confirmed": True}},
         {"schema": "Publication", "valid": False, "value": {"publication_id": "publication-example", "result_id": "result-example", "state": "published", "contribution_hash": "0" * 64, "invalidation_watermark": 0}},
