@@ -390,6 +390,12 @@ class Backend:
             "patch",
             "configmap/tool-adapters-contract",
             "--type=json",
+            # Name the same field manager the adapter release itself applies
+            # with. Without it kubectl patch records the default kubectl-patch
+            # manager for /data/config.json, and the next server-side apply of
+            # the replacement container is refused with a conflict on that
+            # field. Only this field's ownership is affected.
+            "--field-manager=adp-tool-adapters",
             "--patch=" + json.dumps(patch),
             mutation=True,
         )

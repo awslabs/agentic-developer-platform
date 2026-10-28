@@ -895,7 +895,7 @@ def test_restarted_adapter_apply_reconciles_existing_runtime_without_duplicate_m
     original_run = backend.deployment.run
 
     def existing_run(args, **kwargs):
-        if args[0] == "kubectl" and "--ignore-not-found" in args:
+        if args[0] == "kubectl" and "--ignore-not-found" in args and "deployment/tool-adapters" in args:
             return json.dumps({"kind": "Other" if state == "invalid" else "Deployment"})
         return original_run(args, **kwargs)
 
@@ -928,7 +928,7 @@ def test_lost_apply_reply_restarts_from_observed_runtime_without_repeating_mutat
     effects = []
 
     def lost_reply(args, **kwargs):
-        if args[0] == "kubectl" and "--ignore-not-found" in args:
+        if args[0] == "kubectl" and "--ignore-not-found" in args and "deployment/tool-adapters" in args:
             return json.dumps({"kind": "Deployment"}) if effects else ""
         if args[0] == "kubectl" and "apply" in args:
             effects.append(json.loads(kwargs["input"]))
@@ -957,6 +957,179 @@ def test_different_cluster_is_refused_before_kubeconfig_or_apply(backend, deploy
     with pytest.raises(deploy_module.DeploymentError, match="cluster_mismatch"):
         backend.deployment.runtime(tmp_path, apply=True)
     assert not any(call[0] == "kubectl" or "update-kubeconfig" in call for call in backend.calls)
+
+
+def handoff_owned_contract(resource_version="4711"):
+    """The contract ConfigMap as the fenced handoff leaves it behind.
+
+    The handoff patches only /data/config.json, so that one field can carry a
+    different field manager while every other key keeps the applied owner.
+    """
+    return {
+        "apiVersion": "v1",
+        "kind": "ConfigMap",
+        "metadata": {
+            "name": "tool-adapters-contract",
+            "namespace": "adp-tools",
+            "resourceVersion": resource_version,
+            "managedFields": [
+                {"manager": "adp-tool-adapters", "operation": "Apply", "fieldsV1": {"f:data": {"f:legacy.json": {}}}},
+                {"manager": "kubectl-patch", "operation": "Update", "fieldsV1": {"f:data": {"f:config.json": {}}}},
+            ],
+        },
+        "data": {"config.json": json.dumps({"release": {"group": "tool-connectors"}}), "legacy.json": "retained"},
+    }
+
+
+def contract_runner(deployment, calls, *, contract, bump=False, refuse_patch=None):
+    """Record the contract read, patch and apply of one runtime application."""
+    original_run = deployment.run
+    state = {"contract": contract}
+
+    def run(args, **kwargs):
+        if args[0] == "kubectl" and "--ignore-not-found" in args:
+            if "deployment/tool-adapters" in args:
+                return ""
+            calls.append(("get", tuple(args)))
+            current = state["contract"]
+            if current and bump:
+                current = copy.deepcopy(current)
+                current["metadata"]["resourceVersion"] = str(int(current["metadata"]["resourceVersion"]) + 1)
+                state["contract"] = current
+            return json.dumps(current) if current else ""
+        if args[0] == "kubectl" and "patch" in args:
+            calls.append(("patch", tuple(args)))
+            if refuse_patch is not None:
+                raise refuse_patch
+            return ""
+        if args[0] == "kubectl" and "apply" in args:
+            calls.append(("apply", json.loads(kwargs["input"])))
+        return original_run(args, **kwargs)
+
+    return run
+
+
+def operations(patch_args):
+    body = next(value for value in patch_args if value.startswith("--patch="))
+    return json.loads(body.removeprefix("--patch="))
+
+
+def test_handoff_owned_contract_field_is_adopted_before_replacement_apply(backend, monkeypatch, tmp_path):
+    """A handoff-patched contract field must not conflict with the replacement."""
+    calls = []
+    monkeypatch.setattr(
+        backend.deployment, "run", contract_runner(backend.deployment, calls, contract=handoff_owned_contract())
+    )
+    evidence = backend.deployment.runtime(tmp_path, apply=True)
+    assert evidence["publication"]["image_digest"] == backend.reference["image_digest"]
+    assert [kind for kind, _ in calls] == ["get", "patch", "apply"]
+    patch_args, manifest = calls[1][1], calls[2][1]
+    rendered = next(item for item in manifest["items"] if item["kind"] == "ConfigMap")
+    assert "configmap/tool-adapters-contract" in patch_args
+    assert "--type=json" in patch_args
+    assert "--field-manager=adp-tool-adapters" in patch_args
+    assert "--force-conflicts" not in patch_args and "--prune" not in patch_args
+    assert operations(patch_args) == [
+        {"op": "test", "path": "/metadata/resourceVersion", "value": "4711"},
+        {"op": "replace", "path": "/data/config.json", "value": rendered["data"]["config.json"]},
+    ]
+
+
+def test_contract_adoption_preserves_every_unrelated_field(backend, monkeypatch, tmp_path):
+    """Only /data/config.json is rewritten; no other key is sent or forced."""
+    calls = []
+    contract = handoff_owned_contract()
+    monkeypatch.setattr(backend.deployment, "run", contract_runner(backend.deployment, calls, contract=contract))
+    backend.deployment.runtime(tmp_path, apply=True)
+    patch_args = calls[1][1]
+    changes = [item for item in operations(patch_args) if item["op"] != "test"]
+    assert [item["path"] for item in changes] == ["/data/config.json"]
+    assert changes[0]["value"] != contract["data"]["config.json"]
+    assert "legacy.json" not in "".join(patch_args)
+    assert "managedFields" not in "".join(patch_args)
+    assert all("deployment" not in value for value in patch_args)
+
+
+@pytest.mark.parametrize("present", [False, True])
+def test_absent_contract_or_field_follows_ordinary_server_side_apply(backend, monkeypatch, tmp_path, present):
+    contract = None
+    if present:
+        contract = handoff_owned_contract()
+        contract["data"].pop("config.json")
+    calls = []
+    monkeypatch.setattr(backend.deployment, "run", contract_runner(backend.deployment, calls, contract=contract))
+    backend.deployment.runtime(tmp_path, apply=True)
+    assert [kind for kind, _ in calls] == ["get", "apply"]
+
+
+@pytest.mark.parametrize("fault", ["foreign_kind", "foreign_name", "missing_resource_version"])
+def test_unexpected_existing_contract_is_refused_before_any_mutation(
+    backend, deploy_module, monkeypatch, tmp_path, fault
+):
+    contract = handoff_owned_contract()
+    if fault == "foreign_kind":
+        contract["kind"] = "Secret"
+    elif fault == "foreign_name":
+        contract["metadata"]["name"] = "other-contract"
+    else:
+        contract["metadata"].pop("resourceVersion")
+    calls = []
+    monkeypatch.setattr(backend.deployment, "run", contract_runner(backend.deployment, calls, contract=contract))
+    with pytest.raises(deploy_module.DeploymentError, match="existing_contract_invalid"):
+        backend.deployment.runtime(tmp_path, apply=True)
+    assert [kind for kind, _ in calls] == ["get"]
+
+
+def test_concurrent_contract_change_is_tested_against_the_read_version(backend, monkeypatch, tmp_path):
+    """Each attempt tests the resourceVersion of its own immediately prior read."""
+    calls = []
+    monkeypatch.setattr(
+        backend.deployment,
+        "run",
+        contract_runner(backend.deployment, calls, contract=handoff_owned_contract(), bump=True),
+    )
+    backend.deployment.runtime(tmp_path, apply=True)
+    backend.deployment.runtime(tmp_path, apply=True)
+    patches = [args for kind, args in calls if kind == "patch"]
+    assert [operations(args)[0] for args in patches] == [
+        {"op": "test", "path": "/metadata/resourceVersion", "value": "4712"},
+        {"op": "test", "path": "/metadata/resourceVersion", "value": "4713"},
+    ]
+
+
+def test_refused_contract_patch_never_forces_or_applies(backend, deploy_module, monkeypatch, tmp_path):
+    """A lost concurrency test fails the stage; it is never forced or ignored."""
+    calls = []
+    monkeypatch.setattr(
+        backend.deployment,
+        "run",
+        contract_runner(
+            backend.deployment,
+            calls,
+            contract=handoff_owned_contract(),
+            refuse_patch=deploy_module.DeploymentError("adapter_command_failed"),
+        ),
+    )
+    with pytest.raises(deploy_module.DeploymentError, match="command_failed"):
+        backend.deployment.runtime(tmp_path, apply=True)
+    assert [kind for kind, _ in calls] == ["get", "patch"]
+    assert "--force-conflicts" not in calls[1][1]
+
+
+def test_contract_patch_rechecks_native_release_owner_before_mutation(deploy_module, environment, monkeypatch):
+    deployment = deploy_module.Deployment(environment)
+    calls = []
+
+    def refuse(_environment, **_kwargs):
+        raise deploy_module.guard_release.GuardRefused("native_release_guard_refused")
+
+    monkeypatch.setattr(deploy_module.guard_release, "authorize", refuse)
+    monkeypatch.setattr(deploy_module, "command", lambda args, **kwargs: calls.append(args) or "")
+    with pytest.raises(deploy_module.DeploymentError, match="native_release_guard_refused"):
+        deployment.run(["kubectl", "patch", "configmap/tool-adapters-contract", "--type=json", "--patch=[]"])
+    assert not calls
+    assert deployment.run(["kubectl", "get", "configmap/tool-adapters-contract", "-o", "json"]) == ""
+    assert len(calls) == 1
 
 
 def test_private_artifacts_do_not_overwrite_existing_evidence(deploy_module, tmp_path):
