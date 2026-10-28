@@ -222,3 +222,34 @@ reconciliation; only independently owned assets can be removed. A passing
 synthetic test does not prove real non-ADP portability, native execution or
 selected cross-account permissions. DA19 must retain the release through
 repair and check all four AC/SCN pairs on the authorized deployed target.
+
+## Public delivery evidence rollup
+
+After the five selectors have written their private run-bound summaries, the
+release owner rolls them up into the single public record the independent
+verifier reads:
+
+```bash
+python3 modules/L5-services/scripts/qualification-rollup.py \
+  --release "$PRIVATE_RELEASE_IDENTITY" --evidence "$PRIVATE_DEVOPS_EVIDENCE_DIR" \
+  --output qualification.json
+```
+
+The emitted `delivery-evidence/v2` document is named `l5-devops-qualification`
+and keeps the reviewed source, workflow definition and runtime revisions, the
+run ID and attempt, the required `L5 release and live qualification` job, the
+exact ten epic criteria and 63 AC/SCN pairs, both R3 live checks, the selected
+two-project scope, later Context reuse, the completed native results and the
+confirmed cleanup. It publishes no manifest, credential, address or target
+identity: every private reference becomes a re-derivable SHA-256 digest, so a
+verifier holding the private evidence can recompute each reference while the
+public artifact exposes none of it.
+
+The rollup is fail-closed and a success boolean never qualifies on its own. A
+missing selector summary, a mismatched artifact digest or deployment, a stale or
+naive observation, a shared readback credential reference, fewer than two
+distinct non-ADP projects, an all-EKS workload selection, a missing
+cross-account role, unconfirmed cleanup or any absent AC/SCN pair stays in
+`blockers` and leaves `qualified` false. `--report-only` writes the same record
+for inspection without clearing those blockers; the published artifact is an
+audit trail, not acceptance.
