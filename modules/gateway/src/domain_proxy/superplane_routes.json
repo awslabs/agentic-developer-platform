@@ -470,5 +470,17 @@
   [
     "POST",
     "/workspaces/{workspace_id}/bootstrap-recovery/resume"
+  ],
+  [
+    "POST",
+    "/workspaces/{workspace_id}/settled-bootstrap-recovery/review"
+  ],
+  [
+    "POST",
+    "/workspaces/{workspace_id}/settled-bootstrap-recovery/decision"
+  ],
+  [
+    "POST",
+    "/workspaces/{workspace_id}/settled-bootstrap-recovery/resume"
   ]
 ]
