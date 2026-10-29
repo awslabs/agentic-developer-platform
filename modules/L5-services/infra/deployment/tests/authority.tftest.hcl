@@ -68,7 +68,7 @@ run "bounded_release_authority" {
     condition = alltrue([
       for resource in one([for s in local.deployment_grants : s.Resource if s.Sid == "ServiceState"]) :
       !strcontains(resource, "/deployment/") && startswith(resource, "arn:aws:s3:::example-state/l5-services/dev/us-east-1/")
-    ]) && length(one([for s in local.deployment_grants : s.Resource if s.Sid == "ServiceState"])) == 7
+    ]) && length(one([for s in local.deployment_grants : s.Resource if s.Sid == "ServiceState"])) == 8
     error_message = "Service release must not read or write the authority-bootstrap state."
   }
 
@@ -96,7 +96,7 @@ run "bounded_release_authority" {
   assert {
     condition = alltrue([
       for g in local.grant_groups.images :
-      g.Sid == "ExecutorRegistryLogin" ? g.Action == ["ecr:GetAuthorizationToken"] : g.Resource == [local.executor_repository]
+      g.Sid == "ExecutorRegistryLogin" ? g.Action == ["ecr:GetAuthorizationToken"] : g.Resource == local.executor_repositories
     ]) && !contains(local.api_actions, "ecr:DeleteRepository") && !contains(local.roles, "arn:aws:iam::000000000000:role/adp-dev-l5-finops-executor")
     error_message = "Image publication must be scoped to the service repository; the executor shares its bounded worker role."
   }
@@ -104,11 +104,16 @@ run "bounded_release_authority" {
   assert {
     condition = alltrue([
       for s in jsondecode(aws_iam_policy.deployment.policy).Statement :
-      !anytrue([for a in s.Action : contains(local.ecr_actions, a)]) || try(s.Resource == [local.executor_repository], false)
+      !anytrue([for a in s.Action : contains(local.ecr_actions, a)]) || try(s.Resource == local.executor_repositories, false)
       ]) && alltrue([
       for s in local.worker_grants : alltrue([for a in s.Action : !startswith(a, "ecr:")])
     ])
     error_message = "The boundary must deny other repositories, and application workers must not publish images."
+  }
+
+  assert {
+    condition     = !contains(local.api_actions, "eks:DescribeCluster") && !contains(local.api_actions, "eks:CreateAccessEntry")
+    error_message = "Default deployment has no cluster discovery or cluster authorization-management authority."
   }
 
   assert {
@@ -127,5 +132,33 @@ run "bounded_release_authority" {
       for s in local.worker_grants : s.Condition.ArnEquals["lambda:SourceFunctionArn"] if s.Effect == "Deny"
     ]), "arn:aws:lambda:us-east-1:000000000000:function:adp-dev-l5-finops-executor")
     error_message = "The browser executor must retain the workload ENI denial when sharing the worker role."
+  }
+}
+
+run "selected_transform_cluster_discovery" {
+  command = apply
+  variables {
+    transform_cluster_name = "example-private-executor"
+  }
+
+  assert {
+    condition = one([for g in local.worker_grants : g.Resource if contains(g.Action, "eks:DescribeCluster")]) == [
+      "arn:aws:eks:us-east-1:000000000000:cluster/example-private-executor"
+      ] && one([for g in local.deployment_grants : g.Resource if g.Sid == "TransformClusterDiscovery"]) == [
+      "arn:aws:eks:us-east-1:000000000000:cluster/example-private-executor"
+    ]
+    error_message = "Cluster discovery is restricted to the selected account, region and cluster."
+  }
+
+  assert {
+    condition     = !anytrue([for action in local.api_actions : startswith(action, "eks:") && action != "eks:DescribeCluster"])
+    error_message = "Discovery cannot create access entries, grant cluster policies or modify the cluster."
+  }
+
+  assert {
+    condition = alltrue([
+      for policy in concat([aws_iam_policy.deployment.policy, aws_iam_policy.worker_boundary.policy], [for p in aws_iam_policy.grants : p.policy]) : length(policy) <= 6144
+    ]) && length(flatten(values(local.grant_groups))) == length(local.deployment_grants)
+    error_message = "Selected-cluster policies must remain complete and fit AWS policy size limits."
   }
 }

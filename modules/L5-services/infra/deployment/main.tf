@@ -2,25 +2,28 @@
 # its ceiling, or the worker ceiling. Normal service release never applies here.
 data "aws_partition" "current" {}
 locals {
-  arn                 = "arn:${data.aws_partition.current.partition}"
-  regional            = "${var.aws_region}:${var.aws_account_id}"
-  prefix              = "adp-${var.environment}-l5"
-  services            = ["security", "devops", "transform", "well_architected", "finops"]
-  prefixes            = [for s in local.services : "${local.prefix}${s == "security" ? "" : "-${replace(s, "_", "-")}"}"]
-  role_names          = concat(flatten([for p in local.prefixes : ["${p}-worker", "${p}-repair"]]), ["${local.prefix}-devops-native", "${local.prefix}-devops-readback"])
-  functions           = concat(local.role_names, ["${local.prefix}-finops-executor"])
-  roles               = [for n in local.role_names : "${local.arn}:iam::${var.aws_account_id}:role/${n}"]
-  lambdas             = [for n in local.functions : "${local.arn}:lambda:${local.regional}:function:${n}"]
-  queues              = flatten([for p in local.prefixes : ["${local.arn}:sqs:${local.regional}:${p}-work", "${local.arn}:sqs:${local.regional}:${p}-work-dlq"]])
-  parameters          = concat([for s in local.services : "${local.arn}:ssm:${local.regional}:parameter/adp/${var.environment}/l5-services/${s}/work-queue-url"], ["${local.arn}:ssm:${local.regional}:parameter/adp/${var.environment}/gateway/l5-work-queue-url"])
-  logs                = flatten([for n in local.functions : ["${local.arn}:logs:${local.regional}:log-group:/aws/lambda/${n}", "${local.arn}:logs:${local.regional}:log-group:/aws/lambda/${n}:*"]])
-  network             = ["ec2:CreateNetworkInterface", "ec2:DescribeNetworkInterfaces", "ec2:DeleteNetworkInterface", "ec2:AssignPrivateIpAddresses", "ec2:UnassignPrivateIpAddresses"]
-  registry            = "${local.arn}:dynamodb:${local.regional}:table/${var.agent_registry_table_name}"
-  executor_repository = "${local.arn}:ecr:${local.regional}:repository/${local.prefix}-finops-executor"
-  transport           = "${local.arn}:iam::${var.aws_account_id}:policy/${local.prefix}-transport"
-  vpc                 = "${local.arn}:ec2:${local.regional}:vpc/${var.vpc_id}"
-  groups              = [for id in var.platform_security_group_ids : "${local.arn}:ec2:${local.regional}:security-group/${id}"]
-  worker_grants = [
+  arn                   = "arn:${data.aws_partition.current.partition}"
+  regional              = "${var.aws_region}:${var.aws_account_id}"
+  prefix                = "adp-${var.environment}-l5"
+  services              = ["security", "devops", "transform", "well_architected", "finops"]
+  prefixes              = [for s in local.services : "${local.prefix}${s == "security" ? "" : "-${replace(s, "_", "-")}"}"]
+  role_names            = concat(flatten([for p in local.prefixes : ["${p}-worker", "${p}-repair"]]), ["${local.prefix}-devops-native", "${local.prefix}-devops-readback"])
+  functions             = concat(local.role_names, ["${local.prefix}-finops-executor"])
+  roles                 = [for n in local.role_names : "${local.arn}:iam::${var.aws_account_id}:role/${n}"]
+  lambdas               = [for n in local.functions : "${local.arn}:lambda:${local.regional}:function:${n}"]
+  queues                = flatten([for p in local.prefixes : ["${local.arn}:sqs:${local.regional}:${p}-work", "${local.arn}:sqs:${local.regional}:${p}-work-dlq"]])
+  parameters            = concat([for s in local.services : "${local.arn}:ssm:${local.regional}:parameter/adp/${var.environment}/l5-services/${s}/work-queue-url"], ["${local.arn}:ssm:${local.regional}:parameter/adp/${var.environment}/gateway/l5-work-queue-url"])
+  logs                  = flatten([for n in local.functions : ["${local.arn}:logs:${local.regional}:log-group:/aws/lambda/${n}", "${local.arn}:logs:${local.regional}:log-group:/aws/lambda/${n}:*"]])
+  network               = ["ec2:CreateNetworkInterface", "ec2:DescribeNetworkInterfaces", "ec2:DeleteNetworkInterface", "ec2:AssignPrivateIpAddresses", "ec2:UnassignPrivateIpAddresses"]
+  registry              = "${local.arn}:dynamodb:${local.regional}:table/${var.agent_registry_table_name}"
+  executor_repositories = [for service in ["finops", "transform"] : "${local.arn}:ecr:${local.regional}:repository/${local.prefix}-${service}-executor"]
+  transform_cluster_grants = var.transform_cluster_name == "" ? [] : [
+    { Effect = "Allow", Action = ["eks:DescribeCluster"], Resource = ["${local.arn}:eks:${local.regional}:cluster/${var.transform_cluster_name}"] }
+  ]
+  transport = "${local.arn}:iam::${var.aws_account_id}:policy/${local.prefix}-transport"
+  vpc       = "${local.arn}:ec2:${local.regional}:vpc/${var.vpc_id}"
+  groups    = [for id in var.platform_security_group_ids : "${local.arn}:ec2:${local.regional}:security-group/${id}"]
+  worker_grants = concat([
     { Effect = "Allow", Action = ["logs:CreateLogStream", "logs:PutLogEvents"], Resource = local.logs },
     { Effect = "Allow", Action = ["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:GetQueueAttributes", "sqs:ChangeMessageVisibility", "sqs:SendMessage"], Resource = local.queues },
     { Effect = "Allow", Action = ["rds-db:connect"], Resource = [var.rds_connect_arn] },
@@ -29,7 +32,7 @@ locals {
     { Effect = "Allow", Action = ["s3:PutObject", "s3:GetObject", "s3:GetObjectVersion"], Resource = [for s in local.services : "${local.arn}:s3:::${var.artifact_bucket}/l5/${s}/work/*"] },
     { Effect = "Allow", Action = local.network, Resource = ["*"] },
     { Effect = "Deny", Action = local.network, Resource = ["*"], Condition = { ArnEquals = { "lambda:SourceFunctionArn" = local.lambdas } } }
-  ]
+  ], local.transform_cluster_grants)
 }
 
 resource "aws_iam_policy" "worker_boundary" {
@@ -39,11 +42,11 @@ resource "aws_iam_policy" "worker_boundary" {
 }
 
 locals {
-  deployment_grants = [
+  deployment_grants = concat([
     { Sid = "Identity", Effect = "Allow", Action = ["sts:GetCallerIdentity"], Resource = ["*"] },
     { Sid = "ExecutorRegistryLogin", Effect = "Allow", Action = ["ecr:GetAuthorizationToken"], Resource = ["*"] },
-    { Sid = "ExecutorRepository", Effect = "Allow", Action = ["ecr:CreateRepository", "ecr:DescribeRepositories", "ecr:GetRepositoryPolicy", "ecr:SetRepositoryPolicy", "ecr:TagResource", "ecr:UntagResource", "ecr:ListTagsForResource"], Resource = [local.executor_repository] },
-    { Sid = "ExecutorImage", Effect = "Allow", Action = ["ecr:BatchCheckLayerAvailability", "ecr:InitiateLayerUpload", "ecr:UploadLayerPart", "ecr:CompleteLayerUpload", "ecr:PutImage", "ecr:DescribeImages", "ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer"], Resource = [local.executor_repository] },
+    { Sid = "ExecutorRepository", Effect = "Allow", Action = ["ecr:CreateRepository", "ecr:DescribeRepositories", "ecr:GetRepositoryPolicy", "ecr:SetRepositoryPolicy", "ecr:TagResource", "ecr:UntagResource", "ecr:ListTagsForResource"], Resource = local.executor_repositories },
+    { Sid = "ExecutorImage", Effect = "Allow", Action = ["ecr:BatchCheckLayerAvailability", "ecr:InitiateLayerUpload", "ecr:UploadLayerPart", "ecr:CompleteLayerUpload", "ecr:PutImage", "ecr:DescribeImages", "ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer"], Resource = local.executor_repositories },
     { Sid = "CreateBoundedWorkers", Effect = "Allow", Action = ["iam:CreateRole", "iam:PutRolePermissionsBoundary"], Resource = local.roles,
     Condition = { ArnEquals = { "iam:PermissionsBoundary" = "${local.arn}:iam::${var.aws_account_id}:policy/${aws_iam_policy.worker_boundary.name}" } } },
     { Sid = "MaintainWorkers", Effect = "Allow", Action = ["iam:GetRole", "iam:DeleteRole", "iam:UpdateAssumeRolePolicy", "iam:ListRolePolicies", "iam:ListAttachedRolePolicies", "iam:GetRolePolicy", "iam:PutRolePolicy", "iam:DeleteRolePolicy", "iam:TagRole", "iam:UntagRole", "iam:ListRoleTags"], Resource = local.roles },
@@ -72,16 +75,16 @@ locals {
     { Sid = "PlatformIngress", Effect = "Allow", Action = ["ec2:AuthorizeSecurityGroupIngress", "ec2:RevokeSecurityGroupIngress"], Resource = local.groups },
     { Sid = "RuleMetadata", Effect = "Allow", Action = ["ec2:CreateTags", "ec2:DeleteTags"], Resource = ["${local.arn}:ec2:${local.regional}:security-group-rule/*"] },
     { Sid = "StateBucket", Effect = "Allow", Action = ["s3:ListBucket"], Resource = ["${local.arn}:s3:::${var.state_bucket}"], Condition = { StringLike = { "s3:prefix" = ["l5-services/${var.environment}/*", "env:/"] } } },
-    { Sid = "ServiceState", Effect = "Allow", Action = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], Resource = flatten([for s in concat(["foundation", "finops-artifacts"], [for s in local.services : replace(s, "_", "-")]) : ["${local.arn}:s3:::${var.state_bucket}/l5-services/${var.environment}/${var.aws_region}/${s}/*"]]) },
+    { Sid = "ServiceState", Effect = "Allow", Action = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], Resource = flatten([for s in concat(["foundation", "finops-artifacts", "transform-artifacts"], [for s in local.services : replace(s, "_", "-")]) : ["${local.arn}:s3:::${var.state_bucket}/l5-services/${var.environment}/${var.aws_region}/${s}/*"]]) },
     { Sid = "ArtifactBucket", Effect = "Allow", Action = ["s3:GetBucketVersioning", "s3:GetBucketLocation", "s3:ListBucket"], Resource = ["${local.arn}:s3:::${var.artifact_bucket}"] },
     { Sid = "ReleaseArtifacts", Effect = "Allow", Action = ["s3:GetObject", "s3:GetObjectVersion", "s3:PutObject"], Resource = ["${local.arn}:s3:::${var.artifact_bucket}/l5/*"] }
-  ]
+  ], [for grant in local.transform_cluster_grants : merge(grant, { Sid = "TransformClusterDiscovery" })])
   # Each IAM document has a 6,144-character limit. Keep independently scoped
   # grants separate; only the operator can change these policies or the ceiling.
   grant_groups = {
     identity  = [for g in local.deployment_grants : g if startswith(g.Action[0], "iam:") || g.Sid == "Identity"]
     functions = [for g in local.deployment_grants : g if startswith(g.Action[0], "lambda:")]
-    services  = [for g in local.deployment_grants : g if contains(["Queues", "Schedules", "Logs", "DescribeLogs", "Alarms", "Registry", "QueueDiscovery"], g.Sid)]
+    services  = [for g in local.deployment_grants : g if contains(["Queues", "Schedules", "Logs", "DescribeLogs", "Alarms", "Registry", "QueueDiscovery", "TransformClusterDiscovery"], g.Sid)]
     storage   = [for g in local.deployment_grants : g if startswith(g.Action[0], "s3:") || startswith(g.Action[0], "ec2:")]
     images    = [for g in local.deployment_grants : g if startswith(g.Action[0], "ecr:")]
   }
@@ -98,7 +101,7 @@ resource "aws_iam_policy" "deployment" {
     { Effect = "Allow", Action = ["iam:PassRole"], Resource = local.roles, Condition = { StringEquals = { "iam:PassedToService" = "lambda.amazonaws.com" } } },
     { Effect = "Allow", Action = [for action in local.iam_actions : action if action != "iam:PassRole"], Resource = concat(local.roles, [local.transport, "${local.arn}:iam::${var.aws_account_id}:role/${var.gateway_role_name}"]) },
     { Effect = "Allow", Action = local.lambda_calls, Resource = local.lambdas },
-    { Effect = "Allow", Action = local.ecr_actions, Resource = [local.executor_repository] }
+    { Effect = "Allow", Action = local.ecr_actions, Resource = local.executor_repositories }
   ] })
   lifecycle { prevent_destroy = true }
 }

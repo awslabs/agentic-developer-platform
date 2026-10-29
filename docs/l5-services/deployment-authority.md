@@ -44,6 +44,32 @@ internal Gateway, selected database, service queues, logs and work artifacts;
 customer credentials continue through Product authority and the broker.
 No public Lambda URL is required.
 
+FinOps and Transform executor images use the two exact repositories
+`adp-<environment>-l5-finops-executor` and
+`adp-<environment>-l5-transform-executor`. Release authority can publish and
+inspect images there; it cannot delete repositories or publish to another
+repository. The separate `finops-artifacts` and `transform-artifacts` state
+keys support preparing image storage before service installation.
+
+For a Transform executor on EKS, set `transform_cluster_name` in the operator's
+private deployment-root input. This grants only `eks:DescribeCluster` for that
+cluster in the selected account and region, including the worker ceiling.
+It does not grant Kubernetes access. Prepare the actual worker access entry,
+namespace permissions and isolation under the service's operator-owned
+bootstrap before enabling the executor. The normal release cannot create
+access entries, associate cluster policies, or elevate its own cluster access.
+Leaving the cluster name empty grants no cluster discovery permission.
+
+FinOps result reads also need a small operator-owned Gateway grant. Initialize
+`infra/finops-bootstrap/` at
+`l5-services/<environment>/<region>/finops-bootstrap/terraform.tfstate`, selecting
+the existing Gateway role and the same archive bucket used by the FinOps worker.
+Inspect the aggregate inline-policy byte allowance before applying: this root
+uses an inline policy and consumes no managed-policy attachment slot. It permits
+only versioned reads of original native FinOps answers. The API must still check
+current Product authority before releasing any answer. The normal service
+release cannot change this grant or read its bootstrap state.
+
 ## Verification
 
 The offline Terraform tests check exact OIDC scope, mandatory worker boundaries,
