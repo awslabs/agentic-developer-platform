@@ -73,6 +73,22 @@ def test_finops_release_is_selectable_but_gateway_admissions_default_off():
         assert 's|__L5_FINOPS_ADMISSION_ENABLED__|${L5_FINOPS_ADMISSION_ENABLED}|g' in renderer
 
 
+def test_console_policy_precedes_publication_credentials_and_browser_setup():
+    release = workflow("l5-services-release")
+    assert not any("console" in name for name in release["on"]["workflow_dispatch"]["inputs"])
+    for name in ("publish", "qualify-selected"):
+        job = release["jobs"][name]
+        assert job["environment"] == "adp-gateway-deploy-${{ inputs.environment }}"
+        assert job["env"]["L5_AWS_CONSOLE_AUTOMATION"] == "${{ vars.ADP_L5_AWS_CONSOLE_AUTOMATION || 'disabled' }}"
+        steps = job["steps"]
+        check = next(i for i, step in enumerate(steps) if "check-console-policy" in step.get("run", ""))
+        for i, step in enumerate(steps):
+            if (step.get("uses") == "./.github/actions/trusted-deployment"
+                    or any(action in step.get("run", "") for action in (
+                        "publish-workers.sh", "playwright install", "worker-lifecycle.py resume"))):
+                assert check < i
+
+
 def test_dev_box_migration_checks_install_l5_alongside_gateway():
     steps = workflow("dev-box-ci")["jobs"]["module"]["steps"]
     lifecycle = next(

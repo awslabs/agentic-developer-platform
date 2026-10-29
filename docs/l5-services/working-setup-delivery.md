@@ -67,6 +67,27 @@ work. Archive history and uncertain-effect recovery remain durable.
 
 ## Release boundary
 
+Native console automation is a deployment policy, separate from Product access.
+The protected release environment variable `ADP_L5_AWS_CONSOLE_AUTOMATION`
+defaults to `disabled`. The current DevOps SSO qualification and FinOps native
+inquiry driver require AWS console navigation, so the release refuses those
+drivers before artifact publication, infrastructure installation, credentials or
+browser startup unless the target policy explicitly says `allowed`. Release
+workers must not enable this policy themselves to clear a failed check. Workflow
+inputs and private fixtures cannot override it. The qualification job checks it
+again before starting native work.
+
+Security, Transform and Well-Architected use their documented API/CLI paths and
+remain eligible when console automation is disabled. Code review, offline tests
+and ADP-only UI tests may continue for every service. A disabled console path is
+an unresolved native acceptance requirement, never a successful or waived test.
+Do not substitute another browser or undocumented console HTTP endpoints.
+FinOps' [documented interaction path](https://docs.aws.amazon.com/finops-agent/latest/userguide/how-do-i-interact-with-the-agent.html)
+uses the native web application; Cost Explorer results establish billing evidence
+only and cannot establish native FinOps-agent acceptance. These release checks
+do not claim to control a separately launched console executor outside the
+release workflow; keep its admission and consumers disabled on restricted targets.
+
 Build one immutable worker archive, install selected service roots with consumers
 paused, then run each selected service's own native qualification driver. Private
 provider fixtures belong in protected configuration, not this document. Each

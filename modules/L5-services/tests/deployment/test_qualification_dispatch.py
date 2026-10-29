@@ -3,6 +3,9 @@
 import importlib.util
 import hashlib
 import json
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -12,6 +15,32 @@ SPEC = importlib.util.spec_from_file_location("qualification_dispatch", SCRIPT)
 dispatch = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(dispatch)
 SOURCE = "a" * 40
+
+
+@pytest.mark.parametrize("service", ["devops", "finops"])
+@pytest.mark.parametrize("policy", [None, "", "disabled", "true", "Allowed", "unknown"])
+def test_restricted_console_driver_stops_without_private_inputs(service, policy, tmp_path):
+    environment = {**os.environ, "RUNNER_TEMP": str(tmp_path)}
+    environment.pop("L5_AWS_CONSOLE_AUTOMATION", None)
+    if policy is not None:
+        environment["L5_AWS_CONSOLE_AUTOMATION"] = policy
+    result = subprocess.run(
+        [sys.executable, str(SCRIPT), "check-console-policy", service],
+        env=environment, capture_output=True, text=True, check=False,
+    )
+    assert result.returncode != 0
+    assert "native_console_automation_disabled" in result.stderr
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("service", ["security", "transform", "well-architected", "well_architected"])
+def test_documented_api_drivers_do_not_require_console_permission(service):
+    dispatch.check_console_policy(service, "disabled")
+
+
+@pytest.mark.parametrize("service", ["devops", "finops"])
+def test_explicit_target_policy_allows_existing_console_driver(service):
+    dispatch.check_console_policy(service, "allowed")
 
 
 def test_private_json_materializes_without_logging_content_or_using_a_path_secret(tmp_path):

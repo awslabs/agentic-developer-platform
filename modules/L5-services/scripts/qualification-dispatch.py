@@ -12,6 +12,7 @@ from pathlib import Path, PurePosixPath
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPTS = Path(__file__).resolve().parent
 SERVICES = {"security", "devops", "finops", "transform", "well_architected"}
+NATIVE_CONSOLE_SERVICES = {"devops", "finops"}
 MAX_FIXTURE_BYTES = 262144
 
 
@@ -106,6 +107,22 @@ def check_driver(service, scripts=SCRIPTS):
     return names
 
 
+def check_console_policy(service, policy):
+    """Gate only drivers whose current native acceptance opens an AWS console.
+
+    This is target policy, supplied by the protected release environment. A
+    fixture or workflow-dispatch input cannot enable console automation.
+    Offline tests and documented API/CLI qualification remain independent.
+    """
+    service = service_name(service)
+    if service in NATIVE_CONSOLE_SERVICES and policy != "allowed":
+        raise ValueError(
+            f"native_console_automation_disabled: {service} native qualification "
+            "requires AWS console automation, which this target does not allow. "
+            "Keep native acceptance unresolved; code, offline tests and API work may continue."
+        )
+
+
 def materialize(service, source_sha, fixture_json, runner_temp, github_env):
     service = service_name(service)
     if not re.fullmatch(r"[a-f0-9]{40}", source_sha):
@@ -176,10 +193,12 @@ def materialize(service, source_sha, fixture_json, runner_temp, github_env):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("action", choices=("prepare", "check-driver"))
+    parser.add_argument("action", choices=("prepare", "check-driver", "check-console-policy"))
     parser.add_argument("service")
     arguments = parser.parse_args()
-    if arguments.action == "check-driver":
+    if arguments.action == "check-console-policy":
+        check_console_policy(arguments.service, os.environ.get("L5_AWS_CONSOLE_AUTOMATION", "disabled"))
+    elif arguments.action == "check-driver":
         check_driver(arguments.service)
     else:
         materialize(arguments.service, os.environ["SOURCE_SHA"], os.environ.get("PRIVATE_FIXTURE_JSON", ""),

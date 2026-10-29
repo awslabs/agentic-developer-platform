@@ -63,6 +63,8 @@ jobs:
       ADP_CONTRACT_DIGEST: ${{ inputs.adp_contract_digest }}
       REVIEWED_SOURCE_SHA: ${{ inputs.reviewed_source_sha }}
       L5_SERVICE: ${{ inputs.service || 'security' }}
+      # Protected target policy; never selected by a fixture or dispatch input.
+      L5_AWS_CONSOLE_AUTOMATION: ${{ vars.ADP_L5_AWS_CONSOLE_AUTOMATION || 'disabled' }}
       L5_ENVIRONMENT: ${{ inputs.environment }}
       L5_RELEASE_ROLE_ARN: ${{ vars.ADP_L5_RELEASE_ROLE_ARN || vars.ADP_FOUNDATION_CONNECTION_ROLE_ARN }}
       L5_MUTATION_ROLE_ARN: ${{ vars.ADP_L5_DEPLOY_ROLE_ARN || vars.ADP_DEPLOY_ROLE_ARN }}
@@ -89,6 +91,8 @@ jobs:
           git merge-base --is-ancestor HEAD refs/remotes/origin/main
           test -n "$RELEASE_BUCKET"
           test -n "$L5_RELEASE_ROLE_ARN"
+          # Stop console-dependent qualification before publication or installation.
+          python3 modules/L5-services/scripts/qualification-dispatch.py check-console-policy "$L5_SERVICE"
           # Refuse an incomplete service package before publication or Terraform.
           python3 modules/L5-services/scripts/qualification-dispatch.py check-driver "$L5_SERVICE"
           L5_CHECKOUT_REVISION="$(git rev-parse HEAD)"
@@ -413,6 +417,7 @@ jobs:
       RELEASE_BUCKET: ${{ vars.ADP_L5_RELEASE_BUCKET }}
       L5_ENVIRONMENT: ${{ inputs.environment }}
       L5_SERVICE: ${{ inputs.service }}
+      L5_AWS_CONSOLE_AUTOMATION: ${{ vars.ADP_L5_AWS_CONSOLE_AUTOMATION || 'disabled' }}
       SOURCE_SHA: ${{ inputs.adp_source_revision || inputs.reviewed_source_sha }}
       WHEEL_DIGEST: ${{ needs.publish.outputs.wheel_digest }}
       ARCHIVE_DIGEST: ${{ needs.publish.outputs.archive_digest }}
@@ -433,6 +438,8 @@ jobs:
           git merge-base --is-ancestor HEAD refs/remotes/origin/main
           export L5_CHECKOUT_REVISION="$SOURCE_SHA"
           echo "L5_CHECKOUT_REVISION=$SOURCE_SHA" >> "$GITHUB_ENV"
+          # Recheck target policy before credentials, browser setup or consumer resume.
+          python3 modules/L5-services/scripts/qualification-dispatch.py check-console-policy "$L5_SERVICE"
           python3 modules/L5-services/scripts/qualification-dispatch.py check-driver "$L5_SERVICE"
           python3 modules/L5-services/scripts/qualification-dispatch.py prepare "$L5_SERVICE"
       - uses: actions/setup-python@v6
