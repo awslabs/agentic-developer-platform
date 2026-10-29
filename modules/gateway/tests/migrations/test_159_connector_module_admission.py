@@ -9,7 +9,7 @@ from tests.migrations.conftest_postgres import GATEWAY_ROOT, upgrade
 
 def test_module_admission_follows_dependency_metadata():
     scripts = ScriptDirectory(str(GATEWAY_ROOT / "alembic"))
-    assert scripts.get_heads() == ["170_l5_canonical_draft_owners"]
+    assert scripts.get_heads() == ["171_l5_linked_draft_owners"]
     assert scripts.get_revision("159_connector_module_admission").down_revision == "158_connector_policy_deps"
 
 

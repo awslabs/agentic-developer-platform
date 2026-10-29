@@ -17,7 +17,7 @@ def test_source_migrations_fit_version_column_and_extend_previous_head():
     config = Config(str(GATEWAY_ROOT / "alembic.ini"))
     config.set_main_option("script_location", str(GATEWAY_ROOT / "alembic"))
     scripts = ScriptDirectory.from_config(config)
-    assert scripts.get_heads() == ["170_l5_canonical_draft_owners"]
+    assert scripts.get_heads() == ["171_l5_linked_draft_owners"]
     revisions = list(scripts.iterate_revisions("138_product_source_snapshots", "136_tool_adapter_activation"))
     assert len(revisions) == 2
     assert all(len(revision.revision) <= 32 for revision in revisions)

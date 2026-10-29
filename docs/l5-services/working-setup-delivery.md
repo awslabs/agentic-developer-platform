@@ -130,6 +130,15 @@ any genuinely shared fixes and resumes ready flows automatically.
 
 ## Runtime and release contract
 
+Human configuration ownership uses Product's canonical workspace user, including
+the platform-verified Cognito `org_placement` link used by onboarded accounts.
+Migration `171_l5_linked_draft_owners` repairs only disabled, revision-one drafts
+with one matching same-workspace placement and no binding, setup intent or run.
+It preserves configuration IDs, settings, versions and idempotency digests.
+Revoked membership, a competing login, an unverified link or existing work leaves
+the draft unchanged; a conflicting receipt aborts the migration transaction.
+No credentials or native provider calls are used to reconcile ownership.
+
 The existing `l5_services.runtime:factory` builds only Security code review.
 Retain it as a compatible entry point, extract reusable resources/authority into
 `l5_services.runtime_support`, and provide a factory per service.
