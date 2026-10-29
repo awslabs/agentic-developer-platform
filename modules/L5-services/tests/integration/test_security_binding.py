@@ -17,21 +17,31 @@ from l5_services.adapters.security.binding import SecurityBindingAdapter
 from l5_services.api.router import create_router
 from l5_services.models import Binding, BindingOperation, Configuration, SetupIntent, SetupWork
 from l5_services.models.base import Base
-from l5_services.security_registration import current_registration
+from l5_services.security_registration import current_registration, observed_registration
 from l5_services.workers.execution import ExecutionService
 from test_configuration import configuration_scenario as _configuration_scenario
 
 gateway_configuration_scenario = _configuration_scenario
 
 
+@pytest.mark.parametrize("native_bucket", [
+    "", "https://example-source-staging", "s3://example-source-staging", "example-source-staging/path",
+    "arn:aws:s3:us-east-1:123456789012:accesspoint/example", "bad..bucket", "arn:aws:s3:::bad..bucket", None,
+])
+def test_security_binding_rejects_invalid_bucket_locations(native_bucket):
+    assert observed_registration({"iamRoles": ["arn:aws:iam::123456789012:role/SourceReader"],
+                                  "s3Buckets": [native_bucket]}, "123456789012") is None
+
+
 @pytest.mark.asyncio
-async def test_security_binding_requires_selected_native_registration():
+@pytest.mark.parametrize("native_bucket", ["example-source-staging", "arn:aws:s3:::example-source-staging"])
+async def test_security_binding_requires_selected_native_registration(native_bucket):
     identity = {"account_id": "123456789012", "role_arn": "arn:aws:iam::123456789012:role/Selected",
                 "region": "us-east-1", "verified_at": "2026-10-26T00:00:00Z"}
     reference = {"record_id": "space-one", "record_revision": "2026-10-26T00:00:00+00:00"}
     space = {"agentSpaceId": "space-one", "createdAt": datetime(2026, 10, 26, tzinfo=UTC),
              "awsResources": {"iamRoles": ["arn:aws:iam::123456789012:role/SourceReader"],
-                              "s3Buckets": ["arn:aws:s3:::example-source-staging"]}}
+                              "s3Buckets": [native_bucket]}}
 
     class Native:
         def batch_get_agent_spaces(self, *, agentSpaceIds):

@@ -4,19 +4,27 @@ import re
 from datetime import UTC, datetime, timedelta
 
 
+def bucket_name(value):
+    """Security Agent returns a bucket name or ARN for the same native resource."""
+    if not isinstance(value, str):
+        return None
+    name = value.removeprefix("arn:aws:s3:::")
+    if not re.fullmatch(r"[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]", name) or ".." in name:
+        return None
+    return name
+
+
 def observed_registration(resources, account_id):
     if not isinstance(resources, dict) or not isinstance(account_id, str):
         return None
     roles, buckets = resources.get("iamRoles"), resources.get("s3Buckets")
     if not isinstance(roles, list) or not isinstance(buckets, list) or len(roles) != 1 or len(buckets) != 1:
         return None
-    role, bucket_arn = roles[0], buckets[0]
-    if (not isinstance(role, str) or not isinstance(bucket_arn, str)
-            or not re.fullmatch(rf"arn:aws:iam::{re.escape(account_id)}:role/[A-Za-z0-9_+=,.@/-]+", role)
-            or not re.fullmatch(r"arn:aws:s3:::[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]", bucket_arn)
-            or ".." in bucket_arn):
+    role, bucket = roles[0], bucket_name(buckets[0])
+    if (not isinstance(role, str) or bucket is None
+            or not re.fullmatch(rf"arn:aws:iam::{re.escape(account_id)}:role/[A-Za-z0-9_+=,.@/-]+", role)):
         return None
-    return {"service_role": role, "bucket": bucket_arn.removeprefix("arn:aws:s3:::")}
+    return {"service_role": role, "bucket": bucket}
 
 
 def current_registration(binding, *, now=None):
