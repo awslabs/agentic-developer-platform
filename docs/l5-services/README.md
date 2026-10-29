@@ -13,6 +13,7 @@ audit evidence and their offline validation tools. Runtime implementation belong
 in [modules/L5-services](../../modules/L5-services/README.md).
 
 - [FinOps canonical design and backlog](finops/README.md): scoped native cost inquiries, complete repository audit and seven implementation stories (design approved; live acceptance pending).
+- [Modular deployment contract](modular-deployment-design.md): independent roots, CI/CD, private inputs and safe state migration.
 - [Canonical architecture](architecture.md): decisions, boundaries and open prerequisites.
 - [Version 1 contracts](contracts/v1/README.md): API, data, examples and client parity.
 - [Implementation backlog](backlog.md): all 16 existing Security stories; no new dispatch.

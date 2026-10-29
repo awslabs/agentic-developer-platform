@@ -90,7 +90,7 @@ assert not any(key.startswith(('boto3', 'botocore')) for key in sys.modules)
 @pytest.fixture(scope="module")
 def devops_plan(tmp_path_factory):
     tmp_path = tmp_path_factory.mktemp("devops-plan")
-    module_path = json.dumps(str(MODULE / "infra"))
+    module_path = json.dumps(str(MODULE / "infra/modules/legacy-devops-events"))
     (tmp_path / "main.tf").write_text(f'''
 terraform {{
   required_providers {{ aws = {{ source = "hashicorp/aws", version = "~> 6.0" }} }}
@@ -167,7 +167,7 @@ def test_no_public_sso_ingress(devops_plan):
         "aws_lambda_permission.repair", "aws_lambda_permission.readback", "aws_lambda_permission.native"}
     for name in ("repair", "readback", "native"):
         assert f"aws_cloudwatch_event_rule.{name}.arn" in resources[f"aws_lambda_permission.{name}"]["source_arn"]["references"]
-    source = (MODULE / "infra/devops-events.tf").read_text()
+    source = (MODULE / "infra/modules/legacy-devops-events/main.tf").read_text()
     assert 'resource "aws_lambda_function_url"' not in source
     assert '"lambda:InvokeFunctionUrl"' not in source
     assert 'Resource = "*"' not in source

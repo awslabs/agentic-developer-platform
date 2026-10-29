@@ -1,5 +1,10 @@
 # Product DevOps Agent architecture
 
+Deployment ownership follows the [shared modular deployment contract](../modular-deployment-design.md):
+independent L5 service roots and state, shared CI/CD, and service-specific qualification.
+This supersedes earlier references to deploying L5 through gateway Terraform.
+
+
 Status: authoritative implementation design, requirements R3 (secure native UI
 ingress), 2026-10-26. R3 incorporates the requested SSO security correction into
 DA08, DA18 and DA19; the R2 project-portability requirements remain in force.

@@ -36,12 +36,14 @@ async def receive_schedule_event(service, *, tenant_id, product_id, project_id, 
 
 async def repair_once(service, *, now=None, limit=50):
     now = now or service.clock()
-    await repair_committed_events(service.sessions, limit=limit)
+    service_id = getattr(service, "service_id", None)
+    await repair_committed_events(service.sessions, limit=limit, service_id=service_id)
     await repair_pending_events(service, now=now, limit=limit)
-    comparisons = await repair_wa_comparisons(service, now=now, limit=limit)
-    runs = comparisons + await repair_owed_work(service.sessions, service.publish, now=now, limit=limit)
+    comparisons = (await repair_wa_comparisons(service, now=now, limit=limit)
+                   if service_id in {None, "well_architected"} else 0)
+    runs = comparisons + await repair_owed_work(service.sessions, service.publish, now=now, limit=limit, service_id=service_id)
     setups = await repair_owed_work(service.sessions, service.publish, now=now, limit=limit,
-                                   work_model=SetupWork)
+                                   work_model=SetupWork, service_id=service_id)
     context_client = getattr(service, "context_client", None)
     publications = (await repair_due_publications(service.sessions, context_client, now=now, limit=limit)
                     if context_client is not None else 0)

@@ -86,9 +86,10 @@ data "aws_security_group" "l5_endpoints" {
   }
 }
 
+# Legacy existing-state compatibility only. New installations use the independent L5 roots.
 module "l5_security" {
   count                      = var.enable_l5_security ? 1 : 0
-  source                     = "../../L5-services/infra/security"
+  source                     = "../../L5-services/infra/modules/worker-runtime"
   environment                = var.environment
   vpc_id                     = local.vpc_id
   private_subnet_ids         = local.private_subnets

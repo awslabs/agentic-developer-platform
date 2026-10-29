@@ -106,17 +106,21 @@ def manifest_for(bucket, source, wheel_digest, version):
     )
 
 
-def functions(environment):
+def functions(environment, service="security"):
     if environment not in {"dev", "test", "prod"}:
         raise ValueError("Unsupported protected environment")
-    return (f"adp-{environment}-l5-worker", f"adp-{environment}-l5-repair")
+    if service not in {"security", "devops", "transform", "well_architected", "finops"}:
+        raise ValueError("Unsupported L5 service")
+    suffix = "" if service == "security" else "-" + service.replace("_", "-")
+    return (f"adp-{environment}-l5{suffix}-worker", f"adp-{environment}-l5{suffix}-repair")
 
 
-def mapping(worker, environment, account):
+def mapping(worker, environment, account, service="security"):
     mappings = aws(
         "lambda", "list-event-source-mappings", "--function-name", worker
     ).get("EventSourceMappings", [])
-    expected = rf"arn:aws:sqs:[a-z0-9-]+:{account}:adp-{environment}-l5-work"
+    expected_worker, _ = functions(environment, service)
+    expected = rf"arn:aws:sqs:[a-z0-9-]+:{account}:{expected_worker.removesuffix('-worker')}-work"
     if len(mappings) != 1 or not re.fullmatch(
         expected, mappings[0].get("EventSourceArn", "")
     ):
@@ -137,13 +141,17 @@ def state(environment, worker, repair, uuid):
     }
 
 
-def scope_readback(environment, account, worker, repair, observed):
+def scope_readback(environment, account, worker, repair, observed, service="security"):
     worker_arn = observed["worker"].get("FunctionArn", "")
     match = re.fullmatch(rf"arn:aws:lambda:([a-z0-9-]+):{account}:function:{worker}", worker_arn)
     if match is None:
         raise ValueError("Worker identity or region changed")
     region = match.group(1)
-    queue_arn = f"arn:aws:sqs:{region}:{account}:adp-{environment}-l5-work"
+    expected_worker, expected_repair = functions(environment, service)
+    if (worker, repair) != (expected_worker, expected_repair):
+        raise ValueError("Service worker identities differ")
+    prefix = worker.removesuffix("-worker")
+    queue_arn = f"arn:aws:sqs:{region}:{account}:{prefix}-work"
     configured = observed["worker"].get("Environment", {}).get("Variables", {})
     gateway_url = configured.get("L5_GATEWAY_URL", "")
     gateway = re.fullmatch(
@@ -156,11 +164,12 @@ def scope_readback(environment, account, worker, repair, observed):
             rf"arn:aws:rds-db:{region}:{account}:dbuser:[A-Za-z0-9-]+/[A-Za-z0-9_]+", database)
             or not re.fullmatch(r"[a-z0-9][a-z0-9.-]{2,62}", bucket)
             or configured.get("L5_WORKER_FACTORY") != "l5_services.runtime:factory"
+            or configured.get("L5_SERVICE_ID") not in ({None, "security"} if service == "security" else {service})
             or any(not configured.get(name) for name in (
                 "L5_RDS_HOST", "L5_RDS_PORT", "L5_RDS_DATABASE", "L5_RDS_USER"))):
         raise ValueError("Installed worker scope or dependency configuration changed")
     gateway_arn = f"arn:aws:execute-api:{region}:{account}:{gateway.group(1)}/*/*/internal/*"
-    archive_arn = f"arn:aws:s3:::{bucket}/l5/security/work/*"
+    archive_arn = f"arn:aws:s3:::{bucket}/l5/{service}/work/*"
     network_actions = [
         "ec2:CreateNetworkInterface", "ec2:DescribeNetworkInterfaces",
         "ec2:DeleteNetworkInterface", "ec2:AssignPrivateIpAddresses",
@@ -214,8 +223,8 @@ def scope_readback(environment, account, worker, repair, observed):
                         "trust_policy": role["AssumeRolePolicyDocument"]}
     queues = {}
     for label, name, retention in (
-        ("work", f"adp-{environment}-l5-work", 345600),
-        ("dead_letter", f"adp-{environment}-l5-work-dlq", 1209600),
+        ("work", f"{prefix}-work", 345600),
+        ("dead_letter", f"{prefix}-work-dlq", 1209600),
     ):
         address = aws("sqs", "get-queue-url", "--queue-name", name, "--queue-owner-aws-account-id", account)["QueueUrl"]
         attributes = aws("sqs", "get-queue-attributes", "--queue-url", address, "--attribute-names",
@@ -319,12 +328,27 @@ def receipt_state(observed):
     }
 
 
+def verify_runtime(worker, repair, service):
+    """Load both installed factories without admitting work or provider effects."""
+    with tempfile.TemporaryDirectory() as temporary:
+        for function in (worker, repair):
+            response = Path(temporary) / "probe.json"
+            invoked = aws("lambda", "invoke", "--function-name", function,
+                          "--cli-binary-format", "raw-in-base64-out",
+                          "--payload", '{"l5_runtime_probe":1}', str(response))
+            if invoked.get("StatusCode") != 200 or invoked.get("FunctionError"):
+                raise ValueError("Installed service factory could not load")
+            if json.loads(response.read_text()) != {"service_id": service}:
+                raise ValueError("Installed factory does not own the selected service")
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "action", choices=["status", "rollout", "rollback", "resume", "teardown"]
     )
     parser.add_argument("--environment", required=True)
+    parser.add_argument("--service", default="security", choices=["security", "devops", "transform", "well_architected", "finops"])
     parser.add_argument("--account", required=True)
     parser.add_argument("--role-arn", required=True)
     parser.add_argument("--bucket")
@@ -335,14 +359,15 @@ def main(argv=None):
     args = parser.parse_args(argv)
     receipt = {
         "action": args.action,
+        "service": args.service,
         "result": "failed",
         "retained": "SQL history, queues and provider assets require reviewed drain and Terraform teardown",
     }
     try:
         identity(args.account, args.role_arn)
-        worker, repair = functions(args.environment)
-        uuid = mapping(worker, args.environment, args.account)
-        scope_readback(args.environment, args.account, worker, repair, state(args.environment, worker, repair, uuid))
+        worker, repair = functions(args.environment, args.service)
+        uuid = mapping(worker, args.environment, args.account, args.service)
+        scope_readback(args.environment, args.account, worker, repair, state(args.environment, worker, repair, uuid), args.service)
         if args.action in {"rollout", "rollback", "resume"}:
             key, version, digest = manifest_for(
                 args.bucket,
@@ -373,12 +398,14 @@ def main(argv=None):
                 raise ValueError(
                     "Both workers must have matching healthy code and configured factories before resume"
                 )
+            pause(repair, uuid)
+            verify_runtime(worker, repair, args.service)
             resume(repair, uuid)
         elif args.action == "teardown":
             pause(repair, uuid)
         observed = state(args.environment, worker, repair, uuid)
         receipt["observed"] = receipt_state(observed)
-        receipt["scope"] = scope_readback(args.environment, args.account, worker, repair, observed)
+        receipt["scope"] = scope_readback(args.environment, args.account, worker, repair, observed, args.service)
         if args.action in {"rollout", "rollback", "teardown"} and (
             observed["mapping"] != "Disabled" or observed["rule"] != "DISABLED"
         ):

@@ -2,7 +2,6 @@
 
 import hashlib
 import json
-import os
 import re
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -40,7 +39,6 @@ from l5_services.models.run import Run
 from l5_services.models.setup import SetupWork
 from l5_services.profile_handoff import link_configuration
 from l5_services.publication.client import WellArchitectedConsumerClient
-from l5_services.queue_transport import sqs_publisher
 from l5_services.run_access import RunStore
 from l5_services.security_registration import current_registration
 from pydantic import BaseModel, ConfigDict, Field
@@ -55,6 +53,7 @@ from src.auth.native_launch_revocation import require_native_launch_session
 from src.budget.utils import get_period_start_end
 from src.internal.sts_assume_service import assume_role
 from src.internal.tools_l5 import available_l5_catalogue, dispatch_l5, l5_http_request
+from src.l5_queue_registry import publisher as service_publisher
 from src.product_onboarding.handoffs import link_l5_configuration
 from src.product_onboarding.source_discovery import authorized_connections
 from src.products import routes as product_routes
@@ -1927,11 +1926,10 @@ class GatewayConfigurationBackend:
 
 
 async def publish_l5_work(envelope, delay):
-    queue_url = os.environ.get("L5_DEVOPS_WORK_QUEUE_URL")
-    if not queue_url:
-        raise RuntimeError("L5 work queue is not configured")
-    client = boto3.client("sqs")
-    await run_in_threadpool(client.send_message, QueueUrl=queue_url, MessageBody=json.dumps(envelope, separators=(",", ":")), DelaySeconds=delay)
+    publish = service_publisher("devops")
+    if publish is None:
+        raise RuntimeError("L5 DevOps work queue is not configured")
+    await publish(envelope, delay)
 
 
 def backend(
@@ -1943,18 +1941,13 @@ def backend(
 ):
     publish = None
     if service_id in {"security", "well_architected"}:
-        queue_url = os.environ.get("L5_WORK_QUEUE_URL")
-        publish = sqs_publisher(queue_url) if queue_url else None
-    elif service_id == "devops" and os.environ.get("L5_DEVOPS_WORK_QUEUE_URL"):
+        publish = service_publisher(service_id)
+    elif service_id == "devops" and service_publisher("devops") is not None:
         publish = publish_l5_work
-    elif (
-        service_id == "transform"
-        and callable(getattr(request.app.state, "l5_transform_work_authority", None))
-        and callable(getattr(request.app.state, "l5_transform_work_publisher", None))
-    ):
-        publish = request.app.state.l5_transform_work_publisher
-    elif service_id == "finops" and getattr(request.app.state, "l5_finops_authority", None) is not None and os.environ.get("L5_WORK_QUEUE_URL"):
-        publish = sqs_publisher(os.environ["L5_WORK_QUEUE_URL"])
+    elif service_id == "transform" and callable(getattr(request.app.state, "l5_transform_work_authority", None)):
+        publish = getattr(request.app.state, "l5_transform_work_publisher", None) or service_publisher("transform")
+    elif service_id == "finops" and getattr(request.app.state, "l5_finops_authority", None) is not None:
+        publish = service_publisher("finops")
     return GatewayConfigurationBackend(
         db,
         actor,
@@ -1990,7 +1983,7 @@ def load_incident_secret():
 
 
 def incident_work_backend():
-    publish = publish_l5_work if os.environ.get("L5_DEVOPS_WORK_QUEUE_URL") else None
+    publish = publish_l5_work if service_publisher("devops") is not None else None
 
     def selected(db, receipt):
         actor = SimpleNamespace(org_id=receipt.tenant_id, user_id=None)

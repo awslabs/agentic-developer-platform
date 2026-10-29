@@ -25,6 +25,21 @@ def _eligible(now, work_model=Work):
     )
 
 
+def service_work_condition(work_model, service_id):
+    """Resolve ownership from durable SQL, never from an untrusted envelope."""
+    if service_id is None:
+        return True  # Backward-compatible shared runtime/test callers.
+    from l5_services.models.run import Run
+    from l5_services.models.setup import SetupIntent, SetupWork
+
+    parent, key = (SetupIntent, "operation_id") if work_model is SetupWork else (Run, "run_id")
+    return select(parent.tenant_id).where(
+        parent.tenant_id == work_model.tenant_id,
+        getattr(parent, key) == getattr(work_model, key),
+        parent.service_id == service_id,
+    ).exists()
+
+
 async def dispatch_work(sessions, tenant_id, work_id, publish, *, now=None, redelivery_seconds=900, work_model=Work):
     """Return whether a message was accepted; transport failures leave work owed."""
     now = now or datetime.now(UTC)
@@ -82,13 +97,15 @@ async def dispatch_work(sessions, tenant_id, work_id, publish, *, now=None, rede
     return delivered
 
 
-async def repair_owed_work(sessions, publish, *, now=None, limit=50, work_model=Work):
+async def repair_owed_work(sessions, publish, *, now=None, limit=50, work_model=Work, service_id=None):
     """Select fairly across tenants; one failed row cannot stop other sends."""
     now = now or datetime.now(UTC)
     if not 1 <= limit <= 50:
         raise ValueError("repair limit must be between 1 and 50")
+    scope = service_work_condition(work_model, service_id)
     async with sessions() as session:
         await session.execute(update(work_model).where(
+            scope,
             _eligible(now, work_model), work_model.attempts >= MAX_DISPATCH_ATTEMPTS,
         ).values(blocked_at=now, last_error="dispatch_attempt_limit"),
             execution_options={"synchronize_session": False})
@@ -98,7 +115,7 @@ async def repair_owed_work(sessions, publish, *, now=None, limit=50, work_model=
             work_model.due_at.label("due_at"),
             func.row_number().over(partition_by=work_model.tenant_id,
                                    order_by=(work_model.due_at, work_model.work_id)).label("rank"),
-        ).where(_eligible(now, work_model)).subquery()
+        ).where(_eligible(now, work_model), scope).subquery()
         rows = (await session.execute(select(ranked.c.tenant_id, ranked.c.work_id).order_by(
             ranked.c.rank, ranked.c.due_at, ranked.c.work_id,
         ).limit(limit))).all()

@@ -1,5 +1,10 @@
 # AWS Transform: bounded Product modernization
 
+Deployment ownership follows the [shared modular deployment contract](../modular-deployment-design.md):
+independent L5 service roots and state, shared CI/CD, and service-specific qualification.
+This supersedes earlier references to deploying L5 through gateway Terraform.
+
+
 ## Status and scope
 
 **Reviewed implementation design TF-R1.** Accepted revision and actual approval

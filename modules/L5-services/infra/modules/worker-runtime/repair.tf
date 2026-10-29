@@ -1,10 +1,10 @@
 resource "aws_cloudwatch_log_group" "repair" {
-  name              = "/aws/lambda/adp-${var.environment}-l5-repair"
+  name              = "/aws/lambda/${local.name_prefix}-repair"
   retention_in_days = 30
 }
 
 resource "aws_lambda_function" "repair" {
-  function_name     = "adp-${var.environment}-l5-repair"
+  function_name     = "${local.name_prefix}-repair"
   runtime           = "python3.12"
   handler           = "l5_services.workers.recovery.lambda_handler"
   role              = aws_iam_role.repair.arn
@@ -17,6 +17,7 @@ resource "aws_lambda_function" "repair" {
 
   environment {
     variables = merge(var.worker_environment, {
+      L5_SERVICE_ID     = var.service_id
       L5_WORKER_FACTORY = var.worker_factory
       L5_WORK_QUEUE_URL = aws_sqs_queue.work.url
     })
@@ -35,7 +36,7 @@ resource "aws_lambda_function" "repair" {
 }
 
 resource "aws_cloudwatch_event_rule" "repair" {
-  name                = "adp-${var.environment}-l5-repair"
+  name                = "${local.name_prefix}-repair"
   schedule_expression = "rate(1 minute)"
   state               = "DISABLED"
 

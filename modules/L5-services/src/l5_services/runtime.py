@@ -323,4 +323,4 @@ def factory():
         return ScopedSession()
 
     return ExecutionService(sessions, _ScopedSources(transport), CodeReviewAdapter(archive),
-                            publish, authorize, archive_store=archive, binding_authorize=authorize_setup)
+                            publish, authorize, archive_store=archive, binding_authorize=authorize_setup, service_id="security")

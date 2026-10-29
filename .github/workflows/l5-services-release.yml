@@ -1,4 +1,4 @@
-name: L5 Services Artifact Release
+name: L5 Services Release
 run-name: ${{ inputs.adp_correlation && format('ADP deployment {0}', inputs.adp_correlation) || 'L5 artifact publication' }}
 
 on:
@@ -28,7 +28,7 @@ on:
         description: Service consuming the shared wheel and worker package
         type: choice
         default: security
-        options: [security, devops, finops, transform, well_architected]
+        options: [security, devops, finops, transform, well_architected, well-architected]
       environment:
         description: Protected target for the explicit artifact publication
         required: true
@@ -61,7 +61,7 @@ jobs:
       L5_SERVICE: ${{ inputs.service || 'security' }}
       L5_ENVIRONMENT: ${{ inputs.environment }}
       L5_RELEASE_ROLE_ARN: ${{ vars.ADP_L5_RELEASE_ROLE_ARN || vars.ADP_FOUNDATION_CONNECTION_ROLE_ARN }}
-      L5_MUTATION_ROLE_ARN: ${{ vars.ADP_DEPLOY_ROLE_ARN }}
+      L5_MUTATION_ROLE_ARN: ${{ vars.ADP_L5_DEPLOY_ROLE_ARN || vars.ADP_DEPLOY_ROLE_ARN }}
       ADP_GATEWAY_BASE_URL: ${{ vars.ADP_FOUNDATION_GATEWAY_URL }}
       RELEASE_BUCKET: ${{ vars.ADP_L5_RELEASE_BUCKET }}
     outputs:
@@ -93,7 +93,7 @@ jobs:
           python3 modules/L5-services/scripts/release_context.py > "$RUNNER_TEMP/l5-services-release/publication-context.json"
       - uses: ./.github/actions/trusted-deployment
         with:
-          role_arn: ${{ vars.ADP_DEPLOY_ROLE_ARN }}
+          role_arn: ${{ vars.ADP_L5_DEPLOY_ROLE_ARN || vars.ADP_DEPLOY_ROLE_ARN }}
           region: ${{ vars.ADP_DEPLOY_REGION || 'us-east-1' }}
       - name: Build and publish one pinned release
         env:
@@ -120,9 +120,11 @@ jobs:
         id: pinned
         run: |
           set -euo pipefail
-          jq -er '"wheel_digest=\(.artifacts.wheel.sha256)"' "$RUNNER_TEMP/l5-services-release/release-artifacts.json" >> "$GITHUB_OUTPUT"
-          jq -er '"archive_digest=\(.artifacts.archive.sha256)"' "$RUNNER_TEMP/l5-services-release/release-artifacts.json" >> "$GITHUB_OUTPUT"
-          jq -er '"manifest_version=\(.manifest.version_id)"' "$RUNNER_TEMP/l5-services-release/release-artifacts.json" >> "$GITHUB_OUTPUT"
+          {
+            jq -er '"wheel_digest=\(.artifacts.wheel.sha256)"' "$RUNNER_TEMP/l5-services-release/release-artifacts.json"
+            jq -er '"archive_digest=\(.artifacts.archive.sha256)"' "$RUNNER_TEMP/l5-services-release/release-artifacts.json"
+            jq -er '"manifest_version=\(.manifest.version_id)"' "$RUNNER_TEMP/l5-services-release/release-artifacts.json"
+          } >> "$GITHUB_OUTPUT"
       - name: Publish Transform executor images through the selected release role
         if: inputs.service == 'transform'
         env:
@@ -147,10 +149,96 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+
+  install:
+    name: Install independent L5 infrastructure
+    if: github.ref == 'refs/heads/main'
+    needs: publish
+    runs-on: arc-runner-org
+    timeout-minutes: 40
+    environment: adp-gateway-deploy-${{ inputs.environment }}
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      ADP_CORRELATION: ${{ inputs.adp_correlation }}
+      ADP_SOURCE_REVISION: ${{ inputs.adp_source_revision }}
+      ADP_DEFINITION_REVISION: ${{ inputs.adp_definition_revision }}
+      ADP_CONTRACT_DIGEST: ${{ inputs.adp_contract_digest }}
+      REVIEWED_SOURCE_SHA: ${{ inputs.reviewed_source_sha }}
+      L5_CHECKOUT_REVISION: ${{ inputs.adp_source_revision || inputs.reviewed_source_sha }}
+      L5_RELEASE_ROLE_ARN: ${{ vars.ADP_L5_RELEASE_ROLE_ARN || vars.ADP_FOUNDATION_CONNECTION_ROLE_ARN }}
+      L5_MUTATION_ROLE_ARN: ${{ vars.ADP_L5_DEPLOY_ROLE_ARN || vars.ADP_DEPLOY_ROLE_ARN }}
+      ADP_GATEWAY_BASE_URL: ${{ vars.ADP_FOUNDATION_GATEWAY_URL }}
+      L5_SERVICE: ${{ inputs.service || 'security' }}
+      L5_ENVIRONMENT: ${{ inputs.environment }}
+      RELEASE_BUCKET: ${{ vars.ADP_L5_RELEASE_BUCKET }}
+      WHEEL_DIGEST: ${{ needs.publish.outputs.wheel_digest }}
+      MANIFEST_VERSION: ${{ needs.publish.outputs.manifest_version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.adp_source_revision || inputs.reviewed_source_sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_wrapper: false
+          terraform_version: 1.14.0
+      - uses: ./.github/actions/trusted-deployment
+        with:
+          role_arn: ${{ vars.ADP_L5_DEPLOY_ROLE_ARN || vars.ADP_DEPLOY_ROLE_ARN }}
+          region: ${{ vars.ADP_DEPLOY_REGION || 'us-east-1' }}
+      - name: Validate private target and install selected roots
+        env:
+          L5_INFRA_CONFIG_JSON: ${{ secrets.ADP_L5_INFRA_CONFIG_JSON }}
+          L5_TARGET_REGION: ${{ vars.ADP_DEPLOY_REGION || 'us-east-1' }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$L5_CHECKOUT_REVISION"
+          git merge-base --is-ancestor HEAD refs/remotes/origin/main
+          python3 modules/L5-services/scripts/release_context.py --check-aws > /dev/null
+          umask 077
+          mkdir -p "$RUNNER_TEMP/l5-infrastructure"
+          python3 - <<'PYCONFIG'
+          import json, os
+          from pathlib import Path
+          config = json.loads(os.environ['L5_INFRA_CONFIG_JSON'])
+          assert config['environment'] == os.environ['L5_ENVIRONMENT']
+          assert config['role_arn'] == os.environ['L5_MUTATION_ROLE_ARN']
+          assert config['region'] == os.environ['L5_TARGET_REGION']
+          Path(os.environ['RUNNER_TEMP'], 'l5-infrastructure', 'config.json').write_text(json.dumps(config))
+          PYCONFIG
+          python3 modules/L5-services/scripts/deploy-infra.py apply \
+            --config "$RUNNER_TEMP/l5-infrastructure/config.json" \
+            --services "foundation,$L5_SERVICE" --bucket "$RELEASE_BUCKET" \
+            --source-sha "$L5_CHECKOUT_REVISION" --wheel-sha256 "$WHEEL_DIGEST" \
+            --manifest-version "$MANIFEST_VERSION" --receipt-dir "$RUNNER_TEMP/l5-infrastructure/receipts"
+      - name: Roll out selected service workers without enabling consumers
+        if: inputs.service != 'security'
+        run: |
+          set -euo pipefail
+          python3 modules/L5-services/scripts/release_context.py --check-aws > /dev/null
+          account=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["account_id"])' "$RUNNER_TEMP/l5-infrastructure/config.json")
+          python3 modules/L5-services/scripts/worker-lifecycle.py rollout \
+            --service "${L5_SERVICE//-/_}" --environment "$L5_ENVIRONMENT" \
+            --account "$account" --role-arn "$L5_MUTATION_ROLE_ARN" \
+            --bucket "$RELEASE_BUCKET" --source-sha "$L5_CHECKOUT_REVISION" \
+            --gateway-wheel-sha256 "$WHEEL_DIGEST" --manifest-version "$MANIFEST_VERSION" \
+            --receipt "$RUNNER_TEMP/l5-infrastructure/receipts/${L5_SERVICE//_/-}/rollout-receipt.json"
+      - name: Retain private infrastructure receipts
+        if: always()
+        uses: ./.github/actions/upload-ci-evidence-s3
+        with:
+          name: l5-infrastructure
+          path: ${{ runner.temp }}/l5-infrastructure/receipts/*/*receipt.json
+          if-no-files-found: warn
+          retention-days: 14
+
   qualify-security:
     name: L5 release and live qualification
     if: github.ref == 'refs/heads/main' && inputs.service == 'security'
-    needs: publish
+    needs: [publish, install]
     runs-on: arc-runner-org
     timeout-minutes: 120
     environment: adp-gateway-deploy-${{ inputs.environment }}
@@ -166,7 +254,7 @@ jobs:
       ADP_CONTRACT_DIGEST: ${{ inputs.adp_contract_digest }}
       REVIEWED_SOURCE_SHA: ${{ inputs.reviewed_source_sha }}
       L5_RELEASE_ROLE_ARN: ${{ vars.ADP_L5_RELEASE_ROLE_ARN || vars.ADP_FOUNDATION_CONNECTION_ROLE_ARN }}
-      L5_MUTATION_ROLE_ARN: ${{ vars.ADP_DEPLOY_ROLE_ARN }}
+      L5_MUTATION_ROLE_ARN: ${{ vars.ADP_L5_DEPLOY_ROLE_ARN || vars.ADP_DEPLOY_ROLE_ARN }}
       ADP_GATEWAY_BASE_URL: ${{ vars.ADP_FOUNDATION_GATEWAY_URL }}
       RELEASE_BUCKET: ${{ vars.ADP_L5_RELEASE_BUCKET }}
       L5_ENVIRONMENT: ${{ inputs.environment }}
@@ -209,7 +297,7 @@ jobs:
           python -m playwright install --with-deps chromium
       - uses: ./.github/actions/trusted-deployment
         with:
-          role_arn: ${{ vars.ADP_DEPLOY_ROLE_ARN }}
+          role_arn: ${{ vars.ADP_L5_DEPLOY_ROLE_ARN || vars.ADP_DEPLOY_ROLE_ARN }}
           region: ${{ vars.ADP_DEPLOY_REGION || 'us-east-1' }}
       - name: Install reviewed worker code and resume scoped consumers
         run: |
@@ -241,7 +329,7 @@ jobs:
           done
       - uses: ./.github/actions/trusted-deployment
         with:
-          role_arn: ${{ vars.ADP_DEPLOY_ROLE_ARN }}
+          role_arn: ${{ vars.ADP_L5_DEPLOY_ROLE_ARN || vars.ADP_DEPLOY_ROLE_ARN }}
           region: ${{ vars.ADP_DEPLOY_REGION || 'us-east-1' }}
       - name: Read current Product results, provider jobs and installed code independently
         env:

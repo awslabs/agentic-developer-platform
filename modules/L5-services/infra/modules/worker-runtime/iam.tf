@@ -4,8 +4,8 @@ data "aws_caller_identity" "current" {}
 
 locals {
   vpc_network_actions = ["ec2:CreateNetworkInterface", "ec2:DescribeNetworkInterfaces", "ec2:DeleteNetworkInterface", "ec2:AssignPrivateIpAddresses", "ec2:UnassignPrivateIpAddresses"]
-  worker_function_arn = "arn:${data.aws_partition.current.partition}:lambda:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:function:adp-${var.environment}-l5-worker"
-  repair_function_arn = "arn:${data.aws_partition.current.partition}:lambda:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:function:adp-${var.environment}-l5-repair"
+  worker_function_arn = "arn:${data.aws_partition.current.partition}:lambda:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:function:${local.name_prefix}-worker"
+  repair_function_arn = "arn:${data.aws_partition.current.partition}:lambda:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:function:${local.name_prefix}-repair"
   lambda_trust_policy = jsonencode({
     Version   = "2012-10-17"
     Statement = [{ Effect = "Allow", Action = "sts:AssumeRole", Principal = { Service = "lambda.amazonaws.com" } }]
@@ -13,13 +13,13 @@ locals {
 }
 
 resource "aws_iam_role" "worker" {
-  name                 = "adp-${var.environment}-l5-worker"
+  name                 = "${local.name_prefix}-worker"
   permissions_boundary = var.permissions_boundary_arn
   assume_role_policy   = local.lambda_trust_policy
 }
 
 resource "aws_iam_role" "repair" {
-  name                 = "adp-${var.environment}-l5-repair"
+  name                 = "${local.name_prefix}-repair"
   permissions_boundary = var.permissions_boundary_arn
   assume_role_policy   = local.lambda_trust_policy
 }
@@ -53,7 +53,7 @@ resource "aws_iam_role_policy" "worker" {
       {
         Effect   = "Allow"
         Action   = ["s3:PutObject", "s3:GetObject", "s3:GetObjectVersion"]
-        Resource = "arn:${data.aws_partition.current.partition}:s3:::${var.worker_artifact_bucket}/l5/security/work/*"
+        Resource = "arn:${data.aws_partition.current.partition}:s3:::${var.worker_artifact_bucket}/l5/${var.service_id}/work/*"
       },
       {
         Effect   = "Allow"

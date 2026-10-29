@@ -18,7 +18,7 @@ class AuthorityRevoked(PermissionError):
     """Current delegated authority no longer permits this effect."""
 
 
-async def execute_once(sessions, envelope, transition, publish=None, *, now=None, clock=None):
+async def execute_once(sessions, envelope, transition, publish=None, *, now=None, clock=None, service_id=None):
     # An explicit instant remains a frozen clock for callers testing one step.
     # The service supplies its clock so provider latency cannot extend a lease.
     if clock is None:
@@ -26,7 +26,7 @@ async def execute_once(sessions, envelope, transition, publish=None, *, now=None
     claimed_at = now if now is not None else clock()
     if not isinstance(envelope, dict) or envelope.get("schema_version") != "1.0":
         return False
-    claim = await claim_work(sessions, envelope.get("work_id"), envelope.get("generation"), now=claimed_at)
+    claim = await claim_work(sessions, envelope.get("work_id"), envelope.get("generation"), now=claimed_at, service_id=service_id)
     if claim is None:
         return False
     outcome = await transition(claim)
@@ -52,7 +52,8 @@ class ExecutionService:
                  finops_context_client=None, finops_insights_client=None, budget_guard=None,
                  transform_adapter=None, transform_context_client=None, transform_insights_client=None,
                  well_architected_adapter=None, well_architected_verifier=None,
-                 well_architected_context_client=None, well_architected_insights_client=None):
+                 well_architected_context_client=None, well_architected_insights_client=None, service_id=None):
+        self.service_id = service_id
         self.sessions = sessions
         self.source_client = source_client
         self.adapter = adapter
@@ -172,12 +173,14 @@ class ExecutionService:
         from sqlalchemy import select
 
         from l5_services.models.setup import SetupWork
+        from l5_services.dispatcher import service_work_condition
         from l5_services.workers.bindings import execute_setup_work
 
         if isinstance(envelope, dict) and isinstance(envelope.get("work_id"), str):
             async with self.sessions() as session:
                 setup = await session.scalar(select(SetupWork.work_id).where(
-                    SetupWork.work_id == envelope["work_id"]))
+                    SetupWork.work_id == envelope["work_id"],
+                    service_work_condition(SetupWork, self.service_id)))
             if setup is not None:
                 if self.binding_authorize is None:
                     raise RuntimeError("setup work requires a scoped provider authority")
@@ -713,7 +716,7 @@ class ExecutionService:
 
         try:
             completed = await execute_once(self.sessions, envelope, leased_transition,
-                                           self.publish, now=now, clock=self.clock)
+                                           self.publish, now=now, clock=self.clock, service_id=self.service_id)
             if (completed and active_claim is not None and active_claim.kind == "collect"
                     and isinstance(active_claim.admission, dict)
                     and active_claim.admission.get("native_profile_ref") is not None
@@ -1181,11 +1184,18 @@ def load_service():
     module_name, separator, factory_name = os.environ["L5_WORKER_FACTORY"].partition(":")
     if not separator or not module_name or not factory_name:
         raise ValueError("L5_WORKER_FACTORY must be module:factory")
-    return getattr(importlib.import_module(module_name), factory_name)()
+    service = getattr(importlib.import_module(module_name), factory_name)()
+    selected = os.environ.get("L5_SERVICE_ID")
+    if selected and getattr(service, "service_id", None) != selected:
+        raise ValueError("Installed factory does not own the selected L5 service")
+    return service
 
 
 def lambda_handler(event, context, *, service=None):
     """Packaged SQS Lambda entry point; deployment supplies its runtime factory."""
     import asyncio
 
-    return asyncio.run(process_batch(event, service or load_service()))
+    selected = service or load_service()
+    if event == {"l5_runtime_probe": 1}:
+        return {"service_id": selected.service_id}
+    return asyncio.run(process_batch(event, selected))

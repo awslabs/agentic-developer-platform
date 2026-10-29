@@ -25,7 +25,7 @@ class NoRedirect(HTTPRedirectHandler):
 
 
 def release_identity(environment):
-    service = environment.get("L5_SERVICE", "security")
+    service = environment.get("L5_SERVICE", "security").replace("-", "_")
     target = environment.get("L5_ENVIRONMENT")
     if service not in {"security", "devops", "finops", "transform", "well_architected"} or target not in {"dev", "test", "prod"}:
         raise ValueError("Unsupported L5 service or protected environment")

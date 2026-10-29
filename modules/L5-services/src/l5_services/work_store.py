@@ -32,7 +32,7 @@ class WorkClaim:
     native_job_ref: dict | None
 
 
-async def claim_work(sessions, work_id, generation, *, now=None, lease_seconds=60):
+async def claim_work(sessions, work_id, generation, *, now=None, lease_seconds=60, service_id=None):
     """An early, duplicate or already leased message has no authority to execute."""
     now = now or datetime.now(UTC)
     if not isinstance(work_id, str) or type(generation) is not int or generation < 1:
@@ -58,7 +58,7 @@ async def claim_work(sessions, work_id, generation, *, now=None, lease_seconds=6
             await session.rollback()
             return None
         run = await session.get(Run, (work.tenant_id, work.run_id))
-        if run is None:
+        if run is None or (service_id is not None and run.service_id != service_id):
             await session.rollback()
             return None
         claim = WorkClaim(work.tenant_id, work_id, work.run_id, generation, work.kind,

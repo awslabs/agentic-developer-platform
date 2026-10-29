@@ -102,3 +102,21 @@ async def test_installed_setup_rechecks_current_work_before_native_effect(monkey
     with pytest.raises(AuthorityRevoked, match="current setup work unavailable"):
         await adapter._read(adapter.client.list_agent_spaces)
     assert native.effects == 1
+
+
+def test_lambda_rejects_factory_for_another_service(monkeypatch):
+    monkeypatch.setenv("L5_WORKER_FACTORY", "l5_services.runtime:factory")
+    monkeypatch.setenv("L5_SERVICE_ID", "devops")
+    monkeypatch.setattr(runtime, "factory", lambda: SimpleNamespace(service_id="security"))
+    with pytest.raises(ValueError, match="does not own"):
+        load_service()
+
+
+def test_installed_probe_does_not_dispatch_or_scan_work():
+    from l5_services.workers.execution import lambda_handler as execute
+    from l5_services.workers.recovery import lambda_handler as recover
+
+    service = SimpleNamespace(service_id="security", execute=AsyncMock())
+    assert execute({"l5_runtime_probe": 1}, None, service=service) == {"service_id": "security"}
+    assert recover({"l5_runtime_probe": 1}, None, service=service) == {"service_id": "security"}
+    service.execute.assert_not_awaited()

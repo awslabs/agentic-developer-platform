@@ -1,0 +1,162 @@
+#!/usr/bin/env python3
+"""Plan/apply independent L5 roots; never enable consumers or claim qualification."""
+
+import argparse
+import importlib.util
+import json
+import os
+import re
+import subprocess
+from pathlib import Path
+
+INFRA = Path(__file__).resolve().parents[1] / "infra"
+SERVICES = {"security", "devops", "transform", "well-architected", "finops", "foundation"}
+COMMON = {
+    "vpc_id", "private_subnet_ids", "db_security_group_id", "endpoint_security_group_id",
+    "db_port", "permissions_boundary_arn", "gateway_api_arn", "rds_connect_arn",
+    "agent_registry_table_name",
+}
+SPEC = importlib.util.spec_from_file_location("l5_worker_lifecycle", Path(__file__).with_name("worker-lifecycle.py"))
+LIFECYCLE = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(LIFECYCLE)
+
+
+def selection(value):
+    result = list(dict.fromkeys(item.strip().replace("_", "-") for item in value.split(",")))
+    if not result or any(item not in SERVICES for item in result):
+        raise ValueError("Select foundation and/or named L5 services")
+    return sorted(result, key=lambda item: (item != "foundation", result.index(item)))
+
+
+def validate_config(config):
+    if config.get("schema_version") != 1:
+        raise ValueError("Expected version 1 private L5 infrastructure configuration")
+    if config.get("environment") not in {"dev", "test", "prod"}:
+        raise ValueError("Unsupported protected environment")
+    if not re.fullmatch(r"[0-9]{12}", config.get("account_id", "")):
+        raise ValueError("Select the target account")
+    if not re.fullmatch(r"[a-z]{2}-[a-z]+-[0-9]+", config.get("region", "")):
+        raise ValueError("Select the target region")
+    if not re.fullmatch(r"[a-z0-9][a-z0-9.-]{2,62}", config.get("state_bucket", "")):
+        raise ValueError("Select the existing private state bucket")
+    if not re.fullmatch(rf"arn:aws:iam::{config['account_id']}:role/[A-Za-z0-9+=,.@_/-]+", config.get("role_arn", "")):
+        raise ValueError("Select the exact target deployment role")
+    return config
+
+
+def variables(config, service, artifact):
+    values = {"environment": config["environment"], "aws_region": config["region"], "aws_account_id": config["account_id"]}
+    if service == "foundation":
+        values["gateway_role_name"] = config["gateway_role_name"]
+        return values
+    common = config["platform"]
+    if set(common) != COMMON:
+        raise ValueError("Platform reference manifest differs from the L5 input contract")
+    selected = config["services"][service.replace("-", "_")]
+    expected = {"worker_factory", "worker_environment"} | ({"native_event_pattern"} if service == "devops" else set())
+    if set(selected) != expected:
+        raise ValueError("Each service must specify its installed factory and runtime environment")
+    if not re.fullmatch(r"[A-Za-z_][A-Za-z_0-9.]*:[A-Za-z_][A-Za-z_0-9]*", selected["worker_factory"]):
+        raise ValueError("Select an installed runtime factory")
+    reserved = {"L5_SERVICE_ID", "L5_WORKER_FACTORY", "L5_WORK_QUEUE_URL"}
+    if reserved & set(selected["worker_environment"]):
+        raise ValueError("Service identity and transport are Terraform-owned")
+    values.update(common)
+    values.update(selected)
+    values.update(artifact)
+    return values
+
+
+def review_plan(plan):
+    """A normal release may add/update resources; migration/destruction is separate."""
+    if plan.get("errored") or plan.get("complete") is False:
+        raise ValueError("Terraform plan is incomplete")
+    destructive = [change["address"] for change in plan.get("resource_changes", [])
+                   if "delete" in change.get("change", {}).get("actions", [])]
+    if destructive:
+        raise ValueError("Release plan deletes or replaces resources; use the state migration procedure")
+    return [{"address": change["address"], "actions": change["change"]["actions"]}
+            for change in plan.get("resource_changes", []) if change["change"]["actions"] != ["no-op"]]
+
+
+def terraform(service, args, private_dir, environment):
+    command = ["terraform", f"-chdir={INFRA / service}", *args]
+    result = subprocess.run(command, env=environment, text=True, capture_output=True)
+    with (private_dir / "terraform.log").open("a") as log:
+        log.write(result.stdout + result.stderr)
+    if result.returncode:
+        raise RuntimeError(f"Terraform {args[0]} failed for {service}; see private deployment log")
+    return result.stdout
+
+
+def deploy(args):
+    config = validate_config(json.loads(args.config.read_text()))
+    services = selection(args.services)
+    os.environ["AWS_DEFAULT_REGION"] = config["region"]
+    os.environ["AWS_REGION"] = config["region"]
+    LIFECYCLE.identity(config["account_id"], config["role_arn"])
+    artifact = {}
+    if args.action != "status" and any(item != "foundation" for item in services):
+        key, version, digest = LIFECYCLE.manifest_for(args.bucket, args.source_sha, args.wheel_sha256, args.manifest_version)
+        artifact = {"worker_artifact_bucket": args.bucket, "worker_artifact_key": key,
+                    "worker_artifact_version": version, "worker_artifact_sha256": digest}
+    # Validate every selected input before the first mutation.
+    inputs = {service: variables(config, service, artifact) for service in services} if args.action != "status" else {}
+    args.receipt_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    prepared = []
+    for service in services:
+        directory = args.receipt_dir / service
+        directory.mkdir(mode=0o700, exist_ok=True)
+        key = f"l5-services/{config['environment']}/{config['region']}/{service}/terraform.tfstate"
+        environment = {**os.environ, "TF_IN_AUTOMATION": "true", "TF_DATA_DIR": str(directory / ".terraform")}
+        backend = directory / "backend.json"
+        backend.write_text(json.dumps({"bucket": config["state_bucket"], "key": key,
+                                       "region": config["region"], "encrypt": True, "use_lockfile": True}))
+        terraform(service, ["init", "-input=false", "-reconfigure", f"-backend-config={backend}"], directory, environment)
+        receipt = {"schema_version": 1, "phase": "infrastructure", "service": service,
+                   "environment": config["environment"], "account_id": config["account_id"],
+                   "region": config["region"], "state_key": key, "source_sha": args.source_sha,
+                   "artifact": artifact, "qualification": "not_run", "result": "pending"}
+        if args.action == "status":
+            receipt["outputs"] = json.loads(terraform(service, ["output", "-json"], directory, environment))
+            receipt["result"] = "observed"
+            (directory / "receipt.json").write_text(json.dumps(receipt, indent=2) + "\n")
+            continue
+        varfile = directory / "inputs.tfvars.json"
+        varfile.write_text(json.dumps(inputs[service]))
+        planfile = directory / "install.tfplan"
+        terraform(service, ["plan", "-input=false", "-lock-timeout=5m", f"-var-file={varfile}", f"-out={planfile}"], directory, environment)
+        plan = json.loads(terraform(service, ["show", "-json", str(planfile)], directory, environment))
+        receipt["changes"] = review_plan(plan)
+        receipt["result"] = "planned"
+        (directory / "receipt.json").write_text(json.dumps(receipt, indent=2) + "\n")
+        prepared.append((service, directory, environment, planfile, receipt))
+    # Plan the entire group before applying any stack. Each state has its own lock.
+    for service, directory, environment, planfile, receipt in prepared:
+        if args.action == "apply":
+            terraform(service, ["apply", "-input=false", "-lock-timeout=5m", str(planfile)], directory, environment)
+            receipt["outputs"] = json.loads(terraform(service, ["output", "-json"], directory, environment))
+            receipt["result"] = "applied"
+            (directory / "receipt.json").write_text(json.dumps(receipt, indent=2) + "\n")
+    return services
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action", choices=["plan", "apply", "status"])
+    parser.add_argument("--config", required=True, type=Path)
+    parser.add_argument("--services", required=True)
+    parser.add_argument("--bucket")
+    parser.add_argument("--source-sha")
+    parser.add_argument("--wheel-sha256")
+    parser.add_argument("--manifest-version")
+    parser.add_argument("--receipt-dir", required=True, type=Path)
+    args = parser.parse_args()
+    args.config = args.config.resolve()
+    args.receipt_dir = args.receipt_dir.resolve()
+    os.umask(0o077)
+    deploy(args)
+
+
+if __name__ == "__main__":
+    main()

@@ -3,7 +3,7 @@
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[4]
-INFRA = ROOT / "modules/L5-services/infra/security"
+INFRA = ROOT / "modules/L5-services/infra/modules/worker-runtime"
 
 
 def test_one_minute_repair_uses_pinned_worker_archive_and_private_access():
