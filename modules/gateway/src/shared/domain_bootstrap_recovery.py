@@ -4,7 +4,7 @@ import re
 from datetime import UTC, datetime, timedelta
 
 from src.shared.domain_bootstrap_acquisition import KIND as ACQUISITION_KIND
-from src.shared.domain_bootstrap_acquisition import extension_boundary, validate_source_prefix
+from src.shared.domain_bootstrap_acquisition import extension_boundary, validate_precomponent_failures, validate_source_prefix
 from src.shared.domain_bootstrap_boundary import qualified_source, validate_attempt_extension
 from src.shared.domain_bootstrap_denial import KIND as DENIED_KIND
 from src.shared.domain_bootstrap_denial import validate_denial
@@ -66,6 +66,7 @@ def validate(value):
         if value["evidence_kind"] == ACQUISITION_KIND and source.get("acquisition_prefix") is not True:
             raise ValueError("source lacks grant acquisition qualification")
         validate_revoked(value)
+        validate_precomponent_failures(source, value, value["revoked_bootstrap"]["journals"])
         if value["evidence_kind"] == ACQUISITION_KIND:
             for journal in value["revoked_bootstrap"]["journals"]:
                 if "acquisition_prefix" in journal:

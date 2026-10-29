@@ -242,13 +242,18 @@ def qualified_source(image):
     if not path.is_file():
         path = here.parents[4] / "modules/domain-apps/superplane/installation/evidence/bootstrap-worker-61fcfc.json"
     raw = path.read_bytes()
-    if hashlib.sha256(raw).hexdigest() != "91f2d5099e6c8567e334f9a085f0f69ebd4093dc6d808c13508e42474b4b6c06":
+    if hashlib.sha256(raw).hexdigest() != "963989940765f029749141332eb0c31f55afd558dbbdcfb121d60440d831f81a":
         raise ValueError("bootstrap source qualification manifest changed")
     evidence = json.loads(raw)
     prior = QUALIFIED_SOURCES["sha256:dbbf2eb4b51c61e387e6e4d13a2b141625ade8fa265d1d293fa6fcf0b968f5f1"]
     if evidence["image_digest"] != image_digest or evidence["hashes"] != prior["hashes"]:
         raise ValueError("bootstrap source differs from reviewed barrier")
-    return {**prior, "revision": evidence["revision"]}
+    return {
+        **prior,
+        "revision": evidence["revision"],
+        "hashes": {**prior["hashes"], **evidence["permission_boundary_hashes"]},
+        "precomponent_permission_refusal": True,
+    }
 
 
 def validate_attempt_extension(extension, subject=None, attempts=None, ceiling=None, *, acquisition=False):
