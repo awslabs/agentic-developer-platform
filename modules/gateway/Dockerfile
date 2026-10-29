@@ -110,6 +110,7 @@ COPY contracts/ contracts/
 RUN python -I -B -S src/orchestration/adapter_observer_selfcheck.py
 RUN python -c "from contracts.insights import results; assert results.ResultsReader"
 RUN python src/auth/operation_contract.py
+RUN python -c "from src.products.jira_context_contract import JiraContextQuery; assert JiraContextQuery.model_fields['limit'].default == 20"
 COPY alembic/ alembic/
 COPY alembic.ini .
 COPY .l5-release/ l5-release/

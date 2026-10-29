@@ -658,6 +658,8 @@ async def tools_authorize(
         from src.internal.tool_adapter_authority import current_atlassian_read
 
         aliases = ("search_jira", "get_jira_issue", "search_confluence", "get_confluence_page")
+        if os.environ.get("ADP_TOOLS_ATLASSIAN_SYSTEM_ENABLED") == "true":
+            aliases += ("get_project_context",)
         if os.environ.get("ADP_TOOLS_ATLASSIAN_WRITES_ENABLED") == "true":
             aliases += ("create_jira_issue", "update_jira_issue", "comment_jira_issue", "transition_jira_issue")
         for operation in aliases if body.action == "list" else (body.tool.split("___", 1)[1],):
@@ -667,6 +669,7 @@ async def tools_authorize(
                     tenant_id=tenant_id,
                     owner_id=human_id,
                     operation=operation,
+                    **({"arguments": body.arguments} if operation == "get_project_context" and body.action == "call" else {}),
                 )
                 current_connection_scopes["atlassian___" + operation] = scopes
                 atlassian_connection = selected

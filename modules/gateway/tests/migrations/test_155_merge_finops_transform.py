@@ -18,7 +18,7 @@ def test_finops_and_transform_histories_join_without_rewriting_parents():
     config = Config(str(GATEWAY_ROOT / "alembic.ini"))
     config.set_main_option("script_location", str(GATEWAY_ROOT / "alembic"))
     scripts = ScriptDirectory.from_config(config)
-    assert scripts.get_heads() == ["168_merge_security_wa"]
+    assert scripts.get_heads() == ["169_atlassian_system"]
     assert scripts.get_revision("164_merge_wa_connector").down_revision == ("159_merge_wa_cost", "163_merge_connector_cost")
     assert scripts.get_revision("159_merge_wa_cost").down_revision == ("158_merge_wa_transform", "158_l5_cost_collections")
     assert scripts.get_revision("158_l5_cost_collections").down_revision == "157_merge_transform_inquiry"
@@ -186,7 +186,7 @@ def test_upgrade_from_either_history_preserves_operations(pg_url, initial_revisi
                 admissions_before = connection.execute(select(ConnectorModuleAdmission)).mappings().all()
         upgrade(pg_url)
         with engine.connect() as connection:
-            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "168_merge_security_wa"
+            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "169_atlassian_system"
             operations = Table("l5_service_binding_operations", MetaData(), autoload_with=connection)
             after = dict(connection.execute(select(operations)).mappings().one())
             assert {key: after[key] for key in before} == before

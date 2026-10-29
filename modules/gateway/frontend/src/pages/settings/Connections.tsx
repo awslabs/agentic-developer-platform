@@ -1,3 +1,4 @@
+import JiraSystemConnection from './JiraSystemConnection';
 import { deploymentSetting } from '@/config/runtime';
 /**
  * Connections page — link external services (GitHub, Slack, etc.) to ADP.
@@ -883,6 +884,7 @@ export default function Connections() {
                 <button type="button" disabled={oauthBusy !== null} onClick={handleAtlassianDisconnect} className="mt-2 ml-2 rounded border px-3 py-1 text-sm disabled:opacity-50">Disconnect Atlassian</button>
               </>}
             </>}
+            {isPlatformAdmin && <JiraSystemConnection />}
             {!oauthLoading && !oauthError && oauthCredentials.some((credential) => credential.service === 'jira') && <div className="mt-3 text-sm">
               <p>Your existing Jira connection is unchanged while you move to Atlassian. Cancelling or failing consent does not remove it.</p>
               {!atlassianLoading && atlassianStatus?.status === 'ready' && atlassianStatus.connection?.selected_site_id && <button type="button" disabled={oauthBusy !== null} onClick={handleLegacyJiraDisconnect} className="mt-2 underline disabled:opacity-50">Disconnect old Jira connection</button>}

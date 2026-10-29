@@ -214,6 +214,7 @@ locals {
     local.gateway_user_identity_index_statements,
     local.gateway_user_oauth_statements,
     local.gateway_atlassian_mcp_statements,
+    local.gateway_jira_system_statements,
   )
 
   # ---------------------------------------------------------------------------

@@ -9,6 +9,7 @@ import os
 import re
 
 from adp_tools.adapter_contracts import ObserveRequest, PolicyObserveRequest, contract_metadata
+from adp_tools.jira_system_contract import JiraSystemRequest
 from fastapi import FastAPI, Request
 from starlette.responses import JSONResponse
 
@@ -51,7 +52,15 @@ def create_app(configuration: AdapterConfiguration | None = None, *, source_revi
     if ready and configuration.mode == "observation":
 
         @app.post("/internal/v1/tool-adapters/observe")
-        async def observe_route(body: ObserveRequest | PolicyObserveRequest, request: Request):
+        async def observe_route(body: ObserveRequest | PolicyObserveRequest | JiraSystemRequest, request: Request):
+            if isinstance(body, JiraSystemRequest):
+                from tool_adapters.jira_system import system_read
+
+                if not configuration.observation.system_context_enabled:
+                    return JSONResponse({"error": "jira_context_unavailable"}, status_code=503)
+                return JSONResponse(
+                    await system_read(body, request, configuration), headers={"Cache-Control": "no-store"}
+                )
             if isinstance(body, PolicyObserveRequest):
                 result = await observe_policy(body, request, configuration)
                 return JSONResponse(result, headers={"Cache-Control": "no-store"})

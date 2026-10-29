@@ -39,6 +39,7 @@ class ObservationConfiguration(ObservationBindings):
     write_enabled: bool = False
     write_schemas_sha256: dict[str, str] | None = None
     write_schemas: dict[str, dict] | None = None
+    system_context_enabled: bool = False
 
 
 class ObservationProfile(WireModel):
@@ -61,6 +62,8 @@ class AdapterConfiguration(WireModel):
         if (self.mode == "observation") != (self.observation is not None):
             raise ValueError("Observation mode requires complete protected configuration")
         settings = self.observation
+        if settings and settings.system_context_enabled and settings.read_schemas is None:
+            raise ValueError("System context requires the configured MCP read route")
         if settings and (settings.read_schemas is not None or settings.read_schemas_sha256 is not None):
             if (
                 settings.gateway_role_arn is None

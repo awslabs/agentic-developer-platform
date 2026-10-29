@@ -13,7 +13,7 @@ from tests.migrations.conftest_postgres import GATEWAY_ROOT, run_alembic, upgrad
 
 def test_finops_inquiry_bridge_extends_publication_retry_history():
     scripts = ScriptDirectory(str(GATEWAY_ROOT / "alembic"))
-    assert scripts.get_heads() == ["168_merge_security_wa"]
+    assert scripts.get_heads() == ["169_atlassian_system"]
     assert scripts.get_revision("157_merge_transform_inquiry").down_revision == ("156_merge_transform_retry", "156_l5_finops_inquiry")
     assert scripts.get_revision("156_l5_finops_inquiry").down_revision == "155_l5_publication_retry"
     assert scripts.get_revision("155_l5_publication_retry").down_revision == "154_l5_finops_ownership"
@@ -124,7 +124,7 @@ def test_gateway_upgrade_preserves_attempt_and_question_digest(pg_url, initial_r
         assert refused.returncode != 0
         assert "retains work history" in refused.stderr
         with engine.connect() as connection:
-            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "168_merge_security_wa"
+            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "169_atlassian_system"
             assert dict(connection.execute(select(WorkerAttempt)).mappings().one()) == {**saved_attempt, "prepared_request": None}
             assert dict(connection.execute(select(Run)).mappings().one()) == run_before
     finally:

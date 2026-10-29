@@ -38,6 +38,8 @@ UNIT_MODULES = [
     "src.auth.vault_routes",  # Issue #135: vault credential + identity CRUD
     "src.auth.connections_routes",  # OAuth consent and Identity-owned vault pointers
     "src.auth.atlassian_mcp_routes",  # Owner-bound Atlassian MCP Identity connection
+    "src.auth.atlassian_system_routes",
+    "src.products.jira_context",
     "src.auth.vault_authority_routes",  # Workspace delegation and independent validation
     "src.auth.aws_connect_routes",  # Issue #562: self-serve AWS account connect
     "src.internal.routes",  # Issue #446: internal service-to-service endpoints

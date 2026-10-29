@@ -56,6 +56,7 @@ class ToolAuthorization(BaseModel):
     operation: str = Field(min_length=1, max_length=512)
     signed_assertion: str = Field(min_length=1, max_length=16384, repr=False)
     deadline_at_ms: int
+    context_arguments: dict | None = None
 
 
 class PolicyAuthorization(BaseModel):
@@ -337,6 +338,7 @@ async def authorize_reconciliation(body: ReconcileAuthorization, request: Reques
 
 
 TOOL_SCOPES = {
+    "get_project_context": "read:jira:agent-interface",
     "search_jira": "search:jira:agent-interface",
     "get_jira_issue": "read:jira:agent-interface",
     "search_confluence": "search:confluence:agent-interface",
@@ -492,6 +494,24 @@ async def authorize_tool(
     owner = await current_tools_human(db, principal)
     owner_id, tenant_id = owner.id, owner.org_id
     policy_revision = await check_policy(claims, body.operation, db, get_agent_runtime(), namespace=body.connector)
+    if body.connector == "atlassian" and body.operation == "get_project_context":
+        from src.products.jira_context import read_context, tool_context_connection
+        from src.products.jira_context_contract import JiraContextQuery
+
+        if body.context_arguments is None or hashlib.sha256(canonical(body.context_arguments)).hexdigest() != binding["payload_sha256"]:
+            raise HTTPException(403, detail={"error": "adapter_authority_required"})
+        try:
+            query = JiraContextQuery.model_validate(body.context_arguments)
+        except ValueError:
+            raise HTTPException(422, detail={"error": "invalid_jira_context_query"}) from None
+        actor, connection = await tool_context_connection(db, await db.get(User, owner_id, populate_existing=True), query)
+        if claims["connection"] != {"id": connection.credential_id, "revision": connection.revision, "site_id": connection.site_id}:
+            raise HTTPException(403, detail={"error": "connection_changed"})
+        result = await read_context(db, actor, query, deadline_at_ms=body.deadline_at_ms)
+        await db.commit()
+        return {"jira_context_result": result}
+    if body.context_arguments is not None:
+        raise HTTPException(403, detail={"error": "adapter_authority_required"})
     if body.connector == "atlassian" and body.operation in WRITE_OPERATIONS:
         if policy_revision != claims["atlassian_approval"]["policy_revision"]:
             raise HTTPException(403, detail={"error": "approval_changed"})
@@ -808,7 +828,7 @@ class AtlassianReadCatalogue(BaseModel):
 
     schema_version: Literal["1.0"]
     release: dict
-    tools: list[dict] = Field(min_length=4, max_length=8)
+    tools: list[dict] = Field(min_length=4, max_length=9)
 
 
 @router.post("/catalogue", dependencies=[Depends(verify_internal_or_irsa)])
@@ -825,6 +845,8 @@ async def publish_atlassian_reads(body: AtlassianReadCatalogue, request: Request
     writes = os.environ.get("ADP_TOOLS_ATLASSIAN_WRITES_ENABLED") == "true"
     expected = os.environ.get("ADP_TOOLS_ATLASSIAN_WRITES_SHA256" if writes else "ADP_TOOLS_ATLASSIAN_READS_SHA256", "")
     names = {"search_jira", "get_jira_issue", "search_confluence", "get_confluence_page"}
+    if os.environ.get("ADP_TOOLS_ATLASSIAN_SYSTEM_ENABLED") == "true":
+        names.add("get_project_context")
     if writes:
         names.update(WRITE_OPERATIONS)
     try:
@@ -906,7 +928,21 @@ async def publish_legacy_reads(body: LegacyReadCatalogue, request: Request):
     return {"status": "ready"}
 
 
-async def current_atlassian_read(db, *, tenant_id, owner_id, operation):
+async def current_atlassian_read(db, *, tenant_id, owner_id, operation, arguments=None):
+    if operation == "get_project_context":
+        from src.products.jira_context import tool_context_connection
+        from src.products.jira_context_contract import JiraContextQuery
+
+        user = await db.get(User, owner_id, populate_existing=True)
+        if user is None or user.org_id != tenant_id:
+            raise HTTPException(403, detail={"error": "adapter_authority_required"})
+        try:
+            _, connection = await tool_context_connection(db, user, JiraContextQuery.model_validate(arguments) if arguments is not None else None)
+        except (HTTPException, ValueError):
+            raise HTTPException(403, detail={"error": "jira_context_source_unavailable"}) from None
+        return {"id": connection.credential_id, "revision": connection.revision, "site_id": connection.site_id}, [
+            "read:jira:agent-interface", "search:jira:agent-interface",
+        ]
     if operation not in TOOL_SCOPES or operation in WRITE_OPERATIONS and os.environ.get("ADP_TOOLS_ATLASSIAN_WRITES_ENABLED") != "true":
         raise HTTPException(403, detail={"error": "adapter_authority_required"})
     credential = await db.scalar(

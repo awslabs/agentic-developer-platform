@@ -8,7 +8,7 @@ from tests.migrations.conftest_postgres import GATEWAY_ROOT
 
 def test_join_keeps_both_published_parent_histories():
     scripts = ScriptDirectory(str(GATEWAY_ROOT / "alembic"))
-    assert scripts.get_heads() == ["168_merge_security_wa"]
+    assert scripts.get_heads() == ["169_atlassian_system"]
     assert scripts.get_revision("162_merge_connector_transform").down_revision == (
         "161_merge_connector_finops",
         "157_merge_transform_inquiry",

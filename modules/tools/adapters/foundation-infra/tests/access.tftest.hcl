@@ -283,3 +283,22 @@ run "system_group_refused" {
   variables { runtime_verifier_group = "system:masters" }
   expect_failures = [var.runtime_verifier_group]
 }
+
+run "system_jira_identity_is_separate_and_environment_scoped" {
+  command = plan
+  variables { atlassian_mcp_identity_enabled = true }
+  assert {
+    condition = (
+      length(aws_iam_role_policy.jira_system_identity) == 1 &&
+      jsondecode(aws_iam_role_policy.jira_system_identity[0].policy).Statement[0].Action == ["bedrock-agentcore:GetWorkloadAccessToken"] &&
+      jsondecode(aws_iam_role_policy.jira_system_identity[0].policy).Statement[1].Action == ["bedrock-agentcore:GetResourceApiKey"] &&
+      jsondecode(aws_iam_role_policy.jira_system_identity[0].policy).Statement[1].Resource == [
+        "arn:aws:bedrock-agentcore:us-east-1:123456789012:workload-identity-directory/default",
+        "arn:aws:bedrock-agentcore:us-east-1:123456789012:workload-identity-directory/default/workload-identity/adp-tools-dev-atlassian-mcp-system",
+        "arn:aws:bedrock-agentcore:us-east-1:123456789012:token-vault/default",
+        "arn:aws:bedrock-agentcore:us-east-1:123456789012:token-vault/default/apikeycredentialprovider/adp-tools-dev-atlassian-mcp-system-*"
+      ]
+    )
+    error_message = "System Jira keys require the distinct system workload and environment-scoped API-key provider resources."
+  }
+}

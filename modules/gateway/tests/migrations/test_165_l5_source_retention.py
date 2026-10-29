@@ -14,7 +14,7 @@ from tests.migrations.conftest_postgres import GATEWAY_ROOT, run_alembic, upgrad
 
 def test_source_retention_bridge_extends_gateway_history():
     scripts = ScriptDirectory(str(GATEWAY_ROOT / "alembic"))
-    assert scripts.get_heads() == ["168_merge_security_wa"]
+    assert scripts.get_heads() == ["169_atlassian_system"]
     assert scripts.get_revision("165_l5_source_retention").down_revision == "164_merge_wa_connector"
     assert scripts.get_revision("164_merge_wa_connector").down_revision == ("159_merge_wa_cost", "163_merge_connector_cost")
     assert all(len(revision.revision) <= 32 for revision in scripts.walk_revisions())
@@ -106,7 +106,7 @@ def test_gateway_upgrade_preserves_runs_and_retains_source_holds(pg_url):
         assert refused.returncode != 0
         assert "The L5 release retains work history and cannot safely be reversed" in refused.stderr
         with engine.connect() as connection:
-            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "168_merge_security_wa"
+            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "169_atlassian_system"
             assert dict(connection.execute(select(Run)).mappings().one()) == run_before
             assert dict(connection.execute(select(SourceRetention)).mappings().one()) == hold_before
     finally:
